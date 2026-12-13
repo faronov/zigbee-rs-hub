@@ -62,6 +62,23 @@ class DocsI18nCheckTest(unittest.TestCase):
         self.assertIn("broken link: missing.ru.md", errors)
         self.assertIn("broken anchor: #setup", errors)
 
+    def test_wrapped_link_is_checked_on_its_line(self):
+        self.pair(en_body="# Guide\n\nSee [the setup\nsection](#nowhere) and\n[the other\n\nparagraph](#nowhere).\n")
+        errors = self.run_check().errors
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("docs/guide.md:6: broken anchor: #nowhere", errors[0])
+
+    def test_russian_link_to_english_with_a_pair_is_a_warning(self):
+        self.pair(ru_body="# Руководство\n\n[Другое](other.md), [только английский](solo.md)\n")
+        self.write("docs/other.md", "**English** | [Русский](other.ru.md)\n")
+        self.write("docs/other.ru.md", "[English](other.md) | **Русский**\n")
+        check_mod.stamp(self.root, [str(self.root / "docs/other.ru.md")])
+        self.write("docs/solo.md", "# Solo\n")
+        rep = self.run_check()
+        self.assertEqual(rep.errors, [])
+        self.assertEqual(len(rep.warnings), 1, rep.warnings)
+        self.assertIn("docs/guide.ru.md:6: links the English other.md although other.ru.md exists", rep.warnings[0])
+
     def test_bad_header_lines_and_exclusions(self):
         self.write("docs/guide.md", "# Guide\n")
         self.write("docs/guide.ru.md", "# Руководство\n")

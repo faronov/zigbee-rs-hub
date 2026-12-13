@@ -1,5 +1,5 @@
 [English](ezsp-backend.md) | **Русский**
-<!-- source: ezsp-backend.md sha256:6a946e2c3fbd -->
+<!-- source: ezsp-backend.md sha256:30dd2f0af13f -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Здесь
 > сохранены все разделы, ключевые решения, таблицы и команды; длинные
@@ -17,14 +17,16 @@
 EmberZNet 7.4.5). Приложение хаба запускается на нём (функция hub-app
 `ezsp`, `Backend::ezsp`), на компьютере — через
 `hubctl --backend ezsp --sim`, и в образе SONOFF Dongle Max `zrh-donglem`
-([dongle-max.md](dongle-max.md)). Экспорт бэкапа (резервной копии) и
+([dongle-max.md](dongle-max.ru.md)). Экспорт бэкапа (резервной копии) и
 восстановление в ту же сеть выполнялись на лабораторном Dongle Max (хаб
 0.3.0; подключённый датчик продолжил работать), как и импорт собственной
 сети в формате Zigbee2MQTT; восстановление или импорт на другое радио или
 другой IEEE проверены только на хосте. EZSP 8–12 (EmberZNet 6.7–7.3)
-поддерживаются по исходникам SDK и симулятору; стик с EmberZNet 7.1.1
-(EZSP 9) выполнил чтение сохранённой сети и сообщения об опросах спящих
-устройств, но проверенной на оборудовании считается только EZSP 13. Образ
+поддерживаются по исходникам SDK и симулятору; EZSP 9 тоже проверен на
+оборудовании: Home Assistant ZBT-1 на EmberZNet 7.1.1 на macOS и на
+USB-хосте ESP32-S31 прошёл удержание сохранённой сети, бэкап и
+восстановление, сканирования, подключение спящего конечного устройства и
+его опросы. Образ
 ZB-GW03 (`zrh-gw03`) использует только этот бэкенд и на оборудовании ещё
 не запускался.
 
@@ -86,7 +88,7 @@ Gecko Bootloader v2.04.02.
 |---|---|---|---|---|
 | EmberZNet 6.7–6.10 | 6.7.x–6.10.x | 8 | поддерживается | нет: `ncp-uart-sw_6.7.8` от Tasmota на ZB-GW03 V1.2 и ZBBridge SONOFF |
 | Gecko SDK 4.0.x | 7.0.x | 8 | поддерживается | нет |
-| Gecko SDK 4.1.x, 4.2.0 | 7.1.x, 7.2.0 | 9 | поддерживается | частично: стик 7.1.1 выполнил чтение сохранённой сети и `pollHandler`; не в `HARDWARE_VERIFIED_VERSIONS` |
+| Gecko SDK 4.1.x, 4.2.0 | 7.1.x, 7.2.0 | 9 | поддерживается | **да**: ZBT-1 на 7.1.1 (2026-12-11/12, macOS и USB-хост ESP32-S31: удержание сети, формирование/сброс, подключение, интервью и `pollHandler` спящего конечного устройства, сканирования, бэкап с ключами и восстановление, отключение/подключение) |
 | Gecko SDK 4.2.1 | 7.2.1 | 10 | поддерживается | нет |
 | Gecko SDK 4.2.2–4.2.4 | 7.2.2–7.2.4 | 11 | поддерживается | нет |
 | Gecko SDK 4.3.x | 7.3.x | 12 | поддерживается | нет |
@@ -248,7 +250,7 @@ Mgmt_Permit_Joining_req (или запрос одному роутеру). По 
 закрытая политика и `clearTransientLinkKeys`; частично выполненный запрос
 откатывается так же. 255 («навсегда») ограничивается 254 с.
 
-Install codes ([install-codes.md](install-codes.md)): производный ключ
+Install codes ([install-codes.md](install-codes.ru.md)): производный ключ
 каждого ожидающего кода передаётся `importTransientKey(eui64, key)` при
 открытии окна (или сразу, если код добавлен во время окна). Режим «только
 install codes»: без общего ключа, политика 0x13
@@ -274,7 +276,7 @@ install codes»: без общего ключа, политика 0x13
 не импортирует удалённое устройство снова.
 
 `incomingRouteRecordHandler` становится `RouteRecord` для пассивной карты
-сети ([network-map.md](network-map.md)); `incomingMessageHandler` не
+сети ([network-map.md](network-map.ru.md)); `incomingMessageHandler` не
 называет последний хоп (`last_hop` = `None`).
 
 ## Управление потоком
@@ -294,7 +296,7 @@ XON/XOFF не шлёт и экранирует 0x11/0x13 в своих кадр�
 сосуществования. Бэкенд не сообщает способа обновления прошивки
 (`fw_update: None`): EFR32 прошивает прошивка шлюза через меню XMODEM
 загрузчика Gecko (`hub_core::gecko`; Dongle Max и ZB-GW03,
-[dongle-max.md](dongle-max.md), [zb-gw03.md](zb-gw03.md)).
+[dongle-max.md](dongle-max.ru.md), [zb-gw03.md](zb-gw03.ru.md)).
 
 `network/info` показывает ёмкости (`capacity`: `in_flight`, `asdu`,
 `hub_groups`, `address_table`, `children`, `neighbors`, `routes`,
@@ -399,7 +401,7 @@ Max, ZB-GW03, хаб на Linux) с тем же стиком поднимают�
 Хаб пишет и читает Open Coordinator Backup (OCB) в форме bellows
 (zigpy/ZHA) и адаптера ember zigbee-herdsman (Z2M), поэтому сеть
 переносится между Z2M, ZHA и хабом (с записями устройств — через
-`network/import`, [migration.md](migration.md)).
+`network/import`, [migration.md](migration.ru.md)).
 
 **Экспорт** (задание администрирования, сеть поднята):
 

@@ -45,7 +45,7 @@
 
 Реестр и его компилятор в дереве: `boards/` (чипы, платы, разметки,
 образы, сгенерированные `images.json` и `resources.json`; как добавить
-плату — [`boards/README.md`](../../boards/README.md)) и `tools/boardc`.
+плату — [`boards/README.md`](../../boards/README.ru.md)) и `tools/boardc`.
 `research/boardc` — замороженный прототип. Ход работ по §17:
 
 | PR (§17) | Состояние | Pull requests |

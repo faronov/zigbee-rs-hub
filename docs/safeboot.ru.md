@@ -190,13 +190,13 @@ JSON API в RAM):
   каталога хабами; загружаются в глобальное хранилище CA esp-tls; бандла
   ESP-IDF в образе нет), и подпись Ed25519 релизного манифеста по
   `keys/release-manifest-ed25519.pub.pem` (встроен, слот 0, и `-2.pub.pem`,
-  следующий ключ, слот 1; [release-signing.md](release-signing.md)). Updater с
+  следующий ключ, слот 1; [release-signing.md](release-signing.ru.md)). Updater с
   ключом отклоняет неподписанный релиз, плохую подпись и неизвестный ключ;
   без ключа релизы — `unchecked`, и страница об этом говорит. **Никакого
   отката через «newest»** (0.2.0): без тега он отклоняет «самый новый»
   релиз, если тот старше версии, которая просила, последнего рабочего или
   установленного приложения; запрошенный тег может быть старше (явный откат;
-  [release-signing.md](release-signing.md#rollback-an-old-signed-release-served-as-the-newest)).
+  [release-signing.md](release-signing.ru.md#откат-старый-подписанный-релиз-выдан-за-самый-новый)).
   Производственные релизы подписаны (производственный тег без ключа не
   собирается); без подписи только сборки для разработки `-dev.N`. **Updater
   в поле никогда не обновляется**: updater 0.1.x (0.1.0 из хаба 0.5.0, 0.1.1
@@ -204,7 +204,7 @@ JSON API в RAM):
   `unchecked`, пока их не перепрошьют по USB из подписанного релиза (Update
   в веб-прошивальщике для S3 или esptool по смещению `factory`, которые
   сохраняют `nvs` и `hubdata`;
-  [release-signing.md](release-signing.md#hubs-installed-before-signing-keyless-updaters)).
+  [release-signing.md](release-signing.ru.md#хабы-установленные-до-появления-подписей-программы-обновления-без-ключей)).
   Updater называет свои ключи в **маркере доверия** (пользовательское
   описание приложения ESP-IDF сразу после `esp_app_desc_t`,
   `hub_update::release::TRUST_OFFSET`; `GET /status` `keys`); хаб читает его

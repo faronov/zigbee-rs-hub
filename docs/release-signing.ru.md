@@ -1,5 +1,5 @@
 [English](release-signing.md) | **Русский**
-<!-- source: release-signing.md sha256:911d75b70bc6 -->
+<!-- source: release-signing.md sha256:fe022f83dd4e -->
 
 # Подпись релизов
 
@@ -316,7 +316,7 @@ other_keys`, ниже). Меняйте ключи редко и объявляй
 | Плата Thread BR, S3, 4 МБ | `zrh-safeboot-<v>-4mb.bin` по адресу `0x10000` | **Update** (не Erase) подписанного релиза в веб-прошивальщике (пишет загрузчик, таблицу, otadata, программу обновления и приложение) или `esptool --chip esp32s3 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-4mb.bin` |
 | Плата Thread BR, S3, 8 МБ | `zrh-safeboot-<v>-8mb.bin` по адресу `0x20000` | **Update** в веб-прошивальщике или `esptool --chip esp32s3 -p <PORT> write-flash 0x20000 zrh-safeboot-<v>-8mb.bin` |
 | HMG-01 Plus (lite) | `zrh-safeboot-<v>-lite.bin` по адресу `0x10000` | `esptool --chip esp32 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-lite.bin` (установка lite через веб-прошивальщик стирает всё) |
-| Zigbee Bridge Pro | `zrh-safeboot-<v>-zbbp.bin` по адресу `0x10000` | `esptool --chip esp32 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-zbbp.bin` через адаптер на разъёме ([zbbridge-pro.md](zbbridge-pro.md)) |
+| Zigbee Bridge Pro | `zrh-safeboot-<v>-zbbp.bin` по адресу `0x10000` | `esptool --chip esp32 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-zbbp.bin` через адаптер на разъёме ([zbbridge-pro.md](zbbridge-pro.ru.md)) |
 | AVATTO GW90-TI (только сборка 0.1.2) | `zrh-safeboot-<v>-gw90.bin` по адресу `0x10000` | `esptool --chip esp32 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-gw90.bin` (установка через веб-прошивальщик стирает всё) |
 | SONOFF ZBBridge-PR2 (только сборка 0.1.2) | `zrh-safeboot-<v>-pr2.bin` по адресу `0x10000` | `esptool --chip esp32s3 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-pr2.bin` (установка через веб-прошивальщик стирает всё) |
 | Dongle Max, SLZB-06 (слоты A/B, без программы обновления) | — | ничего: после обычного обновления приложение хаба само проверяет утверждения |
@@ -435,8 +435,8 @@ Assistant `ncp_update` с URL или путём — такая загрузка.
       написано **Signed**. Сделано для пре-релиза `ncp-v0.1.9-rc.1`
       (2026-12-10: всё перечисленное); стабильный `ncp-v0.1.9` ещё
       впереди;
-   2. слить PR этого репозитория; поставить тег `hub-v0.7.0` (готовится в
-      #263); одобрить `sign`; проверить, что `release-manifest.json.sig`
+   2. слить PR этого репозитория; поставить тег `hub-v0.7.0`; одобрить
+      `sign`; проверить, что `release-manifest.json.sig`
       называет `9f5af66f6b888699`, в примечаниях написано **Signed**, а
       паспорт пишет «release key» для каждой программы обновления
       (`release-images.py` отказывается упаковывать программу обновления,

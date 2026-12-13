@@ -12,7 +12,7 @@ sans-IO, проверяется на хосте),
 (сервер в потоке приложения, API `ota/*`), вкладка **Updates**
 веб-интерфейса, платформа `update` в Home Assistant и `hubctl ota-upload` /
 `ota-stream` / `ota-make` / `--sim-ota`. API описан в
-[device-support 14.11](device-support.md#1411-ota-upgrade).
+[device-support 14.11](device-support.ru.md#1411-ota-upgrade).
 
 **Zigbee OTA есть в каждом образе S3** (решено 2026-12-03; до этого, с
 2026-11-24, только в образах 8 MB): образы 8 MB — с хранилищем образов

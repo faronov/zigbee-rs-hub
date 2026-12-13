@@ -51,7 +51,8 @@ STAMP_RE = re.compile(r"^<!-- source: (?P<src>\S+) sha256:(?P<hash>[0-9a-f]{12})
 
 FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)+?\1")
-LINK_RE = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+# Link text may wrap across lines, but not across a blank line (a new paragraph).
+LINK_RE = re.compile(r"!?\[(?:[^\[\]\n]|\n(?![ \t]*\n)|\[[^\[\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 REFDEF_RE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s.*)?$")
 HTML_LINK_RE = re.compile(r"""<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*["']([^"']+)["']""", re.I)
 HTML_ID_RE = re.compile(r"""<[a-z]+\b[^>]*?\b(?:id|name)\s*=\s*["']([^"']+)["']""", re.I)
@@ -176,16 +177,18 @@ def anchors(text: str) -> set[str]:
 
 
 def links(text: str) -> list[tuple[int, str]]:
+    """(line, target) of every link; inline links and HTML attributes may wrap across lines."""
+    lines = strip_code(text.splitlines())
+    joined = "\n".join(lines)
     out = []
-    for no, line in enumerate(strip_code(text.splitlines()), 1):
-        for m in LINK_RE.finditer(line):
-            out.append((no, m.group(1)))
+    for regex in (LINK_RE, HTML_LINK_RE):
+        for m in regex.finditer(joined):
+            out.append((joined.count("\n", 0, m.start(1)) + 1, m.group(1)))
+    for no, line in enumerate(lines, 1):
         m = REFDEF_RE.match(line)
         if m:
             out.append((no, m.group(1)))
-        for m in HTML_LINK_RE.finditer(line):
-            out.append((no, m.group(1)))
-    return out
+    return sorted(out)
 
 
 class Report:
@@ -224,6 +227,10 @@ def check_links(root: Path, rel: str, text: str, rep: Report, cache: dict[str, s
             if not dest.exists():
                 rep.error(rel, f"broken link: {target}", line)
                 continue
+            pair = dest.with_name(dest.name[:-3] + ".ru.md")
+            if (rel.endswith(".ru.md") and dest.suffix == ".md" and not dest.name.endswith(".ru.md")
+                    and pair.is_file() and dest != (root / en_of(rel)).resolve()):
+                rep.warning(rel, f"links the English {path} although {pair.name} exists", line)
         else:
             dest = root / rel
         if frag and dest.is_file() and dest.suffix == ".md":

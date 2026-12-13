@@ -1,5 +1,5 @@
 [English](lite-edition.md) | **Русский**
-<!-- source: lite-edition.md sha256:d769286c44ef -->
+<!-- source: lite-edition.md sha256:c472c82482b3 -->
 
 # Lite-редакция (классический ESP32 с 4 MB без PSRAM)
 
@@ -19,7 +19,8 @@ PSRAM**, и радио на UART ESP32. Первая плата: HamGeek HMG-01 
 конструкция ZigStar UZG-01).
 
 **С PSRAM: `zrh-zbbp`.** SONOFF Zigbee Bridge Pro (4 MB flash, 2 MB PSRAM,
-только Wi-Fi, CC2652P1F; экземпляр одного тестировщика запускал 0.6.0,
+только Wi-Fi, CC2652P1F; не проверен: экземпляр одного тестировщика запускал
+0.6.0 до сбоя PSRAM, исправленного в #201,
 [zbbridge-pro.md](zbbridge-pro.ru.md)) запускает возможности `zrh-lite-znp`,
 собранные с поддержкой PSRAM:
 
@@ -53,7 +54,7 @@ ESP32-D0WDR2-V3, чья PSRAM непригодна, 16 MB flash, PoE; не пр�
 `files`) и собственными пределами (`Resources::LITE_EZSP`, [Пределы
 устройств](#пределы-устройств)), со своими сборкой загрузчика и updater.
 Радио должно работать на EmberZNet 6.7 или новее (EZSP 8 или новее; на
-оборудовании работали EZSP 9 и 13), а сохранённая на нём сеть, которой хаб
+оборудовании проверены EZSP 9 и 13), а сохранённая на нём сеть, которой хаб
 не владеет, остаётся вне эфира, пока её не примут
 ([zb-gw03.md](zb-gw03.ru.md)). Его образ приложения на 14 KB больше, чем у
 `zrh-lite-znp`, статическая RAM на 0,3 KB меньше. Образ сразу с EZSP и ZRHP
@@ -70,7 +71,7 @@ ESP32-D0WDR2-V3, чья PSRAM непригодна, 16 MB flash, PoE; не пр�
 | Прошивка радио | NCP zigbee-rs: NCP 0.1.7 или новее, `zrhp-ncp-cc2652p7-rf-bm-2652p4i-<version>.bin` (релиз GitHub `ncp-v<version>` в faronov/zigbee-rs) | координатор TI Z-Stack 3.x.0, сборка Koenkk для модулей CC2652P7: `CC1352P7_coordinator_20240710` или `_20250321` (`Koenkk/Z-Stack-firmware`, `coordinator/Z-Stack_3.x.0`); более старые сборки 3.x.0 работают с предупреждением |
 | Прошивка радио | нужна один раз: «flash Zigbee from URL» в XZG или `cc2538-bsl.py` по USB ([hmg01-plus.md](hmg01-plus.ru.md#2-радио)) | ничего делать не нужно, если на шлюзе уже Z-Stack от Koenkk (XZG поставляется с ним; у первого экземпляра был 20240710); проверьте сборку на странице Zigbee в XZG |
 | Прошивка (features `firmware/gateway`) | `lite`, `zrhp` (`firmware/lite`) | `lite-znp` = `lite`, `znp` и его пределы (`firmware/lite-znp`) |
-| Состояние на оборудовании ([по образам](compatibility.md)) | только симуляция: NCP zigbee-rs для CC2652P7 на оборудовании не запускался, ни один экземпляр не запускал `zrh-lite` | сообщения с мест: экземпляры HMG-01 Plus запускали `zrh-lite-znp` 0.5.0 (загрузка, сессия ZNP, принятая сеть, Ethernet и веб-интерфейс, подключённое устройство; [hmg01-plus.md](hmg01-plus.ru.md#что-показал-первый-экземпляр)); бэкенд ZNP также работал на стике CC2652P ([znp-backend.md](znp-backend.md)) |
+| Состояние на оборудовании ([по образам](compatibility.md)) | только симуляция: NCP zigbee-rs для CC2652P7 на оборудовании не запускался, ни один экземпляр не запускал `zrh-lite` | сообщения с мест: экземпляры HMG-01 Plus запускали `zrh-lite-znp` 0.5.0 (загрузка, сессия ZNP, принятая сеть, Ethernet и веб-интерфейс, подключённое устройство; [hmg01-plus.md](hmg01-plus.ru.md#что-показал-первый-экземпляр)); бэкенд ZNP также работал на стике CC2652P ([znp-backend.md](znp-backend.ru.md)) |
 | Существующая сеть Zigbee | новый NCP стартует пустым: импорт из бэкапа Z2M/ZHA (**Settings › Migration**) | остаётся на радио (Z-Stack хранит её в своей NV, `NcpNv`): хаб стартует на ней; импорт Z2M/ZHA приносит имена и настройки устройств |
 | Диагностика NCP | `ncp log` (лог NCP через ZRHP), `ncp bsl` | `ncp bsl`; сторожевой механизм Z-Stack сбрасывает замолчавшее радио линией сброса (GPIO16) |
 | Образ приложения | 2,71 MB | 2,67 MB, на 39 KB меньше ([Размер](#размер)) |

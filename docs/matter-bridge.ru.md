@@ -29,7 +29,7 @@ DAC от PAA, декларация сертификации и сертифик�
 | Стек | [rs-matter](https://github.com/project-chip/rs-matter) 0.5.1 (его стек, rs-matter-stack 0.5.1, как `rs_matter::stack`) + rs-matter-espidf 0.2.0 (хранилище NVS) (Rust, Apache-2.0), ревизии модели данных Matter 1.6 |
 | Крейт | `crates/hub-matter` (проверяется на хосте), связка с прошивкой `firmware/hub/src/matter.rs` |
 | Ввод в сеть | по сети (mDNS `_matterc._udp`), код настройки + QR; BLE в прототипе нет (ниже) |
-| API | `matter/status`, `matter/pairing`, `matter/commissioning/open`, `matter/reset`, `matter/config/set` ([device-support.md 14.13](device-support.md#1413-matter-bridge-development)) |
+| API | `matter/status`, `matter/pairing`, `matter/commissioning/open`, `matter/reset`, `matter/config/set` ([device-support.md 14.13](device-support.ru.md#1413-мост-matter-в-разработке)) |
 | Консоль | `matter` (состояние, ручной код, данные QR), `matter open` |
 | Веб-интерфейс | **Settings › Matter**: состояние, контроллеры, код сопряжения, QR-код, «Open pairing», «Reset Matter» |
 
@@ -360,7 +360,7 @@ the session`): за 2 ч во введённом состоянии (53 мин, 
 и отчёты зоопарка) Home Assistant видел узел доступным при каждой ежеминутной
 проверке.
 
-С Home Assistant (2026.12, Matter Server 9.3 с включённым параметром
+С Home Assistant (2026.12, Matter Server версии 9.3 с включённым параметром
 «test-net DCL» для тестовой аттестации), введённым в сеть по сети кодом
 настройки:
 

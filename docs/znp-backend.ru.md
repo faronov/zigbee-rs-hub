@@ -254,7 +254,7 @@ UART занят программой обновления NCP). Его keepalive
 | ZDO (конечная точка источника 0) | `AF_DATA_REQUEST_EXT` на конечную точку 0 с собственным порядковым номером движка (путь сырого ZDO из zigpy-znp) | `Sent`: Z-Stack не подтверждает ZDO |
 | членство в группах | `ZDO_EXT_ADD_GROUP` (дубликат — успех; `APS_TABLE_FULL` — отказ), `ZDO_EXT_REMOVE_GROUP` (не участник — успех) | в NV: сохраняется при сбросах |
 | разрешение подключения | `ZDO_MGMT_PERMIT_JOIN_REQ` на 0xFFFC (режим 0x0F), до 20210708 — ещё и координатору; одному роутеру — `ZDO_MGMT_PERMIT_JOIN_RSP` этого роутера | `permit_join_s` из запроса (`ZDO_PERMIT_JOIN_IND` на стике не приходил) |
-| install codes ([install-codes.md](install-codes.md)) | `APP_CNF_BDB_ADD_INSTALLCODE` формат 2 (производный ключ) при добавлении кода, `ZDO_REMOVE_LINK_KEY` при удалении или истечении (но не после подключения устройства); только install codes: `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY` на время окна | `install_codes`, `install_code_only` |
+| install codes ([install-codes.md](install-codes.ru.md)) | `APP_CNF_BDB_ADD_INSTALLCODE` формат 2 (производный ключ) при добавлении кода, `ZDO_REMOVE_LINK_KEY` при удалении или истечении (но не после подключения устройства); только install codes: `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY` на время окна | `install_codes`, `install_code_only` |
 | удаление устройства | адрес забывается; `ZDO_EXT_SEC_APS_REMOVE_REQ` через родителя, если родитель — роутер, `ZDO_REMOVE_LINK_KEY`; Mgmt_Leave_req движок отправляет сам | |
 | перечень устройств | менеджер адресов (расширенный NV `ADDRMGR`, одно чтение на запись: 285 записей в сборках Koenkk) | |
 | Green Power | отказ (`CoordError::Unsupported`) | |
@@ -275,7 +275,7 @@ UART занят программой обновления NCP). Его keepalive
 - `AF_INCOMING_MSG` / `AF_INCOMING_MSG_EXT` → `ApsIndication` (профиль
   зарегистрированной конечной точки, LQI; Z-Stack не сообщает RSSI:
   `ApsIndication::RSSI_UNKNOWN`; `MacSrcAddr` как `last_hop` unicast-кадра
-  для пассивной карты сети, [network-map.md](network-map.md)); петлевые
+  для пассивной карты сети, [network-map.md](network-map.ru.md)); петлевые
   кадры от 0x0000 отбрасываются (учитываются).
 - `ZDO_MSG_CB_INCOMING` → индикация ZDO (порядковый номер + полезная
   нагрузка, LQI последнего кадра AF от источника); собственные кадры
