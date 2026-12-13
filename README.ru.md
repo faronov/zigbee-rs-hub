@@ -1,5 +1,5 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:75032cd92f0e -->
+<!-- source: README.md sha256:88c9e1dd04c3 -->
 
 # zigbee-rs-hub
 
@@ -32,24 +32,24 @@ Ethernet, мосты — открытый TCP без аутентификаци�
 |---|---|---|---|---|---|
 | Плата Espressif Thread BR / Zigbee Gateway, S3 на 8 MB | ESP32-S3, PSRAM quad или octal | ESP32-H2, NCP zigbee-rs / ZRHP | `tbr-hub` 8 MB (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | веб-прошивальщик | выпущен |
 | та же плата, образец S3 на 4 MB | ESP32-S3, 4 MB flash | то же | `tbr-hub` 4 MB (MQTT, Zigbee OTA для потоковых образов) | веб-прошивальщик | выпущен |
-| Хост Linux (x86_64, aarch64, armv7, mips, mipsel) | ПК, Raspberry Pi, NAS, роутер с OpenWrt, Home Assistant OS | USB-адаптер или TCP-радио: EmberZNet (EZSP 8–18, 6.7 или новее; на оборудовании работали EZSP 9 и 13), NCP zigbee-rs (ZRHP) или TI Z-Stack 3.x.0 (ZNP, экспериментально) | `zigbee-rs-hub` (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | статический бинарник + systemd, образ контейнера, дополнение Home Assistant ([docs/linux.md](docs/linux.ru.md)) | новое в хабе 0.5.0 (mips, mipsel — по возможности); проверено на симулированных радио (CI, сквозные тесты интеграции) |
+| Хост Linux (x86_64, aarch64, armv7, mips, mipsel) | ПК, Raspberry Pi, NAS, роутер с OpenWrt, Home Assistant OS | USB-адаптер или TCP-радио: EmberZNet (EZSP 8–18, 6.7 или новее; проверены на оборудовании EZSP 9 и 13), NCP zigbee-rs (ZRHP) или TI Z-Stack 3.x.0 (ZNP, экспериментально) | `zigbee-rs-hub` (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | статический бинарник + systemd, образ контейнера, дополнение Home Assistant ([docs/linux.md](docs/linux.ru.md)) | новое в хабе 0.5.0 (mips, mipsel — по возможности); проверено на симулированных радио (CI, сквозные тесты интеграции) |
 | Espressif ESP32-S31-Function-CoreBoard-1 | ESP32-S31 (RISC-V), 16 MB flash, 16 MB PSRAM, гигабитный Ethernet (RGMII, YT8531) + станция Wi-Fi 6 | собственное радио 802.15.4 в S31: NCP ZRHP zigbee-rs внутри процесса (ядро 1, состояние в PSRAM), хост ZRHP хаба через канал в памяти; или донгл в порту USB-A (NCP zigbee-rs на nRF52840 по CDC-ACM, стик EmberZNet ZBT-1/CP210x с RTS/CTS) | `zrh-s31hub` (ESP-IDF v6.1.1, свой workspace) | USB (артефакт сборки CI) | **bring-up**: на одной плате NCP внутри процесса создал сеть, а роутер подключился, прошёл интервью и был удалён через API консоли; в USB-порту донгл zigbee-rs на nRF52840 вёл спящее конечное устройство, а ZBT-1 (EmberZNet 7.1.1, EZSP 9) прошёл удержание сети, сброс, подключение и интервью спящего конечного устройства и команды из очереди при его poll, сканирования, бэкап с ключами, перезапуск чипа и отключение/подключение; связь Ethernet, веб-интерфейс и API ещё не запускались ([docs/esp32-s31.md](docs/esp32-s31.ru.md)) |
 | SONOFF Dongle Max (Dongle-M) | ESP32-D0WDR2-V3, 16 MB flash, 2 MB PSRAM, Ethernet (PoE) + Wi-Fi | EFR32MG24, NCP EmberZNet 7.4.5 от SONOFF / EZSP 13 или NCP zigbee-rs (ZRHP), который может прошить хаб | `zrh-donglem` (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов в разделе `files` SONOFF после занятия, самообновление) | веб-консоль SONOFF (в `ota_1`; таблица, загрузчик и приложение SONOFF остаются) или USB | работает на одном лабораторном экземпляре (сессия EZSP за 2,6 с, спящее конечное устройство подключено и прошло интервью); чек-лист HIL — в `docs/dongle-max.md` |
 | SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | ESP32-S3, 16 MB flash, 8 MB octal PSRAM, Wi-Fi | ESP32-H2, NCP zigbee-rs / ZRHP | `zrh-pr2`; `zrh-pr2-matter` с мостом Matter (экспериментально) | USB (веб-прошивальщик), после бэкапа | проверено в поле на одном лабораторном экземпляре ([docs/sonoff-zbbridge-pr2.md](docs/sonoff-zbbridge-pr2.ru.md), [docs/matter-bridge.md](docs/matter-bridge.ru.md)) |
-| HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | классический ESP32 (4 или 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) или NCP zigbee-rs (ZRHP, HMG-01 Plus) | lite-редакция: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: веб-прошивальщик (установка со стиранием) для HMG-01 Plus и GW90-TI; esptool через UART-адаптер для Bridge Pro | экспериментально: HMG-01 Plus запускал `zrh-lite-znp`, Bridge Pro — `zrh-zbbp` 0.6.0; GW90-TI не проверен ([docs/lite-edition.md](docs/lite-edition.ru.md)) |
+| HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | классический ESP32 (4 или 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) или NCP zigbee-rs (ZRHP, HMG-01 Plus) | lite-редакция: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: веб-прошивальщик (установка со стиранием) для HMG-01 Plus и GW90-TI; esptool через UART-адаптер для Bridge Pro | экспериментально: HMG-01 Plus запускал `zrh-lite-znp`, Bridge Pro — `zrh-zbbp` 0.6.0 до сбоя PSRAM после программного сброса (исправлен в #201); GW90-TI не проверен ([docs/lite-edition.md](docs/lite-edition.ru.md)) |
 | eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x) или 7.4.x (V1.4, 1.9.x) | `zrh-gw03` (lite-редакция с бэкендом EZSP) | USB (отладочные площадки) | на оборудовании не проверен ([docs/zb-gw03.md](docs/zb-gw03.ru.md)) |
 
 **Радио EmberZNet (EZSP).** Каждый хост EZSP (Linux, Dongle Max, ZB-GW03,
 USB-порт S31, `hubctl`) принимает EmberZNet 6.7 или новее, EZSP от 8 до 18;
-EZSP 13 (EmberZNet 7.4.5) проверен на оборудовании, EZSP 9 (7.1.1) там тоже
-работал, остальное поддержано по исходникам SDK и на симуляторе. Сеть,
+EZSP 9 (EmberZNet 7.1.1) и 13 (EmberZNet 7.4.5) проверены на оборудовании,
+остальное поддержано по исходникам SDK и на симуляторе. Сеть,
 сохранённая на стике, которой не владеют записи хаба, **удерживается**:
 остаётся вне эфира, пока вы не решите (**Settings › Network**: *Adopt
 network* с вводом `ADOPT` или новая сеть; `network/adopt`, `network/reset`).
 Команды, поставленные в очередь для спящего устройства, уходят при его
 следующем poll, если оно опрашивает родителя не реже примерно раза в 31 с;
 устройства, опрашивающие реже, получают их после своего следующего отчёта
-([docs/ezsp-backend.md](docs/ezsp-backend.md)).
+([docs/ezsp-backend.md](docs/ezsp-backend.ru.md)).
 
 ## Этапы
 
@@ -205,7 +205,7 @@ Dongle Max он показывает без кнопки установки (`"w
 ### Варианты образов и память (после релиза 0.2.0)
 
 Требования к оборудованию и бэкендам, матрица возможностей и готовности:
-[Firmware profiles and coordinator backends](docs/coordinator-profiles.md);
+[Firmware profiles and coordinator backends](docs/coordinator-profiles.ru.md);
 что на каком образе запускалось, доверие к его updater и пути назад:
 [Compatibility and recovery](docs/compatibility.md). Переезд с Zigbee2MQTT
 или ZHA без повторного подключения устройств:
@@ -268,7 +268,8 @@ NCP zigbee-rs, `zrh-lite-znp` на Z-Stack от TI; `docs/lite-edition.md`):
 один бэкенд, без MQTT и TLS, Ethernet или Wi-Fi по одному за раз,
 собственные пределы, обновления через updater S3, собранный для
 классического ESP32 (разметка safeboot). SONOFF Zigbee Bridge Pro (4 МБ flash,
-2 МБ PSRAM, только Wi-Fi; экземпляр одного тестировщика запускал 0.6.0)
+2 МБ PSRAM, только Wi-Fi; не проверен: экземпляр одного тестировщика
+запускал 0.6.0 до сбоя PSRAM, исправленного в #201)
 получает ZNP-образ lite-редакции, собранный с поддержкой PSRAM, `zrh-zbbp`, с
 пределами профиля с PSRAM (`docs/zbbridge-pro.md`). AVATTO GW90-TI (16 МБ
 flash, Ethernet с PoE, CC2652P, встроенная PSRAM непригодна; не проверен)
@@ -327,7 +328,7 @@ hubctl --backend znp --serial /dev/ttyUSB0 serve                            # th
 
 ## Поддержка устройств
 
-Спецификация (черновик, только дизайн): [`docs/device-support.md`](docs/device-support.md),
+Спецификация (черновик, только дизайн): [`docs/device-support.md`](docs/device-support.ru.md),
 примеры определений: [`definitions/examples/`](definitions/examples/),
 инструменты замеров: [`tools/herdsman-coverage/`](tools/herdsman-coverage/),
 прототип компилятора: [`tools/zdefc-proto/`](tools/zdefc-proto/).
@@ -373,7 +374,7 @@ hubctl --backend znp --serial /dev/ttyUSB0 serve                            # th
 - **Размеры:** простые определения — 120–320 Б CBOR; банк 256 КиБ вмещает
   ~2 000 сжатых определений (~83 Б на определение в deflate-блоке, всего
   ~226 КиБ); на 8 МБ банк 576 КиБ вмещает всё переводимое (~365 КиБ).
-- **Движок** ([`crates/hub-devices`](crates/hub-devices/README.md), пока
+- **Движок** ([`crates/hub-devices`](crates/hub-devices/README.ru.md), пока
   только хост-тесты): опрос → отпечаток → разрешение слоёв → сущности со
   стабильными uid `<device>:<endpoint>:<key>`, generic-уровень ZCL с
   умолчаниями отчётов, определения в виде CBOR от zdefc через `zdef`
@@ -393,14 +394,14 @@ hubctl --backend znp --serial /dev/ttyUSB0 serve                            # th
 | `crates/hub-web` | Встроенный веб-интерфейс: статическая страница (`web/index.html`) и вкладки, которые она загружает по требованию (`web/ui/*.html`), сжатые gzip в `build.rs` |
 | `crates/hub-ota` | OTA-сервер Zigbee (кластер 0x0019): формат OTA-файла, потоковые образы, хранилище образов (область флеша в `hubdata` или `files`), автомат сервера, симулированный OTA-клиент ([`docs/ota.md`](docs/ota.ru.md)) |
 | `crates/hub-app` | Этап 2: движок на бэкенде координатора (`Backend`: ZRHP с фичей `zrhp`, EZSP с `ezsp`), транспорт, реестр устройств в хранилище хоста и владение им (решение `NcpNv` для EZSP), поток приложения с сессиями API, проверка каталога (доверенные ключи) |
-| `crates/hub-ezsp` | Хост ASH + EZSP для NCP EmberZNet (EZSP 8–18), симулированный NCP, бэкенд координатора EZSP ([`docs/ezsp-backend.md`](docs/ezsp-backend.md)) |
-| `crates/hub-znp` | Хост TI MT (ZNP) для прошивки координатора Z-Stack 3.x.0 (CC2652P/P7, CC1352P, CC2674P10), симулированный NCP Z-Stack, бэкенд координатора ZNP ([`docs/znp-backend.md`](docs/znp-backend.md)) |
+| `crates/hub-ezsp` | Хост ASH + EZSP для NCP EmberZNet (EZSP 8–18), симулированный NCP, бэкенд координатора EZSP ([`docs/ezsp-backend.md`](docs/ezsp-backend.ru.md)) |
+| `crates/hub-znp` | Хост TI MT (ZNP) для прошивки координатора Z-Stack 3.x.0 (CC2652P/P7, CC1352P, CC2674P10), симулированный NCP Z-Stack, бэкенд координатора ZNP ([`docs/znp-backend.md`](docs/znp-backend.ru.md)) |
 | `crates/hub-mqtt` | MQTT-мост, совместимый с Zigbee2MQTT: топики, сообщения и exposes из сущностей хаба, MQTT discovery HA, поток моста с переподключениями; MQTT-клиент для компьютера и тестовый брокер |
 | `crates/hub-ncp` | Этап 1: переносимое ядро ZRHP-хоста (`std`): драйвер линка, сессии и восстановление, клиентский API, жизненный цикл NCP, потоковая передача `FW_*`, журнал хранилища хоста, симулированный NCP (`sim`) |
 | `crates/hub-host` | Хаб на ОС общего назначения (`hubctl`, демон Linux): HTTP-сервер с веб-интерфейсом и WebSocket API, NCP на последовательном порту (управление потоком, сброс DTR/RTS) или удалённое радио по TCP, симулированные устройства |
 | `firmware/linux` | `zigbee-rs-hub`, демон для Linux: конфигурация, каталог данных, радио и бэкенд (автоопределение), юнит systemd, правила udev, Dockerfile ([docs/linux.md](docs/linux.ru.md)) |
 | `tools/hubctl` | Этап 1: `hub-ncp` на компьютере: настоящий NCP через мост или `--sim`; приложение хаба на симулированном NCP EZSP (`--backend ezsp --sim`) |
-| `fuzz/` | Цели cargo-fuzz (libFuzzer, nightly) для парсеров: кадры NCP (ASH/EZSP, MT, ZRHP), ZCL/ZDO от устройств через движок, WebSocket API, ответы mDNS, OTA-файлы, бэкапы и файлы миграции, журнал хранилища, банки определений; отдельный workspace, workflow CI `fuzz.yml` ([fuzz/README.md](fuzz/README.md)) |
+| `fuzz/` | Цели cargo-fuzz (libFuzzer, nightly) для парсеров: кадры NCP (ASH/EZSP, MT, ZRHP), ZCL/ZDO от устройств через движок, WebSocket API, ответы mDNS, OTA-файлы, бэкапы и файлы миграции, журнал хранилища, банки определений; отдельный workspace, workflow CI `fuzz.yml` ([fuzz/README.md](fuzz/README.ru.md)) |
 | `firmware/bridge` | Прошивка S3 этапа 0 (`tbr-bridge`, esp-idf-svc + esp_tinyusb); заодно библиотека — режим `tbr-hub` по умолчанию |
 | `firmware/hub` | Прошивка S3 этапа 1 (`tbr-hub`): режим моста (по умолчанию) и режим хаба; таблицы разделов 4 МБ / 8 МБ для подготовки плат |
 | `firmware/espapp` | Общий для прошивок хаба слой ESP-IDF (`zrh-espapp`): куча в PSRAM, регистраторы паник, окна флеша, HTTP-сервер, WebSocket API, кольцо логов и SNTP, флеш каталога, транспорт MQTT |
@@ -756,7 +757,7 @@ hwlab пропускает совпадающие секторы, так что 
 |---|---|
 | консоль `s3 usj` / `s3 download` или порт консоли на скорости 1200 | PHY → USJ, приложение продолжает работать с выключенным мостом (проверено) |
 | USB не определился за 20 с после загрузки | PHY → USJ |
-| загрузка после сбоя (паника или сброс сторожевым таймером, который увидел обработчик паники; не сброс от отладчика или программатора) | сохранённый режим хаба: хаб перезапускается (`info` показывает панику и серию сбоев; отчёт о сбое: [`docs/crash-reports.md`](docs/crash-reports.md)); режим моста или четвёртый сбой подряд, каждый в первые 10 мин после загрузки: безопасный режим, TinyUSB не запускается, PHY → USJ |
+| загрузка после сбоя (паника или сброс сторожевым таймером, который увидел обработчик паники; не сброс от отладчика или программатора) | сохранённый режим хаба: хаб перезапускается (`info` показывает панику и серию сбоев; отчёт о сбое: [`docs/crash-reports.md`](docs/crash-reports.ru.md)); режим моста или четвёртый сбой подряд, каждый в первые 10 мин после загрузки: безопасный режим, TinyUSB не запускается, PHY → USJ |
 | отключение питания или S3 BOOT + RESET | холодная загрузка / ROM download на USJ |
 
 При возврате хост видит настоящее отключение и новое подключение. Мост

@@ -18,9 +18,10 @@ the lab Dongle Max (hub 0.3.0; the joined sensor kept working), and so did
 a Zigbee2MQTT-format import of its own network (main 21354727); a restore
 or import onto another radio or IEEE is host-tested only. EZSP 8–12
 (EmberZNet 6.7–7.3) are supported from the SDK sources and the simulator;
-an EmberZNet 7.1.1 stick (EZSP 9) ran the stored-network read and the
-sleepy-device poll reports ("Stored networks", "Sleepy devices"), but only
-EZSP 13 counts as verified on hardware ("Versions"). The ZB-GW03 image
+EZSP 9 is verified on hardware as well: a Home Assistant ZBT-1 on
+EmberZNet 7.1.1, on macOS and on the ESP32-S31's USB host, ran the stored
+network's hold, backup and restore, scans, a sleepy end device's join and
+its polls ("Stored networks", "Sleepy devices", "Versions"). The ZB-GW03 image
 (`zrh-gw03`) runs this backend alone and has not run on hardware yet.
 
 Contents: [Target](#target) · [Versions](#versions) ·
@@ -103,7 +104,7 @@ yet this backend) confirmed:
 |---|---|---|---|---|
 | EmberZNet 6.7–6.10 | 6.7.x–6.10.x | 8 | supported | no: Tasmota's `ncp-uart-sw_6.7.8` on the ZB-GW03 V1.2 and SONOFF's ZBBridge |
 | Gecko SDK 4.0.x | 7.0.x | 8 | supported | no |
-| Gecko SDK 4.1.x, 4.2.0 | 7.1.x, 7.2.0 | 9 | supported | partly: a 7.1.1 stick ran the stored-network read and `pollHandler` ("Sleepy devices"); not in `HARDWARE_VERIFIED_VERSIONS` |
+| Gecko SDK 4.1.x, 4.2.0 | 7.1.x, 7.2.0 | 9 | supported | **yes**: a ZBT-1 on 7.1.1 (2026-12-11/12, macOS and the ESP32-S31's USB host: the held network, form/reset, a sleepy end device's join, interview and `pollHandler`, scans, backup with keys and restore, unplug/replug) |
 | Gecko SDK 4.2.1 | 7.2.1 | 10 | supported | no |
 | Gecko SDK 4.2.2–4.2.4 | 7.2.2–7.2.4 | 11 | supported | no |
 | Gecko SDK 4.3.x | 7.3.x | 12 | supported | no |

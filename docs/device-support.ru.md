@@ -762,7 +762,7 @@ Zigbee2MQTT (Node-RED, ioBroker, openHAB, MQTT discovery HA); это
 
 ### 14.11 OTA Upgrade
 
-Zigbee OTA-сервер хаба (кластер 0x0019); поведение — в [ota.md](ota.md).
+Zigbee OTA-сервер хаба (кластер 0x0019); поведение — в [ota.md](ota.ru.md).
 Запросы: `ota/status`, `settings/set`, `images/*`, `stream/*`,
 `block_data`, `upload/*`, `store/format`, `devices/*`, `start`, `abort`.
 
@@ -777,7 +777,7 @@ safeboot или второй слот) и `ncp_update` (его NCP); одно о
 ### 14.13 Мост Matter (в разработке)
 
 Устройства хаба как мостовые конечные точки Matter Aggregator по Wi-Fi
-([matter-bridge.md](matter-bridge.md)); функция `matter-bridge`, только в
+([matter-bridge.md](matter-bridge.ru.md)); функция `matter-bridge`, только в
 отладочном образе ZBBridge-PR2, тестовая аттестация. Запросы:
 `matter/status|pairing|commissioning/open|reset|config/set`.
 

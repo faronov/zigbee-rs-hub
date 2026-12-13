@@ -18,9 +18,9 @@ Zigbee 3.0 требует поддержки install code от каждого у
 - API: `network/install_code/add`, `/remove`, `/list` и
   `network/permit_join` `install_code_only` (API 1.10; на NCP zigbee-rs —
   API 1.11,
-  [device-support 14.6](device-support.md#146-network-and-hub-maintenance-api-12)).
+  [device-support 14.6](device-support.ru.md#146-обслуживание-сети-и-хаба-api-12)).
 - MQTT: `bridge/request/install_code/add` из Zigbee2MQTT
-  ([14.10](device-support.md#1410-mqtt-bridge-zigbee2mqtt-compatible-api-13)).
+  ([14.10](device-support.ru.md#1410-мост-mqtt-совместимый-с-zigbee2mqtt-api-13)).
 - Home Assistant: служба `zigbee_rs_hub.add_install_code`
   ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)).
 

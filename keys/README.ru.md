@@ -26,7 +26,7 @@ ff931767df347a7bccd14b69602d4eb7841ef8503f771248b717f4554f63c6a2
 для смены) — открытые части ключа релизов Ed25519. Им подписываются
 `release-manifest.json` и заявления об образах (`image-signatures.json`)
 релизов хаба (`hub-v*`) и релизов NCP из zigbee-rs (`ncp-v*`)
-([docs/release-signing.md](../docs/release-signing.md)). Созданы мейнтейнером
+([docs/release-signing.md](../docs/release-signing.ru.md)). Созданы мейнтейнером
 2026-12-05:
 
 | Слот | Файл | Key id | Открытый ключ (hex) |

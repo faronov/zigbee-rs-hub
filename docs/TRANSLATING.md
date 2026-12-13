@@ -52,10 +52,11 @@ python3 tools/docs_i18n_check.py --list-untranslated  # English files without a 
 - Errors (CI fails): a file listed in [`i18n-scope.txt`](i18n-scope.txt)
   without its `X.ru.md`; an `X.ru.md` without its `X.md`; a missing or
   wrong language switch or stamp line; a relative link or anchor that does
-  not resolve, in either language.
+  not resolve, in either language (a link may wrap across lines).
 - Warning (CI passes, with a `::warning::` annotation): the stamp no longer
   matches `X.md`, so the translation may be stale. Update the translation,
-  then run `--stamp` on it.
+  then run `--stamp` on it. Also a warning: an `X.ru.md` linking an English
+  file whose `.ru.md` pair exists.
 - Any English file that has an `X.ru.md` is checked as a pair, listed in
   the scope or not. [`i18n-exclude.txt`](i18n-exclude.txt) lists files
   that are never checked: the changelog, generated and vendored files.

@@ -405,8 +405,7 @@ Assistant's `ncp_update` action with a URL or a path is such an upload.
       files, and its notes say **Signed**. Done for the pre-release
       `ncp-v0.1.9-rc.1` (2026-12-10: all of the above); the stable
       `ncp-v0.1.9` is still to come;
-   2. merge this repository's; tag `hub-v0.7.0` (being prepared in #263);
-      approve `sign`; check
+   2. merge this repository's; tag `hub-v0.7.0`; approve `sign`; check
       `release-manifest.json.sig` names `9f5af66f6b888699`, the notes say
       **Signed** and the passport says "release key" for every updater
       (`release-images.py` refuses an updater whose trust marker is not

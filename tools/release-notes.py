@@ -193,7 +193,8 @@ def install_notes(m: dict) -> list[str]:
         parts = [files[r] for r in ("bootloader", "partition_table", "otadata", "safeboot", "app") if r in files]
         out.append("\n## SONOFF Zigbee Bridge Pro: lite edition with PSRAM support (untested on hardware)\n")
         out.append(f"`{b['firmware']}` for the ZBBridge-P (ESP32-D0WD-V3 with 2 MB PSRAM, 4 MB flash, Wi-Fi only, "
-                   "CC2652P1F). **Untested on hardware**: no unit has run it yet. Listed by the web flasher without "
+                   "CC2652P1F). **Untested on hardware**: one tester's unit ran 0.6.0 into a PSRAM failure after a "
+                   "software reset (fixed in #201); nothing else is confirmed. Listed by the web flasher without "
                    "an install button: the board has no USB-serial chip, so it is installed with a 3.3 V USB-UART "
                    f"adapter on its header J3 (GPIO0 held low at power-up), as [docs/zbbridge-pro.md]({doc}) "
                    "describes, after a backup of the whole flash. Its bootloader and updater are its own (Wi-Fi "

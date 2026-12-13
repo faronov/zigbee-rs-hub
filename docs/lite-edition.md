@@ -18,8 +18,8 @@ HamGeek HMG-01 Plus v1.5 (ESP32-WROOM-32, LAN8720 Ethernet, CH340C USB,
 RF-BM-2652P4I = CC2652P7; the ZigStar UZG-01 design).
 
 **With PSRAM: `zrh-zbbp`.** The SONOFF Zigbee Bridge Pro (4 MB flash,
-2 MB PSRAM, Wi-Fi only, CC2652P1F; one tester's unit ran 0.6.0,
-[zbbridge-pro.md](zbbridge-pro.md)) runs `zrh-lite-znp`'s features built
+2 MB PSRAM, Wi-Fi only, CC2652P1F; untested: one tester's unit ran 0.6.0
+into a PSRAM failure, fixed in #201, [zbbridge-pro.md](zbbridge-pro.md)) runs `zrh-lite-znp`'s features built
 with PSRAM support:
 
 - the same layout, with its own bootloader and a Wi-Fi-only updater;
@@ -52,7 +52,7 @@ the **EZSP backend alone** (gateway feature `lite-ezsp`: `lite` and
 Max's MG24 tools or a `files` region) and its own limits
 (`Resources::LITE_EZSP`, [Device caps](#device-caps)), with its own
 bootloader build and updater. The radio must run EmberZNet 6.7 or newer
-(EZSP 8 or newer; run on hardware: EZSP 9 and 13), and a network stored on
+(EZSP 8 or newer; verified on hardware: EZSP 9 and 13), and a network stored on
 it that the hub does not own stays off the air until adopted
 ([zb-gw03.md](zb-gw03.md)). Its app image is 14 KB larger than `zrh-lite-znp`'s, its
 static RAM 0.3 KB smaller. An image with both EZSP and ZRHP (the Dongle

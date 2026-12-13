@@ -9,7 +9,7 @@
 # Граница бэкенда координатора (фаза плана 4)
 
 **Состояние:** PR A–G, I, H1 (выбор бэкенда, §6) и H2 (прошивка Dongle-M
-на бэкенде EZSP, [dongle-max.md](dongle-max.md)) реализованы; J открыт.
+на бэкенде EZSP, [dongle-max.md](dongle-max.ru.md)) реализованы; J открыт.
 Документ реализует шаг 2 из [coordinator-profiles.md](coordinator-profiles.ru.md)
 §5. Проектный текст — план, сделанный на `main` 1feaac8; заметки «As
 implemented» фиксируют, где код отличается. С тех пор существуют все три

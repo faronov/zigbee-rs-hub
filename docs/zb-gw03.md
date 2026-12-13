@@ -41,8 +41,8 @@ alone** (gateway feature `lite-ezsp`):
 
 The hub's EZSP backend speaks **EZSP 8 and newer** (EmberZNet 6.7 and
 newer; `hub_ezsp::ezsp::version`, docs/ezsp-backend.md). EZSP 13
-(EmberZNet 7.4) is the version it was verified with on hardware, and
-EZSP 9 (EmberZNet 7.1.1 on another stick) has run there too; EZSP 8
+(EmberZNet 7.4) and EZSP 9 (EmberZNet 7.1.1, on other sticks) are the
+versions verified on hardware; EZSP 8
 (EmberZNet 6.7.8, Tasmota's image) is supported from the SDK sources and
 the simulator, **not yet verified on a unit**: the hub's log then says
 `EZSP 8 is supported from the SDK sources and the simulator, not yet
@@ -133,8 +133,9 @@ it goes up twice:
    every 4 KiB block. The page then asks whether to write it.
 2. **Written while it uploads again.** The hub first backs up the network
    the radio holds and keeps it, as a TI radio's update does. A radio
-   that does not answer the hub, for example one still on EmberZNet 6.x,
-   gives no backup: the page then asks to go on without one. The hub then
+   that does not answer the hub (one left in its bootloader, or one older
+   than EmberZNet 6.7, EZSP before 8, which the hub refuses) gives no
+   backup: the page then asks to go on without one. The hub then
    resets the radio into its Gecko bootloader (GPIO12 low across a GPIO13
    pulse) and takes its menu. If that fails, the radio is reset into its
    old firmware and nothing was written. Then the page uploads the file

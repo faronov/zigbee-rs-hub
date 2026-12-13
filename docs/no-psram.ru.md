@@ -37,7 +37,7 @@ RAM ESP32 с пределами `hub_core::resources::Resources::NO_PSRAM`. Об
 | Здоровье сети (`health_devices`, `health_hours`) | 256 устройств, 24 ч | 32 устройства (как карта), 6 ч | по 440 / 152 B, только RAM ([network-health.md](network-health.ru.md)) |
 | HTTP-сокеты | 7, вытеснение LRU | 3, без вытеснения | один браузер, одна интеграция, один короткий запрос |
 | Очередь WebSocket на клиента / всего | 128 / 384 KiB | 16 / 32 KiB | |
-| Ожидающие запросы на клиента / всего (`ws_in_client_bytes`) | 64 / 160 KiB | 20 / 36 KiB | место резервируется до чтения кадра: клиент, чей кадр не помещается, закрывается (1013), [device-support.md](device-support.md) 14.1 «Flow control» |
+| Ожидающие запросы на клиента / всего (`ws_in_client_bytes`) | 64 / 160 KiB | 20 / 36 KiB | место резервируется до чтения кадра: клиент, чей кадр не помещается, закрывается (1013), [device-support.md](device-support.ru.md) 14.1 «Flow control» |
 | Части снимка | 8 KiB | 4 KiB | |
 | Встроенный каталог-пример | да (~90 KB) | нет | определения берутся из хранилища каталога (шарды загружают клиенты) |
 | Мост MQTT | всегда | запускается при 48 KiB свободной памяти | `mqtt/status` называет причину отказа |
@@ -108,7 +108,7 @@ ESP32 включает ещё 30–55 KB IRAM, доступной только 3
 
 Бэкенд: EZSP для SLZB-06M (EFR32MG21, EmberZNet 6.7 или новее: EZSP 8+) и
 SLZB-06Mg24; моделям TI (SLZB-06, -06p7) нужен бэкенд ZNP, которого нет в
-`zrh-slzb06` (он работает с ZRHP и EZSP; [znp-backend.md](znp-backend.md)).
+`zrh-slzb06` (он работает с ZRHP и EZSP; [znp-backend.md](znp-backend.ru.md)).
 Путь обновления NCP (Gecko bootloader через GPIO32/33) не проверен.
 
 Раскладка flash (`firmware/slzb06/partitions.csv`, записывается по USB вместе

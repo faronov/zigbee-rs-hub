@@ -1,5 +1,5 @@
 [English](linux.md) | **Русский**
-<!-- source: linux.md sha256:3032b8c5a63c -->
+<!-- source: linux.md sha256:6258ba06847b -->
 
 # zigbee-rs-hub в Linux
 
@@ -33,7 +33,7 @@ serial-over-TCP в локальной сети. Это один статичес
 | SMLIGHT SLZB-06M, SLZB-06MG24 (и другие мосты EmberZNet: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 6.7+ (EZSP 8+) | `tcp://192.168.1.30:6638` (IP-адрес моста; имя `.local` — ниже) | `ezsp` (или `auto`) | собственная скорость моста |
 | NCP zigbee-rs (платы EFR32MG24, Silicon Labs BRD4187 через VCOM WSTK) | ZRHP | `/dev/ttyACM0` | `zrhp` (или `auto`) | 115200, `none` |
 | NCP zigbee-rs на nRF52840 DK (через виртуальный COM-порт его J-Link OB) | nRF52840, ZRHP | `/dev/serial/by-id/usb-SEGGER_J-Link_<serial>-if00` | `zrhp` (или `auto`) | 1000000, `none`; `write_chunk` `auto`: запись по 64 байта (ниже) |
-| SONOFF ZBDongle-P (и другие стики TI) | TI CC2652P/P7, CC1352P, координатор Z-Stack 3.x.0 (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (или `auto`) | 115200, `none`, рекомендуется `dtr-rts`; **экспериментально** ([docs/znp-backend.md](znp-backend.md): проверено на одном ZBDongle-P) |
+| SONOFF ZBDongle-P (и другие стики TI) | TI CC2652P/P7, CC1352P, координатор Z-Stack 3.x.0 (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (или `auto`) | 115200, `none`, рекомендуется `dtr-rts`; **экспериментально** ([docs/znp-backend.md](znp-backend.ru.md): проверено на одном ZBDongle-P) |
 | SMLIGHT SLZB-06, -06P7, UZG-01, HamGeek HMG-01 Plus (радио TI за TCP-мостом) | TI CC2652P/P7, Z-Stack 3.x.0 | `tcp://…:6638` | `znp` (или `auto`) | собственная скорость моста; **экспериментально** (хостовые тесты и стик CC2652P за локальным мостом; на этих платах ещё не запускалось) |
 
 `auto` опрашивает радио при каждом старте: проба EmberZNet (сброс ASH и
@@ -44,11 +44,11 @@ Z-Stack); ни одна ничего не записывает в радио и 
 даётся 4 с на загрузку). Ответивший бэкенд сохраняется в `ncp.json` и в
 следующий раз опрашивается первым. EmberZNet старше 6.7 (EZSP до 8, старый
 формат кадров) отвергается: обновите радио прошивальщиком производителя.
-EZSP 13 (EmberZNet 7.4.x) проверен на оборудовании, EZSP 9 (EmberZNet 7.1.1 на
-ZBT-1) там тоже работал, на macOS и в USB-порту ESP32-S31 (удерживаемая
-сеть, бэкап и восстановление, poll спящих устройств);
-остальные версии работают по исходникам SDK и на симуляторе, и сессия на
-любой версии, кроме 13, пишет в лог, что версия ещё не проверена на
+EZSP 13 (EmberZNet 7.4.x) и EZSP 9 (EmberZNet 7.1.1 на ZBT-1, на macOS и в
+USB-порту ESP32-S31: удерживаемая сеть, бэкап и восстановление, poll
+спящих устройств) проверены на оборудовании; остальные версии работают по
+исходникам SDK и на симуляторе, и сессия на любой версии, кроме 9 и 13,
+пишет в лог, что версия ещё не проверена на
 оборудовании (docs/ezsp-backend.md, «Versions»). Радио Z-Stack сообщается со
 своим `SYS_VERSION` (продукт, сборка, версия MT и транспорт: `hub/info`
 `ncp_fw`, `hub/system` `radio.detection.identity`); бэкенд ZNP работает
@@ -366,7 +366,7 @@ OS). Новый именованный том получает `/data` обра�
   снимок идёт фрагментами по 64 KiB по мере того, как клиент их забирает):
   клиент, отставший сильнее, закрывается (1013 `too far behind`) и
   подписывается снова (`Resources::HOST`,
-  [device-support.md](device-support.md) 14.1 «Flow control»).
+  [device-support.md](device-support.ru.md) 14.1 «Flow control»).
 - **`hub/info` `maintenance`:** `logs`, `reboot`, `crash`, `token_rotate`
   (если токен не задан в конфигурации), возможности бэкенда и `mqtt`. Нет в
   Linux: `firmware` (хаб обновляет пакет, образ или дополнение: `firmware/*`

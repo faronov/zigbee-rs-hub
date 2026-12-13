@@ -44,11 +44,11 @@ once before them; Z-Stack is then given the 4 s it takes to boot). The
 backend that answered is kept in `ncp.json` and asked first the next time.
 EmberZNet older than 6.7 (EZSP before 8, the legacy frame format) is
 refused: update the radio with the vendor's flasher. EZSP 13 (EmberZNet
-7.4.x) is verified on hardware, and EZSP 9 (EmberZNet 7.1.1 on a ZBT-1)
-has run there too, on macOS and on the ESP32-S31's USB port (a held
-network, a backup and a restore, sleepy devices' polls); the other
-versions run from the SDK sources and the simulator, and a session on any
-version but 13 logs that it is not yet verified on hardware
+7.4.x) and EZSP 9 (EmberZNet 7.1.1 on a ZBT-1, on macOS and on the
+ESP32-S31's USB port: a held network, a backup and a restore, sleepy
+devices' polls) are verified on hardware; the other versions run from the
+SDK sources and the simulator, and a session on any version but 9 and 13
+logs that it is not yet verified on hardware
 (docs/ezsp-backend.md "Versions"). A Z-Stack radio is reported with its
 `SYS_VERSION` (product, build, MT version and transport: `hub/info`
 `ncp_fw`, `hub/system` `radio.detection.identity`); the ZNP backend runs
