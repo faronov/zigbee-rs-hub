@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use hub_coord::install_code::{self, MAX_PENDING, PendingCode};
 use hub_coord::{
     BackendKind, BackupSink, Beacon, ChannelChange, Child, Code, CoordError, CoordStatus,
-    DiagCounter, Diagnostics, EnergyChannel, FormParams, FrameCounters, NcpLog, NcpStatus,
-    Neighbor, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder, RestoreOptions,
+    DiagCounter, Diagnostics, EnergyChannel, FormParams, FrameCounters, FwImage, FwPhase, FwSlot,
+    FwSource, FwTimings, NcpFirmware, NcpLog, NcpStatus, Neighbor, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder, RestoreOptions,
     RestoreReport, Route, TablesRead,
 };
 use zigbee_zrhp::msg::data::{ApsDataRequest, ApsDst, EvtApsDataIndication};
@@ -21,12 +21,11 @@ use super::error::{coord_error, legacy_zb_status, zb_status_text};
 use super::status::{self, Facts};
 use crate::driver::Error;
 use crate::install_key::INSTALL_KEYS;
-use crate::lifecycle::{FormRequest, Hub};
+use crate::lifecycle::{FormRequest, FwState, Hub};
 
-/// Network administration of a ZRHP NCP. NCP firmware updates
-/// ([`NetworkAdmin::firmware`]) are not offered yet: the maintenance API
-/// does not update the NCP, `hubctl` and the firmware call the [`Hub`]
-/// (coordinator boundary PR H).
+/// Network administration of a ZRHP NCP, its firmware update
+/// ([`NetworkAdmin::firmware`]: `FW_*` into the inactive A/B slot, the
+/// trial boot confirmed by the resume) included.
 #[derive(Clone)]
 pub struct ZrhpAdmin {
     hub: Hub,
@@ -436,6 +435,10 @@ impl NetworkAdmin for ZrhpAdmin {
     /// `SEC_SET_INSTALL_KEY` (an NCP with capability bit 27,
     /// `docs/install-codes.md`): the hub keeps the code too, replays it
     /// after an NCP restart and drops it at its device's Device_annce.
+    fn firmware(&self) -> Option<&dyn NcpFirmware> {
+        Some(self)
+    }
+
     fn install_code_add(&self, ieee: u64, key: [u8; 16], ttl: Duration) -> Result<(), CoordError> {
         self.hub
             .install_code_add(ieee, key, ttl)
@@ -458,6 +461,88 @@ impl NetworkAdmin for ZrhpAdmin {
 }
 
 /// The NCP's install-key table, or the hub's copy of it, is full.
+/// `FW_*` (spec 7.9) through the [`Hub`]: it keeps the activated update
+/// in its store and confirms the trial image when it resumes the network.
+impl NcpFirmware for ZrhpAdmin {
+    fn slots(&self) -> Result<Vec<FwSlot>, CoordError> {
+        let slots = self.hub.fw_slots().map_err(coord_error)?;
+        Ok(slots
+            .into_iter()
+            .map(|s| FwSlot { slot: s.slot, state: s.state, version: s.version, sha256: s.sha256 })
+            .collect())
+    }
+
+    fn preflight(&self, image: &FwImage) -> Result<(), CoordError> {
+        let session = self
+            .hub
+            .client()
+            .session()
+            .ok_or_else(|| CoordError::described(CoordError::LinkDown, "the NCP has no session"))?;
+        if !session.negotiated.has(caps::NCP_FW_UPDATE) {
+            return Err(CoordError::described(CoordError::Unsupported, "the NCP does not offer FW_* (no NCP_FW_UPDATE)"));
+        }
+        let slot_size = session.info.as_ref().and_then(|i| crate::lifecycle::ncp_slot_size(i.flash_size));
+        if let Some(max) = slot_size.filter(|max| image.size > *max) {
+            return Err(CoordError::described(
+                CoordError::Unsupported,
+                format!("an image of {} B does not fit the NCP's slot of {max} B", image.size),
+            ));
+        }
+        if matches!(self.hub.status().fw, FwState::Staging { .. } | FwState::Verifying { .. } | FwState::Activated { .. }) {
+            return Err(CoordError::described(CoordError::Busy, "an NCP update is under way"));
+        }
+        let slots = self.hub.fw_slots().map_err(coord_error)?;
+        if crate::fw::running(&slots).is_some_and(|r| r.state == crate::fw::slot_state::RUNNING_TRIAL) {
+            return Err(CoordError::described(
+                CoordError::Busy,
+                "the NCP runs a trial image that is not confirmed yet (its other slot is the rollback target)",
+            ));
+        }
+        Ok(())
+    }
+
+    fn update(&self, image: &FwImage, src: &mut dyn FwSource) -> Result<u8, CoordError> {
+        struct Src<'a>(&'a mut dyn FwSource);
+        impl crate::fw::FwSource for Src<'_> {
+            fn read_at(&mut self, offset: u32, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.0.read_at(offset, buf)
+            }
+        }
+        let image = crate::fw::FwImage {
+            size: image.size,
+            sha256: image.sha256,
+            version: image.version,
+            format: image.format,
+            flags: image.flags,
+        };
+        self.hub.fw_update(&image, &mut Src(src)).map_err(coord_error)
+    }
+
+    fn confirm(&self) -> Result<(), CoordError> {
+        self.hub.fw_confirm().map_err(coord_error)
+    }
+
+    fn pending(&self) -> FwPhase {
+        match self.hub.status().fw {
+            FwState::Idle => FwPhase::Idle,
+            FwState::Staging { written, total } => FwPhase::Staging { written, total },
+            FwState::Verifying { total } => FwPhase::Verifying { total },
+            FwState::Activated { version } => FwPhase::Activated { version },
+            FwState::Confirmed { version } => FwPhase::Confirmed { version },
+            FwState::RolledBack { expected, running } => FwPhase::RolledBack { expected, running },
+            FwState::Failed(why) => FwPhase::Failed(why),
+        }
+    }
+
+    fn abort(&self) -> Result<(), CoordError> {
+        self.hub.fw_abort().map_err(coord_error)
+    }
+
+    fn timings(&self) -> FwTimings {
+        self.hub.fw_timings()
+    }
+}
+
 fn table_full(hub: &Hub) -> CoordError {
     let (waiting, limit) = (hub.install_codes().len(), hub.install_code_capacity());
     if waiting < limit {

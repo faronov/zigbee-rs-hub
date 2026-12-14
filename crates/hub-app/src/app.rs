@@ -503,6 +503,9 @@ pub struct App {
     radio: Option<Arc<dyn RadioControl>>,
     developer: Arc<AtomicBool>,
     inbound: Arc<Inbound>,
+    /// The backend's administration (its NCP firmware update for the
+    /// platform's job threads: [`crate::ncpfw`]).
+    net: Arc<dyn NetworkAdmin>,
 }
 
 fn endpoint_config(e: &EndpointRecord) -> EndpointConfig {
@@ -595,6 +598,7 @@ impl App {
         ));
         let endpoints = BackendConfig { endpoints: vec![endpoint_config(&cfg.endpoint)] };
         let (coord, net) = (backend.coordinator)(endpoints, events.clone());
+        let admin = net.clone();
         let records = backend.kv;
         let kind = backend.kind;
         #[cfg(feature = "remote-radio")]
@@ -628,7 +632,14 @@ impl App {
             app_thread(parts, rx, stop)
         })
         .expect("hub-app thread");
-        App { tx, status, stopped, next_session: Arc::new(AtomicU32::new(1)), web, radio: backend.radio, developer, inbound }
+        App { tx, status, stopped, next_session: Arc::new(AtomicU32::new(1)), web, radio: backend.radio, developer, inbound, net: admin }
+    }
+
+    /// The backend's network administration, for a platform's job threads
+    /// (its NCP firmware update, [`NetworkAdmin::firmware`]). The app's own
+    /// maintenance requests go through the app thread's jobs instead.
+    pub fn network_admin(&self) -> Arc<dyn NetworkAdmin> {
+        self.net.clone()
     }
 
     /// The backend's Wi-Fi coexistence control (the firmware's Wi-Fi

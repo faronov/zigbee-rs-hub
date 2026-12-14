@@ -179,6 +179,7 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     log::info!("host store: {} ({:?})", journal.display(), store.stats());
 
     let started = radio::start(cfg, &data, store, rng.clone())?;
+    let zrhp_radio = started.info.kind == hub_coord::BackendKind::Zrhp;
     let info = started.info.clone();
     let status: Arc<dyn Fn() -> serde_json::Value + Send + Sync> = Arc::new(move || info.status());
     let info = started.info.clone();
@@ -192,13 +193,20 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     );
     // The full catalog by default; downloaded by the hub itself (HTTPS
     // with the pinned roots) unless built without `https` (MIPS).
+    #[cfg(feature = "https")]
+    let fetch = hub_host::https::Https::setup(concat!("zigbee-rs-hub/", env!("CARGO_PKG_VERSION")));
+    // The same client downloads NCP releases (`ncp/update/online`).
+    #[cfg(feature = "https")]
+    let ncp_fetch = Some(hub_app::catalog::FetchSetup {
+        fetch: fetch.fetch.clone(),
+        stack: fetch.stack,
+    });
+    #[cfg(not(feature = "https"))]
+    let ncp_fetch: Option<hub_app::catalog::FetchSetup> = None;
     let catalog = CatalogSetup {
         extra_keys: cfg.catalog_key.into_iter().collect(),
         #[cfg(feature = "https")]
-        fetch: Some(hub_host::https::Https::setup(concat!(
-            "zigbee-rs-hub/",
-            env!("CARGO_PKG_VERSION")
-        ))),
+        fetch: Some(fetch),
         ..CatalogSetup::new(Arc::new(Mutex::new(flash)))
     };
     let ota_flash = if cfg.ota_store_mb > 0 {
@@ -237,7 +245,18 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     for h in hooks::unsupported() {
         app.add_hook(Box::new(h));
     }
-    app.add_hook(Box::new(hooks::Ncp(ncp_status)));
+    // A ZRHP radio (a zigbee-rs NCP on USB) is updated over its own link
+    // (`FW_*`); the other backends' radios are not updated here.
+    if zrhp_radio {
+        app.add_hook(Box::new(hub_app::ncpfw::Hook::new(
+            &app,
+            None,
+            ncp_fetch,
+            Some(ncp_status),
+        )));
+    } else {
+        app.add_hook(Box::new(hooks::Ncp(ncp_status)));
+    }
     #[cfg(feature = "sim")]
     if let Some(h) = hub_host::simdev::SimHook::new() {
         app.add_hook(Box::new(h));

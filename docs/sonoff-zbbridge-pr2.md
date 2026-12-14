@@ -202,8 +202,11 @@ bridge mode `flow on|off`, `gpio` and `gpio 15|16 high|low|in|pu|pd`
 
 The hub talks ZRHP to a zigbee-rs NCP; SONOFF's RCP speaks spinel. The
 hub's H2 updater (`ncp/update/*`, the web UI's Settings › Zigbee radio
-firmware) replaces it through the H2's ROM loader over the same UART. The
-PR2's H2 needs:
+firmware) replaces it through the H2's ROM loader over the same UART. Once
+the H2 runs a zigbee-rs NCP, updates go over its own link instead (`FW_*`,
+the release's `…-fw-signed.bin`: the H2 keeps running, the hub does not
+restart; [ncp-update.md](ncp-update.md)); the ROM loader stays the
+recovery path. The PR2's H2 needs:
 
 - **the 2 MB layout** (zigbee-rs feature `flash-2mb`: two 896 KiB slots,
   `zbnv` at 0x1D0000). The Thread BR board's release image (`h2-br`) is

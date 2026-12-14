@@ -394,15 +394,62 @@ pub struct ManifestBoard {
     pub version: String,
     /// The board's app file.
     pub app: AppFile,
+    /// A zigbee-rs NCP's in-band update file (`fw_update.file`: the app
+    /// in its signed envelope, ZRHP `FW_*`), if the release has one.
+    pub fw_update: Option<AppFile>,
+    /// Its version word (`fw_update.version_word`, `0xMMmmrrrr`).
+    pub fw_version_word: Option<u32>,
+}
+
+/// Which file of a board a check offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Want {
+    /// The board's app (`files.app`).
+    #[default]
+    App,
+    /// A zigbee-rs NCP's in-band update file (`fw_update.file`).
+    FwUpdate,
+}
+
+fn app_file(j: &mut Json<'_>, bad: &mut Option<String>) -> Result<Option<AppFile>, String> {
+    let (mut name, mut size, mut sha) = (None, None, None);
+    j.object(&mut |k, j| match k {
+        "name" => j.opt_string().map(|v| name = v.map(Cow::into_owned)),
+        "size" => j.u64().map(|v| size = u32::try_from(v).ok()),
+        "sha256" => j.opt_string().map(|v| sha = v.map(Cow::into_owned)),
+        _ => j.skip(),
+    })?;
+    match (name, size, sha.as_deref().and_then(unhex32)) {
+        (Some(name), Some(size), Some(sha256)) => Ok(Some(AppFile { name, size, sha256 })),
+        (name, _, _) => {
+            *bad = Some(format!(
+                "{}: no size or a bad sha256",
+                name.unwrap_or_default()
+            ));
+            Ok(None)
+        }
+    }
 }
 
 /// The entry of `board` in a manifest.
 pub fn manifest_board(manifest: &[u8], board: &str) -> Result<ManifestBoard, String> {
-    let (mut tag, mut version, mut found) = (
-        String::new(),
-        String::new(),
-        None::<(Option<String>, Option<AppFile>)>,
+    manifest_board_for(manifest, board, Want::App)
+}
+
+/// [`manifest_board`] for the file `want` names (an `App`'s is required,
+/// a `FwUpdate`'s too).
+pub fn manifest_board_for(
+    manifest: &[u8],
+    board: &str,
+    want: Want,
+) -> Result<ManifestBoard, String> {
+    type Found = (
+        Option<String>,
+        Option<AppFile>,
+        Option<AppFile>,
+        Option<u32>,
     );
+    let (mut tag, mut version, mut found) = (String::new(), String::new(), None::<Found>);
     let mut bad: Option<String> = None;
     Json::new(manifest)
         .object(&mut |k, j| match k {
@@ -413,64 +460,65 @@ pub fn manifest_board(manifest: &[u8], board: &str) -> Result<ManifestBoard, Str
                 .opt_string()
                 .map(|v| version = v.map(Cow::into_owned).unwrap_or_default()),
             "boards" => j.array(&mut |j| {
-                let (mut id, mut app_version, mut app) = (None, None, None);
+                let (mut id, mut app_version, mut app, mut fw, mut word) =
+                    (None, None, None, None, None);
                 j.object(&mut |k, j| match k {
                     "id" => j.opt_string().map(|v| id = v.map(Cow::into_owned)),
                     "app_version" => j.opt_string().map(|v| app_version = v.map(Cow::into_owned)),
                     "files" => j.object(&mut |k, j| match k {
-                        "app" if j.peek() == Some(b'{') => {
-                            let (mut name, mut size, mut sha) = (None, None, None);
-                            j.object(&mut |k, j| match k {
-                                "name" => j.opt_string().map(|v| name = v.map(Cow::into_owned)),
-                                "size" => j.u64().map(|v| size = u32::try_from(v).ok()),
-                                "sha256" => j.opt_string().map(|v| sha = v.map(Cow::into_owned)),
-                                _ => j.skip(),
-                            })?;
-                            match (name, size, sha.as_deref().and_then(unhex32)) {
-                                (Some(name), Some(size), Some(sha256)) => {
-                                    app = Some(AppFile { name, size, sha256 })
-                                }
-                                (name, _, _) => {
-                                    bad = Some(format!(
-                                        "{}: no size or a bad sha256",
-                                        name.unwrap_or_default()
-                                    ))
-                                }
-                            }
-                            Ok(())
-                        }
+                        "app" if j.peek() == Some(b'{') => app_file(j, &mut bad).map(|f| app = f),
+                        _ => j.skip(),
+                    }),
+                    "fw_update" if j.peek() == Some(b'{') => j.object(&mut |k, j| match k {
+                        "file" if j.peek() == Some(b'{') => app_file(j, &mut bad).map(|f| fw = f),
+                        "version_word" => j.opt_string().map(|v| {
+                            word = v.and_then(|w| {
+                                u32::from_str_radix(w.trim_start_matches("0x"), 16).ok()
+                            })
+                        }),
                         _ => j.skip(),
                     }),
                     _ => j.skip(),
                 })?;
                 if id.as_deref() == Some(board) && found.is_none() {
-                    found = Some((app_version, app));
+                    found = Some((app_version, app, fw, word));
                 }
                 Ok(())
             }),
             _ => j.skip(),
         })
         .map_err(|e| format!("{MANIFEST}: {e}"))?;
-    let (app_version, app) = found.ok_or_else(|| {
-        format!(
-            "{}: no board {board}",
-            if tag.is_empty() { MANIFEST } else { &tag }
-        )
-    })?;
+    let name = || {
+        if tag.is_empty() {
+            MANIFEST.to_string()
+        } else {
+            tag.clone()
+        }
+    };
+    let (app_version, app, fw_update, fw_version_word) =
+        found.ok_or_else(|| format!("{}: no board {board}", name()))?;
     let app = app.ok_or_else(|| {
-        bad.unwrap_or_else(|| {
-            format!(
-                "{}: no app file for {board}",
-                if tag.is_empty() { MANIFEST } else { &tag }
-            )
-        })
+        bad.clone()
+            .unwrap_or_else(|| format!("{}: no app file for {board}", name()))
     })?;
+    if want == Want::FwUpdate && fw_update.is_none() {
+        return Err(format!(
+            "{}: no in-band update file (fw_update) for {board}",
+            name()
+        ));
+    }
     // The release's plain version (`0.4.5`; a hub board's `app_version` is `tbr-hub-0.4.5`).
     let version = Some(version)
         .filter(|v| !v.is_empty())
         .or(app_version)
         .unwrap_or_default();
-    Ok(ManifestBoard { tag, version, app })
+    Ok(ManifestBoard {
+        tag,
+        version,
+        app,
+        fw_update,
+        fw_version_word,
+    })
 }
 
 /// A GitHub release as the API describes it.
@@ -611,8 +659,24 @@ fn offer(
     notes_url: String,
     signature: Signature,
 ) -> Offer {
+    offer_for(spec, tag, m, url, notes_url, signature, Want::App)
+}
+
+fn offer_for(
+    spec: &Spec<'_>,
+    tag: String,
+    m: ManifestBoard,
+    url: String,
+    notes_url: String,
+    signature: Signature,
+    want: Want,
+) -> Offer {
     let current = spec.current.map(str::to_string);
     let newer = current.as_deref().is_none_or(|c| newer(c, &m.version));
+    let file = match want {
+        Want::FwUpdate => m.fw_update.unwrap_or(m.app),
+        Want::App => m.app,
+    };
     Offer {
         tag,
         version: m.version,
@@ -620,10 +684,10 @@ fn offer(
         newer,
         notes_url,
         file: File {
-            name: m.app.name,
+            name: file.name,
             url,
-            size: m.app.size,
-            sha256: m.app.sha256,
+            size: file.size,
+            sha256: file.sha256,
         },
         signature,
     }
@@ -647,13 +711,24 @@ pub fn check_direct(
     spec: &Spec<'_>,
     keys: &[[u8; 32]],
 ) -> Result<Offer, String> {
+    check_direct_for(f, base, spec, keys, Want::App)
+}
+
+/// [`check_direct`] offering the board's file `want` names.
+pub fn check_direct_for(
+    f: &dyn Fetch,
+    base: &str,
+    spec: &Spec<'_>,
+    keys: &[[u8; 32]],
+    want: Want,
+) -> Result<Offer, String> {
     let dl = |tag: &str, name: &str| format!("{base}/download/{tag}/{name}");
     let manifest_url = match spec.tag {
         Some(tag) => dl(tag, MANIFEST),
         None => format!("{base}/latest/download/{MANIFEST}"),
     };
     let manifest = f.get_all(&manifest_url, "application/octet-stream", MANIFEST_MAX)?;
-    let m = manifest_board(&manifest, spec.board)?;
+    let m = manifest_board_for(&manifest, spec.board, want)?;
     let tag = if m.tag.is_empty() {
         spec.tag.unwrap_or_default().to_string()
     } else {
@@ -675,9 +750,13 @@ pub fn check_direct(
     };
     let signature =
         verify_manifest(&manifest, sig.as_deref(), keys).map_err(|e| format!("{tag}: {e}"))?;
-    let url = dl(&tag, &m.app.name);
+    let name = match want {
+        Want::App => &m.app.name,
+        Want::FwUpdate => &m.fw_update.as_ref().map_or(&m.app, |f| f).name,
+    };
+    let url = dl(&tag, name);
     let notes_url = format!("{base}/tag/{tag}");
-    Ok(offer(spec, tag, m, url, notes_url, signature))
+    Ok(offer_for(spec, tag, m, url, notes_url, signature, want))
 }
 
 #[cfg(test)]
