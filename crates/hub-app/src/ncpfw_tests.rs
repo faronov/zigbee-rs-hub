@@ -303,6 +303,37 @@ fn the_hook_refuses_before_sending_then_installs() {
     end(app, r);
 }
 
+/// An NCP whose session is down for now (a link resync, a restart) is
+/// waited for: no reason for the recovery path, which checks neither the
+/// version policy nor the NCP's signature. The update runs once it answers.
+#[test]
+fn a_session_not_ready_for_now_is_waited_for() {
+    let (app, r) = start(true);
+    let set = staged(&signed_file((0, 1, 1)));
+    r.sim.with(|s| s.stuck = true);
+    r.sim.reboot();
+    let net = app.network_admin();
+    let t = std::time::Instant::now();
+    while net.status().is_some_and(|s| s.session == SessionState::Ready) && t.elapsed() < T {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    match choose(&*net, &set) {
+        Method::Wait(why) => assert!(why.contains("does not answer"), "{why}"),
+        m => panic!("{m:?}"),
+    }
+    let sim = r.sim.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        sim.with(|s| s.stuck = false);
+        sim.reboot();
+    });
+    let job = job();
+    let m = run(&app, &set, &Opts::default(), &job).unwrap();
+    assert!(m.contains("confirmed"), "{m}");
+    assert_eq!(r.sim.state().running, 1);
+    end(app, r);
+}
+
 #[test]
 fn an_ncp_of_another_board_is_not_updated_over_fw() {
     let r = rig_with(Store::volatile(), |s| s.with(|s| s.product = PRODUCT.as_bytes().to_vec()));

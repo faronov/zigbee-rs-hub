@@ -332,6 +332,9 @@ struct StartOpts {
     /// `auto`, `zrhp` or `rom`.
     method: &'static str,
     zrhp: Opts,
+    /// `auto` waited for the NCP already ([`ncpfw::SESSION_WAIT`]): an NCP
+    /// still not answering takes the ROM loader.
+    waited: bool,
 }
 
 impl StartOpts {
@@ -349,30 +352,72 @@ impl StartOpts {
             restore: flag("restore", true),
             method,
             zrhp: Opts::from_request(req),
+            waited: false,
         })
     }
 }
 
-/// How `ncp/update/start` installs the staged set: `Some(why not FW_*)` for
-/// the ROM loader, `None` for `FW_*`.
-fn method(o: &StartOpts) -> Result<Option<String>, ApiError> {
+/// How `ncp/update/start` installs the staged set.
+enum Pick {
+    /// Over `FW_*` (the job waits for a session resyncing).
+    Zrhp,
+    /// Through the ROM loader, for this reason.
+    Rom(String),
+    /// `auto` with the NCP not answering for now: wait, then choose again.
+    Wait(String),
+}
+
+/// `auto` takes the ROM loader only for a lasting reason (no
+/// `NCP_FW_UPDATE`, another product, board or chip, the app file staged,
+/// no session for [`ncpfw::SESSION_WAIT`]); a link resync or an NCP
+/// restarting is waited for.
+fn method(o: &StartOpts) -> Result<Pick, ApiError> {
     let has_fw = staging(|s| s.fw_update().is_some());
     if o.method == "rom" || !has_fw {
         if o.method == "zrhp" {
             return Err(api("unsupported", "FW_* takes the in-band update file (…-fw-signed.bin, part fw_update): none is staged"));
         }
-        return Ok(Some(if has_fw { "the ROM loader was asked for".into() } else { "the staged file is the app".into() }));
+        return Ok(Pick::Rom(if has_fw { "the ROM loader was asked for".into() } else { "the staged file is the app".into() }));
     }
     let app = crate::APP.get().ok_or_else(|| api("invalid_state", "the hub is not running"))?;
     let net = app.network_admin();
     match staging(|s| ncpfw::choose(&*net, s)) {
-        Method::Zrhp(_) => Ok(None),
+        Method::Zrhp(_) => Ok(Pick::Zrhp),
+        // The job waits for the session itself.
+        Method::Wait(_) if o.method == "zrhp" => Ok(Pick::Zrhp),
+        Method::Wait(why) if o.waited => Ok(Pick::Rom(format!("{why} for {} s", ncpfw::SESSION_WAIT.as_secs()))),
+        Method::Wait(why) => Ok(Pick::Wait(why)),
         Method::Recovery(why) if o.method == "zrhp" => Err(api("unsupported", format!("not over FW_*: {why}"))),
-        Method::Recovery(why) => {
-            warn!("ncp: not over FW_* ({why}): through the ROM loader");
-            Ok(Some(why))
-        }
+        Method::Recovery(why) => Ok(Pick::Rom(why)),
     }
+}
+
+/// `auto` with the NCP not answering for now: waits for its session (on a
+/// thread), then chooses again; an NCP still not answering takes the ROM
+/// loader.
+fn start_waiting(mut o: StartOpts, why: String) -> Result<J, ApiError> {
+    if JOB.lock().unwrap().running || !ZJOB.start("staged".into(), 0) {
+        return Err(api("busy", "the H2 is being updated"));
+    }
+    ZJOB.phase("waiting for the NCP");
+    warn!("ncp: {why}: waiting up to {} s before choosing FW_* or the ROM loader", ncpfw::SESSION_WAIT.as_secs());
+    let spawned = crate::update::spawn("ncp-wait", 8 * 1024, Box::new(move || {
+        if let Some(app) = crate::APP.get() {
+            let net = app.network_admin();
+            let _ = ncpfw::wait_ready(&*net, crate::board::NCP_TARGET, ncpfw::SESSION_WAIT);
+        }
+        // The job slot is this request's: free it for the start.
+        ZJOB.pause("waited", "waited for the NCP".into());
+        o.waited = true;
+        if let Err(e) = start_checked(o) {
+            ZJOB.end(&Err(e.message.clone()), Default::default());
+        }
+    }));
+    if let Err(e) = spawned {
+        ZJOB.end(&Err(format!("thread: {e}")), Default::default());
+        return Err(api("failed", format!("thread: {e}")));
+    }
+    Ok(json!({"state": "waiting", "method": "auto", "why": why}))
 }
 
 /// The update over the H2's own link, on a thread (the staged set is the
@@ -460,11 +505,14 @@ fn start_checked(o: StartOpts) -> Result<J, ApiError> {
     if staging(|s| s.app().is_none()) {
         return Err(api("not_found", "no H2 image staged: upload one first (ncp/update/begin, chunk, end)"));
     }
-    let why_not = method(&o)?;
-    if why_not.is_none() {
-        return start_zrhp(o);
+    match method(&o)? {
+        Pick::Zrhp => start_zrhp(o),
+        Pick::Rom(why) => {
+            warn!("ncp: not over FW_* ({why}): through the ROM loader");
+            start_rom(o)
+        }
+        Pick::Wait(why) => start_waiting(o, why),
     }
-    start_rom(o)
 }
 
 fn start_rom(o: StartOpts) -> Result<J, ApiError> {
@@ -472,6 +520,15 @@ fn start_rom(o: StartOpts) -> Result<J, ApiError> {
     let kind = kind.ok_or_else(|| api("not_found", "no H2 image staged: upload one first (ncp/update/begin, chunk, end)"))?;
     if staging(|s| s.uploading().is_some()) {
         return Err(api("busy", "an upload is in progress"));
+    }
+    // The in-band update file through the ROM loader: the version policy of
+    // FW_* all the same (the ROM loader checks no version, and the NCP's
+    // own check of FW_BEGIN does not run). An NCP that does not answer has
+    // no version to compare.
+    if let Some(offered) = staging(|s| s.fw_update().map(|(_, e)| e.version_word())) {
+        let running = hub().and_then(|h| h.status().ncp.map(|n| n.negotiated.fw.clone()));
+        let running = running.as_deref().and_then(ncpfw::version_word);
+        ncpfw::version_check(running, offered, &o.zrhp)?;
     }
     if kind != Kind::Zrhp && !o.foreign {
         return Err(api(

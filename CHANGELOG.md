@@ -33,7 +33,15 @@ install instructions and the list of merged pull requests. A pre-release
   - The Linux hub and `hubctl serve` have the same `ncp/update/*` for a
     zigbee-rs radio.
 - The hub confirms a trial NCP image only if its NWK frame counter is not
-  below the one before the activation.
+  below the one before the activation, and only with the network it owns
+  back (or with no network of its own). A trial image that comes back
+  without the hub's network, with another network, or with one the hub
+  only observes is left to roll back, and the update reports why.
+- `method` `auto` takes the ROM loader only for a lasting reason (no
+  `FW_*`, another product, board or chip, no answer for 30 seconds). A
+  link that is resynchronising is waited for. The web UI asks for `zrhp`
+  when the radio takes `FW_*`. The in-band update file is held to the
+  same version rule on the ROM-loader path.
 
 ## 0.7.0 (2026-12-13)
 

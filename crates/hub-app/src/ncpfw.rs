@@ -156,31 +156,85 @@ fn zrhp_chip(chip: u8) -> Option<u16> {
     }
 }
 
+/// Why the running NCP takes no `FW_*` now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotReady {
+    /// For the API.
+    pub why: String,
+    /// A state that passes (a session resyncing, resuming, the NCP
+    /// restarting): wait for it ([`wait_ready`]) rather than take the
+    /// recovery path. Otherwise the NCP cannot take `FW_*` as it is (no
+    /// `NCP_FW_UPDATE`, another product, board or chip, no common
+    /// protocol).
+    pub transient: bool,
+}
+
+impl NotReady {
+    fn transient(why: String) -> Self {
+        NotReady { why, transient: true }
+    }
+
+    fn permanent(why: String) -> Self {
+        NotReady { why, transient: false }
+    }
+}
+
+/// How long a session that is not ready (a link resync, the NCP
+/// restarting) is waited for before the NCP counts as not answering.
+pub const SESSION_WAIT: Duration = Duration::from_secs(30);
+
 /// Whether the NCP running now takes `FW_*` for `target` (no I/O): the
 /// running NCP, or why not.
-pub fn zrhp_ready(net: &dyn NetworkAdmin, target: &Target) -> Result<Running, String> {
-    let st = net.status().ok_or("the backend reports no NCP status")?;
+pub fn zrhp_check(net: &dyn NetworkAdmin, target: &Target) -> Result<Running, NotReady> {
     if net.firmware().is_none() {
-        return Err("this backend updates no NCP over its link".into());
+        return Err(NotReady::permanent("this backend updates no NCP over its link".into()));
     }
-    if st.session != SessionState::Ready {
-        return Err(format!("the NCP does not answer the hub (session {:?})", st.session));
+    let st = net.status().ok_or_else(|| NotReady::transient("the backend reports no NCP status".into()))?;
+    match st.session {
+        SessionState::Ready => {}
+        SessionState::Incompatible | SessionState::Stopped => {
+            return Err(NotReady::permanent(format!("the NCP does not answer the hub (session {:?})", st.session)));
+        }
+        s => return Err(NotReady::transient(format!("the NCP does not answer the hub (session {s:?})"))),
     }
-    let ncp = st.ncp.as_ref().ok_or("the NCP has not described itself")?;
+    let ncp = st.ncp.as_ref().ok_or_else(|| NotReady::transient("the NCP has not described itself".into()))?;
     let running = Running { fw: ncp.fw.clone(), version: version_word(&ncp.fw), board: ncp.board.clone() };
     if st.caps.as_ref().and_then(|c| c.fw_update) != Some(FwUpdateMethod::ZrhpAb) {
-        return Err(format!("the NCP ({}) does not offer FW_* (no NCP_FW_UPDATE)", ncp.fw));
+        return Err(NotReady::permanent(format!("the NCP ({}) does not offer FW_* (no NCP_FW_UPDATE)", ncp.fw)));
     }
     if ncp.product != PRODUCT {
-        return Err(format!("the NCP is {:?}, not a zigbee-rs NCP", ncp.product));
+        return Err(NotReady::permanent(format!("the NCP is {:?}, not a zigbee-rs NCP", ncp.product)));
     }
     if !target.boards.iter().any(|b| *b == ncp.board.as_bytes()) {
-        return Err(format!("the NCP is built for {:?}, not {}", ncp.board, target.name));
+        return Err(NotReady::permanent(format!("the NCP is built for {:?}, not {}", ncp.board, target.name)));
     }
     if zrhp_chip(ncp.chip).is_some_and(|c| c != target.chip) {
-        return Err(format!("the NCP reports another chip (ZRHP chip {}) than {}", ncp.chip, target.name));
+        return Err(NotReady::permanent(format!(
+            "the NCP reports another chip (ZRHP chip {}) than {}",
+            ncp.chip, target.name
+        )));
     }
     Ok(running)
+}
+
+/// [`zrhp_check`], its reason only.
+pub fn zrhp_ready(net: &dyn NetworkAdmin, target: &Target) -> Result<Running, String> {
+    zrhp_check(net, target).map_err(|e| e.why)
+}
+
+/// [`zrhp_check`] until it is ready or not for a lasting reason, or `max`
+/// passed (then the transient reason, as the NCP not answering for `max`).
+pub fn wait_ready(net: &dyn NetworkAdmin, target: &Target, max: Duration) -> Result<Running, NotReady> {
+    let t0 = Instant::now();
+    loop {
+        match zrhp_check(net, target) {
+            Err(e) if e.transient && t0.elapsed() < max => std::thread::sleep(Duration::from_millis(250)),
+            Err(e) if e.transient => {
+                return Err(NotReady::transient(format!("{} for {} s", e.why, max.as_secs())));
+            }
+            r => return r,
+        }
+    }
 }
 
 /// How a staged image goes onto the NCP.
@@ -188,7 +242,13 @@ pub fn zrhp_ready(net: &dyn NetworkAdmin, target: &Target) -> Result<Running, St
 pub enum Method {
     /// Over the NCP's own link: `FW_*` into its other slot.
     Zrhp(Running),
-    /// Not over `FW_*`, for this reason: the platform's recovery path.
+    /// Not now, for a reason that passes (a link resync, the NCP
+    /// restarting): wait ([`wait_ready`]), then choose again. Not a reason
+    /// for the recovery path, which checks neither the version policy nor
+    /// the NCP's signature.
+    Wait(String),
+    /// Not over `FW_*`, for this lasting reason: the platform's recovery
+    /// path.
     Recovery(String),
 }
 
@@ -197,6 +257,7 @@ impl Method {
     pub fn as_str(&self) -> &'static str {
         match self {
             Method::Zrhp(_) => "zrhp",
+            Method::Wait(_) => "auto",
             Method::Recovery(_) => "rom",
         }
     }
@@ -208,9 +269,10 @@ pub fn choose(net: &dyn NetworkAdmin, set: &Staging) -> Method {
     if set.fw_update().is_none() {
         return Method::Recovery("the staged file is an app (…-app.bin): FW_* takes the signed in-band update file (…-fw-signed.bin)".into());
     }
-    match zrhp_ready(net, set.target()) {
+    match zrhp_check(net, set.target()) {
         Ok(r) => Method::Zrhp(r),
-        Err(why) => Method::Recovery(why),
+        Err(NotReady { why, transient: true }) => Method::Wait(why),
+        Err(NotReady { why, .. }) => Method::Recovery(why),
     }
 }
 
@@ -403,7 +465,16 @@ fn run_inner(app: &App, net: &dyn NetworkAdmin, set: &Staging, opts: &Opts, job:
     job.phase("checking");
     let (staged, envelope) = set.fw_update().ok_or("no in-band update file (fw_update) staged")?;
     let fw = net.firmware().ok_or("this backend updates no NCP over its link")?;
-    let running = zrhp_ready(net, set.target())?;
+    let running = match zrhp_check(net, set.target()) {
+        Err(e) if e.transient => {
+            // A link resync or an NCP restarting: not a reason to fail.
+            job.phase("waiting for the NCP");
+            warn!("ncp fw: {}: waiting up to {} s", e.why, SESSION_WAIT.as_secs());
+            wait_ready(net, set.target(), SESSION_WAIT).map_err(|e| e.why)?
+        }
+        r => r.map_err(|e| e.why)?,
+    };
+    job.phase("checking");
     // The running slot's version is the NCP's own word for it.
     let slots = fw.slots().map_err(|e| format!("FW_GET_SLOTS: {e}"))?;
     let run_slot = slots.iter().find(|s| matches!(s.state, 1 | 2)).copied();

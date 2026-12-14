@@ -1034,8 +1034,20 @@ impl Hub {
             self.update(|s| s.counters = read);
         }
         if negotiated.has(caps::NCP_FW_UPDATE) {
-            let networked = ownership == Ownership::Owned;
-            self.check_firmware(networked || network_state == 0, networked.then_some(fc))?;
+            // A trial image is confirmed only with the hub's network back
+            // (owned, its frame counter checked) or when the hub has no
+            // network of its own. An NCP that boots without the network the
+            // store holds (lost), with another one (mismatch) or with one
+            // the hub only observes is not confirmed: it rolls back.
+            let confirm = match &ownership {
+                Ownership::Owned => Ok(Some(fc)),
+                Ownership::NoNetwork => Ok(None),
+                Ownership::Lost => Err("the NCP has no network but the hub owns one"),
+                Ownership::Mismatch(_) => Err("the NCP runs a network other than the hub's"),
+                Ownership::Observed => Err("the hub does not own the NCP's network"),
+                _ => Err("the hub's network did not resume"),
+            };
+            self.check_firmware(confirm)?;
         }
         Ok(())
     }
@@ -1123,9 +1135,11 @@ impl Hub {
         }
     }
 
-    /// `nwk_fc`: `None` without a network the hub owns; else the NCP's
-    /// NWK frame counter now (`None`: not read).
-    fn check_firmware(&self, may_confirm: bool, nwk_fc: Option<Option<u32>>) -> Result<(), Error> {
+    /// `confirm`: whether a trial image may be confirmed. `Ok(None)`: the
+    /// hub has no network of its own; `Ok(Some(fc))`: the hub's network is
+    /// back with the NCP's NWK frame counter `fc` (`None`: not read);
+    /// `Err(why)`: not confirmed (the trial rolls back).
+    fn check_firmware(&self, confirm: Result<Option<Option<u32>>, &str>) -> Result<(), Error> {
         let c = &self.inner.client;
         let slots = match fw::slots(c, self.opts(Duration::from_secs(5))) {
             Ok(s) => s,
@@ -1165,11 +1179,11 @@ impl Hub {
                         warn!("hub: trial image 0x{:08X} (slot {}) running, held unconfirmed", run.version, run.slot);
                         return Ok(());
                     }
-                    if !may_confirm {
-                        self.note_error("trial image running but the network did not resume; not confirming".into());
-                        return Ok(());
-                    }
-                    if let Some(why) = self.fc_refusal(nwk_fc) {
+                    let refusal = match confirm {
+                        Err(why) => Some(why.to_string()),
+                        Ok(nwk_fc) => self.fc_refusal(nwk_fc),
+                    };
+                    if let Some(why) = refusal {
                         let why = format!(
                             "trial image 0x{:08X} not confirmed: {why}; it rolls back at its next reset or when its trial window ends",
                             run.version
@@ -1191,7 +1205,7 @@ impl Hub {
                 }
             }
             _ if run.state == slot_state::RUNNING_TRIAL => {
-                if self.inner.policy.confirm_foreign_trial && may_confirm && self.fc_refusal(nwk_fc).is_none() {
+                if self.inner.policy.confirm_foreign_trial && confirm.is_ok_and(|fc| self.fc_refusal(fc).is_none()) {
                     c.call_empty(ids::FW_CONFIRM, self.opts(Duration::from_secs(10)))?;
                     warn!("hub: FW_CONFIRM of a trial image the hub did not start (policy)");
                 } else {

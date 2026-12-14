@@ -127,6 +127,12 @@ pub struct SimState {
     pub prev: u8,
     /// The trial image crashes at once (the bootloader rolls back).
     pub crash_trial: bool,
+    /// The trial image boots without the network (it does not find the
+    /// previous image's network data): `NONE` until it rolls back.
+    pub trial_without_network: bool,
+    /// The network state the trial image did not see, back after the
+    /// rollback.
+    pub hidden_network: Option<u8>,
     /// `SYS_GET_INFO.board` and `.product`.
     pub board: Vec<u8>,
     /// See [`SimState::board`].
@@ -457,6 +463,8 @@ impl SimNcp {
             activate: None,
             prev: 0,
             crash_trial: false,
+            trial_without_network: false,
+            hidden_network: None,
             board: b"sim".to_vec(),
             product: b"sim-ncp".to_vec(),
             fc_back: 0,
@@ -676,10 +684,17 @@ impl SimNcp {
             s.prev = s.running;
             s.running = slot;
             s.trial = true;
+            if s.trial_without_network {
+                s.hidden_network = Some(s.network_state);
+                s.network_state = 0;
+            }
         } else if s.trial {
             // Not confirmed: the bootloader returns to the previous slot.
             s.running = s.prev;
             s.trial = false;
+            if let Some(state) = s.hidden_network.take() {
+                s.network_state = state;
+            }
         }
         s.endpoints.clear();
         s.drop_install_keys();
@@ -1487,11 +1502,15 @@ impl SimNcp {
                     status(Status::InvalidState)
                 }
             }
+            // As the NCP: refused only with its network formed but down; an
+            // NCP without a network confirms (the host decides whether it
+            // should), and a confirmed trial keeps its slot for good.
             ids::FW_CONFIRM => {
                 if s.network_state == 1 {
                     status(Status::InvalidState)
                 } else {
                     s.trial = false;
+                    s.hidden_network = None;
                     status(Status::Success)
                 }
             }

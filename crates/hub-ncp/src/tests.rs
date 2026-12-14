@@ -342,6 +342,43 @@ fn trial_with_a_lower_frame_counter_is_not_confirmed() {
     sim.stop();
 }
 
+/// The trial image boots without a network while the hub owns one (the
+/// store holds it): the NCP itself would confirm, but the hub does not; the
+/// update fails with the reason and a reset rolls the trial back to the
+/// previous image, which still has the network.
+#[test]
+fn trial_without_the_hubs_network_is_not_confirmed() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    hub.form(FormRequest::default()).unwrap();
+    assert!(hub.store_state().network.is_some());
+    sim.with(|s| s.trial_without_network = true);
+    let (img, data) = image(0x0001_0100, 3000);
+    hub.fw_update(&img, &mut SliceSource(data)).unwrap();
+    assert!(
+        hub.wait_status(T, |s| matches!(&s.fw, FwState::Failed(w) if w.contains("no network but the hub owns one"))),
+        "{:?}",
+        hub.status().fw
+    );
+    assert_eq!(hub.status().ownership, Ownership::Lost);
+    let st = sim.state();
+    assert!(st.trial && st.running == 1, "left on trial");
+    assert!(!st.requests.iter().any(|(id, _)| *id == ids::FW_CONFIRM));
+    assert!(hub.store_state().fw_pending.is_some(), "kept until the outcome is known");
+    // A reset rolls it back; the previous image resumes the network.
+    reboot(&hub, &sim);
+    assert!(
+        hub.wait_status(T, |s| s.fw == FwState::RolledBack { expected: 0x0001_0100, running: 0x0001_0000 }),
+        "{:?}",
+        hub.status().fw
+    );
+    assert!(hub.wait_status(T, |s| s.ownership == Ownership::Owned), "{:?}", hub.status().ownership);
+    assert_eq!(sim.state().running, 0);
+    assert!(!sim.state().requests.iter().any(|(id, _)| *id == ids::FW_CONFIRM));
+    hub.shutdown();
+    sim.stop();
+}
+
 /// A refused image (`FW_FINISH`: a bad signature) fails the update, the
 /// transaction is aborted and nothing is activated; the timings are kept.
 #[test]

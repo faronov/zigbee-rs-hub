@@ -921,7 +921,7 @@ function unmerge(u){if(u.length<0x9000||u[0x8000]!=0xAA||u[0x8001]!=0x50||u[0]!=
 const gnEnv=u=>u.length>32&&u[0]==0x3D&&u[1]==0xB8&&u[2]==0xF3&&u[3]==0x96;
 // Over the radio's own link (FW_*) when it takes the staged file: the version it runs again only as a reinstall.
 const gnZ=()=>{const z=gnc.zrhp,i=gnc.image;return z&&z.supported&&i&&i.format=="fw_update"};
-const gnStart=()=>{const i=gnc.image,same=gnZ()&&verOf(gnc.zrhp.running)==i.fw;if(same&&!confirm("Install "+i.fw+" again?"))return Promise.reject(Error("not installed"));return act("ncp/update/start",{confirm:true,reinstall:same,foreign:i.kind!="zrhp"})};
+const gnStart=()=>{const i=gnc.image,same=i.format=="fw_update"&&verOf(gnc.zrhp&&gnc.zrhp.running||net.ncp&&net.ncp.fw||hub.ncp_fw||"")==i.fw;if(same&&!confirm("Install "+i.fw+" again?"))return Promise.reject(Error("not installed"));return act("ncp/update/start",{confirm:true,reinstall:same,foreign:i.kind!="zrhp",method:gnZ()?"zrhp":"auto"})};
 async function gnUp(u,sha256,part,release,online){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256,part,release,online});
  for(let at=0;at<u.length;at+=4096){await call("ncp/update/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}
  const r=await call("ncp/update/end");p.textContent="";loadNcp();return r}
@@ -990,7 +990,7 @@ $("#gfi").onclick=e=>{const h=rel.hub;if(h&&confirm("Install "+h.tag+"? "+(gfw.m
 // does where the mirror has it; through the ROM loader with the app file otherwise.
 $("#gni").onclick=e=>{const n=rel.ncp,w=rel.fw,z=gnc.zrhp&&gnc.zrhp.supported,dl=z&&gnc.online,up=z&&!dl&&w&&w.url&&w.release;if(!n)return;
  if(!confirm(z&&(dl||up)?"Install "+n.tag+" over the "+gnChip()+"'s own link?":"Download "+n.tag+" and flash it onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware."))return;
- const go=dl?act("ncp/update/online",{confirm:true,tag:n.tag}):up?relBytes(w).then(u=>gnUp(u,w.f.sha256,"fw_update",w.release)).then(gnStart):relBytes(n).then(u=>gnUp(u,n.f.sha256,void 0,n.release)).then(()=>act("ncp/update/start",{confirm:true,method:"rom"}));
+ const go=dl?act("ncp/update/online",{confirm:true,tag:n.tag,method:"zrhp"}):up?relBytes(w).then(u=>gnUp(u,w.f.sha256,"fw_update",w.release)).then(gnStart):relBytes(n).then(u=>gnUp(u,n.f.sha256,void 0,n.release)).then(()=>act("ncp/update/start",{confirm:true,method:"rom"}));
  busy(e.target,go.then(()=>{toast(z?"Updating…":"Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
 const fwOn=onTab.settings;onTab.settings=()=>{fwOn();if(authed){loadFw();loadNcp()}};
 // gateway:start

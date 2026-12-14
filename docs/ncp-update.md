@@ -13,7 +13,18 @@ bootloader, and the hub does not restart.
 The hub chooses this path by itself when it can
 (`ncp/update/start` `method` `auto`). Otherwise it uses its recovery path:
 on the S3 boards, the H2's ROM loader
-([sonoff-zbbridge-pr2.md](sonoff-zbbridge-pr2.md#the-h2s-firmware)). One
+([sonoff-zbbridge-pr2.md](sonoff-zbbridge-pr2.md#the-h2s-firmware)).
+`auto` takes the recovery path only for a lasting reason:
+
+- the radio does not offer `FW_*` (no `NCP_FW_UPDATE`);
+- it is another product, or is built for another board or chip;
+- the staged file is the app, not the in-band update file;
+- the radio has not answered the hub for 30 seconds.
+
+A session that is only resynchronising or resuming, or a radio that is
+restarting, is waited for (up to 30 seconds). The web UI asks for `zrhp`
+whenever the radio takes `FW_*`, so its update never falls back to the ROM
+loader. One
 code path serves every hub: `hub_app::ncpfw` runs on the S3, on Linux and
 in `hubctl serve`.
 
@@ -45,7 +56,10 @@ checks:
    The version the radio runs needs `reinstall` (it goes into the other
    slot). The hub's own update follows the same rule: the newest release
    must not be older than the running one, and an older release only by
-   its tag.
+   its tag. The rule also applies when the in-band update file goes
+   through the ROM loader: that path checks no version itself, and the
+   radio's own `FW_BEGIN` check does not run. A radio that does not answer
+   has no version to compare.
 
 ## The update
 
@@ -61,14 +75,18 @@ checks:
 5. `FW_ACTIVATE`: the radio restarts on the image as a trial.
 6. The new session must come with a new cookie, from the activated slot,
    with the image's version. The hub resumes the network and sends
-   `FW_CONFIRM` only when:
-   - the network it owns is up again, and
-   - the radio's NWK frame counter is not below the one read just before
-     `FW_ACTIVATE` (nor below the last checkpoint the hub stored).
+   `FW_CONFIRM` only in one of two cases:
+   - The network the hub owns is up again, and the radio's NWK frame
+     counter is not below the one read just before `FW_ACTIVATE` (nor
+     below the last checkpoint the hub stored).
+   - The hub has no network of its own, and the radio has none either.
 
-   Otherwise the trial is left unconfirmed. The radio returns to its
-   previous image at its next reset, or when its trial window (10 minutes)
-   ends.
+   A radio that comes back without the hub's network (`lost`), with
+   another network (`mismatch`), or with one the hub only observes is not
+   confirmed, although the radio itself would accept `FW_CONFIRM` without
+   a network. The trial is left unconfirmed and the job reports why. The
+   radio returns to its previous image at its next reset, or when its
+   trial window (10 minutes) ends.
 
 If something fails:
 
