@@ -215,7 +215,10 @@ NVS, so a reset starts it again.
   for this board (the API token or physical access authorizes them);
   `/status` says `signature: unauthenticated` for them. That is the
   offline and recovery path, kept on every updater.
-- **Size:** the manifest is read up to 256 KiB, the signature 4 KiB. The
+- **Size:** the manifest is read up to 256 KiB, the signature 4 KiB. From
+  0.2.1 nothing of the manifest is held: it streams through the board's
+  entry and the signature check, and each request logs the heap (`GET
+  <file>: heap … free, largest block …`). The
   updaters up to 0.2.0 hold the whole manifest in RAM, in a buffer that
   doubles from 4 KiB: on the classic ESP32 (no PSRAM) a signed manifest
   over 64 KiB restarts them, so releases keep it within 32 KiB
@@ -240,7 +243,12 @@ its settings and its data stay as they were.
 
 From 0.7.1 the signed manifest is small (about 12 KB; the rest is in
 `release-manifest-full.json`), so these updaters install 0.7.1 and later
-releases online again.
+releases online again. Updaters from 0.2.1 on read the manifest as it
+streams (`hub_update::release::ManifestScan` keeps the board's entry only;
+the Ed25519 signature is checked as the bytes arrive), so its size no
+longer matters to them: 0.2.1 installed hub-v0.7.0 online on the same lab
+unit, its largest free block staying at 110 592 B through the manifest
+and the 2.8 MB app.
 
 **To go to 0.7.0 before that** (an upload, which every updater takes,
 keyed or not, without a signature; it is labelled `unauthenticated`):

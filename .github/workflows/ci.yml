@@ -1038,6 +1038,8 @@ jobs:
           grep -qx 'CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y' "$cfg"
           # The updater in the lite table's 896 KiB factory slot.
           TARGET_DIR=target-safeboot CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-lite.bin zrh-safeboot
+          # Its static DRAM, taken from the heap its online install runs on.
+          tools/check-safeboot-ram.sh target-safeboot/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-lite
           sb=$(stat -c %s target/zrh-safeboot-lite.bin)
           echo "zrh-safeboot (lite): $sb bytes of 917504 ($((917504 - sb)) free)"
           for v in zrh-lite zrh-lite-znp; do
@@ -1186,6 +1188,7 @@ jobs:
           CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MIN_REV_FULL=300 MAX_APP_BYTES=2949120 tools/make-app-image.sh release target/zrh-zbbp-app.bin zrh-zbbp
           esptool --chip esp32 image-info target/zrh-zbbp-app.bin | grep -q "App version: zrh-zbbp-[0-9]"
           TARGET_DIR=target-safeboot-zbbp CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-zbbp.bin zrh-safeboot
+          tools/check-safeboot-ram.sh target-safeboot-zbbp/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-zbbp
           PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
             python3 tools/size-report.py --top 60 "$elf" > target/zrh-zbbp-size.txt
           "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-zbbp-sections.txt
@@ -1306,6 +1309,7 @@ jobs:
           CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-gw90-app.bin zrh-gw90
           esptool --chip esp32 image-info target/zrh-gw90-app.bin | grep -q "App version: zrh-gw90-[0-9]"
           TARGET_DIR=target-safeboot-gw90 CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=2031616 tools/make-app-image.sh release target/zrh-safeboot-gw90.bin zrh-safeboot
+          tools/check-safeboot-ram.sh target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-gw90
           PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
             python3 tools/size-report.py --top 60 "$elf" > target/zrh-gw90-size.txt
           "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-gw90-sections.txt
@@ -1417,6 +1421,7 @@ jobs:
           app=$(stat -c %s target/zrh-gw03-app.bin)
           if [ $((2949120 - app)) -lt 131072 ]; then echo "zrh-gw03: $app B leaves less than 128 KiB of the 2 880 KiB slot"; exit 1; fi
           TARGET_DIR=target-safeboot-gw03 CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-gw03.bin zrh-safeboot
+          tools/check-safeboot-ram.sh target-safeboot-gw03/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-gw03
           PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
             python3 tools/size-report.py --top 60 "$elf" > target/zrh-gw03-size.txt
           "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-gw03-sections.txt

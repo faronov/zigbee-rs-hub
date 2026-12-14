@@ -9,6 +9,7 @@
 //! | [`fetch`] | downloads: the platform's HTTPS client, a streaming download in fixed pieces with a size cap and its SHA-256 checked |
 //! | [`release`] | GitHub releases: the newest (or a tagged) release, the board's file from its `release-manifest.json`, the manifest's Ed25519 signature, versions |
 //! | [`json`] | a small JSON reader (a cursor over the bytes, the fields asked for) and string quoting: no serde in the updater |
+//! | [`jsonstream`] | a streaming JSON reader: a document read as it arrives, as events with their paths, in bounded memory (a release manifest larger than the updater's free RAM) |
 //! | [`image`] | what an ESP app image must be for this hub (chip, firmware family, flash size, build marker, size, SHA-256), checked as it streams |
 //! | [`slot`] | the platform's app slots: write, validate, select; the running image's trial |
 //! | [`otadata`] | ESP-IDF's otadata entries as the bootloader reads them: the active entry, a slot's trial state |
@@ -20,6 +21,7 @@ pub mod fetch;
 pub mod handoff;
 pub mod image;
 pub mod json;
+pub mod jsonstream;
 pub mod otadata;
 pub mod release;
 pub mod roots;

@@ -388,7 +388,9 @@ fn the_hub_downloads_a_signed_release() {
     let base = "https://example/releases";
     let file_url = format!("{base}/download/ncp-v0.1.10/zrhp-ncp-h2-br-0.1.10-fw-signed.bin");
     let mut files = HashMap::new();
-    files.insert(format!("{base}/latest/download/release-manifest.json"), manifest);
+    // The newest release's manifest names its tag; that release's own is the one checked (hub_update::release::check_direct).
+    files.insert(format!("{base}/latest/download/release-manifest.json"), manifest.clone());
+    files.insert(format!("{base}/download/ncp-v0.1.10/release-manifest.json"), manifest);
     files.insert(format!("{base}/download/ncp-v0.1.10/release-manifest.json.sig"), sig);
     files.insert(file_url.clone(), f.clone());
     let mut s = Staging::new(&THREAD_BR);
