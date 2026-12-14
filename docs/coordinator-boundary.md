@@ -475,9 +475,14 @@ topmost layer's; `Resolution::join_mfr_code`, source `definition`).
 
 **Behaviour** (as zigbee-herdsman's ember adapter, plus interview holds):
 - While joining is open (and 10 s after it closed), each admitted join
-  (`DeviceJoined`, also through a router, and `Device_annce`) sets the
-  joiner's code, or the backend's normal code when it has none (the
-  revert herdsman does for another vendor's join).
+  (`DeviceJoined`, also through a router: EZSP's trust center join
+  handler, ZRHP's `EVT_DEVICE_JOINED`) sets the joiner's code, or the
+  backend's normal code when it has none (the revert herdsman does for
+  another vendor's join). A `Device_annce` meanwhile only adds or renews
+  the hold of a device with a rule: any device announces itself again,
+  and another vendor's must not take the code from a LUMI device joining.
+- A code wanted while the request for another is in flight goes out with
+  that request's outcome.
 - When joining closes the normal code goes back, except while a device
   that took a code is still interviewed: each such device holds its code
   (one hold per device, so concurrent joiners count) until 30 s after its
@@ -522,7 +527,9 @@ topmost layer's; `Resolution::join_mfr_code`, source `definition`).
 - `network/manufacturer_code`: the state.
 - `network/manufacturer_code/set` {`enabled`, `fixed` (a code or null),
   `rules` (the user rules, replacing them: [{`match`, `code` (a number or
-  `"0x115F"`), `enabled` (default true)}], at most 16, else `no_space`)},
+  `"0x115F"`), `enabled` (default true)}], one a prefix (`54:EF:44` and
+  `54ef44` are one: the last wins, in the first's place), at most 16,
+  else `no_space`)},
   each where given. A built-in or catalog rule is changed or disabled by a
   user rule with its prefix; removing that user rule gives it back.
 

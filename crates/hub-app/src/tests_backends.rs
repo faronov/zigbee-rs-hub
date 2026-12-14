@@ -4168,6 +4168,89 @@ fn join_workarounds_set_the_coordinator_manufacturer_code() {
     }
 }
 
+/// Another vendor's Device_annce while a LUMI device joins (the plug
+/// joined, then the Aqara plug, then the plug announces itself again)
+/// leaves the LUMI code: an announcement only holds a code of a device
+/// with a rule. The operator's rules are one a prefix: the last wins.
+#[test]
+fn join_workarounds_another_vendors_announcement_keeps_the_code_and_rules_are_one_a_prefix() {
+    for kind in BOTH {
+        let mut rig = Rig::new(kind, true);
+        rig.devices(vec![aqara_plug(), plug()], Arc::new(Mutex::new(Vec::new())));
+        let (sid, rx) = session(&rig.app);
+        let state = || mfr_code(&rig.app, sid, &rx);
+        let log = || ok(&call(&rig.app, sid, &rx, 3, json!({"type": "network/events"}))).as_array().unwrap().clone();
+        let code = |c: u16| rig.link.manufacturer_code() == Some(c);
+        let normal = if kind == Kind::Ezsp { 0x1049 } else { 0x0000 };
+        ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 60})));
+        wait(&format!("{kind:?}: the normal code"), || code(normal));
+        rig.link.join(PLUG, PLUG_NWK);
+        rig.link.join(AQARA, AQARA_NWK);
+        wait(&format!("{kind:?}: 0x115F for the LUMI join"), || {
+            code(0x115F) && state()["active"]["device"] == "zb:54ef441000000001"
+        });
+        let annce = hub_devices::zdo::device_annce(1, PLUG_NWK, PLUG, 0x8E);
+        rig.link.indicate(&plug().ind(0, 0, 0x0013, annce));
+        wait(&format!("{kind:?}: announced"), || log().iter().any(|e| e["event"] == "announced"));
+        let m = state();
+        assert_eq!((&m["active"]["reason"], &m["active"]["device"]), (&json!("join"), &json!("zb:54ef441000000001")), "{kind:?}: {m}");
+        assert_eq!(m["desired"], "0x115F", "{kind:?}: {m}");
+        assert!(code(0x115F), "{kind:?}");
+
+        let m = mfr_set(&rig.app, sid, &rx, "/set", json!({"rules": [
+            {"match": "5a:52:53", "code": "0x1234"}, {"match": "54:ef:44", "code": "0x115F"}, {"match": "5A-52-53", "code": 4661}
+        ]}));
+        let mut user: Vec<_> = m["rules"].as_array().unwrap().iter().filter(|r| r["source"] == "user").map(|r| (r["match"].to_string(), r["code"].to_string())).collect();
+        user.sort();
+        assert_eq!(user, [("\"54:ef:44\"".into(), "\"0x115F\"".into()), ("\"5a:52:53\"".into(), "\"0x1235\"".into())], "{kind:?}: {m}");
+        let stored = crate::mfrcode::Settings::from_record(&kv::get(&*rig.kv, crate::mfrcode::KEY).unwrap());
+        assert_eq!(stored.rules.iter().map(|r| r.code).collect::<Vec<_>>(), [0x1235, 0x115F], "{kind:?}: in place, the last wins");
+        rig.finish();
+    }
+}
+
+/// A code wanted while the request for another is in flight (the Aqara
+/// plug's `0x115F`, then another vendor's join) goes out with that
+/// request's outcome, not with the next tick (up to 1 s later): each time
+/// the normal code follows `0x115F` within a fraction of the tick.
+#[test]
+fn zrhp_a_code_wanted_during_a_set_goes_out_with_its_outcome() {
+    use zigbee_zrhp::msg::ids::NWK_SET_MANUFACTURER_CODE as SET;
+    let rig = Rig::new(Kind::Zrhp, true);
+    let sim = rig.zsim.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 60})));
+    let applied = || sim.with(|s| s.log.iter().filter(|(id, _)| *id == SET).map(|(_, p)| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>());
+    let sent = || sim.with(|s| s.requests.iter().filter(|(id, _)| *id == SET).count());
+    wait("the normal code", || applied() == [0x0000]);
+    for round in 0..6 {
+        let (n, before) = (applied().len(), sent());
+        // Both joins reach the hub together; the NCP answers the request
+        // for 0x115F late: the plug's join wants the normal code while it
+        // is in flight.
+        sim.with(|s| s.hold = Some(SET));
+        rig.link.join(AQARA, AQARA_NWK);
+        rig.link.join(PLUG, PLUG_NWK);
+        wait("0x115F on the wire", || sent() > before);
+        thread::sleep(Duration::from_millis(100));
+        sim.with(|s| s.hold = None);
+        let t = Instant::now();
+        while applied().len() < n + 1 {
+            assert!(t.elapsed() < T * 3, "0x115F applied");
+            thread::sleep(Duration::from_millis(1));
+        }
+        let at = Instant::now();
+        while applied().len() < n + 2 {
+            assert!(at.elapsed() < T * 3, "round {round}: the normal code again: {:?} {}", applied(), mfr_code(&rig.app, sid, &rx));
+            thread::sleep(Duration::from_millis(1));
+        }
+        let gap = at.elapsed();
+        assert_eq!(applied()[n..], [0x115F, 0x0000], "round {round}");
+        assert!(gap < Duration::from_millis(400), "round {round}: the normal code {gap:?} after 0x115F");
+    }
+    rig.finish();
+}
+
 /// A hub restart while a LUMI device held `0x115F` (the zigbee-rs NCP keeps
 /// it, ZRHP resumes its session): the normal code again. An older NCP
 /// refuses the request: reported unsupported.

@@ -145,6 +145,9 @@ pub struct SimState {
     pub finish_refusal: Option<Status>,
     /// Swallow requests with this ID (no response) while set.
     pub stall: Option<u16>,
+    /// Requests with this ID wait, unanswered, while set; cleared, the NCP
+    /// takes them in order (a slow answer).
+    pub hold: Option<u16>,
     /// A stuck stack: every request swallowed (no response), a reboot
     /// included, while the link still acknowledges frames.
     pub stuck: bool,
@@ -474,6 +477,7 @@ impl SimNcp {
             fc_back: 0,
             finish_refusal: None,
             stall: None,
+            hold: None,
             stuck: false,
             retries_served: 0,
             aps: Vec::new(),
@@ -724,6 +728,7 @@ impl SimNcp {
         let mut seq = 0u16;
         let mut cache: VecDeque<(u16, u16, Vec<u8>)> = VecDeque::new();
         let mut after: Vec<(Instant, Action)> = Vec::new();
+        let mut held: Vec<(zigbee_zrhp::msg::MsgHeader, Vec<u8>)> = Vec::new();
         // A `SYS_SET_UART` switch: back to `prev` at `at` unless a frame
         // arrives at the new rate (spec 7.1).
         let mut revert: Option<(Instant, u32, u32)> = None;
@@ -736,6 +741,7 @@ impl SimNcp {
                 });
                 q.clear();
                 after.clear();
+                held.clear();
                 cache.clear();
                 revert = None;
                 link.reopen(now(), c, ResetReason::PeerRequested);
@@ -754,6 +760,18 @@ impl SimNcp {
                 after = rest;
                 ready.into_iter().map(|(_, a)| a).collect()
             };
+            if !held.is_empty() && self.with(|s| s.hold.is_none()) {
+                for (header, payload) in std::mem::take(&mut held) {
+                    let (id, tid) = (header.msg_id, header.tid);
+                    let (rsp, actions) = self.handle(&RawMessage { header, payload: &payload });
+                    let ep = zigbee_zrhp::msg::home_endpoint(id).unwrap_or(Endpoint::System);
+                    let _ = q.queue(ep).raw(Kind::Response, id, tid, &rsp);
+                    cache.push_back((tid, id, rsp));
+                    for (delay, a) in actions {
+                        after.push((Instant::now() + delay, a));
+                    }
+                }
+            }
             let injected: Vec<Action> =
                 self.inject.lock().unwrap().drain(..).map(|(id, p)| Action::Event(id, p)).collect();
             for a in due.into_iter().chain(injected) {
@@ -842,6 +860,12 @@ impl SimNcp {
                                     s.stuck || s.stall == Some(id)
                                 });
                                 if stalled {
+                                    continue;
+                                }
+                                if self.with(|s| s.hold == Some(id)) {
+                                    if !held.iter().any(|(h, _)| h.tid == tid && h.msg_id == id) {
+                                        held.push((m.header, m.payload.to_vec()));
+                                    }
                                     continue;
                                 }
                                 let (rsp, actions) = self.handle(&m);

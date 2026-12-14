@@ -1376,7 +1376,7 @@ impl Runner {
                 let announced = crate::paths::announced(&i);
                 if let Some(ieee) = announced.filter(|_| self.joining_open(now)) {
                     self.paired_again(ieee);
-                    self.mfr_joined(ieee, now);
+                    self.mfr_joined(ieee, true, now);
                 }
                 self.new_address(i.src_ieee, i.src_nwk, announced);
                 self.admin.paths.lock().unwrap().frame(&i);
@@ -1404,7 +1404,7 @@ impl Runner {
                 }
                 // First: the device may read the coordinator's node
                 // descriptor at once.
-                self.mfr_joined(ieee, now);
+                self.mfr_joined(ieee, false, now);
                 self.new_address(Some(ieee), nwk, Some(ieee));
                 self.admin.paths.lock().unwrap().rejoined(nwk);
                 if matches!(kind, JoinKind::SecuredRejoin | JoinKind::TcRejoin) {

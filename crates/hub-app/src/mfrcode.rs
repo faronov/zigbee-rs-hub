@@ -453,22 +453,27 @@ impl MfrCode {
         }
     }
 
-    /// A device joined (or announced itself while joining is open; `open`:
-    /// joining is open). `definition`: its resolved definition's
-    /// `x-join-mfr-code`. Its rule, if it has one: the device holds the
-    /// code while it is interviewed.
+    /// A device joined (`announce`: or announced itself while joining is
+    /// open; `open`: joining is open). `definition`: its resolved
+    /// definition's `x-join-mfr-code`. Its rule, if it has one: the device
+    /// holds the code while it is interviewed. A join decides the code
+    /// while joining is open; an announcement only refreshes or adds the
+    /// hold of a device with a rule (any device re-announces: another
+    /// vendor's must not take the code from a LUMI device joining).
     #[inline(never)]
-    pub fn joined(&mut self, ieee: u64, definition: Option<u16>, open: bool, now: Millis) -> Option<Rule> {
+    pub fn joined(&mut self, ieee: u64, definition: Option<u16>, open: bool, announce: bool, now: Millis) -> Option<Rule> {
         if !self.settings.enabled {
             return None;
         }
         let rule = self.rule_for(ieee, definition);
-        if open {
+        if open && !announce {
             self.last = Some((ieee, rule));
         }
         let Some(r) = rule else {
-            // No rule (any more): the device holds nothing.
-            self.forget(ieee);
+            // No rule (any more): a joiner holds nothing.
+            if !announce {
+                self.forget(ieee);
+            }
             return None;
         };
         let h = Hold {
@@ -720,6 +725,27 @@ mod tests {
         assert_eq!(hex(LUMI), "0x115F");
     }
 
+    /// An announcement never decides while joining is open: another
+    /// vendor's (any device re-announces) leaves a LUMI joiner's code; one
+    /// of a device with a rule adds its hold only; one without a rule
+    /// keeps the device's hold.
+    #[test]
+    fn announcements_only_hold() {
+        let mut m = applied(BackendKind::Zrhp);
+        m.joined(OTHER, None, true, false, 0);
+        m.joined(AQARA, None, true, false, 1_000);
+        assert_eq!(set(&mut m, 2, 1_000), Some(LUMI));
+        assert_eq!(m.joined(OTHER, None, true, true, 2_000), None);
+        assert!(matches!(m.reason(), Reason::Join(AQARA, _)));
+        assert_eq!(m.next(true, 2_000), None, "0x115F stays");
+        assert!(m.joined(XIAOMI, None, true, true, 3_000).is_some());
+        assert!(matches!(m.reason(), Reason::Join(AQARA, _)));
+        assert_eq!(m.holds.iter().map(|h| h.ieee).collect::<Vec<_>>(), [AQARA, XIAOMI]);
+        m.configure(None, None, Some(vec![Rule { prefix: IeeePrefix::address(AQARA), code: LUMI, enabled: false, source: Source::User }]));
+        m.joined(AQARA, None, true, true, 4_000);
+        assert_eq!(m.holds.len(), 2, "an announcement without a rule drops no hold");
+    }
+
     /// As herdsman: each join while joining is open sets the joiner's code,
     /// or the normal one when it has none; closing gives the normal code
     /// back, except while a device that took one is still interviewed
@@ -728,13 +754,13 @@ mod tests {
     fn each_join_decides_while_open_and_interviews_hold_after_it() {
         let mut m = applied(BackendKind::Zrhp);
         assert_eq!(m.next(true, 0), None, "0x0000 applied");
-        m.joined(AQARA, None, true, 1_000);
+        m.joined(AQARA, None, true, false, 1_000);
         assert_eq!(set(&mut m, 2, 1_000), Some(LUMI));
         assert!(matches!(m.reason(), Reason::Join(AQARA, _)));
-        m.joined(OTHER, None, true, 2_000);
+        m.joined(OTHER, None, true, false, 2_000);
         assert_eq!(set(&mut m, 3, 2_000), Some(0x0000), "a joiner without a rule: the normal code");
         assert_eq!(m.reason(), Reason::JoinUnmatched(OTHER));
-        m.joined(XIAOMI, None, true, 3_000);
+        m.joined(XIAOMI, None, true, false, 3_000);
         assert_eq!(set(&mut m, 4, 3_000), Some(LUMI));
         // Joining closes while both are interviewed: the code stays.
         m.window(false);
@@ -748,9 +774,9 @@ mod tests {
         m.expire(50_000 + MARGIN_MS);
         assert_eq!(set(&mut m, 5, 50_000 + MARGIN_MS), Some(0x0000));
         // Closed: a rejoin with a rule holds, one without changes nothing.
-        m.joined(OTHER, None, false, 60_000);
+        m.joined(OTHER, None, false, false, 60_000);
         assert_eq!(m.next(true, 60_000), None);
-        m.joined(AQARA, None, false, 60_000);
+        m.joined(AQARA, None, false, false, 60_000);
         assert_eq!(set(&mut m, 6, 60_000), Some(LUMI));
     }
 
@@ -760,15 +786,15 @@ mod tests {
     #[test]
     fn holds_end_without_an_interview_or_with_the_device() {
         let mut m = applied(BackendKind::Ezsp);
-        m.joined(AQARA, None, false, 0);
+        m.joined(AQARA, None, false, false, 0);
         assert_eq!(set(&mut m, 2, 0), Some(LUMI));
         assert!(m.expire(MAX_HOLD_MS - 1).is_empty());
         assert_eq!(m.expire(MAX_HOLD_MS), [AQARA]);
         assert_eq!(set(&mut m, 3, MAX_HOLD_MS), Some(0x1049));
-        m.joined(XIAOMI, None, false, 0);
+        m.joined(XIAOMI, None, false, false, 0);
         m.forget(XIAOMI);
         assert_eq!(m.next(true, 0), None);
-        m.joined(AQARA, None, false, 0);
+        m.joined(AQARA, None, false, false, 0);
         assert!(m.settling(SETTLE_MS - 1).is_empty());
         assert_eq!(m.settling(SETTLE_MS), [AQARA]);
         m.interviewed(AQARA, SETTLE_MS);
@@ -780,7 +806,7 @@ mod tests {
     #[test]
     fn a_new_session_sets_the_code_again_and_failures_are_retried() {
         let mut m = applied(BackendKind::Zrhp);
-        m.joined(AQARA, None, true, 0);
+        m.joined(AQARA, None, true, false, 0);
         assert_eq!(set(&mut m, 2, 0), Some(LUMI));
         m.session(Some(2), Some(&caps(BackendKind::Zrhp, true)));
         assert_eq!(m.next(false, 0), None, "not ready");
@@ -820,7 +846,7 @@ mod tests {
         assert_eq!(m.reason(), Reason::Fixed);
         m.set_settings(Settings { enabled: false, ..Settings::default() });
         assert_eq!(set(&mut m, 3, 0), Some(0x0000));
-        assert_eq!(m.joined(AQARA, None, true, 0), None);
+        assert_eq!(m.joined(AQARA, None, true, false, 0), None);
         assert_eq!(m.next(true, 0), None);
         let j = m.json(0);
         assert_eq!((j["enabled"].as_bool(), j["code"].as_str(), j["active"]["reason"].as_str()), (Some(false), Some("0x0000"), Some("disabled")));

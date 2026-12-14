@@ -26,16 +26,18 @@ impl Runner {
         self.mfr.set_settings(s);
     }
 
-    /// A device joined, or announced itself while joining was open: its
-    /// rule (by its IEEE prefix, else its definition's code) decides the
-    /// code, at once (it may read the coordinator's node descriptor next).
+    /// A device joined, or announced itself while joining was open
+    /// (`announce`): its rule (by its IEEE prefix, else its definition's
+    /// code) decides the code, at once (it may read the coordinator's node
+    /// descriptor next); an announcement only holds a device's code
+    /// ([`mfrcode::MfrCode::joined`]).
     #[inline(never)]
-    pub(super) fn mfr_joined(&mut self, ieee: u64, now: Millis) {
+    pub(super) fn mfr_joined(&mut self, ieee: u64, announce: bool, now: Millis) {
         let id = hub_devices::hub::zigbee_id(ieee);
         let definition = self.engine.device(&id).and_then(|d| d.resolution.join_mfr_code);
         let open = self.joining_open(now);
         let before = self.mfr.desired();
-        self.mfr.joined(ieee, definition, open, now);
+        self.mfr.joined(ieee, definition, open, announce, now);
         if self.mfr.desired() != before {
             self.mfr_pump(now);
         }
@@ -96,11 +98,14 @@ impl Runner {
         }
     }
 
-    /// The outcome of the policy's request; `false`: not its request.
+    /// The outcome of the policy's request; `false`: not its request. A
+    /// code wanted meanwhile (a join while it was in flight) goes out at
+    /// once, not with the next tick.
     pub(super) fn mfr_outcome(&mut self, id: RequestId, t: &Terminal, now: Millis) -> bool {
         match self.mfr.outcome(id, t, now) {
             Some(a) => {
                 self.mfr_log(a);
+                self.mfr_pump(now);
                 true
             }
             None => false,
@@ -156,12 +161,9 @@ impl Runner {
             None => None,
             Some(r) => {
                 let r = r.as_array().ok_or_else(|| bad("rules: a list of {match, code, enabled}"))?;
-                if r.len() > mfrcode::MAX_USER_RULES {
-                    return Err(ApiError::new("no_space", "at most 16 rules"));
-                }
-                let mut out = Vec::with_capacity(r.len());
+                let mut out: Vec<mfrcode::Rule> = Vec::with_capacity(r.len().min(mfrcode::MAX_USER_RULES));
                 for x in r {
-                    out.push(mfrcode::Rule {
+                    let rule = mfrcode::Rule {
                         prefix: x["match"]
                             .as_str()
                             .and_then(IeeePrefix::parse)
@@ -169,7 +171,15 @@ impl Runner {
                         code: mfrcode::parse_code(&x["code"]).ok_or_else(|| bad("code: 0x0000 to 0xFFFF"))?,
                         enabled: x["enabled"].as_bool().unwrap_or(true),
                         source: mfrcode::Source::User,
-                    });
+                    };
+                    // One rule a prefix (`54:EF:44` = `54ef44`): the last wins.
+                    match out.iter().position(|o| o.prefix == rule.prefix) {
+                        Some(i) => out[i] = rule,
+                        None if out.len() == mfrcode::MAX_USER_RULES => {
+                            return Err(ApiError::new("no_space", "at most 16 rules"));
+                        }
+                        None => out.push(rule),
+                    }
                 }
                 Some(out)
             }
