@@ -21,7 +21,7 @@ use hub_coord::{
     BackendKind, Beacon, Capabilities, CoordError, CoordStatus, Diagnostics, EnergyChannel, FormParams, Kind, NetState, NetworkAdmin,
     NetworkOwnership, OwnershipModel, RegistryState, RestoreOptions,
 };
-use hub_devices::api::{ApiServer, ServerMessage, SessionId};
+use hub_devices::api::{ApiServer, SessionId};
 use hub_devices::hub::ApiError;
 use hub_store::{KvStore, kv};
 use log::{info, warn};
@@ -299,12 +299,10 @@ fn bad(msg: impl Into<String>) -> ApiError {
     ApiError::new("invalid_value", msg)
 }
 
+/// The result frame of request `id` (`no_space` when the heap has no block
+/// for its text: [`crate::app::result`]).
 pub(crate) fn frame(id: u64, r: Result<J, ApiError>) -> String {
-    match r {
-        Ok(v) => ServerMessage::ok(id, v),
-        Err(e) => ServerMessage::err(id, e),
-    }
-    .to_text()
+    crate::app::result(id, r)
 }
 
 /// A result frame around JSON text the caller already produced (one copy).

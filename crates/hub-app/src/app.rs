@@ -183,13 +183,21 @@ fn optional_missing(head: &Head) -> Option<String> {
     Some(result(head.id, Err(hub_devices::hub::ApiError::new("unsupported", *why))))
 }
 
-/// The result frame of request `id`.
-fn result(id: u64, r: Result<serde_json::Value, hub_devices::hub::ApiError>) -> String {
-    match r {
+/// The result frame of request `id`. Its text is taken with fallible
+/// allocation ([`ServerMessage::try_to_text`]): when the heap has no block
+/// for it (a no-PSRAM hub's low or fragmented heap) the request is answered
+/// `no_space` instead of aborting the firmware.
+///
+/// [`ServerMessage::try_to_text`]: hub_devices::api::ServerMessage::try_to_text
+pub(crate) fn result(id: u64, r: Result<serde_json::Value, hub_devices::hub::ApiError>) -> String {
+    let m = match r {
         Ok(v) => hub_devices::api::ServerMessage::ok(id, v),
         Err(e) => hub_devices::api::ServerMessage::err(id, e),
-    }
-    .to_text()
+    };
+    m.try_to_text().unwrap_or_else(|| {
+        drop(m);
+        hub_devices::api::ServerMessage::err(id, crate::jw::oom()).to_text()
+    })
 }
 
 /// Period of [`SessionSink::keepalive`].

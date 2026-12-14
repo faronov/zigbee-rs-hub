@@ -65,6 +65,14 @@ install instructions and the list of merged pull requests. A pre-release
   ([docs/coordinator-boundary.md §2.8](docs/coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)).
   Floats are now written without core's formatter (12.7 KB less on the
   lite EZSP image), so the feature leaves its flash headroom as it was.
+- **No-PSRAM hubs (GW90-TI, `zrh-lite`): a request result no longer aborts
+  the firmware when the heap has no block for it.** A GW90-TI restarted
+  after 143 hours: its heap was low and fragmented (the OTA streams had
+  paused), and the text of a `hub/system` result, growing from 2 KB to
+  4 KB, found no 4 KB block. Results of API requests are now written into
+  one buffer of their exact size taken with fallible allocation (no
+  doubling growth: 2.4 KB instead of 2 + 4 KB at once); when even that is
+  not there, the request is answered `no_space` and the hub keeps running.
 
 ## 0.7.0 (2026-12-13)
 
