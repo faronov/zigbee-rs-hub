@@ -8,6 +8,17 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+- **Updater 0.2.1 reads the release manifest as it streams** (the
+  classic ESP32 boards' and the S3's): it keeps the board's entry only and
+  checks the Ed25519 signature as the bytes arrive, so a manifest of any
+  size takes a few KiB (0.2.0 held all of it: 0.7.0's 84 KB restarted it
+  on the classic ESP32). It logs the free heap and its largest block
+  around each download. The hub's own download of a zigbee-rs NCP release
+  (`ncp/update/online`) streams the same way. CI fails a classic ESP32
+  updater whose static RAM grows past its budget
+  (`tools/check-safeboot-ram.sh`). An updater is replaced only by a USB
+  reflash of a release that has it ([docs/safeboot.md](docs/safeboot.md)).
+
 - **The classic ESP32 boards update online again** (AVATTO GW90-TI,
   eWeLink ZB-GW03, SONOFF Zigbee Bridge Pro, HMG-01 Plus): their updaters
   (zrh-safeboot 0.1.2 and 0.2.0) hold the whole signed release manifest

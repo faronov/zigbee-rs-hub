@@ -30,6 +30,16 @@
 //! `signature: unsigned` (a warning) until the release workflows sign;
 //! without keys nothing is checked (`unchecked`). The manifest names every
 //! file's SHA-256, which the installers check while writing.
+//!
+//! **Memory**: the manifest is never held whole. It streams through
+//! [`ManifestScan`] (the board's entry, a few hundred bytes) and the
+//! signature check ([`ManifestSig`]: Ed25519 hashes the message as it
+//! arrives), so its size does not matter to the updater. Updaters up to
+//! zrh-safeboot 0.2.0 read it into one buffer that doubles from 4 KiB; on
+//! the classic ESP32 (largest free block about 110 KB) a manifest over
+//! 64 KiB asks for 128 KiB and the updater restarts (hub 0.7.0's 84 KB
+//! manifest): releases keep their signed manifest within 32 KiB for them
+//! (tools/release-images.py `UPDATER_MANIFEST_MAX`).
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -37,6 +47,7 @@ use std::cmp::Ordering;
 use base64::Engine;
 
 use crate::json::Json;
+use crate::jsonstream::{Event, Scalar, Seg, Stream};
 use crate::{hex, unhex32};
 
 pub use crate::fetch::Fetch;
@@ -60,7 +71,8 @@ pub const NCP_REPO: &str = "faronov/zigbee-rs";
 pub const API: &str = "https://api.github.com";
 /// Largest API answer read (five releases with their notes and assets: ~220 KB).
 pub const API_MAX: u64 = 512 * 1024;
-/// Largest manifest read.
+/// Largest manifest read: a cap on the bytes, not on memory (the manifest
+/// streams through [`ManifestScan`] and the signature check, never held).
 pub const MANIFEST_MAX: u64 = 256 * 1024;
 /// Largest signature file read.
 pub const SIG_MAX: u64 = 4096;
@@ -250,13 +262,53 @@ pub fn verify_manifest(
     sig: Option<&[u8]>,
     keys: &[[u8; 32]],
 ) -> Result<Signature, String> {
-    if keys.is_empty() {
-        return Ok(Signature::Unchecked);
+    let mut check = ManifestSig::new(sig, keys)?;
+    check.absorb(manifest);
+    check.finish()
+}
+
+/// [`verify_manifest`] as the manifest arrives: made from its signature
+/// file before the first byte, fed every byte ([`ManifestSig::absorb`]),
+/// asked at the end ([`ManifestSig::finish`]). The manifest is never held
+/// whole (Ed25519 hashes the message as it streams).
+pub enum ManifestSig {
+    /// No trusted key in this firmware.
+    Unchecked,
+    /// The release has no signature.
+    Unsigned,
+    /// Being checked.
+    Verifying(DetachedVerifier),
+}
+
+impl ManifestSig {
+    /// The check of a manifest with signature file `sig` (`None`: none)
+    /// against `keys`; `Err`: a signature file that is not one, or one by a
+    /// key this firmware does not trust.
+    pub fn new(sig: Option<&[u8]>, keys: &[[u8; 32]]) -> Result<Self, String> {
+        if keys.is_empty() {
+            return Ok(ManifestSig::Unchecked);
+        }
+        match sig {
+            None => Ok(ManifestSig::Unsigned),
+            Some(sig) => DetachedVerifier::new(sig, keys, SIGNATURE).map(ManifestSig::Verifying),
+        }
     }
-    let Some(sig) = sig else {
-        return Ok(Signature::Unsigned);
-    };
-    verify_detached(manifest, sig, keys, SIGNATURE).map(Signature::Verified)
+
+    /// The manifest's next bytes.
+    pub fn absorb(&mut self, b: &[u8]) {
+        if let ManifestSig::Verifying(v) = self {
+            v.absorb(b);
+        }
+    }
+
+    /// The verdict over the bytes absorbed.
+    pub fn finish(&self) -> Result<Signature, String> {
+        match self {
+            ManifestSig::Unchecked => Ok(Signature::Unchecked),
+            ManifestSig::Unsigned => Ok(Signature::Unsigned),
+            ManifestSig::Verifying(v) => v.finish().map(Signature::Verified),
+        }
+    }
 }
 
 /// Checks a detached signature object (`{"alg": "ed25519", "key_id": "<16
@@ -270,52 +322,98 @@ pub fn verify_detached(
     keys: &[[u8; 32]],
     what: &str,
 ) -> Result<[u8; 8], String> {
-    let (mut alg, mut wanted, mut b64) = (None, None, None);
-    Json::new(sig)
-        .object(&mut |k, j| match k {
-            "alg" => j.opt_string().map(|v| alg = v.map(Cow::into_owned)),
-            "key_id" => j.opt_string().map(|v| wanted = v.map(Cow::into_owned)),
-            "signature" => j.opt_string().map(|v| b64 = v.map(Cow::into_owned)),
-            _ => j.skip(),
+    let mut v = DetachedVerifier::new(sig, keys, what)?;
+    v.absorb(msg);
+    v.finish()
+}
+
+/// [`verify_detached`] of a message that streams: the keys to try (by the
+/// signature's `key_id`, else every key) each hash the message as it
+/// arrives.
+pub struct DetachedVerifier {
+    what: String,
+    wanted: bool,
+    /// The keys tried: their id and their check (`None`: the signature
+    /// cannot be one of that key's).
+    states: Vec<([u8; 8], Option<ed25519_compact::VerifyingState>)>,
+}
+
+impl DetachedVerifier {
+    /// The check of the signature object `sig` with `keys`; `Err`: not a
+    /// signature object, or one by a key not in `keys`.
+    pub fn new(sig: &[u8], keys: &[[u8; 32]], what: &str) -> Result<Self, String> {
+        let (mut alg, mut wanted, mut b64) = (None, None, None);
+        Json::new(sig)
+            .object(&mut |k, j| match k {
+                "alg" => j.opt_string().map(|v| alg = v.map(Cow::into_owned)),
+                "key_id" => j.opt_string().map(|v| wanted = v.map(Cow::into_owned)),
+                "signature" => j.opt_string().map(|v| b64 = v.map(Cow::into_owned)),
+                _ => j.skip(),
+            })
+            .map_err(|e| format!("{what}: {e}"))?;
+        if alg.as_deref() != Some("ed25519") {
+            return Err(format!(
+                "{what}: algorithm {:?} (ed25519 expected)",
+                alg.unwrap_or_default()
+            ));
+        }
+        let raw = b64
+            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+            .ok_or_else(|| format!("{what}: no base64 signature"))?;
+        let signature = ed25519_compact::Signature::from_slice(&raw)
+            .map_err(|_| format!("{what}: not a 64-byte signature"))?;
+        let states: Vec<_> = keys
+            .iter()
+            .map(|k| (key_id(k), k))
+            .filter(|(id, _)| wanted.as_deref().is_none_or(|w| w == hex(id)))
+            .map(|(id, k)| {
+                (
+                    id,
+                    ed25519_compact::PublicKey::new(*k)
+                        .verify_incremental(&signature)
+                        .ok(),
+                )
+            })
+            .collect();
+        if states.is_empty() {
+            return Err(format!(
+                "{what}: signed with key {}, which this firmware does not trust",
+                wanted.as_deref().unwrap_or("?")
+            ));
+        }
+        Ok(DetachedVerifier {
+            what: what.into(),
+            wanted: wanted.is_some(),
+            states,
         })
-        .map_err(|e| format!("{what}: {e}"))?;
-    if alg.as_deref() != Some("ed25519") {
-        return Err(format!(
-            "{what}: algorithm {:?} (ed25519 expected)",
-            alg.unwrap_or_default()
-        ));
     }
-    let raw = b64
-        .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
-        .ok_or_else(|| format!("{what}: no base64 signature"))?;
-    let signature = ed25519_compact::Signature::from_slice(&raw)
-        .map_err(|_| format!("{what}: not a 64-byte signature"))?;
-    let mut tried = None;
-    for key in keys {
-        let id = key_id(key);
-        if wanted.as_deref().is_some_and(|w| w != hex(&id)) {
-            continue;
+
+    /// The message's next bytes.
+    pub fn absorb(&mut self, b: &[u8]) {
+        for (_, st) in &mut self.states {
+            if let Some(st) = st {
+                st.absorb(b);
+            }
         }
-        if ed25519_compact::PublicKey::new(*key)
-            .verify(msg, &signature)
-            .is_ok()
-        {
-            return Ok(id);
-        }
-        tried = Some(id);
     }
-    match (tried, wanted) {
-        (Some(id), Some(_)) => Err(format!(
-            "{what}: the signature does not verify (key {})",
-            hex(&id)
-        )),
-        (Some(_), None) => Err(format!(
-            "{what}: the signature does not verify with any trusted key"
-        )),
-        (None, w) => Err(format!(
-            "{what}: signed with key {}, which this firmware does not trust",
-            w.as_deref().unwrap_or("?")
-        )),
+
+    /// The id of the key that verified the message absorbed.
+    pub fn finish(&self) -> Result<[u8; 8], String> {
+        for (id, st) in &self.states {
+            if st.as_ref().is_some_and(|st| st.verify().is_ok()) {
+                return Ok(*id);
+            }
+        }
+        let what = &self.what;
+        match (self.states.last(), self.wanted) {
+            (Some((id, _)), true) => Err(format!(
+                "{what}: the signature does not verify (key {})",
+                hex(id)
+            )),
+            _ => Err(format!(
+                "{what}: the signature does not verify with any trusted key"
+            )),
+        }
     }
 }
 
@@ -411,23 +509,197 @@ pub enum Want {
     FwUpdate,
 }
 
-fn app_file(j: &mut Json<'_>, bad: &mut Option<String>) -> Result<Option<AppFile>, String> {
-    let (mut name, mut size, mut sha) = (None, None, None);
-    j.object(&mut |k, j| match k {
-        "name" => j.opt_string().map(|v| name = v.map(Cow::into_owned)),
-        "size" => j.u64().map(|v| size = u32::try_from(v).ok()),
-        "sha256" => j.opt_string().map(|v| sha = v.map(Cow::into_owned)),
-        _ => j.skip(),
-    })?;
-    match (name, size, sha.as_deref().and_then(unhex32)) {
-        (Some(name), Some(size), Some(sha256)) => Ok(Some(AppFile { name, size, sha256 })),
-        (name, _, _) => {
-            *bad = Some(format!(
+/// The longest string value [`ManifestScan`] keeps (ids, versions, file
+/// names, SHA-256 digests); a longer one (a board's notes) is skipped.
+const SCAN_STRING_MAX: usize = 256;
+
+/// An app file being read: name, size, SHA-256 (hex).
+#[derive(Debug, Default)]
+struct FileFields {
+    name: Option<String>,
+    size: Option<u32>,
+    sha256: Option<String>,
+}
+
+impl FileFields {
+    fn set(&mut self, key: &str, v: Scalar<'_>) {
+        match (key, v) {
+            ("name", Scalar::Str(s)) => self.name = Some(s.into()),
+            ("size", v) => self.size = v.u64().and_then(|n| u32::try_from(n).ok()),
+            ("sha256", Scalar::Str(s)) => self.sha256 = Some(s.into()),
+            _ => {}
+        }
+    }
+
+    /// The file, or (`Err`) what is wrong with it.
+    fn take(&mut self) -> Result<AppFile, String> {
+        let f = core::mem::take(self);
+        match (f.name, f.size, f.sha256.as_deref().and_then(unhex32)) {
+            (Some(name), Some(size), Some(sha256)) => Ok(AppFile { name, size, sha256 }),
+            (name, _, _) => Err(format!(
                 "{}: no size or a bad sha256",
                 name.unwrap_or_default()
-            ));
-            Ok(None)
+            )),
         }
+    }
+}
+
+/// One `boards[]` entry being read.
+#[derive(Debug, Default)]
+struct BoardFields {
+    id: Option<String>,
+    app_version: Option<String>,
+    app: Option<AppFile>,
+    fw_update: Option<AppFile>,
+    word: Option<u32>,
+    /// What was wrong with a file of it.
+    bad: Option<String>,
+    file: FileFields,
+}
+
+/// [`manifest_board_for`] as the manifest arrives ([`ManifestScan::feed`]):
+/// the manifest's `tag` and `version` and the first `boards[]` entry with
+/// the board's id are kept, nothing else, so a manifest of any size is
+/// read in a few hundred bytes (the classic ESP32's updater cannot hold a
+/// whole one: [`check_direct`]).
+pub struct ManifestScan {
+    stream: Stream,
+    board: String,
+    want: Want,
+    tag: String,
+    version: String,
+    cur: BoardFields,
+    found: Option<BoardFields>,
+    started: bool,
+}
+
+/// A string value of an event.
+fn str_of(ev: Event<'_>) -> Option<String> {
+    match ev {
+        Event::Value(Scalar::Str(s)) => Some(s.to_string()),
+        _ => None,
+    }
+}
+
+/// The keys of a path (an array index reads as a key no JSON key equals).
+fn keys(path: &[Seg]) -> Vec<&str> {
+    path.iter()
+        .map(|s| s.key().unwrap_or(crate::jsonstream::LONG_KEY))
+        .collect()
+}
+
+impl ManifestScan {
+    /// A scan for `board`'s entry and the file `want` names.
+    pub fn new(board: &str, want: Want) -> Self {
+        ManifestScan {
+            stream: Stream::new(SCAN_STRING_MAX),
+            board: board.into(),
+            want,
+            tag: String::new(),
+            version: String::new(),
+            cur: BoardFields::default(),
+            found: None,
+            started: false,
+        }
+    }
+
+    fn event(&mut self, path: &[Seg], ev: Event<'_>) -> Result<(), String> {
+        let Some(first) = path.first() else {
+            if !self.started && ev != Event::Object {
+                return Err("JSON: an object expected".into());
+            }
+            self.started = true;
+            return Ok(());
+        };
+        match (first.key(), path.len()) {
+            (Some("tag"), 1) => self.tag = str_of(ev).unwrap_or_default(),
+            (Some("version"), 1) => self.version = str_of(ev).unwrap_or_default(),
+            (Some("boards"), n) if n >= 2 && matches!(path[1], Seg::Index(_)) => {
+                self.board_event(&keys(&path[2..]), ev)
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// An event inside a `boards[]` entry (`rest`: the path in it).
+    fn board_event(&mut self, rest: &[&str], ev: Event<'_>) {
+        let c = &mut self.cur;
+        match (rest, ev) {
+            ([], Event::Object) => *c = BoardFields::default(),
+            ([], Event::End) => {
+                let c = core::mem::take(c);
+                if self.found.is_none() && c.id.as_deref() == Some(self.board.as_str()) {
+                    self.found = Some(c);
+                }
+            }
+            (["id"], ev) => c.id = str_of(ev),
+            (["app_version"], ev) => c.app_version = str_of(ev),
+            (["files", "app"] | ["fw_update", "file"], Event::Object) => {
+                c.file = FileFields::default()
+            }
+            (["files", "app", k] | ["fw_update", "file", k], Event::Value(v)) => c.file.set(k, v),
+            (["files", "app"], Event::End) => {
+                c.app = c.file.take().map_err(|e| c.bad = Some(e)).ok()
+            }
+            (["fw_update", "file"], Event::End) => {
+                c.fw_update = c.file.take().map_err(|e| c.bad = Some(e)).ok()
+            }
+            (["fw_update", "version_word"], ev) => {
+                c.word = str_of(ev)
+                    .and_then(|w| u32::from_str_radix(w.trim_start_matches("0x"), 16).ok())
+            }
+            _ => {}
+        }
+    }
+
+    /// The manifest's next bytes.
+    pub fn feed(&mut self, b: &[u8]) -> Result<(), String> {
+        let mut stream = core::mem::replace(&mut self.stream, Stream::new(0));
+        let r = stream.feed(b, &mut |p, e| self.event(p, e));
+        self.stream = stream;
+        r.map_err(|e| format!("{MANIFEST}: {e}"))
+    }
+
+    /// The board's entry, once the whole manifest went in.
+    pub fn finish(mut self) -> Result<ManifestBoard, String> {
+        let mut stream = core::mem::replace(&mut self.stream, Stream::new(0));
+        stream
+            .finish(&mut |p, e| self.event(p, e))
+            .map_err(|e| format!("{MANIFEST}: {e}"))?;
+        let name = if self.tag.is_empty() {
+            MANIFEST.to_string()
+        } else {
+            self.tag.clone()
+        };
+        let board = &self.board;
+        let found = self
+            .found
+            .take()
+            .ok_or_else(|| format!("{name}: no board {board}"))?;
+        let app = found.app.ok_or_else(|| {
+            found
+                .bad
+                .clone()
+                .unwrap_or_else(|| format!("{name}: no app file for {board}"))
+        })?;
+        if self.want == Want::FwUpdate && found.fw_update.is_none() {
+            return Err(format!(
+                "{name}: no in-band update file (fw_update) for {board}"
+            ));
+        }
+        // The release's plain version (`0.4.5`; a hub board's `app_version` is `tbr-hub-0.4.5`).
+        let version = Some(self.version)
+            .filter(|v| !v.is_empty())
+            .or(found.app_version)
+            .unwrap_or_default();
+        Ok(ManifestBoard {
+            tag: self.tag,
+            version,
+            app,
+            fw_update: found.fw_update,
+            fw_version_word: found.word,
+        })
     }
 }
 
@@ -443,82 +715,27 @@ pub fn manifest_board_for(
     board: &str,
     want: Want,
 ) -> Result<ManifestBoard, String> {
-    type Found = (
-        Option<String>,
-        Option<AppFile>,
-        Option<AppFile>,
-        Option<u32>,
-    );
-    let (mut tag, mut version, mut found) = (String::new(), String::new(), None::<Found>);
-    let mut bad: Option<String> = None;
-    Json::new(manifest)
-        .object(&mut |k, j| match k {
-            "tag" => j
-                .opt_string()
-                .map(|v| tag = v.map(Cow::into_owned).unwrap_or_default()),
-            "version" => j
-                .opt_string()
-                .map(|v| version = v.map(Cow::into_owned).unwrap_or_default()),
-            "boards" => j.array(&mut |j| {
-                let (mut id, mut app_version, mut app, mut fw, mut word) =
-                    (None, None, None, None, None);
-                j.object(&mut |k, j| match k {
-                    "id" => j.opt_string().map(|v| id = v.map(Cow::into_owned)),
-                    "app_version" => j.opt_string().map(|v| app_version = v.map(Cow::into_owned)),
-                    "files" => j.object(&mut |k, j| match k {
-                        "app" if j.peek() == Some(b'{') => app_file(j, &mut bad).map(|f| app = f),
-                        _ => j.skip(),
-                    }),
-                    "fw_update" if j.peek() == Some(b'{') => j.object(&mut |k, j| match k {
-                        "file" if j.peek() == Some(b'{') => app_file(j, &mut bad).map(|f| fw = f),
-                        "version_word" => j.opt_string().map(|v| {
-                            word = v.and_then(|w| {
-                                u32::from_str_radix(w.trim_start_matches("0x"), 16).ok()
-                            })
-                        }),
-                        _ => j.skip(),
-                    }),
-                    _ => j.skip(),
-                })?;
-                if id.as_deref() == Some(board) && found.is_none() {
-                    found = Some((app_version, app, fw, word));
-                }
-                Ok(())
-            }),
-            _ => j.skip(),
-        })
-        .map_err(|e| format!("{MANIFEST}: {e}"))?;
-    let name = || {
-        if tag.is_empty() {
-            MANIFEST.to_string()
-        } else {
-            tag.clone()
-        }
-    };
-    let (app_version, app, fw_update, fw_version_word) =
-        found.ok_or_else(|| format!("{}: no board {board}", name()))?;
-    let app = app.ok_or_else(|| {
-        bad.clone()
-            .unwrap_or_else(|| format!("{}: no app file for {board}", name()))
+    let mut scan = ManifestScan::new(board, want);
+    scan.feed(manifest)?;
+    scan.finish()
+}
+
+/// GETs the manifest at `url` through a [`ManifestScan`] for `board` and
+/// `sig` as it arrives: nothing of it is held (at most [`MANIFEST_MAX`]
+/// bytes are read).
+pub fn scan_manifest(
+    f: &dyn Fetch,
+    url: &str,
+    board: &str,
+    want: Want,
+    sig: &mut ManifestSig,
+) -> Result<ManifestBoard, String> {
+    let mut scan = ManifestScan::new(board, want);
+    f.get(url, "application/octet-stream", MANIFEST_MAX, &mut |b| {
+        sig.absorb(b);
+        scan.feed(b)
     })?;
-    if want == Want::FwUpdate && fw_update.is_none() {
-        return Err(format!(
-            "{}: no in-band update file (fw_update) for {board}",
-            name()
-        ));
-    }
-    // The release's plain version (`0.4.5`; a hub board's `app_version` is `tbr-hub-0.4.5`).
-    let version = Some(version)
-        .filter(|v| !v.is_empty())
-        .or(app_version)
-        .unwrap_or_default();
-    Ok(ManifestBoard {
-        tag,
-        version,
-        app,
-        fw_update,
-        fw_version_word,
-    })
+    scan.finish()
 }
 
 /// A GitHub release as the API describes it.
@@ -629,14 +846,14 @@ pub fn check(f: &dyn Fetch, spec: &Spec<'_>, keys: &[[u8; 32]]) -> Result<Offer,
             .map(|(_, u)| u.clone())
     };
     let url = asset(MANIFEST).ok_or_else(|| format!("{}: no {MANIFEST}", rel.tag))?;
-    let manifest = f.get_all(&url, "application/octet-stream", MANIFEST_MAX)?;
     let sig = match asset(SIGNATURE) {
         Some(u) => Some(f.get_all(&u, "application/octet-stream", SIG_MAX)?),
         None => None,
     };
-    let signature = verify_manifest(&manifest, sig.as_deref(), keys)
-        .map_err(|e| format!("{}: {e}", rel.tag))?;
-    let m = manifest_board(&manifest, spec.board)?;
+    let mut check =
+        ManifestSig::new(sig.as_deref(), keys).map_err(|e| format!("{}: {e}", rel.tag))?;
+    let m = scan_manifest(f, &url, spec.board, Want::App, &mut check)?;
+    let signature = check.finish().map_err(|e| format!("{}: {e}", rel.tag))?;
     if !m.tag.is_empty() && m.tag != rel.tag {
         return Err(format!("{MANIFEST} of {} names {}", rel.tag, m.tag));
     }
@@ -723,33 +940,48 @@ pub fn check_direct_for(
     want: Want,
 ) -> Result<Offer, String> {
     let dl = |tag: &str, name: &str| format!("{base}/download/{tag}/{name}");
-    let manifest_url = match spec.tag {
-        Some(tag) => dl(tag, MANIFEST),
-        None => format!("{base}/latest/download/{MANIFEST}"),
-    };
-    let manifest = f.get_all(&manifest_url, "application/octet-stream", MANIFEST_MAX)?;
-    let m = manifest_board_for(&manifest, spec.board, want)?;
-    let tag = if m.tag.is_empty() {
-        spec.tag.unwrap_or_default().to_string()
-    } else {
-        m.tag.clone()
-    };
-    if !tag.starts_with(spec.prefix) || spec.tag.is_some_and(|t| t != tag) {
-        return Err(format!(
+    let refused = |tag: &str, of: Option<&str>| {
+        format!(
             "{MANIFEST} names {tag:?}, not a {}* release{}",
             spec.prefix,
-            spec.tag.map_or(String::new(), |t| format!(" {t}"))
-        ));
-    }
-    hold_floor(spec, &tag, &m.version)?;
+            of.map_or(String::new(), |t| format!(" {t}"))
+        )
+    };
+    // The newest release's tag, from its manifest (`latest`, read through
+    // and dropped); then that release's signature and manifest, read once
+    // more and checked as they arrive: nothing of the manifest is held,
+    // whatever its size (84 KB for hub 0.7.0, more than the largest block
+    // of the classic ESP32's updater), and only the bytes the signature
+    // covers are used.
+    let named = match spec.tag {
+        Some(tag) => tag.to_string(),
+        None => {
+            let latest = format!("{base}/latest/download/{MANIFEST}");
+            let tag = scan_manifest(f, &latest, spec.board, want, &mut ManifestSig::Unchecked)?.tag;
+            if !tag.starts_with(spec.prefix) {
+                return Err(refused(&tag, None));
+            }
+            tag
+        }
+    };
     // The signature of the same release (not `latest` again: a release may come out in between).
-    let sig = match f.get_all(&dl(&tag, SIGNATURE), "application/octet-stream", SIG_MAX) {
+    let sig = match f.get_all(&dl(&named, SIGNATURE), "application/octet-stream", SIG_MAX) {
         Ok(s) => Some(s),
         Err(e) if e.contains("HTTP 404") => None,
         Err(e) => return Err(e),
     };
-    let signature =
-        verify_manifest(&manifest, sig.as_deref(), keys).map_err(|e| format!("{tag}: {e}"))?;
+    let mut check = ManifestSig::new(sig.as_deref(), keys).map_err(|e| format!("{named}: {e}"))?;
+    let m = scan_manifest(f, &dl(&named, MANIFEST), spec.board, want, &mut check)?;
+    let tag = if m.tag.is_empty() {
+        named.clone()
+    } else {
+        m.tag.clone()
+    };
+    if !tag.starts_with(spec.prefix) || tag != named {
+        return Err(refused(&tag, Some(&named)));
+    }
+    let signature = check.finish().map_err(|e| format!("{tag}: {e}"))?;
+    hold_floor(spec, &tag, &m.version)?;
     let name = match want {
         Want::App => &m.app.name,
         Want::FwUpdate => &m.fw_update.as_ref().map_or(&m.app, |f| f).name,
