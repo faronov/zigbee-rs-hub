@@ -184,6 +184,10 @@ def install_notes(m: dict) -> list[str]:
             out.append("The full image holds the safeboot layout with its updater: after the USB install the hub "
                        "updates through it (the web UI's Settings › Firmware, Home Assistant's update entity), "
                        "keeping its settings and data.")
+            out.append(f"**A unit still on 0.5.0** (its interim table, no updater) has no online update, and its "
+                       f"0.5.0 web UI has no Firmware section to say so: one USB install of this release moves it "
+                       f"to the updater layout without an erase, keeping its settings and data "
+                       f"([from 0.5.0's interim table]({doc}#from-050s-interim-table)).")
         out.append("```\n"
                    "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 ALL hmg01-esp32-a.bin   # keep it private\n"
                    "esptool --chip esp32 -p <PORT> erase-flash\n"
