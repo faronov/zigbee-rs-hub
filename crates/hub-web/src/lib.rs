@@ -91,8 +91,10 @@ pub const MODULE_BUDGETS: [(&str, usize); 12] = [
 /// largest variant, 60 631 B, went to 62 074 B with the updates through the
 /// S3's updater (+1 443 B), to restore it again; from 68 KiB, where the
 /// largest variant, 68 676 B, went to 69 973 B with the TI radio's
-/// streamed update in the gateway's, +1 297 B).
-pub const TOTAL_BUDGET: usize = 72 * 1024;
+/// streamed update in the gateway's, +1 297 B; from 72 KiB, where the
+/// largest variant, 73 548 B after the zigbee-rs radios' updates over their
+/// own link, went to 74 319 B with the join workarounds' card, +771 B).
+pub const TOTAL_BUDGET: usize = 73 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
