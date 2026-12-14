@@ -365,9 +365,22 @@ pub fn write_f64(w: &mut dyn Write, v: f64, debug: bool, prec: Option<usize>) ->
             w.write_str(".")?;
             (1..n).try_for_each(|i| digit(w, d.at(i)))?;
         }
-        w.write_str("e")?;
-        let mut b = [0u8; 32];
-        return w.write_str(format_number(Num::Int(exp as i64), &mut b));
+        w.write_str(if exp < 0 { "e-" } else { "e" })?;
+        // |exp| <= 324; not format_number: it recurses (the stack check)
+        let e = exp.unsigned_abs();
+        let b = [
+            b'0' + (e / 100) as u8,
+            b'0' + (e / 10 % 10) as u8,
+            b'0' + (e % 10) as u8,
+        ];
+        let k = if e >= 100 {
+            0
+        } else if e >= 10 {
+            1
+        } else {
+            2
+        };
+        return w.write_str(core::str::from_utf8(&b[k..]).unwrap_or(""));
     }
     if d.point <= 0 {
         w.write_str("0.")?;
