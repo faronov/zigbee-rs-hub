@@ -85,8 +85,12 @@ checks:
    another network (`mismatch`), or with one the hub only observes is not
    confirmed, although the radio itself would accept `FW_CONFIRM` without
    a network. The trial is left unconfirmed and the job reports why. The
-   radio returns to its previous image at its next reset, or when its
-   trial window (10 minutes) ends.
+   hub then resets the radio once (`SYS_RESET`, a reboot, not a factory
+   reset), so that it returns to its previous image at once rather than
+   keep the network down until its trial window (10 minutes) ends. The
+   next session reports the rollback and resumes the network. A trial
+   refused for its frame counter runs the network; it returns to its
+   previous image at its next reset or when its trial window ends.
 
 If something fails:
 

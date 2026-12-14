@@ -375,6 +375,9 @@ struct FwRun {
     activated_at: Option<Instant>,
     /// Link resynchronisations and restarts at the start.
     resyncs_at_start: u32,
+    /// The NCP was reset to roll back a trial image the hub refused (once
+    /// per update: a trial still running after it is left to its window).
+    rollback_reset: bool,
 }
 
 /// The running hub core. Cheap to clone.
@@ -1179,17 +1182,34 @@ impl Hub {
                         warn!("hub: trial image 0x{:08X} (slot {}) running, held unconfirmed", run.version, run.slot);
                         return Ok(());
                     }
-                    let refusal = match confirm {
-                        Err(why) => Some(why.to_string()),
-                        Ok(nwk_fc) => self.fc_refusal(nwk_fc),
+                    // Without the hub's network the trial image keeps the
+                    // network down: reset it once at once (a reboot, not a
+                    // factory reset) so that the bootloader rolls back now,
+                    // not when the trial window ends; the next session
+                    // reports the rollback and resumes the network.
+                    let (refusal, roll_back_now) = match confirm {
+                        Err(why) => (Some(why.to_string()), true),
+                        Ok(nwk_fc) => (self.fc_refusal(nwk_fc), false),
                     };
                     if let Some(why) = refusal {
+                        let reset = roll_back_now && !std::mem::replace(&mut self.inner.fw_run.lock().unwrap().rollback_reset, true);
                         let why = format!(
-                            "trial image 0x{:08X} not confirmed: {why}; it rolls back at its next reset or when its trial window ends",
-                            run.version
+                            "trial image 0x{:08X} not confirmed: {why}; {}",
+                            run.version,
+                            if reset {
+                                "the NCP is reset to roll it back"
+                            } else {
+                                "it rolls back at its next reset or when its trial window ends"
+                            }
                         );
                         self.note_error(why.clone());
                         self.update(|s| s.fw = FwState::Failed(why));
+                        if reset {
+                            warn!("hub: SYS_RESET to roll back trial image 0x{:08X} (slot {})", run.version, run.slot);
+                            if let Err(e) = c.call(&SysReset { mode: 0, confirm: 0 }, self.opts(Duration::from_secs(5))) {
+                                warn!("hub: SYS_RESET for the rollback: {e}; the trial rolls back when its window ends");
+                            }
+                        }
                         return Ok(());
                     }
                     c.call_empty(ids::FW_CONFIRM, self.opts(Duration::from_secs(10)))?;

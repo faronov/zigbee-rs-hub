@@ -36,7 +36,9 @@ install instructions and the list of merged pull requests. A pre-release
   below the one before the activation, and only with the network it owns
   back (or with no network of its own). A trial image that comes back
   without the hub's network, with another network, or with one the hub
-  only observes is left to roll back, and the update reports why.
+  only observes is not confirmed: the update reports why, and the hub
+  resets the radio once so that it rolls back at once instead of keeping
+  the network down for its 10-minute trial window.
 - `method` `auto` takes the ROM loader only for a lasting reason (no
   `FW_*`, another product, board or chip, no answer for 30 seconds). A
   link that is resynchronising is waited for. The web UI asks for `zrhp`
