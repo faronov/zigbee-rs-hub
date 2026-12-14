@@ -187,6 +187,7 @@ feature `dev`: the web UI's developer tools always on; built once
 console; `zrh-donglem-X.Y.Z-devtools-app.bin` for its developer
 edition) and the `otadata` sector that selects it
 (`zrh-donglem-X.Y.Z-otadata-ota1.bin`, at 0x5D000); `release-manifest.json`
+(signed; it names `release-manifest-full.json`, which describes every file)
 and `SHA256SUMS`. The release notes are the changelog section, then the
 esptool commands. Both flash sizes carry the MQTT bridge; the 8 MB images
 also enable the advanced console and the Zigbee OTA image store

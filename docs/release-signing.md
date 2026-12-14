@@ -68,13 +68,30 @@ A production release (below) carries, besides its files:
 
 1. **`release-manifest.json.sig`**: `{"alg": "ed25519", "key_id": "…",
    "signature": "<base64>"}` over the exact bytes of
-   `release-manifest.json`. The manifest names every file's name, size and
-   SHA-256: the images, the updater, the bootloader and partition tables,
-   the ELF archive, the Linux binaries and the hub's compatibility
-   passport (`extra_files`, added before signing). One signature covers
-   all of them. Consumers that can hold the
-   whole manifest check this (the updater's online install, Home
-   Assistant, the web flasher).
+   `release-manifest.json`. From 0.7.1 the release has **two manifests**
+   (`tools/release-images.py`):
+   - `release-manifest-full.json`: everything about the release, every
+     file's name, size and SHA-256 (the images, the updater, the
+     bootloader and partition tables, the ELF archive, the Linux binaries
+     and the hub's compatibility passport, `extra_files`) and per board its
+     install steps, notes, radio and checks. The web flasher, the
+     compatibility passport and the release notes read it.
+   - `release-manifest.json`, the one signed: the release's identity
+     (tag, version, channel, commit, trusted keys) and per board its id,
+     family, edition, PSRAM variant, versions and its app file (and NCP
+     in-band update file), plus the full manifest's size and SHA-256 in
+     `extra_files` (role `full release manifest`). The signature covers
+     the full manifest through that entry, so one signature still covers
+     every file. The updaters' online install, Home Assistant and the hub
+     read this one.
+
+   The signed manifest is kept within **32 KiB**
+   (`UPDATER_MANIFEST_MAX`; the release fails otherwise): the updaters up
+   to zrh-safeboot 0.2.0 read it whole into a buffer that doubles from
+   4 KiB, and on the classic ESP32 (no PSRAM, largest free block about
+   110 KB) anything over 64 KiB asks for 128 KiB. Hub 0.7.0's single
+   84 KB manifest restarted those updaters
+   ([safeboot.md](safeboot.md#hub-070-and-the-classic-esp32s-updaters)).
 2. **`image-signatures.json`**: one signed **statement** per file the
    manifest lists, for the updaters that take an upload and cannot hold a
    44 KB manifest (more than an ESP hub's WebSocket frame): the hub's own

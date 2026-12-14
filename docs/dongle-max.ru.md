@@ -165,7 +165,7 @@ SHA-256, около 2,96 MB из слота 6 MiB. Имя проекта — `li
 `zrh-donglem-<version>-otadata-ota1.bin` по 0x5D000 (в этом порядке, две
 команды `write-flash`, никогда не стирание; примечания к релизу их
 перечисляют). Веб-прошивальщик показывает запись Dongle Max из релиза
-(`sonoff-dongle-max`, `"web_install": false` в `release-manifest.json`) без
+(`sonoff-dongle-max`, `"web_install": false` в `release-manifest-full.json`) без
 кнопки установки: ESP Web Tools всегда предлагает стереть чип, что удалило бы
 загрузчик, таблицу, `nvs` и заводские данные SONOFF.
 

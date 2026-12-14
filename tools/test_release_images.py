@@ -1025,7 +1025,8 @@ class AddLinuxTests(unittest.TestCase):
         for arch in ("x86_64", "aarch64", "armv7", "mipsel"):
             (linux / f"zigbee-rs-hub-{arch}").write_bytes(arch.encode())
         self.assertEqual(release_images.add_linux(out, linux, "0.6.0"), ["x86_64", "aarch64", "armv7", "mipsel"])
-        m = json.loads((out / "release-manifest.json").read_text())
+        # Into the full manifest; the signed one names it (and so covers them).
+        m = release_images.load_manifest(out / "release-manifest.json")
         names = [f["name"] for f in m["extra_files"]]
         self.assertIn("zigbee-rs-hub-0.6.0-linux-mipsel", names)
         # The passport, made after the manifest, is listed too: the signature covers it.
@@ -1037,3 +1038,68 @@ class AddLinuxTests(unittest.TestCase):
         (linux / "zigbee-rs-hub-armv7").unlink()
         with self.assertRaises(release_images.ReleaseError):
             release_images.add_linux(out, linux, "0.6.0")
+
+
+class ManifestSplitTests(unittest.TestCase):
+    """The signed manifest the deployed updaters read whole, and the full one it names."""
+
+    @staticmethod
+    def full(boards: int, note: str = "") -> dict:
+        def f(name, offset=None):
+            e = {"name": name, "size": 1000, "sha256": "ab" * 32}
+            return e if offset is None else {**e, "offset": offset}
+        return {
+            "schema": 1, "product": "zigbee-rs-hub", "name": "zigbee-rs hub", "repository": "faronov/zigbee-rs-hub",
+            "tag": "hub-v0.7.1", "version": "0.7.1", "prerelease": False, "channel": "stable", "commit": "c" * 40,
+            "build_id": "c" * 16, "date": "2026-12-15T00:00:00Z", "zrhp": None, "components": {"x": "1"},
+            "toolchain": {}, "extra_files": [{"role": "Linux x86_64 static binary", **f("linux")}],
+            "trust": {"release_keys": ["0011223344556677"]},
+            "boards": [{
+                "id": f"board-{i}", "title": "A board", "product": "zigbee-rs-hub", "firmware": "zrh-gw90",
+                "edition": "lite", "chip_family": "ESP32", "chip": "esp32", "flash_size": "16MB", "psram": None,
+                "features": ["lite"], "app_version": "zrh-gw90-0.7.1", "safeboot_version": "zrh-safeboot-0.2.1",
+                "layout": "safeboot-16mb", "experimental": True, "hardware_tested": False, "fw_update": None,
+                "note": note, "install_steps": [note], "radio": note, "flash": ["full"],
+                "files": {"app": {**f(f"app-{i}.bin", 0x200000), "partition": "app", "use": "ota_0"},
+                          "full": f(f"full-{i}.bin", 0)},
+            } for i in range(boards)],
+        }
+
+    def test_the_signed_manifest_keeps_what_its_readers_need_and_names_the_full_one(self):
+        import hashlib
+        import json
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        full = self.full(15, note="x" * 2000)
+        size = release_images.write_manifests(out, full)
+        raw = (out / "release-manifest.json").read_bytes()
+        self.assertEqual(size, len(raw))
+        self.assertLess(size, release_images.UPDATER_MANIFEST_MAX)
+        lean = json.loads(raw)
+        # What the deployed updaters read (hub_update::release::manifest_board), HA and the hub: unchanged.
+        for k in ("tag", "version", "repository", "channel", "trust"):
+            self.assertEqual(lean[k], full[k])
+        b = lean["boards"][3]
+        self.assertEqual(b["files"], {"app": {k: v for k, v in full["boards"][3]["files"]["app"].items() if k != "use"}})
+        for k in ("id", "app_version", "firmware", "features", "psram", "edition", "fw_update"):
+            self.assertEqual(b[k], full["boards"][3][k])
+        self.assertNotIn("note", b)
+        self.assertNotIn("install_steps", b)
+        # The full manifest: everything, named with its size and SHA-256 (the signature covers it).
+        data = (out / "release-manifest-full.json").read_bytes()
+        self.assertEqual(json.loads(data), full)
+        self.assertEqual(lean["extra_files"], [{"role": "full release manifest", "name": "release-manifest-full.json",
+                                                "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}])
+        self.assertEqual(release_images.load_manifest(out / "release-manifest.json"), full)
+        # A full manifest that is not the one named is refused.
+        (out / "release-manifest-full.json").write_bytes(data + b" ")
+        with self.assertRaises(release_images.ReleaseError):
+            release_images.load_manifest(out / "release-manifest.json")
+
+    def test_a_signed_manifest_the_deployed_updaters_cannot_hold_is_refused(self):
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        # Within 32 KiB the updater's doubling buffer stops at one 32 KiB block; beyond, it asks for 64 KiB.
+        with self.assertRaisesRegex(release_images.ReleaseError, "deployed updaters"):
+            release_images.write_manifests(out, self.full(200))
+        self.assertFalse((out / "release-manifest.json").exists())

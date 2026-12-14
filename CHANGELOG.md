@@ -8,6 +8,19 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+- **The classic ESP32 boards update online again** (AVATTO GW90-TI,
+  eWeLink ZB-GW03, SONOFF Zigbee Bridge Pro, HMG-01 Plus): their updaters
+  (zrh-safeboot 0.1.2 and 0.2.0) hold the whole signed release manifest
+  in RAM, and 0.7.0's (84 KB) did not fit: the updater restarted and the
+  hub came back on its old version ("the updater did not install
+  hub-v0.7.0"). The signed `release-manifest.json` now names the release,
+  each board's app file and the full manifest
+  (`release-manifest-full.json`, everything else: install steps, notes,
+  every file) by its SHA-256, so it is about 12 KB, and a release fails if
+  it grows past 32 KiB. To install 0.7.0 on those boards now, upload the
+  board's `…-0.7.0-app.bin` in Settings › Firmware
+  ([docs/safeboot.md](docs/safeboot.md#hub-070-and-the-classic-esp32s-updaters)).
+
 - **zigbee-rs radios update over their own link** ([docs/ncp-update.md](docs/ncp-update.md)):
   - A radio running a zigbee-rs NCP with `NCP_FW_UPDATE` (the Thread BR
     board's and the ZBBridge-PR2's H2, an ESP32-H2 or ESP32-C6 DevKit on
