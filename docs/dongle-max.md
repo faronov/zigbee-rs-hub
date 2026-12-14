@@ -165,7 +165,7 @@ sector. A release carries the same two parts for esptool:
 `zrh-donglem-<version>-otadata-ota1.bin` at 0x5D000 (written in that order,
 two `write-flash` commands, never an erase; the release notes list them).
 The web flasher lists the release's Dongle Max entry (`sonoff-dongle-max`,
-`"web_install": false` in `release-manifest.json`) without an install
+`"web_install": false` in `release-manifest-full.json`) without an install
 button: ESP Web Tools always offers to erase the chip, which would remove
 SONOFF's bootloader, table, `nvs` and factory data.
 

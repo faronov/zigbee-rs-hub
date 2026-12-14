@@ -484,7 +484,8 @@ def main() -> None:
             return
         if not args.manifest:
             parser.error("--manifest or --docs")
-        manifest = json.loads(Path(args.manifest).read_text())
+        # The full manifest (a signed one names it: tools/release-images.py FULL_MANIFEST).
+        manifest = release_images().load_manifest(Path(args.manifest))
         gates = json.loads(Path(args.gates).read_text()) if args.gates else None
         p = passport(boards_from_manifest(manifest), load_evidence(), meta=release_meta(manifest),
                      key=RELEASE_KEY.exists(), gates=gates)

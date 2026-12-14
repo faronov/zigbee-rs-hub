@@ -183,6 +183,7 @@ hub's button**: страница просит хаб (`hub/link/start` до `aut
 он же файл для веб-консоли SONOFF; `zrh-donglem-X.Y.Z-devtools-app.bin` —
 для редакции для разработчиков) и сектор `otadata`, который его выбирает
 (`zrh-donglem-X.Y.Z-otadata-ota1.bin`, по 0x5D000); `release-manifest.json`
+(подписан; называет `release-manifest-full.json`, где описан каждый файл)
 и `SHA256SUMS`. Описание релиза — раздел журнала изменений, затем команды
 esptool. Обе разметки содержат MQTT; образы 8 МБ также включают расширенную
 консоль и хранилище образов Zigbee OTA (`features` у каждой платы в

@@ -41,14 +41,17 @@ channel; its app and full flash image on zrh-pr2's bootloader, partition table, 
 carries the Matter bridge. With --elf-archive, the ELFs the app images
 were made from (`zigbee-rs-hub-<version>-elf.tar.zst`: a crash report's
 ELF SHA-256 names its file in ELF-SHA256SUMS, to decode its backtrace and
-core dump). Then `release-manifest.json` and `SHA256SUMS` for the GitHub
-release (with --unsigned the manifest says `"signature": "unsigned"`: no
+core dump). Then the manifests and `SHA256SUMS` for the GitHub release:
+`release-manifest-full.json` (everything) and `release-manifest.json`, the
+signed one, which names the full one by its SHA-256 and stays within the
+32 KiB the deployed classic ESP32 updaters can hold (FULL_MANIFEST,
+UPDATER_MANIFEST_MAX; with --unsigned it says `"signature": "unsigned"`: no
 `release-manifest.json.sig` will follow). The manifest names the release's
 `channel` (`stable`; `prerelease` for `-rc.N` and the like; `dev` for a
 `-dev.N` development build, never signed) and `trust.release_keys`: the ids
 of the release keys in `keys/` that every image of it checks signatures
 with (docs/release-signing.md); every updater image must carry them in its
-trust marker (`hub_update::release::TRUST_MARKER`, checked here). The manifest format is the web flasher's input,
+trust marker (`hub_update::release::TRUST_MARKER`, checked here). The full manifest's format is the web flasher's input,
 shared with zigbee-rs (book: Getting Started / Web Flasher); a board with
 `"web_install": false` is listed by the flasher, never installed with ESP
 Web Tools (whose erase option would wipe the dongle's stock firmware).
@@ -327,6 +330,78 @@ def check_trust(name: str, image: bytes, keys: list[bytes | None]) -> None:
 LINUX_ARCHES = {"x86_64": True, "aarch64": True, "armv7": True, "mips": False, "mipsel": False}
 
 
+# The release's manifests (docs/release-signing.md, "Two manifests"). `release-manifest-full.json` is everything
+# this tool knows about the release: every board's files and offsets, its install steps, notes, radio and checks
+# (the web flasher's input, the passport's and the release notes'). `release-manifest.json`, the one the release
+# key signs, is what the hub's updaters, Home Assistant and the hub read: the release's identity and per board its
+# id, family, edition, PSRAM variant, versions and its app (and in-band update) file, plus the full manifest's
+# size and SHA-256 in `extra_files`, so the signature covers that too.
+FULL_MANIFEST = "release-manifest-full.json"
+MANIFEST = "release-manifest.json"
+# The signed manifest's size limit, the smallest reader's: zrh-safeboot up to 0.2.0 (the classic ESP32's updater,
+# no PSRAM) reads it whole into one buffer that doubles from 4 KiB, so 32 KiB stays one 32 KiB block; the next
+# doubling asks for 128 KiB, more than that chip's largest free block (110 592 B before the download, 47 104 B
+# at 68 KB on the lab unit): hub 0.7.0's 83 601 B manifest restarted those updaters. Updaters from 0.2.1 on read
+# it as it streams (`hub_update::release::ManifestScan`).
+UPDATER_MANIFEST_MAX = 32 * 1024
+# The signed manifest's `extra_files` role of the full one.
+FULL_ROLE = "full release manifest"
+# What the signed manifest keeps of the release and of each board (the rest is in the full manifest).
+LEAN_TOP = ("schema", "product", "name", "repository", "tag", "version", "prerelease", "channel", "commit",
+            "build_id", "date", "zrhp", "components", "toolchain", "trust", "signature")
+LEAN_BOARD = ("id", "product", "firmware", "edition", "chip_family", "chip", "flash_size", "psram", "features",
+              "app_version", "safeboot_version", "layout", "experimental", "hardware_tested", "fw_update")
+LEAN_FILE = ("name", "size", "sha256", "offset", "partition")
+
+
+def lean_manifest(full: dict, full_entry: dict) -> dict:
+    """The signed manifest of `full` (written as `full_entry`): see FULL_MANIFEST."""
+    lean = {k: full[k] for k in LEAN_TOP if k in full}
+    lean["extra_files"] = [{"role": FULL_ROLE, **full_entry}]
+    boards = []
+    for b in full["boards"]:
+        entry = {k: b[k] for k in LEAN_BOARD if k in b}
+        app = (b.get("files") or {}).get("app")
+        if isinstance(app, dict):
+            entry["files"] = {"app": {k: app[k] for k in LEAN_FILE if k in app}}
+        boards.append(entry)
+    lean["boards"] = boards
+    return lean
+
+
+def write_manifests(out: Path, manifest: dict) -> int:
+    """The full manifest, then the signed one that names it; the signed one's size (UPDATER_MANIFEST_MAX)."""
+    full = out / FULL_MANIFEST
+    full.write_text(json.dumps(manifest, indent=2) + "\n")
+    text = json.dumps(lean_manifest(manifest, file_entry(full, None)), indent=1) + "\n"
+    size = len(text.encode())
+    if size > UPDATER_MANIFEST_MAX:
+        raise ReleaseError(f"{MANIFEST}: {size} B, more than the {UPDATER_MANIFEST_MAX} B the deployed updaters "
+                           "can hold (UPDATER_MANIFEST_MAX): move fields to the full manifest")
+    (out / MANIFEST).write_text(text)
+    return size
+
+
+def read_full_manifest(out: Path) -> dict:
+    """The release set's full manifest (a set from before the split: its one manifest)."""
+    full = out / FULL_MANIFEST
+    return json.loads((full if full.is_file() else out / MANIFEST).read_text())
+
+
+def load_manifest(path: Path) -> dict:
+    """The full manifest of `path`: the file itself, or, for a signed manifest that names one (`extra_files`
+    role "full release manifest"), that file next to it, checked against the entry's size and SHA-256."""
+    m = json.loads(path.read_text())
+    entry = next((f for f in m.get("extra_files") or [] if isinstance(f, dict) and f.get("role") == FULL_ROLE), None)
+    if entry is None:
+        return m
+    full = path.with_name(str(entry.get("name")))
+    data = full.read_bytes() if full.is_file() else b""
+    if len(data) != entry.get("size") or hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+        raise ReleaseError(f"{path}: names {entry.get('name')}, which is not there or another file")
+    return json.loads(data)
+
+
 # Made from the manifest after it (tools/passport.py), so listed with the Linux binaries.
 PASSPORT = "compat-passport.json"
 
@@ -336,10 +411,9 @@ def add_linux(out: Path, linux: Path, version: str) -> list[str]:
     `zigbee-rs-hub-<version>-linux-<arch>`, listed in the manifest's `extra_files` (so its signature and
     the image statements cover them) and in SHA256SUMS; so is the compatibility passport when `out/` has
     it. The architectures added."""
-    manifest = out / "release-manifest.json"
-    m = json.loads(manifest.read_text())
+    m = read_full_manifest(out)
     if m.get("version") != version:
-        raise ReleaseError(f"{manifest} is for {m.get('version')}, not {version}")
+        raise ReleaseError(f"{out / FULL_MANIFEST} is for {m.get('version')}, not {version}")
     passport = out / PASSPORT
     if passport.is_file() and not any(f.get("name") == PASSPORT for f in m.get("extra_files", [])):
         m.setdefault("extra_files", []).append({"role": "compatibility passport", **file_entry(passport, None)})
@@ -355,7 +429,7 @@ def add_linux(out: Path, linux: Path, version: str) -> list[str]:
         dst.chmod(0o755)
         m.setdefault("extra_files", []).append({"role": f"Linux {arch} static binary", **file_entry(dst, None)})
         added.append(arch)
-    manifest.write_text(json.dumps(m, indent=2) + "\n")
+    write_manifests(out, m)
     names = sorted(p.name for p in out.iterdir() if p.is_file() and p.name != "SHA256SUMS")
     (out / "SHA256SUMS").write_text("".join(f"{sha256(out / n)}  {n}\n" for n in names))
     return added
@@ -2077,7 +2151,7 @@ def main() -> None:
         }
         if args.unsigned:
             manifest["signature"] = "unsigned"
-        (out / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        write_manifests(out, manifest)
         names = sorted(p.name for p in out.iterdir() if p.is_file() and p.name != "SHA256SUMS")
         (out / "SHA256SUMS").write_text("".join(f"{sha256(out / n)}  {n}\n" for n in names))
         print(json.dumps({"tag": args.tag, "boards": [b["id"] for b in boards], "zrhp": protocol}))
