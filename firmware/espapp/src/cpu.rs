@@ -60,11 +60,13 @@ pub fn report(window: Duration) -> String {
         window.as_millis()
     );
     for (d, t) in rows.iter().filter(|(d, _)| *d > 0) {
+        // hundredths of a percent, rounded, in integers: no float formatter
+        let c = (d.saturating_mul(20_000) / elapsed).div_ceil(2);
         s += &format!(
-            "  {:<16} prio {:>2} {:>6.2} %  stack free {}\r\n",
+            "  {:<16} prio {:>2} {:>6} %  stack free {}\r\n",
             t.name,
             t.prio,
-            *d as f64 * 100.0 / elapsed as f64,
+            format!("{}.{:02}", c / 100, c % 100),
             t.stack_free
         );
     }

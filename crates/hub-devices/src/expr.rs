@@ -11,7 +11,7 @@ use std::fmt;
 use std::sync::Arc;
 
 /// A run-time value (spec 7.1).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub enum Value {
     /// Unknown.
     #[default]
@@ -26,6 +26,20 @@ pub enum Value {
     Str(String),
     /// Bytes.
     Bytes(Vec<u8>),
+}
+
+/// The derived form, with `zdef`'s float writer instead of core's.
+impl fmt::Debug for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Null => f.write_str("Null"),
+            Self::Bool(v) => f.debug_tuple("Bool").field(v).finish(),
+            Self::Int(v) => f.debug_tuple("Int").field(v).finish(),
+            Self::Float(v) => f.debug_tuple("Float").field(&zdef::num::F64(*v)).finish(),
+            Self::Str(v) => f.debug_tuple("Str").field(v).finish(),
+            Self::Bytes(v) => f.debug_tuple("Bytes").field(v).finish(),
+        }
+    }
 }
 
 impl Value {

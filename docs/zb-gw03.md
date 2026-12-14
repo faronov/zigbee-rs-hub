@@ -431,10 +431,7 @@ the `gw03` job):
 | IRAM (`.iram0.text`) | 95 339 B | 95 339 B |
 | Its updater (`zrh-safeboot`, `board-gw03`) | 868 368 B of 896 KiB | |
 
-CI fails the build when less than 120 KiB of the app slot is left (128
-KiB until the join workarounds, `docs/coordinator-boundary.md` §2.8, took
-about 14 KB of it: 10.7 KB for the rules, the joins' code and its state,
-2.9 KB for the operator's settings, 1.2 KB for the web UI's card).
+CI fails the build when less than 128 KiB of the app slot is left.
 
 An image with both ZRHP and EZSP (the Dongle Max's backend detection)
 does not fit the 4 MB table: 3 115 312 B measured, 166 KB over the slot.

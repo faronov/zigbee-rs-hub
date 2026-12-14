@@ -1,24 +1,24 @@
 <dl class="kv" id="mfk"></dl>
-<p class="mut">Devices that check the coordinator's manufacturer code while they join (Aqara: 0x115F) get it by their IEEE prefix; the longest prefix wins.</p>
-<div class="row"><label><input type="checkbox" id="mfe"> Join workarounds</label><label>Always use <input id="mff" placeholder="no (e.g. 0x115F)" size="10"></label><button id="mfs">Save</button></div>
-<table><thead><tr><th>IEEE prefix</th><th>Code</th><th>From</th><th></th></tr></thead><tbody id="mfl"></tbody></table>
-<div class="row"><input id="mfm" placeholder="54:ef:44 or an address" size="20"><input id="mfc" placeholder="0x115F" size="7"><label><input type="checkbox" id="mfo" checked> on</label><button class="p" id="mfa">Add / change</button></div>
+<div class="row"><label><input type="checkbox" id="mfe"> On</label><label>Always <input id="mff" size="7"></label></div>
+<table id="mfl"></table>
+<div class="row"><input id="mfm" placeholder="54:ef:44" size="20"><input id="mfc" placeholder="0x115F" size="6"><button class="p" id="mfa">Add</button></div>
 <script>
 // ---- Settings › Join workarounds (docs/coordinator-boundary.md §2.8) ----
 // A module in the page's scope (index.html ui()), with `manufacturer_code`
 // only: network/manufacturer_code, …/set {enabled, fixed, rules} (the
-// user rules, replaced as a whole).
+// user rules, replaced as a whole; extra keys ignored, enabled by default).
 let mfR=[];
+const mfV=i=>$(i).value.trim();
 function mfLoad(){return call("network/manufacturer_code").then(mfShow).catch(()=>{})}
-function mfSet(p){return act("network/manufacturer_code/set",p).then(mfShow)}
-function mfShow(r){const a=r.active||{},u=a.rule;
- kv($("#mfk"),[["Coordinator code",(r.code||"not set")+(r.supported===false?" (this radio cannot change it)":"")],["Why",a.reason+(a.device?" ("+a.device+")":"")+(u?": "+u.match+" → "+u.code+", "+u.source:"")],["Held by",r.held_by.map(h=>h.device+" "+h.code).join(", ")],["Last error",r.last_error]]);
+function mfSet(e,p){busy(e.target,act("network/manufacturer_code/set",p).then(mfShow)).catch(()=>{})}
+function mfShow(r){const a=r.active||{};
+ kv($("#mfk"),[["Code",[r.code,a.reason,a.device,r.last_error].join(" ")]]);
  $("#mfe").checked=r.enabled;$("#mff").value=r.fixed||"";
- mfR=r.rules.filter(x=>x.source=="user").map(({match,code,enabled})=>({match,code,enabled}));
- const l=$("#mfl");l.textContent="";
- for(const x of r.rules){const m=x.match,f=n=>e=>busy(e.target,mfSet({rules:n})).catch(()=>{});
-  l.append(el("tr",{class:x.enabled?null:"mut"},el("td",{},m),el("td",{},x.code+(x.enabled?"":" (off)")),el("td",{},x.source),el("td",{},
-   el("button",{onclick:f([...mfR.filter(y=>y.match!=m),{match:m,code:x.code,enabled:!x.enabled}])},x.enabled?"Disable":"Enable"),x.source=="user"?el("button",{onclick:f(mfR.filter(y=>y.match!=m))},"Remove"):null)))}}
-$("#mfs").onclick=e=>{const f=$("#mff").value.trim();busy(e.target,mfSet({enabled:$("#mfe").checked,fixed:f||null})).catch(()=>{})};
-$("#mfa").onclick=e=>{const m=$("#mfm").value.trim();busy(e.target,mfSet({rules:[...mfR.filter(y=>y.match!=m),{match:m,code:$("#mfc").value.trim(),enabled:$("#mfo").checked}]}).then(()=>{$("#mfm").value="";$("#mfc").value=""})).catch(()=>{})};
+ mfR=r.rules.filter(x=>x.source=="user");
+ $("#mfl").replaceChildren(...r.rules.map(x=>{const m=x.match,o=mfR.filter(y=>y.match!=m),s=x.source=="user";
+  return el("tr",{class:x.enabled?null:"mut"},el("td",{},m),el("td",{},x.code+" "+x.source),el("td",{},
+   el("button",{onclick:e=>mfSet(e,{rules:s?o:[...o,{match:m,code:x.code,enabled:!x.enabled}]})},s?"Remove":x.enabled?"Disable":"Enable")))}))}
+$("#mfe").onchange=e=>mfSet(e,{enabled:e.target.checked});
+$("#mff").onchange=e=>mfSet(e,{fixed:e.target.value.trim()||null});
+$("#mfa").onclick=e=>{const m=mfV("#mfm");mfSet(e,{rules:[...mfR.filter(y=>y.match!=m),{match:m,code:mfV("#mfc")}]})};
 </script>

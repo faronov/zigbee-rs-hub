@@ -426,7 +426,7 @@ pub fn scan(
     let by_ieee = |i: &[u8; 8]| known.iter().find(|k| k.ieee.to_le_bytes() == *i);
     let by_nwk = |n: u16| known.iter().find(|k| k.nwk == Some(n));
     let mut w = Jw::value(256 + 170 * nodes.len() + 120 * links.len() + 70 * routes.len())?;
-    w.obj().key("time").num(now_s).key("duration_ms").num(started.elapsed().as_millis() as u64);
+    w.obj().key("time").num(zdef::num::F64(now_s)).key("duration_ms").num(started.elapsed().as_millis() as u64);
     w.key("nodes").arr();
     for (nwk, n) in &nodes {
         let k = n.ieee.as_ref().and_then(by_ieee).or_else(|| by_nwk(*nwk));

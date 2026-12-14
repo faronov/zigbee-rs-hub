@@ -135,7 +135,10 @@ impl ReportSetting {
                     ));
                 }
                 if change_limit(t).is_some_and(|l| c > l) {
-                    return Err(format!("change {c} does not fit type {t}"));
+                    return Err(format!(
+                        "change {} does not fit type {t}",
+                        zdef::num::F64(c)
+                    ));
                 }
             }
         }

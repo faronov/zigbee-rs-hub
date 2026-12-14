@@ -502,10 +502,13 @@ topmost layer's; `Resolution::join_mfr_code`, source `definition`).
   verified: it is no device traffic); `Capabilities::manufacturer_code`.
 - Size: at most 51 rules of 16 B (3 built-in, 32 catalog, 16 user) and
   one hold per joining device; the settings record is at most 198 bytes;
-  the web UI's card is a module loaded when Settings opens. Flash, on the
-  lite EZSP image (`zrh-gw03`): about 14 KB (10.7 KB the rules, the joins'
-  code and the state, 2.9 KB the settings, 1.2 KB the card); its CI
-  headroom gate went from 128 to 120 KiB (`docs/zb-gw03.md`).
+  the web UI's card is a module loaded when Settings opens (0.7 KB
+  compressed). Flash, on the lite EZSP image (`zrh-gw03`): about 13.3 KB
+  (10.7 KB the rules, the joins' code and the state, 2.9 KB the
+  settings), paid for in the same change by writing floats without core's
+  formatter (`zdef::num::F64`, 12.7 KB less: `docs/coordinator-profiles.md`):
+  the image grows by 0.6 KB over main and keeps its 128 KiB CI headroom
+  (`docs/zb-gw03.md`).
 
 **Backends:**
 

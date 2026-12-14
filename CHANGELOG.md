@@ -63,6 +63,8 @@ install instructions and the list of merged pull requests. A pre-release
   `hub/system` `app.manufacturer_code`, maintenance feature
   `manufacturer_code`
   ([docs/coordinator-boundary.md §2.8](docs/coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)).
+  Floats are now written without core's formatter (12.7 KB less on the
+  lite EZSP image), so the feature leaves its flash headroom as it was.
 
 ## 0.7.0 (2026-12-13)
 

@@ -372,6 +372,12 @@ has for JSON, instead of core's `f64::from_str`
 (`hub_devices::num::parse_f64`): local builds, 17,184 B less in
 `zrh-gw03`, 17,264 B in `zrh-lite`, 17,248 B in `zrh-lite-znp` and
 `zrh-zbbp`, 17,680 B in `zrh-donglem`.
+Floats are written the same way round (`{}`, `{:.N}` and `{:?}`: API
+times, a device's values in texts and logs, configuration steps' keys)
+by `zdef::num::F64` from zmij's shortest digits, which serde_json has for
+JSON, instead of core's float formatter (`flt2dec`): local build, 12.7 KB
+less in `zrh-gw03`. The text is core's, except where two shortest forms
+are equally near (a fraction from 10^15 up; both read back the same).
 
 Every image detects PSRAM at boot. An image built for PSRAM that finds
 none does not start the application (hardware run on the N4R8 lab board
