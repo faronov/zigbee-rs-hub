@@ -8,16 +8,21 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
-- **Updater 0.2.1 reads the release manifest as it streams** (the
-  classic ESP32 boards' and the S3's): it keeps the board's entry only and
-  checks the Ed25519 signature as the bytes arrive, so a manifest of any
-  size takes a few KiB (0.2.0 held all of it: 0.7.0's 84 KB restarted it
-  on the classic ESP32). It logs the free heap and its largest block
-  around each download. The hub's own download of a zigbee-rs NCP release
-  (`ncp/update/online`) streams the same way. CI fails a classic ESP32
-  updater whose static RAM grows past its budget
-  (`tools/check-safeboot-ram.sh`). An updater is replaced only by a USB
-  reflash of a release that has it ([docs/safeboot.md](docs/safeboot.md)).
+## 0.7.1 (2026-12-15)
+
+A fix release for the classic ESP32 boards' online update, with the radio
+update over the zigbee-rs NCP's own link and the join workarounds from
+main. 0.7.0's signed release manifest (84 KB) was more than the updaters of
+the AVATTO GW90-TI, eWeLink ZB-GW03, SONOFF Zigbee Bridge Pro and HMG-01
+Plus can hold: their online update to 0.7.0 restarted the updater and left
+the hub on its version. 0.7.1's signed manifest is about 12 KB, so those
+updaters, as installed, update online to 0.7.1. The updater itself is now
+zrh-safeboot 0.2.1, which reads any manifest as it streams; it reaches a
+unit only with a USB write (below). API 1.12, unchanged: what is new is
+additive (new requests and fields; `manufacturer_code` is a maintenance
+feature). An update keeps all data.
+
+### Fixes
 
 - **The classic ESP32 boards update online again** (AVATTO GW90-TI,
   eWeLink ZB-GW03, SONOFF Zigbee Bridge Pro, HMG-01 Plus): their updaters
@@ -28,9 +33,29 @@ install instructions and the list of merged pull requests. A pre-release
   each board's app file and the full manifest
   (`release-manifest-full.json`, everything else: install steps, notes,
   every file) by its SHA-256, so it is about 12 KB, and a release fails if
-  it grows past 32 KiB. To install 0.7.0 on those boards now, upload the
-  board's `…-0.7.0-app.bin` in Settings › Firmware
+  it grows past 32 KiB. 0.7.0 itself still installs there as an upload of
+  the board's `…-0.7.0-app.bin` in Settings › Firmware
   ([docs/safeboot.md](docs/safeboot.md#hub-070-and-the-classic-esp32s-updaters)).
+
+- **No-PSRAM hubs (GW90-TI, `zrh-lite`): a request result no longer aborts
+  the firmware when the heap has no block for it.** A GW90-TI restarted
+  after 143 hours: its heap was low and fragmented (the OTA streams had
+  paused), and the text of a `hub/system` result, growing from 2 KB to
+  4 KB, found no 4 KB block. Results of API requests are now written into
+  one buffer of their exact size taken with fallible allocation (no
+  doubling growth: 2.4 KB instead of 2 + 4 KB at once); when even that is
+  not there, the request is answered `no_space` and the hub keeps running.
+
+- **ZB-GW03 radio updates for an SM-011 reflashed with an open Gecko
+  bootloader** (#271): the hub's flasher takes a plain (unsealed) GBL for
+  the EFR32MG21 when the bootloader's menu version is an open 2.0 or
+  later, and still only sealed images on CoolKit's keyed 1.x; the check
+  refuses before anything is sent
+  ([docs/zb-gw03.md](docs/zb-gw03.md)).
+- **Settings › Zigbee radio firmware › Install** on a hub without TLS
+  starts the update after the browser's upload (#274).
+
+### New
 
 - **zigbee-rs radios update over their own link** ([docs/ncp-update.md](docs/ncp-update.md)):
   - A radio running a zigbee-rs NCP with `NCP_FW_UPDATE` (the Thread BR
@@ -70,6 +95,7 @@ install instructions and the list of merged pull requests. A pre-release
   link that is resynchronising is waited for. The web UI asks for `zrhp`
   when the radio takes `FW_*`. The in-band update file is held to the
   same version rule on the ROM-loader path.
+
 - **Join workarounds (Xiaomi/Aqara and others):** some devices read the
   coordinator's manufacturer code while they join and leave again (or
   never report) unless it names their vendor (Aqara/Xiaomi: `0x115F`).
@@ -91,14 +117,45 @@ install instructions and the list of merged pull requests. A pre-release
   ([docs/coordinator-boundary.md §2.8](docs/coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)).
   Floats are now written without core's formatter (12.7 KB less on the
   lite EZSP image), so the feature leaves its flash headroom as it was.
-- **No-PSRAM hubs (GW90-TI, `zrh-lite`): a request result no longer aborts
-  the firmware when the heap has no block for it.** A GW90-TI restarted
-  after 143 hours: its heap was low and fragmented (the OTA streams had
-  paused), and the text of a `hub/system` result, growing from 2 KB to
-  4 KB, found no 4 KB block. Results of API requests are now written into
-  one buffer of their exact size taken with fallible allocation (no
-  doubling growth: 2.4 KB instead of 2 + 4 KB at once); when even that is
-  not there, the request is answered `no_space` and the hub keeps running.
+
+### Updater
+
+- **Updater 0.2.1 reads the release manifest as it streams** (the
+  classic ESP32 boards' and the S3's): it keeps the board's entry only and
+  checks the Ed25519 signature as the bytes arrive, so a manifest of any
+  size takes a few KiB (0.2.0 held all of it: 0.7.0's 84 KB restarted it
+  on the classic ESP32). It logs the free heap and its largest block
+  around each download. The hub's own download of a zigbee-rs NCP release
+  (`ncp/update/online`) streams the same way. CI fails a classic ESP32
+  updater whose static RAM grows past its budget
+  (`tools/check-safeboot-ram.sh`). An updater is replaced only by a USB
+  reflash of a release that has it ([docs/safeboot.md](docs/safeboot.md)).
+
+### Upgrading from 0.7.0 or 0.6.0
+
+- **Data:** an update keeps the network, the devices and the settings.
+- **AVATTO GW90-TI, eWeLink ZB-GW03, SONOFF Zigbee Bridge Pro, HMG-01
+  Plus** (classic ESP32 with an updater): Settings › Firmware › Check
+  online and Install, or Home Assistant's update entity (integration
+  0.12.1 or later: 0.12.0's update check failed since 0.7.0). The installed
+  updater (0.1.2 or 0.2.0) takes 0.7.1 online. If an update to 0.7.0
+  failed with "the updater did not install hub-v0.7.0", nothing was lost;
+  install 0.7.1 the same way.
+- **A HMG-01 Plus still on 0.5.0** (its interim table, no updater) has no
+  online update and no Firmware section: one USB install of this release
+  without an erase moves it to the updater layout and keeps its settings
+  and data ([docs/hmg01-plus.md](docs/hmg01-plus.md#from-050s-interim-table)).
+- **Updater 0.2.1** (`zrh-safeboot-0.2.1-<board>.bin`, in this release)
+  is optional: an online update never replaces the updater. A USB write
+  of it at the `factory` partition's offset keeps settings, network and devices;
+  updaters 0.1.x stay keyless (`unchecked`) until replaced
+  ([docs/release-signing.md](docs/release-signing.md#hubs-installed-before-signing-keyless-updaters)).
+- **Release files:** `release-manifest.json` (signed) now names
+  `release-manifest-full.json`, which describes every file
+  ([docs/release-signing.md](docs/release-signing.md#what-is-signed)). The
+  web flasher reads both (zigbee-rs #109).
+- **zigbee-rs NCP:** 0.1.9 stays recommended; the update over the radio's
+  own link needs an NCP with `NCP_FW_UPDATE`.
 
 ## 0.7.0 (2026-12-13)
 

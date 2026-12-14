@@ -5,4 +5,4 @@
 # its partition tables (firmware/lite/partitions*.csv) and bootloader;
 # only the image's name differs. The console is UART0 on the board's debug
 # pads (no USB bridge).
-CONFIG_APP_PROJECT_VER="zrh-gw03-0.7.0"
+CONFIG_APP_PROJECT_VER="zrh-gw03-0.7.1"
