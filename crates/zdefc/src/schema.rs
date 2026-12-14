@@ -667,6 +667,14 @@ pub fn schema() -> Node {
         ),
         ("x-wasm", ty("object")),
         ("x-partial", ty("boolean")),
+        ("x-join-mfr-code", r("u16")),
+        (
+            "x-join-workarounds",
+            list_of(obj(
+                vec![("match", ty("string")), ("code", r("u16"))],
+                &["match", "code"],
+            )),
+        ),
     ];
     let defs = o(vec![
         ("u8", int_range(0, 0xff)),

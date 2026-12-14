@@ -1367,6 +1367,28 @@ impl Definition {
             .is_some_and(|z| z.ext.iter().any(|(k, v)| *k == 64 && v[..] == [0xF5]))
     }
 
+    /// The raw value of top-level extension `key` (keys 64–127).
+    fn ext(&self, key: u64) -> Option<&[u8]> {
+        let z = self.zdef.as_ref()?;
+        z.ext.iter().find(|(k, _)| *k == key).map(|(_, v)| &v[..])
+    }
+
+    /// `x-join-mfr-code` (extension key 65): the coordinator manufacturer
+    /// code a device of this definition wants while it joins again
+    /// (`zdef::joinrule`).
+    pub fn join_mfr_code(&self) -> Option<u16> {
+        self.ext(zdef::joinrule::KEY_JOIN_MFR_CODE)
+            .and_then(zdef::joinrule::decode_code)
+    }
+
+    /// `x-join-workarounds` (extension key 66) of the catalog's record
+    /// [`zdef::joinrule::WORKAROUNDS_ID`]; empty when absent or malformed.
+    pub fn join_workarounds(&self) -> Vec<zdef::joinrule::JoinRule> {
+        self.ext(zdef::joinrule::KEY_JOIN_WORKAROUNDS)
+            .and_then(zdef::joinrule::decode_rules)
+            .unwrap_or_default()
+    }
+
     /// Features this definition uses (what `zdefc` would compute for
     /// `requires`, 8.5), merged with the declared ones.
     pub fn used_features(&self) -> Vec<String> {

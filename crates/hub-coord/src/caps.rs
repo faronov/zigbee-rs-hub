@@ -132,4 +132,9 @@ pub struct Capabilities {
     /// Z-Stack always, the zigbee-rs NCP with `EVT_ROUTE_RECORD`
     /// negotiated (capability bit 26, `host_caps` bit5).
     pub route_records: bool,
+    /// The coordinator's node descriptor manufacturer code can be set at
+    /// run time ([`Request::ManufacturerCode`](crate::Request::ManufacturerCode)):
+    /// EZSP `setManufacturerCode`, ZRHP `NWK_SET_MANUFACTURER_CODE` (an
+    /// older zigbee-rs NCP refuses it as unsupported); not Z-Stack.
+    pub manufacturer_code: bool,
 }

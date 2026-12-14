@@ -1,5 +1,5 @@
 [English](device-support.md) | **Русский**
-<!-- source: device-support.md sha256:2cbb12bb6b06 -->
+<!-- source: device-support.md sha256:06370bd843b6 -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Исходный
 > документ — спецификация на ~370 КБ. Здесь сохранены все разделы,
@@ -407,8 +407,12 @@ CBOR (RFC 8949) с **базовым детерминированным коди�
 ### 8.2 Таблицы ключей (v1)
 
 Все ключи — малые целые (верхний уровень 0–23, сущность, вложенные
-словари с 128); диапазон 64–127 — необязательные расширения. Полные
-таблицы — в английской версии и `crates/zdef/src/keys.rs`.
+словари с 128); диапазон 64–127 — необязательные расширения (верхний
+уровень: 64 `x-partial`, 65 `x-join-mfr-code` — код производителя
+координатора, нужный устройству определения при повторном подключении,
+66 `x-join-workarounds` — `[{match, code}]` в записи каталога
+`hub/join-workarounds`; [coordinator-boundary.md §2.8](coordinator-boundary.ru.md#28-код-производителя-координатора-при-подключении-устройств-lumi)).
+Полные таблицы — в английской версии и `crates/zdef/src/keys.rs`.
 
 ### 8.3 Перечисления
 
@@ -725,7 +729,12 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 `paths`, `health`, `devices/health`, `network/health/set`, `jobs`,
 `job/result`, `job/cancel`, `backup`, `backup/last`, `backup/replaced`,
 `restore`, `import/preview`, `import`, `reset`, `adopt`,
-`registry/adopt`, `registry/clear`, `install_code/add|remove|list`;
+`registry/adopt`, `registry/clear`, `install_code/add|remove|list`,
+`manufacturer_code` и `manufacturer_code/set` {`enabled`, `fixed`,
+`rules`} (обходы при подключении: код
+производителя координатора по правилам «префикс IEEE → код» — встроенным,
+из каталога и пользовательским, по одному на префикс, не больше 16;
+[coordinator-boundary.md §2.8](coordinator-boundary.ru.md#28-код-производителя-координатора-при-подключении-устройств-lumi));
 `hub/system`, `hub/logs`, `hub/crash*`, `hub/time*`, `hub/developer/set`,
 `hub/wifi/set`, `hub/token/rotate`, `hub/link/start` (кнопка привязки,
 API 1.12), `hub/reboot`, `hub/identify`, `hub/mode/set`, `hub/radio*`.

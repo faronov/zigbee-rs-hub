@@ -46,6 +46,7 @@ pub mod jw;
 pub mod link;
 pub mod laststate;
 pub mod local;
+pub mod mfrcode;
 pub mod migrate;
 pub mod ncpfw;
 pub mod ocb;

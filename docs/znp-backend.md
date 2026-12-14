@@ -251,6 +251,7 @@ session must report no network. Z-Stack announces no NWK leave here:
 | device removal | the address is forgotten; `ZDO_EXT_SEC_APS_REMOVE_REQ` through the parent when a router parented it, `ZDO_REMOVE_LINK_KEY`; the engine sends Mgmt_Leave_req itself | |
 | device inventory | the address manager (extended NV `ADDRMGR`, one read per entry: 285 entries on Koenkk's builds) | |
 | Green Power | refused (`CoordError::Unsupported`) | |
+| coordinator manufacturer code ([coordinator-boundary.md §2.8](coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)) | refused (`CoordError::Unsupported`): Z-Stack's node descriptor is compiled in (`ZDConfig.c`), no MT command or NV item sets it. Koenkk's coordinator firmware answers LUMI devices `0x115F` by itself | `manufacturer_code` false |
 
 In flight: at most 16 unicasts wait for their `AF_DATA_CONFIRM`
 (`ZnpOptions::max_in_flight`, zigpy-znp's value for the aligned builds),
@@ -334,6 +335,7 @@ The simulator sends the raw copy 8 ms after the AREQ
 | fragmentation | no |
 | group membership | yes; table size unknown (`APS_MAX_GROUPS` is not reported): `tables.multicast` none |
 | Green Power | no (`gp` empty) |
+| manufacturer code | no (`manufacturer_code` false) |
 | coexistence (PTA) | no |
 | radio | energy scan, channel change, TX power (range unknown); no active scan |
 | backup | export (keys included), restore |

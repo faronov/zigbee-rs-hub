@@ -78,6 +78,8 @@ pub const TYPES: &[&str] = &[
     "network/install_code/add",
     "network/install_code/remove",
     "network/install_code/list",
+    "network/manufacturer_code",
+    "network/manufacturer_code/set",
     "hub/system",
     "hub/logs",
     "hub/wifi/set",
@@ -894,6 +896,7 @@ impl Admin {
                 (c.backend == BackendKind::Zrhp, "green_power"),
                 (c.install_codes.keys, "install_codes"),
                 (c.install_codes.only_policy, "install_code_only"),
+                (c.manufacturer_code, "manufacturer_code"),
             ] {
                 if has {
                     f.push(name);

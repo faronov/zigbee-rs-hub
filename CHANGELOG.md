@@ -44,6 +44,27 @@ install instructions and the list of merged pull requests. A pre-release
   link that is resynchronising is waited for. The web UI asks for `zrhp`
   when the radio takes `FW_*`. The in-band update file is held to the
   same version rule on the ROM-loader path.
+- **Join workarounds (Xiaomi/Aqara and others):** some devices read the
+  coordinator's manufacturer code while they join and leave again (or
+  never report) unless it names their vendor (Aqara/Xiaomi: `0x115F`).
+  The hub now sets the code by rules mapping the joiner's IEEE prefix to
+  a code: built-in (zigbee-herdsman's `54:EF:44` and `04:CF:8C`, plus
+  `18:C2:3C`), the catalog's (record `hub/join-workarounds`, extension
+  `x-join-workarounds`: new vendors with a catalog update) and yours (up
+  to 16, Settings › Join workarounds); a definition may declare a code for
+  its device's rejoins (`x-join-mfr-code`). As zigbee-herdsman: each join
+  while joining is open sets the joiner's code or the normal one; after
+  joining closed a device still interviewed keeps its code; the normal
+  code again after an NCP reset or a hub restart. On EZSP
+  (`setManufacturerCode`) and on ZRHP with a zigbee-rs NCP that has
+  `NWK_SET_MANUFACTURER_CODE` (faronov/zigbee-rs#106); Z-Stack cannot set
+  it (Koenkk's coordinator firmware answers Aqara devices itself). New
+  `network/manufacturer_code` and `network/manufacturer_code/set`,
+  `hub/system` `app.manufacturer_code`, maintenance feature
+  `manufacturer_code`
+  ([docs/coordinator-boundary.md §2.8](docs/coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)).
+  Floats are now written without core's formatter (12.7 KB less on the
+  lite EZSP image), so the feature leaves its flash headroom as it was.
 
 ## 0.7.0 (2026-12-13)
 

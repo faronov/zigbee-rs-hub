@@ -43,6 +43,7 @@
     "green_power",
     "install_codes",
     "install_code_only",
+    "manufacturer_code",
     "logs"
   ],
   "name": "zigbee-rs-hub",

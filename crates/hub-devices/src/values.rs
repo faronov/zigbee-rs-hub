@@ -7,6 +7,7 @@ use crate::expr::{ExprCtx, ExprEnv, Value};
 use crate::model::{Codec, Platform, Transforms, ValueDef};
 use crate::zcl::types::int_range;
 use crate::zcl::{ZclType, ZclValue};
+use zdef::num::{F64, OptF64};
 
 /// Converts a decoded ZCL value into an expression value.
 pub fn from_zcl(v: &ZclValue) -> Value {
@@ -55,7 +56,7 @@ pub fn to_zcl(ty: ZclType, v: &Value) -> Result<ZclValue, String> {
         .ok_or_else(|| format!("number expected, got {v:?}"))?;
     let i = f.round() as i128;
     if i < lo || i > hi {
-        return Err(format!("{f} out of range {lo}..={hi} for type {ty}"));
+        return Err(format!("{} out of range {lo}..={hi} for type {ty}", F64(f)));
     }
     Ok(if ty.int_width().is_some() {
         ZclValue::Int(i as i64)
@@ -214,8 +215,10 @@ pub fn encode(
             || vd.limits.max.is_some_and(|m| n > m + 1e-9)
         {
             return Err(err(format!(
-                "{n} outside {:?}..{:?}",
-                vd.limits.min, vd.limits.max
+                "{} outside {:?}..{:?}",
+                F64(n),
+                OptF64(vd.limits.min),
+                OptF64(vd.limits.max)
             )));
         }
     }

@@ -1043,6 +1043,13 @@ fn removal_inventory_and_gp() {
         None,
     );
     assert!(matches!(gp, Err(e) if *e.meaning() == CoordError::Unsupported));
+    // Z-Stack's node descriptor is compiled in: no run-time manufacturer
+    // code (the LUMI join policy of hub-app reports it unsupported).
+    assert!(!r.coord().status().caps.unwrap().manufacturer_code);
+    let code = r
+        .coord()
+        .submit(Request::ManufacturerCode { code: 0x115F }, None);
+    assert!(matches!(code, Err(e) if *e.meaning() == CoordError::Unsupported));
     r.finish();
 }
 

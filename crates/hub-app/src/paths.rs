@@ -489,7 +489,7 @@ impl Snapshot {
     /// a value are left out. `omitted`: devices left out (the reply limit).
     pub fn write_map(&self, w: &mut Jw, known: &[Known], coord_ieee: Option<[u8; 8]>, time: f64, notes: &[&str], omitted: usize) {
         let relays = self.relays();
-        w.obj().key("time").num(time).key("capacity").num(self.capacity).key("evicted").num(self.evicted).key("age_out_s").num(AGE_OUT_S);
+        w.obj().key("time").num(zdef::num::F64(time)).key("capacity").num(self.capacity).key("evicted").num(self.evicted).key("age_out_s").num(AGE_OUT_S);
         w.key("omitted").num(omitted);
         w.key("nodes").arr();
         for n in self.nodes() {

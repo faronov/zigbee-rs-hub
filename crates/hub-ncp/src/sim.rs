@@ -145,6 +145,9 @@ pub struct SimState {
     pub finish_refusal: Option<Status>,
     /// Swallow requests with this ID (no response) while set.
     pub stall: Option<u16>,
+    /// Requests with this ID wait, unanswered, while set; cleared, the NCP
+    /// takes them in order (a slow answer).
+    pub hold: Option<u16>,
     /// A stuck stack: every request swallowed (no response), a reboot
     /// included, while the link still acknowledges frames.
     pub stuck: bool,
@@ -242,6 +245,10 @@ pub struct SimState {
     /// `NWK_PERMIT_JOIN` flags bit 1; `false`: an NCP before them, which
     /// answers the command `UNSUPPORTED_COMMAND` and ignores the flag.
     pub install_codes: bool,
+    /// The manufacturer code of the node descriptor (`NWK_SET_MANUFACTURER_CODE`;
+    /// the image's `0x0000` again at a reboot); `None`: an NCP before it,
+    /// which answers the command `UNSUPPORTED_COMMAND`.
+    pub manufacturer_code: Option<u16>,
     /// The trust center's install-key table (RAM: a reboot,
     /// `NWK_LEAVE_RESET`, `NWK_FORM` and a restore drop it).
     pub install_keys: Vec<SimInstallKey>,
@@ -470,6 +477,7 @@ impl SimNcp {
             fc_back: 0,
             finish_refusal: None,
             stall: None,
+            hold: None,
             stuck: false,
             retries_served: 0,
             aps: Vec::new(),
@@ -508,6 +516,7 @@ impl SimNcp {
             route_records: false,
             concentrator_mode: 2,
             install_codes: true,
+            manufacturer_code: Some(0x0000),
             install_keys: Vec::new(),
             codes_only: false,
             install_key_refusals: 0,
@@ -698,6 +707,9 @@ impl SimNcp {
         }
         s.endpoints.clear();
         s.drop_install_keys();
+        if s.manufacturer_code.is_some() {
+            s.manufacturer_code = Some(0x0000);
+        }
         s.staging = None;
         s.line.ncp.store(SIM_UART_BAUD, Ordering::SeqCst);
         s.nwk_limit += STRIDE;
@@ -716,6 +728,7 @@ impl SimNcp {
         let mut seq = 0u16;
         let mut cache: VecDeque<(u16, u16, Vec<u8>)> = VecDeque::new();
         let mut after: Vec<(Instant, Action)> = Vec::new();
+        let mut held: Vec<(zigbee_zrhp::msg::MsgHeader, Vec<u8>)> = Vec::new();
         // A `SYS_SET_UART` switch: back to `prev` at `at` unless a frame
         // arrives at the new rate (spec 7.1).
         let mut revert: Option<(Instant, u32, u32)> = None;
@@ -728,6 +741,7 @@ impl SimNcp {
                 });
                 q.clear();
                 after.clear();
+                held.clear();
                 cache.clear();
                 revert = None;
                 link.reopen(now(), c, ResetReason::PeerRequested);
@@ -746,6 +760,18 @@ impl SimNcp {
                 after = rest;
                 ready.into_iter().map(|(_, a)| a).collect()
             };
+            if !held.is_empty() && self.with(|s| s.hold.is_none()) {
+                for (header, payload) in std::mem::take(&mut held) {
+                    let (id, tid) = (header.msg_id, header.tid);
+                    let (rsp, actions) = self.handle(&RawMessage { header, payload: &payload });
+                    let ep = zigbee_zrhp::msg::home_endpoint(id).unwrap_or(Endpoint::System);
+                    let _ = q.queue(ep).raw(Kind::Response, id, tid, &rsp);
+                    cache.push_back((tid, id, rsp));
+                    for (delay, a) in actions {
+                        after.push((Instant::now() + delay, a));
+                    }
+                }
+            }
             let injected: Vec<Action> =
                 self.inject.lock().unwrap().drain(..).map(|(id, p)| Action::Event(id, p)).collect();
             for a in due.into_iter().chain(injected) {
@@ -834,6 +860,12 @@ impl SimNcp {
                                     s.stuck || s.stall == Some(id)
                                 });
                                 if stalled {
+                                    continue;
+                                }
+                                if self.with(|s| s.hold == Some(id)) {
+                                    if !held.iter().any(|(h, _)| h.tid == tid && h.msg_id == id) {
+                                        held.push((m.header, m.payload.to_vec()));
+                                    }
                                     continue;
                                 }
                                 let (rsp, actions) = self.handle(&m);
@@ -1408,6 +1440,17 @@ impl SimNcp {
             ids::NWK_GROUP_MEMBERSHIP | ids::NWK_REMOVE_DEVICE | ids::GP_SINK_CONFIG | ids::GP_SINK_COMMISSIONING | ids::GP_SINK_REMOVE => {
                 s.log.push((m.header.msg_id, m.payload.to_vec()));
                 status(Status::Success)
+            }
+            ids::NWK_SET_MANUFACTURER_CODE => {
+                s.log.push((m.header.msg_id, m.payload.to_vec()));
+                match (s.manufacturer_code, m.payload.get(..2)) {
+                    (None, _) => status(Status::UnsupportedCommand),
+                    (Some(_), Some(b)) => {
+                        s.manufacturer_code = Some(u16::from_le_bytes([b[0], b[1]]));
+                        status(Status::Success)
+                    }
+                    (Some(_), None) => status(Status::InvalidParameter),
+                }
             }
             // As the zigbee-rs NCP: the Trust Center record and key go; a
             // child (an entry with a capability) stays in the table, as do

@@ -405,3 +405,84 @@ fn converters_view_clause_mappings_and_source_text() {
     );
     assert!(hub.user_sources.is_empty());
 }
+
+/// The join workarounds a catalog ships (`docs/coordinator-boundary.md`
+/// §2.8): the record `hub/join-workarounds` (`definitions/hub/`) found by
+/// its match clause in a bank, and a device definition's
+/// `x-join-mfr-code` in the device's resolution.
+#[test]
+fn a_bank_ships_join_workarounds_and_a_definition_its_join_code() {
+    let src = |p: &str| {
+        std::fs::read_to_string(format!(
+            "{}/../../definitions/{p}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    };
+    let plug = "zdef: 1\nid: test/lumi-plug\nrevision: 1\nvendor: Aqara\nmodel: Plug\n\
+                match: [{manufacturer: LUMI, model: lumi.plug.maeu01}]\nx-join-mfr-code: 0x115F\n";
+    let mut items = Vec::new();
+    for (name, text) in [
+        ("join-workarounds", src("hub/join-workarounds.yaml")),
+        ("plug", plug.to_string()),
+    ] {
+        let c = zdefc::compile_str(&text, zdefc::Format::Yaml, &zdefc::Options::default()).unwrap();
+        items.push(zdefc::bank::Item::new(name, c.cbor).unwrap());
+    }
+    let refs: Vec<&zdefc::bank::Item> = items.iter().collect();
+    let b = zdefc::bank::build_bank(&refs, &zdefc::bank::BankParams::default()).unwrap();
+    let cat = BankCatalog::open(Held::from(b.bytes), || {
+        Box::new(zdef::bank::MinizInflate::new())
+    })
+    .unwrap();
+    let mut hub = Hub::new(
+        MockTransport::default(),
+        HubConfig::default(),
+        Box::new(StoreCatalog {
+            bank: Some(cat),
+            ..Default::default()
+        }),
+    );
+    let rules: Vec<(String, u16)> = hub
+        .catalog_join_workarounds()
+        .iter()
+        .map(|r| (r.prefix.text(), r.code))
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            ("54:ef:44".into(), 0x115F),
+            ("04:cf:8c".into(), 0x115F),
+            ("18:c2:3c".into(), 0x115F)
+        ]
+    );
+
+    let dev = SimDevice::new(
+        0x54EF_4410_0000_0001,
+        0x5A0B,
+        LogicalType::Router,
+        true,
+        0x115F,
+    )
+    .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0006], &[])
+    .basic("LUMI", "lumi.plug.maeu01", 1);
+    let mut sim = Sim::default();
+    sim.devices.push(dev);
+    sim.join(&mut hub, 0x54EF_4410_0000_0001, T0);
+    let d = hub.device("zb:54ef441000000001").unwrap();
+    assert_eq!(
+        d.resolution.join_mfr_code,
+        Some(0x115F),
+        "{:?}",
+        d.resolution.layers
+    );
+    assert!(
+        Hub::new(
+            MockTransport::default(),
+            HubConfig::default(),
+            Box::new(bank_catalog())
+        )
+        .catalog_join_workarounds()
+        .is_empty()
+    );
+}
