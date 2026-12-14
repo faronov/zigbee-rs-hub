@@ -4,6 +4,7 @@
 use crate::expr::Value;
 use crate::model::{Codec, ScheduleVariant};
 use crate::zcl::types::{Reader, TypedValue, ZclType, decode_value};
+use zdef::num::F64;
 
 /// Codec failure (the state becomes `null`, the command fails with
 /// `INVALID_VALUE`).
@@ -88,11 +89,7 @@ impl ScheduleLayout {
 
 /// JavaScript `String(number)` for one decimal (herdsman `single_dp` text).
 fn js_num(v: f64) -> String {
-    if v.fract() == 0.0 {
-        format!("{v:.0}")
-    } else {
-        format!("{v}")
-    }
+    F64(v).to_string()
 }
 
 fn hm(h: u32, m: u32) -> String {
@@ -121,7 +118,7 @@ pub fn schedule_decode(b: &[u8], l: &ScheduleLayout) -> Option<String> {
                     format!(
                         "{}/{:.1}",
                         hm(c[0].into(), c[1].into()),
-                        f64::from(u16::from_be_bytes([c[2], c[3]])) / scale
+                        F64(f64::from(u16::from_be_bytes([c[2], c[3]])) / scale)
                     )
                 })
                 .collect()
@@ -137,7 +134,7 @@ pub fn schedule_decode(b: &[u8], l: &ScheduleLayout) -> Option<String> {
                     format!(
                         "{}/{:.1}/{}",
                         hm(mins / 60, mins % 60),
-                        f64::from(c[3]) / 10.0,
+                        F64(f64::from(c[3]) / 10.0),
                         c[2] >> 4
                     )
                 })
@@ -168,7 +165,7 @@ pub fn schedule_decode(b: &[u8], l: &ScheduleLayout) -> Option<String> {
                     format!(
                         "{}/{:.1}",
                         hm(u32::from(c[0]) / 10, u32::from(c[0]) % 10 * 10),
-                        f64::from(c[1]) / 2.0
+                        F64(f64::from(c[1]) / 2.0)
                     )
                 })
                 .collect()

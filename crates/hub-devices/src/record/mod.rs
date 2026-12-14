@@ -221,7 +221,11 @@ fn op_key(o: &Op) -> String {
                 let _ = write!(
                     k,
                     "{sep}{:04x}/0x{:02X}/{}/{}/{:?}",
-                    r.attr, r.ty, r.min, r.max, r.change
+                    r.attr,
+                    r.ty,
+                    r.min,
+                    r.max,
+                    zdef::num::OptF64(r.change)
                 );
             }
         }

@@ -46,6 +46,14 @@ pub enum Request {
     },
     /// The devices the NCP already knows ([`Reply::Inventory`]).
     DeviceInventory,
+    /// The manufacturer code of the coordinator's node descriptor (what it
+    /// answers a `Node_Desc_req` with), until the next NCP reset
+    /// ([`Capabilities::manufacturer_code`](crate::Capabilities::manufacturer_code),
+    /// else refused as unsupported).
+    ManufacturerCode {
+        /// Manufacturer code (LUMI: `0x115F`).
+        code: u16,
+    },
 }
 
 /// Intermediate outcome; at most once per request, before its [`Terminal`].

@@ -20,6 +20,7 @@ use crate::vecmap::VecMap;
 use crate::zcl::frame::{self as zf, ReportingConfig, global};
 use crate::zcl::{FrameType, PROFILE_GP, TypedValue, ZclFrame, ZclType, ZclValue, cluster as cl};
 use crate::zdo::{self, BindDst};
+use zdef::num::OptF64;
 
 fn mfr_s(m: Option<u16>) -> String {
     m.map_or("-".into(), |m| format!("{m:04x}"))
@@ -215,7 +216,10 @@ pub fn build_ops(
         for chunk in recs.chunks(3) {
             let desc: Vec<String> = chunk
                 .iter()
-                .map(|r| format!("{:04x}/{}/{}/{}/{:?}", r.attr, r.ty, r.min, r.max, r.change))
+                .map(|r| {
+                    let c = OptF64(r.change);
+                    format!("{:04x}/{}/{}/{}/{c:?}", r.attr, r.ty, r.min, r.max)
+                })
                 .collect();
             push(
                 &mut ops,
@@ -360,8 +364,9 @@ pub fn build_ops(
                 push(
                     &mut ops,
                     format!(
-                        "report:{ep}:{cluster:04x}:{}:{attr:04x}/{ty}/{min}/{max}/{change:?}",
-                        mfr_s(*mfr)
+                        "report:{ep}:{cluster:04x}:{}:{attr:04x}/{ty}/{min}/{max}/{:?}",
+                        mfr_s(*mfr),
+                        OptF64(change)
                     ),
                     OpKind::Report {
                         ep,

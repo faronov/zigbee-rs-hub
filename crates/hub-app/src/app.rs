@@ -49,6 +49,8 @@ use crate::registry::Registry;
 use crate::removed::Removed;
 use crate::transport::{ApsCounters, CoordTransport};
 
+#[path = "mfrcode_app.rs"]
+mod mfrcode_app;
 #[path = "ownership.rs"]
 mod ownership;
 
@@ -789,6 +791,8 @@ struct Runner {
     permit_left: u32,
     /// When joining last closed (or expired).
     permit_closed_at: Option<Millis>,
+    /// The coordinator's manufacturer code while LUMI devices join.
+    mfr: Box<crate::mfrcode::MfrCode>,
     /// Maintenance requests and their jobs.
     admin: Admin,
     /// Network administration for the maintenance jobs.
@@ -1189,6 +1193,7 @@ impl Runner {
             refreshed: false,
             permit_left: 0,
             permit_closed_at: None,
+            mfr: Default::default(),
             admin,
             net,
             jobs,
@@ -1229,6 +1234,7 @@ impl Runner {
         self.admin.clock_tick(&mut self.engine.cfg, now);
         #[cfg(feature = "ota")]
         self.ota.load_settings(&*self.records);
+        self.mfr_load();
         // The other network records as when they become readable later:
         // each kind once, unless the gate hides it (it may close between
         // them).
@@ -1370,6 +1376,7 @@ impl Runner {
                 let announced = crate::paths::announced(&i);
                 if let Some(ieee) = announced.filter(|_| self.joining_open(now)) {
                     self.paired_again(ieee);
+                    self.mfr_joined(ieee, true, now);
                 }
                 self.new_address(i.src_ieee, i.src_nwk, announced);
                 self.admin.paths.lock().unwrap().frame(&i);
@@ -1395,6 +1402,9 @@ impl Runner {
                 if paired {
                     self.paired_again(ieee);
                 }
+                // First: the device may read the coordinator's node
+                // descriptor at once.
+                self.mfr_joined(ieee, false, now);
                 self.new_address(Some(ieee), nwk, Some(ieee));
                 self.admin.paths.lock().unwrap().rejoined(nwk);
                 if matches!(kind, JoinKind::SecuredRejoin | JoinKind::TcRejoin) {
@@ -1988,6 +1998,9 @@ impl Runner {
         if head.ty.starts_with("network/registry/") {
             return vec![self.registry_request(head, now)];
         }
+        if head.ty.starts_with("network/manufacturer_code") {
+            return vec![self.mfr_request(head, now)];
+        }
         let engine = &self.engine;
         let known = || {
             engine
@@ -2007,6 +2020,7 @@ impl Runner {
         let status = self.status.clone();
         let sessions = self.sinks.len();
         let inbound = self.inbound.stats();
+        let mfr = self.mfr.json(now);
         let app_facts = || {
             let a = status.lock().unwrap().clone();
             #[cfg_attr(not(feature = "cold-data"), allow(unused_mut))]
@@ -2026,6 +2040,8 @@ impl Runner {
                     "delivered": a.aps.delivered, "not_delivered": a.aps.not_delivered, "unconfirmed": a.aps.unconfirmed},
                 // API 1.11: the clients' request bytes waiting for the app.
                 "inbound": {"queued": inbound.queued, "high_water": inbound.high_water, "refused": inbound.refused},
+                // The coordinator's manufacturer code (LUMI joins).
+                "manufacturer_code": mfr,
             });
             // A catalog store the firmware expected and the app does not have.
             if let Some(why) = &a.catalog_unavailable {
@@ -2389,6 +2405,7 @@ impl Runner {
         }
         // Requests that waited for the records' decision in vain end.
         self.engine.transport.expire_waiting();
+        self.mfr_pump(now);
         // Confirms first: the tick fails undeliverable requests at once.
         for (id, t) in self.engine.transport.take_done() {
             self.engine.on_outcome(id, t.into(), now);
@@ -2486,6 +2503,11 @@ impl Runner {
     /// joined (interview, then configure). A sleepy device answers when it
     /// next polls.
     fn own_outcome(&mut self, id: RequestId, o: Outcome, now: Millis) {
+        if let Outcome::Done(t) = &o
+            && self.mfr_outcome(id, t, now)
+        {
+            return;
+        }
         let Some((_, cookie, generation)) = self.import.filter(|(r, ..)| *r == id) else { return };
         let Outcome::Done(t) = o else { return };
         self.import = None;
@@ -2769,6 +2791,7 @@ impl Runner {
             }
             self.registry.note(&events, now);
             self.note_added(&events);
+            self.mfr_events(&events, now);
             self.guard_joining(&events, now);
             self.last.note(&events, &self.engine);
             self.with_automations(|a, w, clk| a.observe(&events, w, clk));

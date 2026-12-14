@@ -1344,6 +1344,43 @@ fn ext_key(table: &[(u16, &str)], name: &str) -> Option<u64> {
     table.iter().find(|x| x.1 == name).map(|x| x.0 as u64)
 }
 
+/// `x-join-workarounds`: `[{match: IEEE prefix, code: u16}]`, at most
+/// `zdef::joinrule::MAX_RULES`.
+fn join_workarounds(l: &mut L, v: &Node, p: &str) -> bool {
+    let Value::Seq(items) = &v.v else {
+        l.e(v, p, "expected a list of {match, code}");
+        return false;
+    };
+    if items.len() > zdef::joinrule::MAX_RULES {
+        l.e(v, p, format!("at most {} rules", zdef::joinrule::MAX_RULES));
+        return false;
+    }
+    let errors = l.errs.len();
+    for (i, it) in items.iter().enumerate() {
+        let ip = format!("{p}[{i}]");
+        let Some(f) = l.obj(it, &ip, &["match", "code"]) else {
+            continue;
+        };
+        let get = |k: &str| f.iter().find(|x| x.0.as_str() == Some(k)).map(|x| &x.2);
+        match get("match").map(|m| (m, &m.v)) {
+            Some((_, Value::Str(s))) if zdef::joinrule::IeeePrefix::parse(s).is_some() => {}
+            Some((m, _)) => l.e(
+                m,
+                &ip,
+                "match: an IEEE prefix of 3 to 8 bytes in hex (54:ef:44)",
+            ),
+            None => l.e(it, &ip, "match is required"),
+        }
+        match get("code") {
+            Some(c) => {
+                l.u16_(c, &ip);
+            }
+            None => l.e(it, &ip, "code is required"),
+        }
+    }
+    l.errs.len() == errors
+}
+
 /// Extension value: canonical CBOR with text keys.
 fn ext_value(n: &Node) -> Vec<u8> {
     let mut w = zdef::cbor::Writer::new();
@@ -1412,6 +1449,8 @@ const TOP_FIELDS: &[&str] = &[
     "templates",
     "x-wasm",
     "x-partial",
+    "x-join-mfr-code",
+    "x-join-workarounds",
 ];
 
 fn source_is_gp(root: &Node) -> bool {
@@ -1771,6 +1810,18 @@ pub fn lower(root: &Node, emit_requires: bool) -> Result<Lowered, Vec<Diag>> {
             "x-partial" => {
                 let ek = ext_key(keys::TOP_EXT, key).unwrap_or(64);
                 d.ext.push((ek, ext_value(v)));
+            }
+            "x-join-mfr-code" => {
+                if l.u16_(v, &p).is_some() {
+                    d.ext
+                        .push((zdef::joinrule::KEY_JOIN_MFR_CODE, ext_value(v)));
+                }
+            }
+            "x-join-workarounds" => {
+                if join_workarounds(&mut l, v, &p) {
+                    d.ext
+                        .push((zdef::joinrule::KEY_JOIN_WORKAROUNDS, ext_value(v)));
+                }
             }
             "x-wasm" => {
                 let mut w = zdef::cbor::Writer::new();

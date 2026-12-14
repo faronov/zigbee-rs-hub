@@ -76,7 +76,7 @@ impl NetEntry {
             "{{\"topic\":\"device_network\",\"event\":\"{event}\",\"device\":\"{}\",\"nwk\":{},\"time\":{}",
             zigbee_id(self.ieee),
             self.nwk,
-            ts(self.at)
+            zdef::num::F64(ts(self.at))
         );
         if let Some(p) = self.prev {
             let _ = write!(s, ",\"prev_nwk\":{p}");

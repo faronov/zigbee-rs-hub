@@ -131,6 +131,7 @@ enum Cmd {
         only: bool,
     },
     Inventory,
+    ManufacturerCode(u16),
 }
 
 enum PumpMsg {
@@ -302,6 +303,7 @@ struct Control {
 enum Op {
     Gp { remote: bool },
     Group,
+    ManufacturerCode,
     PermitJoin { secs: u8, target: Option<u16>, only: bool },
     /// `NWK_REMOVE_DEVICE`, then (`invalidate`) `TBL_INVALIDATE`.
     Remove { ieee: [u8; 8], invalidate: Option<Vec<u8>> },
@@ -423,6 +425,7 @@ impl ZrhpCoordinator {
                 }
             }
             Request::DeviceInventory => Cmd::Inventory,
+            Request::ManufacturerCode { code } => Cmd::ManufacturerCode(code),
             Request::Aps(_) => unreachable!(),
         })
     }
@@ -940,7 +943,7 @@ impl Pump {
                 }
                 Err(e) => control_outcome(Err(e)),
             },
-            Op::Group => control_outcome(success(r).map(|_| ())),
+            Op::Group | Op::ManufacturerCode => control_outcome(success(r).map(|_| ())),
             Op::PermitJoin { secs, target, only } => {
                 let r = success(r).map(|_| ());
                 if r.is_ok() {
@@ -1163,6 +1166,11 @@ impl Pump {
             } => crate::driver::encode_body(&zigbee_zrhp::msg::network::NwkGroupMembership { op, group, ep: endpoint })
                 .and_then(|p| self.start(ids::NWK_GROUP_MEMBERSHIP, p, CallOpts::default()))
                 .map(|t| (Op::Group, t)),
+            Cmd::ManufacturerCode(code) => {
+                crate::driver::encode_body(&zigbee_zrhp::msg::network::NwkSetManufacturerCode { code })
+                    .and_then(|p| self.start(ids::NWK_SET_MANUFACTURER_CODE, p, CallOpts::default()))
+                    .map(|t| (Op::ManufacturerCode, t))
+            }
             Cmd::Remove { nwk, ieee } => hub.purge_requests(nwk, ieee).and_then(|[(id, remove), (_, invalidate)]| {
                 self.start(id, remove, CallOpts::default())
                     .map(|t| (Op::Remove { ieee, invalidate: Some(invalidate) }, t))
@@ -1684,6 +1692,51 @@ mod tests {
             target: None,
             install_codes_only: false,
         }
+    }
+
+    /// `NWK_SET_MANUFACTURER_CODE` sets the node descriptor's code (the
+    /// LUMI join policy of hub-app); a reboot gives the image's back, and an
+    /// NCP before the command refuses it as unsupported.
+    #[test]
+    fn the_manufacturer_code_is_set_and_an_older_ncp_refuses_it() {
+        let (hub, sim, mut coord, q) = rig();
+        let epoch = events_until(&q, |e| up(e).is_some())
+            .iter()
+            .find_map(up)
+            .unwrap();
+        assert!(coord.status().caps.unwrap().manufacturer_code);
+        let id = coord
+            .submit(Request::ManufacturerCode { code: 0x115F }, None)
+            .unwrap();
+        let evs = events_until(&q, |e| done(e, id));
+        assert!(
+            evs.iter().any(|e| matches!(e, CoordEvent::Done { id: i, t: Terminal::Done(Reply::None) } if *i == id)),
+            "{evs:?}"
+        );
+        assert_eq!(sim.with(|s| s.manufacturer_code), Some(0x115F));
+        assert_eq!(sent(&sim, ids::NWK_SET_MANUFACTURER_CODE), 1);
+
+        sim.with(|s| s.manufacturer_code = None);
+        sim.reboot();
+        events_until(&q, |e| up(e).is_some_and(|e| e != epoch));
+        let id = coord
+            .submit(Request::ManufacturerCode { code: 0x115F }, None)
+            .unwrap();
+        let evs = events_until(&q, |e| done(e, id));
+        let t = evs
+            .iter()
+            .find_map(|e| match e {
+                CoordEvent::Done { id: i, t } if *i == id => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        match t {
+            Terminal::Refused(e) => assert_eq!(e.meaning(), &CoordError::Unsupported, "{e:?}"),
+            t => panic!("{t:?}"),
+        }
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
     }
 
     /// Joining opens to install codes only (`docs/install-codes.md`) with

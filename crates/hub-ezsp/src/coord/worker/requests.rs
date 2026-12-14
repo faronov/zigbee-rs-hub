@@ -378,6 +378,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Cmd::Inventory => self
                 .inventory()
                 .map(|inv| Terminal::Done(Reply::Inventory(Box::new(inv)))),
+            Cmd::ManufacturerCode(code) => self.manufacturer_code(code),
             Cmd::Aps { .. } => unreachable!("APS requests are sent by send_aps"),
         };
         match r {
@@ -448,6 +449,23 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 status: s,
             }),
             None => Err(HostError::UnexpectedResponse(r)),
+        }
+    }
+
+    /// `setManufacturerCode`: the node descriptor EmberZNet answers a
+    /// `Node_Desc_req` with, until the NCP's next reset. No status up to
+    /// EZSP 13, `sl_status_t` from 14.
+    pub(super) fn manufacturer_code(&mut self, code: u16) -> Result<Terminal, HostError> {
+        match self.host.call(&Command::SetManufacturerCode { code })? {
+            Response::SetManufacturerCode { status: None } => Ok(Terminal::Done(Reply::None)),
+            Response::SetManufacturerCode { status: Some(s) } if s.is_success() => {
+                Ok(Terminal::Done(Reply::None))
+            }
+            Response::SetManufacturerCode { status: Some(s) } => Err(HostError::Status {
+                frame_id: id::SET_MANUFACTURER_CODE,
+                status: s,
+            }),
+            r => Err(HostError::UnexpectedResponse(r)),
         }
     }
 

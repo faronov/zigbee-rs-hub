@@ -284,6 +284,13 @@ impl ZnpCoordinator {
                 "Green Power is not supported by the ZNP backend",
             ));
         }
+        if let CoordRequest::ManufacturerCode { .. } = req {
+            return Err(CoordError::described(
+                CoordError::Unsupported,
+                "Z-Stack's node descriptor is compiled into the coordinator firmware: \
+                 its manufacturer code cannot be set at run time",
+            ));
+        }
         let starting = matches!(
             state,
             SessionState::Down | SessionState::Negotiating | SessionState::Resuming
@@ -312,7 +319,9 @@ impl ZnpCoordinator {
                 only: install_codes_only,
             },
             CoordRequest::DeviceInventory => Cmd::Inventory,
-            CoordRequest::Aps(_) | CoordRequest::Gp(_) => unreachable!("handled above"),
+            CoordRequest::Aps(_) | CoordRequest::Gp(_) | CoordRequest::ManufacturerCode { .. } => {
+                unreachable!("handled above")
+            }
         })
     }
 }

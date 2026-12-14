@@ -64,8 +64,9 @@ pub const PAGE_BUDGET: usize = 46 * 1024;
 /// page's diagnostics (each raised by 1 KiB for the headroom above; the
 /// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB),
 /// the Zigbee radio card, the install codes (Network), the Health tab, the
-/// TI radio's streamed update (feature `ti-update`).
-pub const MODULE_BUDGETS: [(&str, usize); 11] = [
+/// TI radio's streamed update (feature `ti-update`), the join workarounds
+/// (Settings).
+pub const MODULE_BUDGETS: [(&str, usize); 12] = [
     ("defs", 4 * 1024),
     ("catalog", 5 * 1024),
     ("zcl", 5 * 1024),
@@ -77,6 +78,7 @@ pub const MODULE_BUDGETS: [(&str, usize); 11] = [
     ("health", 6 * 1024),
     ("tiup", 2 * 1024),
     ("held", 1024),
+    ("mfr", 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -89,8 +91,10 @@ pub const MODULE_BUDGETS: [(&str, usize); 11] = [
 /// largest variant, 60 631 B, went to 62 074 B with the updates through the
 /// S3's updater (+1 443 B), to restore it again; from 68 KiB, where the
 /// largest variant, 68 676 B, went to 69 973 B with the TI radio's
-/// streamed update in the gateway's, +1 297 B).
-pub const TOTAL_BUDGET: usize = 72 * 1024;
+/// streamed update in the gateway's, +1 297 B; from 72 KiB, where the
+/// largest variant, 73 548 B after the zigbee-rs radios' updates over their
+/// own link, went to 74 319 B with the join workarounds' card, +771 B).
+pub const TOTAL_BUDGET: usize = 73 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
@@ -207,6 +211,7 @@ mod tests {
             "ui/health.html" => include_str!("../web/ui/health.html"),
             "ui/tiup.html" => include_str!("../web/ui/tiup.html"),
             "ui/held.html" => include_str!("../web/ui/held.html"),
+            "ui/mfr.html" => include_str!("../web/ui/mfr.html"),
             _ => panic!("no web/{name}"),
         }
         .to_string()
@@ -763,6 +768,7 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
                     "health" => "hhEv",
                     "tiup" => "tiUp",
                     "held" => "hdShow",
+                    "mfr" => "mfLoad",
                     _ => "otEv",
                 });
             }

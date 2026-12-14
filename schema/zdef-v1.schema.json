@@ -780,6 +780,26 @@
     },
     "x-partial": {
       "type": "boolean"
+    },
+    "x-join-mfr-code": {
+      "$ref": "#/$defs/u16"
+    },
+    "x-join-workarounds": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "match": {
+            "type": "string"
+          },
+          "code": {
+            "$ref": "#/$defs/u16"
+          }
+        },
+        "required": ["match", "code"]
+      }
     }
   },
   "oneOf": [

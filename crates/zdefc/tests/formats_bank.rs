@@ -558,3 +558,59 @@ fn template_params_stay_inline_in_a_bank() {
     let back = bank.load(&mut inf, &strings, &e, &mut buf).unwrap();
     assert_eq!(back.templates[0].params, params);
 }
+
+/// The join workarounds' extensions (`zdef::joinrule`): the catalog's
+/// record compiles to key 66 and decodes back; a definition's code to key
+/// 65; malformed rules and codes are diagnostics.
+#[test]
+fn join_workaround_extensions() {
+    let src =
+        fs::read_to_string(root().join("../../definitions/hub/join-workarounds.yaml")).unwrap();
+    let c = compile_str(&src, Format::Yaml, &Options::default()).unwrap();
+    let v = &c
+        .def
+        .ext
+        .iter()
+        .find(|(k, _)| *k == zdef::joinrule::KEY_JOIN_WORKAROUNDS)
+        .unwrap()
+        .1;
+    let rules = zdef::joinrule::decode_rules(v).unwrap();
+    assert_eq!(
+        rules
+            .iter()
+            .map(|r| (r.prefix.text(), r.code))
+            .collect::<Vec<_>>(),
+        [
+            ("54:ef:44".to_string(), 0x115F),
+            ("04:cf:8c".into(), 0x115F),
+            ("18:c2:3c".into(), 0x115F)
+        ]
+    );
+    let head = "zdef: 1\nid: t/x\nrevision: 1\nvendor: V\nmodel: M\nmatch: [{model: M}]\n";
+    let c = compile_str(
+        &format!("{head}x-join-mfr-code: 0x115F\n"),
+        Format::Yaml,
+        &Options::default(),
+    )
+    .unwrap();
+    let v = &c
+        .def
+        .ext
+        .iter()
+        .find(|(k, _)| *k == zdef::joinrule::KEY_JOIN_MFR_CODE)
+        .unwrap()
+        .1;
+    assert_eq!(zdef::joinrule::decode_code(v), Some(0x115F));
+    for bad in [
+        "x-join-mfr-code: 70000\n",
+        "x-join-workarounds: [{match: \"54:ef\", code: 1}]\n",
+        "x-join-workarounds: [{match: \"54:ef:44\"}]\n",
+        "x-join-workarounds: [{match: \"54:ef:44\", code: 1, note: x}]\n",
+        "x-join-workarounds: {match: \"54:ef:44\", code: 1}\n",
+    ] {
+        assert!(
+            compile_str(&format!("{head}{bad}"), Format::Yaml, &Options::default()).is_err(),
+            "{bad}"
+        );
+    }
+}

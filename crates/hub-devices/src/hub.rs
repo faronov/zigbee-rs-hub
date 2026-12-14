@@ -982,6 +982,24 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.catalog.as_ref()
     }
 
+    /// The catalog's join workarounds (`x-join-workarounds` of its record
+    /// [`zdef::joinrule::WORKAROUNDS_ID`], looked up by the record's match
+    /// clause: one index lookup); empty without one.
+    pub fn catalog_join_workarounds(&self) -> Vec<zdef::joinrule::JoinRule> {
+        use zdef::joinrule::{WORKAROUNDS_ID, WORKAROUNDS_MANUFACTURER, WORKAROUNDS_MODEL};
+        let fp = crate::fingerprint::Fingerprint {
+            manufacturer_name: Some(WORKAROUNDS_MANUFACTURER.into()),
+            model_id: Some(WORKAROUNDS_MODEL.into()),
+            ..Default::default()
+        };
+        self.catalog
+            .candidates(&fp)
+            .iter()
+            .find(|d| d.id == WORKAROUNDS_ID)
+            .map(|d| d.join_workarounds())
+            .unwrap_or_default()
+    }
+
     /// Mutable catalog (the store adds fetched definitions; downcast with
     /// [`Catalog::as_any_mut`]). Call [`Hub::reresolve`] after a change.
     pub fn catalog_mut(&mut self) -> &mut dyn Catalog {

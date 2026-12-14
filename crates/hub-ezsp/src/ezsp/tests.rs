@@ -99,6 +99,7 @@ fn commands(ver: EzspVersion) -> Vec<Command> {
             },
         },
         Command::GetMulticastTableEntry { index: 2 },
+        Command::SetManufacturerCode { code: 0x115F },
         Command::MaximumPayloadLength,
         Command::Nop,
     ]
@@ -644,6 +645,9 @@ fn coordinator_frames_round_trip_for_every_verified_version() {
                 status: wide.then_some(sl_ok),
                 node_id: 0xFFFE,
             },
+            Response::SetManufacturerCode {
+                status: wide.then_some(sl_ok),
+            },
             Response::SetMfgToken {
                 status: ok(ver, Ember),
             },
@@ -966,6 +970,22 @@ fn coordinator_frames_match_the_sdk_byte_order() {
         Ok(Callback::ScanComplete {
             channel: 15,
             status: Status::Sl(SlStatus::OK)
+        })
+    );
+    // setManufacturerCode: the code; no response parameters up to 13,
+    // `sl_status_t` from 14.
+    assert_eq!(
+        Command::SetManufacturerCode { code: 0x115F }.encode_params(v(13)),
+        Ok(hex("5F 11"))
+    );
+    assert_eq!(
+        Response::decode(id::SET_MANUFACTURER_CODE, v(13), &[]),
+        Ok(Response::SetManufacturerCode { status: None })
+    );
+    assert_eq!(
+        Response::decode(id::SET_MANUFACTURER_CODE, v(14), &hex("00 00 00 00")),
+        Ok(Response::SetManufacturerCode {
+            status: Some(Status::Sl(SlStatus::OK))
         })
     );
     // lookupNodeIdByEui64: node ID only in 13, status first from 14.

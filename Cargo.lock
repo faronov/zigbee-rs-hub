@@ -4945,6 +4945,7 @@ dependencies = [
  "libm",
  "miniz_oxide 0.8.9",
  "sha2 0.10.9",
+ "zmij",
 ]
 
 [[package]]

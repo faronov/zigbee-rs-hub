@@ -1,0 +1,23 @@
+<dl class="kv" id="mfk"></dl>
+<div class="row"><label><input type="checkbox" id="mfe"> On</label><label>Always <input id="mff" size="7"></label></div>
+<table id="mfl"></table>
+<div class="row"><input id="mfm" placeholder="54:ef:44" size="20"><input id="mfc" placeholder="0x115F" size="6"><button class="p" id="mfa">Add</button></div>
+<script>
+// ---- Settings › Join workarounds (docs/coordinator-boundary.md §2.8) ----
+// A module in the page's scope (index.html ui()), with `manufacturer_code`
+// only: network/manufacturer_code, …/set {enabled, fixed, rules} (the
+// user rules, replaced as a whole; extra keys ignored, enabled by default).
+let mfR=[];
+function mfLoad(){return call("network/manufacturer_code").then(mfShow).catch(()=>{})}
+function mfSet(e,p){busy(e.target,act("network/manufacturer_code/set",p).then(mfShow)).catch(()=>{})}
+function mfShow(r){const a=r.active||{};
+ kv($("#mfk"),[["Code",[r.code,a.reason,a.device,r.last_error].join(" ")]]);
+ $("#mfe").checked=r.enabled;$("#mff").value=r.fixed||"";
+ mfR=r.rules.filter(x=>x.source=="user");
+ $("#mfl").replaceChildren(...r.rules.map(x=>{const m=x.match,o=mfR.filter(y=>y.match!=m),s=x.source=="user";
+  return el("tr",{class:x.enabled?null:"mut"},el("td",{},m),el("td",{},x.code+" "+x.source),el("td",{},
+   el("button",{onclick:e=>mfSet(e,{rules:s?o:[...o,{match:m,code:x.code,enabled:!x.enabled}]})},s?"Remove":x.enabled?"Disable":"Enable")))}))}
+$("#mfe").onchange=e=>mfSet(e,{enabled:e.target.checked});
+$("#mff").onchange=e=>mfSet(e,{fixed:e.target.value.trim()||null});
+$("#mfa").onclick=e=>mfSet(e,{rules:[...mfR,{match:$("#mfm").value,code:$("#mfc").value}]});
+</script>

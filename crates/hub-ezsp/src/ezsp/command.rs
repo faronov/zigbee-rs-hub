@@ -46,6 +46,8 @@ pub mod id {
     pub const GET_MFG_TOKEN: u16 = 0x000B;
     pub const SET_MFG_TOKEN: u16 = 0x000C;
     pub const SET_CONCENTRATOR: u16 = 0x0010;
+    /// `setManufacturerCode`: the same ID in EZSP 4–18.
+    pub const SET_MANUFACTURER_CODE: u16 = 0x0015;
     pub const NETWORK_INIT: u16 = 0x0017;
     pub const NETWORK_STATE: u16 = 0x0018;
     pub const STACK_STATUS_HANDLER: u16 = 0x0019;
@@ -360,6 +362,11 @@ pub enum Command {
     SetRadioPower {
         power: i8,
     },
+    /// The manufacturer code of the node descriptor the NCP answers
+    /// `Node_Desc_req` with (RAM: the image's again after a reset).
+    SetManufacturerCode {
+        code: u16,
+    },
     GetNeighbor {
         index: u8,
     },
@@ -565,6 +572,7 @@ impl Command {
             Command::StartScan { .. } => id::START_SCAN,
             Command::StopScan => id::STOP_SCAN,
             Command::SetRadioPower { .. } => id::SET_RADIO_POWER,
+            Command::SetManufacturerCode { .. } => id::SET_MANUFACTURER_CODE,
             Command::GetNeighbor { .. } => id::GET_NEIGHBOR,
             Command::NeighborCount => id::NEIGHBOR_COUNT,
             Command::GetRouteTableEntry { .. } => id::GET_ROUTE_TABLE_ENTRY,
@@ -673,6 +681,7 @@ impl Command {
                 w.u8(*duration);
             }
             Command::SetRadioPower { power } => w.u8(*power as u8),
+            Command::SetManufacturerCode { code } => w.u16(*code),
             Command::GetNeighbor { index }
             | Command::GetRouteTableEntry { index }
             | Command::GetChildData { index } => w.u8(*index),
@@ -981,6 +990,7 @@ impl Command {
             },
             id::STOP_SCAN => Command::StopScan,
             id::SET_RADIO_POWER => Command::SetRadioPower { power: r.i8()? },
+            id::SET_MANUFACTURER_CODE => Command::SetManufacturerCode { code: r.u16()? },
             id::GET_NEIGHBOR => Command::GetNeighbor { index: r.u8()? },
             id::NEIGHBOR_COUNT => Command::NeighborCount,
             id::GET_ROUTE_TABLE_ENTRY => Command::GetRouteTableEntry { index: r.u8()? },
@@ -1166,6 +1176,10 @@ pub enum Response {
     SetRadioPower {
         status: Status,
     },
+    /// No parameters up to EZSP 13; `sl_status_t` from 14.
+    SetManufacturerCode {
+        status: Option<Status>,
+    },
     GetNeighbor {
         status: Status,
         entry: NeighborTableEntry,
@@ -1327,6 +1341,7 @@ impl Response {
             Response::StartScan { .. } => id::START_SCAN,
             Response::StopScan { .. } => id::STOP_SCAN,
             Response::SetRadioPower { .. } => id::SET_RADIO_POWER,
+            Response::SetManufacturerCode { .. } => id::SET_MANUFACTURER_CODE,
             Response::GetNeighbor { .. } => id::GET_NEIGHBOR,
             Response::NeighborCount { .. } => id::NEIGHBOR_COUNT,
             Response::GetRouteTableEntry { .. } => id::GET_ROUTE_TABLE_ENTRY,
@@ -1409,7 +1424,8 @@ impl Response {
             | Response::GetKeyTableEntry { status, .. }
             | Response::SetKeyTableEntry { status }
             | Response::AddTransientLinkKey { status } => Some(*status),
-            Response::LookupNodeIdByEui64 { status, .. } => *status,
+            Response::LookupNodeIdByEui64 { status, .. }
+            | Response::SetManufacturerCode { status } => *status,
             _ => None,
         }
     }
@@ -1515,6 +1531,13 @@ impl Response {
             },
             id::SET_RADIO_POWER => Response::SetRadioPower {
                 status: st(&mut r, Ember)?,
+            },
+            id::SET_MANUFACTURER_CODE => Response::SetManufacturerCode {
+                status: if v.simplicity_layout() {
+                    Some(st(&mut r, Sl)?)
+                } else {
+                    None
+                },
             },
             id::GET_NEIGHBOR => Response::GetNeighbor {
                 status: st(&mut r, Ember)?,
@@ -1785,6 +1808,11 @@ impl Response {
                 w.u16(*value);
             }
             Response::GetMfgToken { data } => payload(&mut w, data)?,
+            Response::SetManufacturerCode { status } => match (v.simplicity_layout(), status) {
+                (true, Some(status)) => st(&mut w, status, Sl)?,
+                (false, None) => {}
+                _ => return Err(EncodeError::WrongLayout("setManufacturerCode")),
+            },
             Response::LookupNodeIdByEui64 { status, node_id } => {
                 match (v.simplicity_layout(), status) {
                     (true, Some(status)) => st(&mut w, status, Sl)?,

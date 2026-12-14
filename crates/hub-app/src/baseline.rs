@@ -196,6 +196,7 @@ pub fn msg_name(id: u16) -> &'static str {
         ids::NWK_SET_TX_POWER => "NWK_SET_TX_POWER",
         ids::NWK_ACTIVE_SCAN => "NWK_ACTIVE_SCAN",
         ids::NWK_ADD_ENDPOINT => "NWK_ADD_ENDPOINT",
+        ids::NWK_SET_MANUFACTURER_CODE => "NWK_SET_MANUFACTURER_CODE",
         ids::NWK_GROUP_MEMBERSHIP => "NWK_GROUP_MEMBERSHIP",
         ids::NWK_REMOVE_DEVICE => "NWK_REMOVE_DEVICE",
         ids::APS_DATA_REQUEST => "APS_DATA_REQUEST",

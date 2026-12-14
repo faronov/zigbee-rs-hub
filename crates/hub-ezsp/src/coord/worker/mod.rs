@@ -150,6 +150,7 @@ pub(crate) enum Cmd {
         only: bool,
     },
     Inventory,
+    ManufacturerCode(u16),
 }
 
 /// The worker's input, in order.
@@ -397,6 +398,7 @@ impl EzspCoordinator {
                 only: install_codes_only,
             },
             Request::DeviceInventory => Cmd::Inventory,
+            Request::ManufacturerCode { code } => Cmd::ManufacturerCode(code),
             Request::Aps(_) | Request::Gp(_) => unreachable!("handled above"),
         })
     }
