@@ -161,8 +161,11 @@ boards:
   - The 0.1.9 radio answered `FW_FINISH` after 3.4 s, silent the whole
     time (the link was lost and resynchronised), and `FW_ACTIVATE` after
     1.5 s, silent too.
-  - The 0.1.10 build answered after 6.0 s and 5.8 s, never silent for
-    more than 0.53 s.
+  - A first 0.1.10 build, one verification step per loop pass, answered
+    after 6.0 s and 5.8 s, never silent for more than 0.53 s.
+  - The current 0.1.10 source, several steps per pass (measured on the
+    ZBBridge-PR2), answered after 2.6 s and 2.3 s, never silent for more
+    than 0.51 s.
 - **Rollback.** A trial held unconfirmed and then reset went back to the
   previous image, and the job reported it.
 - **Refusals before sending.** A statement whose signature did not verify,
