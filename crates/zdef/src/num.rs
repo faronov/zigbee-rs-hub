@@ -245,7 +245,8 @@ impl Digits {
 /// An `f64` written like core's `{}`, `{:.N}` and `{:?}` (width and sign
 /// flags are ignored) without linking core's float formatter (`flt2dec`:
 /// 12 KB of the `zrh-gw03` image): the shortest digits come from `zmij`,
-/// which serde_json links for JSON numbers anyway.
+/// which serde_json links for JSON numbers anyway. Where the limits of
+/// [`write_f64`] matter, the text differs from core's.
 #[derive(Clone, Copy, PartialEq)]
 pub struct F64(pub f64);
 
@@ -280,9 +281,25 @@ impl core::fmt::Debug for OptF64 {
 
 /// `v` as core writes it: `{}` (`debug` false, `prec` `None`): plain
 /// decimal, integral values without a fraction; `{:.N}` (`prec`
-/// `Some(N)`): `N` fraction digits, the exact value rounded half to even;
-/// `{:?}` (`debug`): integral values with `.0`, `d.ddde-N` / `deN` below
-/// 1e-4 and from 1e16.
+/// `Some(N)`): `N` fraction digits; `{:?}` (`debug`): integral values with
+/// `.0`, `d.ddde-N` / `deN` below 1e-4 and from 1e16.
+///
+/// Limits (core writes the exact binary value; this writes its shortest
+/// round-trip digits):
+/// - `{}` and `{:?}`: where two shortest forms are equally near, zmij takes
+///   the even last digit and core may take the other one (both read back
+///   as `v`). Such a value's exact expansion has 18 significant digits
+///   ending in 5; it can have any magnitude (`1 + 2^-17`:
+///   `1.0000076293945312`, core `…313`) and is common only among large
+///   values with few fraction bits (`1.2711142757967263e14`,
+///   `2.3311589051479613e14`: core `….63` and `….13`, here `….62` and
+///   `….12`).
+/// - `{:.N}`: the shortest digits rounded at `N` fraction digits (a 5 just
+///   past them that ends the digits: compared with the exact value, half
+///   to even when equal) and padded with zeros. Core's for `|v| < 1e12`
+///   and `N <= 3` (the hub writes `{:.1}`); beyond that the padding may
+///   stand where core writes the exact value's further digits (a debug
+///   assertion).
 #[inline(never)]
 pub fn write_f64(w: &mut dyn Write, v: f64, debug: bool, prec: Option<usize>) -> core::fmt::Result {
     if v.is_nan() {
@@ -310,6 +327,10 @@ pub fn write_f64(w: &mut dyn Write, v: f64, debug: bool, prec: Option<usize>) ->
     }
     let mut d = Digits::of(v);
     if let Some(p) = prec {
+        debug_assert!(
+            p <= 3 && libm::fabs(v) < 1e12,
+            "{{:.{p}}} of {v:?}: past write_f64's exact range"
+        );
         // keep `point + p` digits, rounding the rest away
         let cut = d.point + p as i32;
         if cut < d.n as i32 {
@@ -591,7 +612,8 @@ mod tests {
             });
         }
         for v in vals {
-            // two equally near shortest forms: zmij and core may pick either
+            // two equally near shortest forms: zmij takes the even one,
+            // core may take the other
             let same = |a: alloc::string::String, b: alloc::string::String| {
                 a == b
                     || a.len() == b.len() && a.parse::<f64>() == Ok(v) && b.parse::<f64>() == Ok(v)
@@ -611,8 +633,41 @@ mod tests {
                 }
             }
         }
+        // Equally near: zmij's even last digit, core's other one.
+        for (v, here, core) in [
+            (
+                1.0 + 1.0 / 131_072.0,
+                "1.0000076293945312",
+                "1.0000076293945313",
+            ),
+            (
+                1.2711142757967263e14,
+                "127111427579672.62",
+                "127111427579672.63",
+            ),
+            (
+                2.3311589051479613e14,
+                "233115890514796.12",
+                "233115890514796.13",
+            ),
+        ] {
+            assert_eq!(
+                (format!("{}", F64(v)), format!("{}", v)),
+                (here.into(), core.into())
+            );
+            assert_eq!(here.parse::<f64>(), Ok(v));
+        }
         assert_eq!(format!("{:?}", OptF64(Some(1.0))), "Some(1.0)");
         assert_eq!(format!("{:?}", OptF64(None)), "None");
+    }
+
+    /// `{:.N}` past its exact range (`|v| < 1e12`, `N <= 3`): the debug
+    /// assertion.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "past write_f64's exact range")]
+    fn fixed_precision_past_its_range_asserts() {
+        let _ = format!("{:.1}", F64(1e12));
     }
 
     #[test]

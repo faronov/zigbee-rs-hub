@@ -377,7 +377,11 @@ times, a device's values in texts and logs, configuration steps' keys)
 by `zdef::num::F64` from zmij's shortest digits, which serde_json has for
 JSON, instead of core's float formatter (`flt2dec`): local build, 12.7 KB
 less in `zrh-gw03`. The text is core's, except where two shortest forms
-are equally near (a fraction from 10^15 up; both read back the same).
+are equally near: zmij takes the even last digit, core may take the other
+(both read back the same; possible at any magnitude, e.g. `1 + 2^-17`,
+common only among large values with few fraction bits, e.g. from about
+1e9); `{:.N}` is core's for `|v| < 1e12` and `N <= 3` (the hub writes
+`{:.1}`; a debug assertion beyond).
 
 Every image detects PSRAM at boot. An image built for PSRAM that finds
 none does not start the application (hardware run on the N4R8 lab board
