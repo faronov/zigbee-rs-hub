@@ -25,7 +25,9 @@ install instructions and the list of merged pull requests. A pre-release
     restart.
   - Settings › Zigbee radio firmware installs the offered release this
     way, and takes such a file as an upload. The hubs with TLS download it
-    themselves (`ncp/update/online`).
+    themselves (`ncp/update/online`). On a hub without TLS, Install (the
+    browser downloads the file) now starts the update when no image was
+    staged before; it stopped after the upload.
   - `ncp/update/status` `zrhp` reports the job's progress, its result and
     how long the radio verified.
   - The ROM-loader path stays as the recovery path (`method`: `auto`,

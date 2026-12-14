@@ -920,8 +920,9 @@ function unmerge(u){if(u.length<0x9000||u[0x8000]!=0xAA||u[0x8001]!=0x50||u[0]!=
 // An imgtool (MCUboot) envelope: a zigbee-rs NCP's signed in-band update file (…-fw-signed.bin).
 const gnEnv=u=>u.length>32&&u[0]==0x3D&&u[1]==0xB8&&u[2]==0xF3&&u[3]==0x96;
 // Over the radio's own link (FW_*) when it takes the staged file: the version it runs again only as a reinstall.
-const gnZ=()=>{const z=gnc.zrhp,i=gnc.image;return z&&z.supported&&i&&i.format=="fw_update"};
-const gnStart=()=>{const i=gnc.image,same=i.format=="fw_update"&&verOf(gnc.zrhp&&gnc.zrhp.running||net.ncp&&net.ncp.fw||hub.ncp_fw||"")==i.fw;if(same&&!confirm("Install "+i.fw+" again?"))return Promise.reject(Error("not installed"));return act("ncp/update/start",{confirm:true,reinstall:same,foreign:i.kind!="zrhp",method:gnZ()?"zrhp":"auto"})};
+const gnZ=(i=gnc.image)=>{const z=gnc.zrhp;return z&&z.supported&&i&&i.format=="fw_update"};
+// i: the image ncp/update/end just staged (the card refreshes after it), else the card's.
+const gnStart=r=>{const i=r&&r.format?r:gnc.image;if(!i)return Promise.reject(Error("Upload an image first"));const same=i.format=="fw_update"&&verOf(gnc.zrhp&&gnc.zrhp.running||net.ncp&&net.ncp.fw||hub.ncp_fw||"")==i.fw;if(same&&!confirm("Install "+i.fw+" again?"))return Promise.reject(Error("not installed"));return act("ncp/update/start",{confirm:true,reinstall:same,foreign:i.kind!="zrhp",method:gnZ(i)?"zrhp":"auto"})};
 async function gnUp(u,sha256,part,release,online){const p=$("#gnp");await call("ncp/update/begin",{size:u.length,sha256,part,release,online});
  for(let at=0;at<u.length;at+=4096){await call("ncp/update/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}
  const r=await call("ncp/update/end");p.textContent="";loadNcp();return r}
