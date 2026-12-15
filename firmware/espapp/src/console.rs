@@ -124,7 +124,7 @@ fn key(line: &mut Vec<u8>, c: u8, command: &mut dyn FnMut(&[&str]) -> String) {
 ///   FIFO is empty. Output keeps going through the default VFS.
 #[cfg(all(esp_idf_esp_console_usb_serial_jtag, target_arch = "riscv32"))]
 pub fn run(banner: &str, mut command: impl FnMut(&[&str]) -> String) {
-    const USB_SERIAL_JTAG_BASE: usize = 0x2039_1000;
+    #[cfg(not(esp32c5))] const USB_SERIAL_JTAG_BASE: usize = 0x2039_1000; #[cfg(esp32c5)] const USB_SERIAL_JTAG_BASE: usize = 0x6000_F000;
     const EP1: *const u32 = USB_SERIAL_JTAG_BASE as *const u32;
     const EP1_CONF: *const u32 = (USB_SERIAL_JTAG_BASE + 0x4) as *const u32;
     const SERIAL_OUT_EP_DATA_AVAIL: u32 = 1 << 2;

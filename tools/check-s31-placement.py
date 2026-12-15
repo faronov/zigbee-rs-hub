@@ -20,7 +20,10 @@ one checks the crate's object code; this one the linked image). Prints the
 addresses and sizes (the placement evidence), and the static internal RAM
 and PSRAM.
 
-    tools/check-s31-placement.py <riscv32-esp-elf tools dir> <elf>
+    tools/check-s31-placement.py <riscv32-esp-elf tools dir> <elf> [esp32s31|esp32c5]
+
+The ESP32-C5 spike (firmware/c5hub) shares the S31's in-process NCP; the
+chip argument selects its memory map (default esp32s31).
 """
 
 from __future__ import annotations
@@ -42,6 +45,11 @@ ALLOWED_IN_IRAM = ("esp_timer_start_once",)
 # components/esp_system/ld/esp32s31/memory.ld.in: sram_seg, extern_ram_seg).
 SRAM = (0x2F00_0000, 0x3000_0000)
 PSRAM = (0x5000_0000, 0x6000_0000)
+# The ESP32-C5 (components/esp_system/ld/esp32c5/memory.ld.in, soc.h):
+# internal SRAM 0x40800000..0x40860000 (SOC_DRAM_LOW/HIGH); PSRAM is mapped
+# through the cache in the window it shares with the flash
+# (SOC_EXTRAM_DATA_LOW/HIGH), so `.ext_ram.bss` itself tells PSRAM apart.
+MAPS = {"esp32s31": (SRAM, PSRAM), "esp32c5": ((0x4080_0000, 0x4086_0000), (0x4200_0000, 0x4400_0000))}
 # A legacy-mangled Rust path's segments: `_ZN` (len name)* `17h<hash>E`.
 SEGMENT = re.compile(r"(\d+)")
 REF = re.compile(r"\b([0-9a-f]{8}) <([^>]+)>")
@@ -91,7 +99,7 @@ def find(syms, suffix: tuple[str, ...]):
     return hits[0][1] if len(hits) == 1 else None
 
 
-def check(secs, syms, disassemble) -> tuple[list[str], list[str]]:
+def check(secs, syms, disassemble, sram=SRAM, psram=PSRAM) -> tuple[list[str], list[str]]:
     """Problems and report lines. `disassemble(start, stop)`: objdump -d text."""
     problems, report = [], []
 
@@ -105,8 +113,8 @@ def check(secs, syms, disassemble) -> tuple[list[str], list[str]]:
     iram = section(".iram0.text")
     dram = (section(".dram0.data")[0], section(".dram0.bss")[1])
     ext = section(".ext_ram.bss")
-    for name, r, (lo, hi), region in ((".iram0.text", iram, SRAM, "internal SRAM"),
-                                      (".dram0", dram, SRAM, "internal SRAM"), (".ext_ram.bss", ext, PSRAM, "PSRAM")):
+    for name, r, (lo, hi), region in ((".iram0.text", iram, sram, "internal SRAM"),
+                                      (".dram0", dram, sram, "internal SRAM"), (".ext_ram.bss", ext, psram, "PSRAM")):
         if r != (0, 0) and not (lo <= r[0] and r[1] <= hi):
             problems.append(f"{name} 0x{r[0]:08x}..0x{r[1]:08x} is not in {region}")
     data = {}
@@ -162,9 +170,10 @@ def check(secs, syms, disassemble) -> tuple[list[str], list[str]]:
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4) or sys.argv[3:] and sys.argv[3] not in MAPS:
         sys.exit(__doc__)
     tools, elf = Path(sys.argv[1]), sys.argv[2]
+    sram, psram = MAPS[sys.argv[3] if len(sys.argv) == 4 else "esp32s31"]
 
     def run(tool, *args):
         return subprocess.run([str(tools / f"riscv32-esp-elf-{tool}"), *args], check=True, capture_output=True,
@@ -175,12 +184,12 @@ def main() -> None:
     problems, report = check(
         secs, syms,
         lambda a, b: run("objdump", "-d", "--no-show-raw-insn", f"--start-address=0x{a:x}", f"--stop-address=0x{b:x}",
-                         elf))
+                         elf), sram, psram)
     heap = next((int(l.split()[0], 16) for l in run("nm", elf).splitlines() if l.endswith(" _heap_start")), None)
     for line in report:
         print(line)
     if heap is not None:
-        print(f"static internal RAM (_heap_start - 0x{SRAM[0]:08x}): {heap - SRAM[0]} B")
+        print(f"static internal RAM (_heap_start - 0x{sram[0]:08x}): {heap - sram[0]} B")
     if ".ext_ram.bss" in secs:
         print(f"static PSRAM (.ext_ram.bss): {secs['.ext_ram.bss'][1]} B")
     for p in problems:
