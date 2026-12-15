@@ -53,6 +53,17 @@ pub fn start() {
     }
 }
 
+/// `hold-start`'s gate: set by the console's `start`.
+static START: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+/// Waits for the console's `start` (feature `hold-start`).
+pub fn wait_start() {
+    let mut started = START.0.lock().unwrap();
+    while !*started {
+        started = START.1.wait(started).unwrap();
+    }
+}
+
 fn reply(r: Result<String, String>) -> String {
     r.map_or_else(|e| format!("error: {e}\r\n"), |m| m + "\r\n")
 }
@@ -65,6 +76,11 @@ fn command(words: &[&str]) -> String {
         [] => String::new(),
         ["help"] => [HELP_HEAD, console::COMMON_HELP, HELP_TAIL].concat(),
         ["hub"] => status_text(),
+        ["start"] => {
+            *START.0.lock().unwrap() = true;
+            START.1.notify_all();
+            "starting the hub\r\n".into()
+        }
         ["radio"] => format!("radio: in-process NCP\r\n{}", ncp::radio_text()),
         ["ncp", "restart-probe", rest @ ..] => {
             let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2u32).clamp(1, 20);

@@ -110,6 +110,14 @@ fn main() {
         }
     };
     coex::apply();
+    // Bring-up: with `hold-start` the console runs first and the hub (with
+    // the radio) starts only on its `start`, so a boot that loses the USB
+    // console can be bisected.
+    if cfg!(feature = "hold-start") {
+        console::start();
+        info!("hold-start: `start` on the console starts the hub and the radio; {}", memory_report());
+        console::wait_start();
+    }
     if zrh_espapp::resources::app_allowed() {
         let spawned = cpu::like_caller(|| hub_coord::thread::spawn("hub-start", START_STACK, start_hub));
         match spawned {
@@ -122,7 +130,9 @@ fn main() {
         error!("{}", no_psram());
     }
     info!("{}", memory_report());
-    console::start();
+    if !cfg!(feature = "hold-start") {
+        console::start();
+    }
     net::run(net::Parts { sys_loop, modem: esp_idf_svc::hal::peripherals::Peripherals::take().ok().map(|p| p.modem) })
 }
 

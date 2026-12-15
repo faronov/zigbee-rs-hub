@@ -47,6 +47,8 @@ log = "0.4"
 # exists because the shared modules (firmware/s31hub) gate on it.
 default = ["wifi"]
 wifi = []
+# Bring-up: the hub (and the radio) start only on the console's `start`.
+hold-start = []
 
 # One zigbee-rs revision in the image, as firmware/s31hub.
 [patch."https://github.com/faronov/zigbee-rs"]
