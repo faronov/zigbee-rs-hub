@@ -37,7 +37,7 @@ PSRAM that finds none still does not start the application.
 | WebSocket queue per client / all | 128 / 384 KiB | 16 / 32 KiB | |
 | Requests waiting per client / all (`ws_in_client_bytes`) | 64 / 160 KiB | 20 / 36 KiB | room is reserved before a frame is read: a client whose frame does not fit is closed (1013), [device-support.md](device-support.md) 14.1 "Flow control" |
 | Snapshot pieces | 8 KiB | 4 KiB | |
-| Built-in example catalog | yes (~90 KB) | no | definitions come from the catalog store (shards fetched by clients) |
+| Built-in example catalog | yes (~90 KB) | no, and not built into the image (~5.7 KB of flash less; hub-app feature `examples`) | definitions come from the catalog store (shards fetched by clients) |
 | MQTT bridge | always | starts with 48 KiB free | `mqtt/status` names the refusal |
 | Zigbee OTA streams | 4 | 1 | |
 | Application thread stack | 40 KiB | 32 KiB | high water 22.8 KB measured at idle; the deepest path, with the recursions' stated depths, 25 KB (`tools/check-gateway-stacks.sh`, 4 KiB kept for calls through trait objects) |

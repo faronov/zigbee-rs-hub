@@ -21,7 +21,7 @@ log = "0.4"
 
 [dev-dependencies]
 # The tests run the app on the ZRHP host core's simulated NCP.
-hub-app = { workspace = true, features = ["zrhp"] }
+hub-app = { workspace = true, features = ["zrhp", "examples"] }
 hub-devices = { workspace = true, features = ["sim"] }
 hub-ncp = { workspace = true, features = ["sim"] }
 zigbee-zrhp = { workspace = true, features = ["std"] }
