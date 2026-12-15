@@ -1639,8 +1639,10 @@ fn watchdog_backoff_survives_a_hub_restart() {
     });
     let mut r = watched(&line, SimConfig::default(), Some(store.clone()));
     r.sim.ncp(|n| n.mute(true));
-    run_to(&mut r, 1_200_000, |_| {
-        !line.resets.lock().unwrap().is_empty()
+    // The worker saves the memory, then reports it to the admin, after
+    // the line's reset: wait for the report.
+    run_to(&mut r, 1_200_000, |r| {
+        r.admin.watchdog().is_some_and(|w| w.resets == 3)
     });
     let resets = line.resets.lock().unwrap().clone();
     // From the worker's start at 0 on the virtual clock.

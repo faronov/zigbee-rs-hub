@@ -2816,9 +2816,8 @@ fn watchdog_backoff_survives_a_hub_restart() {
     store.0.lock().unwrap().0 = Some(kept);
     let mut rig = watched_with(&line, Some(store.clone()));
     rig.sim.ncp(|n| n.mute(true));
-    run_to(&mut rig, 1_200_000, || {
-        !line.resets.lock().unwrap().is_empty()
-    });
+    // The worker saves the memory after the line's reset: wait for it.
+    run_to(&mut rig, 1_200_000, || store.0.lock().unwrap().1 > 0);
     let resets = line.resets.lock().unwrap().clone();
     // From the worker's start at 0 on the virtual clock.
     assert!(
@@ -2830,7 +2829,15 @@ fn watchdog_backoff_survives_a_hub_restart() {
     let (m, writes) = *store.0.lock().unwrap();
     let m = m.unwrap();
     assert_eq!((m.level, m.resets, writes), (3, 3, 1), "{m:?}");
-    let r = rig.admin.watchdog().unwrap();
+    // Its report for the admin follows the write.
+    let t = Instant::now();
+    let r = loop {
+        let r = rig.admin.watchdog().unwrap();
+        if r.resets == 3 || t.elapsed() > T {
+            break r;
+        }
+        thread::sleep(Duration::from_millis(2));
+    };
     assert!(r.resets == 3 && r.deferred >= 1, "{r:?}");
     rig.finish();
 }
