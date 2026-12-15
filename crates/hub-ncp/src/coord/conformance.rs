@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use hub_coord::testkit::{
-    BusyRefusal, ChildPolls, Harness, HeldNetwork, Oversize, Profile, SLEEPY_IEEE, Setup, T,
+    BusyRefusal, ChildPolls, Harness, HeldNetwork, Oversize, Profile, SLEEPY_IEEE, SLEEPY_NWK,
+    Setup, T,
 };
 use hub_coord::{
     BackendConfig, BackendKind, Coordinator, EVENT_SLOTS, EndpointConfig, EventQueue, GpRequest,
@@ -14,7 +15,6 @@ use hub_coord::{
 use zigbee_zrhp::codec::Bytes16;
 use zigbee_zrhp::msg::data::EvtApsDataIndication;
 use zigbee_zrhp::msg::ids;
-use zigbee_zrhp::msg::network::{AckFramePending, EvtChildPoll};
 use zigbee_zrhp::types::Ieee;
 
 use super::pump::{COMMAND_CAP, ZrhpCoordinator};
@@ -28,8 +28,6 @@ struct Zrhp {
     sim: SimNcp,
     coord: Option<ZrhpCoordinator>,
     q: Arc<EventQueue>,
-    /// The NCP holds what it sends to the sleepy child until it polls.
-    sleepy: bool,
 }
 
 impl Harness for Zrhp {
@@ -56,9 +54,9 @@ impl Harness for Zrhp {
         assert!(hub.wait_ready(T));
         hub.form(FormRequest::default()).unwrap();
         // The zigbee-rs NCP holds a sleepy child's frames in its indirect
-        // queue until the child polls: the simulator holds their confirms.
+        // queue until the child polls.
         if setup.sleepy_child {
-            sim.with(|s| s.hold_confirms = true);
+            sim.add_sleepy_child(Ieee::from_u64(SLEEPY_IEEE).0, SLEEPY_NWK);
         }
         let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
         let backend = BackendConfig {
@@ -77,7 +75,6 @@ impl Harness for Zrhp {
             sim,
             coord: Some(coord),
             q,
-            sleepy: setup.sleepy_child,
         }
     }
 
@@ -158,20 +155,10 @@ impl Harness for Zrhp {
         self.sim.reboot();
     }
 
-    /// `EVT_CHILD_POLL`; the frames held for the child go out.
+    /// The simulated NCP's poll: `EVT_CHILD_POLL`, then the frames held
+    /// for the child go out.
     fn child_polls(&mut self, nwk: u16) {
-        assert!(self.sleepy);
-        let ev = EvtChildPoll::new(
-            nwk,
-            Some(Ieee::from_u64(SLEEPY_IEEE)),
-            AckFramePending::Set,
-            0,
-        );
-        self.sim.inject_event(
-            ids::EVT_CHILD_POLL,
-            crate::driver::encode_body(&ev).unwrap(),
-        );
-        self.sim.release_confirms();
+        self.sim.child_poll(nwk);
     }
 
     fn open_traffic(&mut self, _epoch: u32) -> bool {

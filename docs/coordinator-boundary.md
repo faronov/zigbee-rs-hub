@@ -566,14 +566,17 @@ conformance`.
 | barriers and cancellation | a control request is a barrier; a queued request cancelled before it was sent ends `Cancelled`, unsent |
 | command cap | `submit` refuses `Busy` at once beyond the queue cap |
 | NCP restart | `Down`, a new epoch on `Up`; the request on the NCP ends `Unknown(DeliveryUnknown)` between them, the queued one goes out after `Up` |
-| traffic gate | `NcpNv`: device traffic only for the session the application vouched for; a late decision about an earlier epoch opens nothing |
+| traffic gate | `NcpNv`: device traffic only for the session the application vouched for; a late decision about an earlier epoch opens nothing. Without a gate (`HostStore`): a request submitted at once is delivered |
 | network the hub does not own | held before it is brought up, or brought up with traffic held |
-| sleepy child | its frame waits for its poll, then `Delivered`; the poll is reported; a deadline bounds the wait |
+| sleepy child | the simulated NCP holds the child's frame, and only its, in its indirect queue: a unicast to a router meanwhile is `Delivered`; the child's poll in the simulator releases it (`Delivered`); the poll is reported (EZSP `pollHandler`, ZRHP `EVT_CHILD_POLL`) or asserted absent (ZNP); a deadline bounds the wait |
 | full event queue | events are held back in order, none dropped |
 
 Legitimate differences are not skipped: the harness declares them in its
 `testkit::Profile`, and the scenario checks the declared behaviour
-instead.
+instead. A scenario may take a shorter path for a profile, but only after
+it checked what that profile declares (for example,
+`device_traffic_waits_for_the_applications_decision` checks that a
+backend without a traffic gate delivers a request at once, then ends).
 
 | `Profile` field | ZRHP | EZSP | ZNP |
 |---|---|---|---|
@@ -594,7 +597,7 @@ hub-app:
    request, NCP restart, child poll);
 3. declare its `Profile`; a difference that fits no existing variant gets
    a new variant, documented here, with the scenario checking it — never
-   an early `return`;
+   a `return` that checks nothing;
 4. `hub_coord::contract_suite!(Harness)`.
 
 The EZSP and ZNP workers share their request bookkeeping through

@@ -23,8 +23,6 @@ struct Znp {
     coord: Option<ZnpCoordinator>,
     q: Arc<EventQueue>,
     traffic: Option<Arc<AtomicU32>>,
-    /// The NCP holds what it sends to the sleepy child until it polls.
-    sleepy: bool,
 }
 
 impl Harness for Znp {
@@ -53,16 +51,17 @@ impl Harness for Znp {
         }
         let traffic = setup.traffic_gate.then(|| Arc::new(AtomicU32::new(0)));
         let o = ZnpOptions {
-            max_in_flight: 1,
+            // A second unicast slot for others while the child's frame waits.
+            max_in_flight: if setup.sleepy_child { 2 } else { 1 },
             traffic: traffic.clone(),
             ..opts()
         };
         let (sim, transport, clock) = Sim::new(cfg);
         sim.set_pace(Some(PACE));
         // Z-Stack holds a sleepy child's frames in its indirect queue until
-        // the child polls: the simulator holds their confirms instead.
+        // the child polls.
         if setup.sleepy_child {
-            sim.ncp(|n| n.hold_confirms(true));
+            sim.ncp(|n| n.set_sleepy(SLEEPY_NWK, true));
         }
         let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
         let backend = BackendConfig {
@@ -74,7 +73,6 @@ impl Harness for Znp {
             coord: Some(coord),
             q,
             traffic,
-            sleepy: setup.sleepy_child,
         }
     }
 
@@ -131,9 +129,8 @@ impl Harness for Znp {
     }
 
     /// Z-Stack reports no polls: the frames held for the child go out.
-    fn child_polls(&mut self, _nwk: u16) {
-        assert!(self.sleepy);
-        self.sim.ncp(|n| n.release_confirms());
+    fn child_polls(&mut self, nwk: u16) {
+        self.sim.ncp(|n| n.child_poll(nwk));
     }
 
     fn open_traffic(&mut self, epoch: u32) -> bool {

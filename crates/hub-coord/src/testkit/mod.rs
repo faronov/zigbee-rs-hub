@@ -52,7 +52,10 @@ pub struct Setup {
     /// The network on the NCP.
     pub network: NetworkSetup,
     /// One sleepy end device ([`SLEEPY_IEEE`] at [`SLEEPY_NWK`]) is a child
-    /// of the NCP: frames for it wait in the NCP for its poll.
+    /// of the NCP: frames for it, and only for it, wait in the simulated
+    /// NCP's indirect queue for its poll. The NCP has two unicast slots
+    /// then, so that the frame held for the child does not block the next
+    /// unicast to another device.
     pub sleepy_child: bool,
     /// Device traffic goes out only once the host vouched for the session
     /// ([`Harness::open_traffic`]); only for profiles with
@@ -159,7 +162,8 @@ pub trait Harness: Sized {
 
     /// Starts the backend on a new simulated NCP. At most one acknowledged
     /// unicast to a device is on the NCP at a time (EZSP, ZNP: one APS
-    /// slot; ZRHP: one request per device anyway).
+    /// slot, two with [`Setup::sleepy_child`]; ZRHP: one request per
+    /// device anyway).
     fn start(setup: Setup) -> Self;
 
     /// The backend.
@@ -200,8 +204,9 @@ pub trait Harness: Sized {
     fn restart_ncp(&mut self);
 
     /// The sleepy child polls its parent as it does when it wakes (as
-    /// often as the backend needs to report the poll); a frame the NCP
-    /// holds for it goes out.
+    /// often as the backend needs to report the poll): the simulated NCP's
+    /// own poll handling reports the poll (where its protocol does) and
+    /// sends the frames it holds for the child.
     fn child_polls(&mut self, nwk: u16);
 
     /// The application vouches for session `epoch`: device traffic may go

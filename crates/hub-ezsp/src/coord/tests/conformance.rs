@@ -41,9 +41,11 @@ impl Harness for Ezsp {
     };
 
     fn start(setup: Setup) -> Self {
+        // A second unicast slot for others while the child's frame waits.
+        let slots = if setup.sleepy_child { 2 } else { 1 };
         let mut cfg = SimConfig {
             ezsp_version: 13,
-            config_values: vec![(ConfigId::APS_UNICAST_MESSAGE_COUNT, 1)],
+            config_values: vec![(ConfigId::APS_UNICAST_MESSAGE_COUNT, slots)],
             ..SimConfig::default()
         };
         if setup.sleepy_child {
@@ -56,7 +58,7 @@ impl Harness for Ezsp {
             }];
         }
         let mut o = opts();
-        // One slot: the NCP image's own.
+        // The NCP image's own slots.
         o.config
             .retain(|(id, _)| *id != ConfigId::APS_UNICAST_MESSAGE_COUNT);
         // A stalled control request outlasts the scenario's checks.
