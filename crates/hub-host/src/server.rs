@@ -78,7 +78,8 @@ pub struct ServerOptions {
     pub write_timeout: Duration,
     /// Bytes of frames queued to one WebSocket client and not written yet;
     /// a client that falls further behind is closed (1013). A single
-    /// message to a client with nothing queued always goes.
+    /// message to a client with nothing queued may go past it, one at a
+    /// time on the server (`hub_core::resources::ws_admits`).
     pub max_queued: usize,
     /// The same for all clients together.
     pub max_queued_total: usize,
@@ -408,13 +409,15 @@ struct Sink {
 }
 
 impl Sink {
-    /// Queues a frame without waiting; a client with frames queued that
-    /// this one would take over its or the server's budget is closed.
+    /// Queues a frame without waiting; a client this one would take over
+    /// its or the server's budget (`hub_core::resources::ws_admits`) is
+    /// closed.
     fn queue(&mut self, text: String, piece: Option<(bool, bool)>) -> bool {
         if self.conn.closing.load(Ordering::Relaxed) {
             return false;
         }
-        let cost = text.len() + FRAME_OVERHEAD;
+        // The block, not the length: a piece's buffer holds all of it.
+        let cost = text.capacity() + FRAME_OVERHEAD;
         let mine = self.conn.queued.fetch_add(cost, Ordering::Relaxed);
         let total = self.stats.queued.fetch_add(cost, Ordering::Relaxed);
         let q = Queued {
@@ -423,7 +426,7 @@ impl Sink {
             conn: self.conn.clone(),
             stats: self.stats.clone(),
         };
-        if mine == 0 || (mine + cost <= self.max_queued && total + cost <= self.max_total) {
+        if hub_core::resources::ws_admits(mine, total, cost, self.max_queued, self.max_total) {
             self.stats
                 .high_water
                 .fetch_max(total + cost, Ordering::Relaxed);

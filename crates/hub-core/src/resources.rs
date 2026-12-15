@@ -25,7 +25,8 @@ pub struct Resources {
     /// Assistant) keeps its socket and a new connection is refused.
     pub http_lru_purge: bool,
     /// Bytes queued to one WebSocket client before it is closed (a single
-    /// message to a client with nothing queued always goes).
+    /// message to a client with nothing queued may go past it:
+    /// [`ws_admits`]).
     pub ws_client_bytes: usize,
     /// Bytes queued to all WebSocket clients together.
     pub ws_total_bytes: usize,
@@ -375,6 +376,29 @@ pub const HOST_MAX_MESSAGE: usize = 64 * 1024;
 /// [`Resources::ws_in_client_bytes`].
 pub const WS_IN_OVERHEAD: usize = 64;
 
+/// Whether a frame that costs `cost` bytes (its allocation's capacity and
+/// the queue's overhead) may be queued to a WebSocket client with `queued`
+/// bytes queued, all clients having `total` (both before it), within the
+/// budgets of one client (`client_max`, [`Resources::ws_client_bytes`])
+/// and of all (`total_max`, [`Resources::ws_total_bytes`]); a client
+/// refused is closed.
+///
+/// A client with frames queued stays within both. A client with nothing
+/// queued may take one message longer than its budget (a reply that is
+/// larger), but only one at a time on the whole hub: it goes when it fits
+/// the total, or when the other clients' queues leave a client's budget of
+/// the total free. All clients together hold at most
+/// `max(total_max, total_max - client_max + the longest message)`,
+/// however many are idle.
+pub const fn ws_admits(queued: usize, total: usize, cost: usize, client_max: usize, total_max: usize) -> bool {
+    let fits_total = total.saturating_add(cost) <= total_max;
+    if queued == 0 {
+        fits_total || total <= total_max.saturating_sub(client_max)
+    } else {
+        fits_total && queued.saturating_add(cost) <= client_max
+    }
+}
+
 /// Devices of the no-PSRAM profile (see [`Resources::max_devices`]): the
 /// RAM its first 16 devices took (~4.05 KB each with their link history, 8
 /// diagnostics frames included) at ~2.57 KB per catalog device with its
@@ -560,6 +584,33 @@ mod tests {
             assert!(r.paths_reply_bytes() < r.ws_client_bytes);
             assert!(r.health_reply_bytes() < r.ws_client_bytes);
         }
+    }
+
+    #[test]
+    fn idle_clients_take_one_message_past_the_budgets_at_a_time() {
+        let (client, all) = (16 * 1024, 32 * 1024);
+        let admits = |queued, total, cost| ws_admits(queued, total, cost, client, all);
+        // A client with frames queued stays within both budgets.
+        assert!(admits(1, 1, client - 1));
+        assert!(!admits(1, 1, client));
+        assert!(!admits(1, all - 2048, 4096));
+        // An idle client's reply longer than its budget goes...
+        assert!(admits(0, 0, 100 * 1024));
+        assert!(admits(0, all - client, 100 * 1024));
+        // ...but not while another one past the total is queued.
+        assert!(!admits(0, all - client + 100 * 1024, 64));
+        assert!(!admits(0, all - client + 1, 100 * 1024));
+        // So any number of idle clients hold one long message at most.
+        let mut total = 0;
+        let mut taken = 0;
+        for _ in 0..8 {
+            if admits(0, total, 100 * 1024) {
+                total += 100 * 1024;
+                taken += 1;
+            }
+        }
+        assert_eq!(taken, 1);
+        assert!(total <= all - client + 100 * 1024);
     }
 
     #[test]

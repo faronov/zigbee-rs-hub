@@ -370,8 +370,10 @@ struct Job {
 }
 
 impl Job {
+    /// The payload's block, not its length: a piece made in a buffer of
+    /// the piece size holds all of it.
     fn cost(&self) -> usize {
-        self.payload.len() + FRAME_OVERHEAD
+        self.payload.capacity() + FRAME_OVERHEAD
     }
 }
 
@@ -438,8 +440,9 @@ fn run_job(mut job: Box<Job>) {
 impl WsSink {
     /// Queues one frame to the httpd thread without waiting for it, so a
     /// slow or vanished client never holds up the app (and through it the
-    /// other clients). A failed send, or a client with frames queued that
-    /// would go over its or the total byte budget, ends the connection.
+    /// other clients). A failed send, or a frame over the client's or the
+    /// total byte budget (`hub_core::resources::ws_admits`), ends the
+    /// connection.
     fn queue(&self, kind: httpd_ws_type_t, fragment: bool, last: bool, payload: Vec<u8>) -> bool {
         if !self.alive() {
             return false;
@@ -458,8 +461,7 @@ impl WsSink {
         let cost = job.cost();
         let mine = self.state.queued.fetch_add(cost, Ordering::Relaxed);
         let total = QUEUED_BYTES.fetch_add(cost, Ordering::Relaxed);
-        // A message to a client with nothing queued always goes.
-        if mine > 0 && (mine + cost > r.ws_client_bytes || total + cost > r.ws_total_bytes) {
+        if !hub_core::resources::ws_admits(mine, total, cost, r.ws_client_bytes, r.ws_total_bytes) {
             self.state.queued.fetch_sub(cost, Ordering::Relaxed);
             QUEUED_BYTES.fetch_sub(cost, Ordering::Relaxed);
             warn!(

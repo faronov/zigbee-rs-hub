@@ -2876,11 +2876,14 @@ code feels familiar:
   sends that the hub has not handled yet are bounded in bytes, per
   connection and for all connections (`hub_core::resources`, the table
   below). The hub never waits for a client:
-  - Frames to a client that falls behind its budget (a single message to a
-    client with nothing queued always goes) close it: 1013 `too far
-    behind` on Linux, the socket on the ESP hubs. The client connects
-    again and subscribes; its new snapshot has what it missed. A snapshot,
-    and the result of `devices/list`, `entities/list` and
+  - Frames to a client that falls behind its budget close it: 1013 `too
+    far behind` on Linux, the socket on the ESP hubs. The client connects
+    again and subscribes; its new snapshot has what it missed. A frame
+    costs the block it takes, not just its text. A single message to a
+    client with nothing queued may be longer than the client's budget,
+    but only one such message at a time on the whole hub: it goes while
+    the other clients' queues leave a client's budget of the total free.
+    A snapshot, and the result of `devices/list`, `entities/list` and
     `entities/states`, goes as the fragments of one WebSocket message, each
     made once the earlier ones are sent and none longer than the profile's
     piece (`snapshot_chunk_bytes`); the hub holds one record at a time,
