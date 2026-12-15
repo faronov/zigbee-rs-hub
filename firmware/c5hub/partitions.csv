@@ -1,11 +1,12 @@
 # zigbee-rs-hub spike on the ESP32-C5-DevKitC-1 (8 MB flash; docs/esp32-c5.md).
 # The second stage bootloader is at 0x2000 on the C5, the table at ESP-IDF's
-# default 0x8000. firmware/s31hub's table without its second app slot:
+# default 0x8000. firmware/s31hub's table with one app slot and no
+# otadata: the image is updated over USB only (docs/esp32-c5.md, "Flash").
 #
+# - 0xF000-0x11000: free (the S31's otadata), so the offsets match its table.
 # - scratch: 60 KiB for the console's `flashtest`, as on the S31.
-# - ota_0: one 4 MiB app slot (otadata selects it). Two slots and the
-#   gateways' 3 712 KiB `hubdata` do not both fit in 8 MB; see
-#   docs/esp32-c5.md "Flash" for the two-slot alternative.
+# - factory: the one 4 MiB app slot. Two slots and the gateways' 3 712 KiB
+#   `hubdata` do not both fit in 8 MB.
 # - zbnv: 192 KiB, the in-process NCP's journals (the S31's windows).
 # - coredump: 64 KiB.
 # - hubdata: 3 712 KiB, the S31's map (journal, catalog, converter banks,
@@ -13,9 +14,8 @@
 #
 # Name,   Type, SubType,   Offset,   Size
 nvs,      data, nvs,       0x9000,   0x6000
-otadata,  data, ota,       0xF000,   0x2000
 scratch,  data, undefined, 0x11000,  0xF000
-ota_0,    app,  ota_0,     0x20000,  0x400000
+factory,  app,  factory,   0x20000,  0x400000
 zbnv,     data, undefined, 0x420000, 0x30000
 coredump, data, coredump,  0x450000, 0x10000
 hubdata,  data, 0x40,      0x460000, 0x3A0000
