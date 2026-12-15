@@ -1,6 +1,7 @@
 //! Golden scenarios: captured/synthesized frames through the full engine
 //! (interview → resolution → entities → configure → states → commands).
 
+mod api_heap;
 mod app_frames;
 #[cfg(feature = "bank")]
 mod bank;
@@ -10,6 +11,7 @@ mod cold;
 mod console;
 mod gp;
 mod groups;
+mod heap;
 mod import;
 mod lumi;
 mod memory;

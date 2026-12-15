@@ -75,9 +75,29 @@ fn the_frame_takes_one_block_of_its_exact_size() {
     assert_eq!(t, text);
     assert_eq!(t.capacity(), text.len());
     assert_eq!(largest, text.len());
-    // `to_text` doubles its buffer: 4 KB for this frame.
-    let (_, doubled) = limited(usize::MAX, || m.to_text());
-    assert_eq!(doubled, 4096);
+    // So does `to_text`, every reply's text (a growing buffer took 4 KB
+    // for this frame).
+    let (t, largest) = limited(usize::MAX, || m.to_text());
+    assert_eq!((t.capacity(), largest), (text.len(), text.len()));
+}
+
+/// A result without a block for its text is answered `no_space`, not
+/// aborted: whichever way its text is taken.
+#[test]
+fn a_result_without_a_block_is_answered_no_space() {
+    let m = system_like();
+    for text in [
+        limited(1024, || m.to_text()).0,
+        limited(1024, || m.clone().into_text()).0,
+    ] {
+        let v: J = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            (v["id"].as_u64(), v["success"].as_bool()),
+            (Some(7), Some(false)),
+            "{v}"
+        );
+        assert_eq!(v["error"]["code"], "no_space", "{v}");
+    }
 }
 
 #[test]

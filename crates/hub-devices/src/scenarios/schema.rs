@@ -3,11 +3,11 @@
 //! it, and its fragment lives as long as a device holds it (shared by the
 //! devices announcing it, dropped with the last of them).
 
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use super::heap::{live, peak_of};
 use super::*;
 use crate::device::{InterviewStep, SchemaState};
 use crate::hub::SchemaDecoder;
@@ -17,60 +17,6 @@ use crate::transport::ApsDst;
 use crate::zcl::{TypedValue, ZclType, ZclValue};
 use crate::zdef_adapter::ZdefSchemaDecoder;
 use crate::zdo::LogicalType;
-
-/// Counts the heap of the thread allocating (each test runs on its own
-/// thread; the engine runs on the test's).
-struct Counting;
-
-thread_local! {
-    static LIVE: Cell<isize> = const { Cell::new(0) };
-    static PEAK: Cell<isize> = const { Cell::new(0) };
-}
-
-fn count(d: isize) {
-    let _ = LIVE.try_with(|l| {
-        let v = l.get() + d;
-        l.set(v);
-        let _ = PEAK.try_with(|p| p.set(p.get().max(v)));
-    });
-}
-
-// `realloc` is the default one (allocate, copy, free): its peak counts both.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let p = unsafe { System.alloc(l) };
-        if !p.is_null() {
-            count(l.size() as isize);
-        }
-        p
-    }
-    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
-        let p = unsafe { System.alloc_zeroed(l) };
-        if !p.is_null() {
-            count(l.size() as isize);
-        }
-        p
-    }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        unsafe { System.dealloc(p, l) };
-        count(-(l.size() as isize));
-    }
-}
-
-#[global_allocator]
-static A: Counting = Counting;
-
-fn live() -> isize {
-    LIVE.with(Cell::get)
-}
-
-/// Runs `f`; what it allocated beyond what was live before, at most.
-fn peak_of<R>(f: impl FnOnce() -> R) -> (R, isize) {
-    let base = live();
-    PEAK.with(|p| p.set(base));
-    let r = f();
-    (r, PEAK.with(Cell::get) - base)
-}
 
 /// The heap a hub holds: what dropping it frees.
 fn held(hub: Hub<MockTransport>) -> isize {

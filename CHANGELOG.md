@@ -23,6 +23,16 @@ install instructions and the list of merged pull requests. A pre-release
   them (about 5.7 KB of flash each). The images with PSRAM keep them and
   now decode them only when no catalog bank is active (about 90 KB of
   PSRAM no longer taken at the start next to a bank).
+### Fixes
+
+- **No-PSRAM hubs: every API reply takes one block of its exact size.**
+  0.7.1 wrote the app's own results that way; the engine's replies
+  (device and entity lists, `devices/get`, groups, definitions, events)
+  still grew their text by doubling, asking for the next power of two
+  while holding the last (a 90 KB `entities/list` asked for 128 KiB).
+  They are now measured first and written into one buffer taken with
+  fallible allocation; a result without a block for it is answered
+  `no_space` instead of aborting the firmware.
 
 ## 0.7.1 (2026-12-15)
 

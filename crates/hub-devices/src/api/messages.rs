@@ -604,12 +604,26 @@ impl ServerMessage {
             error: Some(error),
         }
     }
-    /// JSON text.
+    /// JSON text, in one buffer of exactly its size
+    /// ([`try_to_text`](Self::try_to_text)): every reply of the engine and
+    /// the application. A result the heap has no block for is answered
+    /// `no_space` ([`ApiError::out_of_memory`]) instead of aborting the
+    /// firmware.
     pub fn to_text(&self) -> String {
-        match self {
-            Self::Text(t) => t.clone(),
-            m => serde_json::to_string(m).unwrap_or_else(|_| "{}".into()),
+        if let Self::Text(t) = self {
+            return t.clone();
         }
+        if let Some(t) = self.try_to_text() {
+            return t;
+        }
+        match self {
+            Self::Result { id, .. } => {
+                serde_json::to_string(&Self::err(*id, ApiError::out_of_memory()))
+            }
+            // An event has nothing smaller to say: as before.
+            m => serde_json::to_string(m),
+        }
+        .unwrap_or_else(|_| "{}".into())
     }
     /// [`ServerMessage::to_text`] without copying a pre-serialized text.
     pub fn into_text(self) -> String {
