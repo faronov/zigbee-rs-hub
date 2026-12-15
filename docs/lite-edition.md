@@ -229,7 +229,7 @@ sdkconfig of the lite edition (`firmware/lite/sdkconfig.defaults`, after
 the gateway's and the no-PSRAM profile's): 4 MB DIO flash; no TLS
 (`CONFIG_MBEDTLS_TLS_DISABLED`), no certificate bundle, no Wi-Fi
 Enterprise, WPA3, GCMP, roaming, MBO or 802.11k/v (WPA2-Personal stays);
-4 + 4 Ethernet DMA buffers; 10 lwIP sockets; esp_timer's stack 2.5 KiB;
+3 + 3 Ethernet DMA buffers (the minimum; 4 + 4 until 0.7.1); 10 lwIP sockets; esp_timer's stack 2.5 KiB;
 from the gateway's settings no directories, termios or `/dev/null` in the
 VFS and no per-tag log levels (nothing uses them).
 
@@ -347,7 +347,9 @@ install stores the credentials; the station then starts as above.
 | ZNP worker thread (`zrh-lite-znp`) | — | 12 KiB (20, the backend's default, in 0.6.0) | high water 3.5 KB without a session; deepest path 6.0 KB, checked in CI with 4 KiB kept for the UART and the reset line. With the application thread's 4 KiB more, `zrh-lite-znp` (and `zrh-gw90`) has 4 KiB more free heap than 0.6.0, `zrh-lite` 4 KiB less ([Device caps](#device-caps)) |
 | Maintenance jobs | a long-lived 12 KiB thread | a 12 KiB thread per job, only while it runs (refused when its stack is not free) | a backup job took 29 KB at its peak |
 | `ncp-uart-ev`, esp_timer | 3 / 3.5 KiB | 2 / 2.5 KiB | high water 0.9 / 0.8 KB |
-| Diagnostics frames | 8 per device, 3 KiB for all | 8 per device, 2 KiB for all | over the budget the device holding the most loses its oldest |
+| Diagnostics frames | 8 per device, 3 KiB for all | 8 per device, 1 KiB for all (2 KiB until 0.7.1) | over the budget the device holding the most loses its oldest: every device's 8 up to about 5 devices, 2 each at 20 |
+| Log ring (`hub/logs`, `log_ring_bytes`) | 2 KiB | 1 KiB (2 KiB until 0.7.1) | about a dozen recent lines; the crash report's lines before a reset are a separate 2 KiB ring in RTC memory |
+| Link history (`health_hours`) | 6 h | 3 h (6 h until 0.7.1) | 0.10 KB a device instead of 0.15; the weak-link reasons (delivery failures, rejoins, route changes) are judged over these 3 hours ([network-health.md](network-health.md)) |
 | Built-in example catalog, kept network map, OTA streams | none, none, 1 | none, none, 1 | |
 | NCP UART rings | 4 + 2 KiB | 2 + 1 KiB | 115 200 Bd |
 | RAM-only store (no data region) | 32 KiB (was 128) | 32 KiB | no-PSRAM heaps have no 128 KiB block: the boot aborted |
@@ -498,7 +500,14 @@ per-device caches are tens of bytes). Fixed whatever the number of
 devices: the 2 devices' knowledge kept in RAM (~1.4 KB), the diagnostics
 frames' budget (2 KiB) and the passive map's and link history's 8 slots
 beyond the device limit (devices heard but not held: a refused one,
-another network's; 1.5 KB): **~5.0 KB**. Kept free at peak: a client
+another network's; 1.5 KB): **~5.0 KB**. After 0.7.1 the lite profiles
+keep less: the frames' budget 1 KiB, the log ring 1 KiB, 3 hours of link
+history (0.10 KB a device, and the NCP counter samples and energy scans
+of 3 hours) and 3 + 3 Ethernet DMA buffers: about 4.9 KB (`zrh-lite`, 33
+tracked devices) to 5.3 KB (`zrh-lite-znp`, `zrh-gw03`, `zrh-gw90`, 41)
+more internal heap once every tracked device has been heard and the
+frames' budget is full, estimated from the sizes, not yet measured on a
+unit; the caps below are unchanged. Kept free at peak: a client
 connecting (20 KB) and the 24 KiB margin (24.6 KB). A device's entity
 states keep their times inline however long their values stay the same.
 
