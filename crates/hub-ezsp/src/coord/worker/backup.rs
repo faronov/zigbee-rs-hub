@@ -949,7 +949,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         // The NCP's NVM holds the restored network now: the next resets
         // bring it up.
         self.stored_held = false;
-        self.emit(CoordEvent::NetworkState(NetChange::Forming));
+        self.out.emit(CoordEvent::NetworkState(NetChange::Forming));
         let deadline = self.now() + self.opts.network_up_timeout.as_millis() as u64;
         if !self.wait(deadline, |w| w.net == NetState::Up) {
             return Err(if self.lost {

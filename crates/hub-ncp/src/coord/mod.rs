@@ -21,6 +21,8 @@
 
 mod admin;
 mod backup;
+#[cfg(test)]
+mod conformance;
 pub mod convert;
 mod error;
 pub mod owner;

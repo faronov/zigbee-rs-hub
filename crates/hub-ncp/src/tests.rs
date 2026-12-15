@@ -20,7 +20,7 @@ use crate::transport::{Line, pipe};
 
 pub(crate) const T: Duration = Duration::from_secs(10);
 
-fn rng() -> Rng {
+pub(crate) fn rng() -> Rng {
     let n = Arc::new(AtomicU32::new(0x1234_5678));
     Arc::new(move |buf: &mut [u8]| {
         for b in buf {
@@ -999,6 +999,9 @@ fn child_poll_events_are_asked_only_of_an_ncp_that_has_them() {
             assert_eq!(sim.state().negotiations, [base, base | CHILD_POLL_EVENTS]);
             assert_eq!(negotiated, base | CHILD_POLL_EVENTS);
             reboot(&hub, &sim);
+            // The new session's `SYS_NEGOTIATE`: `wait_ready` alone may
+            // still see the old session's `Ready` (#229).
+            until("the new session's negotiation", || sim.state().negotiations.len() > 2);
             assert!(hub.wait_ready(T));
             assert_eq!(sim.state().negotiations[2..], [base | CHILD_POLL_EVENTS]);
         } else {

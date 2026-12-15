@@ -140,6 +140,13 @@ impl ApiError {
             zcl_status: None,
         }
     }
+    /// `no_space`: the hub's heap has no block for a result.
+    pub fn out_of_memory() -> Self {
+        Self::new(
+            "no_space",
+            "not enough free memory on the hub for this result",
+        )
+    }
     /// A ZCL status error.
     pub fn zcl(st: Status) -> Self {
         Self {

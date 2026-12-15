@@ -124,7 +124,7 @@ pub trait Coordinator: Send {
 }
 ```
 
-**Contract** (tested by `hub-coord::testkit`):
+**Contract** (tested by `hub-coord::testkit`, §2.9):
 - A terminal never precedes an indication that the NCP sent before it.
 - `Progress` precedes `Terminal`.
 - Every request gets exactly one terminal, also across a session loss.
@@ -545,6 +545,62 @@ also `hub/system` `app.manufacturer_code`. `hub/info` `maintenance` lists
 `manufacturer_code` when the backend can set it (the web UI shows the
 card then). The log says which rule a joiner took and which code the NCP
 answers.
+
+### 2.9 Contract suite (`hub_coord::testkit`)
+
+Every backend runs one shared suite against its simulated NCP: the
+`testkit` feature of `hub-coord` (tests only, a dev-dependency of the
+backend). The backend implements `testkit::Harness` over its simulator
+and calls `hub_coord::contract_suite!(MyHarness)` in a test module; every
+scenario becomes a `#[test]` and every log is checked by
+`testkit::log::check` (one terminal per request, progress before it,
+`Up` and `Down` alternating). Run it with `cargo test -p <crate>
+conformance`.
+
+| Scenario | What it holds the backend to |
+|---|---|
+| session reports epoch, status and capabilities | `Up` with an epoch; the snapshot agrees; `backend`/`ownership` as declared; `max_asdu` is what is enforced |
+| APS outcomes follow the NCP | `Delivered`, `Sent` (no ACK, group, broadcast), busy, `Unknown(Timeout)` at a deadline (a late confirm ends nothing else), `NotDelivered` |
+| terminal never overtakes an indication | an indication the NCP sent first is reported first; cancelling a request on the NCP changes nothing |
+| per-device submission order | one unicast per device on the NCP at a time, terminals in submission order |
+| barriers and cancellation | a control request is a barrier; a queued request cancelled before it was sent ends `Cancelled`, unsent |
+| command cap | `submit` refuses `Busy` at once beyond the queue cap |
+| NCP restart | `Down`, a new epoch on `Up`; the request on the NCP ends `Unknown(DeliveryUnknown)` between them, the queued one goes out after `Up` |
+| traffic gate | `NcpNv`: device traffic only for the session the application vouched for; a late decision about an earlier epoch opens nothing |
+| network the hub does not own | held before it is brought up, or brought up with traffic held |
+| sleepy child | its frame waits for its poll, then `Delivered`; the poll is reported; a deadline bounds the wait |
+| full event queue | events are held back in order, none dropped |
+
+Legitimate differences are not skipped: the harness declares them in its
+`testkit::Profile`, and the scenario checks the declared behaviour
+instead.
+
+| `Profile` field | ZRHP | EZSP | ZNP |
+|---|---|---|---|
+| `ownership` | `HostStore` | `NcpNv` | `NcpNv` |
+| `busy` (NCP busy) | `Retried` (delivered) | `Reported` (`Refused(Busy)`) | `Reported` |
+| `child_polls` | `Reported` | `Reported` | `NotReported` (MT has no poll indication; asserted absent) |
+| `traffic_gate` | no | yes | yes |
+| `held_network` | `HostStore` | `GateBeforeInit` (no `networkInit`) | `UpTrafficGated` |
+| `oversize` | `ByNcp` | `AtSubmit` | `AtSubmit` |
+
+**A new backend** must pass the whole suite before it is wired into
+hub-app:
+1. add `hub-coord = { workspace = true, features = ["testkit"] }` to its
+   `[dev-dependencies]`;
+2. implement `Harness` over its simulator: `start(Setup)` (owned or held
+   network, a sleepy child, the traffic gate) and the fault hooks (hold
+   and release confirms, busy, unreachable, indication, stalled control
+   request, NCP restart, child poll);
+3. declare its `Profile`; a difference that fits no existing variant gets
+   a new variant, documented here, with the scenario checking it — never
+   an early `return`;
+4. `hub_coord::contract_suite!(Harness)`.
+
+The EZSP and ZNP workers share their request bookkeeping through
+`hub_coord::worker` (tickets, queue cap, cancellation, the event outbox,
+the traffic gate); a new worker-thread backend should use it rather than
+copy it.
 
 ## 3. Threading model
 

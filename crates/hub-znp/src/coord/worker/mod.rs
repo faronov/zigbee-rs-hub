@@ -9,13 +9,15 @@ mod requests;
 
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hasher};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use hub_coord::install_code::PendingCodes;
-use hub_coord::watchdog::{Health, Stuck, Verdict, Watchdog, WatchdogReport};
+use hub_coord::watchdog::{Health, Stuck, Verdict, Watchdog};
+use hub_coord::worker::{
+    Front, Outbox, TrafficGate, aps_admitted, control_admitted, not_verified, session_lost,
+};
 use hub_coord::{
     ApsDst, ApsIndication, ApsRequest, BackendConfig, Capabilities, ChannelChange, Child, Code,
     CoordError, CoordEvent, CoordStatus, Coordinator, DiagCounter, Diagnostics, EndpointConfig,
@@ -37,16 +39,11 @@ use crate::types::*;
 /// [`CoordError::Busy`] (design §3.5, as the other backends).
 pub const COMMAND_CAP: usize = 2048;
 
-/// Events the worker holds for the application before it stops taking
-/// indications (the application is behind).
-const OUT_LIMIT: usize = 16;
 /// IEEE → short address entries kept for IEEE-addressed requests.
 const NWK_CACHE: usize = 256;
 /// A request that timed out keeps its AF transaction ID this long for its
 /// late `AF_DATA_CONFIRM`.
 const EXPIRED_GRACE_MS: u64 = 120_000;
-/// Slots the queue keeps once drained.
-const QUEUE_KEEP: usize = 64;
 /// A Device_annce seen on one MT path is not passed on again from the
 /// other within this time.
 const ANNCE_DEDUP_MS: u64 = 3_000;
@@ -96,81 +93,17 @@ pub(crate) enum Cmd {
 }
 
 /// The worker's input, in order.
-pub(crate) enum Msg {
-    Cmd(RequestId, Box<Cmd>),
-    Admin(Job),
-    Stop,
-}
-
-/// The worker's input queue (as the EZSP backend's).
-#[derive(Default)]
-pub(crate) struct Inbox {
-    q: Mutex<(VecDeque<Msg>, bool)>,
-}
-
-impl Inbox {
-    pub(crate) fn send(&self, m: Msg) -> Result<(), Msg> {
-        let mut q = self.q.lock().unwrap();
-        if q.1 {
-            return Err(m);
-        }
-        q.0.push_back(m);
-        Ok(())
-    }
-
-    fn take(&self) -> VecDeque<Msg> {
-        std::mem::take(&mut self.q.lock().unwrap().0)
-    }
-
-    fn close(&self) -> VecDeque<Msg> {
-        let mut q = self.q.lock().unwrap();
-        q.1 = true;
-        std::mem::take(&mut q.0)
-    }
-}
-
-/// Requests cancelled before the worker took them.
-#[derive(Default)]
-struct Cancels {
-    taken: u32,
-    ids: Vec<u32>,
-}
+pub(crate) type Msg = hub_coord::worker::Msg<Cmd, Job>;
 
 /// State shared by the coordinator, the admin handle and the worker.
-pub(crate) struct Shared {
-    pub(crate) inbox: Inbox,
-    queued: AtomicUsize,
-    high_water: AtomicUsize,
-    cancels: Mutex<Cancels>,
-    pub(crate) status: Mutex<CoordStatus>,
-    pub(crate) tx_power: Mutex<Option<i8>>,
-    pub(crate) stopped: AtomicBool,
-    /// The watchdog's last report (refreshed once a second).
-    pub(crate) watchdog: Mutex<Option<WatchdogReport>>,
-}
-
-fn initial_status() -> CoordStatus {
-    CoordStatus {
-        session: SessionState::Down,
-        epoch: None,
-        ncp: None,
-        caps: None,
-        network_state: NetState::None,
-        network: None,
-        ownership: NetworkOwnership::Unknown,
-        permit_join_s: 0,
-    }
-}
+pub(crate) type Shared = hub_coord::worker::Shared<Cmd, Job>;
 
 /// The ZNP coordinator backend. Dropping it stops the worker.
 pub struct ZnpCoordinator {
-    shared: Arc<Shared>,
-    events: Arc<EventQueue>,
-    next_id: u32,
+    front: Front<Cmd, Job>,
     confirm_timeout: Duration,
     max_asdu: u16,
     hold_controls: bool,
-    worker: Option<JoinHandle<()>>,
 }
 
 impl ZnpCoordinator {
@@ -188,16 +121,7 @@ impl ZnpCoordinator {
         C: Clock + 'static,
     {
         let host = ZnpHost::new(transport, clock, opts.host.clone());
-        let shared = Arc::new(Shared {
-            inbox: Inbox::default(),
-            queued: AtomicUsize::new(0),
-            high_water: AtomicUsize::new(0),
-            cancels: Mutex::default(),
-            status: Mutex::new(initial_status()),
-            tx_power: Mutex::new(opts.tx_power),
-            stopped: AtomicBool::new(false),
-            watchdog: Mutex::new(None),
-        });
+        let shared = Arc::new(Shared::new(COMMAND_CAP, opts.tx_power));
         let stack = opts.worker_stack;
         let confirm_timeout = opts.confirm_timeout;
         let max_asdu = opts.max_asdu;
@@ -219,13 +143,10 @@ impl ZnpCoordinator {
         };
         Ok((
             ZnpCoordinator {
-                shared,
-                events,
-                next_id: 0,
+                front: Front::new(shared, events, handle),
                 confirm_timeout,
                 max_asdu,
                 hold_controls,
-                worker: Some(handle),
             },
             admin,
         ))
@@ -233,31 +154,18 @@ impl ZnpCoordinator {
 
     /// Requests queued for the worker now, and the most at once.
     pub fn queued(&self) -> (usize, usize) {
-        (
-            self.shared.queued.load(Ordering::Relaxed),
-            self.shared.high_water.load(Ordering::Relaxed),
-        )
+        self.front.queued()
     }
 
     /// Stops the worker and waits for it.
-    pub fn shutdown(mut self) {
-        self.stop();
-        if let Some(h) = self.worker.take() {
-            let _ = h.join();
-        }
-    }
-
-    fn stop(&mut self) {
-        let _ = self.shared.inbox.send(Msg::Stop);
-        self.events.close();
+    pub fn shutdown(self) {
+        self.front.shutdown();
     }
 
     fn command(&self, req: CoordRequest, deadline: Option<Duration>) -> Result<Cmd, CoordError> {
-        let state = self.shared.status.lock().unwrap().session;
+        let state = self.front.session();
         if let CoordRequest::Aps(req) = req {
-            if matches!(state, SessionState::Stopped | SessionState::Incompatible) {
-                return Err(CoordError::LinkDown);
-            }
+            aps_admitted(state)?;
             let max = usize::from(self.max_asdu.max(1));
             if req.payload.len() > max {
                 return Err(CoordError::described(
@@ -291,13 +199,7 @@ impl ZnpCoordinator {
                  its manufacturer code cannot be set at run time",
             ));
         }
-        let starting = matches!(
-            state,
-            SessionState::Down | SessionState::Negotiating | SessionState::Resuming
-        );
-        if state != SessionState::Ready && !(self.hold_controls && starting) {
-            return Err(CoordError::LinkDown);
-        }
+        control_admitted(state, self.hold_controls)?;
         Ok(match req {
             CoordRequest::Group {
                 endpoint,
@@ -332,42 +234,21 @@ impl Coordinator for ZnpCoordinator {
         req: CoordRequest,
         deadline: Option<Duration>,
     ) -> Result<RequestId, CoordError> {
-        if self.shared.queued.load(Ordering::Relaxed) >= COMMAND_CAP {
-            return Err(CoordError::Busy);
-        }
+        self.front.admit()?;
         let cmd = self.command(req, deadline)?;
-        self.next_id = self.next_id.wrapping_add(1);
-        let id = RequestId(self.next_id);
-        let n = self.shared.queued.fetch_add(1, Ordering::Relaxed) + 1;
-        if n > self.shared.high_water.load(Ordering::Relaxed) {
-            self.shared.high_water.store(n, Ordering::Relaxed);
-        }
-        if self.shared.inbox.send(Msg::Cmd(id, Box::new(cmd))).is_err() {
-            self.shared.queued.fetch_sub(1, Ordering::Relaxed);
-            return Err(CoordError::LinkDown);
-        }
-        Ok(id)
+        self.front.enqueue(cmd)
     }
 
     fn cancel(&mut self, id: RequestId) {
-        let mut c = self.shared.cancels.lock().unwrap();
-        if id.0 > c.taken && !c.ids.contains(&id.0) {
-            c.ids.push(id.0);
-        }
+        self.front.cancel(id);
     }
 
     fn status(&self) -> CoordStatus {
-        self.shared.status.lock().unwrap().clone()
+        self.front.status()
     }
 
     fn permit_join_s(&self) -> u32 {
-        self.shared.status.lock().unwrap().permit_join_s
-    }
-}
-
-impl Drop for ZnpCoordinator {
-    fn drop(&mut self) {
-        self.stop();
+        self.front.permit_join_s()
     }
 }
 
@@ -478,7 +359,6 @@ struct Worker<T: Transport, C: Clock> {
     host: ZnpHost<T, C>,
     opts: ZnpOptions,
     shared: Arc<Shared>,
-    events: Arc<EventQueue>,
     endpoints: Vec<EndpointConfig>,
     // Session.
     up: bool,
@@ -486,7 +366,9 @@ struct Worker<T: Transport, C: Clock> {
     state: SessionState,
     epoch: u32,
     retry_at: u64,
-    hold_until: u64,
+    /// [`ZnpOptions::traffic`], requests held for at most
+    /// [`ZnpOptions::traffic_hold`].
+    gate: TrafficGate,
     backoff_ms: u64,
     hello: Option<NcpHello>,
     info: Option<Arc<NcpInfo>>,
@@ -527,7 +409,7 @@ struct Worker<T: Transport, C: Clock> {
     lqi: VecDeque<(u16, u8)>,
     annce: VecDeque<(u64, u64)>,
     zdo_tsn: u8,
-    out: VecDeque<CoordEvent>,
+    out: Outbox,
     tx_power: Option<i8>,
     refresh_pending: bool,
     /// The hub endpoints and the ZDO callbacks are registered in this
@@ -572,6 +454,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     ) -> Self {
         let backoff_ms = opts.retry_min.as_millis() as u64;
         let tx_power = opts.tx_power;
+        let gate = TrafficGate::new(opts.traffic.clone(), opts.traffic_hold);
         // The backoff of an earlier run goes on.
         let wd = opts.watchdog.clone().map(|c| {
             let kept = opts.watchdog_store.as_ref().and_then(|s| s.load());
@@ -581,14 +464,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             host,
             opts,
             shared,
-            events,
             endpoints,
             up: false,
             lost: false,
             state: SessionState::Down,
             epoch: 0,
             retry_at: 0,
-            hold_until: 0,
+            gate,
             backoff_ms,
             hello: None,
             info: None,
@@ -619,7 +501,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             lqi: VecDeque::new(),
             annce: VecDeque::new(),
             zdo_tsn: 0,
-            out: VecDeque::new(),
+            out: Outbox::new(events),
             tx_power,
             refresh_pending: false,
             registered: false,
@@ -650,7 +532,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     fn run(&mut self) {
         self.hold_requests();
         loop {
-            if !self.take_inbox() || self.events.is_closed() {
+            if !self.shared.take_inbox(&mut self.fifo, &mut self.jobs) || self.out.is_closed() {
                 break;
             }
             self.watchdog_tick();
@@ -666,7 +548,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 continue;
             }
             // The application is behind: indications wait in the host.
-            if !self.flush() {
+            if !self.out.flush() {
                 self.keep_link();
                 continue;
             }
@@ -694,20 +576,6 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.stopped();
     }
 
-    fn take_inbox(&mut self) -> bool {
-        for m in self.shared.inbox.take() {
-            match m {
-                Msg::Cmd(id, cmd) => self.fifo.push_back((id, cmd)),
-                Msg::Admin(job) => self.jobs.push_back(job),
-                Msg::Stop => return false,
-            }
-        }
-        if self.fifo.is_empty() && self.fifo.capacity() > QUEUE_KEEP {
-            self.fifo.shrink_to(QUEUE_KEEP);
-        }
-        true
-    }
-
     /// The NCP health watchdog's second ([`hub_coord::watchdog`]): the
     /// host's SREQ counters, the session and network, the holds; then a
     /// keepalive (`UTIL_GET_DEVICE_INFO`) or a reset when it says so.
@@ -720,14 +588,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.wd_at = now + 1000;
         let c = self.host.counters();
         let (a0, t0) = std::mem::replace(&mut self.wd_seen, (c.sreq_answers, c.sreq_timeouts));
-        let health = match self.state {
-            SessionState::Ready if self.net == NetState::FormedDown => Health::NotReady,
-            SessionState::Ready => Health::Ready,
-            SessionState::Incompatible | SessionState::Stopped => Health::Exempt,
-            SessionState::Down | SessionState::Negotiating | SessionState::Resuming => {
-                Health::NotReady
-            }
-        };
+        let health = Health::of_session(self.state, self.net);
         // A job across its NCP reset holds it until the job ends.
         let pending = self.pending.as_ref().map(|p| match p {
             Pending::Form(..) => "form",
@@ -938,23 +799,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let now = self.now();
         let line = self.opts.line.is_some() || self.transport_line;
         let Some(wd) = self.wd.as_mut() else { return };
-        if let Some(m) = wd.take_changed()
-            && let Some(store) = &self.opts.watchdog_store
-        {
-            store.save(&m);
-        }
-        let mut r = wd.report(now);
-        r.reset_line = line;
+        let r = wd.publish(now, self.opts.watchdog_store.as_deref(), line);
         *self.shared.watchdog.lock().unwrap() = Some(r);
     }
 
     fn stopped(&mut self) {
-        self.shared.stopped.store(true, Ordering::SeqCst);
-        for m in self.shared.inbox.close() {
-            if let Msg::Admin(job) = m {
-                job.fail(CoordError::LinkDown);
-            }
-        }
+        self.shared
+            .stop_worker(|job| job.fail(CoordError::LinkDown));
         for job in self.jobs.drain(..) {
             job.fail(CoordError::LinkDown);
         }
@@ -976,7 +827,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 job.fail(CoordError::LinkDown);
             }
         }
-        if !self.holding() {
+        if !self.gate.holding(self.now()) {
             self.drop_held_requests();
         }
         if self.now() >= self.retry_at.max(self.boot_until) {
@@ -1030,9 +881,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// Hands the host's indications to the handlers (to the held buffer
-    /// before the session is announced). `all`: even beyond [`OUT_LIMIT`].
+    /// before the session is announced). `all`: even beyond
+    /// [`OUT_LIMIT`](hub_coord::worker::OUT_LIMIT).
     fn dispatch(&mut self, all: bool) {
-        while all || self.out.len() < OUT_LIMIT {
+        while all || self.out.has_room() {
             let Some(cb) = self.host.poll() else { break };
             if self.up {
                 self.on_callback(cb);
@@ -1044,33 +896,18 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if dropped > self.stats.host_dropped {
             let n = dropped - self.stats.host_dropped;
             self.stats.host_dropped = dropped;
-            self.emit(CoordEvent::Dropped { events: n });
+            self.out.emit(CoordEvent::Dropped { events: n });
         }
-        self.flush();
+        self.out.flush();
     }
 
     // ------------------------------------------------------------ events
-
-    fn emit(&mut self, ev: CoordEvent) {
-        self.out.push_back(ev);
-        self.flush();
-    }
-
-    fn flush(&mut self) -> bool {
-        while let Some(ev) = self.out.pop_front() {
-            if let Err(ev) = self.events.try_push(ev) {
-                self.out.push_front(ev);
-                return false;
-            }
-        }
-        true
-    }
 
     fn done(&mut self, id: RequestId, t: Terminal) {
         if let Terminal::NotDelivered(e) | Terminal::Refused(e) | Terminal::Unknown(e) = &t {
             debug!("znp: request {}: {e}", id.0);
         }
-        self.emit(CoordEvent::Done { id, t });
+        self.out.emit(CoordEvent::Done { id, t });
     }
 
     #[inline(never)]
@@ -1158,7 +995,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 payload.extend_from_slice(&ieee.to_le_bytes());
                 payload.push(capabilities);
                 let lqi = self.lqi_of(nwk);
-                self.emit(CoordEvent::Indication(ApsIndication {
+                self.out.emit(CoordEvent::Indication(ApsIndication {
                     src_nwk: nwk,
                     src_ieee: Some(ieee),
                     src_ep: 0,
@@ -1190,7 +1027,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     self.parents.pop_front();
                 }
                 self.parents.push_back((ieee, parent));
-                self.emit(CoordEvent::DeviceJoined { ieee, nwk, kind });
+                self.out.emit(CoordEvent::DeviceJoined { ieee, nwk, kind });
             }
             Callback::Leave {
                 nwk,
@@ -1207,7 +1044,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.stats.devices_left += 1;
                 self.nwk_cache.retain(|(i, _)| *i != ieee);
                 info!("znp: {ieee:016X} left (0x{nwk:04X}), rejoin {rejoin}");
-                self.emit(CoordEvent::DeviceLeft {
+                self.out.emit(CoordEvent::DeviceLeft {
                     ieee,
                     nwk,
                     rejoin: Some(rejoin),
@@ -1227,7 +1064,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Callback::SrcRtg { dst, relays } => {
                 self.stats.route_records += 1;
                 debug!("znp: source route to 0x{dst:04X} via {relays:04X?}");
-                self.emit(CoordEvent::RouteRecord { src: dst, relays });
+                self.out.emit(CoordEvent::RouteRecord { src: dst, relays });
             }
             Callback::Concentrator { nwk, .. } => debug!("znp: concentrator 0x{nwk:04X}"),
             Callback::BdbCommissioning {
@@ -1261,18 +1098,18 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 if self.net != NetState::Up {
                     self.net = NetState::Up;
                     self.refresh_pending = true;
-                    self.emit(CoordEvent::NetworkState(NetChange::Up));
+                    self.out.emit(CoordEvent::NetworkState(NetChange::Up));
                 }
             }
             dev_state::COORD_STARTING => {
                 if self.net != NetState::Up {
-                    self.emit(CoordEvent::NetworkState(NetChange::Forming));
+                    self.out.emit(CoordEvent::NetworkState(NetChange::Forming));
                 }
             }
             dev_state::HOLD | dev_state::INIT => {
                 if self.net == NetState::Up {
                     self.net = NetState::FormedDown;
-                    self.emit(CoordEvent::NetworkState(NetChange::Down));
+                    self.out.emit(CoordEvent::NetworkState(NetChange::Down));
                 }
             }
             s => debug!("znp: device state {s}"),
@@ -1400,7 +1237,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             last_hop: (!m.was_broadcast && m.group == 0 && m.mac_src < 0xFFF8).then_some(m.mac_src),
             broadcast: m.was_broadcast && m.group == 0,
         };
-        self.emit(CoordEvent::Indication(ind));
+        self.out.emit(CoordEvent::Indication(ind));
     }
 
     /// A ZDO answer from `src` on `path` (`same`: it is the AREQ / raw
@@ -1472,7 +1309,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         payload.push(tsn);
         payload.extend_from_slice(&data);
         let lqi = self.lqi_of(src);
-        self.emit(CoordEvent::Indication(ApsIndication {
+        self.out.emit(CoordEvent::Indication(ApsIndication {
             src_nwk: src,
             src_ieee,
             src_ep: 0,
@@ -1542,7 +1379,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     fn incompatible(&mut self, why: &str) {
         warn!("znp: {why}");
         if self.state != SessionState::Incompatible {
-            self.emit(CoordEvent::Session(Box::new(SessionEvent::Incompatible)));
+            self.out
+                .emit(CoordEvent::Session(Box::new(SessionEvent::Incompatible)));
         }
         self.state = SessionState::Incompatible;
         for (id, _) in std::mem::take(&mut self.fifo) {
@@ -1909,7 +1747,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Ok(()) => {
                 self.publish();
                 let o = self.ownership.clone();
-                self.emit(CoordEvent::Ownership(Box::new(o)));
+                self.out.emit(CoordEvent::Ownership(Box::new(o)));
             }
             Err(e) => {
                 warn!("znp: reading the network: {e}");
@@ -1924,9 +1762,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         // The session's own start checked the NCP on this connection.
         self.link_seen = self.opts.remote.as_ref().map_or(0, |r| r.connections());
         self.epoch = self.epoch.wrapping_add(1).max(1);
-        if let Some(t) = &self.opts.traffic {
-            t.store(super::traffic_closed(self.epoch), Ordering::SeqCst);
-        }
+        self.gate.session_up(self.epoch);
         self.up = true;
         self.state = SessionState::Ready;
         self.stats.sessions += 1;
@@ -1941,14 +1777,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             self.epoch, info.fw, self.net, self.times
         );
         let o = self.ownership.clone();
-        self.emit(CoordEvent::Ownership(Box::new(o)));
-        self.emit(CoordEvent::Session(Box::new(SessionEvent::Up {
-            epoch: self.epoch,
-            info,
-            caps,
-        })));
+        self.out.emit(CoordEvent::Ownership(Box::new(o)));
+        self.out
+            .emit(CoordEvent::Session(Box::new(SessionEvent::Up {
+                epoch: self.epoch,
+                info,
+                caps,
+            })));
         if self.net == NetState::Up {
-            self.emit(CoordEvent::NetworkState(NetChange::Up));
+            self.out.emit(CoordEvent::NetworkState(NetChange::Up));
         }
         for cb in std::mem::take(&mut self.held) {
             // The start's own indications are no news.
@@ -1965,7 +1802,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// Ends the session for an NCP reset a job does itself: `Down`, the
     /// requests on the NCP end; the job goes on.
     fn end_session(&mut self) {
-        self.close_traffic();
+        self.gate.close();
         let was_up = self.up;
         if was_up {
             while let Some(cb) = self.host.poll() {
@@ -1976,9 +1813,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.state = SessionState::Resuming;
         self.net = NetState::None;
         if was_up {
-            self.emit(CoordEvent::Session(Box::new(SessionEvent::Down)));
+            self.out
+                .emit(CoordEvent::Session(Box::new(SessionEvent::Down)));
         }
-        let lost = || CoordError::described(CoordError::DeliveryUnknown, "NCP reset or link lost");
+        let lost = session_lost;
         for f in std::mem::take(&mut self.inflight) {
             if let Owner::Request(id) = f.owner {
                 self.done(id, Terminal::Unknown(lost()));
@@ -1988,7 +1826,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             w.slot.answer(Answer::Zdo(Err(lost())));
         }
         if self.permit_until.take().is_some() && was_up {
-            self.emit(CoordEvent::PermitJoin { remaining_s: 0 });
+            self.out.emit(CoordEvent::PermitJoin { remaining_s: 0 });
         }
         // The NCP's reset closes its own window (no join under way
         // survives it) and clears bdbJoinUsesInstallCodeKey.
@@ -2013,25 +1851,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     fn hold_requests(&mut self) {
-        self.hold_until = self
-            .now()
-            .saturating_add(self.opts.traffic_hold.as_millis() as u64);
-    }
-
-    pub(super) fn holding(&self) -> bool {
-        self.now() < self.hold_until
-    }
-
-    fn close_traffic(&self) {
-        if let Some(t) = &self.opts.traffic {
-            t.store(0, Ordering::SeqCst);
-        }
+        let now = self.now();
+        self.gate.hold_from(now);
     }
 
     pub(super) fn traffic_open(&self) -> bool {
-        self.opts.traffic.as_ref().is_none_or(|t| {
-            self.up && t.load(Ordering::SeqCst) == super::traffic_closed(self.epoch) | 1
-        })
+        self.gate.is_open(self.up, self.epoch)
     }
 
     pub(super) fn drop_held_requests(&mut self) {
@@ -2039,11 +1864,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             return;
         }
         for (id, _) in std::mem::take(&mut self.fifo) {
-            let e = CoordError::described(
-                CoordError::LinkDown,
-                "not sent: the NCP's network is not verified as the application's",
-            );
-            self.end_queued(id, Terminal::Refused(e));
+            self.end_queued(id, Terminal::Refused(not_verified()));
         }
     }
 
@@ -2057,7 +1878,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if self.lost || self.now() >= deadline {
                 return false;
             }
-            if self.flush() {
+            if self.out.flush() {
                 self.service();
             } else {
                 self.keep_link();

@@ -140,6 +140,8 @@ jobs:
           components: clippy, rustfmt
       - run: cargo fmt -p hub-coord -p hub-devices -p hub-vecmap -- --check
       - run: cargo clippy -p hub-coord -p hub-devices --all-targets -- -D warnings
+      # The backends' contract suite (feature testkit, their dev-dependency).
+      - run: cargo clippy -p hub-coord --all-targets --features testkit -- -D warnings
       # Without the bank reader (feature bank, off in the images without bank slots).
       - run: cargo clippy -p hub-devices --no-default-features --all-targets -- -D warnings
       # The images without PSRAM: device knowledge read from the records.

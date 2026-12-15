@@ -225,6 +225,12 @@ pub struct SimState {
     pub busy: u32,
     /// Delay of `EVT_APS_DATA_CONFIRM` after the request.
     pub aps_confirm_delay: Duration,
+    /// While set, `EVT_APS_DATA_CONFIRM`s are held back (their payloads in
+    /// [`Self::held_confirms`]) until [`SimNcp::release_confirms`]; a
+    /// reboot drops them.
+    pub hold_confirms: bool,
+    /// The `EVT_APS_DATA_CONFIRM` payloads held back now.
+    pub held_confirms: Vec<Vec<u8>>,
     /// An injected admitted `EVT_DEVICE_JOINED` other than a secured
     /// rejoin is followed by `EVT_DEVICE_AUTHORIZED` (result 0), as NCP
     /// 0.1.5 sends it at the device's first announcement (the simulated
@@ -511,6 +517,8 @@ impl SimNcp {
             negotiations: Vec::new(),
             busy: 0,
             aps_confirm_delay: Duration::from_millis(10),
+            hold_confirms: false,
+            held_confirms: Vec::new(),
             authorize: true,
             paths: Vec::new(),
             route_records: false,
@@ -553,6 +561,14 @@ impl SimNcp {
     /// unconfirmed trial image rolls back).
     pub fn reboot(&self) {
         self.reboot.store(true, Ordering::SeqCst);
+    }
+
+    /// Sends the `EVT_APS_DATA_CONFIRM`s held back
+    /// ([`SimState::hold_confirms`]), oldest first.
+    pub fn release_confirms(&self) {
+        for p in self.with(|s| std::mem::take(&mut s.held_confirms)) {
+            self.inject_event(ids::EVT_APS_DATA_CONFIRM, p);
+        }
     }
 
     /// Install a simulated remote application ([`SimApsHook`]).
@@ -706,6 +722,7 @@ impl SimNcp {
             }
         }
         s.endpoints.clear();
+        s.held_confirms.clear();
         s.drop_install_keys();
         if s.manufacturer_code.is_some() {
             s.manufacturer_code = Some(0x0000);
@@ -1315,10 +1332,11 @@ impl SimNcp {
                         actions.push((Duration::from_millis(5), Action::Event(ids::EVT_APS_DATA_INDICATION, p)));
                     }
                 }
-                actions.push((
-                    s.aps_confirm_delay,
-                    event(&EvtApsDataConfirm { req_tid: tid, status: st, zb_status, aps_counter: 7, dst_nwk: dst, flags, elapsed_ms: 10 }),
-                ));
+                let confirm = event(&EvtApsDataConfirm { req_tid: tid, status: st, zb_status, aps_counter: 7, dst_nwk: dst, flags, elapsed_ms: 10 });
+                match confirm {
+                    Action::Event(_, p) if s.hold_confirms => s.held_confirms.push(p),
+                    confirm => actions.push((s.aps_confirm_delay, confirm)),
+                }
                 if req.profile == 0
                     && let Some(rsp) = s.remotes.iter().find(|r| r.nwk == dst).and_then(|r| remote_zdo(r, req.cluster, req.asdu))
                 {

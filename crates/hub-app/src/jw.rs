@@ -231,7 +231,7 @@ impl std::fmt::Write for Text<'_> {
 
 /// The error for results too large for the hub's free memory.
 pub fn oom() -> ApiError {
-    ApiError::new("no_space", "not enough free memory on the hub for this result")
+    ApiError::out_of_memory()
 }
 
 #[cfg(test)]
