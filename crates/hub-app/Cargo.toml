@@ -34,7 +34,7 @@ sha2 = "0.10"
 base64 = "0.22"
 
 [features]
-default = ["ota-store", "zrhp", "remote-radio", "json-migration", "catalog-full", "catalog-fetch", "health-extras"]
+default = ["ota-store", "zrhp", "remote-radio", "json-migration", "catalog-full", "catalog-fetch", "health-extras", "examples"]
 # The ZRHP backend (`hub-ncp`): `Backend::zrhp`, `App::start`, `App::start_with`.
 zrhp = ["dep:hub-ncp", "hub-link?/zrhp"]
 # The EZSP backend (`hub-ezsp`, EmberZNet NCPs): `Backend::ezsp`.
@@ -85,6 +85,13 @@ catalog-fetch = ["catalog-full"]
 # Without it (the 4 MB S3 image, about 14 KB less) the page has the devices'
 # links, rejoins, routes and deliveries and the score from those.
 health-extras = []
+# The built-in definition examples (`builtin_catalog`, the stand-ins on a
+# hub without a catalog bank; `AppConfig::builtin_catalog`): their CBOR,
+# ~5.7 KB of an image, ~90 KB decoded. In the images with PSRAM, the Linux
+# hub and hubctl; not in those without PSRAM (lite, SLZB-06), whose
+# resource profile never loads them (`Resources::builtin_catalog`). The
+# crate's own tests have them either way.
+examples = []
 # The images without PSRAM (lite, SLZB-06): the devices' interview
 # knowledge read from their stored records when needed, beyond
 # `AppConfig::cold_cache` devices (hub-devices `cold-data`,

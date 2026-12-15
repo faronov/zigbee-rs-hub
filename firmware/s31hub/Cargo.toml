@@ -35,7 +35,7 @@ hub-ncp = { path = "../../crates/hub-ncp" }
 # in-process NCP, or to a zigbee-rs NCP on a USB dongle; the EZSP backend
 # (`ezsp`): an EmberZNet stick on the USB host port (src/usb). No ZNP, no
 # remote radio. The full catalog: `hubdata` has the gateways' map.
-hub-app = { path = "../../crates/hub-app", default-features = false, features = ["zrhp", "ezsp", "catalog-full"] }
+hub-app = { path = "../../crates/hub-app", default-features = false, features = ["zrhp", "ezsp", "catalog-full", "examples"] }
 # The EZSP host's port trait and options (the USB dongle's backend).
 hub-ezsp = { path = "../../crates/hub-ezsp" }
 # The in-process zigbee-rs NCP (src/ncp): every zigbee-rs crate at one

@@ -173,7 +173,7 @@ the extras there is nothing to read and it answers at once): `offset`,
 A page stays within `Resources::health_reply_bytes`, three quarters of a
 client's send budget as for `network/paths` (96 KiB with PSRAM, 12 KiB
 without; the lite edition 9 KiB): a full table of 256 devices takes two
-pages, a no-PSRAM one (6 hours) one or two. The devices are written straight into
+pages, a no-PSRAM one (6 hours; the lite edition 3) one or two. The devices are written straight into
 the frame (reserved once, for the limit and one device more); the one
 that goes past the limit is taken back for the next page.
 
@@ -197,7 +197,7 @@ profile (`hub_core::resources`):
 |---|---|---|---|---|
 | With PSRAM (S3, Dongle Max, Linux) | 256 | 24 | 440 B (56 + 24 × 16) | 110 KiB devices + 3.1 KiB samples and scans (extras; PSRAM) |
 | No PSRAM (SLZB-06) | 32 | 6 | 152 B (56 + 6 × 16) | 4.8 KiB + 0.7 KiB (internal) |
-| Lite edition | 33 (the engine holds 25), ZNP and EZSP 41 (33) | 6 | 152 B | 4.9 KiB (33 devices; ZNP and EZSP 6.1 KiB) + 0.7 KiB |
+| Lite edition | 33 (the engine holds 25), ZNP and EZSP 41 (33) | 3 (6 until 0.7.1) | 104 B (56 + 3 × 16) | 3.4 KiB (33 devices; ZNP and EZSP 4.2 KiB) + 0.4 KiB |
 
 The rings grow with the devices heard, in blocks of at least four (1 KiB
 and more with PSRAM: smaller blocks would stay in internal RAM; the scans

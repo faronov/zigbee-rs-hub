@@ -838,6 +838,8 @@ jobs:
           CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MIN_REV_FULL=300 MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-donglem-app.bin zrh-donglem
           # The self-update (firmware/end) selects zrh-donglem images only.
           esptool --chip esp32 image-info target/zrh-donglem-app.bin | grep -q "App version: zrh-donglem-"
+          # The built-in examples: loaded with its PSRAM (hub-app examples).
+          (cd firmware/donglem && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'
       - name: Partition table identical to SONOFF's stock one, otadata sector selecting ota_1
         run: |
           tools/make-partition-table.sh firmware/donglem/partitions.csv target/partitions-donglem.bin 16MB
@@ -918,6 +920,8 @@ jobs:
           cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
           if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in the no-PSRAM image"; exit 1; fi
           if grep -q 'target-feature=-s32c1i' firmware/slzb06/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
+          # No built-in examples (hub-app examples): never loaded without PSRAM.
+          if (cd firmware/slzb06 && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'; then echo "examples in firmware/slzb06"; exit 1; fi
       - name: Stacks (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers, the network thread, the HTTP server)
         run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-slzb06 no-psram
       - name: App image (DIO 40 MHz; must fit the 6 MiB A/B slots), partition table, bootloader, full flash image
@@ -1019,11 +1023,14 @@ jobs:
       - name: Check and size zrh-lite (ZRHP), zrh-lite-znp (ZNP) and the updater
         run: |
           # No JSON migration reader of pre-0.5.0 device records (gateway
-          # feature json-migration, in the 16 MB images' defaults only).
+          # feature json-migration, in the 16 MB images' defaults only), no
+          # built-in examples (hub-app examples: never loaded without PSRAM).
           for d in lite lite-znp; do
-            if (cd "firmware/$d" && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "json-migration"'; then
-              echo "json-migration in firmware/$d"; exit 1
-            fi
+            for f in json-migration examples; do
+              if (cd "firmware/$d" && cargo tree -e features -i hub-app) | grep -q "hub-app feature \"$f\""; then
+                echo "$f in firmware/$d"; exit 1
+              fi
+            done
           done
           pip install --quiet "esptool>=5,<6"
           nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
@@ -1173,6 +1180,8 @@ jobs:
           pip install --quiet "esptool>=5,<6"
           cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
           python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_zbbp_sdkconfig(open(sys.argv[1]).read())' "$cfg"
+          # The built-in examples: loaded with its PSRAM (hub-app examples).
+          (cd firmware/zbbp && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'
           nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
           tools="$(dirname "$nm")"
           elf=target/xtensa-esp32-espidf/release/zrh-zbbp
@@ -1292,9 +1301,11 @@ jobs:
           pip install --quiet "esptool>=5,<6"
           cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
           python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_gw90_sdkconfig(open(sys.argv[1]).read())' "$cfg"
-          if (cd firmware/gw90 && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "json-migration"'; then
-            echo "json-migration in firmware/gw90"; exit 1
-          fi
+          for f in json-migration examples; do
+            if (cd firmware/gw90 && cargo tree -e features -i hub-app) | grep -q "hub-app feature \"$f\""; then
+              echo "$f in firmware/gw90"; exit 1
+            fi
+          done
           nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
           tools="$(dirname "$nm")"
           elf=target/xtensa-esp32-espidf/release/zrh-gw90
@@ -1398,9 +1409,11 @@ jobs:
           cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
           grep -q 'CONFIG_APP_PROJECT_VER="zrh-gw03-' "$cfg"
           python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_lite_sdkconfig(open(sys.argv[1]).read())' "$cfg"
-          if (cd firmware/gw03 && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "json-migration"'; then
-            echo "json-migration in firmware/gw03"; exit 1
-          fi
+          for f in json-migration examples; do
+            if (cd firmware/gw03 && cargo tree -e features -i hub-app) | grep -q "hub-app feature \"$f\""; then
+              echo "$f in firmware/gw03"; exit 1
+            fi
+          done
           nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
           tools="$(dirname "$nm")"
           elf=target/xtensa-esp32-espidf/release/zrh-gw03
