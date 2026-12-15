@@ -303,9 +303,7 @@ pub struct LinkReport {
 
 /// The [`EzspOptions::traffic`] value of session `epoch`, closed; `| 1`
 /// opens it.
-pub fn traffic_closed(epoch: u32) -> u32 {
-    epoch.wrapping_shl(1)
-}
+pub use hub_coord::worker::traffic_closed;
 
 /// Parameters of the EZSP backend.
 #[derive(Debug, Clone)]

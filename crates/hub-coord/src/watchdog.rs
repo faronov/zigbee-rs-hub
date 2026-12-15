@@ -45,6 +45,8 @@ use std::io;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::{NetState, SessionState};
+
 /// Thresholds. The defaults are conservative: a healthy NCP answers every
 /// request within milliseconds, so they fire only after minutes without
 /// any answer, and reset at most once an hour in the long run.
@@ -158,6 +160,20 @@ pub enum Health {
     NotReady,
     /// Nothing to judge: an incompatible NCP, a stopped backend.
     Exempt,
+}
+
+impl Health {
+    /// The health of a session in `state` with the hub's network in `net`.
+    pub fn of_session(state: SessionState, net: NetState) -> Self {
+        match state {
+            SessionState::Ready if net == NetState::FormedDown => Health::NotReady,
+            SessionState::Ready => Health::Ready,
+            SessionState::Incompatible | SessionState::Stopped => Health::Exempt,
+            SessionState::Down | SessionState::Negotiating | SessionState::Resuming => {
+                Health::NotReady
+            }
+        }
+    }
 }
 
 /// What the backend does now.
@@ -502,6 +518,26 @@ impl Watchdog {
         self.clear(now);
         self.last_probe = now;
         self.judge_from = now + ms(self.cfg.grace);
+    }
+
+    /// The report at `now`, after the memory, when it changed, went to
+    /// `store` (a write per reset, and once when a stable NCP ends the
+    /// streak). `reset_line`: the backend resets the NCP through a line.
+    pub fn publish(
+        &mut self,
+        now: u64,
+        store: Option<&dyn WatchdogStore>,
+        reset_line: bool,
+    ) -> WatchdogReport {
+        if let Some(m) = self.take_changed()
+            && let Some(store) = store
+        {
+            store.save(&m);
+        }
+        WatchdogReport {
+            reset_line,
+            ..self.report(now)
+        }
     }
 
     /// The report at `now` (`reset_line`: false, the backend sets it).

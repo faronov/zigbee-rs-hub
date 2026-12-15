@@ -433,7 +433,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Ok(())
         })();
         r.map_err(|e| self.admin_error(e))?;
-        self.emit(CoordEvent::NetworkState(NetChange::Forming));
+        self.out.emit(CoordEvent::NetworkState(NetChange::Forming));
         let deadline = self.now() + self.opts.formation_timeout.as_millis() as u64;
         if !self.wait(deadline, |w| w.net == NetState::Up) {
             return Err(if self.lost {
@@ -494,7 +494,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             slot.answer(Answer::Unit(Err(e)));
             return;
         }
-        self.emit(CoordEvent::NetworkState(NetChange::Leaving));
+        self.out.emit(CoordEvent::NetworkState(NetChange::Leaving));
         self.pending = Some(Pending::Leave(slot));
         self.lost = true;
     }
@@ -599,7 +599,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 energy: *e,
             })
             .collect();
-        self.emit(CoordEvent::ScanProgress {
+        self.out.emit(CoordEvent::ScanProgress {
             scan: 0,
             done: out.len() as u8,
             total,

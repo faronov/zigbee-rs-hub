@@ -292,7 +292,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
         // The NCP's NVM holds the new network now.
         self.stored_held = false;
-        self.emit(CoordEvent::NetworkState(NetChange::Forming));
+        self.out.emit(CoordEvent::NetworkState(NetChange::Forming));
         let deadline = self.now() + self.opts.network_up_timeout.as_millis() as u64;
         if !self.wait(deadline, |w| w.net == NetState::Up) {
             return Err(if self.lost {
@@ -383,7 +383,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             let r = self.read_live();
             self.left = Some(r.map_err(|e| self.admin_error(e))?);
         }
-        self.emit(CoordEvent::NetworkState(NetChange::Leaving));
+        self.out.emit(CoordEvent::NetworkState(NetChange::Leaving));
         let status = match self.host.call(&Command::LeaveNetwork { options: 0 }) {
             Ok(Response::LeaveNetwork { status }) => status,
             Ok(other) => return Err(host_error(&HostError::UnexpectedResponse(other))),
@@ -415,7 +415,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
         }
         if self.permit_until.take().is_some() {
-            self.emit(CoordEvent::PermitJoin { remaining_s: 0 });
+            self.out.emit(CoordEvent::PermitJoin { remaining_s: 0 });
         }
         // The codes were for this network.
         self.codes.clear();
@@ -424,7 +424,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.network = None;
         self.ownership = NetworkOwnership::NoNetwork;
         self.publish();
-        self.emit(CoordEvent::Ownership(Box::new(NetworkOwnership::NoNetwork)));
+        self.out
+            .emit(CoordEvent::Ownership(Box::new(NetworkOwnership::NoNetwork)));
         Ok(())
     }
 

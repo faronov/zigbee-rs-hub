@@ -4,20 +4,9 @@
 use super::*;
 
 impl<T: Transport, C: Clock> Worker<T, C> {
-    /// The worker takes queued request `id`; `false` when it was
-    /// cancelled.
-    pub(super) fn take(&self, id: RequestId) -> bool {
-        let mut c = self.shared.cancels.lock().unwrap();
-        c.taken = id.0;
-        let cancelled = c.ids.contains(&id.0);
-        c.ids.retain(|x| *x > id.0);
-        !cancelled
-    }
-
     /// Ends queued request `id` without sending it.
     pub(super) fn end_queued(&mut self, id: RequestId, t: Terminal) {
-        self.shared.queued.fetch_sub(1, Ordering::Relaxed);
-        let t = if self.take(id) {
+        let t = if self.shared.tickets.dequeue(id) {
             t
         } else {
             Terminal::Cancelled
@@ -43,7 +32,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             return false;
         }
         if !self.traffic_open() {
-            if self.holding() {
+            if self.gate.holding(self.now()) {
                 return false;
             }
             self.drop_held_requests();
@@ -59,8 +48,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             return false;
         }
         let (id, cmd) = self.fifo.pop_front().expect("front exists");
-        self.shared.queued.fetch_sub(1, Ordering::Relaxed);
-        if !self.take(id) {
+        if !self.shared.tickets.dequeue(id) {
             self.done(id, Terminal::Cancelled);
             return true;
         }
@@ -196,7 +184,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         };
         match status {
             Some(s) if s.is_success() => {
-                self.emit(CoordEvent::Progress {
+                self.out.emit(CoordEvent::Progress {
                     id,
                     p: Progress::Accepted { zcl_tsn: None },
                 });
@@ -349,7 +337,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if now >= until {
                 self.permit_until = None;
                 self.joining_closed();
-                self.emit(CoordEvent::PermitJoin { remaining_s: 0 });
+                self.out.emit(CoordEvent::PermitJoin { remaining_s: 0 });
                 self.publish();
             } else {
                 let s = until.saturating_sub(now).div_ceil(1000) as u32;
@@ -516,7 +504,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.permit_published = remaining;
         self.publish();
         if ok || was_open {
-            self.emit(CoordEvent::PermitJoin {
+            self.out.emit(CoordEvent::PermitJoin {
                 remaining_s: remaining,
             });
         }
