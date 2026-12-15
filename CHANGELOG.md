@@ -10,6 +10,13 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **More free internal RAM on the lite edition's images without PSRAM**
+  (zrh-lite, zrh-lite-znp, zrh-gw03, zrh-gw90; about 5 KB with every
+  device heard): `hub/logs` keeps 1 KiB of recent lines (was 2 KiB), the
+  diagnostics frames 1 KiB for all devices (was 2 KiB), the network
+  health 3 hours of link history (was 6: the weak-link reasons are judged
+  over these 3 hours), and Ethernet has 3 + 3 DMA buffers (was 4 + 4;
+  zrh-zbbp too).
 - **More room in the classic ESP32 images without PSRAM** (zrh-lite,
   zrh-lite-znp, zrh-gw03, zrh-gw90, zrh-slzb06): the built-in example
   definitions, which those images never load, are no longer built into

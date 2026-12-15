@@ -29,10 +29,10 @@ PSRAM that finds none still does not start the application.
 | Devices (`max_devices`) | no limit | 24 | each device is internal RAM (~2–2.5 KB, measured below) |
 | Devices' interview knowledge in RAM (`cold_cache`) | every device's | 4 devices' (the lite edition: 2) | the others' is read from their stored record when needed ([Cold device data](#cold-device-data)) |
 | Joining (`join_min_free`) | always | only with 56 KiB of internal RAM free | a 40 KiB margin plus one more device; checked when joining opens and at every device added while it is open (it then closes) |
-| Diagnostics frames (`diag_frames`, `diag_frames_bytes`) | 50 per device | 8 per device, 3 KiB for all (the lite edition: 2 KiB) | 12 B each plus the payload; over the budget the device holding the most loses its oldest |
+| Diagnostics frames (`diag_frames`, `diag_frames_bytes`) | 50 per device | 8 per device, 3 KiB for all (the lite edition: 1 KiB) | 12 B each plus the payload; over the budget the device holding the most loses its oldest |
 | Network map kept for every client | ≤ 96 KiB | none | the requester gets its map; `network/topology` with `refresh: false` answers `null` |
 | Passive network map (`passive_paths`) | 256 devices | 32 devices (the device limit and 8; the lite edition 33, ZNP and EZSP 41) | 40 B each, RAM only ([network-map.md](network-map.md)) |
-| Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 32 devices (as the map), 6 h | 440 / 152 B each, RAM only ([network-health.md](network-health.md)) |
+| Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 32 devices (as the map), 6 h (the lite edition: 3 h) | 440 / 152 B each (lite: 104 B), RAM only ([network-health.md](network-health.md)) |
 | HTTP sockets | 7, LRU purge | 3, no purge | one browser, one integration, one short request |
 | WebSocket queue per client / all | 128 / 384 KiB | 16 / 32 KiB | |
 | Requests waiting per client / all (`ws_in_client_bytes`) | 64 / 160 KiB | 20 / 36 KiB | room is reserved before a frame is read: a client whose frame does not fit is closed (1013), [device-support.md](device-support.md) 14.1 "Flow control" |
@@ -42,7 +42,7 @@ PSRAM that finds none still does not start the application.
 | Zigbee OTA streams | 4 | 1 | |
 | Application thread stack | 40 KiB | 32 KiB | high water 22.8 KB measured at idle; the deepest path, with the recursions' stated depths, 25 KB (`tools/check-gateway-stacks.sh`, 4 KiB kept for calls through trait objects) |
 | ZRHP host core's threads: driver / lifecycle (with the coordinator's pump) / reader | 7 / 7 / 3 KiB (internal RAM either way; 32 / 12 KiB and an 8 KiB pump thread before) | 7 / 7 KiB, no reader (the driver reads the UART, rung by its event task) | their deepest paths 5.6 / 3.8 / 1.6 KB with 1 / 3 / 1 KiB kept for the interrupt frame and the calls through trait objects (`tools/check-gateway-stacks.sh`, `tools/zrhp-stacks.sh`); driver high water 4.4 KB measured. A remote radio's driver gets at least 7 KiB (`BUILT_LINK_STACK`: its link built in its allocation, 1.3 KB of frame; 20 KiB before the link's payload arenas; checked in CI on zrh-slzb06 with `remote-radio`) |
-| Log ring (`hub/logs`) | 3 KiB | 2 KiB | |
+| Log ring (`hub/logs`, `log_ring_bytes`) | 3 KiB | 2 KiB (the lite edition: 1 KiB) | |
 | HTTP server | at the first address | at boot | its stack is taken while the heap is in one piece |
 | Wi-Fi station (board with Ethernet) | fallback after 10 s without an Ethernet address, kept up | off: Ethernet only (`net eth off` from the next boot: Wi-Fi only) | the full station (WPA3: 45–54 KiB, measured when it also had Wi-Fi Enterprise) and Ethernet do not fit together; the lite edition's smaller station falls back with 68 KiB free, one interface at a time ([lite-edition.md](lite-edition.md#network-ethernet-or-wi-fi)) |
 | RAM-only store (no data region) | 128 KiB | 32 KiB | no 128 KiB block without PSRAM: the boot aborted |
