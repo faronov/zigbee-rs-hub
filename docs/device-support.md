@@ -2881,8 +2881,10 @@ code feels familiar:
     again and subscribes; its new snapshot has what it missed. A frame
     costs the block it takes, not just its text. A single message to a
     client with nothing queued may be longer than the client's budget,
-    but only one such message at a time on the whole hub: it goes while
-    the other clients' queues leave a client's budget of the total free.
+    but only one such message at a time on the whole hub; it is counted
+    apart while it is on its way, so it never makes another client (or a
+    frame behind it to the same client) look behind. A client with
+    nothing else queued always takes a frame within its budget.
     A snapshot, and the result of `devices/list`, `entities/list` and
     `entities/states`, goes as the fragments of one WebSocket message, each
     made once the earlier ones are sent and none longer than the profile's

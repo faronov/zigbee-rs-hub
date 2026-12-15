@@ -83,6 +83,9 @@ static PUMP_QUEUED: AtomicBool = AtomicBool::new(false);
 static PUMP_SINCE_MS: AtomicU32 = AtomicU32::new(0);
 /// Bytes queued to all clients.
 static QUEUED_BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Of those, the messages longer than a client's budget
+/// (`hub_core::resources::ws_admit`).
+static OVER_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 fn now_ms() -> u32 {
     (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32
@@ -354,6 +357,8 @@ struct SinkState {
     dead: AtomicBool,
     /// Bytes queued to the httpd thread and not sent yet.
     queued: AtomicUsize,
+    /// Of those, a message longer than the client's budget.
+    over: AtomicUsize,
 }
 
 /// A frame for the httpd thread.
@@ -365,6 +370,8 @@ struct Job {
     /// A fragment of a message; `last` is its final one.
     fragment: bool,
     last: bool,
+    /// Longer than the client's budget: counted apart while queued.
+    over: bool,
     payload: Vec<u8>,
     state: Arc<SinkState>,
 }
@@ -432,6 +439,10 @@ fn run_job(mut job: Box<Job>) {
     let cost = job.cost();
     job.state.queued.fetch_sub(cost, Ordering::Relaxed);
     QUEUED_BYTES.fetch_sub(cost, Ordering::Relaxed);
+    if job.over {
+        job.state.over.fetch_sub(cost, Ordering::Relaxed);
+        OVER_BYTES.fetch_sub(cost, Ordering::Relaxed);
+    }
     if !sent && !job.state.dead.swap(true, Ordering::Relaxed) && current {
         unsafe { httpd_sess_trigger_close(hd, job.fd) };
     }
@@ -441,37 +452,49 @@ impl WsSink {
     /// Queues one frame to the httpd thread without waiting for it, so a
     /// slow or vanished client never holds up the app (and through it the
     /// other clients). A failed send, or a frame over the client's or the
-    /// total byte budget (`hub_core::resources::ws_admits`), ends the
+    /// total byte budget (`hub_core::resources::ws_admit`), ends the
     /// connection.
     fn queue(&self, kind: httpd_ws_type_t, fragment: bool, last: bool, payload: Vec<u8>) -> bool {
         if !self.alive() {
             return false;
         }
+        use hub_core::resources::{WsAdmit, WsQueue, ws_admit};
         let r = crate::resources::get();
-        let job = Box::new(Job {
+        let mut job = Box::new(Job {
             hd: self.hd,
             fd: self.fd,
             generation: self.generation,
             kind,
             fragment,
             last,
+            over: false,
             payload,
             state: self.state.clone(),
         });
         let cost = job.cost();
-        let mine = self.state.queued.fetch_add(cost, Ordering::Relaxed);
-        let total = QUEUED_BYTES.fetch_add(cost, Ordering::Relaxed);
-        if !hub_core::resources::ws_admits(mine, total, cost, r.ws_client_bytes, r.ws_total_bytes) {
-            self.state.queued.fetch_sub(cost, Ordering::Relaxed);
-            QUEUED_BYTES.fetch_sub(cost, Ordering::Relaxed);
-            warn!(
-                "api: socket {} is {mine} B behind ({total} B queued in all), closing",
-                self.fd
-            );
-            self.state.dead.store(true, Ordering::Relaxed);
-            unsafe { httpd_sess_trigger_close(self.hd as httpd_handle_t, self.fd) };
-            return false;
+        // Only this (the app) thread adds; the httpd thread only takes away.
+        let load = |q: &AtomicUsize, o: &AtomicUsize| WsQueue { queued: q.load(Ordering::Relaxed), over: o.load(Ordering::Relaxed) };
+        let mine = load(&self.state.queued, &self.state.over);
+        let all = load(&QUEUED_BYTES, &OVER_BYTES);
+        match ws_admit(mine, all, cost, r.ws_client_bytes, r.ws_total_bytes) {
+            WsAdmit::Refused => {
+                warn!(
+                    "api: socket {} is {} B behind ({} B queued in all), closing",
+                    self.fd, mine.queued, all.queued
+                );
+                self.state.dead.store(true, Ordering::Relaxed);
+                unsafe { httpd_sess_trigger_close(self.hd as httpd_handle_t, self.fd) };
+                return false;
+            }
+            WsAdmit::Oversize => {
+                job.over = true;
+                self.state.over.fetch_add(cost, Ordering::Relaxed);
+                OVER_BYTES.fetch_add(cost, Ordering::Relaxed);
+            }
+            WsAdmit::Queued => {}
         }
+        self.state.queued.fetch_add(cost, Ordering::Relaxed);
+        QUEUED_BYTES.fetch_add(cost, Ordering::Relaxed);
         OUTBOX.lock().unwrap().push_back(job);
         schedule(self.hd as httpd_handle_t);
         true

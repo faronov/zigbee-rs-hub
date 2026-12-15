@@ -55,7 +55,10 @@ install instructions and the list of merged pull requests. A pre-release
   counted by its length). A message to a client with nothing queued may
   still be longer than the client's budget, but now only one such message
   at a time on the whole hub (ESP hubs and the Linux daemon); before,
-  every idle client could take one past the total budget.
+  every idle client could take one past the total budget. While it is on
+  its way it is counted apart: a network map sent to the web page no
+  longer makes Home Assistant (or the page's own next event) look behind
+  and get closed.
 
 ## 0.7.1 (2026-12-15)
 
