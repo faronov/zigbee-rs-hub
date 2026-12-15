@@ -154,10 +154,10 @@ pub const HMG01_PLUS: BoardProfile = BoardProfile {
     untested: true,
 };
 
-/// Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini + EFR32MG21): `boards/boards/egony/s3-mg21.toml` (bring-up).
+/// Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini + EFR32MG21): `boards/boards/egony/s3-mg21.toml` (untested).
 pub const S3_MG21: BoardProfile = BoardProfile {
     id: "s3-mg21",
-    name: "Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini + EFR32MG21)",
+    name: "Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini + EFR32MG21) (untested)",
     host: HostChip::Esp32S3,
     ncp: NcpChip::Efr32Mg21,
     uart: NcpUart {
@@ -181,7 +181,7 @@ pub const S3_MG21: BoardProfile = BoardProfile {
     pta: Pta::NONE,
     uart_mux: None,
     buzzer: None,
-    untested: false,
+    untested: true,
 };
 
 /// SMLIGHT SLZB-06: `boards/boards/smlight/slzb-06-cc2652p.toml` (untested).
