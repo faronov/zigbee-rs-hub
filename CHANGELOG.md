@@ -17,6 +17,12 @@ install instructions and the list of merged pull requests. A pre-release
   health 3 hours of link history (was 6: the weak-link reasons are judged
   over these 3 hours), and Ethernet has 3 + 3 DMA buffers (was 4 + 4;
   zrh-zbbp too).
+- **More room in the classic ESP32 images without PSRAM** (zrh-lite,
+  zrh-lite-znp, zrh-gw03, zrh-gw90, zrh-slzb06): the built-in example
+  definitions, which those images never load, are no longer built into
+  them (about 5.7 KB of flash each). The images with PSRAM keep them and
+  now decode them only when no catalog bank is active (about 90 KB of
+  PSRAM no longer taken at the start next to a bank).
 
 ## 0.7.1 (2026-12-15)
 

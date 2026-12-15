@@ -350,7 +350,7 @@ install stores the credentials; the station then starts as above.
 | Diagnostics frames | 8 per device, 3 KiB for all | 8 per device, 1 KiB for all (2 KiB until 0.7.1) | over the budget the device holding the most loses its oldest: every device's 8 up to about 5 devices, 2 each at 20 |
 | Log ring (`hub/logs`, `log_ring_bytes`) | 2 KiB | 1 KiB (2 KiB until 0.7.1) | about a dozen recent lines; the crash report's lines before a reset are a separate 2 KiB ring in RTC memory |
 | Link history (`health_hours`) | 6 h | 3 h (6 h until 0.7.1) | 0.10 KB a device instead of 0.15; the weak-link reasons (delivery failures, rejoins, route changes) are judged over these 3 hours ([network-health.md](network-health.md)) |
-| Built-in example catalog, kept network map, OTA streams | none, none, 1 | none, none, 1 | |
+| Built-in example catalog, kept network map, OTA streams | none, none, 1 | none, none, 1 | the examples are not built into the images without PSRAM either (hub-app feature `examples`: ~5.7 KB of flash); `zrh-zbbp` has them, loaded with its PSRAM |
 | NCP UART rings | 4 + 2 KiB | 2 + 1 KiB | 115 200 Bd |
 | RAM-only store (no data region) | 32 KiB (was 128) | 32 KiB | no-PSRAM heaps have no 128 KiB block: the boot aborted |
 
