@@ -89,6 +89,8 @@ pub fn banner(board: &BoardProfile) -> String {
         Err(u) => return format!("MG24 UART busy ({u:?})\r\n"),
     };
     let app_baud = uart::baud();
+    let flow = uart::flow();
+    uart::set_flow(false);
     uart::set_baud(baud);
     uart::flush_input();
     let mut raw = Vec::new();
@@ -101,6 +103,7 @@ pub fn banner(board: &BoardProfile) -> String {
     collect(&mut raw, Duration::from_millis(1500), unprompted, Some(b"BL >"));
     lines::reset_to_app();
     uart::set_baud(app_baud);
+    uart::set_flow(flow);
     uart::flush_input();
 
     let mut out = match entered {

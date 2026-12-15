@@ -387,6 +387,7 @@ fn job(checked: Box<Checked>, o: Opts) -> Result<String, String> {
 
     phase("entering the bootloader");
     let before = uart::baud();
+    uart::set_flow(false);
     uart::set_baud(loader_baud);
     uart::flush_input();
     let mut port = GeckoPort::default();

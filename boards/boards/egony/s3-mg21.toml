@@ -1,0 +1,77 @@
+#:schema ../../schema/board.schema.json
+# Egony S3-MG21 coordinator with an ESP32-S3FH4R2 Super Mini as its network
+# module, in place of the Ebyte NT1 / WT32-ETH01: the carrier's EFR32MG21
+# (Ebyte E104) stays the Zigbee NCP, the Super Mini runs the hub and talks
+# EZSP to it over the NT1 socket's UART. The V5LAN and V6LAN carriers share
+# this host side (the same NT1 socket and ESP_IO header); this file is the
+# MG21/V5LAN radio, an MG24/V6LAN carrier gets its own file (another NCP
+# chip, boot pin and rates). Not the stock carrier (whose network module is
+# the NT1 or a WT32-ETH01 with LAN8720): this host has no wired Ethernet,
+# only Wi-Fi, and the radio's reset and boot lines come from the ESP_IO
+# header, not from the NT1 socket.
+#
+# The V5LAN's NT1 socket (2x6): pin 1 VCC is 3.3 V (not 5 V), pin 2 GND,
+# pin 8 TXD = EFR32 PA05 (its RX), pin 9 RXD = EFR32 PA06 (its TX),
+# pin 11 CTS = EFR32 PB00 (its RTS output), pin 7 RTS = EFR32 PB01 (its CTS
+# input), pin 12 RST is not connected on rev1.1. The ESP_IO header carries
+# RST_Z on pin 6 and FLASH_Z (PA00, the Gecko bootloader's entry) on pin 5;
+# the BOOT pad is the same FLASH_Z net.
+schema = 1
+id = "s3-mg21"
+name = "Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini + EFR32MG21)"
+vendor = "egony"
+model = "S3-MG21 coordinator"
+status = "untested"
+sources = [
+  "egony/EFR32_Zigbee_Devices: images/V5LAN_Schematic.png and V5LAN_Layout.png (V5LAN rev1.1) — E104 EFR32MG21 UART PA05/PA06, RTS/CTS PB00/PB01, nRST and PA00 (FLASH_Z); the Ebyte NT1 socket's VCC is 3.3 V and its RST pad is not connected; the ESP_IO header's pins 5 and 6 are FLASH_Z and RST_Z",
+  "egony/EFR32_Zigbee_Devices: firmware/ESP32/Egony_Gateway_2025-04-26.yaml — the WT32-ETH01 variant of the same board: RST_Z GPIO33, FLASH_Z GPIO32 (both inverted), UART TX GPIO17, RX GPIO5, CTS GPIO2, RTS GPIO12 at 115 200 with hardware flow control",
+  "Espressif ESP32-S3 datasheet and the ESP32-S3FH4R2 Super Mini pinout (espboards.dev/esp32/esp32-s3-super-mini): 4 MB flash, 2 MB quad PSRAM in package, native USB on GPIO19/20, UART0 on GPIO43/44, flash on GPIO26-32, safe GPIOs 1, 2, 4-8, 15-18, 21, 33-38",
+  "this unit's harness (planned, not yet measured): S3 UART1 TX GPIO1 -> NT1 pin 8, RX GPIO2 <- NT1 pin 9, RTS GPIO4 -> NT1 pin 7 (the radio's CTS input), CTS GPIO5 <- NT1 pin 11 (the radio's RTS output); reset GPIO6 -> ESP_IO pin 6 (RST_Z), boot GPIO7 -> ESP_IO pin 5 (FLASH_Z); 5 V from ESP_IO pin 12 to the Super Mini's 5V pin and GND to GND (the V5LAN's USB-C powers both boards; the Super Mini's own USB-C stays unplugged), or 3.3 V from NT1 pin 1 to 3V3(OUT) instead; UART0 TX GPIO43 -> the V5LAN's ESP_UART pin 1 (ESP_TX, to the CH340C's RX), RX GPIO44 <- ESP_UART pin 2 (ESP_RX; the CH340C console, optional)",
+]
+
+[host]
+chip = "esp32s3"
+package = "ESP32-S3FH4R2 Super Mini (4 MB flash, 2 MB PSRAM)"
+# UART0 (GPIO43/44) is the console and the ROM loader's port; the V5LAN's
+# CH340C is on its ESP_UART header (pins 1/2), so the same USB-C that powers
+# the board can be the console/flash port. The Super Mini's own USB-C is not
+# used (and must stay unplugged while the V5LAN feeds 3.3 V into 3V3(OUT)).
+console = "uart0"
+flash = { size_mb = 4, mode = "dio", freq_mhz = 80 }
+psram = { size_mb = 2, mode = "quad", usable = true }
+layout = "safeboot-4mb"
+
+[ncp]
+chip = "efr32mg21"
+part = "Ebyte E104 (EFR32MG21)"
+# The EFR32's nRST is the V5LAN's RST_Z net (ESP_IO pin 6, not the NT1
+# socket's unconnected RST pad).
+reset = { gpio = 6, active = "low", pulse_ms = 100 }
+# PA00 (FLASH_Z) is the Gecko bootloader's entry: the ESP_IO header's pin 5,
+# the BOOT pad's net, held low across the reset pulse. The bootloader and
+# Egony's NCP images run at 115 200 Bd.
+loader = { kind = "gecko-uart", boot = { gpio = 7, active = "low" }, baud = 115200, setup_ms = 100, release_ms = 500 }
+
+[link]
+host_uart = 1
+# S3 GPIO1/GPIO2/GPIO4/GPIO5 are on the Super Mini's top-left edge (easy
+# to solder); UART1 is routed there. GPIO4 (RTS) -> the radio's CTS input
+# (NT1 pin 7), GPIO5 (CTS) <- the radio's RTS output (NT1 pin 11). The
+# gateway's UART enables ESP-IDF's hardware flow control from this profile
+# and disables it again while the Gecko bootloader runs.
+host = { tx = 1, rx = 2, rts = 4, cts = 5 }
+protocol = "ezsp"
+line = { baud = 115200, flow = true }
+
+# The Super Mini's BOOT button (GPIO0, active low, internal pull-up): the
+# hub's setup/link button. Its RESET button is the chip's EN, not a GPIO.
+[button]
+gpio = 0
+active = "low"
+pull = "internal-up"
+
+[[present]]
+kind = "led"
+part = "WS2812 on the Super Mini"
+pins = [48]
+note = "addressable RGB LED; no driver in the board profile, not driven"
