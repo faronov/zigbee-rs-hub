@@ -276,7 +276,12 @@ fn list_requests(hub: &Hub<MockTransport>) -> Vec<J> {
 /// every record in one `Value` (the group items as `Hub::zg_items` makes
 /// them, one group at a time).
 fn whole_list(hub: &Hub<MockTransport>, req: &J) -> J {
-    let groups = |kind| (0..).map_while(move |n| hub.zg_items(kind, n)).flatten();
+    let groups = |kind| {
+        hub.zg_group_ids()
+            .into_iter()
+            .filter_map(move |g| hub.zg_items(kind, g))
+            .flatten()
+    };
     let device = req["device"].as_str();
     let uids: Option<Vec<&str>> = req["uids"]
         .as_array()
@@ -355,6 +360,108 @@ fn a_list_streamed_is_the_text_of_the_whole_list() {
         n(json!({"id": 3, "type": "devices/list"})),
         DEVICES as usize + 1
     );
+}
+
+/// Lists that change between the pieces of a snapshot (an earlier group
+/// or entity removed, an earlier group inserted, at every point of the
+/// message) are walked by key: no item there before and after the change
+/// is left out, none is sent twice. (Walked by position, a removal skipped
+/// the next item and an insertion repeated one; Home Assistant drops the
+/// entities a snapshot leaves out.)
+#[test]
+fn a_list_changed_between_pieces_skips_and_repeats_nothing() {
+    use std::collections::BTreeSet;
+    const SIZE: usize = 4096;
+    let now = T0 + 60_000;
+    let sub = json!({"id": 1, "type": "subscribe", "topics": ["devices", "entities", "groups"]});
+    let keys = |hub: &Hub<MockTransport>| -> BTreeSet<String> {
+        let uid = |v: &J, k: &str| format!("{k} {}", v[k].as_str().unwrap());
+        let entities = whole_list(hub, &json!({"type": "entities/list"}));
+        let states = whole_list(hub, &json!({"type": "entities/states"}));
+        let groups = hub
+            .zg_group_ids()
+            .into_iter()
+            .map(|g| format!("device {}", crate::hub::zgroups::group_device_id(g)));
+        entities
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| uid(v, "uid"))
+            .chain(
+                states
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| format!("state {}", v["uid"].as_str().unwrap())),
+            )
+            .chain(groups)
+            .collect()
+    };
+    let mut pieces = None;
+    let mut cut = 0;
+    while pieces.is_none_or(|n| cut < n) {
+        for insert in [false, true] {
+            let (mut hub, mut api, s) = network();
+            for g in [5, 6, 7] {
+                hub.group_create(&format!("g{g}"), Some(g), false, now)
+                    .unwrap();
+            }
+            let before = keys(&hub);
+            let mut frames = api.handle_text_frames(&mut hub, s, &sub.to_string(), now, None);
+            let Some(Frame::Snapshot(mut snap)) = frames.pop() else {
+                panic!("not streamed")
+            };
+            pieces.get_or_insert_with(|| snap.clone().render(&mut hub, now).len().div_ceil(SIZE));
+            let mut text = String::new();
+            let mut k = 0;
+            while let Some((piece, _)) = snap.next_piece(&mut hub, now, SIZE) {
+                text.push_str(&piece);
+                k += 1;
+                if k != cut {
+                    continue;
+                }
+                if insert {
+                    hub.group_create("g3", Some(3), false, now).unwrap();
+                } else {
+                    hub.group_delete(5, true, now).unwrap();
+                    let ids: Vec<String> = hub.devices().map(|d| d.id.clone()).collect();
+                    for id in ids {
+                        let d = hub.device_mut(&id).unwrap();
+                        if d.entities.len() > 1 {
+                            d.entities.remove(0);
+                        }
+                    }
+                }
+            }
+            let after = keys(&hub);
+            let ev: J = serde_json::from_str(&text).unwrap();
+            let mut got = Vec::new();
+            for (list, key, tag) in [
+                ("entities", "uid", "uid"),
+                ("states", "uid", "state"),
+                ("groups", "device", "device"),
+            ] {
+                for v in ev["event"][list].as_array().unwrap() {
+                    got.push(format!("{tag} {}", v[key].as_str().unwrap()));
+                }
+            }
+            let seen: BTreeSet<&String> = got.iter().collect();
+            assert_eq!(
+                seen.len(),
+                got.len(),
+                "cut {cut}, insert {insert}: an item sent twice"
+            );
+            let missing: Vec<&String> = before
+                .intersection(&after)
+                .filter(|k| !seen.contains(k))
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "cut {cut}, insert {insert}: {missing:?} left out"
+            );
+        }
+        cut += 1;
+    }
 }
 
 proptest::proptest! {

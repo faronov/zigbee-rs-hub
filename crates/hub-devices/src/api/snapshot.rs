@@ -9,8 +9,11 @@
 //! the next piece, and only one item (a device record, an entity's record or
 //! state, a group's) is made at a time, so neither the list nor a large
 //! contiguous buffer is ever held. The device list is taken when the
-//! message is asked for; each device is rendered when its turn comes, and
-//! the events that follow repeat whatever changed meanwhile.
+//! message is asked for, the keys of the other lists (groups, bindings, a
+//! device's entities) when their turn comes; each item is looked up by its
+//! key when it is rendered, so an item removed or inserted between pieces
+//! never makes another one left out or repeated. An item gone meanwhile is
+//! left out, and the events that follow repeat whatever changed.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -84,6 +87,16 @@ pub struct SnapshotStream {
     first: bool,
     /// Where the front step is: the device (group, binding) and the entity.
     pos: (usize, usize),
+    /// The front step's keys were taken ([`nums`](Self::nums),
+    /// [`names`](Self::names)): a list that changes between pieces is
+    /// walked by key, not by position, so an item removed or inserted
+    /// meanwhile never makes another one skipped or repeated.
+    keyed: bool,
+    /// Group IDs, Green Power binding IDs.
+    nums: Vec<u32>,
+    /// Source devices of ZDO bindings, or the entity uids of the device at
+    /// [`pos`](Self::pos).
+    names: Vec<String>,
     /// The items a list result takes (a snapshot: all).
     list: List,
     /// Text made and not taken yet (an item past a piece's end), from
@@ -204,6 +217,9 @@ impl SnapshotStream {
             steps,
             first: true,
             pos: (0, 0),
+            keyed: false,
+            nums: Vec::new(),
+            names: Vec::new(),
             list,
             pending: Vec::new(),
             taken: 0,
@@ -220,6 +236,9 @@ impl SnapshotStream {
             + strings(&self.ids)
             + self.steps.capacity() * size_of::<Step>()
             + self.pending.capacity()
+            + self.nums.capacity() * size_of::<u32>()
+            + self.names.capacity() * size_of::<String>()
+            + strings(&self.names)
             + match &self.list {
                 List::Entities(Some(d)) => d.capacity(),
                 List::States(Some(u)) => u.capacity() * size_of::<String>() + strings(u),
@@ -287,12 +306,12 @@ impl SnapshotStream {
                 done = true;
             }
             Step::Devices(per) => {
-                let Some(d) = self.ids.get(n).map(|id| hub.device(id)) else {
+                let Some(id) = self.ids.get(n) else {
                     self.next();
                     return;
                 };
                 // A device removed meanwhile: its `device_removed` event follows.
-                let Some(d) = d else {
+                let Some(d) = hub.device(id) else {
                     self.pos = (n + 1, 0);
                     return;
                 };
@@ -301,11 +320,20 @@ impl SnapshotStream {
                     self.pos = (n + 1, 0);
                     return;
                 }
-                let Some(e) = d.entities.get(k) else {
+                if !self.keyed {
+                    self.names = d.entities.iter().map(|e| e.uid(&d.id)).collect();
+                    self.keyed = true;
+                }
+                let Some(uid) = self.names.get(k) else {
+                    (self.names, self.keyed) = (Vec::new(), false);
                     self.pos = (n + 1, 0);
                     return;
                 };
                 self.pos = (n, k + 1);
+                // An entity gone meanwhile: the events that follow say so.
+                let Some(e) = d.entities.iter().find(|e| e.is(&d.id, uid)) else {
+                    return;
+                };
                 match &self.list {
                     List::States(Some(uids)) if !uids.iter().any(|u| e.is(&d.id, u)) => {}
                     _ if per == PerDevice::Entities => item(&mut self.first, w, &e.record(&d.id)),
@@ -313,17 +341,38 @@ impl SnapshotStream {
                 }
             }
             Step::Items(kind) => {
-                let values = match kind {
-                    Items::Zg(z) => hub.zg_items(z, n),
-                    Items::GroupBindings => hub.zg_binding_item(n).map(|v| vec![v]),
-                    Items::GpBindings => hub.gp.bindings.get(n).map(|b| vec![b.to_json()]),
+                if !self.keyed {
+                    match kind {
+                        Items::Zg(_) => {
+                            self.nums = hub.zg_group_ids().into_iter().map(u32::from).collect()
+                        }
+                        Items::GroupBindings => self.names = hub.zg_binding_devices(),
+                        Items::GpBindings => {
+                            self.nums = hub.gp.bindings.iter().map(|b| b.id).collect()
+                        }
+                    }
+                    self.keyed = true;
+                }
+                let len = match kind {
+                    Items::GroupBindings => self.names.len(),
+                    _ => self.nums.len(),
                 };
-                let Some(values) = values else {
+                if n >= len {
                     self.next();
                     return;
-                };
+                }
                 self.pos = (n + 1, 0);
-                for v in &values {
+                // An item gone meanwhile is left out: the events that follow say so.
+                let values = match kind {
+                    Items::Zg(z) => hub.zg_items(z, self.nums[n] as u16),
+                    Items::GroupBindings => hub.zg_binding_item(&self.names[n]).map(|v| vec![v]),
+                    Items::GpBindings => {
+                        let id = self.nums[n];
+                        let b = hub.gp.bindings.iter().find(|b| b.id == id);
+                        b.map(|b| vec![b.to_json()])
+                    }
+                };
+                for v in values.iter().flatten() {
                     let wanted = match &self.list {
                         List::Entities(Some(dev)) => v["device"] == **dev,
                         List::States(Some(uids)) => uids.iter().any(|u| v["uid"] == **u),
@@ -372,6 +421,9 @@ impl SnapshotStream {
     fn next(&mut self) {
         self.steps.pop_front();
         self.pos = (0, 0);
+        self.keyed = false;
+        self.nums = Vec::new();
+        self.names = Vec::new();
     }
 
     /// The whole text (sinks that take whole messages only).
