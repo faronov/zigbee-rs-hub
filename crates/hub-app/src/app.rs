@@ -364,7 +364,10 @@ pub fn hub_endpoint(ota: bool) -> EndpointRecord {
 }
 
 /// The definition examples of the repository (`definitions/examples`, as
-/// compiled by zdefc), until the catalog banks exist.
+/// compiled by zdefc), until the catalog banks exist. Only in a build with
+/// the `examples` feature (the images with PSRAM, the Linux hub): ~5.7 KB
+/// of flash, ~90 KB decoded. Always in the crate's own tests.
+#[cfg(any(test, feature = "examples"))]
 pub fn builtin_catalog() -> MemoryCatalog {
     macro_rules! golden {
         ($($n:literal),*) => {
@@ -394,6 +397,30 @@ pub fn builtin_catalog() -> MemoryCatalog {
         }
     }
     cat
+}
+
+/// The examples when the configuration asks for them
+/// ([`AppConfig::builtin_catalog`]) and the build has them.
+fn examples(wanted: bool) -> MemoryCatalog {
+    #[cfg(any(test, feature = "examples"))]
+    if wanted {
+        return builtin_catalog();
+    }
+    #[cfg(not(any(test, feature = "examples")))]
+    if wanted {
+        warn!("builtin catalog: not in this build (feature examples)");
+    }
+    MemoryCatalog::default()
+}
+
+/// The examples stand in on a store without an active bank; decoded only
+/// then, after the store has opened, never next to a bank.
+fn stand_in(c: &mut StoreCatalog, examples: impl FnOnce() -> MemoryCatalog) {
+    #[cfg(feature = "catalog-full")]
+    if c.bank.is_some() {
+        return;
+    }
+    c.builtin = examples();
 }
 
 /// Application status.
@@ -1093,7 +1120,6 @@ impl Runner {
         web: SharedWeb,
         developer: Arc<AtomicBool>,
     ) -> Box<Self> {
-        let builtin = if cfg.builtin_catalog { builtin_catalog() } else { MemoryCatalog::default() };
         let opened = match setup {
             Some(s) => Some(open_catalog(&*records, s, web)),
             None => cfg.catalog_unavailable.clone().map(Err),
@@ -1106,21 +1132,14 @@ impl Runner {
             _ => None,
         };
         status.lock().unwrap().catalog_unavailable = unavailable.clone();
-        let (catalog, service): (Box<dyn Catalog>, Option<CatalogService>) =
-            match opened {
-                Some(Ok((mut c, svc))) => {
-                    // The examples stand in until a bank is installed.
-                    #[cfg(feature = "catalog-full")]
-                    let examples = c.bank.is_none();
-                    #[cfg(not(feature = "catalog-full"))]
-                    let examples = true;
-                    if examples {
-                        c.builtin = builtin;
-                    }
-                    (Box::new(c), Some(svc))
-                }
-                _ => (Box::new(builtin), None),
-            };
+        let (catalog, service): (Box<dyn Catalog>, Option<CatalogService>) = match opened {
+            Some(Ok((mut c, svc))) => {
+                // The examples stand in until a bank is installed.
+                stand_in(&mut c, || examples(cfg.builtin_catalog));
+                (Box::new(c), Some(svc))
+            }
+            _ => (Box::new(examples(cfg.builtin_catalog)), None),
+        };
         // `HUB_COLD_STRESS=1 cargo test --features cold-data`: every app of
         // the tests with its devices' knowledge out of RAM whenever their
         // records hold it.
@@ -2847,5 +2866,31 @@ impl Runner {
         st.removed_skipped = self.removed_skipped;
         st.permit_join_s = self.permit_left;
         st.jobs = self.admin.jobs_running();
+    }
+}
+
+#[cfg(all(test, feature = "catalog-full"))]
+mod stand_in_tests {
+    use hub_devices::bankcat::BankCatalog;
+    use hub_devices::held::Held;
+
+    use super::*;
+
+    fn bank() -> BankCatalog {
+        let cbor = include_bytes!("../../zdefc/tests/golden/innr-sp120.cbor").to_vec();
+        let item = zdefc::bank::Item::new("innr-sp120", cbor).unwrap();
+        let b = zdefc::bank::build_bank(&[&item], &zdefc::bank::BankParams::default()).unwrap();
+        BankCatalog::open(Held::from(b.bytes), || Box::new(zdef::bank::MinizInflate::new())).unwrap()
+    }
+
+    #[test]
+    fn the_examples_are_decoded_only_without_a_bank() {
+        let mut with_bank = StoreCatalog { bank: Some(bank()), ..Default::default() };
+        stand_in(&mut with_bank, || panic!("examples decoded next to a bank"));
+        assert!(with_bank.builtin.all().is_empty());
+
+        let mut without = StoreCatalog::default();
+        stand_in(&mut without, builtin_catalog);
+        assert_eq!(without.builtin.all().len(), 12);
     }
 }

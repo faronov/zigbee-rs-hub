@@ -8,6 +8,15 @@ install instructions and the list of merged pull requests. A pre-release
 
 ## Unreleased
 
+### Changes
+
+- **More room in the classic ESP32 images without PSRAM** (zrh-lite,
+  zrh-lite-znp, zrh-gw03, zrh-gw90, zrh-slzb06): the built-in example
+  definitions, which those images never load, are no longer built into
+  them (about 5.7 KB of flash each). The images with PSRAM keep them and
+  now decode them only when no catalog bank is active (about 90 KB of
+  PSRAM no longer taken at the start next to a bank).
+
 ## 0.7.1 (2026-12-15)
 
 A fix release for the classic ESP32 boards' online update, with the radio

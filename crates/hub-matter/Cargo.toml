@@ -24,7 +24,7 @@ rand_core = "0.10"
 embassy-time = "0.5"
 
 [dev-dependencies]
-hub-app = { workspace = true, features = ["zrhp"] }
+hub-app = { workspace = true, features = ["zrhp", "examples"] }
 hub-devices = { workspace = true, features = ["sim"] }
 embassy-time = { version = "0.5", features = ["std"] }
 critical-section = { version = "1", features = ["std"] }

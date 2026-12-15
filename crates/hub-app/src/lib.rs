@@ -67,7 +67,9 @@ pub mod selfupdate;
 pub mod topology;
 pub mod transport;
 
-pub use app::{App, AppConfig, AppStatus, CatalogSetup, Pieces, RequestHook, SessionSink, builtin_catalog};
+#[cfg(any(test, feature = "examples"))]
+pub use app::builtin_catalog;
+pub use app::{App, AppConfig, AppStatus, CatalogSetup, Pieces, RequestHook, SessionSink};
 pub use backend::{Backend, NcpNvRecords, Records};
 pub use inbound::{InboundLimits, InboundStats, Reservation};
 pub use link::LinkButton;
