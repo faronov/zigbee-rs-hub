@@ -21,7 +21,7 @@ use hub_coord::{
     BackendKind, Beacon, Capabilities, CoordError, CoordStatus, Diagnostics, EnergyChannel, FormParams, Kind, NetState, NetworkAdmin,
     NetworkOwnership, OwnershipModel, RegistryState, RestoreOptions,
 };
-use hub_devices::api::{ApiServer, ServerMessage, SessionId};
+use hub_devices::api::{ApiServer, SessionId};
 use hub_devices::hub::ApiError;
 use hub_store::{KvStore, kv};
 use log::{info, warn};
@@ -78,6 +78,8 @@ pub const TYPES: &[&str] = &[
     "network/install_code/add",
     "network/install_code/remove",
     "network/install_code/list",
+    "network/manufacturer_code",
+    "network/manufacturer_code/set",
     "hub/system",
     "hub/logs",
     "hub/wifi/set",
@@ -297,12 +299,10 @@ fn bad(msg: impl Into<String>) -> ApiError {
     ApiError::new("invalid_value", msg)
 }
 
+/// The result frame of request `id` (`no_space` when the heap has no block
+/// for its text: [`crate::app::result`]).
 pub(crate) fn frame(id: u64, r: Result<J, ApiError>) -> String {
-    match r {
-        Ok(v) => ServerMessage::ok(id, v),
-        Err(e) => ServerMessage::err(id, e),
-    }
-    .to_text()
+    crate::app::result(id, r)
 }
 
 /// A result frame around JSON text the caller already produced (one copy).
@@ -894,6 +894,7 @@ impl Admin {
                 (c.backend == BackendKind::Zrhp, "green_power"),
                 (c.install_codes.keys, "install_codes"),
                 (c.install_codes.only_policy, "install_code_only"),
+                (c.manufacturer_code, "manufacturer_code"),
             ] {
                 if has {
                     f.push(name);

@@ -366,7 +366,14 @@ pub struct SimNcp {
     /// Messages that went on the air (unicasts to a sleepy child when it
     /// polled).
     delivered: Vec<SentMessage>,
+    /// The node descriptor's manufacturer code (`setManufacturerCode`;
+    /// [`SIM_IMAGE_MANUFACTURER_CODE`] after a reset).
+    manufacturer_code: u16,
 }
+
+/// The node descriptor's manufacturer code of the simulated NCP image
+/// (EmberZNet's `EMBER_MANUFACTURER_CODE` default, Ember).
+pub const SIM_IMAGE_MANUFACTURER_CODE: u16 = 0x1002;
 
 fn default_config(key_table_size: u16) -> BTreeMap<u8, u16> {
     // Defaults of the UG100 successor §2 "Configuration Values" table.
@@ -442,6 +449,7 @@ impl SimNcp {
             now: 0,
             indirect: Vec::new(),
             delivered: Vec::new(),
+            manufacturer_code: SIM_IMAGE_MANUFACTURER_CODE,
         };
         n.reset_ezsp();
         n
@@ -449,6 +457,11 @@ impl SimNcp {
 
     pub fn config(&self) -> &SimConfig {
         &self.cfg
+    }
+
+    /// The manufacturer code the NCP answers a `Node_Desc_req` with.
+    pub fn manufacturer_code(&self) -> u16 {
+        self.manufacturer_code
     }
 
     pub fn config_mut(&mut self) -> &mut SimConfig {
@@ -751,6 +764,7 @@ impl SimNcp {
         self.held.clear();
         self.permit = 0;
         self.indirect.clear();
+        self.manufacturer_code = SIM_IMAGE_MANUFACTURER_CODE;
     }
 
     fn handle_rx(&mut self, bytes: &[u8], now: u64) {
@@ -1352,6 +1366,12 @@ impl SimNcp {
                 }
             }
             Command::StopScan => Response::StopScan { status: ok },
+            Command::SetManufacturerCode { code } => {
+                self.manufacturer_code = code;
+                Response::SetManufacturerCode {
+                    status: v.simplicity_layout().then(|| Self::sl(SlStatus::OK)),
+                }
+            }
             Command::SetRadioPower { power } => {
                 self.cfg.network.radio_tx_power = power;
                 Response::SetRadioPower { status: ok }

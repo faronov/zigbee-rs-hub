@@ -54,16 +54,19 @@ pub const SETUP_BUDGET: usize = 3584;
 /// since then the rare tabs are [`MODULES`]; from 36 KiB for the entity
 /// icons, some 5.3 KiB; from 40 KiB for the automation editor's rows, some
 /// 1.3 KiB; from 42 KiB to restore the headroom above; lowered from 46 KiB
-/// with Zopfli); it counts in the firmware image.
-pub const PAGE_BUDGET: usize = 44 * 1024;
+/// with Zopfli; from 44 KiB, where the largest variant, 44 826 B, went to
+/// 45 078 B with the NCP's update over its own link (`FW_*`), +252 B, to
+/// restore the headroom); it counts in the firmware image.
+pub const PAGE_BUDGET: usize = 46 * 1024;
 
 /// Budgets of the compressed modules (in any variant): the device
 /// definitions (`defs`, in the Catalog tab), Catalog, the ZCL console, Updates, the migration wizard, the device
 /// page's diagnostics (each raised by 1 KiB for the headroom above; the
 /// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB),
 /// the Zigbee radio card, the install codes (Network), the Health tab, the
-/// TI radio's streamed update (feature `ti-update`).
-pub const MODULE_BUDGETS: [(&str, usize); 11] = [
+/// TI radio's streamed update (feature `ti-update`), the join workarounds
+/// (Settings).
+pub const MODULE_BUDGETS: [(&str, usize); 12] = [
     ("defs", 4 * 1024),
     ("catalog", 5 * 1024),
     ("zcl", 5 * 1024),
@@ -75,6 +78,7 @@ pub const MODULE_BUDGETS: [(&str, usize); 11] = [
     ("health", 6 * 1024),
     ("tiup", 2 * 1024),
     ("held", 1024),
+    ("mfr", 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -87,8 +91,10 @@ pub const MODULE_BUDGETS: [(&str, usize); 11] = [
 /// largest variant, 60 631 B, went to 62 074 B with the updates through the
 /// S3's updater (+1 443 B), to restore it again; from 68 KiB, where the
 /// largest variant, 68 676 B, went to 69 973 B with the TI radio's
-/// streamed update in the gateway's, +1 297 B).
-pub const TOTAL_BUDGET: usize = 72 * 1024;
+/// streamed update in the gateway's, +1 297 B; from 72 KiB, where the
+/// largest variant, 73 548 B after the zigbee-rs radios' updates over their
+/// own link, went to 74 319 B with the join workarounds' card, +771 B).
+pub const TOTAL_BUDGET: usize = 73 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
@@ -205,6 +211,7 @@ mod tests {
             "ui/health.html" => include_str!("../web/ui/health.html"),
             "ui/tiup.html" => include_str!("../web/ui/tiup.html"),
             "ui/held.html" => include_str!("../web/ui/held.html"),
+            "ui/mfr.html" => include_str!("../web/ui/mfr.html"),
             _ => panic!("no web/{name}"),
         }
         .to_string()
@@ -473,15 +480,16 @@ mod tests {
     /// stays as it is; a table without an app is refused. The NCP firmware
     /// line names its protocol by backend (none for Z-Stack, whose MT
     /// version is in its text). The pinned radio image's version is matched
-    /// in the running firmware's text; the image offered is the first the
-    /// radio's bootloader takes.
+    /// in the running firmware's text (that version or a newer one: nothing
+    /// to offer); the image offered is the first the radio's bootloader
+    /// takes.
     #[test]
     fn merged_images_and_ncp_protocols() {
         let page = include_str!("../web/index.html");
         let a = page.find("function unmerge(u){").expect("unmerge()");
         let unmerge = &page[a..a + page[a..].find("\nasync function gnUp").expect("its end")];
         let ncp = page.lines().find(|l| l.starts_with("const ncpFw=")).expect("ncpFw");
-        let same = page.lines().find(|l| l.starts_with("const gnSame=")).expect("gnSame");
+        let same = page.lines().find(|l| l.starts_with("const gnAhead=")).expect("gnAhead");
         let pick = page.lines().find(|l| l.starts_with("const gnPick=")).expect("gnPick");
         let js = format!(
             "{unmerge}\n{ncp}\n{same}\n{pick}\n{}",
@@ -507,9 +515,10 @@ eq(ncpFw({fw:"zigbee-rs NCP 0.1.7",protocol:"2.7",backend:"zrhp"}),"zigbee-rs NC
 eq(ncpFw({fw:"EmberZNet 7.4.4",protocol:"13.0",backend:"ezsp"}),"EmberZNet 7.4.4 · EZSP 13");
 eq(ncpFw({fw:"Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)",protocol:"2.7",backend:"znp"}),"Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)");
 eq(ncpFw({fw:"x",protocol:"2.7"}),"x");
-// The pinned radio image's version against the running firmware's text (network/info ncp.fw).
-eq([gnSame("EmberZNet 7.4.5.0 build 397","7.4.5.0"),gnSame("EmberZNet 7.4.5.0 build 397","7.4.5"),gnSame("EmberZNet 7.4.3.0 build 1","7.4.5.0"),
- gnSame("EmberZNet 7.4.50.0 build 1","7.4.5"),gnSame("","7.4.5"),gnSame("zigbee-rs NCP 0.1.7","7.4.5")],[true,true,false,false,false,false]);
+// The pinned radio image's version against the running firmware's text (network/info ncp.fw): the same or newer.
+eq([gnAhead("EmberZNet 7.4.5.0 build 397","7.4.5.0"),gnAhead("EmberZNet 7.4.5.0 build 397","7.4.5"),gnAhead("EmberZNet 7.4.3.0 build 1","7.4.5.0"),
+ gnAhead("EmberZNet 7.4.50.0 build 1","7.4.5"),gnAhead("","7.4.5"),gnAhead("zigbee-rs NCP 0.1.7","7.4.5"),
+ gnAhead("EmberZNet 9.0.2.0 build 1","8.2.2.0"),gnAhead("EmberZNet 8.2.1.0 build 1","8.2.2.0")],[true,true,false,true,false,false,true,false]);
 // The entry the radio's bootloader takes (ZB-GW03: CoolKit's for V1.4, Tasmota's for V1.2, CoolKit's while unknown).
 const a={id:"coolkit"},b={id:"tasmota"},pick=(fa,fb)=>gnPick([{...a,fits:fa},{...b,fits:fb}]).map(e=>e&&e.id);
 eq([pick(null,null),pick(true,false),pick(false,true),pick(false,false),gnPick([])],[["coolkit",false],["coolkit",false],["tasmota","coolkit"],[null,"coolkit"],[null,void 0]]);
@@ -759,6 +768,7 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
                     "health" => "hhEv",
                     "tiup" => "tiUp",
                     "held" => "hdShow",
+                    "mfr" => "mfLoad",
                     _ => "otEv",
                 });
             }

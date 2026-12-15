@@ -119,6 +119,9 @@ pub fn capabilities(n: &Negotiated) -> Capabilities {
         // also needs its concentrator ([`session_capabilities`]).
         route_records: n.has(driver::NCP_ROUTE_RECORD_EVENTS)
             && n.host_caps & driver::HOST_ROUTE_RECORD_EVENTS != 0,
+        // `NWK_SET_MANUFACTURER_CODE`: no capability bit; a zigbee-rs NCP
+        // before it answers `UNSUPPORTED_COMMAND`.
+        manufacturer_code: true,
     }
 }
 

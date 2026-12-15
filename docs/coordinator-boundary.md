@@ -14,7 +14,8 @@ EZSP and ZNP radios are done by the gateway firmware outside this
 boundary (§5, "Firmware update").
 
 Contents: [1. Coupling inventory](#1-current-coupling-inventory) ·
-[2. Proposed boundary](#2-proposed-boundary) ·
+[2. Proposed boundary](#2-proposed-boundary)
+([2.8 LUMI manufacturer code](#28-coordinator-manufacturer-code-while-lumi-devices-join)) ·
 [3. Threading model](#3-threading-model) ·
 [4. ZRHP mapping](#4-zrhp-mapping-hub_ncpcoord) ·
 [5. EZSP and ZNP mapping](#5-ezsp-and-znp-mapping-validates-the-abstraction) ·
@@ -221,6 +222,7 @@ pub struct Capabilities {
     pub backup: BackupSupport,                // export, export_keys, restore
     pub fw_update: Option<FwUpdateMethod>,    // ZrhpAb | GeckoXmodem | TiRomBsl
     pub diagnostics: bool,
+    pub manufacturer_code: bool,              // Request::ManufacturerCode (§2.8)
 }
 ```
 
@@ -411,6 +413,138 @@ firmware would **not** honour an EZSP tag (documented limit).
   registry and automation loaders and the app thread's body out of line
   (they have two callers now): that saves 4.4 KB of the ~9 KB that the
   tag, the gate, the API and the review fixes add.
+
+### 2.8 Coordinator manufacturer code while LUMI devices join
+
+Some Xiaomi/Aqara (LUMI) devices read their coordinator's node descriptor
+(`Node_Desc_req` to 0x0000) while they join and expect LUMI's
+manufacturer code `0x115F`. Answered another, they leave again, or stay
+and never report. Reported in zigbee2mqtt issues for the Aqara E1 door
+sensor `lumi.magnet.acn001` (MCCGQ14LM; packet-level evidence: it works
+once the coordinator answers `0x115F`), the E1 wireless remote
+`lumi.remote.acn004` (WXKG17LM), the H1 wall switch `lumi.switch.n2aeu1`
+(WS-EUK04), the D1 switch QBKG26LM, the T1 temperature sensor WSDCGQ12LM
+and the EU plug `lumi.plug.maeu01` (the last four by users, without a
+capture). The older `lumi.sensor_*` devices (Jennic OUI `00:15:8D`) drop
+off for another reason (their parent's child aging), not this one.
+
+**What others do** (behaviour only):
+- zigbee-herdsman's ember adapter sets `0x115F` (EZSP `setManufacturerCode`)
+  on the trust center join of a device with IEEE prefix `54:EF:44` or
+  `04:CF:8C` and sets its default (`0x1049`, Silicon Labs) again when
+  joining closes or a device of another prefix joins; its ZBOSS adapter
+  does the same with `ZDO_SET_NODE_DESC_MANUF_CODE`.
+- bellows (ZHA) sets `0x115F` on such a join and `0x1049` again 180 s
+  later.
+- Koenkk's Z-Stack coordinator firmware answers each `Node_Desc_req` from
+  a device with those prefixes with `0x115F` itself (the stock Z-Stack
+  descriptor is compiled in, `ZDConfig.c`; no MT command or NV item
+  changes it). A ConBee was observed answering `0x115F` to the E1 sensor.
+
+**Rules** (`hub_app::mfrcode`): an IEEE prefix (an OUI, a longer prefix
+or one whole address, 3–8 bytes as `54:ef:44`) and the code a joiner
+with it gets, `enabled`, and its source. The trigger is the joiner's IEEE
+address because `Node_Desc_req` comes before the hub knows the model.
+Sources, merged per prefix, a later one replacing an earlier one's:
+1. **Built-in**: zigbee-herdsman's `WORKAROUND_JOIN_MANUF_IEEE_PREFIX_TO_CODE`
+   (`src/adapter/const.ts`): `54:EF:44` (LUMI United Technology's OUI)
+   and `04:CF:8C` (Xiaomi's, used by Aqara devices) → `0x115F`; plus
+   LUMI's newer OUI `18:C2:3C` → `0x115F`, precautionary (herdsman notes
+   it in a comment; no report yet). Not `00:15:8D` (Jennic's).
+2. **Catalog**: the record `hub/join-workarounds` of the installed
+   catalog (source `definitions/hub/join-workarounds.yaml`, for the
+   handwritten definitions of `faronov/zigbee-rs-definitions` once its
+   zdefc knows the key), whose
+   `x-join-workarounds` (optional extension key 66) lists `{match, code}`,
+   at most 32. A catalog update adds a vendor without a firmware update;
+   hubs before it skip the key. The hub finds it in its catalog bank by
+   its match clause (`zigbee-rs-hub` / `join-workarounds`, one index
+   lookup) once a minute: hubs with the full catalog (feature
+   `catalog-full`); those that fetch definitions on demand only (4 MB S3,
+   lite) have the built-in and user rules.
+3. **User**: at most 16, in the host store (`cfg/mfr_code`, hub-scoped,
+   a compact binary record), added, changed, disabled and removed with the
+   API or Settings › Join workarounds. A user rule with a built-in or catalog rule's prefix
+   replaces it (`enabled: false` disables it).
+
+A joiner takes the rule of its longest matching prefix (a whole address
+over an OUI); a disabled one gives no code. Without any rule, a device
+the hub knows (a rejoin, a new interview) takes the code its resolved
+definition declares: `x-join-mfr-code` (optional extension key 65, the
+topmost layer's; `Resolution::join_mfr_code`, source `definition`).
+
+**Behaviour** (as zigbee-herdsman's ember adapter, plus interview holds):
+- While joining is open (and 10 s after it closed), each admitted join
+  (`DeviceJoined`, also through a router: EZSP's trust center join
+  handler, ZRHP's `EVT_DEVICE_JOINED`) sets the joiner's code, or the
+  backend's normal code when it has none (the revert herdsman does for
+  another vendor's join). A `Device_annce` meanwhile only adds or renews
+  the hold of a device with a rule: any device announces itself again,
+  and another vendor's must not take the code from a LUMI device joining.
+- A code wanted while the request for another is in flight goes out with
+  that request's outcome.
+- When joining closes the normal code goes back, except while a device
+  that took a code is still interviewed: each such device holds its code
+  (one hold per device, so concurrent joiners count) until 30 s after its
+  interview completed (`interview_progress` `done`; a known device that
+  rejoined and is not interviewed again: its complete interview is seen
+  10 s after the join), at most 5 min after its join, or until it is
+  removed or joins again without a rule. With several holds the latest
+  join's code applies.
+- A rejoin while joining is closed adds a hold when the device has a rule
+  and changes nothing otherwise.
+- `fixed` (a code, e.g. `0x115F`): that code always; `enabled: false`
+  (default `true`): the normal code always, no holds.
+- Normal code: ZRHP `0x0000` (what the zigbee-rs NCP always answered),
+  EZSP `0x1049` (what zigbee-herdsman and bellows set at their start).
+- The NCP keeps the code in RAM. The hub sets the code it wants in every
+  new NCP session (`CoordStatus::epoch` changed): after an NCP reset, and
+  after a hub restart, which therefore gives the normal code back even if
+  the NCP kept another one (a ZRHP resume). A refusal other than
+  unsupported is retried after 5 s; unsupported stops it for the session.
+- `Request::ManufacturerCode { code }` (a control request, submitted with
+  `CoordTransport::submit_own`, also while the records are being
+  verified: it is no device traffic); `Capabilities::manufacturer_code`.
+- Size: at most 51 rules of 16 B (3 built-in, 32 catalog, 16 user) and
+  one hold per joining device; the settings record is at most 198 bytes;
+  the web UI's card is a module loaded when Settings opens (0.7 KB
+  compressed). Flash, on the lite EZSP image (`zrh-gw03`): about 13.3 KB
+  (10.7 KB the rules, the joins' code and the state, 2.9 KB the
+  settings), paid for in the same change by writing floats without core's
+  formatter (`zdef::num::F64`, 12.7 KB less: `docs/coordinator-profiles.md`):
+  the image grows by 0.6 KB over main and keeps its 128 KiB CI headroom
+  (`docs/zb-gw03.md`).
+
+**Backends:**
+
+| Backend | How | Support |
+|---|---|---|
+| ZRHP | `NWK_SET_MANUFACTURER_CODE` (0x010C, `u16 code`): the zigbee-rs NCP sets its ZDO node descriptor (faronov/zigbee-rs#106). Volatile, replayed by the hub | yes; an older NCP answers `UNSUPPORTED_COMMAND`: `supported: false` |
+| EZSP | `setManufacturerCode` (frame 0x0015, `uint16_t code`) in EZSP 8–18: no response parameters up to 13, `sl_status_t` from 14; EmberZNet answers `Node_Desc_req` with it. Lost at an NCP reset | yes |
+| ZNP | no run-time setter in Z-Stack 3.x (MT_SYS/MT_APP_CNF/MT_ZDO, NV items). Koenkk's coordinator firmware answers LUMI devices `0x115F` by itself | no: refused at once, `supported: false` |
+
+**API** (maintenance requests, admin types; both answer the state):
+- `network/manufacturer_code`: the state.
+- `network/manufacturer_code/set` {`enabled`, `fixed` (a code or null),
+  `rules` (the user rules, replacing them: [{`match`, `code` (a number or
+  `"0x115F"`), `enabled` (default true)}], one a prefix (`54:EF:44` and
+  `54ef44` are one: the last wins, in the first's place), at most 16,
+  else `no_space`)},
+  each where given. A built-in or catalog rule is changed or disabled by a
+  user rule with its prefix; removing that user rule gives it back.
+
+State: {`enabled`, `fixed`, `supported` (null until the NCP was asked),
+`code` (what the NCP answers now, null until the hub set it in this
+session), `desired`, `normal`, `active` {`reason` (`join`,
+`join_unmatched`, `interview`, `fixed`, `disabled`, `default`), `device`,
+`rule` {`match`, `code`, `enabled`, `source` (`builtin`, `catalog`,
+`user`, `definition`)}}, `held_by` [{`device`, `code`, `source`,
+`interviewed`, `remaining_s`}], `rules` (the merged rules in force, with
+their sources), `switches`, `last_error`};
+also `hub/system` `app.manufacturer_code`. `hub/info` `maintenance` lists
+`manufacturer_code` when the backend can set it (the web UI shows the
+card then). The log says which rule a joiner took and which code the NCP
+answers.
 
 ## 3. Threading model
 

@@ -500,6 +500,11 @@ pub enum FwPhase {
         /// Image size.
         total: u32,
     },
+    /// The whole image is in; the NCP verifies it (ZRHP `FW_FINISH`).
+    Verifying {
+        /// Image size.
+        total: u32,
+    },
     /// Activated; waiting for the new image's session.
     Activated {
         /// Expected version.
@@ -533,6 +538,40 @@ pub trait NcpFirmware: Send + Sync {
     fn confirm(&self) -> Result<(), CoordError>;
     /// The update in progress, if any.
     fn pending(&self) -> FwPhase;
+    /// Drops a transfer or an activation that has not rebooted the NCP yet
+    /// (ZRHP `FW_ABORT`: the running image stays selected). A trial image
+    /// already running is not affected: it rolls back by itself unless
+    /// confirmed.
+    fn abort(&self) -> Result<(), CoordError> {
+        Err(CoordError::Unsupported)
+    }
+    /// How long the last update's steps took (zero: not measured).
+    fn timings(&self) -> FwTimings {
+        FwTimings::default()
+    }
+}
+
+/// How long the steps of the last NCP firmware update took, in
+/// milliseconds (0: not reached or not measured).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FwTimings {
+    /// The transfer, from the first write to the last acknowledgement.
+    pub transfer_ms: u32,
+    /// The NCP's verification: the request until its answer
+    /// (ZRHP `FW_FINISH`).
+    pub verify_ms: u32,
+    /// The longest time the NCP's link was silent while it verified
+    /// (no frame from it); 0 when it kept answering or was not watched.
+    pub verify_silence_ms: u32,
+    /// The activation: the request until its answer (ZRHP `FW_ACTIVATE`).
+    pub activate_ms: u32,
+    /// The longest time the NCP's link was silent while it activated.
+    pub activate_silence_ms: u32,
+    /// The activation until the new image's session.
+    pub restart_ms: u32,
+    /// Link losses, resynchronisations and NCP restarts during the update
+    /// (the restart into the new image is one).
+    pub link_resyncs: u32,
 }
 
 /// Network administration. Implementations may block; callers run them on

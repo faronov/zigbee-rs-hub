@@ -127,8 +127,27 @@ pub struct SimState {
     pub prev: u8,
     /// The trial image crashes at once (the bootloader rolls back).
     pub crash_trial: bool,
+    /// The trial image boots without the network (it does not find the
+    /// previous image's network data): `NONE` until it rolls back.
+    pub trial_without_network: bool,
+    /// The network state the trial image did not see, back after the
+    /// rollback.
+    pub hidden_network: Option<u8>,
+    /// `SYS_GET_INFO.board` and `.product`.
+    pub board: Vec<u8>,
+    /// See [`SimState::board`].
+    pub product: Vec<u8>,
+    /// `SEC_GET_FRAME_COUNTERS` reports the NWK counter this much lower
+    /// (an NCP whose counter went back).
+    pub fc_back: u32,
+    /// `FW_FINISH` refuses the image with this status (a bad signature:
+    /// `SECURITY_ERROR`, a downgrade: `ACCESS_DENIED`).
+    pub finish_refusal: Option<Status>,
     /// Swallow requests with this ID (no response) while set.
     pub stall: Option<u16>,
+    /// Requests with this ID wait, unanswered, while set; cleared, the NCP
+    /// takes them in order (a slow answer).
+    pub hold: Option<u16>,
     /// A stuck stack: every request swallowed (no response), a reboot
     /// included, while the link still acknowledges frames.
     pub stuck: bool,
@@ -226,6 +245,10 @@ pub struct SimState {
     /// `NWK_PERMIT_JOIN` flags bit 1; `false`: an NCP before them, which
     /// answers the command `UNSUPPORTED_COMMAND` and ignores the flag.
     pub install_codes: bool,
+    /// The manufacturer code of the node descriptor (`NWK_SET_MANUFACTURER_CODE`;
+    /// the image's `0x0000` again at a reboot); `None`: an NCP before it,
+    /// which answers the command `UNSUPPORTED_COMMAND`.
+    pub manufacturer_code: Option<u16>,
     /// The trust center's install-key table (RAM: a reboot,
     /// `NWK_LEAVE_RESET`, `NWK_FORM` and a restore drop it).
     pub install_keys: Vec<SimInstallKey>,
@@ -447,7 +470,14 @@ impl SimNcp {
             activate: None,
             prev: 0,
             crash_trial: false,
+            trial_without_network: false,
+            hidden_network: None,
+            board: b"sim".to_vec(),
+            product: b"sim-ncp".to_vec(),
+            fc_back: 0,
+            finish_refusal: None,
             stall: None,
+            hold: None,
             stuck: false,
             retries_served: 0,
             aps: Vec::new(),
@@ -486,6 +516,7 @@ impl SimNcp {
             route_records: false,
             concentrator_mode: 2,
             install_codes: true,
+            manufacturer_code: Some(0x0000),
             install_keys: Vec::new(),
             codes_only: false,
             install_key_refusals: 0,
@@ -662,13 +693,23 @@ impl SimNcp {
             s.prev = s.running;
             s.running = slot;
             s.trial = true;
+            if s.trial_without_network {
+                s.hidden_network = Some(s.network_state);
+                s.network_state = 0;
+            }
         } else if s.trial {
             // Not confirmed: the bootloader returns to the previous slot.
             s.running = s.prev;
             s.trial = false;
+            if let Some(state) = s.hidden_network.take() {
+                s.network_state = state;
+            }
         }
         s.endpoints.clear();
         s.drop_install_keys();
+        if s.manufacturer_code.is_some() {
+            s.manufacturer_code = Some(0x0000);
+        }
         s.staging = None;
         s.line.ncp.store(SIM_UART_BAUD, Ordering::SeqCst);
         s.nwk_limit += STRIDE;
@@ -687,6 +728,7 @@ impl SimNcp {
         let mut seq = 0u16;
         let mut cache: VecDeque<(u16, u16, Vec<u8>)> = VecDeque::new();
         let mut after: Vec<(Instant, Action)> = Vec::new();
+        let mut held: Vec<(zigbee_zrhp::msg::MsgHeader, Vec<u8>)> = Vec::new();
         // A `SYS_SET_UART` switch: back to `prev` at `at` unless a frame
         // arrives at the new rate (spec 7.1).
         let mut revert: Option<(Instant, u32, u32)> = None;
@@ -699,6 +741,7 @@ impl SimNcp {
                 });
                 q.clear();
                 after.clear();
+                held.clear();
                 cache.clear();
                 revert = None;
                 link.reopen(now(), c, ResetReason::PeerRequested);
@@ -717,6 +760,18 @@ impl SimNcp {
                 after = rest;
                 ready.into_iter().map(|(_, a)| a).collect()
             };
+            if !held.is_empty() && self.with(|s| s.hold.is_none()) {
+                for (header, payload) in std::mem::take(&mut held) {
+                    let (id, tid) = (header.msg_id, header.tid);
+                    let (rsp, actions) = self.handle(&RawMessage { header, payload: &payload });
+                    let ep = zigbee_zrhp::msg::home_endpoint(id).unwrap_or(Endpoint::System);
+                    let _ = q.queue(ep).raw(Kind::Response, id, tid, &rsp);
+                    cache.push_back((tid, id, rsp));
+                    for (delay, a) in actions {
+                        after.push((Instant::now() + delay, a));
+                    }
+                }
+            }
             let injected: Vec<Action> =
                 self.inject.lock().unwrap().drain(..).map(|(id, p)| Action::Event(id, p)).collect();
             for a in due.into_iter().chain(injected) {
@@ -807,6 +862,12 @@ impl SimNcp {
                                 if stalled {
                                     continue;
                                 }
+                                if self.with(|s| s.hold == Some(id)) {
+                                    if !held.iter().any(|(h, _)| h.tid == tid && h.msg_id == id) {
+                                        held.push((m.header, m.payload.to_vec()));
+                                    }
+                                    continue;
+                                }
                                 let (rsp, actions) = self.handle(&m);
                                 let ep = zigbee_zrhp::msg::home_endpoint(id).unwrap_or(Endpoint::System);
                                 let _ = q.queue(ep).raw(Kind::Response, id, tid, &rsp);
@@ -869,6 +930,8 @@ impl SimNcp {
                 if s.install_codes {
                     capacities.push(Capacity { id: crate::install_key::INSTALL_KEY_TABLE, value: SIM_INSTALL_KEY_TABLE as u32 });
                 }
+                let v = s.slots[usize::from(s.running)].0;
+                let fw = format!("sim-ncp {}.{}.{}", v >> 24, (v >> 16) & 0xFF, v & 0xFFFF);
                 ok(encode!(SysNegotiateRsp {
                     major: 1,
                     minor: 0,
@@ -882,7 +945,7 @@ impl SimNcp {
                         | if s.route_records { crate::driver::NCP_ROUTE_RECORD_EVENTS } else { 0 }
                         | if s.install_codes { crate::install_key::INSTALL_KEYS } else { 0 },
                     capacities: List::new(&capacities),
-                    fw: Bytes8(b"sim-ncp 0.1.0"),
+                    fw: Bytes8(fw.as_bytes()),
                     build_id: [0x51; 8],
                     chip: 1,
                 }))
@@ -896,8 +959,8 @@ impl SimNcp {
                 transport: 2,
                 uart_baud: s.line.ncp.load(Ordering::SeqCst),
                 uart_flow: s.uart_flow,
-                board: Bytes8(b"sim"),
-                product: Bytes8(b"sim-ncp"),
+                board: Bytes8(&s.board),
+                product: Bytes8(&s.product),
             })),
             ids::SYS_ECHO => ok(m.payload.to_vec()),
             ids::SYS_SET_UART => {
@@ -1265,7 +1328,7 @@ impl SimNcp {
             }
             ids::SEC_GET_NETWORK_KEY => ok(encode!(SecGetNetworkKeyRsp { key: s.key, seq: 0, nwk_fc_limit: s.nwk_limit })),
             ids::SEC_GET_FRAME_COUNTERS => ok(encode!(SecGetFrameCountersRsp {
-                nwk_current: s.nwk_limit - STRIDE,
+                nwk_current: (s.nwk_limit - STRIDE).saturating_sub(s.fc_back),
                 nwk_limit: s.nwk_limit,
                 aps_current: s.aps_limit - STRIDE,
                 aps_limit: s.aps_limit,
@@ -1378,6 +1441,17 @@ impl SimNcp {
                 s.log.push((m.header.msg_id, m.payload.to_vec()));
                 status(Status::Success)
             }
+            ids::NWK_SET_MANUFACTURER_CODE => {
+                s.log.push((m.header.msg_id, m.payload.to_vec()));
+                match (s.manufacturer_code, m.payload.get(..2)) {
+                    (None, _) => status(Status::UnsupportedCommand),
+                    (Some(_), Some(b)) => {
+                        s.manufacturer_code = Some(u16::from_le_bytes([b[0], b[1]]));
+                        status(Status::Success)
+                    }
+                    (Some(_), None) => status(Status::InvalidParameter),
+                }
+            }
             // As the zigbee-rs NCP: the Trust Center record and key go; a
             // child (an entry with a capability) stays in the table, as do
             // child and neighbor entries; an unknown device is no error.
@@ -1452,6 +1526,7 @@ impl SimNcp {
                 }
             }
             ids::FW_FINISH => match s.staging.take() {
+                Some(_) if s.finish_refusal.is_some() => status(s.finish_refusal.unwrap_or(Status::SecurityError)),
                 Some((version, sha, size, data)) if data.len() == size as usize && sha256(&data) == sha => {
                     let slot = (s.running ^ 1) as usize;
                     s.slots[slot] = (version, sha);
@@ -1470,11 +1545,15 @@ impl SimNcp {
                     status(Status::InvalidState)
                 }
             }
+            // As the NCP: refused only with its network formed but down; an
+            // NCP without a network confirms (the host decides whether it
+            // should), and a confirmed trial keeps its slot for good.
             ids::FW_CONFIRM => {
                 if s.network_state == 1 {
                     status(Status::InvalidState)
                 } else {
                     s.trial = false;
+                    s.hidden_network = None;
                     status(Status::Success)
                 }
             }

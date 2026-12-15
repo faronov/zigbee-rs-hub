@@ -42,6 +42,40 @@ pub fn roots() -> Vec<&'static [u8]> {
 
 const HTTPS: Https = Https { user_agent: concat!("zigbee-rs-hub-safeboot/", env!("CARGO_PKG_VERSION")) };
 
+/// Free internal heap and its largest block (bytes).
+pub fn heap() -> (usize, usize) {
+    use esp_idf_svc::sys;
+    let caps = sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT;
+    unsafe { (sys::heap_caps_get_free_size(caps), sys::heap_caps_get_largest_free_block(caps)) }
+}
+
+/// [`HTTPS`] with the heap logged around each request: the free heap and
+/// its largest block before it and the smallest largest block seen while
+/// its body arrived (what a field log needs to tell a memory shortage).
+struct Metered;
+
+impl fetch::Fetch for Metered {
+    fn get(&self, url: &str, accept: &str, max: u64, sink: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<u64, String> {
+        let (free, largest) = heap();
+        let mut low = largest;
+        let mut seen = 0usize;
+        let name = url.rsplit('/').next().unwrap_or(url);
+        info!("GET {name}: heap {free} B free, largest block {largest} B");
+        let r = HTTPS.get(url, accept, max, &mut |b| {
+            let now = heap().1;
+            low = low.min(now);
+            // At each power of two (where a growing buffer would double).
+            if seen.max(1).next_power_of_two() < (seen + b.len()).next_power_of_two() {
+                info!("GET {name}: {} B in, largest block {now} B", seen + b.len());
+            }
+            seen += b.len();
+            sink(b)
+        });
+        info!("GET {name}: {seen} B, largest block down to {low} B ({})", if r.is_ok() { "ok" } else { "failed" });
+        r
+    }
+}
+
 /// What to install.
 #[derive(Debug, Clone)]
 pub struct Job {
@@ -94,7 +128,7 @@ fn once(job: &Job) -> Result<String, String> {
     let floors = floors(job);
     let floor: Vec<&str> = floors.iter().map(String::as_str).collect();
     let spec = Spec { repo: release::HUB_REPO, prefix: "hub-v", board: &board, current: None, tag: job.tag.as_deref(), floor: &floor };
-    let offer = release::check_direct(&HTTPS, &releases(), &spec, &release::release_keys())?;
+    let offer = release::check_direct(&Metered, &releases(), &spec, &release::release_keys())?;
     // Offers may show an unsigned release; the updater installs none once it trusts a key.
     if offer.signature == release::Signature::Unsigned {
         return Err(format!("{}: the release has no signature and this updater trusts a release key", offer.tag));
@@ -115,7 +149,7 @@ fn once(job: &Job) -> Result<String, String> {
     info!("installing {} {} ({} B, signature {})", offer.tag, offer.file.name, offer.file.size, offer.signature.as_str());
     let mut w = Writer::new(Some(offer.file.size), Some(offer.file.sha256));
     let expect = Expect::exact(u64::from(offer.file.size), offer.file.sha256);
-    fetch::download(&HTTPS, &offer.file.url, "application/octet-stream", &expect, 4096, &mut |at, b| {
+    fetch::download(&Metered, &offer.file.url, "application/octet-stream", &expect, 4096, &mut |at, b| {
         w.write(b).map_err(|r| r.message)?;
         ST.lock().unwrap().done = (at + b.len() as u64) as u32;
         Ok(())

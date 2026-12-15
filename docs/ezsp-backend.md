@@ -389,7 +389,9 @@ is `None`.
 `APS_UNICAST_MESSAGE_COUNT`, `max_asdu` = `maximumPayloadLength`, table
 sizes from the configuration values the NCP took, group membership,
 energy/active scan, channel change and TX power, diagnostics, backup (with
-keys) and restore. No fragmentation, Green Power or coexistence yet. The
+keys) and restore, the coordinator's manufacturer code (`setManufacturerCode`,
+frame 0x0015, for LUMI joins: [coordinator-boundary.md §2.8](coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join);
+the hub's normal code on EZSP is `0x1049`). No fragmentation, Green Power or coexistence yet. The
 backend reports no firmware update method (`fw_update: None`): the EFR32's
 firmware is written outside it, by the gateway firmware through the Gecko
 bootloader's XMODEM menu (`hub_core::gecko`, `firmware/gateway/src/ncp.rs`;

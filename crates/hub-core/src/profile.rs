@@ -342,9 +342,11 @@ pub enum NcpLoader {
         setup_ms: u32,
         /// `boot` released this long after the reset release.
         release_ms: u32,
-        /// The bootloader takes only images its vendor signed and
-        /// encrypted (`hub_core::gecko::gbl::Policy::sealed`: the
-        /// ZB-GW03's CoolKit SM-011); `false`: plain GBLs (the MG24's).
+        /// The stock bootloader takes only images its vendor signed and
+        /// encrypted (the ZB-GW03's CoolKit SM-011; one reflashed over SWD
+        /// with an open bootloader takes plain images too:
+        /// `hub_core::gecko::gbl::Policy::sm011`, `hub_core::gecko::Takes`);
+        /// `false`: plain GBLs (the MG24's).
         sealed: bool,
     },
     /// TI CC13xx/CC26xx ROM serial bootloader: `boot` (the pin the
@@ -1049,10 +1051,14 @@ mod tests {
     /// board enables PTA yet; enabling it needs the lines.
     #[test]
     fn pta_lines_are_wiring_and_enabling_needs_them() {
+        // PTA comes from a board's `[pta]` wiring, not from its host chip:
+        // an S3 board may leave the lines unwired. Only the zigbee-rs H2 NCP
+        // answers on them.
         for p in ALL {
             assert!(!p.pta.enabled, "{}", p.id);
-            assert_eq!(p.pta.wired(), p.host == HostChip::Esp32S3, "{}", p.id);
+            assert!(!p.pta.wired() || p.ncp == NcpChip::Esp32H2, "{}", p.id);
         }
+        assert!(THREAD_BR.pta.wired() && ZBBRIDGE_PR2.pta.wired());
         let mut p = THREAD_BR;
         assert_eq!(p.apply("tx=12"), Err(OverrideError::Wiring(Issue::Conflict(12))));
         assert_eq!(p.apply("rts=13"), Err(OverrideError::Wiring(Issue::Conflict(13))));

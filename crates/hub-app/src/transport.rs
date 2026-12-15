@@ -203,9 +203,11 @@ impl CoordTransport {
     }
 
     /// A request of the app itself, not the engine's: its outcome comes
-    /// back from [`Self::outcome`]. Only once the records are verified.
+    /// back from [`Self::outcome`]. Only once the records are verified,
+    /// except the coordinator's manufacturer code.
     pub fn submit_own(&mut self, req: Request) -> Result<RequestId, CoordError> {
-        if self.held()? {
+        // The coordinator's own node descriptor is no device traffic.
+        if !matches!(req, Request::ManufacturerCode { .. }) && self.held()? {
             return Err(not_verified());
         }
         let id = self.coord.submit(req, None)?;

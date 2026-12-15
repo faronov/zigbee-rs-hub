@@ -23,6 +23,8 @@ soft-sha256 = ["dep:sha2"]
 
 [dependencies]
 libm = "0.2"
+# Shortest float digits for `num::F64`; serde_json links the same crate.
+zmij = { version = "1", default-features = false }
 sha2 = { version = "0.10", default-features = false, optional = true }
 miniz_oxide = { version = "0.8", default-features = false, optional = true }
 ed25519-compact = { version = "2.1", default-features = false, features = ["opt_size"], optional = true }

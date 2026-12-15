@@ -215,8 +215,66 @@ NVS, so a reset starts it again.
   for this board (the API token or physical access authorizes them);
   `/status` says `signature: unauthenticated` for them. That is the
   offline and recovery path, kept on every updater.
-- **Size:** the manifest is read up to 256 KiB (about 31 KB today), the
-  signature 4 KiB.
+- **Size:** the manifest is read up to 256 KiB, the signature 4 KiB. From
+  0.2.1 nothing of the manifest is held: it streams through the board's
+  entry and the signature check, and each request logs the heap (`GET
+  <file>: heap … free, largest block …`). The
+  updaters up to 0.2.0 hold the whole manifest in RAM, in a buffer that
+  doubles from 4 KiB: on the classic ESP32 (no PSRAM) a signed manifest
+  over 64 KiB restarts them, so releases keep it within 32 KiB
+  ([release-signing.md](release-signing.md#what-is-signed); below).
+
+### Hub 0.7.0 and the classic ESP32's updaters
+
+Hub 0.7.0's `release-manifest.json` is 83 601 bytes (0.6.0's: 55 164). The
+updaters on the classic ESP32 (the lite edition's boards: the AVATTO
+GW90-TI, the eWeLink ZB-GW03, the SONOFF Zigbee Bridge Pro, the HMG-01
+Plus; zrh-safeboot 0.1.2 and 0.2.0, keyed or not) read the manifest into
+one buffer that doubles from 4 KiB as the download arrives. Past 64 KiB
+it asks for a 128 KiB block; that chip's largest free block is 110 592 B
+before the download starts (measured on a lab unit: 47 104 B once the
+buffer holds 64 KiB), so the allocation fails and the updater restarts
+before it has written anything. After three such starts it boots the hub
+it found, which reports "the updater did not install hub-v0.7.0 (running
+0.6.0)" and runs a trial. The S3's updaters have more internal RAM (the
+Thread BR board's installed 0.7.0 online), and the Dongle Max updates
+itself (A/B) without an updater. Nothing is lost: the hub,
+its settings and its data stay as they were.
+
+From 0.7.1 the signed manifest is small (about 12 KB; the rest is in
+`release-manifest-full.json`), so these updaters install 0.7.1 and later
+releases online again. Updaters from 0.2.1 on read the manifest as it
+streams (`hub_update::release::ManifestScan` keeps the board's entry only;
+the Ed25519 signature is checked as the bytes arrive), so its size no
+longer matters to them: 0.2.1 installed hub-v0.7.0 online on the same lab
+unit, its largest free block staying at 110 592 B through the manifest
+and the 2.8 MB app.
+
+**To go to 0.7.0 before that** (an upload, which every updater takes,
+keyed or not, without a signature; it is labelled `unauthenticated`):
+
+1. Download the board's app file of the hub-v0.7.0 release: AVATTO
+   GW90-TI `zrh-gw90-0.7.0-app.bin`, eWeLink ZB-GW03
+   `zrh-gw03-0.7.0-app.bin`, SONOFF Zigbee Bridge Pro
+   `zrh-zbbp-0.7.0-app.bin`, HMG-01 Plus `zrh-lite-0.7.0-app.bin` or
+   `zrh-lite-znp-0.7.0-app.bin` (the one its Settings › Firmware names);
+   check it against the release's `SHA256SUMS`. A `…-full.bin` works too
+   (the page uploads only its app).
+2. In the hub's web UI, Settings › Firmware: choose the file and press
+   Upload. The hub restarts into its updater, the page uploads the file to
+   it (about a minute) and follows it until the hub is back on 0.7.0,
+   which confirms itself after a minute of healthy run.
+3. Without the web UI: `firmware/safeboot {"for": "upload"}` through the
+   API, then `curl -X POST --data-binary @zrh-gw90-0.7.0-app.bin -H
+   "Authorization: Bearer $TOKEN" http://<hub>/upload` once
+   `http://<hub>/status` answers `"mode":"safeboot"`.
+
+Run on a lab classic ESP32 with the GW90-TI's 0.6.0 hub and keyed updater
+0.2.0: the online install of hub-v0.7.0 restarted the updater three times;
+the upload of `zrh-gw90-0.7.0-app.bin` installed it, and 0.7.0 confirmed
+itself. A board on 0.5.0's interim table (no updater) still needs its one
+USB install of a release with the updater
+([hmg01-plus.md](hmg01-plus.md#from-050s-interim-table)).
 
 ### Upload
 

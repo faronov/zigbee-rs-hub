@@ -179,6 +179,9 @@ pub fn capabilities(max_in_flight: u16, max_asdu: u16) -> Capabilities {
             only_policy: true,
         },
         route_records: true,
+        // Z-Stack's node descriptor is compiled in (`ZDConfig.c`): no MT
+        // command or NV item sets its manufacturer code.
+        manufacturer_code: false,
     }
 }
 

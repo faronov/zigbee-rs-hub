@@ -96,7 +96,12 @@ table!(SUB, sub_key, sub_name, {
 });
 
 /// Named optional extensions of the top-level map (source key `x-<name>`).
-pub const TOP_EXT: &[(u16, &str)] = &[(64, "x-partial")];
+/// `x-join-mfr-code` and `x-join-workarounds`: `crate::joinrule`.
+pub const TOP_EXT: &[(u16, &str)] = &[
+    (64, "x-partial"),
+    (65, "x-join-mfr-code"),
+    (66, "x-join-workarounds"),
+];
 /// Named optional extensions of a match clause.
 /// `x-white-label: true`: the clause only lists white-label manufacturer
 /// names (spec 8.4) and scores as if it had none (zhc: white labels rename

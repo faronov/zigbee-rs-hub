@@ -167,7 +167,7 @@ impl fmt::Display for ZclType {
 }
 
 /// A decoded ZCL value.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ZclValue {
     /// No data (`0x00`).
     NoData,
@@ -189,6 +189,24 @@ pub enum ZclValue {
     Struct(Vec<(ZclType, ZclValue)>),
     /// 128-bit security key (boxed: the other values fit in 16 bytes).
     Key(Box<[u8; 16]>),
+}
+
+/// The derived form, with `zdef`'s float writer instead of core's.
+impl fmt::Debug for ZclValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoData => f.write_str("NoData"),
+            Self::Bool(v) => f.debug_tuple("Bool").field(v).finish(),
+            Self::Uint(v) => f.debug_tuple("Uint").field(v).finish(),
+            Self::Int(v) => f.debug_tuple("Int").field(v).finish(),
+            Self::Float(v) => f.debug_tuple("Float").field(&zdef::num::F64(*v)).finish(),
+            Self::Octets(v) => f.debug_tuple("Octets").field(v).finish(),
+            Self::String(v) => f.debug_tuple("String").field(v).finish(),
+            Self::List(t, v) => f.debug_tuple("List").field(t).field(v).finish(),
+            Self::Struct(v) => f.debug_tuple("Struct").field(v).finish(),
+            Self::Key(v) => f.debug_tuple("Key").field(v).finish(),
+        }
+    }
 }
 
 impl ZclValue {

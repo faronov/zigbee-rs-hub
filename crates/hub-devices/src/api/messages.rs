@@ -618,4 +618,61 @@ impl ServerMessage {
             m => m.to_text(),
         }
     }
+    /// [`ServerMessage::to_text`] that cannot abort the firmware on a low
+    /// or fragmented heap: the text is measured first, then written into
+    /// one buffer of exactly its size taken with fallible allocation.
+    /// (`to_text` grows its buffer by doubling: a 2.4 KB `hub/system`
+    /// frame asks for a 4 KB block while it still holds the 2 KB one, and
+    /// a failed growth aborts.) `None`: the heap has no block for it.
+    pub fn try_to_text(&self) -> Option<String> {
+        if let Self::Text(t) = self {
+            let mut s = String::new();
+            s.try_reserve_exact(t.len()).ok()?;
+            s.push_str(t);
+            return Some(s);
+        }
+        let mut count = Sink { n: 0, buf: None };
+        if serde_json::to_writer(&mut count, self).is_err() {
+            return Some("{}".into());
+        }
+        let mut v = Vec::new();
+        v.try_reserve_exact(count.n).ok()?;
+        serde_json::to_writer(&mut Sink::filling(&mut v), self).ok()?;
+        String::from_utf8(v).ok()
+    }
+}
+
+/// [`ServerMessage::try_to_text`]'s writer (one type for both passes: one
+/// serializer in the image): counts the bytes, and writes them into the
+/// buffer's reserved capacity, if it has one, never growing it (a growth
+/// would be an infallible allocation).
+struct Sink<'a> {
+    n: usize,
+    buf: Option<&'a mut Vec<u8>>,
+}
+
+impl<'a> Sink<'a> {
+    /// Writes into `buf`'s reserved capacity.
+    fn filling(buf: &'a mut Vec<u8>) -> Self {
+        Self {
+            n: 0,
+            buf: Some(buf),
+        }
+    }
+}
+
+impl std::io::Write for Sink<'_> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if let Some(v) = &mut self.buf {
+            if v.capacity() - v.len() < b.len() {
+                return Err(std::io::ErrorKind::OutOfMemory.into());
+            }
+            v.extend_from_slice(b);
+        }
+        self.n += b.len();
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }

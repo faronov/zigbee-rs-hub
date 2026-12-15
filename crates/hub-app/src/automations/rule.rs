@@ -368,7 +368,7 @@ fn action(v: &J, path: &str) -> Result<Action, ApiError> {
         }
         Some("delay") => {
             let s = o.get("s").and_then(J::as_f64).filter(|s| *s >= 0.0 && *s <= MAX_DELAY_S);
-            Action::Delay((s.ok_or_else(|| bad(path, format!("`s` must be 0–{MAX_DELAY_S} seconds")))? * 1000.0) as u64)
+            Action::Delay((s.ok_or_else(|| bad(path, format!("`s` must be 0–{} seconds", MAX_DELAY_S as u32)))? * 1000.0) as u64)
         }
         Some("notify") => Action::Notify {
             message: o.get("message").and_then(J::as_str).unwrap_or("").chars().take(256).collect(),

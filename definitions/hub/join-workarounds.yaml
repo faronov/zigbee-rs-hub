@@ -1,0 +1,26 @@
+# The catalog's join workarounds (docs/coordinator-boundary.md §2.8): the
+# manufacturer code the hub's coordinator answers a joining device's
+# Node_Desc_req with, by the device's IEEE prefix. Some devices check it
+# while they join and leave again unless it names their vendor; the
+# trigger is the IEEE prefix, because the request comes before the hub
+# knows the model. Not a device's definition: the hub reads it by this
+# match clause, which no device has, and merges the rules over its
+# built-in ones (user rules over both). A catalog update adds a vendor
+# without a firmware update. Hubs before `x-join-workarounds` skip the
+# key (optional extension 66).
+zdef: 1
+id: hub/join-workarounds
+revision: 1
+vendor: zigbee-rs-hub
+model: join-workarounds
+description: Coordinator manufacturer codes while devices join
+match:
+  - {manufacturer: zigbee-rs-hub, model: join-workarounds}
+x-join-workarounds:
+  # zigbee-herdsman's WORKAROUND_JOIN_MANUF_IEEE_PREFIX_TO_CODE: Aqara
+  # (LUMI United Technology) and Xiaomi prefixes want LUMI's code.
+  - {match: "54:ef:44", code: 0x115F}
+  - {match: "04:cf:8c", code: 0x115F}
+  # LUMI's newer IEEE MA-L assignment (herdsman notes it in a comment):
+  # precautionary, no report yet.
+  - {match: "18:c2:3c", code: 0x115F}

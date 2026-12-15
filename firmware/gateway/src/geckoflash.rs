@@ -1,7 +1,8 @@
 //! The EFR32 radio's firmware written by the hub through its Gecko
 //! bootloader with nothing stored on the hub (feature `gecko-stream`: the
 //! lite edition's EZSP image for the eWeLink ZB-GW03, whose CoolKit SM-011
-//! takes only CoolKit's signed and encrypted images; `ncp/update/*`,
+//! takes only CoolKit's signed and encrypted images, or, reflashed over SWD
+//! with an open Gecko bootloader, plain EFR32MG21 images too; `ncp/update/*`,
 //! maintenance feature `ncp_update`; docs/zb-gw03.md, "The radio's
 //! firmware from the hub"). **Untested on hardware**: the transfer and the
 //! two passes run against `hub_core::gecko`'s simulated bootloader only.
@@ -10,9 +11,11 @@
 //!
 //! 1. **Check**: `ncp/update/begin` with `verify: true`, the chunks, `end`.
 //!    The whole file goes through the GBL validator with the board's policy
-//!    (`profile::NcpLoader::GeckoUart` `sealed`: header encrypted and
-//!    signed, encryption init, encrypted data adding up to it, signature,
-//!    end with its CRC-32; nothing else), and the CRC-32 of every 4 KiB
+//!    (`profile::NcpLoader::GeckoUart` `sealed`: `gbl::Policy::sm011`, a
+//!    sealed image (header encrypted and signed, encryption init, encrypted
+//!    data adding up to it, signature, end with its CRC-32; nothing else) or
+//!    a plain one for the MG21 (its application area, its vector table, no
+//!    bootloader upgrade)), and the CRC-32 of every 4 KiB
 //!    block is kept, and its SHA-256: with `online` (an image of the
 //!    board's pinned allow-list, `hub_core::gecko::pinned`, which the web
 //!    UI downloads) it must be the pinned one. Nothing reaches the radio. A
@@ -24,7 +27,11 @@
 //!    UART from the EZSP backend (parked), resets the radio into its Gecko
 //!    bootloader (its entry line held across a reset pulse) and takes its
 //!    menu. A failure up to here resets the radio into its old firmware:
-//!    nothing written. Then `1`, and once `job.phase` is `receiving` the
+//!    nothing written. The menu's version decides what the bootloader takes
+//!    (`gecko::Takes`): a plain image goes only to an open one (2.0 or
+//!    newer), a pinned image only to a bootloader its entry fits; otherwise
+//!    `2` starts the old firmware, nothing written. Then `1`, and once
+//!    `job.phase` is `receiving` the
 //!    client sends the file again: each 4 KiB block goes out over
 //!    XMODEM-CRC only once it is complete and its CRC-32 is the first
 //!    pass's. `end` checks the whole file. The bootloader's verdict
@@ -119,8 +126,15 @@ struct Check {
 }
 
 static CHECK: Mutex<Option<Box<Check>>> = Mutex::new(None);
+/// A file the first pass checked, and the pinned image it is.
+#[derive(Clone)]
+struct Checked {
+    v: Verified,
+    pin: Option<&'static Pinned>,
+}
+
 /// The file the first pass checked (until the second pass takes it).
-static CHECKED: Mutex<Option<Box<Verified>>> = Mutex::new(None);
+static CHECKED: Mutex<Option<Box<Checked>>> = Mutex::new(None);
 
 /// The second pass under way (`receiving`): its blocks go to the job's
 /// transfer through `tx`.
@@ -150,10 +164,12 @@ fn bootloader() -> Option<(u8, u8, u8)> {
     state()["bootloader"].as_str().and_then(pinned::parse_version)
 }
 
-/// What the board's bootloader takes.
+/// What the board's bootloader may take: the SM-011's (the only `sealed`
+/// board) sealed images, or plain MG21 ones for an open bootloader, which
+/// the write checks against the menu's version.
 fn policy() -> Result<Policy, ApiError> {
     match crate::board().control.loader {
-        NcpLoader::GeckoUart { sealed: true, .. } => Ok(Policy::sealed(stream::MAX_FILE)),
+        NcpLoader::GeckoUart { sealed: true, .. } => Ok(Policy::sm011(stream::MAX_FILE)),
         NcpLoader::GeckoUart { .. } => Err(api("unsupported", "this board's Gecko bootloader takes plain images: not this image's flasher")),
         _ => Err(api("unsupported", "this board's radio has no Gecko bootloader")),
     }
@@ -192,10 +208,10 @@ fn begin(req: &J) -> Result<J, ApiError> {
              radio's firmware is replaced, the hub restarts on the new firmware. Send again with \"confirm\": true.",
         ));
     }
-    let verified = {
+    let checked = {
         let checked = CHECKED.lock().unwrap();
         match checked.as_deref() {
-            Some(v) if v.size == size && v.crc32 == crc => v.clone(),
+            Some(c) if c.v.size == size && c.v.crc32 == crc => Box::new(c.clone()),
             Some(_) => return Err(api("invalid_value", "another file than the one checked: check it first (\"verify\": true)")),
             None => return Err(api("invalid_state", "check the file first: ncp/update/begin with \"verify\": true, the chunks, end")),
         }
@@ -214,7 +230,7 @@ fn begin(req: &J) -> Result<J, ApiError> {
     // A first pass left open does not take this pass's chunks.
     *CHECK.lock().unwrap() = None;
     info!("radio: writing the checked image of {size} B (CRC-32 0x{crc:08X})");
-    let spawned = hub_coord::thread::spawn("radio-flash", JOB_STACK, move || job_thread(verified, o));
+    let spawned = hub_coord::thread::spawn("radio-flash", JOB_STACK, move || job_thread(checked, o));
     if let Err(e) = spawned {
         LOCK.give(NCP_UPDATE);
         JOB.lock().unwrap().running = false;
@@ -226,8 +242,8 @@ fn begin(req: &J) -> Result<J, ApiError> {
 /// The job's thread (out of line: `tools/check-gateway-stacks.sh` takes it
 /// as the thread's root).
 #[inline(never)]
-fn job_thread(verified: Verified, o: Opts) {
-    let r = job(verified, o);
+fn job_thread(checked: Box<Checked>, o: Opts) {
+    let r = job(checked, o);
     *WRITE.lock().unwrap() = None;
     LOCK.give(NCP_UPDATE);
     let mut j = JOB.lock().unwrap();
@@ -326,7 +342,8 @@ impl Source {
     }
 }
 
-fn job(verified: Verified, o: Opts) -> Result<String, String> {
+fn job(checked: Box<Checked>, o: Opts) -> Result<String, String> {
+    let (verified, pin) = (&checked.v, checked.pin);
     let NcpLoader::GeckoUart { baud: loader_baud, .. } = crate::board().control.loader else {
         return Err("this board's radio has no Gecko bootloader".into());
     };
@@ -401,6 +418,19 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
     st["bootloader"] = bootloader.clone().into();
     st["in_bootloader"] = true.into();
     save_state(&st);
+    // What this bootloader takes, before anything is sent: a plain image
+    // only an open one, a pinned image only the bootloaders it fits.
+    let refused = core_gecko::Takes::of(menu.version)
+        .admits(info)
+        .map_err(str::to_string)
+        .and_then(|()| pin.map_or(Ok(()), |p| p.check_bootloader(menu.version).map_err(|e| e.to_string())));
+    if let Err(why) = refused {
+        let why = format!(
+            "{why} (Gecko bootloader {}); nothing was written",
+            bootloader.as_deref().map_or("version unknown".to_string(), |v| format!("v{v}"))
+        );
+        return previous_firmware(&mut st, lease, &mut port, before, why, true, session);
+    }
     let (tx, rx) = sync_channel::<Vec<u8>>(QUEUE);
     {
         // An abort between the menu and here: no pass is opened (the
@@ -410,16 +440,19 @@ fn job(verified: Verified, o: Opts) -> Result<String, String> {
             *write = Some(Writing { replay: Box::new(Replay::new(verified.clone())), tx });
         }
     }
+    // Up to the end tag: the bootloader refuses a packet after its packet
+    // (a plain image's padding is not sent).
+    let len = info.gbl_len;
     {
         let mut j = JOB.lock().unwrap();
         j.sent = 0;
-        j.total = verified.size;
+        j.total = len;
     }
     phase("receiving");
     let mut source = Source { rx, block: Vec::new(), at: 0 };
     let mut src = |_: u32, buf: &mut [u8]| source.fill(buf);
     let mut progress = |sent: u32, _: u32| JOB.lock().unwrap().sent = sent;
-    let up = core_gecko::upload(&mut port, verified.size, &mut src, &mut progress, &xmodem::Config::default());
+    let up = core_gecko::upload(&mut port, len, &mut src, &mut progress, &xmodem::Config::default());
     let mut intact = false;
     let failed = match (ABORT.lock().unwrap().take(), up) {
         (Some(why), _) => Some(why),
@@ -528,10 +561,14 @@ fn end() -> Result<J, ApiError> {
                 p.check(v.size, &digest).map_err(|e| api(e.code(), format!("{e} (nothing was written)")))?;
             }
             let pin = c.pin.or_else(|| pinned::by_digest(crate::board().id, &digest));
+            // A plain image the radio's recorded bootloader does not take is
+            // still checked (the record may predate an SWD reflash): the
+            // write refuses it at the bootloader's menu; `refused` says so.
+            let refused = core_gecko::Takes::of(bootloader()).admits(&v.info).err();
             let r = json!({"checked": true, "size": v.size, "crc32": v.crc32, "sealed": v.info.encrypted, "signed": v.info.signed,
-                           "encrypted_bytes": v.info.enc_bytes, "known": pin.map(|p| p.label)});
+                           "encrypted_bytes": v.info.enc_bytes, "known": pin.map(|p| p.label), "refused": refused});
             info!("radio: image checked ({} B, CRC-32 0x{:08X}, sealed {})", v.size, v.crc32, v.info.encrypted);
-            *CHECKED.lock().unwrap() = Some(Box::new(v));
+            *CHECKED.lock().unwrap() = Some(Box::new(Checked { v, pin }));
             return Ok(r);
         }
     }
@@ -574,8 +611,9 @@ pub fn after_start() {
 pub fn status_json() -> J {
     let j = JOB.lock().unwrap().clone();
     let st = state();
-    let checked = CHECKED.lock().unwrap().as_deref().map(|v| json!({"size": v.size, "crc32": v.crc32, "sealed": v.info.encrypted}));
+    let checked = CHECKED.lock().unwrap().as_deref().map(|c| json!({"size": c.v.size, "crc32": c.v.crc32, "sealed": c.v.info.encrypted}));
     let sealed = matches!(crate::board().control.loader, NcpLoader::GeckoUart { sealed: true, .. });
+    let takes = core_gecko::Takes::of(bootloader());
     json!({
         "chip": format!("{:?}", crate::board().ncp).replace("Efr32Mg", "EFR32MG"),
         // Checked first, then written while it is uploaded again (no
@@ -584,6 +622,12 @@ pub fn status_json() -> J {
         "mode": "stream",
         "kind": "gecko",
         "sealed": sealed,
+        // Which images this radio takes, by the bootloader version the
+        // last update's menu showed: sealed (keyed 1.x), sealed_or_plain
+        // (open, 2.0 or newer), unknown (checked as either; a plain image
+        // is written only once the menu shows an open bootloader).
+        "takes": takes.as_str(),
+        "takes_rule": takes.rule(),
         "backend": {"running": crate::hub::running_backend(), "why": "built in"},
         "image": J::Null,
         "checked": checked,

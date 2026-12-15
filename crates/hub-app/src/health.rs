@@ -780,7 +780,7 @@ impl Health {
     fn write_device(&self, w: &mut Jw, m: &Member, v: &View<'_>, now: u32, detail: bool) {
         w.obj().key("device").str(&m.id);
         if detail {
-            w.key("time").num(v.now_s);
+            w.key("time").num(zdef::num::F64(v.now_s));
         }
         let Some(i) = self.find(m.ieee) else {
             w.key("tracked").num(false).key("weak_link").num(false).key("reasons").arr().end_arr().end_obj();
@@ -882,7 +882,7 @@ impl Health {
         let end = limit.map_or(total, |l| start.saturating_add(l).min(total));
         // The frame reserved once: the limit and the device taken back.
         let mut w = Jw::result(id, (2048 + 640 * (end - start)).min(max_bytes + 1024))?;
-        w.obj().key("time").num(v.now_s).key("hours").num(self.hours).key("capacity").num(self.cap);
+        w.obj().key("time").num(zdef::num::F64(v.now_s)).key("hours").num(self.hours).key("capacity").num(self.cap);
         w.key("tracked").num(self.devs.len()).key("evicted").num(self.evicted).key("ram_bytes").num(self.ram_bytes());
         self.write_network(&mut w, v, now);
         w.key("notes").arr();

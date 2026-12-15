@@ -5,8 +5,10 @@
 //!   the Home Assistant add-on updates the daemon; `hub/info`
 //!   `maintenance` has no `firmware`, so Home Assistant shows no update
 //!   entity for the hub.
-//! - `ncp/*`: `ncp/status` reports the radio and the backend; NCP firmware
-//!   updates (`ncp/update/*`) are not here yet (no `ncp_update`).
+//! - `ncp/*` of a radio that is not a ZRHP NCP: `ncp/status` reports the
+//!   radio and the backend; its firmware is not updated here (no
+//!   `ncp_update`). A ZRHP radio (a zigbee-rs NCP) has `hub_app::ncpfw::Hook`
+//!   instead: `ncp/update/*` over its own link (`FW_*`).
 //! - `storage/*` (the SONOFF Dongle Max's flash claim): the data directory
 //!   needs none.
 

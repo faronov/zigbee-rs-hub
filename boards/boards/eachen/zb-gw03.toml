@@ -40,7 +40,10 @@ reset = { gpio = 13, active = "low", pulse_ms = 100 }
 # at power-up: the EZSP-only image resets it into its firmware first.
 # sealed: the SM-011's Gecko bootloader (1.3.x on V1.2, 1.9.x on V1.4) takes
 # signed, encrypted images only, signed for its board revision (every
-# published SM-011 image is one).
+# published SM-011 image is one). An SM-011 reflashed over SWD with an open
+# Gecko bootloader (2.0 or newer, e.g. Nerivec's ZB-GW04 build: same PA00
+# entry pin, active low, same USART0 on PB01/PB00 at 115200) takes plain
+# EFR32MG21 images too: the hub reads the version from its menu first.
 loader = { kind = "gecko-uart", boot = { gpio = 12, active = "low" }, baud = 115200, setup_ms = 100, release_ms = 500, sealed = true }
 
 [link]

@@ -348,6 +348,8 @@ struct SimBl {
     verified: bool,
     /// What its parser takes (a sealed bootloader: [`Policy::sealed`]).
     policy: Policy,
+    /// Its banner and menu.
+    menu: &'static [u8],
     /// The last input byte's time (its idle NAKs count from it).
     last_in: u64,
     /// Idle NAKs sent.
@@ -392,6 +394,7 @@ impl SimBl {
             arrivals: 0,
             verified: false,
             policy: POLICY,
+            menu: MENU,
             last_in: 0,
             idle_naks: 0,
             stall: Rc::new(Cell::new(0)),
@@ -400,7 +403,7 @@ impl SimBl {
         if s.f.receiving {
             s.begin();
         } else if !s.f.quiet_entry && !s.f.silent {
-            s.emit(MENU);
+            s.emit(s.menu);
         }
         s
     }
@@ -428,7 +431,7 @@ impl SimBl {
             self.emit(b"\r\nSerial upload aborted\r\n\0");
             self.emit(err);
         }
-        self.emit(MENU);
+        self.emit(self.menu);
     }
 
     /// When the next idle NAK is due.
@@ -465,7 +468,7 @@ impl SimBl {
             if self.c_left == 0 {
                 self.emit(&[CAN, CAN, CAN]);
                 self.st = St::Idle;
-                self.emit(MENU);
+                self.emit(self.menu);
             }
         }
     }
@@ -484,8 +487,8 @@ impl SimBl {
                 b'2' if self.verified => self.st = St::Booted,
                 // GSDK 4.x: no message, a reset (BADIMAGE) into the
                 // bootloader again, which prints its banner and menu.
-                b'2' => self.emit(MENU),
-                _ => self.emit(MENU),
+                b'2' => self.emit(self.menu),
+                _ => self.emit(self.menu),
             },
             St::Wait | St::Receive => {
                 self.st = St::Receive;
@@ -544,7 +547,7 @@ impl SimBl {
             EOT => {
                 // Its parser stops at the end tag: the last packet's XMODEM
                 // padding is not part of the image.
-                let image = if self.policy.sealed {
+                let image = if self.policy.sealed || self.policy.or_sealed {
                     &self.image[..gbl_end(&self.image).unwrap_or(self.image.len())]
                 } else {
                     &self.image[..]
@@ -817,7 +820,9 @@ fn a_key_refusal_names_the_boards_image() {
     let gw03 = "eachen-zb-gw03";
     assert!(key_hint(gw03, Some((1, 3, 1))).contains("ncp-uart-sw_6.7.8"));
     assert!(key_hint(gw03, Some((1, 9, 1))).contains("ncp-uart-sw-7.4.5.0"));
-    assert!(key_hint(gw03, Some((2, 4, 2))).contains("V1.4"));
+    // An open bootloader (reflashed over SWD) takes plain images.
+    assert!(key_hint(gw03, Some((3, 2, 1))).contains("zb-gw04"));
+    assert!(key_hint(gw03, Some((1, 12, 0))).contains("V1.4"));
     assert!(!key_hint("sonoff-dongle-m", Some((2, 4, 2))).contains("GW03"));
 }
 
@@ -995,18 +1000,26 @@ fn an_idle_nak_while_waiting_for_an_answer_is_a_resend() {
 /// Real images, kept out of the repository (SONOFF's stock GBL and
 /// Nerivec's NVM3 clear for the Dongle-M, `docs/dongle-max.md`), validated
 /// and uploaded to the simulated bootloader:
-/// `HUB_GBL_FILES=a.gbl,b.gbl cargo test -p hub-core -- --ignored real_images --nocapture`.
+/// `HUB_GBL_FILES=a.gbl,b.gbl cargo test -p hub-core -- --ignored real_images --nocapture`
+/// (with `HUB_GBL_POLICY=sm011`: the ZB-GW03's policy, for Nerivec's
+/// zb-gw04 images on an SM-011 with an open bootloader).
 #[test]
 #[ignore]
 fn real_images() {
     let Ok(list) = std::env::var("HUB_GBL_FILES") else {
         return;
     };
+    // `HUB_GBL_POLICY=sm011`: the ZB-GW03's (an open bootloader's images).
+    let policy = match std::env::var("HUB_GBL_POLICY").as_deref() {
+        Ok("sm011") => SM011,
+        _ => POLICY,
+    };
     for path in list.split(',') {
         let g = std::fs::read(path).unwrap();
-        let info = parse(&g, POLICY).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let info = parse(&g, policy).unwrap_or_else(|e| panic!("{path}: {e}"));
         std::println!("{path}: {:?} {info:x?}", info.kind());
         let mut bl = SimBl::new(Faults::default());
+        bl.policy = policy;
         let up = flash(&mut bl, &g[..info.gbl_len as usize]).unwrap();
         assert!(bl.verified, "{path}");
         std::println!("{path}: {} blocks", up.xmodem.blocks);
@@ -1197,6 +1210,245 @@ fn a_sealed_image_outside_the_sealed_layout_is_refused() {
     assert!(matches!(parse(&image, SEALED), Err(GblError::Crc { .. })));
 }
 
+// ---- an SM-011 with an open bootloader (reflashed over SWD) ----
+
+const SM011: Policy = Policy::sm011(stream::MAX_FILE);
+
+/// A program record at `address` whose first words are a vector table
+/// (initial stack pointer, reset handler), `len` bytes in all.
+fn vectors_prog(address: u32, sp: u32, reset: u32, len: usize) -> (u32, Vec<u8>) {
+    let (id, mut b) = prog(TAG_PROG, address, len);
+    b[4..8].copy_from_slice(&sp.to_le_bytes());
+    b[8..12].copy_from_slice(&reset.to_le_bytes());
+    (id, b)
+}
+
+/// A plain EFR32MG21 NCP as Nerivec's zb-gw04 builds are laid out:
+/// header, application (Zigbee), JSON metadata, one program record from
+/// 0x4000 (Nerivec's stack pointer and a reset handler inside), end, and
+/// Commander's padding.
+fn mg21_image(len: usize) -> Vec<u8> {
+    gbl_with(
+        0,
+        &[
+            app(APP_TYPE_ZIGBEE),
+            (
+                TAG_METADATA,
+                br#"{"baudrate": 115200, "fw_type": "zigbee_ncp", "fw_variant": "sw_flow", "metadata_version": 2}"#.to_vec(),
+            ),
+            vectors_prog(0x4000, 0x2000_1008, 0x0000_72D1, len),
+        ],
+    )
+}
+
+#[test]
+fn the_sm011_check_takes_sealed_and_plain_mg21_images() {
+    let image = mg21_image(40_001);
+    assert_eq!(image.len() % 4, 0, "padded after the end tag");
+    let info = parse(&image, SM011).unwrap();
+    assert!(!info.encrypted && !info.signed);
+    assert_eq!(info.kind(), ImageKind::Other);
+    assert_eq!(info.vectors, Some((0x2000_1008, 0x0000_72D1)));
+    assert_eq!((info.prog_start, info.prog_end), (0x4000, 0x4000 + 40_001));
+    assert!(info.gbl_len < info.size);
+    // A sealed one as on the keyed bootloaders, unchanged.
+    let sealed = parse(&sealed_image(20_000), SM011).unwrap();
+    assert!(sealed.encrypted && sealed.signed);
+    // The keyed policy still refuses the plain one.
+    assert_eq!(parse(&image, SEALED), Err(GblError::NotSealed));
+}
+
+#[test]
+fn a_plain_sm011_image_must_be_the_mg21s() {
+    let z = APP_TYPE_ZIGBEE;
+    let cases: [(Vec<u8>, GblError); 7] = [
+        // The MG24's images (a ZRHP NCP at 0x0800_6000): past the MG21's flash.
+        (
+            zrhp_image(512),
+            GblError::BeyondFlash {
+                end: 0x0800_6000 + 512,
+            },
+        ),
+        // Another chip's vector table: the MG24's 256 KiB of RAM.
+        (
+            gbl_with(0, &[app(z), vectors_prog(0x4000, 0x2004_0000, 0x72D1, 64)]),
+            GblError::OtherChip {
+                sp: 0x2004_0000,
+                reset: 0x72D1,
+            },
+        ),
+        // A reset handler outside the application area, or not Thumb.
+        (
+            gbl_with(
+                0,
+                &[app(z), vectors_prog(0x4000, 0x2000_1008, 0x0000_0101, 64)],
+            ),
+            GblError::OtherChip {
+                sp: 0x2000_1008,
+                reset: 0x101,
+            },
+        ),
+        (
+            gbl_with(
+                0,
+                &[app(z), vectors_prog(0x4000, 0x2000_1008, 0x0000_72D0, 64)],
+            ),
+            GblError::OtherChip {
+                sp: 0x2000_1008,
+                reset: 0x72D0,
+            },
+        ),
+        // No vector table at the application base.
+        (
+            gbl_with(0, &[app(z), prog(TAG_PROG, 0x8000, 64)]),
+            GblError::NoVectorTable,
+        ),
+        // Over the 16 KiB bootloader, or into NVM3 and the key page.
+        (
+            gbl_with(0, &[app(z), prog(TAG_PROG, 0x3000, 64)]),
+            GblError::BelowApplication { address: 0x3000 },
+        ),
+        (
+            gbl_with(
+                0,
+                &[
+                    app(z),
+                    vectors_prog(0x4000, 0x2000_1008, 0x72D1, 64),
+                    prog(TAG_PROG, 0xAFFF0, 32),
+                ],
+            ),
+            GblError::BeyondFlash { end: 0xB_0010 },
+        ),
+    ];
+    for (image, want) in cases {
+        assert_eq!(parse(&image, SM011), Err(want));
+    }
+    assert_eq!(GblError::NoVectorTable.code(), "wrong_chip");
+    // Not a Zigbee application (Nerivec's OpenThread RCP is type 2).
+    assert_eq!(
+        parse(
+            &gbl_with(0, &[app(2), vectors_prog(0x4000, 0x2000_1008, 0x72D1, 64)]),
+            SM011
+        ),
+        Err(GblError::NotZigbee(2))
+    );
+    // A bootloader upgrade, as Nerivec's easyiot_zb-gw04_bootloader GBL:
+    // header, bootloader, metadata, end. Never taken, whatever the
+    // bootloader.
+    let mut bl_body = 0x0302_0001u32.to_le_bytes().to_vec();
+    bl_body.extend_from_slice(&0u32.to_le_bytes());
+    bl_body.extend_from_slice(&[0x5A; 64]);
+    let upgrade = gbl_with(
+        0,
+        &[(TAG_BOOTLOADER, bl_body), (TAG_METADATA, b"{}".to_vec())],
+    );
+    for policy in [SM011, SEALED, POLICY] {
+        assert!(matches!(
+            parse(&upgrade, policy),
+            Err(GblError::BootloaderUpgrade | GblError::NotSealed)
+        ));
+    }
+    assert_eq!(parse(&upgrade, SM011), Err(GblError::BootloaderUpgrade));
+    // Encrypted but not signed: neither sealed nor plain.
+    assert_eq!(
+        parse(
+            &sealed_with(TYPE_ENCRYPTED, &[enc_init(8), enc_data(8, 0), signature()]),
+            SM011
+        ),
+        Err(GblError::Encrypted)
+    );
+    // The end tag's CRC, and the size.
+    let mut bad = mg21_image(512);
+    bad[100] ^= 1;
+    assert!(matches!(parse(&bad, SM011), Err(GblError::Crc { .. })));
+    assert_eq!(
+        parse(&mg21_image(4096), Policy::sm011(4096)),
+        Err(GblError::TooLarge { max: 4096 })
+    );
+}
+
+#[test]
+fn a_plain_image_goes_only_to_an_open_bootloader() {
+    let plain = parse(&mg21_image(512), SM011).unwrap();
+    let sealed = parse(&sealed_image(512), SM011).unwrap();
+    for (version, takes) in [
+        (Some((1, 3, 1)), Takes::Sealed),
+        (Some((1, 9, 1)), Takes::Sealed),
+        (Some((2, 0, 0)), Takes::SealedOrPlain),
+        (Some((3, 2, 1)), Takes::SealedOrPlain),
+        (None, Takes::Unknown),
+    ] {
+        assert_eq!(Takes::of(version), takes, "{version:?}");
+        assert_eq!(
+            takes.admits(&plain).is_ok(),
+            takes == Takes::SealedOrPlain,
+            "{version:?}"
+        );
+        assert_eq!(takes.admits(&sealed), Ok(()), "{version:?}");
+    }
+}
+
+#[test]
+fn an_open_bootloader_takes_a_plain_image_through_the_two_passes() {
+    const MENU_321: &[u8] =
+        b"\r\nGecko Bootloader v3.02.01\r\n1. upload gbl\r\n2. run\r\n3. ebl info\r\nBL > \0";
+    const MENU_191: &[u8] =
+        b"\r\nGecko Bootloader v1.09.01\r\n1. upload gbl\r\n2. run\r\n3. ebl info\r\nBL > \0";
+    // 3 bytes of 0xFF after the end tag (as Nerivec's bootloader GBL).
+    let mut image = mg21_image(30_001);
+    image.extend_from_slice(&[0xFF; 4]);
+    let mut l = stream::Ledger::new(SM011, image.len() as u32).unwrap();
+    for (i, c) in image.chunks(4096).enumerate() {
+        l.feed((i * 4096) as u32, c).unwrap();
+    }
+    let v = l.finish().unwrap();
+    assert!(!v.info.encrypted && v.info.gbl_len < v.size);
+    let send = |bl: &mut SimBl| {
+        let mut src = |off: u32, buf: &mut [u8]| {
+            buf.copy_from_slice(&image[off as usize..off as usize + buf.len()]);
+            true
+        };
+        // Up to the end tag: the padding is not sent.
+        upload(
+            bl,
+            v.info.gbl_len,
+            &mut src,
+            &mut |_, _| {},
+            &xmodem::Config::default(),
+        )
+    };
+
+    // Nerivec's 3.2.1: written, verified, started (both menus asked for).
+    let mut bl = SimBl::new(Faults {
+        quiet_entry: true,
+        ..Faults::default()
+    });
+    (bl.menu, bl.policy) = (MENU_321, SM011);
+    let menu = await_menu(&mut bl).unwrap();
+    assert_eq!(menu.version, Some((3, 2, 1)));
+    Takes::of(menu.version).admits(&v.info).unwrap();
+    let up = send(&mut bl).unwrap();
+    assert!(up.text.has(b"Serial upload complete"));
+    assert!(bl.verified);
+    assert_eq!(bl.image, padded(&image[..v.info.gbl_len as usize]));
+    run(&mut bl).unwrap();
+    assert_eq!(bl.st, St::Booted);
+
+    // A keyed 1.9.1: refused at its menu, nothing sent; `2` starts the
+    // application it has.
+    let mut bl = SimBl::new(Faults {
+        quiet_entry: true,
+        ..Faults::default()
+    });
+    (bl.menu, bl.policy, bl.verified) = (MENU_191, SEALED, true);
+    let menu = await_menu(&mut bl).unwrap();
+    assert_eq!(menu.version, Some((1, 9, 1)));
+    assert!(Takes::of(menu.version).admits(&v.info).is_err());
+    assert!(bl.image.is_empty() && bl.st == St::Idle);
+    run(&mut bl).unwrap();
+    assert_eq!(bl.st, St::Booted);
+}
+
 fn ledger(image: &[u8], piece: usize) -> Result<stream::Verified, stream::StreamError> {
     let mut l = stream::Ledger::new(SEALED, image.len() as u32)?;
     for (i, c) in image.chunks(piece).enumerate() {
@@ -1346,8 +1598,15 @@ fn pinned_images_are_taken_only_as_pinned() {
     use super::pinned::{self, PinError};
     for p in pinned::PINNED {
         assert!(crate::profile::by_id(p.board).is_some(), "{}: board {}", p.id, p.board);
-        let commit = p.url.strip_prefix("https://raw.githubusercontent.com/").unwrap_or_else(|| panic!("{}", p.url)).split('/').nth(2);
-        assert!(commit.is_some_and(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit())), "{}: not at a commit", p.url);
+        if p.online {
+            let commit = p.url.strip_prefix("https://raw.githubusercontent.com/").unwrap_or_else(|| panic!("{}", p.url)).split('/').nth(2);
+            assert!(commit.is_some_and(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit())), "{}: not at a commit", p.url);
+        } else {
+            // A GitHub release asset: no CORS on github.com's redirect, so
+            // the browser cannot read it; the owner downloads it.
+            let rest = p.url.strip_prefix("https://github.com/").unwrap_or_else(|| panic!("{}", p.url));
+            assert!(rest.split('/').nth(2) == Some("releases") && rest.split('/').nth(3) == Some("download"), "{}", p.url);
+        }
         assert!(p.sha256.len() == 64 && p.sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "{}", p.id);
         assert!(p.size <= p.policy.max_file, "{}", p.id);
         assert_eq!(pinned::find(p.board, p.id), Ok(p));
@@ -1362,7 +1621,7 @@ fn pinned_images_are_taken_only_as_pinned() {
         assert_eq!(pinned::find("thread-br", p.id), Err(PinError::Unknown));
     }
     let gw03 = pinned::find("eachen-zb-gw03", "sm011-ezsp-7.4.5.0").unwrap();
-    assert!(gw03.policy.sealed);
+    assert!(gw03.policy.sealed && gw03.online);
     assert_eq!(gw03.file(), "ncp-uart-sw-7.4.5.0_115200.ota");
     assert_eq!(pinned::find("eachen-zb-gw03", "donglem-ezsp-7.4.5"), Err(PinError::Unknown));
     assert_eq!(pinned::find("dongle-m", "nope"), Err(PinError::Unknown));
@@ -1385,7 +1644,13 @@ fn pinned_images_follow_the_radios_bootloader() {
     }
     assert_eq!([coolkit.fits(None), coolkit.fits(v12), coolkit.fits(v14)], [None, Some(false), Some(true)]);
     assert_eq!([tasmota.fits(None), tasmota.fits(v12), tasmota.fits(v14)], [None, Some(true), Some(false)]);
-    assert_eq!(coolkit.fits(Some((2, 0, 0))), Some(true));
+    // An open bootloader (2.0 or newer) holds no vendor key to count on:
+    // only the open entry fits it, and it fits nothing else.
+    let open = pinned::find("eachen-zb-gw03", "sm011-open-nerivec-8.2.2.0").unwrap();
+    let v3 = Some((3, 2, 1));
+    assert_eq!([coolkit.fits(v3), tasmota.fits(v3), open.fits(v3)], [Some(false), Some(false), Some(true)]);
+    assert_eq!([open.fits(None), open.fits(v12), open.fits(v14)], [None, Some(false), Some(false)]);
+    assert!(!open.online && !open.policy.sealed && open.policy.or_sealed);
     assert_eq!(coolkit.check_bootloader(v12), Err(PinError::Bootloader { needs: coolkit.needs }));
     assert_eq!(coolkit.check_bootloader(None), Ok(()));
     assert_eq!(tasmota.check_bootloader(v12), Ok(()));
@@ -1417,6 +1682,15 @@ fn pinned_files() {
         p.check(g.len() as u32, &d).unwrap_or_else(|e| panic!("{path}: {e}"));
         let info = parse(&g, p.policy).unwrap_or_else(|e| panic!("{path}: {e}"));
         assert_eq!(info.encrypted, p.policy.sealed, "{path}");
+        // The oldest bootloader the entry names takes it.
+        let (major, minor) = p.bootloader.0;
+        if p.bootloader != super::pinned::ANY {
+            assert_eq!(
+                Takes::of(Some((major, minor, 0))).admits(&info),
+                Ok(()),
+                "{path}"
+            );
+        }
         let mut bl = SimBl::new(Faults::default());
         bl.policy = p.policy;
         flash(&mut bl, &g[..info.gbl_len as usize]).unwrap();

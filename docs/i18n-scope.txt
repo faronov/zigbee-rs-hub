@@ -24,6 +24,7 @@ docs/zbbridge-pro.md
 
 # User guides: features
 docs/crash-reports.md
+docs/ncp-update.md
 docs/install-codes.md
 docs/matter-bridge.md
 docs/migration.md

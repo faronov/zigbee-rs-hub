@@ -32,6 +32,7 @@ pub mod codec;
 pub mod enums;
 pub mod expr;
 pub mod hash;
+pub mod joinrule;
 pub mod keys;
 pub mod matching;
 pub mod model;

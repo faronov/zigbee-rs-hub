@@ -3,7 +3,8 @@
 
 The notes are the release's section of CHANGELOG.md (`## X.Y.Z`; a
 pre-release X.Y.Z-rc.N uses its own section if there is one, else X.Y.Z's),
-then the install part generated from release-manifest.json: the asset table,
+then the install part generated from the release's full manifest
+(release-manifest-full.json, which release-manifest.json names): the asset table,
 the esptool commands, when the release has them, the SONOFF Dongle Max,
 the HMG-01 Plus (lite edition), Zigbee Bridge Pro, AVATTO GW90-TI,
 eWeLink ZB-GW03 and SONOFF ZBBridge-PR2 parts, and the Home Assistant
@@ -18,6 +19,7 @@ generated list of merged pull requests follows them
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -29,7 +31,7 @@ HEADING = re.compile(r"^## \[?v?([0-9][0-9A-Za-z.+-]*)\]?(?:\s.*)?$")
 # the notes name the version to use with this hub release. Raise it when a
 # hub release needs a newer integration.
 HA_INTEGRATION_REPO = "faronov/ha-zigbee-rs-hub"
-HA_INTEGRATION_VERSION = "0.11.0"
+HA_INTEGRATION_VERSION = "0.12.1"
 # The Linux hub's Home Assistant add-on (its image is this release's).
 HA_ADDONS_REPO = "faronov/ha-addons"
 REPO = "https://github.com/faronov/zigbee-rs-hub"
@@ -41,8 +43,8 @@ UNSIGNED = ("**Development build, unsigned:** `release-manifest.json` has no sig
             "([docs/release-signing.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/release-signing.md)).")
 # A signed release (hub-release.yml signs every release but a development build).
 SIGNED = ("**Signed:** `release-manifest.json.sig` (Ed25519, by a release key its images trust: {keys}; the "
-          "signature names its key id) signs the manifest, which names every "
-          "file's SHA-256; `image-signatures.json` signs each file for the hub's own updaters. Verify with "
+          "signature names its key id) signs the manifest, which names the app files' SHA-256 and that of "
+          "`release-manifest-full.json`, which names every file's; `image-signatures.json` signs each file for the hub's own updaters. Verify with "
           "`tools/sign-manifest.py --verify --pubkey keys/release-manifest-ed25519.pub.pem --manifest release-manifest.json` "
           "([docs/release-signing.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/release-signing.md)).")
 
@@ -182,6 +184,10 @@ def install_notes(m: dict) -> list[str]:
             out.append("The full image holds the safeboot layout with its updater: after the USB install the hub "
                        "updates through it (the web UI's Settings › Firmware, Home Assistant's update entity), "
                        "keeping its settings and data.")
+            out.append(f"**A unit still on 0.5.0** (its interim table, no updater) has no online update, and its "
+                       f"0.5.0 web UI has no Firmware section to say so: one USB install of this release moves it "
+                       f"to the updater layout without an erase, keeping its settings and data "
+                       f"([from 0.5.0's interim table]({doc}#from-050s-interim-table)).")
         out.append("```\n"
                    "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 ALL hmg01-esp32-a.bin   # keep it private\n"
                    "esptool --chip esp32 -p <PORT> erase-flash\n"
@@ -319,6 +325,14 @@ def notes(m: dict, changelog: str | None, require: bool) -> str:
     return "\n".join(out) + "\n"
 
 
+def load_manifest(path: Path) -> dict:
+    """The full manifest of `path` (tools/release-images.py load_manifest: a signed manifest names it)."""
+    spec = importlib.util.spec_from_file_location("release_images", Path(__file__).with_name("release-images.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.load_manifest(path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--manifest")
@@ -336,7 +350,7 @@ def main() -> None:
             return
         if not args.manifest:
             parser.error("--manifest is required")
-        sys.stdout.write(notes(json.loads(Path(args.manifest).read_text()), changelog, args.require_changelog))
+        sys.stdout.write(notes(load_manifest(Path(args.manifest)), changelog, args.require_changelog))
     except (NotesError, OSError, KeyError, json.JSONDecodeError) as error:
         sys.exit(f"release-notes: {error}")
 
