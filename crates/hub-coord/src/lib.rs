@@ -9,6 +9,8 @@
 //! - [`NetworkAdmin`]: blocking administration for job threads;
 //! - [`RadioControl`]: Wi-Fi coexistence, called by the firmware;
 //! - [`watchdog`]: when a backend resets an NCP that stopped answering;
+//! - [`worker`]: the request and event bookkeeping of the backends whose
+//!   one worker thread owns the NCP link (EZSP, ZNP);
 //! - [`thread`]: threads named on the RTOS too (the firmware's namer);
 //! - [`CoordError`], [`Capabilities`], [`NetworkIdentity`] and
 //!   [`NetworkOwnership`];
@@ -39,6 +41,7 @@ mod request;
 pub mod testkit;
 pub mod thread;
 pub mod watchdog;
+pub mod worker;
 
 pub use admin::{
     BackupChild, BackupDevice, BackupItem, BackupLinkKey, BackupSink, Beacon, ChannelChange, Child,

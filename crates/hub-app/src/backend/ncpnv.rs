@@ -119,10 +119,9 @@ pub struct NcpNvRecords {
     traffic_hold: Duration,
 }
 
-/// The [`NcpNvRecords::traffic`] value of session `epoch`, closed.
-fn closed(epoch: u32) -> u32 {
-    epoch.wrapping_shl(1)
-}
+/// The [`NcpNvRecords::traffic`] value of session `epoch`, closed (as the
+/// backend's worker writes it).
+use hub_coord::worker::traffic_closed as closed;
 
 /// This backend's tag that names no formed network: written before any
 /// network (`epid: null`) or for one being formed (channel 0 until it is

@@ -8,13 +8,15 @@ mod requests;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use hub_coord::install_code::PendingCodes;
-use hub_coord::watchdog::{Health, Stuck, Verdict, Watchdog, WatchdogReport};
+use hub_coord::watchdog::{Health, Stuck, Verdict, Watchdog};
+use hub_coord::worker::{
+    Front, Outbox, TrafficGate, aps_admitted, control_admitted, not_verified, session_lost,
+};
 use hub_coord::{
     ApsDst, ApsRequest, BackendConfig, Beacon, ChannelChange, Child, Code, CoordError, CoordEvent,
     CoordStatus, Coordinator, DiagCounter, Diagnostics, EndpointConfig, EnergyChannel, EventQueue,
@@ -43,9 +45,6 @@ use crate::host::{
 /// [`CoordError::Busy`] (design §3.5, as the ZRHP backend).
 pub const COMMAND_CAP: usize = 2048;
 
-/// Events the worker holds for the application before it stops reading
-/// callbacks (the application is behind).
-const OUT_LIMIT: usize = 16;
 /// IEEE → short address entries kept for IEEE-addressed requests.
 const NWK_CACHE: usize = 256;
 /// Child table entries read at most for a held network's child count
@@ -54,8 +53,6 @@ const STORED_CHILDREN_MAX: u32 = 64;
 /// A request that timed out keeps its message tag this long for its late
 /// `messageSentHandler`.
 const EXPIRED_GRACE_MS: u64 = 300_000;
-/// Slots the queue keeps once drained.
-const QUEUE_KEEP: usize = 64;
 /// A child's poll without a frame for it is reported
 /// ([`CoordEvent::ChildPoll`]) this long after it came. `pollHandler`
 /// comes after the NCP answered the poll, so what the hub sends then waits
@@ -154,86 +151,18 @@ pub(crate) enum Cmd {
 }
 
 /// The worker's input, in order.
-pub(crate) enum Msg {
-    Cmd(RequestId, Box<Cmd>),
-    Admin(Job),
-    Stop,
-}
-
-/// The worker's input queue: a queue under a mutex, closed when the
-/// worker stops; it gives back the buffer of a burst once drained.
-#[derive(Default)]
-pub(crate) struct Inbox {
-    q: Mutex<(VecDeque<Msg>, bool)>,
-}
-
-impl Inbox {
-    /// `Err(m)` once the worker has stopped.
-    pub(crate) fn send(&self, m: Msg) -> Result<(), Msg> {
-        let mut q = self.q.lock().unwrap();
-        if q.1 {
-            return Err(m);
-        }
-        q.0.push_back(m);
-        Ok(())
-    }
-
-    fn take(&self) -> VecDeque<Msg> {
-        let mut q = self.q.lock().unwrap();
-        std::mem::take(&mut q.0)
-    }
-
-    fn close(&self) -> VecDeque<Msg> {
-        let mut q = self.q.lock().unwrap();
-        q.1 = true;
-        std::mem::take(&mut q.0)
-    }
-}
-
-/// Requests cancelled before the worker took them.
-#[derive(Default)]
-struct Cancels {
-    /// Last request the worker took.
-    taken: u32,
-    ids: Vec<u32>,
-}
+pub(crate) type Msg = hub_coord::worker::Msg<Cmd, Job>;
 
 /// State shared by the coordinator, the admin handle and the worker.
-pub(crate) struct Shared {
-    pub(crate) inbox: Inbox,
-    queued: AtomicUsize,
-    high_water: AtomicUsize,
-    cancels: Mutex<Cancels>,
-    pub(crate) status: Mutex<CoordStatus>,
-    pub(crate) tx_power: Mutex<Option<i8>>,
-    pub(crate) stopped: AtomicBool,
-    /// The watchdog's last report (refreshed once a second).
-    pub(crate) watchdog: Mutex<Option<WatchdogReport>>,
-}
-
-fn initial_status() -> CoordStatus {
-    CoordStatus {
-        session: SessionState::Down,
-        epoch: None,
-        ncp: None,
-        caps: None,
-        network_state: NetState::None,
-        network: None,
-        ownership: NetworkOwnership::Unknown,
-        permit_join_s: 0,
-    }
-}
+pub(crate) type Shared = hub_coord::worker::Shared<Cmd, Job>;
 
 /// The EZSP coordinator backend. Dropping it stops the worker.
 pub struct EzspCoordinator {
-    shared: Arc<Shared>,
-    events: Arc<EventQueue>,
-    next_id: u32,
+    front: Front<Cmd, Job>,
     confirm_timeout: Duration,
     /// Control requests wait for the next session too
     /// ([`EzspOptions::traffic_hold`]).
     hold_controls: bool,
-    worker: Option<JoinHandle<()>>,
 }
 
 impl EzspCoordinator {
@@ -252,16 +181,7 @@ impl EzspCoordinator {
         C: Clock + 'static,
     {
         let (host, rx) = EzspHost::new(transport, clock, opts.host.clone())?;
-        let shared = Arc::new(Shared {
-            inbox: Inbox::default(),
-            queued: AtomicUsize::new(0),
-            high_water: AtomicUsize::new(0),
-            cancels: Mutex::default(),
-            status: Mutex::new(initial_status()),
-            tx_power: Mutex::new(opts.tx_power),
-            stopped: AtomicBool::new(false),
-            watchdog: Mutex::new(None),
-        });
+        let shared = Arc::new(Shared::new(COMMAND_CAP, opts.tx_power));
         let stack = opts.worker_stack;
         let confirm_timeout = opts.confirm_timeout;
         let hold_controls = opts.traffic.is_some() && !opts.traffic_hold.is_zero();
@@ -286,12 +206,9 @@ impl EzspCoordinator {
         };
         Ok((
             EzspCoordinator {
-                shared,
-                events,
-                next_id: 0,
+                front: Front::new(shared, events, handle),
                 confirm_timeout,
                 hold_controls,
-                worker: Some(handle),
             },
             admin,
         ))
@@ -300,40 +217,26 @@ impl EzspCoordinator {
     /// Cancellations the worker keeps for requests not taken yet.
     #[cfg(test)]
     pub(crate) fn cancels_kept(&self) -> usize {
-        self.shared.cancels.lock().unwrap().ids.len()
+        self.front.shared().tickets.cancels_kept()
     }
 
     /// Requests queued for the worker now, and the most at once.
     pub fn queued(&self) -> (usize, usize) {
-        (
-            self.shared.queued.load(Ordering::Relaxed),
-            self.shared.high_water.load(Ordering::Relaxed),
-        )
+        self.front.queued()
     }
 
     /// Stops the worker and waits for it (up to one command timeout).
-    pub fn shutdown(mut self) {
-        self.stop();
-        if let Some(h) = self.worker.take() {
-            let _ = h.join();
-        }
-    }
-
-    fn stop(&mut self) {
-        let _ = self.shared.inbox.send(Msg::Stop);
-        self.events.close();
+    pub fn shutdown(self) {
+        self.front.shutdown();
     }
 
     fn command(&self, req: Request, deadline: Option<Duration>) -> Result<Cmd, CoordError> {
         let (state, caps) = {
-            let st = self.shared.status.lock().unwrap();
+            let st = self.front.shared().status.lock().unwrap();
             (st.session, st.caps.clone())
         };
         if let Request::Aps(req) = req {
-            // Queued until the session is back.
-            if matches!(state, SessionState::Stopped | SessionState::Incompatible) {
-                return Err(CoordError::LinkDown);
-            }
+            aps_admitted(state)?;
             let max = caps.map_or(255, |c| usize::from(c.max_asdu).max(1));
             if req.payload.len() > max {
                 return Err(CoordError::described(
@@ -370,13 +273,7 @@ impl EzspCoordinator {
         }
         // Without a session: queued while the application waits for the
         // next one (bounded by the worker's hold), refused otherwise.
-        let starting = matches!(
-            state,
-            SessionState::Down | SessionState::Negotiating | SessionState::Resuming
-        );
-        if state != SessionState::Ready && !(self.hold_controls && starting) {
-            return Err(CoordError::LinkDown);
-        }
+        control_admitted(state, self.hold_controls)?;
         Ok(match req {
             Request::Group {
                 endpoint,
@@ -410,43 +307,21 @@ impl Coordinator for EzspCoordinator {
         req: Request,
         deadline: Option<Duration>,
     ) -> Result<RequestId, CoordError> {
-        if self.shared.queued.load(Ordering::Relaxed) >= COMMAND_CAP {
-            return Err(CoordError::Busy);
-        }
+        self.front.admit()?;
         let cmd = self.command(req, deadline)?;
-        self.next_id = self.next_id.wrapping_add(1);
-        let id = RequestId(self.next_id);
-        let n = self.shared.queued.fetch_add(1, Ordering::Relaxed) + 1;
-        // Only `submit` raises the mark (no `fetch_max`: see the ZRHP pump).
-        if n > self.shared.high_water.load(Ordering::Relaxed) {
-            self.shared.high_water.store(n, Ordering::Relaxed);
-        }
-        if self.shared.inbox.send(Msg::Cmd(id, Box::new(cmd))).is_err() {
-            self.shared.queued.fetch_sub(1, Ordering::Relaxed);
-            return Err(CoordError::LinkDown);
-        }
-        Ok(id)
+        self.front.enqueue(cmd)
     }
 
     fn cancel(&mut self, id: RequestId) {
-        let mut c = self.shared.cancels.lock().unwrap();
-        if id.0 > c.taken && !c.ids.contains(&id.0) {
-            c.ids.push(id.0);
-        }
+        self.front.cancel(id);
     }
 
     fn status(&self) -> CoordStatus {
-        self.shared.status.lock().unwrap().clone()
+        self.front.status()
     }
 
     fn permit_join_s(&self) -> u32 {
-        self.shared.status.lock().unwrap().permit_join_s
-    }
-}
-
-impl Drop for EzspCoordinator {
-    fn drop(&mut self) {
-        self.stop();
+        self.front.permit_join_s()
     }
 }
 
@@ -519,7 +394,6 @@ struct Worker<T: Transport, C: Clock> {
     rx: EventReceiver,
     opts: EzspOptions,
     shared: Arc<Shared>,
-    events: Arc<EventQueue>,
     endpoints: Vec<EndpointConfig>,
     // Session.
     up: bool,
@@ -527,9 +401,9 @@ struct Worker<T: Transport, C: Clock> {
     state: SessionState,
     epoch: u32,
     retry_at: u64,
-    /// Until then requests queued while the traffic flag is closed wait for
-    /// the application's decision ([`EzspOptions::traffic_hold`]).
-    hold_until: u64,
+    /// [`EzspOptions::traffic`]: requests queued while it is closed wait
+    /// for the application's decision ([`EzspOptions::traffic_hold`]).
+    gate: TrafficGate,
     backoff_ms: u64,
     version: Option<EzspVersion>,
     info: Option<Arc<NcpInfo>>,
@@ -563,7 +437,7 @@ struct Worker<T: Transport, C: Clock> {
     polls: Vec<PollSlot>,
     /// The NCP refused `POLL_HANDLER_CALLBACK` (logged once).
     poll_policy_refused: bool,
-    out: VecDeque<CoordEvent>,
+    out: Outbox,
     tx_power: Option<i8>,
     scan: Option<Scan>,
     channel_changed: bool,
@@ -664,6 +538,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     ) -> Self {
         let backoff_ms = opts.retry_min.as_millis() as u64;
         let tx_power = opts.tx_power;
+        let gate = TrafficGate::new(opts.traffic.clone(), opts.traffic_hold);
         // The backoff of an earlier run goes on.
         let wd = opts.watchdog.clone().map(|c| {
             let kept = opts.watchdog_store.as_ref().and_then(|s| s.load());
@@ -674,14 +549,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             rx,
             opts,
             shared,
-            events,
             endpoints,
             up: false,
             lost: false,
             state: SessionState::Down,
             epoch: 0,
             retry_at: 0,
-            hold_until: 0,
+            gate,
             backoff_ms,
             version: None,
             info: None,
@@ -708,7 +582,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             zdo_tsn: 0,
             polls: Vec::new(),
             poll_policy_refused: false,
-            out: VecDeque::new(),
+            out: Outbox::new(events),
             tx_power,
             scan: None,
             channel_changed: false,
@@ -738,7 +612,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     fn run(&mut self) {
         self.hold_requests();
         loop {
-            if !self.take_inbox() || self.events.is_closed() {
+            if !self.shared.take_inbox(&mut self.fifo, &mut self.jobs) || self.out.is_closed() {
                 break;
             }
             self.watchdog_tick();
@@ -751,7 +625,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 continue;
             }
             // The application is behind: keep the link, read no callbacks.
-            if !self.flush() {
+            if !self.out.flush() {
                 self.keep_link();
                 continue;
             }
@@ -793,14 +667,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.wd_at = now + 1000;
         let h = self.host.counters().host;
         let (r0, t0) = std::mem::replace(&mut self.wd_seen, (h.responses, h.timeouts));
-        let health = match self.state {
-            SessionState::Ready if self.net == NetState::FormedDown => Health::NotReady,
-            SessionState::Ready => Health::Ready,
-            SessionState::Incompatible | SessionState::Stopped => Health::Exempt,
-            SessionState::Down | SessionState::Negotiating | SessionState::Resuming => {
-                Health::NotReady
-            }
-        };
+        let health = Health::of_session(self.state, self.net);
         let held = self
             .wd_hold
             .take()
@@ -877,38 +744,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     fn watchdog_publish(&mut self) {
         let now = self.now();
         let Some(wd) = self.wd.as_mut() else { return };
-        if let Some(m) = wd.take_changed()
-            && let Some(store) = &self.opts.watchdog_store
-        {
-            store.save(&m);
-        }
-        let mut r = wd.report(now);
-        r.reset_line = self.opts.line.is_some();
+        let store = self.opts.watchdog_store.as_deref();
+        let r = wd.publish(now, store, self.opts.line.is_some());
         *self.shared.watchdog.lock().unwrap() = Some(r);
     }
 
-    /// Moves the inbox into the queues; `false` on `Stop`.
-    fn take_inbox(&mut self) -> bool {
-        for m in self.shared.inbox.take() {
-            match m {
-                Msg::Cmd(id, cmd) => self.fifo.push_back((id, cmd)),
-                Msg::Admin(job) => self.jobs.push_back(job),
-                Msg::Stop => return false,
-            }
-        }
-        if self.fifo.is_empty() && self.fifo.capacity() > QUEUE_KEEP {
-            self.fifo.shrink_to(QUEUE_KEEP);
-        }
-        true
-    }
-
     fn stopped(&mut self) {
-        self.shared.stopped.store(true, Ordering::SeqCst);
-        for m in self.shared.inbox.close() {
-            if let Msg::Admin(job) = m {
-                job.fail(CoordError::LinkDown);
-            }
-        }
+        self.shared
+            .stop_worker(|job| job.fail(CoordError::LinkDown));
         for job in self.jobs.drain(..) {
             job.fail(CoordError::LinkDown);
         }
@@ -931,7 +774,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 job.fail(CoordError::LinkDown);
             }
         }
-        if !self.holding() {
+        if !self.gate.holding(self.now()) {
             self.drop_held_requests();
         }
         if self.now() >= self.retry_at {
@@ -977,10 +820,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// Hands the host's events to the handlers (to the held buffer before
-    /// the session is announced). `all`: even beyond [`OUT_LIMIT`], for
+    /// the session is announced). `all`: even beyond
+    /// [`OUT_LIMIT`](hub_coord::worker::OUT_LIMIT), for
     /// callbacks that came before a response whose outcome follows.
     fn dispatch(&mut self, all: bool) {
-        while all || self.out.len() < OUT_LIMIT {
+        while all || self.out.has_room() {
             let Some(ev) = self.rx.try_recv() else { break };
             if self.up {
                 self.on_event(ev);
@@ -988,32 +832,16 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.hold(ev);
             }
         }
-        self.flush();
+        self.out.flush();
     }
 
     // ------------------------------------------------------------ events
-
-    fn emit(&mut self, ev: CoordEvent) {
-        self.out.push_back(ev);
-        self.flush();
-    }
-
-    /// Passes held events to the application; `false` while it is behind.
-    fn flush(&mut self) -> bool {
-        while let Some(ev) = self.out.pop_front() {
-            if let Err(ev) = self.events.try_push(ev) {
-                self.out.push_front(ev);
-                return false;
-            }
-        }
-        true
-    }
 
     fn done(&mut self, id: RequestId, t: Terminal) {
         if let Terminal::NotDelivered(e) | Terminal::Refused(e) | Terminal::Unknown(e) = &t {
             debug!("ezsp: request {}: {e}", id.0);
         }
-        self.emit(CoordEvent::Done { id, t });
+        self.out.emit(CoordEvent::Done { id, t });
     }
 
     /// [`EzspOptions::link`]: at once with `force`, else about once a
@@ -1087,7 +915,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             HostEvent::Dropped(n) => {
                 self.stats.host_dropped += n;
-                self.emit(CoordEvent::Dropped { events: n });
+                self.out.emit(CoordEvent::Dropped { events: n });
             }
             HostEvent::LinkLost(r) => {
                 warn!("ezsp: link lost: {r:?}");
@@ -1134,7 +962,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     info!("ezsp: {ieee:016X} left (0x{new_node_id:04X})");
                     // The trust center's update does not say whether the
                     // device rejoins.
-                    self.emit(CoordEvent::DeviceLeft {
+                    self.out.emit(CoordEvent::DeviceLeft {
                         ieee,
                         nwk: new_node_id,
                         rejoin: None,
@@ -1142,7 +970,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     });
                 } else if policy_decision == JoinDecision::DENY_JOIN {
                     info!("ezsp: join of {ieee:016X} denied");
-                    self.emit(CoordEvent::JoinDenied {
+                    self.out.emit(CoordEvent::JoinDenied {
                         ieee,
                         nwk: new_node_id,
                         kind: join_kind(status),
@@ -1158,7 +986,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         info!("ezsp: {ieee:016X} admitted with its install code");
                     }
                     self.learn(ieee, new_node_id);
-                    self.emit(CoordEvent::DeviceJoined {
+                    self.out.emit(CoordEvent::DeviceJoined {
                         ieee,
                         nwk: new_node_id,
                         kind: join_kind(status),
@@ -1191,7 +1019,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         energy: energy_of_rssi(max_rssi),
                     });
                     let (done, total) = (scan.energy.len() as u8, scan.total);
-                    self.emit(CoordEvent::ScanProgress {
+                    self.out.emit(CoordEvent::ScanProgress {
                         scan: 0,
                         done,
                         total,
@@ -1236,7 +1064,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 // the path.
                 self.stats.route_records += 1;
                 debug!("ezsp: route record from 0x{source:04X} via {relays:04X?}");
-                self.emit(CoordEvent::RouteRecord {
+                self.out.emit(CoordEvent::RouteRecord {
                     src: source,
                     relays,
                 });
@@ -1340,7 +1168,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             (Some((i, _)), None) => Some(*i),
             _ => None,
         };
-        self.emit(CoordEvent::ChildPoll {
+        self.out.emit(CoordEvent::ChildPoll {
             ieee,
             nwk,
             frame_pending,
@@ -1362,13 +1190,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             StatusKind::NetworkUp => {
                 self.net = NetState::Up;
                 self.refresh_pending = true;
-                self.emit(CoordEvent::NetworkState(NetChange::Up));
+                self.out.emit(CoordEvent::NetworkState(NetChange::Up));
             }
             StatusKind::NetworkDown => {
                 if self.net == NetState::Up {
                     self.net = NetState::FormedDown;
                 }
-                self.emit(CoordEvent::NetworkState(NetChange::Down));
+                self.out.emit(CoordEvent::NetworkState(NetChange::Down));
             }
             StatusKind::ChannelChanged => {
                 self.channel_changed = true;
@@ -1465,7 +1293,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if let Some(ieee) = ind.src_ieee {
                 self.learn(ieee, ind.src_nwk);
             }
-            self.emit(CoordEvent::Indication(ind));
+            self.out.emit(CoordEvent::Indication(ind));
         }
     }
 
@@ -1555,7 +1383,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// go out. Tried again slowly (the NCP may be updated).
     fn incompatible(&mut self) {
         if self.state != SessionState::Incompatible {
-            self.emit(CoordEvent::Session(Box::new(SessionEvent::Incompatible)));
+            self.out
+                .emit(CoordEvent::Session(Box::new(SessionEvent::Incompatible)));
         }
         self.state = SessionState::Incompatible;
         for (id, _) in std::mem::take(&mut self.fifo) {
@@ -2062,7 +1891,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.caps = Some(Arc::new(capabilities(&self.config, self.max_payload)));
         self.publish();
         let o = self.ownership.clone();
-        self.emit(CoordEvent::Ownership(Box::new(o)));
+        self.out.emit(CoordEvent::Ownership(Box::new(o)));
     }
 
     /// The session is ready: ownership, `Up`, the network state, then the
@@ -2070,9 +1899,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     fn announce(&mut self) {
         self.epoch = self.epoch.wrapping_add(1).max(1);
         // The application decides about this session's network first.
-        if let Some(t) = &self.opts.traffic {
-            t.store(super::traffic_closed(self.epoch), Ordering::SeqCst);
-        }
+        self.gate.session_up(self.epoch);
         self.up = true;
         self.state = SessionState::Ready;
         self.stats.sessions += 1;
@@ -2093,14 +1920,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             );
         }
         let o = self.ownership.clone();
-        self.emit(CoordEvent::Ownership(Box::new(o)));
-        self.emit(CoordEvent::Session(Box::new(SessionEvent::Up {
-            epoch: self.epoch,
-            info,
-            caps,
-        })));
+        self.out.emit(CoordEvent::Ownership(Box::new(o)));
+        self.out
+            .emit(CoordEvent::Session(Box::new(SessionEvent::Up {
+                epoch: self.epoch,
+                info,
+                caps,
+            })));
         if self.net == NetState::Up {
-            self.emit(CoordEvent::NetworkState(NetChange::Up));
+            self.out.emit(CoordEvent::NetworkState(NetChange::Up));
         }
         for ev in std::mem::take(&mut self.held) {
             self.on_event(ev);
@@ -2110,7 +1938,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// The session ended (NCP reset, ERROR, link failure).
     fn lose_session(&mut self) {
         self.lost = false;
-        self.close_traffic();
+        self.gate.close();
         let was_up = self.up;
         if was_up {
             // What the NCP sent before the failure goes first.
@@ -2125,9 +1953,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.lost = false;
         self.net = NetState::None;
         if was_up {
-            self.emit(CoordEvent::Session(Box::new(SessionEvent::Down)));
+            self.out
+                .emit(CoordEvent::Session(Box::new(SessionEvent::Down)));
         }
-        let lost = || CoordError::described(CoordError::DeliveryUnknown, "NCP reset or link lost");
+        let lost = session_lost;
         for f in std::mem::take(&mut self.inflight) {
             if let Owner::Request(id) = f.owner {
                 self.done(id, Terminal::Unknown(lost()));
@@ -2137,7 +1966,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             w.slot.answer(Answer::Zdo(Err(lost())));
         }
         if self.permit_until.take().is_some() && was_up {
-            self.emit(CoordEvent::PermitJoin { remaining_s: 0 });
+            self.out.emit(CoordEvent::PermitJoin { remaining_s: 0 });
         }
         self.scan = None;
         self.refresh_pending = false;
@@ -2152,28 +1981,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// Requests queued from now on wait for the decision about the next
     /// session for at most [`EzspOptions::traffic_hold`].
     fn hold_requests(&mut self) {
-        self.hold_until = self
-            .now()
-            .saturating_add(self.opts.traffic_hold.as_millis() as u64);
-    }
-
-    /// Requests queued while the traffic flag is closed still wait.
-    pub(super) fn holding(&self) -> bool {
-        self.now() < self.hold_until
-    }
-
-    /// [`EzspOptions::traffic`] at the end of a session: no epoch, closed.
-    fn close_traffic(&self) {
-        if let Some(t) = &self.opts.traffic {
-            t.store(0, Ordering::SeqCst);
-        }
+        let now = self.now();
+        self.gate.hold_from(now);
     }
 
     /// Requests may go out ([`EzspOptions::traffic`]).
     pub(super) fn traffic_open(&self) -> bool {
-        self.opts.traffic.as_ref().is_none_or(|t| {
-            self.up && t.load(Ordering::SeqCst) == super::traffic_closed(self.epoch) | 1
-        })
+        self.gate.is_open(self.up, self.epoch)
     }
 
     /// While [`EzspOptions::traffic`] is closed, queued requests end
@@ -2185,11 +1999,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             return;
         }
         for (id, _) in std::mem::take(&mut self.fifo) {
-            let e = CoordError::described(
-                CoordError::LinkDown,
-                "not sent: the NCP's network is not verified as the application's",
-            );
-            self.end_queued(id, Terminal::Refused(e));
+            self.end_queued(id, Terminal::Refused(not_verified()));
         }
     }
 
@@ -2203,7 +2013,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if self.lost || self.now() >= deadline {
                 return false;
             }
-            if self.flush() {
+            if self.out.flush() {
                 self.service();
             } else {
                 self.keep_link();
