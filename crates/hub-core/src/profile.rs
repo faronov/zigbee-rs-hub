@@ -1049,10 +1049,14 @@ mod tests {
     /// board enables PTA yet; enabling it needs the lines.
     #[test]
     fn pta_lines_are_wiring_and_enabling_needs_them() {
+        // PTA comes from a board's `[pta]` wiring, not from its host chip:
+        // an S3 board may leave the lines unwired. Only the zigbee-rs H2 NCP
+        // answers on them.
         for p in ALL {
             assert!(!p.pta.enabled, "{}", p.id);
-            assert_eq!(p.pta.wired(), p.host == HostChip::Esp32S3, "{}", p.id);
+            assert!(!p.pta.wired() || p.ncp == NcpChip::Esp32H2, "{}", p.id);
         }
+        assert!(THREAD_BR.pta.wired() && ZBBRIDGE_PR2.pta.wired());
         let mut p = THREAD_BR;
         assert_eq!(p.apply("tx=12"), Err(OverrideError::Wiring(Issue::Conflict(12))));
         assert_eq!(p.apply("rts=13"), Err(OverrideError::Wiring(Issue::Conflict(13))));
