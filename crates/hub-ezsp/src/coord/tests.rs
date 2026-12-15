@@ -1,7 +1,8 @@
 //! The EZSP backend against the simulated NCP on a paced virtual clock
 //! (the worker runs on its own thread): session start, the request
 //! contract (outcomes, ordering, barriers, busy, session loss), events and
-//! administration. Contract checks are backend-neutral ([`super::contract`]).
+//! administration. Contract checks are backend-neutral
+//! (`hub_coord::testkit::log`); the contract suite runs in [`conformance`].
 
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -15,12 +16,13 @@ use hub_coord::{
 };
 
 mod backup;
+mod conformance;
 
-use super::contract::{check, down, position, progress, terminal, up};
 use super::*;
 use crate::ash::ResetCode;
 use crate::ezsp::command::{Callback, Command, id};
 use crate::sim::{Delivery, Faults, LinkFault, Sim, SimConfig, SimNcp};
+use hub_coord::testkit::log::{check, down, position, progress, terminal, up};
 
 /// Real-time limit of every wait.
 const T: Duration = Duration::from_secs(30);

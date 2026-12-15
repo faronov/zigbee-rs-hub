@@ -20,7 +20,7 @@ use crate::transport::{Line, pipe};
 
 pub(crate) const T: Duration = Duration::from_secs(10);
 
-fn rng() -> Rng {
+pub(crate) fn rng() -> Rng {
     let n = Arc::new(AtomicU32::new(0x1234_5678));
     Arc::new(move |buf: &mut [u8]| {
         for b in buf {

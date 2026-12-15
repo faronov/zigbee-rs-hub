@@ -118,8 +118,6 @@
 
 mod admin;
 mod backup;
-#[cfg(test)]
-pub(crate) mod contract;
 mod convert;
 #[cfg(test)]
 mod tests;
