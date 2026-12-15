@@ -91,24 +91,41 @@ Build it locally after such a change.
 
 ## Flash (8 MB)
 
-`firmware/c5hub/partitions.csv`: the S31's table without its second app
-slot. The bootloader is at 0x2000 on the C5 and the table at 0x8000.
+`firmware/c5hub/partitions.csv`: the S31's table with one app slot and no
+`otadata`. The bootloader is at 0x2000 on the C5 and the table at 0x8000.
 
 | Name | Offset | Size | Use |
 |---|---|---|---|
 | nvs | 0x9000 | 24 KiB | settings (`zrh`: Wi-Fi, API token, `coex`, `wifi_band`) |
-| otadata | 0xF000 | 8 KiB | selects the app slot |
+| (free) | 0xF000 | 8 KiB | the S31's `otadata`; left free so the offsets match |
 | scratch | 0x11000 | 60 KiB | `flashtest` only |
-| ota_0 | 0x20000 | 4 MiB | the image (3.30 MB, 78.8 %) |
+| factory | 0x20000 | 4 MiB | the image (3.30 MB, 78.8 %) |
 | zbnv | 0x420000 | 192 KiB | the in-process NCP's journals (the S31's windows) |
 | coredump | 0x450000 | 64 KiB | |
 | hubdata | 0x460000 | 3 712 KiB | the S31's map: journal, catalog, converter banks, web tools, Zigbee OTA store |
 
-**One app slot.** Two slots and the gateways' `hubdata` do not both fit
-in 8 MB. The alternative is two 3.25 MiB slots (about 100 KB of headroom
-for this image) and a 1 152 KiB `hubdata`: 256 KiB converter banks and no
-Zigbee OTA store. Self-update is not built on the S31 either, so the spike
-keeps the full `hubdata`.
+### Firmware updates: over USB only
+
+Two app slots and the gateways' `hubdata` do not both fit in 8 MB. The
+C5 keeps the full `hubdata` and one 4 MiB `factory` slot, so it **updates
+over USB only**:
+
+- No updater, no second slot, no `otadata`: the image never calls the OTA
+  API.
+- `hub/system` `firmware` is `{"method": "usb", "layout": "single-slot",
+  "note": …, "version": …}`. It has no `board`, because there is no release for this
+  board.
+- The web UI's **Settings › Firmware** shows the running version and says
+  that this board has one app slot, so it updates over USB only. There is
+  no release check and no upload.
+- `firmware/*` is not served: no firmware hook is registered, and those
+  requests answer `unsupported`.
+- To update, flash the new app image at 0x20000 over USB. The bootloader,
+  the table, `zbnv` and `hubdata` stay as they are.
+
+The rejected alternative: two 3.25 MiB slots (about 100 KB of headroom
+for this image) and a 1 152 KiB `hubdata`, with 256 KiB converter banks
+and no Zigbee OTA store.
 
 ## Memory
 
@@ -120,9 +137,9 @@ also has the USB host and EZSP backend, which the C5 does not.
 
 | | ESP32-C5 | ESP32-S31 |
 |---|---:|---:|
-| App image | **3 303 888** of 4 194 304 (78.8 %) | 3 560 864 of 6 291 456 (56.6 %) |
-| `.flash.text` | 2 747 012 | 2 961 692 |
-| `.flash.rodata` | 447 252 | 499 744 |
+| App image | **3 304 384** of 4 194 304 (78.8 %) | 3 560 864 of 6 291 456 (56.6 %) |
+| `.flash.text` | 2 747 440 | 2 961 692 |
+| `.flash.rodata` | 447 316 | 499 744 |
 | `.iram0.text` (+ `_end`) | 86 508 (+ 20) | 75 622 (+ 26) |
 | `.dram0.data` | 22 444 | 23 128 |
 | `.dram0.bss` | 15 160 | 18 088 |
@@ -293,6 +310,8 @@ flash first.
 
    The same table is run on the S31, for a side-by-side comparison.
 8. **C9. Wi-Fi station and web UI**, with credentials already on the board.
+   **Settings › Firmware** says USB only, `hub/system` `firmware` has
+   `method` `usb`, and `firmware/status` answers `unsupported`.
 9. **C10. Soak.** 30 minutes with the router joined and Wi-Fi up: the
    internal heap's minimum and largest block, and no resets.
 
@@ -311,4 +330,4 @@ None yet: the board was not available to this spike.
 - **Coexistence.** Zigbee frames lost while Wi-Fi holds the RF (beacons,
   traffic, scans), or Wi-Fi throughput lost to a coordinator's continuous
   RX. Gate C8 decides; Wi-Fi on demand is the fallback.
-- **Flash.** One app slot, so no A/B update on this layout.
+- **Flash.** One app slot: updates over USB only, no A/B and no rollback.

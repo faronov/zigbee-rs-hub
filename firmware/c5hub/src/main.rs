@@ -142,7 +142,7 @@ fn boot_report() {
         board::host::PSRAM_MB_MIN,
         internal / 1024
     );
-    for label in [c"zbnv", c"hubdata", c"coredump", c"otadata", c"scratch"] {
+    for label in [c"zbnv", c"hubdata", c"coredump", c"scratch"] {
         match zrh_espapp::flash::partition(label) {
             Some(p) => {
                 let p = unsafe { &*p };

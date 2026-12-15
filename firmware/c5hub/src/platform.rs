@@ -35,6 +35,21 @@ fn radio_json() -> J {
     j
 }
 
+/// `hub/system` `firmware`: updates over USB only. The 8 MB table has one
+/// app slot (`factory`) and the full `hubdata`, so there is no updater, no
+/// second slot and no `otadata`; no `firmware/*` hook is registered (those
+/// requests answer `unsupported`). No `board`: there is no release for this
+/// board, so the web UI shows no release check. `note` is the web UI's
+/// Settings › Firmware text (hub-web shows a hub's own note).
+fn firmware_json() -> J {
+    json!({
+        "method": "usb",
+        "layout": "single-slot",
+        "note": "This board's layout has one app slot, so the hub cannot update itself and has no updater: install new firmware over USB.",
+        "version": crate::app_version(),
+    })
+}
+
 impl hub_app::Platform for C5 {
     fn system(&self) -> J {
         let r = zrh_espapp::resources::get();
@@ -51,6 +66,7 @@ impl hub_app::Platform for C5 {
             "crash": zrh_espapp::cpanic::system_json(),
             "build": {"features": "wifi", "psram": "quad"},
             "storage": hubdata::status_json(),
+            "firmware": firmware_json(),
             "memory_mode": r.memory_mode(),
             "limits": {
                 "http_sockets": r.http_sockets,
