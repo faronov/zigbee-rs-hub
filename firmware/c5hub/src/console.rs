@@ -16,6 +16,8 @@ const STACK: usize = 8 * 1024;
 const HELP_HEAD: &str = "\
 zrh-c5hub console:\r
   hub                  firmware, ESP-IDF, radio, memory, Wi-Fi, application\r
+  start [noradio]      (hold-start builds) start the hub; noradio: without\r
+                       the in-process NCP\r
   radio                the in-process NCP: the 802.15.4 counters, its thread\r
                        and its zbnv flash operations\r
   ncp restart [n]      restart the in-process NCP n times, timed, with the\r
@@ -56,6 +58,14 @@ pub fn start() {
 /// `hold-start`'s gate: set by the console's `start`.
 static START: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
 
+/// `start noradio`: the hub starts on the absent-radio stub (bring-up).
+static NO_RADIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The console asked to start without the radio.
+pub fn no_radio() -> bool {
+    NO_RADIO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Waits for the console's `start` (feature `hold-start`).
 pub fn wait_start() {
     let mut started = START.0.lock().unwrap();
@@ -76,7 +86,8 @@ fn command(words: &[&str]) -> String {
         [] => String::new(),
         ["help"] => [HELP_HEAD, console::COMMON_HELP, HELP_TAIL].concat(),
         ["hub"] => status_text(),
-        ["start"] => {
+        ["start", rest @ ..] if rest.is_empty() || rest == ["noradio"] => {
+            NO_RADIO.store(rest == ["noradio"], std::sync::atomic::Ordering::Relaxed);
             *START.0.lock().unwrap() = true;
             START.1.notify_all();
             "starting the hub\r\n".into()

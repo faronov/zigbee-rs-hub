@@ -198,6 +198,9 @@ fn token() -> String {
 /// The hub's backend: its ZRHP host on the in-process NCP, or (the NCP did
 /// not start) the absent-radio stub with the reason.
 fn backend(store: hub_store::Store) -> hub_app::Backend {
+    if console::no_radio() {
+        return radio::backend(store, "the radio is held off on the console (`start noradio`)".into());
+    }
     let (rx, tx) = match ncp::start() {
         Ok(ends) => ends,
         Err(why) => {
