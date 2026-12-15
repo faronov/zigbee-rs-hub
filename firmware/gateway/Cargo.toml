@@ -54,6 +54,12 @@ default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-stor
 # compact (hub-app `json-migration`). Not in the lite images (no release
 # before 0.5.0 wrote their data).
 json-migration = ["hub-app/json-migration"]
+# The built-in definition examples (hub-app `examples`), loaded only with
+# PSRAM (`Resources::builtin_catalog`): in the images built with PSRAM
+# support (zrh-donglem, zrh-zbbp), not in those without (zrh-slzb06, the
+# lite edition's zrh-lite, zrh-lite-znp, zrh-gw03, zrh-gw90: ~5.7 KB of
+# flash each).
+examples = ["hub-app/examples"]
 # The network health's extras (hub-app `health-extras`): the NCP's
 # counters and tables, the energy scans and the light scan, a device's
 # hours. In every gateway image, the lite ones too.

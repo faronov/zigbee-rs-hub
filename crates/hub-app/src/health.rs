@@ -4,7 +4,8 @@
 //!
 //! - **Per device** (at most `Resources::health_devices`, the least
 //!   recently heard goes first): a ring of `Resources::health_hours`
-//!   hourly buckets (24 with PSRAM, 6 without; 16 B each) of the LQI and
+//!   hourly buckets (24 with PSRAM, 6 without, 3 in the lite edition;
+//!   16 B each) of the LQI and
 //!   RSSI the coordinator measured on its unicast frames' last hop
 //!   (minimum, average, maximum), route changes (its path in the passive
 //!   map, [`crate::paths`]), rejoins and the confirmed outcomes of the

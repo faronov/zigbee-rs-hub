@@ -21,11 +21,19 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use esp_idf_svc::log::{EspIdfLogFilter, EspIdfLogger};
 use esp_idf_svc::sys;
 use hub_app::{KeptLog, LogRing};
+use hub_core::resources::Resources;
 use log::{Level, Log, Metadata, Record, info};
 
-/// Recent log lines (3 KiB, 2 KiB in a no-PSRAM image; allocated with the
-/// first line).
-pub static LOGS: LogRing = LogRing::new(if cfg!(esp_idf_spiram) { 3 * 1024 } else { 2 * 1024 });
+/// Recent log lines (`Resources::log_ring_bytes` of the image's profile:
+/// 3 KiB with PSRAM, 2 KiB without, 1 KiB in the lite edition's no-PSRAM
+/// images; allocated with the first line).
+pub static LOGS: LogRing = LogRing::new(if cfg!(esp_idf_spiram) {
+    Resources::PSRAM.log_ring_bytes
+} else if cfg!(feature = "lite") {
+    Resources::LITE.log_ring_bytes
+} else {
+    Resources::NO_PSRAM.log_ring_bytes
+});
 
 static ESP: EspIdfLogger<EspIdfLogFilter> = EspIdfLogger::new(EspIdfLogFilter::new());
 

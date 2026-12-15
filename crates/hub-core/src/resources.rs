@@ -65,7 +65,8 @@ pub struct Resources {
     /// `docs/network-health.md`; RAM only): the least recently heard goes
     /// first.
     pub health_devices: usize,
-    /// Hours of link history each of them keeps (16 B an hour): hourly
+    /// Hours of link history each of them keeps (16 B an hour; also the
+    /// window the weak-link reasons are judged over): hourly
     /// LQI/RSSI minimum, average and maximum, route changes, rejoins and
     /// delivery failures; also the NCP counter samples and energy scans
     /// the health page keeps.
@@ -76,6 +77,10 @@ pub struct Resources {
     pub max_devices: Option<usize>,
     /// Frames kept per device for `devices/diagnostics`.
     pub diag_frames: usize,
+    /// Bytes of the recent log lines kept for `hub/logs` (internal heap
+    /// without PSRAM, taken with the first line; the ESP images pick the
+    /// profile's at build time, `zrh_espapp::logs::LOGS`).
+    pub log_ring_bytes: usize,
     /// Bytes all devices' kept frames take together at most (`None`: no
     /// budget): beyond it the device holding the most frames loses its
     /// oldest (`HubConfig::diag_frames_bytes`). Without PSRAM a fixed
@@ -149,6 +154,7 @@ impl Resources {
         max_devices: None,
         diag_frames: 50,
         diag_frames_bytes: None,
+        log_ring_bytes: 3 * 1024,
         cold_cache: None,
         app_stack: 40 * 1024,
         admin_stack: 12 * 1024,
@@ -198,6 +204,7 @@ impl Resources {
         // Every device's 8 frames up to about 15 devices (frames of
         // ~26 B), fewer each beyond.
         diag_frames_bytes: Some(3 * 1024),
+        log_ring_bytes: 2 * 1024,
         // Devices being interviewed or configured, a rejoining one.
         cold_cache: Some(NO_PSRAM_COLD_CACHE),
         // The deepest path tools/check-gateway-stacks.sh finds, with the
@@ -226,7 +233,8 @@ impl Resources {
     /// The lite edition (`docs/lite-edition.md`): the no-PSRAM profile
     /// with Ethernet or Wi-Fi (never both: the station is de-initialised
     /// while Ethernet is up), the ZRHP host core and no MQTT; smaller
-    /// stacks and client budgets, maintenance jobs on threads of their
+    /// stacks, client budgets and diagnostics (frames, log ring, 3 h of
+    /// link history), maintenance jobs on threads of their
     /// own, a 24 KiB margin at peak. The device limit and the joining
     /// guard come from the proxy measurements in that document.
     pub const LITE: Resources = Resources {
@@ -247,10 +255,15 @@ impl Resources {
         // network's).
         passive_paths: LITE_MAX_DEVICES + 8,
         health_devices: LITE_MAX_DEVICES + 8,
+        // Half the no-PSRAM profile's 6 h: 0.10 KB a device instead of
+        // 0.15 (the weak-link reasons are judged over these hours).
+        health_hours: 3,
         cold_cache: Some(LITE_COLD_CACHE),
-        // Every device's 8 frames up to about 10 devices, fewer each
-        // beyond (4 at 20).
-        diag_frames_bytes: Some(2 * 1024),
+        // Every device's 8 frames up to about 5 devices, fewer each
+        // beyond (2 at 20).
+        diag_frames_bytes: Some(1024),
+        // About a dozen recent lines (`hub/logs`).
+        log_ring_bytes: 1024,
         job_worker: false,
         // The deepest paths tools/check-gateway-stacks.sh finds on
         // zrh-lite (tools/zrhp-stacks.sh), with the reserves it keeps:
@@ -482,6 +495,8 @@ mod tests {
         assert_eq!(lite.max_devices, Some(LITE_MAX_DEVICES));
         assert!(lite.cold_cache < base.cold_cache && lite.cold_cache.is_some());
         assert!(lite.join_min_free < base.join_min_free);
+        // Diagnostics near the RAM cap: half the frames' budget and log ring.
+        assert!(lite.diag_frames_bytes < base.diag_frames_bytes && lite.log_ring_bytes < base.log_ring_bytes);
         // The SLZB-06's full Wi-Fi stays Ethernet-only; the lite station is
         // the measured fallback.
         assert_eq!((base.wifi_fallback_min_free, lite.wifi_fallback_min_free), (None, Some(68 * 1024)));
@@ -553,9 +568,9 @@ mod tests {
         assert_eq!((p.health_devices, p.health_hours), (256, 24));
         assert_eq!((n.health_devices, n.health_hours), (NO_PSRAM_MAX_DEVICES + 8, 6));
         // Every profile with a device limit: its devices and 8 more.
-        for r in [n, Resources::LITE, Resources::LITE_ZNP, Resources::LITE_EZSP] {
+        for (r, hours) in [(n, 6), (Resources::LITE, 3), (Resources::LITE_ZNP, 3), (Resources::LITE_EZSP, 3)] {
             let max = r.max_devices.unwrap();
-            assert_eq!((r.health_devices, r.health_hours, r.passive_paths), (max + 8, 6, max + 8));
+            assert_eq!((r.health_devices, r.health_hours, r.passive_paths), (max + 8, hours, max + 8));
         }
     }
 }
