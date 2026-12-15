@@ -187,6 +187,11 @@ pub struct SimZnp {
     busy: u32,
     hold_confirms: bool,
     held: Vec<Frame>,
+    /// Sleepy children: a unicast to one waits in the indirect queue
+    /// ([`Self::indirect`]) until the child polls ([`Self::child_poll`]).
+    sleepy: BTreeSet<u16>,
+    /// The confirms of the frames waiting for a sleepy child's poll.
+    indirect: Vec<(u16, Frame)>,
     stalled: Option<(u8, u8)>,
     mute: bool,
     booting_until: u64,
@@ -227,6 +232,8 @@ impl SimZnp {
             busy: 0,
             hold_confirms: false,
             held: Vec::new(),
+            sleepy: BTreeSet::new(),
+            indirect: Vec::new(),
             stalled: None,
             mute: false,
             booting_until: 0,
@@ -537,6 +544,29 @@ impl SimZnp {
         }
     }
 
+    /// `nwk` is a sleepy child: unicasts to it wait for its poll
+    /// ([`Self::child_poll`]); a reset drops what waits.
+    pub fn set_sleepy(&mut self, nwk: u16, on: bool) {
+        if on {
+            self.sleepy.insert(nwk);
+        } else {
+            self.sleepy.remove(&nwk);
+        }
+    }
+
+    /// Sleepy child `nwk` polls: the frames waiting for it go out and are
+    /// confirmed, oldest first. Z-Stack reports no poll to the host.
+    pub fn child_poll(&mut self, nwk: u16) {
+        let now = self.now;
+        let (mine, rest) = std::mem::take(&mut self.indirect)
+            .into_iter()
+            .partition(|f| f.0 == nwk);
+        self.indirect = rest;
+        for (_, f) in mine {
+            self.out.push_back((now + 1, f));
+        }
+    }
+
     /// The NCP stops answering `(subsystem, id)` (`None`: answers again).
     pub fn stall(&mut self, cmd: Option<(u8, u8)>) {
         self.stalled = cmd;
@@ -834,6 +864,7 @@ impl SimZnp {
         self.resets += 1;
         self.out.clear();
         self.held.clear();
+        self.indirect.clear();
         self.running = false;
         self.dev_state = dev_state::HOLD;
         self.endpoints.clear();
@@ -1251,6 +1282,8 @@ impl SimZnp {
                         };
                         if self.hold_confirms {
                             self.held.push(cb.frame());
+                        } else if unicast && self.sleepy.contains(&dst_nwk) {
+                            self.indirect.push((dst_nwk, cb.frame()));
                         } else {
                             self.later(lat, cb);
                         }

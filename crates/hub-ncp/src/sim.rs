@@ -22,7 +22,7 @@ use zigbee_zrhp::msg::diag::{
 };
 use zigbee_zrhp::msg::firmware::{FwBegin, FwBeginRsp, FwFinishRsp, FwGetSlotsRsp, FwSlot, FwWrite, FwWriteRsp};
 use zigbee_zrhp::msg::network::{
-    EnergyResult, EvtChannelChanged, EvtEnergyScanResult, EvtNetworkState, EvtPermitJoinState, NwkActiveScan, NwkActiveScanRsp, NwkChangeChannel,
+    AckFramePending, EnergyResult, EvtChannelChanged, EvtEnergyScanResult, EvtNetworkState, EvtPermitJoinState, EvtChildPoll, NwkActiveScan, NwkActiveScanRsp, NwkChangeChannel,
     NwkEnergyScan, NwkForm, NwkGetInfoRsp, NwkInit, NwkInitRsp, NwkPermitJoin, NwkSetTxPower, NwkSetTxPowerRsp, ScanResult,
 };
 use zigbee_zrhp::msg::security::{EvtFcCheckpoint, SecGetFrameCountersRsp, SecGetNetworkKeyRsp};
@@ -231,6 +231,13 @@ pub struct SimState {
     pub hold_confirms: bool,
     /// The `EVT_APS_DATA_CONFIRM` payloads held back now.
     pub held_confirms: Vec<Vec<u8>>,
+    /// Sleepy children of the NCP `(ieee, nwk)`: a unicast to one waits in
+    /// the indirect queue ([`Self::indirect`]) until the child polls
+    /// ([`SimNcp::child_poll`]); a reboot drops what waits.
+    pub sleepy: Vec<([u8; 8], u16)>,
+    /// The confirms of the frames waiting for a sleepy child's poll:
+    /// `(child, payload)`.
+    pub indirect: Vec<(u16, Vec<u8>)>,
     /// An injected admitted `EVT_DEVICE_JOINED` other than a secured
     /// rejoin is followed by `EVT_DEVICE_AUTHORIZED` (result 0), as NCP
     /// 0.1.5 sends it at the device's first announcement (the simulated
@@ -519,6 +526,8 @@ impl SimNcp {
             aps_confirm_delay: Duration::from_millis(10),
             hold_confirms: false,
             held_confirms: Vec::new(),
+            sleepy: Vec::new(),
+            indirect: Vec::new(),
             authorize: true,
             paths: Vec::new(),
             route_records: false,
@@ -567,6 +576,40 @@ impl SimNcp {
     /// ([`SimState::hold_confirms`]), oldest first.
     pub fn release_confirms(&self) {
         for p in self.with(|s| std::mem::take(&mut s.held_confirms)) {
+            self.inject_event(ids::EVT_APS_DATA_CONFIRM, p);
+        }
+    }
+
+    /// A sleepy child of the NCP ([`SimState::sleepy`]), also in its child
+    /// table (`DIAG_GET_CHILDREN`) and its `DEVICE` table.
+    pub fn add_sleepy_child(&self, ieee: [u8; 8], nwk: u16) {
+        // Capability: allocate address only (no receiver on when idle).
+        const SLEEPY_CAPABILITY: u8 = 0x80;
+        self.with(|s| {
+            s.sleepy.push((ieee, nwk));
+            s.children.get_or_insert_with(Vec::new).push((ieee, nwk, SLEEPY_CAPABILITY));
+            s.table_devices.push((ieee, nwk, Some(SLEEPY_CAPABILITY)));
+        });
+    }
+
+    /// Sleepy child `nwk` ([`SimState::sleepy`]) polls: `EVT_CHILD_POLL`
+    /// (when [`SimState::child_polls`] is advertised), Frame Pending set
+    /// when a frame waits for it; then the frames waiting for it go out and
+    /// are confirmed, oldest first.
+    pub fn child_poll(&self, nwk: u16) {
+        let (ieee, notify, frames) = self.with(|s| {
+            let ieee = s.sleepy.iter().find(|c| c.1 == nwk).map(|c| Ieee(c.0));
+            let (mine, rest) = std::mem::take(&mut s.indirect).into_iter().partition(|f| f.0 == nwk);
+            s.indirect = rest;
+            (ieee, s.child_polls, mine)
+        });
+        if notify {
+            let pending = if frames.is_empty() { AckFramePending::Clear } else { AckFramePending::Set };
+            if let Action::Event(id, p) = event(&EvtChildPoll::new(nwk, ieee, pending, 0)) {
+                self.inject_event(id, p);
+            }
+        }
+        for (_, p) in frames {
             self.inject_event(ids::EVT_APS_DATA_CONFIRM, p);
         }
     }
@@ -723,6 +766,7 @@ impl SimNcp {
         }
         s.endpoints.clear();
         s.held_confirms.clear();
+        s.indirect.clear();
         s.drop_install_keys();
         if s.manufacturer_code.is_some() {
             s.manufacturer_code = Some(0x0000);
@@ -1335,6 +1379,7 @@ impl SimNcp {
                 let confirm = event(&EvtApsDataConfirm { req_tid: tid, status: st, zb_status, aps_counter: 7, dst_nwk: dst, flags, elapsed_ms: 10 });
                 match confirm {
                     Action::Event(_, p) if s.hold_confirms => s.held_confirms.push(p),
+                    Action::Event(_, p) if s.sleepy.iter().any(|c| c.1 == dst) => s.indirect.push((dst, p)),
                     confirm => actions.push((s.aps_confirm_delay, confirm)),
                 }
                 if req.profile == 0

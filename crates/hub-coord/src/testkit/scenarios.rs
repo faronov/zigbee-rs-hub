@@ -382,9 +382,11 @@ pub fn a_network_the_hub_does_not_own_is_not_brought_up<H: Harness>() {
     }
 }
 
-/// A frame for a sleepy child waits in the NCP until the child polls and
-/// is delivered then; the poll reaches the engine ([`ChildPolls`]); a
-/// deadline bounds the wait for a child that does not poll.
+/// A frame for a sleepy child waits in the NCP's indirect queue until the
+/// child polls and is delivered then; meanwhile a unicast to another
+/// device goes out (the NCP holds the child's frame only); the poll
+/// reaches the engine ([`ChildPolls`]); a deadline bounds the wait for a
+/// child that does not poll.
 pub fn a_sleepy_childs_frame_waits_for_its_poll<H: Harness>() {
     let p = H::PROFILE;
     let mut rig = Rig::<H>::start(Setup {
@@ -396,6 +398,8 @@ pub fn a_sleepy_childs_frame_waits_for_its_poll<H: Harness>() {
     let n0 = rig.h.aps_taken();
     let id = rig.submit(to_sleepy());
     rig.wait("taken by the NCP", |h| h.aps_taken() > n0);
+    let other = rig.submit(unicast(DEVICE));
+    assert_eq!(rig.outcome(other), Terminal::Delivered);
     rig.idle(Duration::from_millis(300));
     assert!(terminal(&rig.log, id).is_none(), "{:#?}", rig.log);
     rig.h.child_polls(SLEEPY_NWK);
