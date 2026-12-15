@@ -238,6 +238,15 @@ impl ZgState {
     }
 }
 
+/// What a group contributes to a list ([`Hub::zg_items`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ZgList {
+    Devices,
+    Entities,
+    States,
+    Groups,
+}
+
 /// `grp:<4 hex>`.
 pub fn group_device_id(id: u16) -> String {
     format!("grp:{id:04x}")
@@ -612,13 +621,35 @@ impl<T: ZigbeeTransport> Hub<T> {
         }))
     }
 
-    /// Records of the group devices that have entities.
-    pub fn zg_device_records(&self) -> Vec<J> {
-        self.zg
-            .groups
-            .iter()
-            .filter_map(|g| self.zg_device_record(&group_device_id(g.id)))
-            .collect()
+    /// What the `n`th group contributes to a list (`kind`): its device
+    /// record, entity records, state messages or group record (the group
+    /// list's piece by piece rendering, `api::SnapshotStream`); `None` past
+    /// the last group.
+    pub(crate) fn zg_items(&self, kind: ZgList, n: usize) -> Option<Vec<J>> {
+        let g = self.zg.groups.get(n)?;
+        let dev = group_device_id(g.id);
+        Some(match kind {
+            ZgList::Devices => self.zg_device_record(&dev).into_iter().collect(),
+            ZgList::Entities => self
+                .zg_build(g, true)
+                .iter()
+                .map(|e| e.record(&dev))
+                .collect(),
+            ZgList::States => {
+                let av = self.group_available(g);
+                self.zg_build(g, false)
+                    .iter()
+                    .map(|e| e.state_msg(&dev, av))
+                    .collect()
+            }
+            ZgList::Groups => vec![self.group_record(g)],
+        })
+    }
+
+    /// The `n`th device's ZDO bindings record (`bindings/list`), `None`
+    /// past the last.
+    pub(crate) fn zg_binding_item(&self, n: usize) -> Option<J> {
+        self.zg.bindings.get(n).map(|b| self.bindings_record(b))
     }
 
     /// Group `g`'s entities, built from the representative member's
@@ -645,16 +676,6 @@ impl<T: ZigbeeTransport> Hub<T> {
             let mut def = EntityDef::new(format!("scene_{}", s.id), Platform::Scene);
             def.name = Some(s.name.clone());
             out.push(group_entity(def));
-        }
-        out
-    }
-
-    /// Entity records of the group entities.
-    pub fn zg_entity_records(&self) -> Vec<J> {
-        let mut out = Vec::new();
-        for g in &self.zg.groups {
-            let dev = group_device_id(g.id);
-            out.extend(self.zg_build(g, true).iter().map(|e| e.record(&dev)));
         }
         out
     }

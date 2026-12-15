@@ -390,9 +390,9 @@ connected); the hub core keeps the Zigbee network and the web page,
 `/api` (503 `psram_missing`) and the console name the image to flash. An
 image built without PSRAM support runs it from internal RAM in the
 experimental no-PSRAM profile (`docs/no-psram.md`; SMLIGHT SLZB-06,
-`firmware/slzb06`, untested board profile). A subscription snapshot is
-sent as fragments of one WebSocket message, each made after the earlier
-ones are sent. Thread stacks and driver allocations always use internal
+`firmware/slzb06`, untested board profile). A subscription snapshot and
+the device, entity and state lists are sent as fragments of one
+WebSocket message, each made after the earlier ones are sent. Thread stacks and driver allocations always use internal
 RAM.
 
 For every candidate, record final app-image size, slot headroom, loaded

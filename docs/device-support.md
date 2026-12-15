@@ -2879,11 +2879,15 @@ code feels familiar:
   - Frames to a client that falls behind its budget (a single message to a
     client with nothing queued always goes) close it: 1013 `too far
     behind` on Linux, the socket on the ESP hubs. The client connects
-    again and subscribes; its new snapshot has what it missed. A snapshot
-    goes as the fragments of one WebSocket message, each made once the
-    earlier ones are sent; the frames that follow it wait behind it within
-    the same budget (so do the device lists of snapshots asked again
-    meanwhile). Clients must take fragmented messages.
+    again and subscribes; its new snapshot has what it missed. A snapshot,
+    and the result of `devices/list`, `entities/list` and
+    `entities/states`, goes as the fragments of one WebSocket message, each
+    made once the earlier ones are sent and none longer than the profile's
+    piece (`snapshot_chunk_bytes`); the hub holds one record at a time,
+    never the whole list. The frames that follow it wait behind it within
+    the same budget (so do the device lists of snapshots and list results
+    asked again meanwhile). The text is the same as one unfragmented
+    message's; clients must take fragmented messages.
   - A request is read only with room for it next to the client's requests
     the hub has not handled yet (`hub/system` `app.inbound`: `queued`
     bytes, `high_water`, `refused` frames). The ESP hubs close a client

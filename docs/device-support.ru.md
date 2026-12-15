@@ -1,5 +1,5 @@
 [English](device-support.md) | **Русский**
-<!-- source: device-support.md sha256:d2aaed611355 -->
+<!-- source: device-support.md sha256:b8bcd3f2b167 -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Исходный
 > документ — спецификация на ~370 КБ. Здесь сохранены все разделы,
@@ -692,6 +692,10 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe`.
 `entities`, `events`, `gp`, `network`, `automations`, …) со снимком и
 `seq`. Запрос маршрутизируется только по верхнему `type`; отдельно
 описаны управление потоком, ограничения размера и порядок событий.
+Снимок и результаты `devices/list`, `entities/list`, `entities/states`
+приходят фрагментами одного сообщения WebSocket (не длиннее
+`snapshot_chunk_bytes` профиля; хаб держит в памяти одну запись, а не
+весь список); текст тот же, что у нефрагментированного сообщения.
 
 ### 14.2 Устройства и сеть
 
