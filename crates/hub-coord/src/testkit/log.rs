@@ -1,12 +1,10 @@
 //! Backend-neutral checks of the coordinator contract (design §2.2) over
-//! the event log a test collected. They use `hub-coord` types only, so
-//! that they can move into `hub_coord::testkit` (plan PR J) and run
-//! against every backend.
+//! the event log a test collected.
 
-use hub_coord::{CoordEvent, Progress, RequestId, SessionEvent, Terminal};
+use crate::{CoordEvent, Progress, RequestId, SessionEvent, Terminal};
 
 /// The epoch of a [`SessionEvent::Up`].
-pub(crate) fn up(ev: &CoordEvent) -> Option<u32> {
+pub fn up(ev: &CoordEvent) -> Option<u32> {
     match ev {
         CoordEvent::Session(s) => match **s {
             SessionEvent::Up { epoch, .. } => Some(epoch),
@@ -17,12 +15,12 @@ pub(crate) fn up(ev: &CoordEvent) -> Option<u32> {
 }
 
 /// A [`SessionEvent::Down`].
-pub(crate) fn down(ev: &CoordEvent) -> bool {
+pub fn down(ev: &CoordEvent) -> bool {
     matches!(ev, CoordEvent::Session(s) if **s == SessionEvent::Down)
 }
 
 /// Where the terminal of `id` is in `log`, and what it is.
-pub(crate) fn terminal(log: &[CoordEvent], id: RequestId) -> Option<(usize, &Terminal)> {
+pub fn terminal(log: &[CoordEvent], id: RequestId) -> Option<(usize, &Terminal)> {
     log.iter().enumerate().find_map(|(i, e)| match e {
         CoordEvent::Done { id: d, t } if *d == id => Some((i, t)),
         _ => None,
@@ -30,7 +28,7 @@ pub(crate) fn terminal(log: &[CoordEvent], id: RequestId) -> Option<(usize, &Ter
 }
 
 /// Where the progress of `id` is in `log`.
-pub(crate) fn progress(log: &[CoordEvent], id: RequestId) -> Option<(usize, Progress)> {
+pub fn progress(log: &[CoordEvent], id: RequestId) -> Option<(usize, Progress)> {
     log.iter().enumerate().find_map(|(i, e)| match e {
         CoordEvent::Progress { id: d, p } if *d == id => Some((i, *p)),
         _ => None,
@@ -38,7 +36,7 @@ pub(crate) fn progress(log: &[CoordEvent], id: RequestId) -> Option<(usize, Prog
 }
 
 /// The first event `pred` holds for.
-pub(crate) fn position(log: &[CoordEvent], pred: impl Fn(&CoordEvent) -> bool) -> Option<usize> {
+pub fn position(log: &[CoordEvent], pred: impl Fn(&CoordEvent) -> bool) -> Option<usize> {
     log.iter().position(pred)
 }
 
@@ -47,7 +45,7 @@ pub(crate) fn position(log: &[CoordEvent], pred: impl Fn(&CoordEvent) -> bool) -
 /// - exactly one terminal per request, none for requests never submitted;
 /// - at most one progress, before the terminal;
 /// - sessions alternate: no second `Up` without a `Down` between.
-pub(crate) fn check(log: &[CoordEvent], submitted: &[RequestId]) -> Result<(), String> {
+pub fn check(log: &[CoordEvent], submitted: &[RequestId]) -> Result<(), String> {
     for id in submitted {
         let terminals = log
             .iter()

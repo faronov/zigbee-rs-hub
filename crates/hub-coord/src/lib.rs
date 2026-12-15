@@ -18,7 +18,9 @@
 //!   and their [`RegistryState`];
 //! - the APS and Green Power types the engine exchanges with the backend
 //!   ([`ApsRequest`], [`ApsIndication`], [`gp`]), re-exported by
-//!   `hub-devices` at their old paths.
+//!   `hub-devices` at their old paths;
+//! - `testkit` (feature `testkit`, tests only): the contract suite every
+//!   backend runs against its simulated NCP.
 
 #![warn(missing_docs)]
 
@@ -33,6 +35,8 @@ pub mod install_code;
 mod owner;
 mod queue;
 mod request;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 pub mod thread;
 pub mod watchdog;
 

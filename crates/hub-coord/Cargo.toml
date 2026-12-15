@@ -12,6 +12,11 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 sha2 = { version = "0.10", default-features = false }
 
+[features]
+# The coordinator contract suite (`testkit`) the backends' tests run
+# against their simulated NCPs. Tests only.
+testkit = []
+
 [lints.rust]
 # `cfg(fuzzing)`: the fuzz targets' builds (`fuzz/`).
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

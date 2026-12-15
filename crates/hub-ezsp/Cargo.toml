@@ -22,6 +22,10 @@ coord = ["dep:hub-coord", "dep:log"]
 # byte pipe with fault injection (tests, later `hubctl --sim`).
 sim = []
 
+[dev-dependencies]
+# The coordinator contract suite (`coord/tests/conformance.rs`).
+hub-coord = { workspace = true, features = ["testkit"] }
+
 [lints.rust]
 # `cfg(fuzzing)`: the entry points of the fuzz targets (`fuzz/`).
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

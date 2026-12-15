@@ -130,8 +130,6 @@
 
 mod admin;
 mod backup;
-#[cfg(test)]
-mod contract;
 mod convert;
 #[cfg(test)]
 mod tests;
