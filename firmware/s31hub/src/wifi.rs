@@ -57,6 +57,7 @@ impl Station {
         self.wifi.set_configuration(&Configuration::Client(conf))?;
         if !self.wifi.is_started()? {
             self.wifi.start()?;
+            crate::coex::wifi_started();
         }
         self.wifi.connect()?;
         self.ssid = ssid.to_string();
