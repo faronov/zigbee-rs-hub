@@ -37,3 +37,6 @@ __pycache__/
 # The ESP32-S31 image: its own workspace, ESP-IDF v6.1.1 (docs/esp32-s31.md)
 /firmware/s31hub/target
 /firmware/s31hub/.embuild
+# The ESP32-C5 spike: its own workspace too (docs/esp32-c5.md)
+/firmware/c5hub/target
+/firmware/c5hub/.embuild

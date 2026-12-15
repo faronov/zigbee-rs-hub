@@ -1,0 +1,26 @@
+[build]
+# The ESP32-C5's HP core is RV32IMAC (no F extension, unlike the S31's
+# riscv32imafc): a tier 3 target, std built here.
+target = "riscv32imac-esp-espidf"
+
+[target.riscv32imac-esp-espidf]
+linker = "ldproxy"
+# As firmware/s31hub: picolibc (ESP-IDF 6), 64-bit time, legacy mangling.
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc", "-Zunstable-options", "-Csymbol-mangling-version=legacy"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+build-std-features = []
+trim-paths = true
+
+[profile.release]
+trim-paths = "all"
+
+[env]
+MCU = "esp32c5"
+# The same ESP-IDF as firmware/s31hub: esp-idf-radio declares the v6.1.1 C
+# API by hand (its src/sys.rs), so the in-process NCP is on v6.1.1 only.
+ESP_IDF_VERSION = "v6.1.1"
+# partitions.csv into esp-idf-sys's CMake project (as firmware/s31hub).
+ESP_IDF_GLOB_C5HUB_BASE = { value = ".", relative = true }
+ESP_IDF_GLOB_C5HUB_PARTITIONS = "partitions.csv"
