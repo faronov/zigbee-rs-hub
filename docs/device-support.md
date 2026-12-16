@@ -1018,7 +1018,7 @@ generic support exposes everything the hub knows of the device, else
 | `interview_incomplete` | — | the interview is in progress, partial or the record imported and not verified yet (`interview` is not `complete`): what the device has is not known |
 | `tuya_ef00` | `endpoint` | the Tuya cluster 0xEF00 (datapoints need a definition, 10) |
 | `mfr_cluster` | `endpoint`, `cluster` | a manufacturer-specific server cluster (0xFC00 and above) |
-| `unmapped_cluster` | `endpoint`, `cluster` | a standard server cluster of a non-ZDO, non-GP endpoint that no generic entity reads, writes or listens to |
+| `unmapped_cluster` | `endpoint`, `cluster` | a standard server cluster of a non-ZDO, non-GP endpoint that no generic entity reads, writes or sends a command to |
 | `mfr_attribute` | `endpoint`, `cluster`, `attribute`, `manufacturer` (absent: the frames had no code) | an attribute the device answered or reported with a manufacturer code, or with an ID ZCL keeps from standard attributes (0x5000–0xFFFC, as Xiaomi's 0xFF01 or Tuya's 0x80xx), outside the clusters above |
 | `reporting_refused` | `cluster` | the device refused Configure Reporting of an attribute an entity shows (5.3: mains devices are polled instead) |
 | `gp_manufacturer` | — | a Green Power device with the manufacturer-specific device ID 0xFE or commands 0xB0–0xBF |
