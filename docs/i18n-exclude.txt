@@ -13,6 +13,3 @@ crates/hub-app/tests/golden/baseline/README.md
 crates/hub-app/tests/golden/*
 crates/hub-devices/tests/fixtures/catalog-2026.11.24/README.md
 crates/hub-devices/tests/fixtures/*
-
-# Draft RFC (#251): pair or exclude it when it lands
-docs/rfc/0002*
