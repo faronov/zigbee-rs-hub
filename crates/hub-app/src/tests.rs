@@ -1680,6 +1680,48 @@ fn reset_backs_up_leaves_and_forms_a_new_network() {
     app.shutdown();
 }
 
+/// The store belongs to another NCP (the hub ran another radio before) and
+/// the connected one holds a network of its own, formed but down: the
+/// ownership is `mismatch`, `network/info` shows the radio's network
+/// state, and `network/reset` leaves it before forming (#294). Also with
+/// the records tagged by another backend (an EZSP stick's before, #295).
+#[test]
+fn reset_replaces_the_formed_down_network_of_another_ncp() {
+    use hub_coord::{BackendKind, OwnerTag};
+    use hub_ncp::store::{Change, Meta};
+    use hub_store::OWNER_KEY;
+    for ezsp_records in [false, true] {
+        let mut store = Store::volatile();
+        store.commit(Change::Meta(Meta { ncp_ieee: [9; 8], ..Default::default() })).unwrap();
+        if ezsp_records {
+            store.kv_put(OWNER_KEY, OwnerTag::new(BackendKind::Ezsp, None).encode().as_bytes()).unwrap();
+        }
+        let r = rig_with(store, |sim| {
+            sim.with(|s| {
+                s.network_state = 1;
+                s.pan_id = 0x4D2;
+                s.ext_pan_id = [0x42; 8];
+                s.channel = 11;
+            })
+        });
+        let app = admin_app(&r, None);
+        let (sid, rx) = session(&app);
+        let info = call(&app, sid, &rx, 1, json!({"type": "network/info"}));
+        let st = |i: &J| (ok(i)["ownership"].as_str().map(str::to_owned), ok(i)["state"].as_str().map(str::to_owned));
+        assert_eq!(st(&info), (Some("mismatch".into()), Some("formed_down".into())), "{info}");
+        assert_eq!(ok(&info)["registry"]["state"], if ezsp_records { "foreign" } else { "unverified" }, "{info}");
+        let f = call(&app, sid, &rx, 2, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "channel": 20}));
+        assert_eq!(ok(&f)["network"]["channel"], 20, "{f}");
+        let leaves = r.sim.state().log.iter().filter(|(id, _)| *id == ids::NWK_LEAVE_RESET).count();
+        assert_eq!(leaves, 1, "the radio's own network was left first");
+        let info = call(&app, sid, &rx, 3, json!({"type": "network/info"}));
+        assert_eq!(st(&info), (Some("owned".into()), Some("up".into())), "{info}");
+        assert_eq!(ok(&info)["registry"]["state"], "owned", "{info}");
+        assert_ne!(r.ncp.store_state().meta.ncp_ieee, [9; 8], "the store is the connected NCP's now");
+        app.shutdown();
+    }
+}
+
 /// Keys leave the hub only with an API token: without one the automatic
 /// backup of `network/reset` is kept (the network is not lost) and only
 /// summarised (as with a token), and `network/backup/last` refuses as
