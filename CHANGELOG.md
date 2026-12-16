@@ -69,6 +69,11 @@ install instructions and the list of merged pull requests. A pre-release
   longer makes Home Assistant (or the page's own next event) look behind
   and get closed.
 
+- **ESP32-S31 hub (development only): no connect error right after a
+  Wi-Fi join.** `wifi set` / `hub/wifi/set` logged `ESP_ERR_WIFI_CONN`
+  because the 30-second retry fired in the same turn as the join's own
+  connect; the retry is now due 30 s after the join (#296).
+
 ## 0.7.1 (2026-12-15)
 
 A fix release for the classic ESP32 boards' online update, with the radio

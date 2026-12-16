@@ -158,6 +158,10 @@ pub fn run(parts: Parts) -> ! {
                 if let Err(e) = r {
                     warn!("Wi-Fi: {ssid:?}: {e}");
                 }
+                // The join's connect is running: the next retry is due 30 s
+                // after it, not in this turn (ESP-IDF refuses a second
+                // connect with ESP_ERR_WIFI_CONN).
+                last_retry = Instant::now();
                 with(|s| s.wifi_ssid = Some(ssid));
             }
             if let Some(s) = &mut sta {
