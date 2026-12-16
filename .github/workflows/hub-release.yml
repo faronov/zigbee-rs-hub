@@ -159,6 +159,7 @@ on:
             - tools/check-s32c1i.sh
             - tools/s32c1i-control/**
             - tools/ci-retry-download.sh
+            - tools/ci-retry-registry.sh
             - .github/actions/**
     workflow_dispatch:
         inputs:
@@ -181,6 +182,13 @@ env:
     # Release builds (firmware/espapp/build.rs): their crash reports name the
     # release's ELF archive. Not for dry runs, whose ELFs are not published.
     ZRH_RELEASE: ${{ github.event_name == 'push' && '1' || '0' }}
+    # The container jobs' helper images from Google's mirror of Docker Hub,
+    # pinned by digest (not Docker Hub's anonymous limits): QEMU's binfmt
+    # handlers, tonistiigi/binfmt qemu-v10.2.3 (ci.yml has the same pin), and
+    # Buildx's builder, moby/buildkit v0.35.2. The image's base is pinned in
+    # firmware/linux/Dockerfile.
+    BINFMT_IMAGE: mirror.gcr.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+    BUILDKIT_IMAGE: mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
 jobs:
     build:
@@ -599,14 +607,23 @@ jobs:
                   done
                   ls -lR image
             - uses: docker/setup-qemu-action@v3
+              with:
+                  image: ${{ env.BINFMT_IMAGE }}
+            # Pulled here with retries (tools/ci-retry-registry.sh); Buildx
+            # takes the local image when its own pull fails.
+            - name: Buildx's builder image
+              run: tools/ci-retry-registry.sh docker pull "$BUILDKIT_IMAGE"
             - uses: docker/setup-buildx-action@v3
+              with:
+                  driver-opts: image=${{ env.BUILDKIT_IMAGE }}
             - name: The image runs (amd64 and, under QEMU, arm64 and arm/v7)
               env:
                   VERSION: ${{ needs.build.outputs.version }}
               run: |
                   set -euo pipefail
                   for p in linux/amd64 linux/arm64 linux/arm/v7; do
-                    docker buildx build --platform "$p" --build-arg "VERSION=$VERSION" --load -t zrh-check -f firmware/linux/Dockerfile image >/dev/null
+                    # The base image's pull retried on a registry failure.
+                    tools/ci-retry-registry.sh docker buildx build --platform "$p" --build-arg "VERSION=$VERSION" --load -t zrh-check -f firmware/linux/Dockerfile image >/dev/null
                     docker run --rm --platform "$p" zrh-check --version
                   done
             - uses: docker/build-push-action@v6
@@ -671,7 +688,15 @@ jobs:
                   done
                   ls -lR image
             - uses: docker/setup-qemu-action@v3
+              with:
+                  image: ${{ env.BINFMT_IMAGE }}
+            # Pulled here with retries (tools/ci-retry-registry.sh); Buildx
+            # takes the local image when its own pull fails.
+            - name: Buildx's builder image
+              run: tools/ci-retry-registry.sh docker pull "$BUILDKIT_IMAGE"
             - uses: docker/setup-buildx-action@v3
+              with:
+                  driver-opts: image=${{ env.BUILDKIT_IMAGE }}
             - name: Tags
               id: tags
               env:
@@ -683,6 +708,12 @@ jobs:
                   [ "$PRERELEASE" = true ] || tags="$tags,$image:latest"
                   echo "tags=$tags" >>"$GITHUB_OUTPUT"
                   echo "image=$image" >>"$GITHUB_OUTPUT"
+            # The build, its base image pulled with retries, into the
+            # builder's cache: the push below only pushes.
+            - name: The image (all platforms, not pushed yet)
+              env:
+                  VERSION: ${{ needs.build.outputs.version }}
+              run: tools/ci-retry-registry.sh docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 --build-arg "VERSION=$VERSION" -f firmware/linux/Dockerfile image
             - uses: docker/login-action@v3
               with:
                   registry: ghcr.io

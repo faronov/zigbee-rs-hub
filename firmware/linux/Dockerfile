@@ -15,7 +15,12 @@
 # device node keeps the host's group, which --group-add gives the user).
 # The Home Assistant add-on (faronov/ha-addons) runs this image as root,
 # with its options in /data/options.json.
-FROM alpine:3.22
+#
+# The base: Docker's official alpine image from its mirror on Amazon ECR
+# Public (the same image index as docker.io/library/alpine), pinned by
+# digest, so that a build is not subject to Docker Hub's anonymous limits
+# and every build starts from the same base.
+FROM public.ecr.aws/docker/library/alpine:3.22.8@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 
 ARG TARGETARCH
 ARG TARGETVARIANT

@@ -8,6 +8,10 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # QEMU's binfmt handlers (docker/setup-qemu-action): tonistiigi/binfmt
+  # qemu-v10.2.3 from Google's mirror of Docker Hub, pinned by digest (not
+  # Docker Hub's anonymous limits; hub-release.yml has the same pin).
+  BINFMT_IMAGE: mirror.gcr.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
 jobs:
   host:
@@ -116,7 +120,7 @@ jobs:
         # The signing round trips (tools/test_sign_manifest.py) must run here, never be skipped.
         env:
           ZRH_REQUIRE_ED25519: "1"
-        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_check_s31_placement.py tools/test_firmware_artifact_diff.py tools/test_manifest_golden.py
+        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_ci_retry_registry.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_check_s31_placement.py tools/test_firmware_artifact_diff.py tools/test_manifest_golden.py
       - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
         run: python3 -m unittest tools/test_passport.py
       # The schema's inventory and recorded session are compared by hub-app's
@@ -333,7 +337,8 @@ jobs:
         run: ZRH_SMOKE_BIN="$PWD/dist/bin/amd64/zigbee-rs-hub" cargo test -p zigbee-rs-hub --test smoke
       - name: Container image (linux/amd64, not pushed)
         run: |
-          docker build -f firmware/linux/Dockerfile --build-arg VERSION=ci -t zigbee-rs-hub:ci dist
+          # The base image's pull retried on a registry failure (tools/ci-retry-registry.sh).
+          tools/ci-retry-registry.sh docker build -f firmware/linux/Dockerfile --build-arg VERSION=ci -t zigbee-rs-hub:ci dist
           docker run --rm zigbee-rs-hub:ci --version
           docker run --rm zigbee-rs-hub:ci --radio sim --check-config | grep -x "data_dir: /data"
           # As an unprivileged user on a new named volume (docs/linux.md, Docker).
@@ -366,6 +371,8 @@ jobs:
       # binfmt for arm64 and arm (tonistiigi/binfmt has no 32-bit MIPS: below).
       - uses: docker/setup-qemu-action@v3
         if: ${{ !startsWith(matrix.arch, 'mips') }}
+        with:
+          image: ${{ env.BINFMT_IMAGE }}
       - name: Smoke test under QEMU (aarch64, armv7; the simulated radio)
         if: ${{ !startsWith(matrix.arch, 'mips') }}
         run: ZRH_SMOKE_BIN="$PWD/dist/zigbee-rs-hub" cargo test -p zigbee-rs-hub --test smoke

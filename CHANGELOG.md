@@ -10,6 +10,10 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **The Linux container image's base is pinned**: Alpine 3.22.8 by digest
+  (the base of the current images; from Docker's official mirror on Amazon
+  ECR Public), and its builds no longer pull from Docker Hub, whose
+  anonymous rate limits failed them. The image's content is unchanged.
 - **The WebSocket API has a machine-readable schema**
   (`api/schema/zrh-api-1.schema.json`, JSON Schema; [docs/api.md](docs/api.md)):
   every frame, all 180 request types with their parameters, the results
