@@ -55,6 +55,9 @@ pub struct Batch {
     pub mode: u8,
     /// Forget the hub's devices the import does not list.
     pub remove_missing: bool,
+    /// The import restored its network over another one: the replaced
+    /// network's NCP-imported devices go ([`JobOut::Replacing`](crate::admin::JobOut::Replacing)).
+    pub replaces: bool,
     /// The app's answer.
     pub done: std::sync::mpsc::Sender<Applied>,
 }

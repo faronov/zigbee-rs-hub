@@ -707,6 +707,11 @@ struct Runner {
     removed: Removed,
     /// Devices the NCP device import added in this process.
     ncp_imported: VecSet<u64>,
+    /// Those of them without a stored record when a replacement of the
+    /// network began ([`JobOut::Replacing`]): the replaced network's,
+    /// dropped once it is replaced, also if their records were written
+    /// meanwhile.
+    replaced_imports: VecSet<u64>,
     /// Unknown states of restored mains devices have been read.
     refreshed: bool,
     /// Permit-join seconds left at the last look.
@@ -883,6 +888,7 @@ impl Runner {
             removed_skipped: 0,
             removed: Removed::default(),
             ncp_imported: VecSet::new(),
+            replaced_imports: VecSet::new(),
             refreshed: false,
             permit_left: 0,
             permit_closed_at: None,
@@ -1080,11 +1086,13 @@ impl Runner {
                     self.import_retry = None;
                     self.import_gen = self.import_gen.wrapping_add(1);
                     self.removed.clear_all();
+                    self.drop_replaced_imports(&[]);
                     // Another network (reset, form, restore, import): its
                     // devices' addresses are new.
                     self.admin.paths.lock().unwrap().clear();
                     self.admin.health.lock().unwrap().clear();
                 }
+                JobOut::Replacing => self.replaced_imports = self.unstored_imports(),
                 JobOut::Import(b) => self.apply_import(*b, now),
             },
             Input::Shutdown => {}
@@ -1112,6 +1120,46 @@ impl Runner {
                 self.removed.clear(ieee);
             }
         }
+    }
+
+    /// The network was replaced: devices the NCP device import added that
+    /// the registry does not hold (records hidden then, or not written yet)
+    /// were the replaced network's, known from its tables only. They go,
+    /// not interviewed at their old addresses on the new network; the
+    /// new network's import, or a join, adds them again. Stored devices
+    /// stay (they must join again), and so do those in `keep` (the
+    /// restored network's, of a `network/import`).
+    pub(super) fn drop_replaced_imports(&mut self, keep: &[u64]) {
+        let mut gone = std::mem::take(&mut self.replaced_imports);
+        for ieee in self.unstored_imports() {
+            gone.insert(ieee);
+        }
+        self.ncp_imported.clear();
+        for ieee in gone {
+            if keep.contains(&ieee) {
+                continue;
+            }
+            let id = hub_devices::hub::zigbee_id(ieee);
+            if self.engine.device(&id).is_none() {
+                continue;
+            }
+            info!("app: {id} was imported from the replaced network's tables: dropped");
+            // Its record, if one was written meanwhile, goes with it.
+            self.engine.forget_device(&id);
+            self.engine.transport.nwk.remove(&ieee);
+        }
+    }
+
+    /// The NCP-imported devices in the engine without a stored record.
+    fn unstored_imports(&self) -> VecSet<u64> {
+        let mut out = VecSet::new();
+        for &ieee in &self.ncp_imported {
+            let id = hub_devices::hub::zigbee_id(ieee);
+            if self.engine.device(&id).is_some() && kv::get(&*self.records, &format!("{}{id}", crate::registry::DEV)).is_none() {
+                out.insert(ieee);
+            }
+        }
+        out
     }
 
     fn after_input(&mut self) {
