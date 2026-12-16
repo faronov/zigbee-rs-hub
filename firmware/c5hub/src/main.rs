@@ -89,6 +89,8 @@ pub fn idf_version() -> String {
 
 fn main() {
     sys::link_patches();
+    #[cfg(feature = "boot-trace")]
+    trace::arm();
     step!(b'A');
     #[cfg(feature = "boot-trace")]
     trace::start_heartbeat();
