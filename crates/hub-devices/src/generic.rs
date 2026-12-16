@@ -390,10 +390,13 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
             }
         }
 
-        // Measurements and power configuration.
+        // Measurements and power configuration. A sleepy end device has a
+        // battery whatever its Basic PowerSource says (a sensor image that
+        // declares a DC source, 0x04): it gets the battery entities too.
+        let battery = input.power == PowerKind::Battery || fp.sleepy();
         for &c in &epd.in_clusters {
             let attrs: &[u16] = match c {
-                cl::POWER_CONFIG if input.power == PowerKind::Battery => &[0x0021, 0x0020],
+                cl::POWER_CONFIG if battery => &[0x0021, 0x0020],
                 cl::POWER_CONFIG => &[],
                 cl::DEVICE_TEMPERATURE => &[0x0000],
                 _ => &[0x0000],
@@ -1437,6 +1440,20 @@ mod tests {
         };
         let v = generic_entities(&fp(&[0x0001, 0x0402], &[], 0x0302), &inp);
         assert!(keys(&v).contains(&"battery"));
+
+        // A sleepy end device declaring a DC source (Basic PowerSource
+        // 0x04, power mains) has a battery too; a mains router does not.
+        let inp = GenericInput {
+            attrs: &a,
+            power: PowerKind::Mains,
+        };
+        let mut sed = fp(&[0x0001, 0x0402], &[], 0x0302);
+        sed.power_source = Some(0x04);
+        sed.rx_on_when_idle = Some(false);
+        assert_eq!(sed.power(), PowerKind::Mains);
+        assert!(keys(&generic_entities(&sed, &inp)).contains(&"battery"));
+        sed.rx_on_when_idle = Some(true);
+        assert!(!keys(&generic_entities(&sed, &inp)).contains(&"battery"));
 
         let a = Attrs::default();
         let inp = GenericInput {
