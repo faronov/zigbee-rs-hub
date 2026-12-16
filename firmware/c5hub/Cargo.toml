@@ -48,7 +48,10 @@ log = "0.4"
 default = ["wifi"]
 wifi = []
 # Bring-up: the hub (and the radio) start only on the console's `start`.
-hold-start = []
+hold-start = ["boot-trace"]
+# Bring-up: boot steps and USB-Serial-JTAG register snapshots in `scratch`
+# (src/trace.rs), read back from flash after a boot that lost the console.
+boot-trace = []
 
 # One zigbee-rs revision in the image, as firmware/s31hub.
 [patch."https://github.com/faronov/zigbee-rs"]

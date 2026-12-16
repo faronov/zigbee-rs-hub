@@ -79,6 +79,8 @@ fn reply(r: Result<String, String>) -> String {
 }
 
 fn command(words: &[&str]) -> String {
+    #[cfg(feature = "boot-trace")]
+    crate::trace::step(b'r');
     if let Some(r) = console::common(words, || settings::get("api_token")) {
         return r;
     }

@@ -99,6 +99,8 @@ pub struct Parts {
 /// Runs the network for the rest of the boot (never returns).
 pub fn run(parts: Parts) -> ! {
     names::init(crate::board::ID);
+    #[cfg(feature = "boot-trace")]
+    crate::trace::step(b'K');
     let events = parts.sys_loop;
     let mut modem = parts.modem;
     let stored = crate::wifi::stored().is_some();
