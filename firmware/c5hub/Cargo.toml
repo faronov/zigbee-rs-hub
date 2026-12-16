@@ -1,0 +1,80 @@
+[package]
+name = "zrh-c5hub"
+version = "0.7.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/faronov/zigbee-rs-hub"
+rust-version = "1.97"
+description = "Spike: zigbee-rs-hub alone on an ESP32-C5 (ESP32-C5-DevKitC-1: one RISC-V core, 384 KB SRAM, 8 MB flash, quad PSRAM): the S31 hub's H4 build (firmware/s31hub: the hub application with the zigbee-rs ZRHP NCP in process on the chip's own 802.15.4 radio, its state in PSRAM, its journals in zbnv, the hub's ZRHP host over an in-memory pipe) on ESP-IDF v6.1.1, the Wi-Fi station as the only network (no Ethernet, no USB host), Wi-Fi/802.15.4 software coexistence with Wi-Fi modem sleep, a USB-Serial-JTAG console and the BOOT button as the link button. Built, not run (docs/esp32-c5.md)"
+publish = false
+
+# A workspace of its own, as firmware/s31hub (ESP-IDF v6.1.1, a RISC-V
+# target: riscv32imac-esp-espidf, the C5 has no F extension). Most of the
+# source is firmware/s31hub's (src/main.rs: `#[path]` modules); this crate
+# has its own main, board, network, console, platform and coexistence.
+[workspace]
+
+[[bin]]
+name = "zrh-c5hub"
+harness = false
+test = false
+
+[dependencies]
+# As firmware/s31hub (the same versions and zigbee-rs revision: its
+# Cargo.lock seeded this one).
+esp-idf-svc = { version = "=0.54.2", features = ["critical-section"] }
+hub-core = { path = "../../crates/hub-core" }
+hub-coord = { path = "../../crates/hub-coord" }
+hub-store = { path = "../../crates/hub-store" }
+hub-ncp = { path = "../../crates/hub-ncp" }
+# The ZRHP backend only: the in-process NCP. No EZSP (no USB host on the
+# C5), no ZNP, no remote radio. The full catalog: `hubdata` has the
+# gateways' map.
+hub-app = { path = "../../crates/hub-app", default-features = false, features = ["zrhp", "catalog-full"] }
+esp-idf-radio = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", features = ["time-driver"] }
+ncp-coordinator-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88" }
+router-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", default-features = false, features = ["centralized-tclk", "global-aps-counter", "ncp-capacity", "green-power-sink"] }
+zigbee-runtime = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", default-features = false }
+zigbee-mac = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", features = ["pan-coordinator", "ncp-capacity"] }
+embedded-storage = "0.3"
+embassy-time = { version = "0.4", default-features = false }
+zrh-espapp = { path = "../espapp", features = ["app", "catalog-full"] }
+serde_json = "1"
+log = "0.4"
+
+[features]
+# The Wi-Fi station is the C5's only network: always built. The feature
+# exists because the shared modules (firmware/s31hub) gate on it.
+default = ["wifi"]
+wifi = []
+# Bring-up: the hub (and the radio) start only on the console's `start`.
+hold-start = ["boot-trace"]
+# Bring-up: boot steps and USB-Serial-JTAG register snapshots in `scratch`
+# (src/trace.rs), read back from flash after a boot that lost the console.
+boot-trace = []
+
+# One zigbee-rs revision in the image, as firmware/s31hub.
+[patch."https://github.com/faronov/zigbee-rs"]
+zigbee-zrhp = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88" }
+zigbee-gp = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88" }
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+esp_idf_sdkconfig_defaults = ["sdkconfig.defaults"]
+
+[profile.release]
+opt-level = "z"
+codegen-units = 1
+debug = true
+lto = "fat"
+
+[profile.dev]
+opt-level = "z"
+debug = true
+
+[profile.dev.package.zopfli]
+opt-level = 3
+[profile.release.package.zopfli]
+opt-level = 3

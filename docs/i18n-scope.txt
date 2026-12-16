@@ -13,6 +13,7 @@ docs/TRANSLATING.md
 # User guides: boards and gateways
 docs/avatto-gw90.md
 docs/dongle-max.md
+docs/esp32-c5.md
 docs/esp32-s31.md
 docs/hmg01-plus.md
 docs/lite-edition.md

@@ -558,7 +558,9 @@ eq(tiCrc(new TextEncoder().encode("123456789")),0xCBF43926);
     /// The Firmware card's note on a hub without `firmware/*` (run in Node
     /// when it is installed): the lite edition's 0.5.0 interim table says
     /// how one USB install moves it to the updater and what the reserved
-    /// region is for; a Linux hub its package; any other the web flasher.
+    /// region is for; a Linux hub its package; a one-slot layout (the
+    /// ESP32-C5 spike) that it updates over USB only; any other the web
+    /// flasher.
     #[test]
     fn firmware_note_explains_how_to_update() {
         let page = include_str!("../web/index.html");
@@ -571,6 +573,7 @@ let t=gfNote({method:"usb",layout:"lite-interim",reserved_kib:896,board:"hmg01-p
 for(const w of["0.5.0 layout","One USB install of 0.6.0 or later","back up first","without USB","896 KiB","updater"])has(t,w);
 has(gfNote({},{mode:"linux"}),"package or container");
 has(gfNote({method:"usb"},{}),"web flasher");
+has(gfNote({method:"usb",layout:"single-slot"},{}),"one app slot");
 "#
         );
         assert!(node(&js, ""), "firmware note");

@@ -71,6 +71,13 @@ class PlacementTests(unittest.TestCase):
                 problems, _ = self.run_check(nm(overrides), listing)
                 self.assertTrue(any(why in p for p in problems), problems)
 
+    def test_the_chip_map_decides_the_regions(self):
+        # The S31 image's sections are outside the ESP32-C5's internal SRAM.
+        problems, _ = placement.check(placement.sections(READELF), placement.symbols(nm()),
+                                      lambda a, b: CLEAN if a == 0x2F000300 else "", *placement.MAPS["esp32c5"])
+        self.assertTrue(any(".iram0.text 0x2f000000" in p and "internal SRAM" in p for p in problems), problems)
+        self.assertTrue(any(".ext_ram.bss" in p and "PSRAM" in p for p in problems), problems)
+
     def test_a_missing_symbol_fails(self):
         text = "\n".join(l for l in nm().splitlines() if "8TX_FRAME" not in l)
         problems, _ = self.run_check(text)

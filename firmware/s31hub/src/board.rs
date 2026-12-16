@@ -97,6 +97,27 @@ pub const RGB_LED: i32 = 60;
 /// ROM loader), active low: the link button (`crate::button`).
 pub const BOOT_BUTTON: i32 = 61;
 
+/// The in-process NCP's chip facts (`crate::ncp`, shared with
+/// firmware/c5hub).
+pub mod inproc {
+    use esp_idf_svc::hal::cpu::Core;
+
+    /// Basic cluster `ModelIdentifier` of the coordinator.
+    pub const MODEL: &str = "ESP32-S31-Hub";
+    /// `SYS_NEGOTIATE.chip`: 13, the ESP32-S31 (as zigbee-rs's S31 NCP image).
+    pub const CHIP: u8 = 13;
+    /// `SYS_GET_INFO.board`.
+    pub const BOARD: &str = "esp32-s31-function-coreboard-1";
+    /// The NCP thread's core: the hub's network, Wi-Fi and ESP-IDF's own
+    /// tasks default to core 0; the radio interrupt is allocated on core 1
+    /// too (`esp_ieee802154_enable` from the NCP thread).
+    pub const CORE: Core = Core::Core1;
+    /// The PHY library's TX power table on the ESP32-S31
+    /// (`bt_bb_get_tx_pwr_table`, read on the lab board: -24..=21 dBm in
+    /// 3 dB steps; zigbee-rs `products/esp32-zigbee-ncp/src/radio.rs`).
+    pub const TX_POWER_RANGE: (i8, i8) = (-24, 21);
+}
+
 /// `hub/system` `board_facts`: what this image takes the board to be.
 pub fn facts() -> J {
     json!({

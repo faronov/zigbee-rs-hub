@@ -1,0 +1,6 @@
+# Bring-up builds with the boot trace (`--features hold-start` or
+# `boot-trace`, src/trace.rs), added with
+#   ESP_IDF_SDKCONFIG_DEFAULTS="$PWD/sdkconfig.defaults;$PWD/sdkconfig.trace"
+# The bootloader's RTC watchdog (9 s) stays armed into the application, so
+# a start that hangs before the trace arms its own watchdog still resets.
+CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE=y

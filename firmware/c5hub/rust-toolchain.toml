@@ -1,0 +1,5 @@
+[toolchain]
+# The same pinned nightly as firmware/s31hub (docs/esp32-s31.md, "Toolchain"):
+# upstream Rust with rust-src for the tier 3 riscv32imac-esp-espidf target.
+channel = "nightly-2026-07-27"
+components = ["rust-src", "clippy", "rustfmt"]
