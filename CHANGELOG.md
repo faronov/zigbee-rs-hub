@@ -42,6 +42,12 @@ install instructions and the list of merged pull requests. A pre-release
   They are now measured first and written into one buffer taken with
   fallible allocation; a result without a block for it is answered
   `no_space` instead of aborting the firmware.
+- **Battery entities for sleepy devices that declare a DC source.** A
+  sleepy end device with Power Configuration gets `battery` and
+  `battery_voltage` (and their reporting) whatever its Basic PowerSource
+  says, once a read or report of them succeeds as for battery devices; before, one declaring a DC source (0x04, such as zigbee-rs's
+  sensor examples) counted as mains and got none. Its `power` is still
+  what it declares; existing entities are unchanged (#256).
 - **No-PSRAM hubs: a network map is no longer in RAM twice.** The map's
   text is sized first and written into one block of its size, and on a
   hub that keeps no map (no PSRAM), it becomes the requester's
