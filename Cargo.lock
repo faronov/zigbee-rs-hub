@@ -5232,6 +5232,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zrh-s3-mg21"
+version = "0.7.1"
+dependencies = [
+ "embuild",
+ "esp-idf-svc",
+ "hub-core",
+ "zrh-gateway",
+]
+
+[[package]]
 name = "zrh-safeboot"
 version = "0.2.1"
 dependencies = [

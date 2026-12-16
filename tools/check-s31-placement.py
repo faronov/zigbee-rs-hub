@@ -6,7 +6,9 @@ the in-process zigbee-rs NCP needs in a particular memory:
   `.iram1.zrs_idf_*`) in `.iram0.text` (internal SRAM), and in their code
   no reference outside internal SRAM other than
   `esp_ieee802154_receive_handle_done` (ESP-IDF's own, in flash: the
-  interrupt is not IRAM-safe in v6.1.1 anyway) and themselves;
+  interrupt is not IRAM-safe in v6.1.1 anyway), `esp_timer_start_once`
+  (the wake-up of a parked PHY future; it must itself be in `.iram0.text`,
+  ESP-IDF's `CONFIG_ESP_TIMER_IN_IRAM`) and themselves;
 - the state they touch (`SHARED`, `TX_FRAME`, `.dram1.zrs_idf_*`) in
   internal SRAM data (`.dram0.data`/`.dram0.bss`);
 - the NCP's composed objects (`ncp::stack::{PROFILE, DEVICE, SECURITY, APP,
@@ -34,6 +36,8 @@ RADIO_DATA = ("SHARED", "TX_FRAME")
 SLOTS = ("PROFILE", "DEVICE", "SECURITY", "APP", "GREEN_POWER", "PORT", "NCP")
 # What a callback may reference besides internal SRAM.
 ALLOWED_OUTSIDE = ("esp_ieee802154_receive_handle_done",)
+# ESP-IDF functions a callback may call when they are in `.iram0.text`.
+ALLOWED_IN_IRAM = ("esp_timer_start_once",)
 # Internal SRAM and PSRAM on the ESP32-S31 (ESP-IDF v6.1.1
 # components/esp_system/ld/esp32s31/memory.ld.in: sram_seg, extern_ram_seg).
 SRAM = (0x2F00_0000, 0x3000_0000)
@@ -135,6 +139,11 @@ def check(secs, syms, disassemble) -> tuple[list[str], list[str]]:
                     continue  # a small constant objdump labels with a CSR name
                 base = label.split("+")[0]
                 if addr <= target < addr + size or base in ALLOWED_OUTSIDE:
+                    continue
+                if base in ALLOWED_IN_IRAM:
+                    if not iram[0] <= target < iram[1]:
+                        problems.append(f"{name} calls {base} at 0x{target:08x}: not in .iram0.text "
+                                        "(CONFIG_ESP_TIMER_IN_IRAM)")
                     continue
                 if any(lo <= target < hi for lo, hi in data.values()):
                     continue

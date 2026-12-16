@@ -283,6 +283,78 @@
       }
     },
     {
+      "id": "s3-mg21",
+      "firmware": "zrh-s3-mg21",
+      "board": "s3-mg21",
+      "variant": null,
+      "profile": "S3_MG21",
+      "edition": "full",
+      "title": "Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini, 4 MB + 2 MB PSRAM, EFR32MG21): zigbee-rs hub on EmberZNet (untested on hardware)",
+      "radio": "an EmberZNet NCP (EZSP 8 to 18) on the E104's EFR32MG21 with hardware flow control (RTS/CTS) at 115 200 Bd, as Egony's firmware for the board; replaced from the hub's web UI through the radio's Gecko bootloader (docs/egony-s3-mg21.md)",
+      "features": [
+        "ezsp",
+        "mqtt",
+        "mqtt-lite",
+        "ota"
+      ],
+      "experimental": true,
+      "hardware_tested": false,
+      "hardware_status": "untested: no unit has run the hub; pins from Egony's V5LAN schematic and the planned harness of the board file",
+      "web_install": true,
+      "usb_erase": true,
+      "note": "Experimental, untested on hardware (docs/egony-s3-mg21.md): the hub on the Egony S3-MG21 coordinator's ESP32-S3FH4R2 Super Mini (4 MB flash, 2 MB quad PSRAM, Wi-Fi only) with the carrier's EFR32MG21 (Ebyte E104) on the EZSP backend. Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (the catalog on demand only); updates through the updater (no TLS in the hub). The MQTT bridge on its own client; the Zigbee device OTA server for images a client streams; the radio's firmware replaced through its Gecko bootloader from the web UI. Radio: an EmberZNet NCP (EZSP 8 to 18) on the E104's EFR32MG21 with hardware flow control (RTS/CTS) at 115 200 Bd, as Egony's firmware for the board; replaced from the hub's web UI through the radio's Gecko bootloader (docs/egony-s3-mg21.md).",
+      "connect": "The V5LAN's USB-C port (CH340C) on the Super Mini's UART0 (GPIO43/44, the ESP_UART header). The harness carries no DTR/RTS reset: hold the Super Mini's BOOT button while you press its RESET button to start the ROM loader, then connect.",
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": {
+        "embedded_psram_mb": [],
+        "size_group": null,
+        "size_group_title": null,
+        "improv_wait_s": 20
+      },
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "4MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "quad",
+      "layout": "safeboot-4mb",
+      "csv": "firmware/hub/partitions-4mb.csv",
+      "app_partition": "app",
+      "app_offset": 917504,
+      "max_app": 3014656,
+      "min_rev_full": 0,
+      "crate": "firmware/s3mg21",
+      "package": "zrh-s3-mg21",
+      "cargo_features": [],
+      "default_features": true,
+      "script": null,
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
+      "target_dir": "target-s3mg21",
+      "sdkconfig": [
+        "firmware/gateway/sdkconfig.defaults",
+        "firmware/s3mg21/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot-s3mg21",
+        "features": [
+          "board-s3mg21"
+        ],
+        "target_dir": "target-safeboot-s3mg21",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 851968,
+        "suffix": "s3mg21"
+      }
+    },
+    {
       "id": "sonoff-dongle-max",
       "firmware": "zrh-donglem",
       "board": "dongle-m",

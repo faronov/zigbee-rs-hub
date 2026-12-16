@@ -53,7 +53,7 @@ class BoardIdTests(unittest.TestCase):
         """The release ids are the images' (boards/images, RFC 0001): a renamed image must not drop its notes."""
         data = json.loads((Path(__file__).resolve().parent.parent / "boards/generated/images.json").read_text())
         ids = {i["id"] for i in data["images"]}
-        for name in ("ZBBP_ID", "GW90_ID", "GW03_ID", "PR2_ID", "PR2_MATTER_ID"):
+        for name in ("ZBBP_ID", "GW90_ID", "GW03_ID", "S3MG21_ID", "PR2_ID", "PR2_MATTER_ID"):
             self.assertIn(getattr(release_notes, name), ids, name)
         self.assertLessEqual(set(release_notes.HMG01_IDS), ids)
         self.assertLessEqual({"sonoff-dongle-max", "sonoff-dongle-max-devtools"}, ids)
@@ -184,6 +184,25 @@ class NotesTests(unittest.TestCase):
         # Neither in the S3 table nor in the HMG-01 Plus's part.
         self.assertNotIn("zrh-gw03", text[:text.index("## eWeLink ZB-GW03")])
         self.assertNotIn("## HamGeek HMG-01 Plus", text)
+
+    def test_the_s3mg21_gets_its_own_part_with_its_s3_files(self):
+        s3mg21 = {"id": "s3-mg21", "firmware": "zrh-s3-mg21", "web_install": True, "usb_erase": True,
+                  "radio": "an EmberZNet NCP (EZSP 8 to 18)", "files": {
+                      "full": entry("zrh-s3-mg21-0.7.2-full.bin", 0), "app": entry("zrh-s3-mg21-0.7.2-app.bin", 0xE0000),
+                      "bootloader": entry("zrh-s3-mg21-0.7.2-bootloader.bin", 0x0),
+                      "partition_table": entry("zrh-s3-mg21-0.7.2-partitions.bin", 0x8000),
+                      "otadata": entry("zrh-s3-mg21-0.7.2-otadata.bin", 0xE000),
+                      "safeboot": entry("zrh-safeboot-0.2.1-s3mg21.bin", 0x10000)}}
+        text = release_notes.notes({**MANIFEST, "boards": MANIFEST["boards"] + [s3mg21]}, CHANGELOG, require=True)
+        part = text[text.index("## Egony S3-MG21"):]
+        part = part[:part.find("\n`tbr-bridge")]
+        self.assertIn("untested on hardware", part.splitlines()[0])
+        for name in ("docs/egony-s3-mg21.md", "EZSP 8 to 18", "CH340C", "BOOT", "zrh-s3-mg21-0.7.2-bootloader.bin` (0x0)",
+                     "zrh-safeboot-0.2.1-s3mg21.bin` (0x10000)", "zrh-s3-mg21-0.7.2-app.bin` (0xE0000)",
+                     "esptool --chip esp32s3", "write-flash 0x0 zrh-s3-mg21-0.7.2-full.bin"):
+            self.assertIn(name, part)
+        # Not in the Thread BR board's table (no merged image).
+        self.assertNotIn("zrh-s3-mg21", text[:text.index("## Egony S3-MG21")])
 
     def test_the_gw90_gets_its_own_part_with_its_16_mb_files(self):
         hmg = {"id": "hmg01-plus-znp", "firmware": "zrh-lite-znp", "edition": "lite", "radio": "z-stack", "files": {

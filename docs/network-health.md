@@ -25,6 +25,10 @@ web UI's chart under a row) are in every image but the **4 MB S3's**
 (`tools/build-hub-firmware.sh --layout 4mb`), which leaves them out for
 its slot: about 14 KB of the image, 2.2 KB of it the web module's.
 
+![The Health tab of a demo network](images/ui/health.png)
+
+*The Health tab (simulated hub, `tools/screenshots.py`).*
+
 ## Per device
 
 Each device the hub knows gets a ring of hourly buckets (16 B each) from

@@ -25,6 +25,19 @@ Settings › Zigbee radio; ZRHP radios on both boards, EmberZNet (EZSP) on
 the Dongle Max; Ethernet recommended, the bridges are unauthenticated plain
 TCP).
 
+## Screenshots
+
+The web UI on a simulated hub, regenerated with `tools/screenshots.py`
+(the Linux daemon with `--radio sim`, demo names, fake network values; the
+Firmware card and the setup page get an ESP32-S3 hub's answers from the
+script, as the Linux daemon has neither).
+
+| | |
+|---|---|
+| [![Devices](docs/images/ui/devices.png)](docs/images/ui/devices.png) **Devices**: the network and every device's entities | [![A device](docs/images/ui/device.png)](docs/images/ui/device.png) **A device**: its controls, configuration and diagnostics |
+| [![Network map](docs/images/ui/map.png)](docs/images/ui/map.png) **Map**: who hears whom, LQI per link ([docs/network-map.md](docs/network-map.md)) | [![Network health](docs/images/ui/health.png)](docs/images/ui/health.png) **Health**: score, links, radio counters, channel energy ([docs/network-health.md](docs/network-health.md)) |
+| [![Firmware update](docs/images/ui/firmware.png)](docs/images/ui/firmware.png) **Settings › Firmware**: the hub's update ([Updating the hub](#updating-the-hub-and-its-radio)) | [![Setup page](docs/images/ui/setup.png)](docs/images/ui/setup.png) **Setup page**: Wi-Fi on the open setup network ([Setup without a network](#setup-without-a-network)) |
+
 ## Hardware
 
 | Hardware | Host | Radio / backend | Image | Install | State |
@@ -37,6 +50,7 @@ TCP).
 | SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | ESP32-S3, 16 MB flash, 8 MB octal PSRAM, Wi-Fi | ESP32-H2, zigbee-rs NCP / ZRHP | `zrh-pr2`; `zrh-pr2-matter` with a Matter bridge (experimental) | USB (web flasher), after a backup | field-tested on one lab unit ([docs/sonoff-zbbridge-pr2.md](docs/sonoff-zbbridge-pr2.md), [docs/matter-bridge.md](docs/matter-bridge.md)) |
 | HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | classic ESP32 (4 or 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) or the zigbee-rs NCP (ZRHP, HMG-01 Plus) | the lite edition: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: the web flasher (an erase install) for the HMG-01 Plus and the GW90-TI; esptool over a UART adapter for the Bridge Pro | experimental: an HMG-01 Plus ran `zrh-lite-znp`, a Bridge Pro ran `zrh-zbbp` 0.6.0 into a PSRAM failure after a software reset (fixed in #201); the GW90-TI untested ([docs/lite-edition.md](docs/lite-edition.md)) |
 | eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x) or 7.4.x (V1.4, 1.9.x) | `zrh-gw03` (the lite edition with the EZSP backend) | USB (debug pads) | untested on hardware ([docs/zb-gw03.md](docs/zb-gw03.md)) |
+| Egony S3-MG21 coordinator (V5LAN with an ESP32-S3FH4R2 Super Mini) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | EFR32MG21 (Ebyte E104): an EmberZNet NCP (EZSP 8–18) with RTS/CTS at 115 200 Bd | `zrh-s3-mg21` (EZSP backend, MQTT, Zigbee OTA for streamed images, the radio's firmware through its Gecko bootloader) | USB (the carrier's CH340C): web flasher or esptool, BOOT held for the ROM loader | untested on hardware ([docs/egony-s3-mg21.md](docs/egony-s3-mg21.md)) |
 
 **EmberZNet radios (EZSP).** Every EZSP host (Linux, the Dongle Max, the
 ZB-GW03, the S31's USB port, `hubctl`) takes EmberZNet 6.7 or newer, EZSP
@@ -285,7 +299,11 @@ catalog's bank slots and the Zigbee OTA image store in its 8 MiB
 `hubdata` (`docs/avatto-gw90.md`). The eWeLink ZB-GW03 (EACHEN ZbBridge
 Pro Ethernet: 4 MB flash, no PSRAM, LAN8720, an EFR32MG21 with EmberZNet
 6.7.8 on V1.2 or 7.4.5 on V1.4; untested) gets the lite edition's EZSP image, `zrh-gw03`,
-with the EZSP backend alone (`docs/zb-gw03.md`). The SONOFF Zigbee Bridge Pro Gen2
+with the EZSP backend alone (`docs/zb-gw03.md`). The Egony S3-MG21 coordinator (an
+ESP32-S3FH4R2 Super Mini with 4 MB flash and 2 MB quad PSRAM on Egony's V5LAN carrier,
+Wi-Fi only, an EFR32MG21 with an EmberZNet NCP; untested) gets `zrh-s3-mg21`, the
+gateway firmware with the EZSP backend alone on the S3's 4 MB safeboot table, with MQTT
+and Zigbee OTA (`docs/egony-s3-mg21.md`). The SONOFF Zigbee Bridge Pro Gen2
 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, an ESP32-H2,
 Wi-Fi only; experimental) gets `tbr-hub` built for its pins, `zrh-pr2`, on
 the same 16 MB table, with the zigbee-rs NCP on its H2
@@ -319,6 +337,7 @@ The application runs on a coordinator backend chosen at build time
 | `zrh-pr2-matter` (SONOFF ZBBridge-PR2, experimental) | `zrh-pr2`'s with `matter-bridge` | `zrh-pr2` with the Matter bridge (rs-matter, test certificates, `docs/matter-bridge.md`); IPv6 (`firmware/hub/sdkconfig.matter`); app version `zrh-pr2-matter-<version>`, release board id `sonoff-zbbridge-pr2-matter` (its own update channel); the only image with Matter (the release script checks every ELF) |
 | `zrh-gw90` (lite edition on 16 MB, AVATTO GW90-TI) | `znp` only (gateway features `lite-znp`, `catalog-full`, `ota-store`) | `zrh-lite-znp`'s app with the full catalog's bank code and the Zigbee OTA image store, for the Z-Stack 3.x.0 coordinator on the CC2652P (`docs/avatto-gw90.md`); the same symbol checks |
 | `zrh-gw03` (lite edition with EZSP, eWeLink ZB-GW03) | `ezsp` only (gateway feature `lite-ezsp` = `lite`, `ezsp-backend`, `gecko-stream`: hub-app `ezsp`, `ota`) | the hub app on an EmberZNet 6.7+ NCP on the EFR32MG21, whose signed firmware it streams through the Gecko bootloader (`docs/zb-gw03.md`); no ZRHP (hub-ncp, zigbee-zrhp), ZNP, MG24 tools (`ncp`, `files`), TI ROM loader, MQTT, TLS or remote-radio code (CI checks the symbols) |
+| `zrh-s3-mg21` (Egony S3-MG21) | `ezsp` only (gateway features `ezsp-backend`, `gecko-stream`, `hubdata`, `safeboot`, `ota`, `health-extras`, `mqtt-lite`, `examples`: hub-app `ezsp`, `ota`) | the hub app with PSRAM on the board's ESP32-S3 (Rust atomics without S32C1I), on an EmberZNet NCP on the EFR32MG21 over UART1 with RTS/CTS, whose firmware it streams through the Gecko bootloader (`docs/egony-s3-mg21.md`); the S3's 4 MB safeboot table, its own updater; no ZRHP (hub-ncp, zigbee-zrhp), ZNP, MG24 tools, TI ROM loader, Ethernet, TLS or remote-radio code (CI checks the symbols) |
 
 ```sh
 cargo test -p hub-app                                                       # ZRHP, OTA store, remote radio (defaults)

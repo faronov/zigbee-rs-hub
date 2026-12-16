@@ -1259,6 +1259,48 @@ fn the_sm011_check_takes_sealed_and_plain_mg21_images() {
 }
 
 #[test]
+fn the_unkeyed_mg21_check_takes_the_1_mib_parts_stack() {
+    // A plain image for an EFR32MG21 with 96 KiB of RAM (the 1 MiB parts):
+    // the SM-011's 64 KiB part refuses its stack pointer, any MG21 takes it.
+    let image = gbl_with(
+        0,
+        &[
+            app(APP_TYPE_ZIGBEE),
+            vectors_prog(0x4000, 0x2001_6000, 0x72D1, 64),
+        ],
+    );
+    let mg21 = Policy::mg21(stream::MAX_FILE);
+    assert_eq!(
+        parse(&image, mg21).unwrap().vectors,
+        Some((0x2001_6000, 0x72D1))
+    );
+    assert_eq!(
+        parse(&image, SM011),
+        Err(GblError::OtherChip {
+            sp: 0x2001_6000,
+            reset: 0x72D1
+        })
+    );
+    // The SM-011's images and sealed ones as before; the MG24's RAM still refused.
+    assert!(parse(&mg21_image(4096), mg21).is_ok());
+    assert!(parse(&sealed_image(20_000), mg21).unwrap().encrypted);
+    let mg24 = gbl_with(
+        0,
+        &[
+            app(APP_TYPE_ZIGBEE),
+            vectors_prog(0x4000, 0x2004_0000, 0x72D1, 64),
+        ],
+    );
+    assert_eq!(
+        parse(&mg24, mg21),
+        Err(GblError::OtherChip {
+            sp: 0x2004_0000,
+            reset: 0x72D1
+        })
+    );
+}
+
+#[test]
 fn a_plain_sm011_image_must_be_the_mg21s() {
     let z = APP_TYPE_ZIGBEE;
     let cases: [(Vec<u8>, GblError); 7] = [

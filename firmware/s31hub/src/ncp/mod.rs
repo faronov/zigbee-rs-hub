@@ -402,6 +402,7 @@ pub fn radio_text() -> String {
         "  tx: started {} done {} failed {} timeouts {}; ed timeouts {}\r\n",
         r.tx_started, r.tx_done, r.tx_failed, r.tx_timeouts, r.ed_timeouts
     );
+    s += &format!("  wakes: {} errors {}\r\n", r.wakes, r.wake_errors);
     s += &format!(
         "  ncp: core {} prio {} passes {} idles {} stack {} of {} B used\r\n",
         running_core(),

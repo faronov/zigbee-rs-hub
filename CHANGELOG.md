@@ -21,6 +21,22 @@ install instructions and the list of merged pull requests. A pre-release
   The web UI's device badge reads "generic, complete" or "generic:
   missing …"; the Home Assistant integration can list only the devices
   that lack something instead of every device without a definition.
+- **New image: `zrh-s3-mg21` for the Egony S3-MG21 coordinator**
+  (experimental, **untested on hardware**;
+  [docs/egony-s3-mg21.md](docs/egony-s3-mg21.md)): Egony's V5LAN carrier
+  with an ESP32-S3FH4R2 Super Mini (4 MB flash, 2 MB quad PSRAM, Wi-Fi)
+  and its Ebyte E104 EFR32MG21 with an EmberZNet NCP (EZSP 8 to 18,
+  RTS/CTS at 115 200 Bd). The gateway firmware with the EZSP backend
+  alone, MQTT (its own client), the Zigbee OTA server for streamed images
+  and the radio's firmware written through its Gecko bootloader (plain
+  EFR32MG21 images, only to an open bootloader), on the S3's 4 MB
+  safeboot table with its own bootloader and updater
+  (`zrh-safeboot-<version>-s3mg21.bin`: `zrh-s3-mg21-` images only, its
+  console on UART0). Release id and update channel `s3-mg21`; the release
+  assets `zrh-s3-mg21-<version>-app.bin`, `-full.bin` and the parts. The
+  web flasher installs it over the carrier's CH340C with an erase (hold
+  BOOT and press RESET for the ROM loader) after asking to confirm the
+  untested board.
 - **The WebSocket API has a machine-readable schema**
   (`api/schema/zrh-api-1.schema.json`, JSON Schema; [docs/api.md](docs/api.md)):
   every frame, all 180 request types with their parameters, the results
@@ -43,6 +59,15 @@ install instructions and the list of merged pull requests. A pre-release
   them (about 5.7 KB of flash each). The images with PSRAM keep them and
   now decode them only when no catalog bank is active (about 90 KB of
   PSRAM no longer taken at the start next to a bank).
+- **ESP32-S31 in-process NCP: the radio no longer polls** (zigbee-rs
+  #111): esp-idf-radio's receive, TX and energy-detect waits park until
+  the radio's callback wakes them, instead of polling every 200 µs. With
+  an idle network the S31's NCP thread went from 85.8 % to 76.2 % of core 1
+  and `esp_timer` from 5.3 % to 0.7 % of core 0; on the single-core
+  ESP32-C5 spike (same NCP code) the two together went from 84 % to 78 %.
+  The rest is the stack's per-pass work with 2 ms receive slices (see
+  docs/esp32-s31.md). The console's `radio` shows the radio's wake-ups. No
+  change to the API.
 ### Fixes
 
 - **ESP32-S31 hub (development only): a removed device no longer stays a
