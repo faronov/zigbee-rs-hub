@@ -10,7 +10,8 @@ use serde_json::{Value as J, json};
 
 use super::heap::peak_and_largest;
 use super::*;
-use crate::api::{ApiServer, Frame};
+use crate::api::{ApiServer, Frame, ServerMessage};
+use crate::hub::zgroups::ZgList;
 use crate::testutil::sim::{Sim, SimDevice};
 use crate::zcl::{TypedValue, ZclType, ZclValue};
 use crate::zdo::LogicalType;
@@ -118,6 +119,27 @@ pub(super) fn network() -> (Hub<MockTransport>, ApiServer, u64) {
         hub.tick(now);
         sim.run(&mut hub, now);
     }
+    // A group of the lights with a scene (a group device and its
+    // entities in the lists), names that are not ASCII.
+    let t = T0 + 10_000;
+    hub.group_create("Кухня", None, true, t).unwrap();
+    let lights: Vec<String> = hub
+        .devices()
+        .filter(|d| d.entities.iter().any(|e| e.r.ep == 11))
+        .map(|d| d.id.clone())
+        .collect();
+    for id in &lights {
+        hub.group_add_member(1, id, 11, t).unwrap();
+    }
+    for k in 0..3 {
+        sim.run(&mut hub, t + k * 10);
+        hub.tick(t + k * 10 + 5);
+    }
+    hub.scene_store(1, None, Some("Вечер 🌙"), t + 100).unwrap();
+    sim.run(&mut hub, t + 100);
+    for id in lights.iter().take(3) {
+        hub.device_mut(id).unwrap().user_name = Some(format!("Лампа «{id}» 💡"));
+    }
     hub.drain_events();
     let mut api = ApiServer::new("heap", "t");
     let (s, _) = api.connect();
@@ -215,14 +237,280 @@ pub(super) fn costs() -> Vec<(&'static str, Cost)> {
 
 /// A reply's text takes one block of its exact size: no request of a
 /// route is larger than its reply (a growing buffer asked for the next
-/// power of two while it held the last). The subscription's pieces are
-/// bounded on their own.
+/// power of two while it held the last). The lists and the snapshot go
+/// piece by piece: no block beyond a piece, and only a piece and one
+/// item's records at a time (before: every record of the list as a
+/// `Value` tree next to its whole text, 711 KB for `entities/list`).
 #[test]
 fn a_reply_takes_no_block_beyond_its_size() {
     for (name, c) in costs() {
-        if name != "subscribe" {
+        match name {
+            "devices/list" | "entities/list" | "entities/states" | "subscribe" => {
+                assert!(c.largest <= PIECE, "{name}: {c:?}");
+                assert!(c.peak < 16 * 1024, "{name}: {c:?}");
+                assert!(c.bytes > 4 * PIECE, "{name}: {c:?}");
+            }
             // A B-tree node of the request or result (~0.6 KB) for a small one.
-            assert!(c.largest <= c.bytes.max(1024), "{name}: {c:?}");
+            _ => assert!(c.largest <= c.bytes.max(1024), "{name}: {c:?}"),
         }
+    }
+}
+
+/// The list requests the streams answer, with their filters.
+fn list_requests(hub: &Hub<MockTransport>) -> Vec<J> {
+    let dev = hub.devices().nth(1).unwrap();
+    let uid = dev.entities[0].uid(&dev.id);
+    vec![
+        json!({"id": 10, "type": "devices/list"}),
+        json!({"id": 11, "type": "entities/list"}),
+        json!({"id": 12, "type": "entities/list", "device": dev.id}),
+        json!({"id": 13, "type": "entities/list", "device": "grp:0001"}),
+        json!({"id": 14, "type": "entities/list", "device": "zb:00"}),
+        json!({"id": 15, "type": "entities/states"}),
+        json!({"id": 16, "type": "entities/states", "uids": [uid, "grp:0001:0:light", "zb:00:1:x"]}),
+        json!({"id": 17, "type": "entities/states", "uids": []}),
+    ]
+}
+
+/// The whole list as the engine built it before it went piece by piece:
+/// every record in one `Value` (the group items as `Hub::zg_items` makes
+/// them, one group at a time).
+fn whole_list(hub: &Hub<MockTransport>, req: &J) -> J {
+    let groups = |kind| {
+        hub.zg_group_ids()
+            .into_iter()
+            .filter_map(move |g| hub.zg_items(kind, g))
+            .flatten()
+    };
+    let device = req["device"].as_str();
+    let uids: Option<Vec<&str>> = req["uids"]
+        .as_array()
+        .map(|a| a.iter().filter_map(J::as_str).collect());
+    match req["type"].as_str().unwrap() {
+        "devices/list" => hub
+            .devices()
+            .map(|d| hub.device_record(d))
+            .chain(groups(ZgList::Devices))
+            .collect(),
+        "entities/list" => hub
+            .devices()
+            .filter(|d| device.is_none_or(|x| x == d.id))
+            .flat_map(|d| d.entities.iter().map(move |e| e.record(&d.id)))
+            .chain(groups(ZgList::Entities).filter(|e| device.is_none_or(|x| e["device"] == x)))
+            .collect(),
+        _ => hub
+            .devices()
+            .flat_map(|d| d.entities.iter().map(move |e| (d, e)))
+            .filter(|(d, e)| {
+                uids.as_ref()
+                    .is_none_or(|u| u.iter().any(|u| e.is(&d.id, u)))
+            })
+            .map(|(d, e)| e.state_msg(&d.id, d.available))
+            .chain(hub.zg_states().into_iter().filter(|s| {
+                uids.as_ref()
+                    .is_none_or(|u| u.iter().any(|x| s["uid"] == *x))
+            }))
+            .collect(),
+    }
+}
+
+/// A list streamed is the same text, byte for byte, as the `result` frame
+/// of the whole list (API 1.x clients see no difference), the group
+/// device and its entities and the filters included.
+#[test]
+fn a_list_streamed_is_the_text_of_the_whole_list() {
+    let (mut hub, mut api, s) = network();
+    for req in list_requests(&hub) {
+        let want = ServerMessage::ok(req["id"].as_u64().unwrap(), whole_list(&hub, &req)).to_text();
+        let got = api.handle_text(&mut hub, s, &req.to_string(), T0 + 60_000);
+        assert_eq!(got, vec![want], "{req}");
+    }
+    // The snapshot's lists are the same records.
+    let sub = json!({"id": 20, "type": "subscribe", "topics": ["devices", "entities"]});
+    let out = api.handle_text(&mut hub, s, &sub.to_string(), T0 + 60_000);
+    let snap: J = serde_json::from_str(&out[1]).unwrap();
+    for (key, ty) in [
+        ("devices", "devices/list"),
+        ("entities", "entities/list"),
+        ("states", "entities/states"),
+    ] {
+        assert_eq!(
+            snap["event"][key],
+            whole_list(&hub, &json!({"type": ty})),
+            "{key}"
+        );
+    }
+    // Not empty: the group and its light, the filters' devices.
+    let mut n = |req: J| -> usize {
+        let t = api.handle_text(&mut hub, s, &req.to_string(), T0 + 60_000);
+        serde_json::from_str::<J>(&t[0]).unwrap()["result"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(
+        n(json!({"id": 1, "type": "entities/list", "device": "grp:0001"})),
+        2
+    );
+    assert_eq!(
+        n(json!({"id": 2, "type": "entities/states", "uids": ["grp:0001:0:light"]})),
+        1
+    );
+    assert_eq!(
+        n(json!({"id": 3, "type": "devices/list"})),
+        DEVICES as usize + 1
+    );
+}
+
+/// Lists that change between the pieces of a snapshot (an earlier group
+/// or entity removed, an earlier group inserted, the device being sent
+/// removed, at every point of the message) are walked by key: no item there before and after the change
+/// is left out, none is sent twice. (Walked by position, a removal skipped
+/// the next item and an insertion repeated one; Home Assistant drops the
+/// entities a snapshot leaves out.)
+#[test]
+fn a_list_changed_between_pieces_skips_and_repeats_nothing() {
+    use std::collections::BTreeSet;
+    const SIZE: usize = 4096;
+    let now = T0 + 60_000;
+    let sub = json!({"id": 1, "type": "subscribe", "topics": ["devices", "entities", "groups"]});
+    let keys = |hub: &Hub<MockTransport>| -> BTreeSet<String> {
+        let uid = |v: &J, k: &str| format!("{k} {}", v[k].as_str().unwrap());
+        let entities = whole_list(hub, &json!({"type": "entities/list"}));
+        let states = whole_list(hub, &json!({"type": "entities/states"}));
+        let groups = hub
+            .zg_group_ids()
+            .into_iter()
+            .map(|g| format!("device {}", crate::hub::zgroups::group_device_id(g)));
+        entities
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| uid(v, "uid"))
+            .chain(
+                states
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| format!("state {}", v["uid"].as_str().unwrap())),
+            )
+            .chain(groups)
+            .collect()
+    };
+    let mut pieces = None;
+    let mut cut = 0;
+    while pieces.is_none_or(|n| cut < n) {
+        for change in ["remove", "insert", "device"] {
+            let (mut hub, mut api, s) = network();
+            for g in [5, 6, 7] {
+                hub.group_create(&format!("g{g}"), Some(g), false, now)
+                    .unwrap();
+            }
+            let before = keys(&hub);
+            let mut frames = api.handle_text_frames(&mut hub, s, &sub.to_string(), now, None);
+            let Some(Frame::Snapshot(mut snap)) = frames.pop() else {
+                panic!("not streamed")
+            };
+            pieces.get_or_insert_with(|| snap.clone().render(&mut hub, now).len().div_ceil(SIZE));
+            let mut text = String::new();
+            let mut k = 0;
+            while let Some((piece, _)) = snap.next_piece(&mut hub, now, SIZE) {
+                text.push_str(&piece);
+                k += 1;
+                if k != cut {
+                    continue;
+                }
+                if change == "insert" {
+                    hub.group_create("g3", Some(3), false, now).unwrap();
+                } else if change == "device" {
+                    // The device whose entities or states the last piece
+                    // ended in (the next one's walk starts afresh).
+                    let at = text.rfind("\"uid\":\"").map(|i| &text[i + 7..]);
+                    let dev = at.and_then(|u| {
+                        hub.devices()
+                            .map(|d| d.id.clone())
+                            .find(|id| u.starts_with(&format!("{id}:")))
+                    });
+                    if let Some(id) = dev {
+                        hub.remove_request(&id, true, None, false, now).unwrap();
+                    }
+                } else {
+                    hub.group_delete(5, true, now).unwrap();
+                    let ids: Vec<String> = hub.devices().map(|d| d.id.clone()).collect();
+                    for id in ids {
+                        let d = hub.device_mut(&id).unwrap();
+                        if d.entities.len() > 1 {
+                            d.entities.remove(0);
+                        }
+                    }
+                }
+            }
+            let after = keys(&hub);
+            let ev: J = serde_json::from_str(&text).unwrap();
+            let mut got = Vec::new();
+            for (list, key, tag) in [
+                ("entities", "uid", "uid"),
+                ("states", "uid", "state"),
+                ("groups", "device", "device"),
+            ] {
+                for v in ev["event"][list].as_array().unwrap() {
+                    got.push(format!("{tag} {}", v[key].as_str().unwrap()));
+                }
+            }
+            let seen: BTreeSet<&String> = got.iter().collect();
+            assert_eq!(
+                seen.len(),
+                got.len(),
+                "cut {cut}, {change}: an item sent twice"
+            );
+            let missing: Vec<&String> = before
+                .intersection(&after)
+                .filter(|k| !seen.contains(k))
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "cut {cut}, {change}: {missing:?} left out"
+            );
+        }
+        cut += 1;
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
+
+    /// Pieces of any sizes are never longer than asked (at least a
+    /// character), cut between characters, and make the whole message.
+    #[test]
+    fn pieces_of_any_size_make_the_whole_message(
+        sizes in proptest::collection::vec(1usize..600, 1..40),
+        which in 0usize..9,
+    ) {
+        thread_local! {
+            static NET: std::cell::RefCell<Option<(Hub<MockTransport>, ApiServer, u64)>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        NET.with(|net| {
+            let mut net = net.borrow_mut();
+            let (hub, api, s) = net.get_or_insert_with(network);
+            let mut reqs = list_requests(hub);
+            reqs.push(json!({"id": 18, "type": "subscribe", "topics": crate::api::TOPICS.iter().filter(|t| **t != "frames").collect::<Vec<_>>()}));
+            let text = reqs[which].to_string();
+            let mut frames = api.handle_text_frames(hub, *s, &text, T0 + 60_000, None);
+            let Some(Frame::Snapshot(snap)) = frames.pop() else { panic!("{text}: not streamed") };
+            let whole = snap.clone().render(hub, T0 + 60_000);
+            let mut snap = snap;
+            let mut text = String::new();
+            let mut k = 0;
+            while let Some((piece, last)) = snap.next_piece(hub, T0 + 60_000, sizes[k % sizes.len()]) {
+                let size = sizes[k % sizes.len()].max(4);
+                assert!(!piece.is_empty() && piece.len() <= size, "{} > {size}", piece.len());
+                text.push_str(&piece);
+                assert_eq!(last, text.len() == whole.len());
+                k += 1;
+            }
+            assert_eq!(text, whole);
+            serde_json::from_str::<J>(&whole).unwrap();
+        });
     }
 }

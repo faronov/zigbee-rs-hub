@@ -40,6 +40,16 @@ install instructions and the list of merged pull requests. A pre-release
   measured on the host: 60 KB peak → 40 KB). Links and routes are capped at
   16 per known device, and 256 more; `notes` says how many were left out.
 
+- **No-PSRAM hubs: device, entity and state lists no longer need the
+  whole list in RAM.** `devices/list`, `entities/list` and
+  `entities/states` built every record as a JSON tree before writing the
+  reply (about 700 KB of heap for 25 devices' 250 entities, measured on
+  the host); they now go as the fragments of one WebSocket message, like
+  the subscription snapshot, one record at a time. No fragment of a list
+  or a snapshot is longer than the profile's piece (3 KiB on the lite
+  edition; before, a device's records or a group list made a piece grow
+  past 14 KB). The text clients receive is unchanged.
+
 ## 0.7.1 (2026-12-15)
 
 A fix release for the classic ESP32 boards' online update, with the radio

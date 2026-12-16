@@ -21,14 +21,26 @@ use crate::vecmap::{VecMap, VecSet};
 pub use messages::*;
 pub use snapshot::SnapshotStream;
 
-/// A frame for a session: text, or a snapshot the sink takes whole
-/// ([`SnapshotStream::render`]) or piece by piece.
+/// A frame for a session: text, or a message the sink takes whole
+/// ([`SnapshotStream::render`]) or piece by piece (a subscription's
+/// snapshot, a device, entity or state list).
 #[derive(Debug)]
 pub enum Frame {
     /// A whole message.
     Text(String),
-    /// The `snapshot` event of a subscription.
+    /// The `snapshot` event of a subscription, or a list result.
     Snapshot(SnapshotStream),
+}
+
+/// The list a request asks for, rendered piece by piece
+/// ([`SnapshotStream::result`]).
+fn list_of(r: &Request) -> Option<snapshot::List> {
+    Some(match r {
+        Request::DevicesList => snapshot::List::Devices,
+        Request::EntitiesList { device } => snapshot::List::Entities(device.clone()),
+        Request::EntitiesStates { uids } => snapshot::List::States(uids.clone()),
+        _ => return None,
+    })
 }
 
 fn one(m: ServerMessage) -> Vec<Frame> {
@@ -496,6 +508,10 @@ impl ApiServer {
                 Err(e) => vec![e],
             };
         }
+        if let Some(list) = list_of(&env.request) {
+            let text = SnapshotStream::result(hub, env.id, list).render(hub, now);
+            return vec![ServerMessage::Text(text)];
+        }
         self.request(hub, s, env, now)
     }
 
@@ -511,6 +527,10 @@ impl ApiServer {
                 Ok((ok, snap)) => vec![Frame::Text(ok.into_text()), Frame::Snapshot(snap)],
                 Err(e) => one(e),
             };
+        }
+        // The lists go piece by piece too: no list of every record in RAM.
+        if let Some(list) = list_of(&env.request) {
+            return vec![Frame::Snapshot(SnapshotStream::result(hub, env.id, list))];
         }
         self.request(hub, s, env, now)
             .into_iter()
@@ -674,7 +694,13 @@ impl ApiServer {
     ) -> Result<J, ApiError> {
         use Request as R;
         Ok(match req {
-            R::Subscribe { .. } | R::Unsubscribe { .. } | R::EntitiesCommand { .. } => J::Null,
+            // Answered before: `handle_frames`, `handle`.
+            R::Subscribe { .. }
+            | R::Unsubscribe { .. }
+            | R::EntitiesCommand { .. }
+            | R::DevicesList
+            | R::EntitiesList { .. }
+            | R::EntitiesStates { .. } => J::Null,
             R::ZclRead(_)
             | R::ZclWrite(_)
             | R::ZclConfigureReporting(_)
@@ -721,11 +747,6 @@ impl ApiServer {
                 };
                 hub.permit_join(duration_s, nwk, include_gp, install_code_only, now)?
             }
-            R::DevicesList => hub
-                .devices()
-                .map(|d| hub.device_record(d))
-                .chain(hub.zg_device_records())
-                .collect(),
             R::DevicesGet { id } if id.starts_with("grp:") => {
                 hub.zg_device_record(&id).ok_or_else(|| missing(&id))?
             }
@@ -795,29 +816,6 @@ impl ApiServer {
                 hub.pin_definition(&id, definition, now)?;
                 json!({"layers": hub.device(&id).map(|d| d.resolution.layers.clone())})
             }
-            R::EntitiesList { device } => hub
-                .devices()
-                .filter(|d| device.as_ref().is_none_or(|x| *x == d.id))
-                .flat_map(|d| d.entities.iter().map(move |e| e.record(&d.id)))
-                .chain(
-                    hub.zg_entity_records()
-                        .into_iter()
-                        .filter(|e| device.as_ref().is_none_or(|x| e["device"] == **x)),
-                )
-                .collect(),
-            R::EntitiesStates { uids } => hub
-                .devices()
-                .flat_map(|d| d.entities.iter().map(move |e| (d, e)))
-                .filter(|(d, e)| {
-                    uids.as_ref()
-                        .is_none_or(|u| u.iter().any(|u| e.is(&d.id, u)))
-                })
-                .map(|(d, e)| e.state_msg(&d.id, d.available))
-                .chain(hub.zg_states().into_iter().filter(|s| {
-                    uids.as_ref()
-                        .is_none_or(|u| u.iter().any(|x| s["uid"] == **x))
-                }))
-                .collect(),
             R::EntitiesRefresh { uid } => {
                 hub.refresh(&uid, now)?;
                 J::Null
