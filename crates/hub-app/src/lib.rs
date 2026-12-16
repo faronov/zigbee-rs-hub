@@ -86,6 +86,17 @@ mod baseline;
 mod tests;
 #[cfg(all(test, feature = "zrhp"))]
 mod tests_baseline;
+// The API schema's inventory and recorded session (docs/api.md): made by
+// the builds with every request family (hubctl's features).
+#[cfg(all(
+    test,
+    feature = "zrhp",
+    feature = "advanced",
+    feature = "ota-store",
+    feature = "catalog-full",
+    feature = "health-extras"
+))]
+mod tests_api_schema;
 #[cfg(all(test, feature = "zrhp"))]
 mod tests_groups;
 #[cfg(all(test, feature = "zrhp"))]

@@ -2725,6 +2725,9 @@ and Translation Table (zigbee-rs `gp-translation`, GP doc §3.8, ZRHP
 
 The device, entity and definition parts of the hub API, and (14.6) network
 and hub maintenance; transport and firmware updates are specified elsewhere.
+The machine-readable schema of every message (JSON Schema, checked
+against the code and against the last release's in CI) and the versioning
+rules: [api.md](api.md).
 
 ### 14.1 Envelope
 
