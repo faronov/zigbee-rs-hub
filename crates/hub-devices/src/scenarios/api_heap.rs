@@ -363,8 +363,8 @@ fn a_list_streamed_is_the_text_of_the_whole_list() {
 }
 
 /// Lists that change between the pieces of a snapshot (an earlier group
-/// or entity removed, an earlier group inserted, at every point of the
-/// message) are walked by key: no item there before and after the change
+/// or entity removed, an earlier group inserted, the device being sent
+/// removed, at every point of the message) are walked by key: no item there before and after the change
 /// is left out, none is sent twice. (Walked by position, a removal skipped
 /// the next item and an insertion repeated one; Home Assistant drops the
 /// entities a snapshot leaves out.)
@@ -400,7 +400,7 @@ fn a_list_changed_between_pieces_skips_and_repeats_nothing() {
     let mut pieces = None;
     let mut cut = 0;
     while pieces.is_none_or(|n| cut < n) {
-        for insert in [false, true] {
+        for change in ["remove", "insert", "device"] {
             let (mut hub, mut api, s) = network();
             for g in [5, 6, 7] {
                 hub.group_create(&format!("g{g}"), Some(g), false, now)
@@ -420,8 +420,20 @@ fn a_list_changed_between_pieces_skips_and_repeats_nothing() {
                 if k != cut {
                     continue;
                 }
-                if insert {
+                if change == "insert" {
                     hub.group_create("g3", Some(3), false, now).unwrap();
+                } else if change == "device" {
+                    // The device whose entities or states the last piece
+                    // ended in (the next one's walk starts afresh).
+                    let at = text.rfind("\"uid\":\"").map(|i| &text[i + 7..]);
+                    let dev = at.and_then(|u| {
+                        hub.devices()
+                            .map(|d| d.id.clone())
+                            .find(|id| u.starts_with(&format!("{id}:")))
+                    });
+                    if let Some(id) = dev {
+                        hub.remove_request(&id, true, None, false, now).unwrap();
+                    }
                 } else {
                     hub.group_delete(5, true, now).unwrap();
                     let ids: Vec<String> = hub.devices().map(|d| d.id.clone()).collect();
@@ -449,7 +461,7 @@ fn a_list_changed_between_pieces_skips_and_repeats_nothing() {
             assert_eq!(
                 seen.len(),
                 got.len(),
-                "cut {cut}, insert {insert}: an item sent twice"
+                "cut {cut}, {change}: an item sent twice"
             );
             let missing: Vec<&String> = before
                 .intersection(&after)
@@ -457,7 +469,7 @@ fn a_list_changed_between_pieces_skips_and_repeats_nothing() {
                 .collect();
             assert!(
                 missing.is_empty(),
-                "cut {cut}, insert {insert}: {missing:?} left out"
+                "cut {cut}, {change}: {missing:?} left out"
             );
         }
         cut += 1;

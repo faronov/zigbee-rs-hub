@@ -310,14 +310,15 @@ impl SnapshotStream {
                     self.next();
                     return;
                 };
-                // A device removed meanwhile: its `device_removed` event follows.
+                // A device removed meanwhile (perhaps with its uids taken):
+                // its `device_removed` event follows.
                 let Some(d) = hub.device(id) else {
-                    self.pos = (n + 1, 0);
+                    self.next_device(n);
                     return;
                 };
                 if per == PerDevice::Record {
                     item(&mut self.first, w, &hub.device_record(d));
-                    self.pos = (n + 1, 0);
+                    self.next_device(n);
                     return;
                 }
                 if !self.keyed {
@@ -325,8 +326,7 @@ impl SnapshotStream {
                     self.keyed = true;
                 }
                 let Some(uid) = self.names.get(k) else {
-                    (self.names, self.keyed) = (Vec::new(), false);
-                    self.pos = (n + 1, 0);
+                    self.next_device(n);
                     return;
                 };
                 self.pos = (n, k + 1);
@@ -416,6 +416,12 @@ impl SnapshotStream {
         if done {
             self.next();
         }
+    }
+
+    /// On to the device after `n`: the uids taken of `n` go.
+    fn next_device(&mut self, n: usize) {
+        self.pos = (n + 1, 0);
+        (self.names, self.keyed) = (Vec::new(), false);
     }
 
     fn next(&mut self) {
