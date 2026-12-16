@@ -46,6 +46,8 @@ mod platform;
 mod radio;
 #[path = "../../s31hub/src/settings.rs"]
 mod settings;
+#[cfg(feature = "boot-trace")]
+mod trace;
 mod wifi;
 
 use std::ffi::CStr;
@@ -56,6 +58,14 @@ use esp_idf_svc::sys;
 use hub_app::{App, AppConfig, CatalogSetup};
 use log::{error, info, warn};
 use zrh_espapp::{alloc, cpanic, cpu};
+
+/// A bring-up trace step (feature `boot-trace`, [`trace`]).
+macro_rules! step {
+    ($t:expr) => {
+        #[cfg(feature = "boot-trace")]
+        trace::step($t);
+    };
+}
 
 #[global_allocator]
 static HEAP: alloc::PreferPsram = alloc::PreferPsram;
@@ -79,8 +89,12 @@ pub fn idf_version() -> String {
 
 fn main() {
     sys::link_patches();
+    step!(b'A');
+    #[cfg(feature = "boot-trace")]
+    trace::start_heartbeat();
     alloc::init();
     cpanic::init();
+    step!(b'B');
     zrh_espapp::logs::init_logger();
     hub_coord::thread::set_namer(cpu::task_name);
     log::log!(
@@ -98,8 +112,11 @@ fn main() {
     if let Some(p) = cpanic::last_panic() {
         warn!("previous boot panicked: {p}");
     }
+    step!(b'C');
     settings::open();
+    step!(b'D');
     boot_report();
+    step!(b'E');
     let sys_loop = match EspSystemEventLoop::take() {
         Ok(l) => l,
         Err(e) => {
@@ -109,14 +126,18 @@ fn main() {
             }
         }
     };
+    step!(b'F');
     coex::apply();
+    step!(b'G');
     // Bring-up: with `hold-start` the console runs first and the hub (with
     // the radio) starts only on its `start`, so a boot that loses the USB
     // console can be bisected.
     if cfg!(feature = "hold-start") {
         console::start();
         info!("hold-start: `start` on the console starts the hub and the radio; {}", memory_report());
+        step!(b'H');
         console::wait_start();
+        step!(b'S');
     }
     if zrh_espapp::resources::app_allowed() {
         let spawned = cpu::like_caller(|| hub_coord::thread::spawn("hub-start", START_STACK, start_hub));
@@ -129,10 +150,12 @@ fn main() {
     } else {
         error!("{}", no_psram());
     }
+    step!(b'I');
     info!("{}", memory_report());
     if !cfg!(feature = "hold-start") {
         console::start();
     }
+    step!(b'J');
     net::run(net::Parts { sys_loop, modem: esp_idf_svc::hal::peripherals::Peripherals::take().ok().map(|p| p.modem) })
 }
 
