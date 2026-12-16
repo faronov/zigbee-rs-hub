@@ -166,4 +166,4 @@ log-warn = ["log/release_max_level_warn"]
 embuild = "0.33"
 
 [package.metadata.esp-idf-sys]
-esp_idf_sdkconfig_defaults = ["firmware/bridge/sdkconfig.defaults", "firmware/hub/sdkconfig.defaults"]
+esp_idf_sdkconfig_defaults = ["firmware/bridge/sdkconfig.defaults", "firmware/hub/sdkconfig.defaults", "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults"]

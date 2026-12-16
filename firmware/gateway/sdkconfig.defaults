@@ -30,8 +30,9 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 # PSRAM for the heap, as in firmware/hub: Rust allocations prefer PSRAM
 # (firmware/hub/src/alloc.rs, shared), C mallocs above 1 KiB and the
 # Wi-Fi/lwIP buffers too; thread stacks stay internal. Without PSRAM the
-# image still boots (IGNORE_NOTFOUND).
-CONFIG_SPIRAM=y
+# image still boots (IGNORE_NOTFOUND). CONFIG_SPIRAM itself is the board's:
+# each image's board fragment (boards/generated/sdkconfig/, RFC 0001), or
+# firmware/gateway/sdkconfig.no-psram for a build without one.
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024

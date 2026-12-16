@@ -1,5 +1,5 @@
 # The 4 MB images (the safeboot table, firmware/hub/partitions-4mb.csv),
-# applied after firmware/hub/sdkconfig.defaults (and sdkconfig.octal) by
+# applied after firmware/hub/sdkconfig.defaults (before the board fragment) by
 # tools/build-hub-firmware.sh. The table has no `coredump` partition, so
 # no core dump writer either (about 15 KB of flash). Crash reports keep
 # the panic handler's record, backtrace and the log before the crash

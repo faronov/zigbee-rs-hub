@@ -33,7 +33,6 @@ target_dir = "target-8mb-opi"
 sdkconfig = [
   "firmware/bridge/sdkconfig.defaults",
   "firmware/hub/sdkconfig.defaults",
-  "firmware/hub/sdkconfig.octal",
 ]
 idf_flash_mb = 4
 csv = "firmware/hub/partitions-8mb.csv"

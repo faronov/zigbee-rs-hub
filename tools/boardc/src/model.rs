@@ -212,7 +212,7 @@ pub enum PsramMode {
     Octal,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PsramPins {
     pub cs: u8,
@@ -690,7 +690,11 @@ pub struct Build {
     /// The Cargo target directory of the release build (another sdkconfig,
     /// another directory).
     pub target_dir: String,
-    /// The crate's `esp_idf_sdkconfig_defaults`, in order.
+    /// The image's own sdkconfig defaults files, in order. Its board
+    /// fragment (the flash, PSRAM and chip revision settings, generated
+    /// under `boards/generated/sdkconfig/`) follows them: the crate's
+    /// `esp_idf_sdkconfig_defaults` or the build's
+    /// `ESP_IDF_SDKCONFIG_DEFAULTS` is this list and then the fragment.
     pub sdkconfig: Vec<String>,
     /// The partition table's CSV: one of the layout's `csv`.
     pub csv: String,

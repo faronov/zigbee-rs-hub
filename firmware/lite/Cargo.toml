@@ -31,4 +31,4 @@ embuild = "0.33"
 
 [package.metadata.esp-idf-sys]
 # The gateway's settings, the no-PSRAM profile's, then the lite edition's.
-esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults"]
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"]

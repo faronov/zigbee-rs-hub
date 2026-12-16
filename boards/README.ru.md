@@ -1,5 +1,5 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:a8ebbb76495b -->
+<!-- source: README.md sha256:910feb817ef0 -->
 
 # Реестр плат
 
@@ -17,7 +17,9 @@ boards/
                 firmware name, edition, manifest texts, crate, target dir, sdkconfig list, updater)
   generated/    images.json: every image resolved against its board, chip and layout, for the
                 release tools and CI; resources.json: hub-core's resource profiles' task stacks, for
-                the stack gates (generated: `cargo run -q --bin boardc -- gen`; never edit)
+                the stack gates; sdkconfig/*.defaults: each image's board fragment, the flash, PSRAM
+                and chip revision settings, last in its sdkconfig list (generated:
+                `cargo run -q --bin boardc -- gen`; never edit)
 ```
 
 Кратко по каталогам: `schema/` — JSON Schemas (генерируются, не редактировать);
@@ -26,7 +28,7 @@ boards/
 Ethernet, светодиоды, кнопка, зуммер, переключатель UART, PTA, присутствующее, но не
 управляемое оборудование, варианты модулей и источник каждого пина); `layouts/` —
 таблицы разделов; `images/` — релизные образы (одна сборка прошивки для одной платы);
-`generated/` — `images.json` и `resources.json` (генерируются, не редактировать).
+`generated/` — `images.json`, `resources.json` и `sdkconfig/*.defaults`: фрагмент платы для каждого образа (настройки flash, PSRAM и ревизии кристалла, последний в его списке sdkconfig); генерируются, не редактировать.
 
 ## Команды
 
