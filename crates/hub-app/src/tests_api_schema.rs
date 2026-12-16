@@ -106,9 +106,8 @@ impl Client {
         f
     }
 
-    /// Sends a request; logs its result and the frames `keep` picks out of
-    /// those before it (events of this request), drops the rest.
-    fn call_keep(&mut self, mut body: J, keep: impl Fn(&J) -> bool) -> J {
+    /// Sends a request and logs its result; other frames are dropped.
+    fn call(&mut self, mut body: J) -> J {
         self.id += 1;
         let id = self.id;
         body["id"] = id.into();
@@ -119,14 +118,35 @@ impl Client {
                 self.log.push(json!({"recv": f.clone()}));
                 return f;
             }
-            if keep(&f) {
-                self.log.push(json!({"recv": f}));
-            }
         }
     }
 
-    fn call(&mut self, body: J) -> J {
-        self.call_keep(body, |_| false)
+    /// [`Client::call`], then the first frame `want` picks, logged after
+    /// the result whichever came first (the session's order does not
+    /// follow the threads' timing).
+    fn call_then(&mut self, mut body: J, what: &str, want: impl Fn(&J) -> bool) -> J {
+        self.id += 1;
+        let id = self.id;
+        body["id"] = id.into();
+        self.send(body);
+        let mut held = None;
+        let result = loop {
+            let f = self.next();
+            if f["type"] == "result" && f["id"] == id {
+                break f;
+            }
+            if held.is_none() && want(&f) {
+                held = Some(f);
+            }
+        };
+        self.log.push(json!({"recv": result.clone()}));
+        match held {
+            Some(f) => self.log.push(json!({"recv": f})),
+            None => {
+                self.wait(what, want);
+            }
+        }
+        result
     }
 
     /// A request the schema refuses on purpose (marked `invalid`).
@@ -241,7 +261,14 @@ fn until(what: &str, mut f: impl FnMut() -> bool) {
 
 /// The topics Home Assistant subscribes to (its `TOPICS`, then `network`,
 /// `automations` and `ota` on hubs that have them).
-const HA_TOPICS: &[&str] = &["devices", "entities", "events", "network", "automations", "ota"];
+const HA_TOPICS: &[&str] = &[
+    "devices",
+    "entities",
+    "events",
+    "network",
+    "automations",
+    "ota",
+];
 
 #[test]
 fn api_session_transcript() {
@@ -345,48 +372,23 @@ fn api_session_transcript() {
 
     c.step("command: the light on, then its state event");
     let uid = format!("{light_id}:11:light");
-    c.call_keep(
+    c.call_then(
         json!({"type": "entities/command", "uid": uid, "command": "turn_on", "params": {}}),
+        "the light's state",
         |f| {
             f["type"] == "event"
                 && f["event"]["topic"] == "entity_state"
                 && f["event"]["uid"] == uid
         },
     );
-    if !c
-        .log
-        .iter()
-        .rev()
-        .take(2)
-        .any(|l| l["recv"]["event"]["topic"] == "entity_state")
-    {
-        c.wait("the light's state", |f| {
-            f["type"] == "event"
-                && f["event"]["topic"] == "entity_state"
-                && f["event"]["uid"] == uid
-        });
-    }
 
-    c.step("permit join: open, its event, close");
-    c.call_keep(
+    c.step("permit join: open and its event, close");
+    c.call_then(
         json!({"type": "network/permit_join", "duration_s": 60, "include_gp": false}),
+        "the permit_join event",
         |f| f["type"] == "event" && f["event"]["topic"] == "permit_join",
     );
-    if !c
-        .log
-        .iter()
-        .rev()
-        .take(2)
-        .any(|l| l["recv"]["event"]["topic"] == "permit_join")
-    {
-        c.wait("the permit_join event", |f| {
-            f["type"] == "event" && f["event"]["topic"] == "permit_join"
-        });
-    }
-    c.call_keep(
-        json!({"type": "network/permit_join", "duration_s": 0}),
-        |f| f["type"] == "event" && f["event"]["topic"] == "permit_join",
-    );
+    c.call(json!({"type": "network/permit_join", "duration_s": 0}));
 
     c.step("refused: unknown request, missing parameter, unknown device, unknown topic");
     c.call_invalid(json!({"type": "nope/x"}));
