@@ -25,6 +25,19 @@ Settings › Zigbee radio; ZRHP radios on both boards, EmberZNet (EZSP) on
 the Dongle Max; Ethernet recommended, the bridges are unauthenticated plain
 TCP).
 
+## Screenshots
+
+The web UI on a simulated hub, regenerated with `tools/screenshots.py`
+(the Linux daemon with `--radio sim`, demo names, fake network values; the
+Firmware card and the setup page get an ESP32-S3 hub's answers from the
+script, as the Linux daemon has neither).
+
+| | |
+|---|---|
+| [![Devices](docs/images/ui/devices.png)](docs/images/ui/devices.png) **Devices**: the network and every device's entities | [![A device](docs/images/ui/device.png)](docs/images/ui/device.png) **A device**: its controls, configuration and diagnostics |
+| [![Network map](docs/images/ui/map.png)](docs/images/ui/map.png) **Map**: who hears whom, LQI per link ([docs/network-map.md](docs/network-map.md)) | [![Network health](docs/images/ui/health.png)](docs/images/ui/health.png) **Health**: score, links, radio counters, channel energy ([docs/network-health.md](docs/network-health.md)) |
+| [![Firmware update](docs/images/ui/firmware.png)](docs/images/ui/firmware.png) **Settings › Firmware**: the hub's update ([Updating the hub](#updating-the-hub-and-its-radio)) | [![Setup page](docs/images/ui/setup.png)](docs/images/ui/setup.png) **Setup page**: Wi-Fi on the open setup network ([Setup without a network](#setup-without-a-network)) |
+
 ## Hardware
 
 | Hardware | Host | Radio / backend | Image | Install | State |

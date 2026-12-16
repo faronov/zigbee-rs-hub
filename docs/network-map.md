@@ -23,6 +23,10 @@ A scan merges the passive map in: its links say which side knows them,
 and the hops only the traffic shows are added (below). The web UI's
 **Actual routes** toggle draws each device's path over the map.
 
+![The Map tab: a scan of a demo network](images/ui/map.png)
+
+*The Map tab after a scan (demo network, `tools/screenshots.py`).*
+
 ## Where the passive map comes from
 
 1. **Route Records.** The coordinator runs as a concentrator: it
