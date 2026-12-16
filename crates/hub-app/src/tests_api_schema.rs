@@ -286,13 +286,31 @@ fn api_session_transcript() {
     let app = App::start(r.ncp.clone(), config());
     assert!(app.wait(T, |s| s.endpoint_registered));
 
-    // A network with the light joined and interviewed, before the client.
+    // The first tick of the ready NCP session done, before the network:
+    // its NCP device import, then the coordinator's manufacturer code (the
+    // tick's last request). A tick before the session was ready leaves
+    // both to the next one, a second later.
     let (sid, rx) = crate::tests::session(&app);
+    let mut n = 0;
+    until("the coordinator's manufacturer code", || {
+        n += 1;
+        let m = crate::tests::call(
+            &app,
+            sid,
+            &rx,
+            n,
+            json!({"type": "network/manufacturer_code"}),
+        );
+        m["result"]["code"].is_string() && m["result"]["code"] == m["result"]["desired"]
+    });
+
+    // A network with the light joined and interviewed, before the client.
+    n += 1;
     let formed = crate::tests::call(
         &app,
         sid,
         &rx,
-        1,
+        n,
         json!({"type": "network/reset", "confirm": "RESET", "channel": 15, "pan_id": 0x1A2B, "ext_pan_id": "00124b0001020304"}),
     );
     crate::tests::ok(&formed);
@@ -309,7 +327,8 @@ fn api_session_transcript() {
         hub_ncp::driver::encode_body(&ev).unwrap(),
     );
     let light_id = format!("zb:{LIGHT:016x}");
-    let mut n = 1;
+    // `complete` once its configure queue is drained, the last op answered
+    // (no later device_updated in the session).
     until("the interview of the light", || {
         n += 1;
         crate::tests::call(
@@ -321,8 +340,6 @@ fn api_session_transcript() {
         )["result"]["interview"]
             == "complete"
     });
-    // Its configure steps done (no later device_updated in the session).
-    std::thread::sleep(Duration::from_millis(300));
 
     let mut c = Client::connect(app.clone());
     c.log
