@@ -229,6 +229,18 @@ DEFS: dict[str, Any] = {
         ),
         "`network/info`, the snapshot's `network`",
     ),
+    "topology": desc(
+        obj(
+            {
+                "nodes": arr(obj({"nwk": U, "ieee": opt(S), "device": opt(DEVICE_ID), "name": opt(S), "type": S}, ("nwk", "type"))),
+                "links": arr(obj({"source": U, "target": U, "lqi": opt(U), "relationship": S}, ("source", "target"))),
+                "routes": arr(obj({"source": U, "dst": U, "next_hop": U, "status": S})),
+                "notes": arr(S),
+            },
+            ("nodes", "links"),
+        ),
+        "A network map (`network/topology`)",
+    ),
     "group": obj(
         {
             "id": U,
@@ -473,7 +485,11 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "network/set_tx_power": R("Sets the NCP's transmit power", {"dbm": I}),
     "network/ncp_log": R("The NCP's log level and forwarding", {"level": ANY}),
     "network/diagnostics": R("NCP counters, frame counters, watchdog", complete=True, result=O),
-    "network/topology": R("The network map (a job; `job_result` has the map)", {"refresh": B, "routes": B}, result=JOB),
+    "network/topology": R(
+        "The network map: a scan (a job; `job_result` has the map), or with `refresh` false the last map (null: none yet)",
+        {"refresh": B, "routes": B},
+        result={"anyOf": [JOB, ref("topology"), {"type": "null"}]},
+    ),
     "network/paths": R("Routes the hub knows"),
     "network/health": R(
         "Network health: score, devices' links (API 1.11)",
@@ -792,17 +808,7 @@ EVENTS: dict[str, dict[str, Any]] = {
 }
 
 # Results of background jobs (`job_result` `result`) by `kind`.
-JOB_RESULTS: dict[str, Any] = {
-    "topology": obj(
-        {
-            "nodes": arr(obj({"nwk": U, "ieee": opt(S), "device": opt(DEVICE_ID), "name": opt(S), "type": S}, ("nwk", "type"))),
-            "links": arr(obj({"source": U, "target": U, "lqi": opt(U), "relationship": S}, ("source", "target"))),
-            "routes": arr(obj({"source": U, "dst": U, "next_hop": U, "status": S})),
-            "notes": arr(S),
-        },
-        ("nodes", "links"),
-    ),
-}
+JOB_RESULTS: dict[str, Any] = {"topology": ref("topology")}
 
 # The subscription topics, with the build feature a topic needs.
 TOPIC_FEATURES: dict[str, str] = {"frames": "advanced"}

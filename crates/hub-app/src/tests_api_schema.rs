@@ -186,6 +186,9 @@ const VOLATILE_KEYS: &[&str] = &[
     "erased_sectors",
     "remaining_s",
     "token",
+    // `hub/system`: the app's counters follow the scenario's timing.
+    "aps",
+    "queued",
 ];
 
 fn mask(v: &mut J) {
@@ -302,8 +305,18 @@ fn api_session_transcript() {
         f["type"] == "event" && f["id"] == sub_id && f["event"]["topic"] == "snapshot"
     });
 
+    c.step("catalog: its own subscription and snapshot");
+    let sub = c.call(json!({"type": "subscribe", "topics": ["catalog"]}));
+    let cat_id = sub["id"].clone();
+    c.wait("the catalog snapshot", |f| {
+        f["type"] == "event" && f["id"] == cat_id && f["event"]["topic"] == "snapshot"
+    });
+
     c.step("status: what the integration asks after the snapshot");
+    c.call(json!({"type": "network/topology", "refresh": false}));
     for ty in [
+        "hub/system",
+        "network/ncp_log",
         "automations/list",
         "catalog/status",
         "catalog/mode/get",

@@ -594,6 +594,113 @@
    ],
    "description": "State message (spec 4.5): the entity's state as Home Assistant takes it"
   },
+  "topology": {
+   "type": "object",
+   "properties": {
+    "nodes": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "nwk": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "ieee": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "device": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "description": "Device ID: `zb:<IEEE, 16 hex digits>`, `gp:<GPD source ID, 8 hex digits>` or `grp:<group, 4 hex digits>`"
+       },
+       "name": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "type": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "nwk",
+       "type"
+      ]
+     }
+    },
+    "links": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "source": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "target": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "lqi": {
+        "type": [
+         "integer",
+         "null"
+        ],
+        "minimum": 0
+       },
+       "relationship": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "source",
+       "target"
+      ]
+     }
+    },
+    "routes": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "source": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "dst": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "next_hop": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "status": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "notes": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "links",
+    "nodes"
+   ],
+   "description": "A network map (`network/topology`)"
+  },
   "topic": {
    "description": "A subscription topic (`x-topics`: the build feature a topic needs)",
    "enum": [
@@ -6434,7 +6541,7 @@
     ]
    },
    "network/topology": {
-    "description": "The network map (a job; `job_result` has the map)",
+    "description": "The network map: a scan (a job; `job_result` has the map), or with `refresh` false the last map (null: none yet)",
     "type": "object",
     "properties": {
      "id": {
@@ -7698,20 +7805,30 @@
     "type": "object"
    },
    "network/topology": {
-    "type": "object",
-    "properties": {
-     "job": {
-      "type": "integer",
-      "minimum": 0
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "job": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "kind": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "job"
+      ],
+      "description": "A background job started: its `job_result` follows"
      },
-     "kind": {
-      "type": "string"
+     {
+      "$ref": "#/$defs/topology"
+     },
+     {
+      "type": "null"
      }
-    },
-    "required": [
-     "job"
-    ],
-    "description": "A background job started: its `job_result` follows"
+    ]
    },
    "ota/devices/list": {
     "type": "array"
@@ -7742,110 +7859,7 @@
   },
   "job_results": {
    "topology": {
-    "type": "object",
-    "properties": {
-     "nodes": {
-      "type": "array",
-      "items": {
-       "type": "object",
-       "properties": {
-        "nwk": {
-         "type": "integer",
-         "minimum": 0
-        },
-        "ieee": {
-         "type": [
-          "string",
-          "null"
-         ]
-        },
-        "device": {
-         "type": [
-          "string",
-          "null"
-         ],
-         "description": "Device ID: `zb:<IEEE, 16 hex digits>`, `gp:<GPD source ID, 8 hex digits>` or `grp:<group, 4 hex digits>`"
-        },
-        "name": {
-         "type": [
-          "string",
-          "null"
-         ]
-        },
-        "type": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "nwk",
-        "type"
-       ]
-      }
-     },
-     "links": {
-      "type": "array",
-      "items": {
-       "type": "object",
-       "properties": {
-        "source": {
-         "type": "integer",
-         "minimum": 0
-        },
-        "target": {
-         "type": "integer",
-         "minimum": 0
-        },
-        "lqi": {
-         "type": [
-          "integer",
-          "null"
-         ],
-         "minimum": 0
-        },
-        "relationship": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "source",
-        "target"
-       ]
-      }
-     },
-     "routes": {
-      "type": "array",
-      "items": {
-       "type": "object",
-       "properties": {
-        "source": {
-         "type": "integer",
-         "minimum": 0
-        },
-        "dst": {
-         "type": "integer",
-         "minimum": 0
-        },
-        "next_hop": {
-         "type": "integer",
-         "minimum": 0
-        },
-        "status": {
-         "type": "string"
-        }
-       }
-      }
-     },
-     "notes": {
-      "type": "array",
-      "items": {
-       "type": "string"
-      }
-     }
-    },
-    "required": [
-     "links",
-     "nodes"
-    ]
+    "$ref": "#/$defs/topology"
    }
   },
   "event_body": {
