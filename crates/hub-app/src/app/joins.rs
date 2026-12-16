@@ -184,6 +184,12 @@ impl Runner {
             a.removed = gone.len();
         }
         a.groups = self.engine.zg_merge_groups(&b.groups, now);
+        if b.replaces {
+            // Before the forced flush below stores them: the replaced
+            // network's NCP-imported devices the import does not list.
+            let keep: Vec<u64> = b.devices.iter().map(|d| d.ieee).collect();
+            self.drop_replaced_imports(&keep);
+        }
         let errors = self.registry.errors;
         self.registry.flush(&*self.records, &mut self.engine, now, true);
         self.note_unsaved();

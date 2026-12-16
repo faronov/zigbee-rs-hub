@@ -1198,3 +1198,58 @@ fn an_imported_old_ikea_remote_is_heard_through_its_bind_group() {
         rig.finish();
     }
 }
+
+/// ZRHP: a device imported from the NCP's tables while the records were
+/// another backend's (never stored) belongs to the network an import
+/// replaces: it is dropped before the import's forced registry flush, so
+/// no record of it is written and it is not interviewed on the restored
+/// network; the imported devices stay (#303).
+#[test]
+fn an_import_over_another_network_drops_its_ncp_imported_devices() {
+    let r = crate::tests::rig(Store::volatile());
+    let start = |r: &crate::tests::Rig| {
+        let app = App::start(r.ncp.clone(), cfg());
+        assert!(app.wait(T, |s| s.endpoint_registered));
+        app
+    };
+    let app = start(&r);
+    let (sid, rx) = session(&app);
+    crate::tests::form(&app, sid, &rx, 17);
+    app.shutdown();
+    // The records became an EZSP stick's, the radio switched back: the
+    // NCP still lists a child of its own network.
+    r.ncp
+        .with_store(|s| s.kv_put(OWNER_KEY, OwnerTag::new(BackendKind::Ezsp, None).encode().as_bytes()))
+        .unwrap();
+    let old: u64 = 0x00158d0001a2b3c4;
+    r.sim.with(|s| s.table_devices = vec![(old.to_le_bytes(), 0x4C21, Some(0x80))]);
+    let resumes = r.ncp.status().resumes;
+    r.sim.reboot();
+    assert!(r.ncp.wait_status(T, |s| s.resumes > resumes));
+    let app = start(&r);
+    assert!(app.wait(T, |s| s.imported == 1 && s.devices == 1), "{:?}", app.status());
+    let (sid, rx) = session(&app);
+    assert_eq!(info(&app, sid, &rx)["registry"]["state"], "foreign");
+    let doc = document(sim_ieee(Kind::Zrhp));
+    let res = ok(&call(
+        &app,
+        sid,
+        &rx,
+        1,
+        json!({"type": "network/import", "document": doc, "force": true, "confirm": true}),
+    ))
+    .clone();
+    assert_eq!(
+        (res["network"]["action"].as_str(), res["stored"].as_bool()),
+        (Some("restored"), Some(true)),
+        "{res}"
+    );
+    let old_id = "zb:00158d0001a2b3c4";
+    let gone = call(&app, sid, &rx, 2, json!({"type": "devices/get", "device": old_id}));
+    assert_eq!(gone["error"]["code"], "not_found", "{gone}");
+    assert_eq!(ok(&device(&app, sid, &rx))["name"], "Desk plug");
+    thread::sleep(Duration::from_millis(2 * crate::registry::FLUSH_MS));
+    assert_eq!(r.ncp.with_store(|s| s.kv_get(&format!("dev/{old_id}"))), None, "no record of it");
+    assert!(r.ncp.with_store(|s| s.kv_get(&format!("dev/{PLUG_ID}"))).is_some());
+    app.shutdown();
+}

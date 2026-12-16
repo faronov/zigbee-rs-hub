@@ -464,6 +464,49 @@ fn an_undecodable_record_is_listed_and_removed_with_force() {
     app.shutdown();
 }
 
+/// A device imported from the NCP's tables while the records were another
+/// backend's (not stored: the records are read-only) belongs to the network
+/// it was imported from: `network/reset` drops it with that network, and
+/// the hub does not interview it on the new one (#303).
+#[test]
+fn a_reset_drops_the_devices_imported_from_the_replaced_network() {
+    use hub_coord::{BackendKind, OwnerTag};
+    use hub_store::OWNER_KEY;
+    let r = rig(Store::volatile());
+    let app = admin_app(&r, None);
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 17);
+    app.shutdown();
+    // The records became an EZSP stick's (its network/adopt), the radio
+    // switched back: the NCP still lists a child.
+    r.ncp.with_store(|s| s.kv_put(OWNER_KEY, OwnerTag::new(BackendKind::Ezsp, None).encode().as_bytes())).unwrap();
+    r.sim.with(|s| s.table_devices = vec![(DEV.to_le_bytes(), 0x4C21, Some(0x80))]);
+    let resumes = r.ncp.status().resumes;
+    r.sim.reboot();
+    assert!(r.ncp.wait_status(T, |s| s.resumes > resumes));
+    let app = admin_app(&r, None);
+    assert!(app.wait(T, |s| s.imported == 1 && s.devices == 1), "{:?}", app.status());
+    let (sid, rx) = session(&app);
+    let info = call(&app, sid, &rx, 1, json!({"type": "network/info"}));
+    assert_eq!(ok(&info)["registry"]["state"], "foreign", "{info}");
+    let zdo_to_old = |from: usize| {
+        r.sim.state().aps[from..].iter().any(|p| {
+            let req: zigbee_zrhp::msg::data::ApsDataRequest =
+                zigbee_zrhp::codec::Wire::read(&mut zigbee_zrhp::codec::Reader::new(p)).unwrap();
+            req.profile == 0 && p.windows(2).any(|w| w == 0x4C21u16.to_le_bytes())
+        })
+    };
+    ok(&call(&app, sid, &rx, 2, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "channel": 20})));
+    let after = r.sim.state().aps.len();
+    let gone = app.wait(T, |s| s.devices == 0);
+    let list = call(&app, sid, &rx, 3, json!({"type": "devices/list"}));
+    assert!(gone, "the replaced network's device is dropped: {list}");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!zdo_to_old(after), "nothing is sent to the replaced network's address");
+    assert_eq!(app.status().devices, 0);
+    app.shutdown();
+}
+
 #[test]
 fn devices_joined_before_the_hub_are_imported_from_the_ncp() {
     let r = rig(Store::volatile());

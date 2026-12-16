@@ -447,6 +447,7 @@ impl Admin {
                 b.kept = keep_or_last(&*records, &b, ext_pan_id, key_id)?;
                 previous = Some(b);
             }
+            out(JobOut::Replacing);
             let replaced = replace(&*net, &*records, || {
                 // NcpNv: the network the NCP stores goes first, then the
                 // records are tagged with the backup's network (as for
@@ -604,6 +605,7 @@ impl Admin {
                 b.kept = KEPT_REPLACED;
                 backup = Some(b);
             }
+            out(JobOut::Replacing);
             let formed = replace(&*net, &*records, || {
                 if adopt {
                     net.bring_up_stored().map_err(|e| ncp_error("adopt", e))?;

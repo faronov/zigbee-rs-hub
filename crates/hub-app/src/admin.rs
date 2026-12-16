@@ -169,6 +169,9 @@ pub enum JobOut {
     Reply(SessionId, String),
     /// A `network` topic event.
     Event(J),
+    /// The NCP's network is about to be replaced (before
+    /// [`Reimport`](Self::Reimport), which follows only if it was).
+    Replacing,
     /// The NCP's network was replaced: import its devices again.
     Reimport,
     /// A restored backup's groups (`metadata.internal.zigbee_rs.groups`)

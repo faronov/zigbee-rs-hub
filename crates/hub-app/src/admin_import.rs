@@ -667,6 +667,7 @@ impl Admin {
                     b.kept = keep_or_last(&*records, &b, ext_pan_id, key_id)?;
                     previous = Some(b);
                 }
+                out(JobOut::Replacing);
                 let replaced = replace(&*net, &*records, || {
                     if ncp_nv && network_state(&*net) != NetState::None {
                         net.leave_reset(false).map_err(|e| ncp_error("leave/reset", e))?;
@@ -698,7 +699,7 @@ impl Admin {
             let changed = kept || ieee_now != Some(coordinator_ieee);
             let mode = o.reconfigure.mode(changed);
             let (tx, rx) = mpsc::channel();
-            out(JobOut::Import(Box::new(migrate::Batch { devices, groups, mode, remove_missing: o.remove_missing, done: tx })));
+            out(JobOut::Import(Box::new(migrate::Batch { devices, groups, mode, remove_missing: o.remove_missing, replaces: !same, done: tx })));
             let Ok(applied) = rx.recv_timeout(APPLY_WAIT) else {
                 let e = ApiError::new("timeout", if same {
                     "the devices were not taken in time: import again"

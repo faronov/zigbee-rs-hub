@@ -64,6 +64,15 @@ install instructions and the list of merged pull requests. A pre-release
   measured on the host: 60 KB peak → 40 KB). Links and routes are capped at
   16 per known device, and 256 more; `notes` says how many were left out.
 
+- **A replaced network's imported devices go with it.** Devices the hub
+  imported from the NCP's tables without storing them (for example while
+  its records were another backend's, after switching radios) stayed after
+  `network/reset`, `network/form`, `network/restore`, `network/adopt` or
+  `network/import` over another network,
+  and the hub interviewed them at their old addresses on the new network.
+  They are now dropped with the replaced network (the new network's
+  import or a join adds them again); stored devices stay as before (#303).
+
 - **No-PSRAM hubs: device, entity and state lists no longer need the
   whole list in RAM.** `devices/list`, `entities/list` and
   `entities/states` built every record as a JSON tree before writing the

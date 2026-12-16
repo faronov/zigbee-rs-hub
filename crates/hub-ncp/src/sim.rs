@@ -1165,6 +1165,11 @@ impl SimNcp {
             }
             ids::NWK_LEAVE_RESET => {
                 s.drop_install_keys();
+                // The network's tables go with it.
+                s.table_devices.clear();
+                if let Some(c) = &mut s.children {
+                    c.clear();
+                }
                 s.network_state = 0;
                 s.pan_id = 0;
                 s.ext_pan_id = [0; 8];
