@@ -11,7 +11,8 @@ device-support 14.6):
   first (`hub_app::topology`). It shows who hears whom and how well, but it
   costs airtime (two requests per router and page, up to 150 s), sleepy
   devices answer nothing, and a router's tables say where a frame *could*
-  go, not where it went.
+  go, not where it went. A map takes at most 16 links and 16 routes per
+  device the hub knows, and 256 more; `notes` counts any it left out.
 - **Passive map**, `network/paths` (API 1.9): the path each device's
   frames actually took to the coordinator, learned from traffic the
   coordinator receives anyway (`hub_app::paths`). No airtime, always as

@@ -1,5 +1,5 @@
 [English](device-support.md) | **Русский**
-<!-- source: device-support.md sha256:06370bd843b6 -->
+<!-- source: device-support.md sha256:d2aaed611355 -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Исходный
 > документ — спецификация на ~370 КБ. Здесь сохранены все разделы,
@@ -738,6 +738,9 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 `hub/system`, `hub/logs`, `hub/crash*`, `hub/time*`, `hub/developer/set`,
 `hub/wifi/set`, `hub/token/rotate`, `hub/link/start` (кнопка привязки,
 API 1.12), `hub/reboot`, `hub/identify`, `hub/mode/set`, `hub/radio*`.
+Карта (`topology`) берёт не больше 16 связей и 16 маршрутов на известное
+устройство и ещё 256; пропущенные считаются в `notes`
+([network-map.md](network-map.ru.md)).
 Подробные поля `hub/system` (память, хранилище, сбои) и правила
 подтверждений (`confirm`) — в английской версии.
 

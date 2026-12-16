@@ -248,8 +248,50 @@ struct RouteRow {
     status: u8,
 }
 
-fn add_link(links: &mut Vec<Link>, from: u16, e: &NeighborEntry) {
+fn add_link(links: &mut Links, from: u16, e: &NeighborEntry) {
     links.push(Link { source: from, target: e.nwk, lqi: Some(e.lqi), relationship: e.relationship, depth: e.depth, active: true, passive: None });
+}
+
+/// Links or routes the map takes at most per device the application
+/// knows (and as many more for the coordinator and devices not known
+/// yet): the graph's vectors stay bounded whatever the tables report.
+pub const PER_DEVICE: usize = 16;
+
+/// A list of the map bounded at `max` items; the ones past it are counted.
+struct Bounded<T> {
+    v: Vec<T>,
+    max: usize,
+    dropped: usize,
+}
+
+type Links = Bounded<Link>;
+
+impl<T> Bounded<T> {
+    fn new(max: usize) -> Self {
+        Self { v: Vec::new(), max, dropped: 0 }
+    }
+
+    fn full(&self) -> bool {
+        self.v.len() >= self.max
+    }
+
+    fn push(&mut self, x: T) {
+        // What does not fit is counted, not an abort.
+        // Grown by doubling up to the bound, never past it.
+        let grow = self.v.len() == self.v.capacity() && !self.full() && self.v.try_reserve_exact(self.v.len().max(4).min(self.max - self.v.len())).is_err();
+        if self.full() || grow {
+            self.dropped += 1;
+        } else {
+            self.v.push(x);
+        }
+    }
+
+    /// The note for the items left out.
+    fn note(&self, what: &str, notes: &mut Vec<String>) {
+        if self.dropped > 0 {
+            notes.push(format!("{} {what} left out (at most {})", self.dropped, self.max));
+        }
+    }
 }
 
 /// Record what a neighbour entry says about a node; queue unscanned routers.
@@ -279,7 +321,7 @@ struct Node {
 }
 
 /// Merge the passive map into the scan's nodes and links.
-fn merge(nodes: &mut hub_vecmap::VecMap<u16, Node>, links: &mut Vec<Link>, known: &[Known], p: &Snapshot) {
+fn merge(nodes: &mut hub_vecmap::VecMap<u16, Node>, links: &mut Links, known: &[Known], p: &Snapshot) {
     if p.is_empty() {
         return;
     }
@@ -303,7 +345,7 @@ fn merge(nodes: &mut hub_vecmap::VecMap<u16, Node>, links: &mut Vec<Link>, known
     }
     for x in p.edges() {
         let mut matched = false;
-        for l in links.iter_mut().filter(|l| l.active && ((l.source, l.target) == (x.to, x.from) || (l.source, l.target) == (x.from, x.to))) {
+        for l in links.v.iter_mut().filter(|l| l.active && ((l.source, l.target) == (x.to, x.from) || (l.source, l.target) == (x.from, x.to))) {
             l.passive = Some(x.clone());
             matched = true;
         }
@@ -336,8 +378,9 @@ pub fn scan(
 ) -> Result<String, ApiError> {
     let started = Instant::now();
     let mut nodes: hub_vecmap::VecMap<u16, Node> = hub_vecmap::VecMap::new();
-    let mut links: Vec<Link> = Vec::new();
-    let mut routes: Vec<RouteRow> = Vec::new();
+    let max = PER_DEVICE * (known.len() + PER_DEVICE);
+    let mut links: Links = Bounded::new(max);
+    let mut routes: Bounded<RouteRow> = Bounded::new(max);
     let mut notes: Vec<String> = Vec::new();
     let coord_ieee = net.status().and_then(|s| s.ncp?.ieee);
     nodes.insert(0, Node { ieee: coord_ieee, device_type: Some(0), scanned: true, error: None, active: true, passive: false });
@@ -348,6 +391,10 @@ pub fn scan(
         Ok(list) => {
             for nb in list.iter().filter(|n| n.relationship != 4) {
                 let e = NeighborEntry { ieee: nb.ieee, nwk: nb.nwk, device_type: nb.device_type, relationship: nb.relationship, lqi: nb.lqi, depth: None };
+                if links.full() {
+                    links.dropped += 1;
+                    continue;
+                }
                 learn(&mut nodes, &mut queue, &e);
                 add_link(&mut links, 0, &e);
             }
@@ -357,10 +404,14 @@ pub fn scan(
     match tables.children {
         Ok(list) => {
             for c in list {
+                if links.full() {
+                    links.dropped += 1;
+                    continue;
+                }
                 let n = nodes.entry(c.nwk).or_default();
                 n.ieee.get_or_insert(c.ieee);
                 n.device_type.get_or_insert(if c.capability & 0x02 != 0 { 1 } else { 2 });
-                if !links.iter().any(|l| l.source == 0 && l.target == c.nwk) {
+                if !links.v.iter().any(|l| l.source == 0 && l.target == c.nwk) {
                     links.push(Link { source: 0, target: c.nwk, lqi: None, relationship: 1, depth: None, active: true, passive: None });
                 }
             }
@@ -369,7 +420,7 @@ pub fn scan(
     }
     if let Some(r) = tables.routes {
         match r {
-            Ok(list) => routes.extend(list.iter().map(|r| RouteRow { source: 0, dst: r.dst, next_hop: r.next_hop, status: r.status })),
+            Ok(list) => list.iter().for_each(|r| routes.push(RouteRow { source: 0, dst: r.dst, next_hop: r.next_hop, status: r.status })),
             Err(e) => notes.push(format!("coordinator routes: {e}")),
         }
     }
@@ -397,6 +448,10 @@ pub fn scan(
         match zdo.neighbors(nwk) {
             Ok(list) => {
                 for e in list.iter().filter(|e| e.relationship != 4) {
+                    if links.full() {
+                        links.dropped += 1;
+                        continue;
+                    }
                     learn(&mut nodes, &mut queue, e);
                     add_link(&mut links, nwk, e);
                 }
@@ -406,7 +461,7 @@ pub fn scan(
         }
         if opts.routes && nodes.get(&nwk).is_some_and(|n| n.scanned) {
             match zdo.routes(nwk) {
-                Ok(list) => routes.extend(list.iter().map(|r| RouteRow { source: nwk, dst: r.dst, next_hop: r.next_hop, status: r.status })),
+                Ok(list) => list.iter().for_each(|r| routes.push(RouteRow { source: nwk, dst: r.dst, next_hop: r.next_hop, status: r.status })),
                 // Many routers do not implement Mgmt_Rtg: a fact, not an error.
                 Err(e) if e.starts_with("Mgmt_Rtg_rsp: 0x84") => notes.push(format!("0x{nwk:04X} does not report its routes (Mgmt_Rtg not supported)")),
                 Err(e) => notes.push(format!("routes of 0x{nwk:04X}: {e}")),
@@ -425,56 +480,66 @@ pub fn scan(
     // Linear lookups: a collected map would pull a sort into the firmware.
     let by_ieee = |i: &[u8; 8]| known.iter().find(|k| k.ieee.to_le_bytes() == *i);
     let by_nwk = |n: u16| known.iter().find(|k| k.nwk == Some(n));
-    let mut w = Jw::value(256 + 170 * nodes.len() + 120 * links.len() + 70 * routes.len())?;
-    w.obj().key("time").num(zdef::num::F64(now_s)).key("duration_ms").num(started.elapsed().as_millis() as u64);
-    w.key("nodes").arr();
-    for (nwk, n) in &nodes {
-        let k = n.ieee.as_ref().and_then(by_ieee).or_else(|| by_nwk(*nwk));
-        w.obj().key("nwk").num(nwk);
-        w.opt_str("ieee", n.ieee.as_ref().map(be).as_deref());
-        w.key("type").str(TYPES[usize::from(n.device_type.unwrap_or(3).min(3))]);
-        w.opt_str("device", k.map(|k| k.id.as_str()));
-        w.opt_str("name", k.and_then(|k| k.name.as_deref()));
-        w.key("scanned").num(n.scanned);
-        w.opt_str("error", n.error.as_deref());
-        w.key("origin").str(origin(n.active, n.passive));
-        w.end_obj();
-    }
-    w.end_arr().key("links").arr();
-    for l in &links {
-        w.obj().key("source").num(l.source).key("target").num(l.target).key("lqi");
-        match l.lqi {
-            Some(q) => w.num(q),
-            None => w.null(),
-        };
-        w.key("relationship");
-        if l.active { w.str(RELATIONS[usize::from(l.relationship & 7)]) } else { w.null() };
-        w.key("depth");
-        match l.depth {
-            Some(d) => w.num(d),
-            None => w.null(),
-        };
-        w.key("origin").str(origin(l.active, l.passive.is_some()));
-        // Its freshness; the rest only for the hops the scan did not find.
-        match &l.passive {
-            Some(x) if l.active => {
-                w.key("age_s").num(x.age_s);
-            }
-            Some(x) => Snapshot::write_link_fields(&mut w, x),
-            None => {}
+    links.note("links", &mut notes);
+    routes.note("routes", &mut notes);
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let write = |w: &mut Jw| {
+        w.obj().key("time").num(zdef::num::F64(now_s)).key("duration_ms").num(duration_ms);
+        w.key("nodes").arr();
+        for (nwk, n) in &nodes {
+            let k = n.ieee.as_ref().and_then(by_ieee).or_else(|| by_nwk(*nwk));
+            w.obj().key("nwk").num(nwk);
+            w.opt_str("ieee", n.ieee.as_ref().map(be).as_deref());
+            w.key("type").str(TYPES[usize::from(n.device_type.unwrap_or(3).min(3))]);
+            w.opt_str("device", k.map(|k| k.id.as_str()));
+            w.opt_str("name", k.and_then(|k| k.name.as_deref()));
+            w.key("scanned").num(n.scanned);
+            w.opt_str("error", n.error.as_deref());
+            w.key("origin").str(origin(n.active, n.passive));
+            w.end_obj();
         }
-        w.end_obj();
-    }
-    w.end_arr().key("routes").arr();
-    for r in &routes {
-        w.obj().key("source").num(r.source).key("dst").num(r.dst).key("next_hop").num(r.next_hop);
-        w.key("status").str(ROUTE_STATUS[usize::from(r.status & 7)]).end_obj();
-    }
-    w.end_arr().key("notes").arr();
-    for n in &notes {
-        w.str(n);
-    }
-    w.end_arr().end_obj();
+        w.end_arr().key("links").arr();
+        for l in &links.v {
+            w.obj().key("source").num(l.source).key("target").num(l.target).key("lqi");
+            match l.lqi {
+                Some(q) => w.num(q),
+                None => w.null(),
+            };
+            w.key("relationship");
+            if l.active { w.str(RELATIONS[usize::from(l.relationship & 7)]) } else { w.null() };
+            w.key("depth");
+            match l.depth {
+                Some(d) => w.num(d),
+                None => w.null(),
+            };
+            w.key("origin").str(origin(l.active, l.passive.is_some()));
+            // Its freshness; the rest only for the hops the scan did not find.
+            match &l.passive {
+                Some(x) if l.active => {
+                    w.key("age_s").num(x.age_s);
+                }
+                Some(x) => Snapshot::write_link_fields(w, x),
+                None => {}
+            }
+            w.end_obj();
+        }
+        w.end_arr().key("routes").arr();
+        for r in &routes.v {
+            w.obj().key("source").num(r.source).key("dst").num(r.dst).key("next_hop").num(r.next_hop);
+            w.key("status").str(ROUTE_STATUS[usize::from(r.status & 7)]).end_obj();
+        }
+        w.end_arr().key("notes").arr();
+        for n in &notes {
+            w.str(n);
+        }
+        w.end_arr().end_obj();
+    };
+    // Sized first: the text takes one block of its size, with room for the
+    // job's frame around it (`jobs::FRAME_ROOM`), and never grows.
+    let mut size = Jw::counter();
+    write(&mut size);
+    let mut w = Jw::value(size.len() + crate::jobs::FRAME_ROOM)?;
+    write(&mut w);
     w.finish_value()
 }
 

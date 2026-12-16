@@ -33,6 +33,12 @@ install instructions and the list of merged pull requests. A pre-release
   They are now measured first and written into one buffer taken with
   fallible allocation; a result without a block for it is answered
   `no_space` instead of aborting the firmware.
+- **No-PSRAM hubs: a network map is no longer in RAM twice.** The map's
+  text is sized first and written into one block of its size, and on a
+  hub that keeps no map (no PSRAM), it becomes the requester's
+  `job_result` frame in that block instead of being copied (33 devices,
+  measured on the host: 60 KB peak → 40 KB). Links and routes are capped at
+  16 per known device, and 256 more; `notes` says how many were left out.
 
 ## 0.7.1 (2026-12-15)
 

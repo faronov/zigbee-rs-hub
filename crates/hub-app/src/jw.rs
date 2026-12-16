@@ -28,6 +28,8 @@ pub struct Jw {
     comma: bool,
     after_key: bool,
     oom: bool,
+    /// Only counts the bytes ([`counter`](Self::counter)): `s` stays empty.
+    counting: Option<usize>,
 }
 
 impl Jw {
@@ -37,14 +39,21 @@ impl Jw {
         let mut s = String::new();
         s.try_reserve_exact(capacity.max(64)).map_err(|_| oom())?;
         let _ = write!(s, "{{\"id\":{id},\"type\":\"result\",\"success\":true,\"result\":");
-        Ok(Self { s, comma: false, after_key: true, oom: false })
+        Ok(Self { s, comma: false, after_key: true, oom: false, counting: None })
     }
 
     /// A bare JSON value (no frame around it), `capacity` bytes reserved.
     pub fn value(capacity: usize) -> Result<Self, ApiError> {
         let mut s = String::new();
         s.try_reserve_exact(capacity.max(64)).map_err(|_| oom())?;
-        Ok(Self { s, comma: false, after_key: true, oom: false })
+        Ok(Self { s, comma: false, after_key: true, oom: false, counting: None })
+    }
+
+    /// A writer that keeps no text, only its length ([`len`](Self::len)):
+    /// a value written to it first, then to [`value`](Self::value) of
+    /// exactly that size, takes one block of its size and no growth.
+    pub fn counter() -> Self {
+        Self { s: String::new(), comma: false, after_key: true, oom: false, counting: Some(0) }
     }
 
     /// The value's text (see [`value`](Self::value)).
@@ -53,6 +62,10 @@ impl Jw {
     }
 
     fn push(&mut self, t: &str) {
+        if let Some(n) = &mut self.counting {
+            *n += t.len();
+            return;
+        }
         if self.s.capacity() - self.s.len() < t.len() && self.s.try_reserve(t.len().max(self.s.len() / 2)).is_err() {
             self.oom = true;
             return;
@@ -121,9 +134,7 @@ impl Jw {
             };
             self.push(&v[start..i]);
             if esc.is_empty() {
-                let mut u = String::new();
-                let _ = write!(u, "\\u{:04x}", c as u32);
-                self.push(&u);
+                let _ = write!(Text(self), "\\u{:04x}", c as u32);
             } else {
                 self.push(esc);
             }
@@ -144,9 +155,8 @@ impl Jw {
     /// A number (or anything whose `Display` is valid JSON: `bool`).
     pub fn num(&mut self, v: impl Display) -> &mut Self {
         self.sep();
-        let mut t = String::new();
-        let _ = write!(t, "{v}");
-        self.push(&t);
+        // Straight into the text: no string of its own.
+        let _ = write!(Text(self), "{v}");
         self.comma = true;
         self
     }
@@ -181,12 +191,15 @@ impl Jw {
 
     /// Where it is now.
     pub fn mark(&self) -> Mark {
-        Mark { len: self.s.len(), comma: self.comma, after_key: self.after_key, oom: self.oom }
+        Mark { len: self.len(), comma: self.comma, after_key: self.after_key, oom: self.oom }
     }
 
     /// What was written since `m` goes (a value that did not fit).
     pub fn rollback(&mut self, m: Mark) {
-        self.s.truncate(m.len);
+        match &mut self.counting {
+            Some(n) => *n = m.len,
+            None => self.s.truncate(m.len),
+        }
         (self.comma, self.after_key, self.oom) = (m.comma, m.after_key, m.oom);
     }
 
@@ -197,12 +210,22 @@ impl Jw {
 
     /// Bytes written so far.
     pub fn len(&self) -> usize {
-        self.s.len()
+        self.counting.unwrap_or(self.s.len())
     }
 
     /// Nothing written yet besides the frame head.
     pub fn is_empty(&self) -> bool {
-        self.s.is_empty()
+        self.len() == 0
+    }
+}
+
+/// A [`Jw`]'s text as a `fmt::Write` target (numbers).
+struct Text<'a>(&'a mut Jw);
+
+impl std::fmt::Write for Text<'_> {
+    fn write_str(&mut self, t: &str) -> std::fmt::Result {
+        self.0.push(t);
+        Ok(())
     }
 }
 
@@ -237,6 +260,27 @@ mod tests {
             v["result"],
             json!({"a": 1, "s": "q\"\\\n\u{1}é", "l": [{"i": 0, "t": true}, {"i": 1, "t": false}, {"i": 2, "t": true}], "n": null, "e": [], "r": {"x": [1]}})
         );
+    }
+
+    /// A counter measures the text exactly (rollbacks too): written again
+    /// into a block of that size, it takes no other.
+    #[test]
+    fn a_counter_sizes_the_text_exactly() {
+        let write = |w: &mut Jw| {
+            w.obj().key("n").num(-12.5).key("s").str("é\u{1}\"").key("l").arr();
+            let m = w.mark();
+            w.str("gone");
+            w.rollback(m);
+            w.num(u64::MAX).null().end_arr().end_obj();
+        };
+        let mut n = Jw::counter();
+        write(&mut n);
+        let mut w = Jw::value(n.len()).unwrap();
+        let block = w.s.capacity();
+        write(&mut w);
+        let text = w.finish_value().unwrap();
+        assert_eq!((text.len(), text.capacity()), (n.len(), block));
+        assert_eq!(text, r#"{"n":-12.5,"s":"é\u0001\"","l":[18446744073709551615,null]}"#);
     }
 
     /// A value taken back leaves the text as it was, its commas too.

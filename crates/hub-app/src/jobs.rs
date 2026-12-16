@@ -217,13 +217,18 @@ impl Board {
         self.map_limit = bytes;
     }
 
+    /// Whether a result of `kind` this long would be kept ([`keep`](Self::keep)).
+    fn keeps(&self, kind: &str, len: usize) -> bool {
+        len <= if kind == TOPOLOGY { self.map_limit } else { MAX_KEPT_RESULT }
+    }
+
     /// Keeps `text` (moved, not copied) as the last result of `kind`: the
     /// network map on its own up to the map limit, the others together up
     /// to [`MAX_KEPT_RESULT`] (the oldest go first). A larger one is not
     /// kept (false) and the kind's previous result stays.
     fn keep(&mut self, job: u64, kind: &'static str, text: String) -> bool {
         let map = kind == TOPOLOGY;
-        if text.len() > if map { self.map_limit } else { MAX_KEPT_RESULT } {
+        if !self.keeps(kind, text.len()) {
             return false;
         }
         self.results.retain(|(_, k, _)| *k != kind);
@@ -248,10 +253,31 @@ pub struct Bg {
     sid: SessionId,
 }
 
+/// Bytes a result text may leave free after it for its [`result_frame`]
+/// (the head and the closing brace with the longest job ID and kind): the
+/// frame is then made in its block, not copied.
+pub const FRAME_ROOM: usize = 128;
+
+fn frame_head(job: u64, kind: &str, partial: bool) -> String {
+    format!("{{\"type\":\"job_result\",\"job\":{job},\"kind\":\"{kind}\",\"partial\":{partial},\"result\":")
+}
+
+/// [`result_frame`] of a final result, made in the result's own block
+/// when it has room for it ([`FRAME_ROOM`]), else copied.
+pub fn into_result_frame(job: u64, kind: &str, mut result: String) -> Result<String, ApiError> {
+    let head = frame_head(job, kind, false);
+    if result.capacity() - result.len() < head.len() + 1 {
+        return result_frame(job, kind, false, &result);
+    }
+    result.insert_str(0, &head);
+    result.push('}');
+    Ok(result)
+}
+
 /// `{"type": "job_result", "job": …, "kind": …, "partial": …, "result": …}`:
 /// a job's result for the session that started it.
 pub fn result_frame(job: u64, kind: &str, partial: bool, result: &str) -> Result<String, ApiError> {
-    let head = format!("{{\"type\":\"job_result\",\"job\":{job},\"kind\":\"{kind}\",\"partial\":{partial},\"result\":");
+    let head = frame_head(job, kind, partial);
     let mut s = String::new();
     s.try_reserve_exact(head.len() + result.len() + 1).map_err(|_| oom())?;
     s.push_str(&head);
@@ -435,22 +461,19 @@ pub fn run(
         let cancelled = bg.cancelled();
         // The session that started the job gets the result (or the error)
         // whether or not it subscribed to `network`; the text is then kept
-        // (moved, not copied) for `network/job/result`.
-        let frame = match &r {
-            Ok(text) => result_frame(job, kind, false, text),
-            Err(e) => end_text("job_result", job, kind, Some(e), cancelled),
-        };
+        // (moved, not copied) for `network/job/result`. One not kept
+        // becomes the frame itself: the result is never in RAM twice.
         let ev = end_text(if r.is_ok() { "job_done" } else { "job_failed" }, job, kind, r.as_ref().err(), cancelled);
-        let kept = match r {
-            Ok(text) => {
-                let len = text.len();
-                let kept = board.lock().unwrap().keep(job, kind, text);
-                if !kept {
-                    log::warn!("admin: {kind} result of {len} B not kept (too large), the previous one stays");
-                }
-                kept
+        let (frame, kept) = match r {
+            Ok(text) if board.lock().unwrap().keeps(kind, text.len()) => {
+                let frame = result_frame(job, kind, false, &text);
+                (frame, board.lock().unwrap().keep(job, kind, text))
             }
-            Err(_) => false,
+            Ok(text) => {
+                log::warn!("admin: {kind} result of {} B not kept (too large), the previous one stays", text.len());
+                (into_result_frame(job, kind, text), false)
+            }
+            Err(e) => (end_text("job_result", job, kind, Some(&e), cancelled), false),
         };
         // Ended before its result goes out: a client that starts the next
         // job on it is not refused `busy`.
@@ -505,6 +528,21 @@ mod tests {
         assert_eq!(b.progress_events()[0]["cancelling"], true);
         b.finish(job);
         assert!(b.progress_events().is_empty(), "non-background jobs have no events");
+    }
+
+    /// A result with room after it becomes its frame in its own block; one
+    /// without is copied. Either way the text is `result_frame`'s.
+    #[test]
+    fn a_result_with_room_becomes_its_frame_in_place() {
+        let kind = "a_kind_longer_than_any_job_kind_has";
+        let mut text = String::with_capacity(9 + FRAME_ROOM);
+        text.push_str("{\"x\":[1]}");
+        let block = text.as_ptr();
+        let want = result_frame(u64::MAX, kind, false, &text).unwrap();
+        let frame = into_result_frame(u64::MAX, kind, text).unwrap();
+        assert_eq!((frame.as_str(), frame.as_ptr()), (want.as_str(), block));
+        let frame = into_result_frame(u64::MAX, kind, "{\"x\":[1]}".to_string()).unwrap();
+        assert_eq!(frame, want);
     }
 
     /// The network map has a limit of its own: the other results do not
