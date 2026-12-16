@@ -19,6 +19,8 @@ Conventions (docs/api.md, "Schema"):
   are always sent; every object may gain fields in a minor version, so
   clients ignore what they do not know.
 - Within major 1, a change is additive only (`tools/api_schema.py compat`).
+- An enumeration of a value the code's enum makes (inventory.json `enums`)
+  lists exactly the values it serializes to.
 """
 
 from __future__ import annotations
@@ -133,7 +135,7 @@ DEFS: dict[str, Any] = {
                 "interview": enum("in_progress", "partial", "complete", "imported"),
                 "disabled": B,
                 "definition": arr(ref("definition_layer")),
-                "logical_type": enum("coordinator", "router", "end_device"),
+                "logical_type": desc(enum("coordinator", "router", "end_device", "unknown"), "The Node descriptor's logical type; unknown: a reserved value"),
                 "rx_on_when_idle": B,
                 "sleepy": B,
                 "link_stale": B,

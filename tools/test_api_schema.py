@@ -62,6 +62,23 @@ class ValidatorTest(unittest.TestCase):
         self.assertTrue(api_schema.Validator({}).errors("<volatile>", {"type": "integer"}))
         self.assertEqual(api_schema.Validator({}, placeholders=True).errors("<volatile>", {"type": "integer"}), [])
 
+    def test_const_and_enum_compare_json_types(self):
+        v = api_schema.Validator({})
+        self.assertTrue(v.errors(1, {"const": True}))
+        self.assertTrue(v.errors(True, {"const": 1}))
+        self.assertTrue(v.errors(True, {"enum": [1, 0]}))
+        self.assertTrue(v.errors(0, {"enum": [False]}))
+        self.assertTrue(v.errors({"a": 1}, {"const": {"a": True}}))
+        self.assertEqual(v.errors(1.0, {"const": 1}), [])
+        self.assertEqual(v.errors(True, {"enum": [True, 1]}), [])
+        self.assertEqual(v.errors([1, "x"], {"const": [1, "x"]}), [])
+
+    def test_exclusive_limits(self):
+        v = api_schema.Validator({})
+        self.assertTrue(v.errors(0, {"exclusiveMinimum": 0}))
+        self.assertTrue(v.errors(10, {"exclusiveMaximum": 10}))
+        self.assertEqual(v.errors(5, {"exclusiveMinimum": 0, "exclusiveMaximum": 10}), [])
+
     def test_unsupported_keywords_found(self):
         self.assertEqual(api_schema.keywords_used({"type": "object", "properties": {"format": {"type": "string"}}}), [])
         self.assertEqual(api_schema.keywords_used({"type": "string", "format": "date-time"}), ["#: format"])
@@ -130,6 +147,173 @@ class CompatTest(unittest.TestCase):
         new["x-api-version"] = "2.0"
         del new["$defs"]["requests"]["devices/get"]
         self.assertEqual(self.breaking(new), [])
+
+
+def real() -> dict:
+    """The generated schema."""
+    return json.loads(api_schema.SCHEMA.read_text())
+
+
+class CompatNarrowingTest(unittest.TestCase):
+    """Narrowings of what clients send, widenings of what the hub sends,
+    on the generated schema (its `$ref`s and alternatives)."""
+
+    def breaking(self, change, old=None) -> list[str]:
+        new = copy.deepcopy(old or real())
+        change(new["$defs"])
+        return api_schema.compat(old or real(), new)[0]
+
+    def assertBreaks(self, change, where: str, old=None):
+        found = self.breaking(change, old)
+        self.assertTrue(any(b.startswith(where) for b in found), found)
+
+    def test_the_generated_schema_is_compatible_with_itself(self):
+        self.assertEqual(api_schema.compat(real(), real())[0], [])
+
+    def test_request_limit_tightened_breaks(self):
+        def change(d):
+            d["requests"]["network/permit_join"]["properties"]["duration_s"]["maximum"] = 10
+
+        self.assertBreaks(change, "requests/network/permit_join.duration_s: maximum 255 → 10")
+
+    def test_request_limit_loosened_is_compatible(self):
+        def change(d):
+            p = d["requests"]["network/permit_join"]["properties"]["duration_s"]
+            p["maximum"] = 300
+            del p["minimum"]
+
+        self.assertEqual(self.breaking(change), [])
+
+    def test_request_exclusive_limit_breaks(self):
+        def change(d):
+            d["requests"]["network/permit_join"]["properties"]["duration_s"]["exclusiveMaximum"] = 255
+
+        self.assertBreaks(change, "requests/network/permit_join.duration_s: maximum")
+
+    def test_request_pattern_breaks(self):
+        def change(d):
+            d["requests"]["devices/get"]["properties"]["device"]["pattern"] = "^zb:"
+
+        self.assertBreaks(change, "requests/devices/get.device: pattern None → '^zb:'")
+
+    def test_request_length_const_and_enum_narrowed_break(self):
+        def length(d):
+            d["requests"]["devices/get"]["properties"]["device"]["minLength"] = 4
+
+        def const(d):
+            d["requests"]["devices/get"]["properties"]["device"]["const"] = "zb:0"
+
+        def enum(d):
+            d["requests"]["gp/bindings/create"]["properties"]["executor"]["enum"].remove("hub")
+
+        self.assertBreaks(length, "requests/devices/get.device: minLength none → 4")
+        self.assertBreaks(const, "requests/devices/get.device: values any refused now")
+        self.assertBreaks(enum, "requests/gp/bindings/create.executor: values ['hub'] refused now")
+
+    def test_request_number_to_integer_breaks_integer_to_number_does_not(self):
+        def number(d):
+            d["requests"]["hub/logs"]["properties"]["lines"]["type"] = "number"
+
+        def integer(d):
+            d["requests"]["hub/logs"]["properties"]["lines"]["type"] = "integer"
+
+        old = copy.deepcopy(real())
+        number(old["$defs"])
+        self.assertBreaks(integer, "requests/hub/logs.lines: takes ['integer'] now, took ['number']", old)
+        self.assertEqual(self.breaking(number), [])
+
+    def test_request_unknown_fields_checked_now_break(self):
+        def change(d):
+            d["requests"]["hub/logs"]["additionalProperties"] = {"type": "integer"}
+
+        self.assertBreaks(change, "requests/hub/logs: unknown fields must now be")
+
+    def test_request_unknown_fields_schema_narrowed_breaks(self):
+        old = copy.deepcopy(real())
+        old["$defs"]["requests"]["hub/logs"]["additionalProperties"] = {"type": "number"}
+
+        def change(d):
+            d["requests"]["hub/logs"]["additionalProperties"] = {"type": "integer"}
+
+        self.assertBreaks(change, "requests/hub/logs.*: takes ['integer'] now", old)
+        # A complete request's (unknown fields refused) opening up is not.
+        def opened(d):
+            d["requests"]["network/permit_join"]["additionalProperties"] = {"type": "integer"}
+
+        self.assertEqual(self.breaking(opened), [])
+
+    def test_result_integer_to_number_breaks(self):
+        def change(d):
+            d["results"]["hub/info"]["properties"]["seq"]["type"] = "number"
+
+        self.assertBreaks(change, "results/hub/info.seq: may now be ['number'], was ['integer']")
+
+    def test_result_limit_or_pattern_loosened_breaks(self):
+        def minimum(d):
+            del d["results"]["hub/info"]["properties"]["seq"]["minimum"]
+
+        def pattern(d):
+            del d["results"]["hub/info"]["properties"]["api_version"]["pattern"]
+
+        self.assertBreaks(minimum, "results/hub/info.seq: minimum 0 → none")
+        self.assertBreaks(pattern, "results/hub/info.api_version: pattern")
+
+    def test_alternatives_are_compared(self):
+        # firmware/status: anyOf [firmware_slots, firmware_safeboot].
+        def method(d):
+            d["firmware_safeboot"]["properties"]["method"]["const"] = "updater"
+
+        def required(d):
+            d["firmware_slots"]["required"].remove("state")
+
+        def state(d):
+            d["firmware_slots"]["properties"]["state"]["enum"].append("flashing")
+
+        self.assertBreaks(method, "results/firmware/status<anyOf 1>.method: new values ['updater']")
+        self.assertBreaks(required, "results/firmware/status<anyOf 0>: state no longer always sent")
+        self.assertBreaks(state, "results/firmware/status<anyOf 0>.state: new values ['flashing']")
+
+    def test_alternatives_pair_by_their_constant(self):
+        def swapped(d):
+            d["results"]["firmware/status"]["anyOf"].reverse()
+
+        self.assertEqual(self.breaking(swapped), [])
+
+    def test_new_alternative_in_a_result_breaks(self):
+        # network/topology: a job, the last map or null.
+        def alternative(d):
+            d["results"]["network/topology"]["anyOf"].append({"type": "object", "properties": {"x": {"type": "string"}}})
+
+        def nested(d):
+            d["topology"]["properties"]["nodes"]["items"]["properties"]["nwk"]["type"] = "string"
+
+        self.assertBreaks(alternative, "results/network/topology: new alternative (anyOf 3)")
+        self.assertBreaks(nested, "results/network/topology<anyOf 1>.nodes[].nwk: may now be ['string']")
+
+    def test_dropped_alternative_in_a_request_breaks(self):
+        old = schema()
+        old["$defs"]["requests"]["devices/get"]["properties"]["device"] = {"anyOf": [{"type": "string"}, {"type": "integer"}]}
+        new = copy.deepcopy(old)
+        new["$defs"]["requests"]["devices/get"]["properties"]["device"]["anyOf"].pop()
+        self.assertIn("requests/devices/get.device: alternative anyOf 1 refused now", api_schema.compat(old, new)[0])
+
+
+class EnumTest(unittest.TestCase):
+    def test_schema_enums_must_be_the_codes(self):
+        s = real()
+        ok = {"/$defs/device/properties/logical_type": ["coordinator", "router", "end_device", "unknown"]}
+        self.assertEqual(api_schema.enum_problems(s, ok), [])
+        missing = {"/$defs/device/properties/logical_type": ["coordinator", "router", "end_device", "unknown", "zed"]}
+        self.assertIn("the code sends", api_schema.enum_problems(s, missing)[0])
+        fewer = {"/$defs/device/properties/logical_type": ["coordinator", "router", "end_device"]}
+        self.assertTrue(api_schema.enum_problems(s, fewer))
+        self.assertIn("not in the schema", api_schema.enum_problems(s, {"/$defs/device/properties/nope": ["x"]})[0])
+
+    def test_the_inventory_lists_the_codes_enums(self):
+        enums = json.loads(api_schema.INVENTORY.read_text())["enums"]
+        self.assertIn("/$defs/device/properties/logical_type", enums)
+        self.assertIn("unknown", enums["/$defs/device/properties/logical_type"])
+        self.assertEqual(api_schema.enum_problems(real(), enums), [])
 
 
 class GenerateTest(unittest.TestCase):

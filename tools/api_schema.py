@@ -61,7 +61,8 @@ KEYWORDS = {
     "$schema", "$id", "$ref", "$defs", "$comment", "title", "description", "examples", "default", "deprecated",
     "type", "properties", "required", "additionalProperties", "items", "enum", "const",
     "oneOf", "anyOf", "allOf", "not", "if", "then", "else",
-    "minimum", "maximum", "minItems", "maxItems", "minLength", "maxLength", "pattern",
+    "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+    "minItems", "maxItems", "minLength", "maxLength", "pattern",
 }  # fmt: skip
 # `$defs` entries that are maps of names to schemas.
 MAPS = {"frames", "requests", "results", "job_results", "events"}
@@ -122,6 +123,27 @@ def web_problems(schema: dict[str, Any], calls: list[tuple[str, str, set[str] | 
     return out
 
 
+def enum_problems(schema: dict[str, Any], enums: dict[str, list[Any]]) -> list[str]:
+    """Enumerations of the schema (JSON pointers, null aside) that differ
+    from the values the code's enums serialize to (inventory.json `enums`)."""
+    v = Validator(schema)
+    out = []
+    for ptr, code in sorted(enums.items()):
+        try:
+            s = v.resolve("#" + ptr)
+            while "$ref" in s:
+                s = v.resolve(s["$ref"])
+        except (KeyError, TypeError, Invalid):
+            out.append(f"{ptr}: not in the schema (inventory.json enums)")
+            continue
+        have = [x for x in s.get("enum", [s["const"]] if "const" in s else []) if x is not None]
+        missing = [x for x in code if not one_of(x, have)]
+        unknown = [x for x in have if not one_of(x, code)]
+        if missing or unknown:
+            out.append(f"{ptr}: the code sends {code}, the schema has {have} (source.py)")
+    return out
+
+
 def load_source(path: Path = SOURCE) -> Any:
     spec = importlib.util.spec_from_file_location("api_schema_source", path)
     assert spec and spec.loader
@@ -151,6 +173,23 @@ def _types(v: Any) -> set[str]:
     if isinstance(v, list):
         return {"array"}
     return {"object"}
+
+
+def same(a: Any, b: Any) -> bool:
+    """JSON equality: `true` is not `1` (Python's `==` says it is), `1` is `1.0`."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+    return type(a) is type(b) and a == b
+
+
+def one_of(v: Any, values: list[Any]) -> bool:
+    return any(same(v, x) for x in values)
 
 
 class Validator:
@@ -193,15 +232,19 @@ class Validator:
             ts = {t} if isinstance(t, str) else set(t)
             if not ts & _types(v):
                 raise Invalid(f"{where}: {json.dumps(v)[:80]} is not {'/'.join(sorted(ts))}")
-        if "const" in s and v != s["const"]:
+        if "const" in s and not same(v, s["const"]):
             raise Invalid(f"{where}: {json.dumps(v)[:80]} is not {json.dumps(s['const'])}")
-        if "enum" in s and v not in s["enum"]:
+        if "enum" in s and not one_of(v, s["enum"]):
             raise Invalid(f"{where}: {json.dumps(v)[:80]} is not one of {s['enum']}")
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             if "minimum" in s and v < s["minimum"]:
                 raise Invalid(f"{where}: {v} < {s['minimum']}")
             if "maximum" in s and v > s["maximum"]:
                 raise Invalid(f"{where}: {v} > {s['maximum']}")
+            if "exclusiveMinimum" in s and v <= s["exclusiveMinimum"]:
+                raise Invalid(f"{where}: {v} <= {s['exclusiveMinimum']}")
+            if "exclusiveMaximum" in s and v >= s["exclusiveMaximum"]:
+                raise Invalid(f"{where}: {v} >= {s['exclusiveMaximum']}")
         if isinstance(v, str):
             if "minLength" in s and len(v) < s["minLength"]:
                 raise Invalid(f"{where}: shorter than {s['minLength']}")
@@ -464,6 +507,20 @@ def routing_frames(path: Path) -> list[tuple[str, dict[str, Any]]]:
 # ------------------------------------------------------------ compatibility
 
 
+def _json_type(v: Any) -> str:
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "boolean"
+    if isinstance(v, int) or (isinstance(v, float) and v.is_integer()):
+        return "integer"
+    if isinstance(v, float):
+        return "number"
+    if isinstance(v, str):
+        return "string"
+    return "array" if isinstance(v, list) else "object"
+
+
 def compat(old: dict[str, Any], new: dict[str, Any]) -> tuple[list[str], list[str]]:
     """`(breaking, additions)` from `old` to `new` (docs/api.md, "Versioning")."""
     ov, nv = old.get("x-api-version", "0.0"), new.get("x-api-version", "0.0")
@@ -484,9 +541,10 @@ def compat(old: dict[str, Any], new: dict[str, Any]) -> tuple[list[str], list[st
             seen += 1
         return s
 
-    def types(s: dict[str, Any], v: Validator | None = None) -> set[str] | None:
+    def types(s: dict[str, Any], v: Validator) -> set[str] | None:
+        """JSON types `s` takes (None: any); an integer is a number."""
         branches = s.get("anyOf") or s.get("oneOf")
-        if branches and v is not None and "type" not in s:
+        if branches and "type" not in s:
             out: set[str] = set()
             for b in branches:
                 t = types(deref(b, v), v)
@@ -496,11 +554,66 @@ def compat(old: dict[str, Any], new: dict[str, Any]) -> tuple[list[str], list[st
             return out
         if "type" in s:
             t = s["type"]
-            ts = {t} if isinstance(t, str) else set(t)
-            return ts | ({"number"} if "integer" in ts else set())
+            return {t} if isinstance(t, str) else set(t)
         if "const" in s:
-            return _types(s["const"])
+            return {_json_type(s["const"])}
+        if "enum" in s:
+            return {_json_type(x) for x in s["enum"]}
         return None
+
+    def within(a: set[str], b: set[str]) -> bool:
+        return all(t in b or (t == "integer" and "number" in b) for t in a)
+
+    def values(s: dict[str, Any]) -> list[Any] | None:
+        if "const" in s:
+            return [s["const"]]
+        return list(s["enum"]) if "enum" in s else None
+
+    def bound(s: dict[str, Any], key: str, exclusive: str | None) -> tuple[float, bool] | None:
+        """`key`'s limit, and whether it is exclusive (the tighter of `key` and `exclusive`)."""
+        b = (s[key], False) if key in s else None
+        if exclusive and exclusive in s:
+            x = (s[exclusive], True)
+            lower = key.startswith("min")
+            if b is None or (x[0] > b[0] if lower else x[0] < b[0]) or x[0] == b[0]:
+                b = x
+        return b
+
+    def stricter(a: tuple[float, bool] | None, b: tuple[float, bool] | None, lower: bool) -> bool:
+        """Limit `a` refuses a value limit `b` takes (None: no limit)."""
+        if a is None:
+            return False
+        if b is None:
+            return True
+        if a[0] != b[0]:
+            return a[0] > b[0] if lower else a[0] < b[0]
+        return a[1] and not b[1]
+
+    def show(b: tuple[float, bool] | None) -> str:
+        return "none" if b is None else f"{b[0]}{' (exclusive)' if b[1] else ''}"
+
+    def extra(s: dict[str, Any]) -> Any:
+        """`additionalProperties`: True (any), False or a schema."""
+        a = s.get("additionalProperties", True)
+        return True if a == {} else a
+
+    def discriminator(s: Any, v: Validator) -> tuple[str, str] | None:
+        """A branch's constant property (`method` of firmware_safeboot)."""
+        s = deref(s, v)
+        for k, p in sorted(s.get("properties", {}).items()) if isinstance(s, dict) else []:
+            p = deref(p, v)
+            if isinstance(p, dict) and "const" in p:
+                return k, json.dumps(p["const"])
+        return None
+
+    BOUNDS = (
+        ("minimum", "exclusiveMinimum", True),
+        ("maximum", "exclusiveMaximum", False),
+        ("minLength", None, True),
+        ("maxLength", None, False),
+        ("minItems", None, True),
+        ("maxItems", None, False),
+    )
 
     def walk(o: Any, n: Any, where: str, sent_by_hub: bool, depth: int = 0) -> None:
         o, n = deref(o, ro), deref(n, rn)
@@ -512,36 +625,89 @@ def compat(old: dict[str, Any], new: dict[str, Any]) -> tuple[list[str], list[st
             if "if" not in a:
                 walk(a, b, where, sent_by_hub, depth + 1)
         to, tn = types(o, ro), types(n, rn)
+        vo, vn = values(o), values(n)
         if sent_by_hub:
-            # What clients read: no new types, no new enum values, no
-            # field dropped from `required`.
-            if to is not None and (tn is None or not tn <= to):
+            # What clients read: no new types (a number where an integer
+            # was), no new values, no looser limits or patterns, no field
+            # dropped from `required`.
+            if to is not None and (tn is None or not within(tn, to)):
                 breaking.append(f"{where}: may now be {sorted(tn or {'any'})}, was {sorted(to)}")
-            if "enum" in o and ("enum" not in n or not set(n["enum"]) <= set(o["enum"])):
-                breaking.append(f"{where}: new values {sorted(set(n.get('enum', [])) - set(o['enum'])) or 'any'}")
-            for k in set(o.get("required", [])) - set(n.get("required", [])):
+            if vo is not None and (vn is None or not all(one_of(x, vo) for x in vn)):
+                breaking.append(f"{where}: new values {[x for x in vn if not one_of(x, vo)] if vn is not None else 'any'}")
+            for key, exclusive, lower in BOUNDS:
+                bo, bn = bound(o, key, exclusive), bound(n, key, exclusive)
+                if stricter(bo, bn, lower):
+                    breaking.append(f"{where}: {key} {show(bo)} → {show(bn)}, the hub may send what it did not")
+            if "pattern" in o and n.get("pattern") != o["pattern"]:
+                breaking.append(f"{where}: pattern {o['pattern']!r} → {n.get('pattern')!r}")
+            for k in sorted(set(o.get("required", [])) - set(n.get("required", []))):
                 breaking.append(f"{where}: {k} no longer always sent")
         else:
             # What clients send: nothing newly required, nothing that was
-            # taken refused.
-            if tn is not None and (to is None or not to <= tn):
+            # taken refused (a type, a value, a tighter limit or pattern,
+            # unknown fields).
+            if tn is not None and (to is None or not within(to, tn)):
                 breaking.append(f"{where}: takes {sorted(tn)} now, took {sorted(to or {'any'})}")
-            if "enum" in n and ("enum" not in o or not set(o["enum"]) <= set(n["enum"])):
-                breaking.append(f"{where}: values {sorted(set(o.get('enum', [])) - set(n['enum'])) or 'any'} refused now")
-            for k in set(n.get("required", [])) - set(o.get("required", [])):
+            if vn is not None and (vo is None or not all(one_of(x, vn) for x in vo)):
+                breaking.append(f"{where}: values {[x for x in vo if not one_of(x, vn)] if vo is not None else 'any'} refused now")
+            for key, exclusive, lower in BOUNDS:
+                bo, bn = bound(o, key, exclusive), bound(n, key, exclusive)
+                if stricter(bn, bo, lower):
+                    breaking.append(f"{where}: {key} {show(bo)} → {show(bn)}, refuses what it took")
+            if "pattern" in n and o.get("pattern") != n["pattern"]:
+                breaking.append(f"{where}: pattern {o.get('pattern')!r} → {n['pattern']!r}, refuses what it took")
+            for k in sorted(set(n.get("required", [])) - set(o.get("required", []))):
                 breaking.append(f"{where}: {k} newly required")
-            if n.get("additionalProperties") is False:
-                for k in set(o.get("properties", {})) - set(n.get("properties", {})):
-                    breaking.append(f"{where}: {k} refused now")
-                if o.get("additionalProperties") is not False:
-                    breaking.append(f"{where}: unknown fields refused now")
         op, np_ = o.get("properties", {}), n.get("properties", {})
+        xo, xn = extra(o), extra(n)
+        if not sent_by_hub:
+            if xn is False:
+                for k in sorted(set(op) - set(np_)):
+                    breaking.append(f"{where}: {k} refused now")
+                if xo is not False:
+                    breaking.append(f"{where}: unknown fields refused now")
+            elif isinstance(xn, dict):
+                if xo is True:
+                    breaking.append(f"{where}: unknown fields must now be {json.dumps(xn)}")
+                # Parameters no longer declared are checked against it.
+                for k in sorted(set(op) - set(np_)):
+                    walk(op[k], xn, f"{where}.{k}", sent_by_hub, depth + 1)
+        elif isinstance(xo, dict) and xn is True:
+            breaking.append(f"{where}.*: may now be anything")
+        if isinstance(xo, dict) and isinstance(xn, dict):
+            walk(xo, xn, f"{where}.*", sent_by_hub, depth + 1)
         for k in sorted(set(op) & set(np_)):
             walk(op[k], np_[k], f"{where}.{k}", sent_by_hub, depth + 1)
         for k in sorted(set(np_) - set(op)):
             added.append(f"{where}.{k}")
         if "items" in o and "items" in n:
             walk(o["items"], n["items"], f"{where}[]", sent_by_hub, depth + 1)
+        # Alternatives (firmware/status, network/topology): paired by their
+        # constant property, the others in order. A new one is breaking in
+        # what the hub sends, a dropped one in what clients send.
+        for key in ("anyOf", "oneOf"):
+            bo_, bn_ = o.get(key) or [], n.get(key) or []
+            if not bo_ or not bn_:
+                continue
+            pairs, used, left_o = [], set(), []
+            for i, b in enumerate(bo_):
+                d = discriminator(b, ro)
+                j = next((j for j, c in enumerate(bn_) if j not in used and d is not None and discriminator(c, rn) == d), None)
+                if j is None:
+                    left_o.append(i)
+                else:
+                    pairs.append((i, j))
+                    used.add(j)
+            left_n = [j for j in range(len(bn_)) if j not in used]
+            pairs += list(zip(left_o, left_n, strict=False))
+            for i, j in pairs:
+                walk(bo_[i], bn_[j], f"{where}<{key} {i}>", sent_by_hub, depth + 1)
+            if sent_by_hub:
+                for j in left_n[len(left_o) :]:
+                    breaking.append(f"{where}: new alternative ({key} {j})")
+            else:
+                for i in left_o[len(left_n) :]:
+                    breaking.append(f"{where}: alternative {key} {i} refused now")
 
     for group, by_hub in (("requests", False), ("results", True), ("job_results", True), ("events", True)):
         o, n = od.get(group, {}), nd.get(group, {})
@@ -590,6 +756,7 @@ def check() -> int:
         if r["provider"] == "platform" and ty not in hooks:
             problems.append(f"{ty}: provider='platform' in source.py, but no firmware hook matches it")
     problems += [f"unsupported keyword {k}" for k in keywords_used(schema)]
+    problems += enum_problems(schema, inventory.get("enums", {}))
     calls = web_calls()
     problems += web_problems(schema, calls)
     text = dumps(schema)

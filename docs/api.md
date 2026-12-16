@@ -39,13 +39,16 @@ not know.
   a string literal of the crates that route requests, sent to the app: an
   unknown type answers `unknown request`), and for the engine's typed
   requests the parameters their parser requires, with the JSON types it
-  takes.
+  takes; and the values the code's enums serialize to (the device's
+  `logical_type`, `power`, a definition layer's `source`, an entity's
+  `category`, the NCP's `backend`, a GP binding's `executor`), each by the
+  JSON pointer of its enumeration in the schema.
 - `api/schema/source.py` says what the code cannot: summaries, optional
   parameters, results and events.
 - `tools/api_schema.py generate` makes the schema from the two; a request
   type the hub handles without an entry in `source.py`, an entry the hub
-  does not handle, or a parameter whose type disagrees with the parser,
-  fails. The firmwares' request hooks (`firmware/`, the files with a
+  does not handle, a parameter whose type disagrees with the parser, or an
+  enumeration with other values than the code's enum, fails. The firmwares' request hooks (`firmware/`, the files with a
   `hub_app::RequestHook`) are scanned for the types they match: each needs
   an entry with `provider="platform"`.
 - `api/golden/session.jsonl` is a recorded client session, made by the
@@ -87,11 +90,19 @@ compat OLD NEW` (run by `check` against the newest file in
 `api/schema/released/`) flags as breaking:
 
 - a request type, frame type, event topic or subscription topic removed;
-- what clients send: a parameter newly required, a parameter's type or
-  values narrowed, a parameter or unknown fields refused that were taken;
+- what clients send: a parameter newly required, a parameter's type
+  narrowed (a number now an integer), its values narrowed (`enum`,
+  `const`), its limits tightened (`minimum`, `maximum`, their `exclusive`
+  forms, `minLength`, `maxLength`, `minItems`, `maxItems`), a new or
+  changed `pattern`, an alternative (`anyOf`, `oneOf`) dropped, a parameter
+  or unknown fields refused that were taken (`additionalProperties` false,
+  or a schema where any value was taken);
 - what the hub sends (results, events, frames): a field no longer always
   sent (dropped from `required`), a field that may now have another type
-  (null included), an enumerated field with new values;
+  (null included; a number where an integer was), new values (`enum`,
+  `const`), looser limits, a dropped or changed `pattern`, a new
+  alternative (`anyOf`, `oneOf`: paired with the release's by their
+  constant property, such as firmware/status's `method`, else in order);
 - a new request type, event topic or subscription topic without a new
   minor version, and an `x-api-version` older than the release's.
 
@@ -104,7 +115,10 @@ On a release, copy the schema to
 `api/schema/released/hub-vX.Y.Z.schema.json`: the next changes are checked
 against it. `hub-v0.7.1.schema.json` is the first: the schema generated
 from hub 0.7.1's code (API 1.12; its inventory and recorded session are
-the same as on main when the schema was introduced).
+the same as on main when the schema was introduced). It was corrected once
+before any client relied on it: the device's `logical_type` takes
+`unknown` too (a reserved Node descriptor value), which 0.7.1 already
+sends.
 
 ## Clients
 

@@ -7,7 +7,9 @@
 //!   that route requests, to the app: a type it does not know answers
 //!   `unknown request`/`unknown variant`), and for the engine's typed
 //!   requests the parameters their parser requires with the JSON types it
-//!   takes (found by parsing them without and with each).
+//!   takes (found by parsing them without and with each), and the values
+//!   the code's enums the API sends or takes serialize to, by the JSON
+//!   pointer of their enumeration in the schema.
 //! - `api/golden/session.jsonl`: a client session as Home Assistant's
 //!   integration opens it (auth, `hub/info`, subscription and snapshot, the
 //!   lists and status requests, a command and its state event, permit
@@ -27,7 +29,11 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use hub_coord::BackendKind;
 use hub_devices::api::Request;
+use hub_devices::gp::bindings::ExecutorChoice;
+use hub_devices::model::{Category, LayerSource, PowerKind};
+use hub_devices::zdo::LogicalType;
 use hub_ncp::store::Store;
 use serde_json::{Value as J, json};
 use zigbee_zrhp::msg::ids;
@@ -527,6 +533,46 @@ fn engine_required(ty: &str) -> Option<(BTreeMap<String, Vec<&'static str>>, boo
     }
 }
 
+/// Every variant of an enum, by an exhaustive match: a new variant does not
+/// compile until it is listed here (and so reaches `enums`).
+macro_rules! variants {
+    ($t:ident: $($v:ident),+ $(,)?) => {{
+        let _exhaustive = |x: $t| match x {
+            $($t::$v)|+ => (),
+        };
+        [$($t::$v),+]
+    }};
+}
+
+/// [`variants!`] of a serde enum, serialized.
+macro_rules! serialized {
+    ($($t:tt)*) => {
+        variants!($($t)*)
+            .iter()
+            .map(|v| serde_json::to_value(v).unwrap())
+            .collect::<J>()
+    };
+}
+
+/// The values the code's enums serialize to (as the API sends or parses
+/// them), by the JSON pointer of their enumeration in the schema.
+fn enums() -> J {
+    let executor = serialized!(ExecutorChoice: Auto, Device, Hub);
+    json!({
+        "/$defs/device/properties/logical_type":
+            serialized!(LogicalType: Coordinator, Router, EndDevice, Unknown),
+        "/$defs/device/properties/power": serialized!(PowerKind: Mains, Battery, EnergyHarvesting),
+        "/$defs/definition_layer/properties/source":
+            serialized!(LayerSource: Generic, Catalog, Fetched, SelfDescription, User),
+        "/$defs/entity/properties/category": serialized!(Category: Config, Diagnostic),
+        "/$defs/network/properties/ncp/properties/backend": variants!(BackendKind: Zrhp, Ezsp, Znp)
+            .map(BackendKind::as_str)
+            .to_vec(),
+        "/$defs/requests/gp~1bindings~1create/properties/executor": executor,
+        "/$defs/requests/gp~1bindings~1update/properties/executor": executor,
+    })
+}
+
 #[test]
 fn api_inventory() {
     let r = rig_with(Store::volatile(), |_| {});
@@ -568,6 +614,7 @@ fn api_inventory() {
         "api_version": hub_devices::api::API_VERSION,
         "topics": hub_devices::api::TOPICS,
         "requests": requests,
+        "enums": enums(),
     });
     let mut text = serde_json::to_string_pretty(&inv).unwrap();
     text.push('\n');

@@ -14,9 +14,10 @@ install instructions and the list of merged pull requests. A pre-release
   (`api/schema/zrh-api-1.schema.json`, JSON Schema; [docs/api.md](docs/api.md)):
   every frame, all 180 request types with their parameters, the results
   clients read, the events and topics, for clients to validate against.
-  CI checks it against the hub's code, its recorded session and the web
-  UI's requests, and flags breaking changes against the last release's
-  schema; nothing of it is in the firmware. No change to the API (still
+  CI checks it against the hub's code (request types, parameters, the
+  enums' values), its recorded session and the web UI's requests, and
+  flags breaking changes (narrowed parameters, widened results) against
+  the last release's schema; nothing of it is in the firmware. No change to the API (still
   1.12).
 - **More free internal RAM on the lite edition's images without PSRAM**
   (zrh-lite, zrh-lite-znp, zrh-gw03, zrh-gw90; about 5 KB with every
