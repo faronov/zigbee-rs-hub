@@ -1,0 +1,642 @@
+//! Backups (Open Coordinator Backup): taken, kept as the last and the
+//! replaced ones, exported with keys only where allowed; restore, reset
+//! and form, which replace the NCP's network.
+
+use super::*;
+
+/// [`ncp_error`] that keeps the backend's own explanation (a restore's
+/// refusal says what to set).
+pub(super) fn restore_error(e: CoordError) -> ApiError {
+    let mut a = ncp_error("restore", e.clone());
+    if let CoordError::Described(d) = &e {
+        a.message = format!("restore: {}", d.text);
+    }
+    a
+}
+
+pub(super) struct BackupReq {
+    pub(super) keys: bool,
+    /// Also keep it as `bkp/replaced/<ext_pan_id>` (hub-scoped: it
+    /// survives a backend change, e.g. before the NCP's firmware is
+    /// replaced).
+    pub(super) keep: bool,
+}
+
+/// A restore being staged: the network's records and the device batches
+/// received so far, with the first request's options.
+pub(super) struct Staged {
+    restore: ocb::Restore,
+    groups: Option<Vec<J>>,
+    allow_ieee_change: bool,
+    ieee_write_once: bool,
+    force: bool,
+    confirm: bool,
+    skip_backup: bool,
+}
+
+/// What `network/reset`, `network/form` and `network/adopt` do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Replace {
+    Reset,
+    Form,
+    Adopt,
+}
+
+struct ResetReq {
+    confirm: String,
+    channel: Option<u8>,
+    channels: Option<Vec<u8>>,
+    pan_id: Option<u16>,
+    ext_pan_id: Option<String>,
+    tx_power: Option<i8>,
+    skip_backup: bool,
+    /// The coordinator announces its leave (an explicit "leave network").
+    leave: bool,
+}
+
+impl BackupReq {
+    pub(super) fn from(v: &J) -> Result<Self, ApiError> {
+        Ok(Self { keys: flag(v, "keys", true)?, keep: flag(v, "keep", false)? })
+    }
+}
+
+impl ResetReq {
+    fn from(v: &J) -> Result<Self, ApiError> {
+        Ok(Self {
+            confirm: text(v, "confirm")?.unwrap_or_default().to_string(),
+            channel: num(v, "channel")?,
+            channels: channels(v, "channels")?,
+            pan_id: num(v, "pan_id")?,
+            ext_pan_id: text(v, "ext_pan_id")?.map(str::to_string),
+            tx_power: num(v, "tx_power")?,
+            skip_backup: flag(v, "skip_backup", false)?,
+            leave: flag(v, "leave", false)?,
+        })
+    }
+}
+
+/// A backup: the result frame of request `id` holding the OCB file, and
+/// where the file is inside it.
+pub(super) struct Backup {
+    pub(super) frame: String,
+    file: std::ops::Range<usize>,
+    /// The network's extended PAN ID (wire order; zero when unknown).
+    ext_pan_id: [u8; 8],
+    /// What it holds, without keys.
+    summary: ocb::ExportSummary,
+    /// Kept as [`LAST_BACKUP_KEY`] (complete, the records' gate open).
+    stored: bool,
+    /// The request that returns it as kept (the network a reset, restore
+    /// or import replaced): `network/backup/replaced` or
+    /// `network/backup/last`.
+    pub(super) kept: &'static str,
+}
+
+impl Backup {
+    fn file(&self) -> &str {
+        &self.frame[self.file.clone()]
+    }
+}
+
+/// Keys leave the hub only through a session of a hub with an API token,
+/// and only through the backup requests (`network/backup` with keys,
+/// `network/backup/last`, `network/backup/replaced`): the answers of
+/// `network/reset`, `network/restore` and `network/import` summarise the
+/// replaced network's automatic backup ([`previous_backup`]), without keys.
+pub(super) fn keys_may_leave(api: &ApiServer) -> bool {
+    !api.token().is_empty()
+}
+
+/// The automatic backup before a network is replaced is made durable
+/// before the network is left (`bkp/replaced/<ext_pan_id>`, one per
+/// network, the last [`REPLACED_KEPT`]): neither a failure after the leave
+/// nor a lost session (a long restore's answer goes to its session only)
+/// loses the network's keys and frame counters, and replacing another
+/// network keeps them. Without the network key nothing is kept, nor
+/// replaced: refused.
+pub(super) fn keep_replaced(kv: &dyn KvStore, b: &Backup) -> Result<(), ApiError> {
+    if !b.summary.complete {
+        return Err(ApiError::new(
+            "backup_incomplete",
+            "the running network's automatic backup is incomplete (the backend exported no network key); nothing was changed; set skip_backup to go on without it",
+        ));
+    }
+    let epid = be_hex(&b.ext_pan_id);
+    kv::with(kv, |s| {
+        kv::put_large(s, &format!("{REPLACED_BACKUP_PREFIX}{epid}"), &ocb::pack(b.file()))?;
+        let mut order = replaced_order(&*s);
+        order.retain(|e| *e != epid);
+        order.insert(0, epid);
+        let gone = order.split_off(order.len().min(REPLACED_KEPT));
+        // The backup is kept; a failed order or eviction only costs
+        // the order or flash space.
+        if let Err(e) = s.put(REPLACED_ORDER_KEY, order.join(",").as_bytes()) {
+            warn!("admin: order of the replaced networks' backups not stored: {e}");
+        }
+        for e in gone {
+            if let Err(e) = kv::delete_large(s, &format!("{REPLACED_BACKUP_PREFIX}{e}")) {
+                warn!("admin: an old replaced network's backup not deleted: {e}");
+            }
+        }
+        Ok(())
+    })
+    .map_err(|e: std::io::Error| {
+        ApiError::new(
+            "failed",
+            format!("the running network's automatic backup could not be kept ({e}); nothing was changed; set skip_backup to go on without it"),
+        )
+    })
+}
+
+/// `kept` of a [`previous_backup`].
+const KEPT_REPLACED: &str = "network/backup/replaced";
+
+/// The automatic backup before a restore or an import of the network
+/// `ext_pan_id` with key `key_id` is kept ([`keep_replaced`]), unless the
+/// NCP runs that very network, already kept as the last backup (a retry
+/// after a restore that failed late, not another network to keep: the
+/// kept one it replaced stays). Anything else (another key, closed
+/// records, no key) is kept or refused. The request that returns it.
+pub(super) fn keep_or_last(kv: &dyn KvStore, b: &Backup, ext_pan_id: [u8; 8], key_id: [u8; 8]) -> Result<&'static str, ApiError> {
+    if b.stored && b.ext_pan_id == ext_pan_id && b.summary.key_id == Some(key_id) {
+        return Ok("network/backup/last");
+    }
+    keep_replaced(kv, b)?;
+    Ok(KEPT_REPLACED)
+}
+
+/// The extended PAN IDs of the kept replaced networks' backups, newest
+/// first (those missing from the order key, after an interrupted write,
+/// follow the ordered ones).
+fn replaced_order(s: &dyn kv::Kv) -> Vec<String> {
+    let keys = s.keys(REPLACED_BACKUP_PREFIX);
+    // Not the parts of a large one (`<epid>/<generation>/<i>`).
+    let kept: Vec<&str> = keys.iter().map(|k| &k[REPLACED_BACKUP_PREFIX.len()..]).filter(|e| !e.contains('/')).collect();
+    let order = s.get(REPLACED_ORDER_KEY).and_then(|v| String::from_utf8(v).ok()).unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for e in order.split(',').filter(|e| kept.contains(e)).chain(kept.iter().copied()) {
+        if !out.iter().any(|o| o == e) {
+            out.push(e.to_string());
+        }
+    }
+    out
+}
+
+/// A kept backup's answer: `{"backup": …}` of `key` (null when none). It
+/// holds keys: an API token is needed.
+pub(super) fn kept_backup(kv: &dyn KvStore, api: &ApiServer, id: u64, key: &str) -> String {
+    if !keys_may_leave(api) {
+        return frame(id, Err(ApiError::new("unauthorized", "backups with keys need an API token")));
+    }
+    let r = kv::with(kv, |s| {
+        let last = kv::get_large(s, key).and_then(|b| ocb::unpack(&b));
+        let last = last.as_deref().unwrap_or("null");
+        let mut w = Jw::result(id, last.len() + 80)?;
+        w.obj().key("backup").raw(last).end_obj();
+        w.finish()
+    });
+    r.unwrap_or_else(|e| frame(id, Err(e)))
+}
+
+/// `network/backup/replaced`: `{"backup": …, "replaced": [ext_pan_id…]}`,
+/// the backup of the network `ext_pan_id` names (`not_found` if none is
+/// kept), else of the last one replaced (null when none), and the kept
+/// ones' extended PAN IDs, newest first. An API token is needed.
+pub(super) fn replaced_backup(kv: &dyn KvStore, api: &ApiServer, id: u64, v: &J) -> String {
+    if !keys_may_leave(api) {
+        return frame(id, Err(ApiError::new("unauthorized", "backups with keys need an API token")));
+    }
+    let want = match v.get("ext_pan_id") {
+        None | Some(J::Null) => None,
+        Some(J::String(e)) if e.len() == 16 && e.bytes().all(|c| c.is_ascii_hexdigit()) => Some(e.to_ascii_lowercase()),
+        Some(_) => return frame(id, Err(bad("ext_pan_id: 16 hex digits (big-endian)"))),
+    };
+    let r = kv::with(kv, |s| {
+        let order = replaced_order(&*s);
+        let Some(epid) = want.or_else(|| order.first().cloned()) else {
+            let mut w = Jw::result(id, 80)?;
+            w.obj().key("backup").null().key("replaced").arr().end_arr().end_obj();
+            return w.finish();
+        };
+        let Some(file) = kv::get_large(s, &format!("{REPLACED_BACKUP_PREFIX}{epid}")).and_then(|b| ocb::unpack(&b)) else {
+            return Err(ApiError::new("not_found", format!("no backup of network {epid} is kept")));
+        };
+        let mut w = Jw::result(id, file.len() + 100 + 20 * order.len())?;
+        w.obj().key("backup").raw(&file).key("replaced").arr();
+        for e in &order {
+            w.str(e);
+        }
+        w.end_arr().end_obj();
+        w.finish()
+    });
+    r.unwrap_or_else(|e| frame(id, Err(e)))
+}
+
+/// The replaced network's automatic backup in the answers of
+/// `network/reset`, `network/restore` and `network/import`
+/// (`previous_backup`, null when none was taken): a summary without keys
+/// and `kept`, the request that returns the file (`network/backup/replaced`
+/// with this `ext_pan_id`, or `network/backup/last`; an API token needed).
+pub(super) fn previous_backup(b: Option<&Backup>) -> Result<String, ApiError> {
+    let Some(b) = b else { return Ok("null".into()) };
+    let s = &b.summary;
+    let mut w = Jw::value(300)?;
+    w.obj().key("ext_pan_id").str(&be_hex(&b.ext_pan_id)).key("pan_id").num(s.pan_id).key("channel").num(s.channel);
+    w.key("devices").num(s.devices).key("link_keys").num(s.link_keys).key("nwk_frame_counter").num(s.nwk_fc);
+    w.key("aps_frame_counter").num(s.aps_fc).key("kept").str(b.kept).end_obj();
+    w.finish_value()
+}
+
+/// The failure of a job that left the network, with its kept backup's
+/// summary next to `error` ([`previous_backup`]).
+pub(super) fn failed_with_backup(id: u64, e: ApiError, b: Option<&Backup>) -> Result<Reply, ApiError> {
+    if b.is_none() {
+        return Err(e);
+    }
+    let err = serde_json::to_string(&e).map_err(|_| oom())?;
+    let prev = previous_backup(b)?;
+    Ok(Reply::Frame(format!("{{\"id\":{id},\"type\":\"result\",\"success\":false,\"error\":{err},\"previous_backup\":{prev}}}")))
+}
+
+/// Export (keys optional) and write the OCB file straight into a result
+/// frame (one buffer, reserved fallibly); complete backups are also kept in
+/// the host store.
+/// The registry's routers (node descriptor), wire-order IEEEs.
+pub(crate) fn known_routers(known: &[Known]) -> hub_vecmap::VecSet<[u8; 8]> {
+    known.iter().filter(|k| k.router).map(|k| k.ieee.to_le_bytes()).collect()
+}
+
+pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, known: &[Known], source: &str, now_s: f64, id: u64) -> Result<Backup, ApiError> {
+    let mut export = ocb::Export::default();
+    net.backup_export(keys, &mut export).map_err(|e| ncp_error("backup export", e))?;
+    let status = net.status();
+    let ext_pan_id = status.as_ref().and_then(|s| s.network.as_ref()).map_or([0; 8], |n| n.ext_pan_id);
+    let ncp = status.and_then(|s| s.ncp);
+    let info = ocb::ExportInfo {
+        source: source.to_string(),
+        creation_time: ocb::rfc3339(now_s as u64),
+        ncp_fw: ncp.as_ref().map(|n| n.fw.clone()).unwrap_or_default(),
+        ncp_chip: ncp.as_ref().map_or(0, |n| n.chip),
+        ncp_build_id: ncp.as_ref().map(|n| hex(&n.build_id)).unwrap_or_default(),
+        ezsp_version: ncp
+            .as_ref()
+            .filter(|_| net.status().and_then(|s| s.caps).is_some_and(|c| c.backend == BackendKind::Ezsp))
+            .map(|n| n.protocol.0),
+        znp_version: net.status().and_then(|s| s.caps).filter(|c| c.backend == BackendKind::Znp).map(|_| 1),
+        host_devices: known.iter().map(|k| (k.ieee.to_le_bytes(), k.nwk)).collect(),
+        // The hub's groups as stored (device-support 14.9).
+        groups: kv::with(kv, |s| {
+            let v: Vec<String> = kv::records(s, hub_devices::hub::zgroups::GROUP_KEY)
+                .into_iter()
+                .filter_map(|(_, v)| String::from_utf8(v).ok())
+                .collect();
+            format!("[{}]", v.join(","))
+        }),
+        tx_power_set: net.tx_power_setting(),
+    };
+    let mut frame = Jw::result(id, 0)?.finish()?;
+    frame.pop();
+    let start = frame.len();
+    let summary = ocb::from_export(export, &info, &mut frame).map_err(|e| match e {
+        ocb::ExportError::NoMemory => oom(),
+        ocb::ExportError::Invalid(e) => ApiError::new("failed", e),
+    })?;
+    let end = frame.len();
+    frame.try_reserve(1).map_err(|_| oom())?;
+    frame.push('}');
+    info!("admin: backup taken ({} devices, {} link keys, complete {})", summary.devices, summary.link_keys, summary.complete);
+    let mut b = Backup { frame, file: start..end, ext_pan_id, summary, stored: false, kept: "" };
+    if b.summary.complete {
+        // A kept backup of another network (registry foreign) stays; one
+        // the store cannot take (full) is still returned.
+        b.stored = kv::with(kv, |s| s.gate() == hub_store::Gate::Open && kv::put_large(s, LAST_BACKUP_KEY, &ocb::pack(b.file())).inspect_err(|e| warn!("admin: backup not stored: {e}")).is_ok());
+    }
+    Ok(b)
+}
+
+/// The API name of a [`hub_coord::restore_note`].
+pub(super) fn note_name(n: u8) -> &'static str {
+    ["", "host_backed", "child_demoted", "ignored", "floor_raised", "ieee_kept", "ieee_written_once", "ieee_rewritten", "tclk_root_generated", "update_id_not_restored", "counters_unknown"]
+        .get(usize::from(n))
+        .copied()
+        .unwrap_or("unknown")
+}
+
+/// The NCP's network state as the backend reports it now.
+pub(super) fn network_state(net: &dyn NetworkAdmin) -> NetState {
+    net.status().map_or(NetState::None, |s| s.network_state)
+}
+
+/// `f` replaces the NCP's network: meanwhile the records decide nothing
+/// on what the NCP reports, then the new network becomes theirs. Fails when
+/// its ownership could not be saved (the next session would not bring it
+/// up as the hub's).
+pub(super) fn replace<T>(net: &dyn NetworkAdmin, records: &dyn Records, f: impl FnOnce() -> Result<T, ApiError>) -> Result<T, ApiError> {
+    records.replacing();
+    let r = f();
+    let now = r.as_ref().ok().and_then(|_| net.status()).and_then(|s| Some((s.ownership, s.epoch?)));
+    let saved = records.replaced(now.as_ref().map(|(o, e)| (o, *e)));
+    let v = r?;
+    saved.map_err(|e| ApiError::new("failed", format!("the hub's ownership record of the network could not be saved: {e}")))?;
+    Ok(v)
+}
+
+impl Admin {
+    /// `network/restore`: `backup` (OCB, its `devices` optional), then any
+    /// number of `devices` batches while `more` is true; the last request
+    /// starts the restore. Each request is one small JSON value: a large
+    /// backup never has to be in RAM at once. Replacing a network the NCP
+    /// stores needs `force`; re-tagging records of another network
+    /// (`NcpNv`), `confirm`; a coordinator IEEE the NCP can store only once
+    /// (EZSP), `confirm_ieee_write_once`. The backend checks first
+    /// (`restore_check`): a refusal changes nothing.
+    pub(super) fn restore(&mut self, ctx: Ctx<'_>, sid: SessionId, id: u64, v: &J) -> Vec<String> {
+        let fail = |e: ApiError| vec![frame(id, Err(e))];
+        let more = match flag(v, "more", false) {
+            Ok(m) => m,
+            Err(e) => return fail(e),
+        };
+        if let Some(b) = field(v, "backup") {
+            let opts = (
+                flag(v, "allow_ieee_change", true),
+                flag(v, "force", false),
+                flag(v, "confirm", false),
+                flag(v, "skip_backup", false),
+                flag(v, "confirm_ieee_write_once", false),
+            );
+            let (Ok(allow_ieee_change), Ok(force), Ok(confirm), Ok(skip_backup), Ok(ieee_write_once)) = opts else {
+                return fail(bad("allow_ieee_change, force, confirm, skip_backup, confirm_ieee_write_once: true or false"));
+            };
+            self.staged = None;
+            let groups = b.pointer("/metadata/internal/zigbee_rs/groups").and_then(J::as_array).cloned();
+            let encoder = match ctx.net.restore_encoder() {
+                Ok(e) => e,
+                Err(e) => return fail(ncp_error("restore", e)),
+            };
+            // Routers the registry knows (node descriptor) get no child
+            // entry, whatever an older backup's `is_child` says.
+            let policy = ocb::DevicePolicy { routers: known_routers(&(ctx.known)()), defer: false };
+            match ocb::to_restore(b, encoder, policy) {
+                Ok(restore) => self.staged = Some(Staged { restore, groups, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }),
+                Err(e) => return fail(bad(e)),
+            }
+        } else if let Some(devices) = field(v, "devices") {
+            let Some(st) = self.staged.as_mut() else {
+                return fail(bad("no restore staged: send the backup first"));
+            };
+            if let Err(e) = ocb::add_devices(&mut st.restore, devices) {
+                self.staged = None;
+                return fail(bad(e));
+            }
+        } else {
+            return fail(bad("backup (OCB object) or devices (a batch after the backup)"));
+        }
+        let staged = self.staged.as_ref().map_or(0, |s| s.restore.devices.len());
+        if staged > MAX_RESTORE_DEVICES {
+            self.staged = None;
+            return fail(bad(format!("more than {MAX_RESTORE_DEVICES} devices")));
+        }
+        if more {
+            return vec![frame(id, Ok(json!({"staged_devices": staged})))];
+        }
+        let Some(Staged { restore, groups, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }) = self.staged.take() else {
+            return fail(bad("no restore staged"));
+        };
+        let records = ctx.records.clone();
+        let net = ctx.net.clone();
+        if !ctx.status.caps.as_ref().is_some_and(|c| c.backup.restore) {
+            return fail(ApiError::new("unsupported", "the NCP has no BACKUP_RESTORE"));
+        }
+        let st = ctx.status;
+        if st.network_state != NetState::None && !force {
+            let pan = st.network.map_or(String::from("?"), |n| format!("0x{:04X}", n.pan_id));
+            return fail(bad(format!(
+                "the NCP runs a network (PAN {pan}); set force to replace it (it is backed up first unless skip_backup)"
+            )));
+        }
+        // NcpNv: the records are another network's, or of unknown origin.
+        if !confirm && !ctx.records.may_restore(restore.ext_pan_id) {
+            return fail(ApiError::new(
+                "registry_read_only",
+                format!(
+                    "the device registry ({}) holds the records of another network than the backup's: the restore re-tags them as the restored network's; set confirm to do so",
+                    ctx.records.registry().as_str()
+                ),
+            ));
+        }
+        let ncp_nv = st.caps.as_ref().is_some_and(|c| c.ownership == OwnershipModel::NcpNv);
+        let known = (ctx.known)();
+        let source = self.source.clone();
+        let now_s = ctx.now_s;
+        let opts = RestoreOptions {
+            allow_ieee_change,
+            ieee_write_once,
+            nwk_margin: 10_000,
+            aps_margin: if restore.tclk_counter_known { 10_000 } else { ocb::UNKNOWN_APS_MARGIN },
+        };
+        self.spawn("restore", ctx.out.clone(), sid, id, move |out| {
+            let ocb::Restore { encoder, ext_pan_id, key_id, .. } = restore;
+            let blob = encoder.finish();
+            // A refusal (e.g. an IEEE the NCP cannot take) changes nothing.
+            net.restore_check(&blob, opts).map_err(restore_error)?;
+            let mut previous = None;
+            if network_state(&*net) == NetState::Up && !skip_backup {
+                let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
+                    ApiError::new(&e.code, format!("automatic backup before the restore failed ({}); set skip_backup to restore anyway", e.message))
+                })?;
+                b.kept = keep_or_last(&*records, &b, ext_pan_id, key_id)?;
+                previous = Some(b);
+            }
+            let replaced = replace(&*net, &*records, || {
+                // NcpNv: the network the NCP stores goes first, then the
+                // records are tagged with the backup's network (as for
+                // network/reset), so that an interrupted restore leaves
+                // them the restored network's (refusals came before, in
+                // restore_check, and changed nothing).
+                if ncp_nv && network_state(&*net) != NetState::None {
+                    net.leave_reset(false).map_err(|e| ncp_error("leave/reset", e))?;
+                }
+                records.forming(Some(ext_pan_id));
+                net.backup_restore(blob, opts).map_err(restore_error)
+            });
+            let report = match replaced {
+                Ok(r) => r,
+                Err(e) => return failed_with_backup(id, e, previous.as_ref()),
+            };
+            // The operator's TX power: this hub's, else the one a backup of
+            // a hub carries (this hub's from now on); neither: the NCP's own.
+            if let Some(p) = net.tx_power_setting().or(restore.tx_power_set) {
+                match net.set_tx_power(p) {
+                    Ok(_) => records.tx_power_set(p),
+                    Err(e) => warn!("admin: TX power after the restore: {e}"),
+                }
+            }
+            out(JobOut::Reimport);
+            if let Some(g) = groups {
+                out(JobOut::Groups(g));
+            }
+            out(JobOut::Event(json!({"topic": "network_updated", "reason": "restored"})));
+            let note = note_name;
+            // The previous network's backup (kept as bkp/replaced/<epid>
+            // unless it is the backup's network, and as bkp/last unless the
+            // records were another network's), as network/reset answers it.
+            let prev = previous_backup(previous.as_ref())?;
+            let mut w = Jw::result(id, 400 + 40 * report.notes.len() + prev.len())?;
+            w.obj().key("pan_id").num(restore.pan_id).key("channel").num(restore.channel);
+            w.key("coordinator_ieee").str(&be_hex(&restore.coordinator_ieee)).key("devices").num(restore.devices.len());
+            w.key("nwk_fc_start").num(report.nwk_fc_start).key("aps_fc_start").num(report.aps_fc_start);
+            w.key("link_keys_on_ncp").num(report.link_keys_on_ncp).key("link_keys_host_backed").num(report.link_keys_host_backed);
+            w.key("children").num(report.children).key("notes").arr();
+            for (i, n) in &report.notes {
+                w.obj().key("index").num(i).key("note").str(note(*n)).end_obj();
+            }
+            w.end_arr().key("previous_network_backed_up").num(previous.is_some()).key("previous_backup").raw(&prev).end_obj();
+            drop(previous);
+            Ok(Reply::Frame(w.finish()?))
+        })
+    }
+
+    /// `network/reset` (leave the network, backed up first unless
+    /// `skip_backup`, then form a new one), `network/form` (only where the
+    /// backend reports no network; nothing to confirm) and `network/adopt`
+    /// (`confirm` = `"ADOPT"`: the network stored on the NCP that the
+    /// session held down because the records do not own it, EZSP's stick
+    /// moved from another coordinator, is brought up and becomes the
+    /// records', as a formed one; nothing on the NCP changes).
+    pub(super) fn reset(&mut self, ctx: Ctx<'_>, sid: SessionId, id: u64, v: &J, mode: Replace) -> Vec<String> {
+        let fail = |e: ApiError| vec![frame(id, Err(e))];
+        let q = match ResetReq::from(v) {
+            Ok(q) => q,
+            Err(e) => return fail(e),
+        };
+        let form_only = mode == Replace::Form;
+        let adopt = mode == Replace::Adopt;
+        if adopt {
+            if q.confirm != "ADOPT" {
+                return fail(bad("confirm must be \"ADOPT\""));
+            }
+            if ctx.records.held().is_none() {
+                return fail(ApiError::new("invalid_state", "no stored network is held (network/info held)"));
+            }
+        }
+        if form_only && ctx.status.ownership != NetworkOwnership::NoNetwork {
+            return fail(bad(format!(
+                "the NCP reports {} network ownership, not no_network: network/reset replaces a network",
+                ctx.status.ownership.as_str()
+            )));
+        }
+        // Forming takes the records: only the hub's own of no formed
+        // network (or none yet). Foreign or unverified ones, or those of a
+        // network the NCP lost, need adopt/clear (with confirm), or a
+        // network/reset ("RESET").
+        if form_only && !ctx.records.may_form() {
+            let why = match ctx.records.registry() {
+                RegistryState::Owned => "the device registry holds a network the NCP no longer runs".to_string(),
+                s => format!("the device registry is {}", s.as_str()),
+            };
+            let hint = match ctx.records.adopt_refused() {
+                Some(h) => format!("{why}: {h}"),
+                None => format!("{why}: network/registry/adopt or clear it, or replace the network with network/reset"),
+            };
+            return fail(ApiError::new("registry_read_only", hint));
+        }
+        if mode == Replace::Reset && q.confirm != "RESET" {
+            return fail(bad("confirm must be \"RESET\""));
+        }
+        let channels = match (q.channel, &q.channels) {
+            (Some(c), _) => vec![c],
+            (None, Some(list)) => list.clone(),
+            (None, None) => Vec::new(),
+        };
+        let mask = match mask_of(&channels) {
+            Ok(0) => FormParams::default().channel_mask,
+            Ok(m) => m,
+            Err(e) => return fail(e),
+        };
+        if q.pan_id.is_some_and(|p| p == 0 || p >= 0xFFF7) {
+            return fail(bad("pan_id: 0x0001–0xFFF6"));
+        }
+        let epid = match q.ext_pan_id.as_deref().map(|h| {
+            let digits: String = h.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+            let mut b = [0u8; 8];
+            if digits.len() != 16 {
+                return Err(bad("ext_pan_id: 16 hex digits (big-endian)"));
+            }
+            for i in 0..8 {
+                b[7 - i] = u8::from_str_radix(&digits[2 * i..2 * i + 2], 16).map_err(|_| bad("ext_pan_id"))?;
+            }
+            if b == [0; 8] || b == [0xFF; 8] { Err(bad("ext_pan_id: not all zero or all ones")) } else { Ok(b) }
+        }) {
+            Some(Err(e)) => return fail(e),
+            Some(Ok(b)) => Some(b),
+            None => None,
+        };
+        let records = ctx.records.clone();
+        let net = ctx.net.clone();
+        let known = (ctx.known)();
+        let source = self.source.clone();
+        let now_s = ctx.now_s;
+        let skip_backup = q.skip_backup;
+        let tx_power = q.tx_power;
+        // Only the operator's "leave" is announced on air: the replaced
+        // network stays restorable from its kept backup, its routers still
+        // knowing the coordinator.
+        let announce = q.leave;
+        let name = match mode {
+            Replace::Reset => "network reset",
+            Replace::Form => "form",
+            Replace::Adopt => "network adopt",
+        };
+        self.spawn(name, ctx.out.clone(), sid, id, move |out| {
+            let mut backup = None;
+            let state = if mode == Replace::Reset { network_state(&*net) } else { NetState::None };
+            // An NCP whose stored network is unknown (an EZSP session that
+            // held it down: the records do not own it) is left too: the
+            // reset replaces whatever it stores.
+            let stored = mode == Replace::Reset && net.status().is_some_and(|s| s.ownership == NetworkOwnership::Unknown);
+            if state == NetState::Up && !skip_backup {
+                let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
+                    ApiError::new(&e.code, format!("automatic backup failed ({}); nothing was changed; set skip_backup to reset anyway", e.message))
+                })?;
+                keep_replaced(&*records, &b)?;
+                b.kept = KEPT_REPLACED;
+                backup = Some(b);
+            }
+            let formed = replace(&*net, &*records, || {
+                if adopt {
+                    net.bring_up_stored().map_err(|e| ncp_error("adopt", e))?;
+                    return net.status().and_then(|s| s.network).ok_or_else(|| ApiError::new("failed", "adopt: no network"));
+                }
+                if state != NetState::None || stored {
+                    net.leave_reset(announce).map_err(|e| ncp_error("leave/reset", e))?;
+                }
+                let req = FormParams {
+                    channel_mask: mask,
+                    pan_id: q.pan_id,
+                    ext_pan_id: records.forming(epid),
+                    network_key: None,
+                    tx_power: tx_power.or(net.tx_power_setting()).unwrap_or(0),
+                };
+                net.form(req).map_err(|e| ncp_error("form", e))
+            });
+            let formed = match formed {
+                Ok(f) => f,
+                Err(e) => return failed_with_backup(id, e, backup.as_ref()),
+            };
+            if let Some(dbm) = tx_power {
+                match net.set_tx_power(dbm) {
+                    Ok(_) => records.tx_power_set(dbm),
+                    Err(e) => warn!("admin: TX power after forming: {e}"),
+                }
+            }
+            out(JobOut::Reimport);
+            out(JobOut::Event(json!({"topic": "network_updated", "reason": if adopt { "adopted" } else { "formed" }})));
+            let prev = previous_backup(backup.as_ref())?;
+            let mut w = Jw::result(id, prev.len() + 160)?;
+            w.obj().key("network").obj().key("pan_id").num(formed.pan_id).key("ext_pan_id").str(&be_hex(&formed.ext_pan_id));
+            w.key("channel").num(formed.channel).end_obj().key("previous_backup").raw(&prev).end_obj();
+            drop(backup);
+            Ok(Reply::Frame(w.finish()?))
+        })
+    }
+}
