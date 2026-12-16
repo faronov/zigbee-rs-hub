@@ -1,18 +1,24 @@
 //! Wi-Fi and the in-process NCP's 802.15.4 radio on the S31's one 2.4 GHz
-//! RF (docs/esp32-s31.md, "Coexistence"). `CONFIG_ESP_COEX_SW_COEXIST_ENABLE`
+//! RF (docs/esp32-s31.md, "Wi-Fi and 802.15.4 coexistence"). `CONFIG_ESP_COEX_SW_COEXIST_ENABLE`
 //! builds ESP-IDF's software coexistence in, but the arbiter counts 802.15.4
 //! as active only after `esp_coex_wifi_i154_enable` (ESP-IDF v6.1.1
 //! `esp_coex/src/coexist.c`: `coex_enable` and
 //! `esp_coex_ieee802154_status_enable`), which ESP-IDF's Zigbee gateway and
-//! Thread border router examples call once Wi-Fi runs. What this image sets,
-//! as firmware/c5hub does (PR #292):
+//! Thread border router examples call once Wi-Fi runs: without it the
+//! station found no access point at all on the board while the NCP ran.
+//! What this image sets:
 //!
 //! - **the 802.15.4 priorities** ([`apply`], before the NCP starts):
-//!   `esp_ieee802154_set_coex_config` with idle `LOW`, RX/TX `MIDDLE` and
-//!   ACK-awaited RX/TX `HIGH` (ESP-IDF's defaults: `IDLE`, `LOW`, `MIDDLE`).
-//!   A coordinator keeps its receiver on, so RX/TX is its priority nearly
-//!   all the time; the automatic ACK's priority is the driver's own
-//!   (`MIDDLE`, set at every enable);
+//!   `esp_ieee802154_set_coex_config` with ESP-IDF's defaults, idle `IDLE`,
+//!   RX/TX `LOW`, ACK-awaited RX/TX `MIDDLE`, set explicitly. A coordinator
+//!   keeps its receiver on, so RX/TX is its priority nearly all the time:
+//!   above `LOW` (RX/TX `MIDDLE`, ACK-awaited `HIGH`, as firmware/c5hub
+//!   first chose) the station found its access point but never associated
+//!   on the board (authentication timed out), so Wi-Fi gets the RF during
+//!   its scans, connects, beacons and traffic, and 802.15.4 loses frames
+//!   meanwhile (docs/esp32-s31.md, "Wi-Fi and 802.15.4 coexistence"). The
+//!   automatic ACK's priority is the driver's own (`MIDDLE`, set at every
+//!   enable);
 //! - **Wi-Fi modem sleep, minimum** and **802.15.4 in the arbiter**
 //!   ([`wifi_started`], once the station runs): `WIFI_PS_MIN_MODEM`
 //!   (ESP-IDF's station default, set explicitly: the station wakes for
@@ -48,9 +54,9 @@ pub fn apply() {
         return;
     }
     unsafe {
-        esp_ieee802154_set_coex_config(sys::esp_ieee802154_coex_config_t { idle: LOW, txrx: MIDDLE, txrx_at: HIGH })
+        esp_ieee802154_set_coex_config(sys::esp_ieee802154_coex_config_t { idle: IDLE, txrx: LOW, txrx_at: MIDDLE })
     };
-    info!("coex: 802.15.4 priorities idle low, rx/tx middle, ack-awaited high");
+    info!("coex: 802.15.4 priorities idle idle, rx/tx low, ack-awaited middle");
 }
 
 /// The station started (before it connects): modem sleep and 802.15.4 in
