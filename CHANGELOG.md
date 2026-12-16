@@ -34,6 +34,14 @@ install instructions and the list of merged pull requests. A pre-release
   PSRAM no longer taken at the start next to a bank).
 ### Fixes
 
+- **ESP32-S31 hub (development only): a removed device no longer stays a
+  child of the in-process NCP.** `devices/remove` asks the NCP to remove
+  the device (`NWK_REMOVE_DEVICE`), which the in-process zigbee-rs NCP now
+  does for its own children (zigbee-rs #113, with zigbee-rs master
+  4039a638): the child is asked to leave and dropped from the NCP's
+  durable child table, so a restart no longer restores it and the hub no
+  longer imports it again (#303).
+
 - **`network/reset` replaces the network of a radio that is not the
   store's.** After switching a zigbee-rs NCP hub to another radio holding
   a network of its own (`ownership` `mismatch`, e.g. the ESP32-S31's

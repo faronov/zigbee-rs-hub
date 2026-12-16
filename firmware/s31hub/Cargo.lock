@@ -674,7 +674,7 @@ dependencies = [
 [[package]]
 name = "esp-idf-radio"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "critical-section",
  "embassy-time",
@@ -1222,7 +1222,7 @@ checksum = "8d5439c4ad607c3c23abf66de8c8bf57ba8adcd1f129e699851a6e43935d339d"
 [[package]]
 name = "ncp-coordinator-app"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "critical-section",
  "heapless",
@@ -1417,7 +1417,7 @@ dependencies = [
 [[package]]
 name = "router-app"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "zigbee-aps",
  "zigbee-mac",
@@ -2065,12 +2065,13 @@ dependencies = [
  "libm",
  "miniz_oxide",
  "sha2",
+ "zmij",
 ]
 
 [[package]]
 name = "zigbee-aps"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "heapless",
  "log",
@@ -2083,7 +2084,7 @@ dependencies = [
 [[package]]
 name = "zigbee-bdb"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "heapless",
  "log",
@@ -2099,7 +2100,7 @@ dependencies = [
 [[package]]
 name = "zigbee-crypto"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "aes",
  "heapless",
@@ -2108,7 +2109,7 @@ dependencies = [
 [[package]]
 name = "zigbee-gp"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "heapless",
  "zigbee-crypto",
@@ -2118,7 +2119,7 @@ dependencies = [
 [[package]]
 name = "zigbee-mac"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "heapless",
  "log",
@@ -2129,7 +2130,7 @@ dependencies = [
 [[package]]
 name = "zigbee-nwk"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "heapless",
  "log",
@@ -2141,7 +2142,7 @@ dependencies = [
 [[package]]
 name = "zigbee-runtime"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "critical-section",
  "embedded-storage",
@@ -2160,12 +2161,12 @@ dependencies = [
 [[package]]
 name = "zigbee-types"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 
 [[package]]
 name = "zigbee-zcl"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "heapless",
  "log",
@@ -2175,7 +2176,7 @@ dependencies = [
 [[package]]
 name = "zigbee-zdo"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 dependencies = [
  "heapless",
  "log",
@@ -2188,7 +2189,7 @@ dependencies = [
 [[package]]
 name = "zigbee-zrhp"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs//?rev=45122c431d4b2bdd82bd946764efe1ef7f9bae88#45122c431d4b2bdd82bd946764efe1ef7f9bae88"
+source = "git+https://github.com/faronov/zigbee-rs//?rev=4039a638e1676fe302dc70af7b6730d89f419e7d#4039a638e1676fe302dc70af7b6730d89f419e7d"
 
 [[package]]
 name = "zmij"

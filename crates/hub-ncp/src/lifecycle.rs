@@ -1653,12 +1653,15 @@ impl Hub {
 
     /// The host's deletion of a device (spec 8.3 I5), reachable or not:
     /// the store's device record, then `NWK_REMOVE_DEVICE` (flags bit2:
-    /// the Trust Center asks it to leave through its parent, no rejoin; the
-    /// zigbee-rs NCP answers `UNSUPPORTED_COMMAND`), then `TBL_INVALIDATE`
+    /// the Trust Center asks it to leave through its parent, no rejoin;
+    /// zigbee-rs NCPs before zigbee-rs #113 answer `UNSUPPORTED_COMMAND`,
+    /// later ones evict their own child from the durable child table and
+    /// answer `NOT_FOUND` for any other device), then `TBL_INVALIDATE`
     /// of its `DEVICE` entry
     /// (the NCP drops its Trust Center record and link key). Neither the
     /// store nor the table lists it in [`Hub::ncp_devices`] afterwards; a
-    /// child entry stays on the NCP until the child ages out or rejoins. A
+    /// child entry stays on an NCP without that until the child ages out or
+    /// rejoins. A
     /// status of either request is logged, not an error: a link failure
     /// is.
     pub fn purge_device(&self, nwk: u16, ieee: [u8; 8]) -> Result<(), Error> {
