@@ -1,0 +1,646 @@
+//! Indications: APS frames from devices, child polls, liveness, and the
+//! answers that complete outstanding requests; the hub endpoint's Time
+//! and Poll Control servers.
+
+use super::*;
+
+/// One Time cluster attribute (ZCL 3.12.2) for the hub's clock at `now`.
+pub fn time_attr(c: &Clock, now: Millis, attr: u16) -> zf::ReadRecord {
+    let utc = (crate::device::wall_ms(now).div_euclid(1000) - ZCL_EPOCH_UNIX).clamp(0, 0xFFFF_FFFE)
+        as u32;
+    let in_dst = c.dst.is_some_and(|(s, e, _)| {
+        if s <= e {
+            utc >= s && utc < e
+        } else {
+            utc >= s || utc < e
+        }
+    });
+    let shift = c.dst.map_or(0, |d| d.2);
+    let std = utc.wrapping_add_signed(c.tz_s);
+    let (ty, v): (ZclType, u64) = match attr {
+        0x0000 => (
+            ZclType::UTC,
+            if c.synced {
+                u64::from(utc)
+            } else {
+                0xFFFF_FFFF
+            },
+        ),
+        // Master | Synchronized | MasterZoneDst once synced.
+        0x0001 => (ZclType(0x18), if c.synced { 0x07 } else { 0 }),
+        0x0002 => (ZclType(0x2B), c.tz_s as u32 as u64),
+        0x0003 => (ZclType(0x23), u64::from(c.dst.map_or(0, |d| d.0))),
+        0x0004 => (ZclType(0x23), u64::from(c.dst.map_or(0, |d| d.1))),
+        0x0005 => (ZclType(0x2B), shift as u32 as u64),
+        0x0006 => (ZclType(0x23), u64::from(std)),
+        0x0007 => (
+            ZclType(0x23),
+            u64::from(if in_dst {
+                std.wrapping_add_signed(shift)
+            } else {
+                std
+            }),
+        ),
+        0x0008 => (ZclType::UTC, u64::from(c.last_set.unwrap_or(0xFFFF_FFFF))),
+        0x0009 => (ZclType::UTC, 0xFFFF_FFFF),
+        _ => {
+            return zf::ReadRecord {
+                attr,
+                status: Status::UNSUPPORTED_ATTRIBUTE,
+                value: None,
+            };
+        }
+    };
+    let value = if matches!(ty.0, 0x2B) {
+        ZclValue::Int(i64::from(v as u32 as i32))
+    } else {
+        ZclValue::Uint(v)
+    };
+    zf::ReadRecord {
+        attr,
+        status: Status::SUCCESS,
+        value: Some(TypedValue { ty, value }),
+    }
+}
+
+impl<T: ZigbeeTransport> Hub<T> {
+    /// `EVT_APS_DATA_INDICATION`.
+    pub fn on_aps_indication(&mut self, ind: ApsIndication, now: Millis) {
+        self.rx_n = self.rx_n.wrapping_add(1);
+        let id = match ind
+            .src_ieee
+            .map(zigbee_id)
+            .filter(|i| self.devices.contains_key(i))
+        {
+            Some(i) => Some(i),
+            None => self.id_by_nwk(ind.src_nwk),
+        };
+        if ind.profile == 0 && ind.cluster == zdo::cluster::DEVICE_ANNCE {
+            self.handle_zdo(id.as_deref().unwrap_or(""), &ind, now);
+            return;
+        }
+        let Some(id) = id else { return };
+        // Its IEEE with another short address: it rejoined unseen.
+        if ind.src_ieee.map(zigbee_id).as_ref() == Some(&id)
+            && ind.src_nwk < 0xFFF8
+            && self
+                .devices
+                .get(&id)
+                .and_then(Device::nwk)
+                .is_some_and(|n| n != ind.src_nwk)
+        {
+            self.renumber(&id, ind.src_nwk);
+        }
+        #[cfg(feature = "advanced")]
+        self.tap_rx(&id, &ind, now);
+        self.seen(&id, Some(ind.lqi), ind.rssi(), now);
+        if let Some(d) = self.devices.get_mut(&id) {
+            d.awake_until = now + AWAKE_AFTER_RX_MS;
+            d.diag
+                .frame(now, ind.cluster, &ind.payload, self.cfg.diag_frames);
+        }
+        if let Some(budget) = self.cfg.diag_frames_bytes {
+            self.frames_budget(budget);
+        }
+        self.flush_queue(&id, now);
+        // Before the frame is handled: what it changes (a new SWBuildID)
+        // finds the imported device verified.
+        self.import_contact(&id, now);
+        if ind.profile == 0 {
+            self.handle_zdo(&id, &ind, now);
+        } else {
+            self.handle_zcl(&id, &ind, now);
+        }
+        self.pump_configure(&id, now);
+        #[cfg(feature = "cold-data")]
+        self.trim_if_loaded();
+    }
+
+    /// A child of the NCP polled it (ZRHP `EVT_CHILD_POLL`): as an uplink,
+    /// heard from, awake, and what waits for it goes out now (the NCP holds
+    /// it for the child's next poll), unless the ACK to the poll had Frame
+    /// Pending set (`frame_pending`: the NCP is delivering a frame to it).
+    /// A hint, rate-limited by the NCP: the queue still waits for frames
+    /// when no report comes.
+    pub fn on_child_poll(&mut self, ieee: Option<u64>, nwk: u16, frame_pending: bool, now: Millis) {
+        let by_ieee = ieee.map(zigbee_id).filter(|i| self.devices.contains_key(i));
+        let Some(id) = by_ieee.clone().or_else(|| self.id_by_nwk(nwk)) else {
+            return;
+        };
+        if by_ieee.is_some()
+            && self
+                .devices
+                .get(&id)
+                .and_then(Device::nwk)
+                .is_some_and(|n| n != nwk)
+        {
+            self.renumber(&id, nwk);
+        }
+        self.seen(&id, None, None, now);
+        if let Some(d) = self.devices.get_mut(&id) {
+            d.awake_until = d.awake_until.max(now + AWAKE_AFTER_RX_MS);
+        }
+        if !frame_pending {
+            self.flush_queue(&id, now);
+        }
+    }
+
+    /// Any frame from a device: last_seen, link quality, availability; a
+    /// data poll (no LQI, no RSSI): last_seen and availability.
+    pub(crate) fn seen(&mut self, id: &str, lqi: Option<u8>, rssi: Option<i8>, now: Millis) {
+        let Some(d) = self.devices.get_mut(id) else {
+            return;
+        };
+        let was = d.available;
+        // Throttled against the last publication, not the previous frame: a
+        // device sending more than once a minute would never be published.
+        let minute_passed = d
+            .last_seen_published
+            .get()
+            .is_none_or(|t| now.saturating_sub(t) >= 60_000);
+        if minute_passed || !was {
+            d.last_seen_published = Stamp::at(now);
+        }
+        d.last_seen = Stamp::at(now);
+        // The first LQI since a restart replaces a kept one: published.
+        let fresh = d.link_stale && lqi.is_some();
+        if lqi.is_some() {
+            d.link_stale = false;
+            d.lqi = lqi;
+        }
+        if rssi.is_some() {
+            d.rssi = rssi;
+        }
+        d.available = true;
+        d.left = false;
+        if let Some(w) = d.wait.if_set() {
+            w.check = None;
+        }
+        d.wait.tidy();
+        let restored = std::mem::take(&mut d.configure_restored);
+        if !was && let Some(n) = self.notes.get_mut(id) {
+            n.unavailable = None;
+        }
+        let Some(d) = self.devices.get_mut(id) else {
+            return;
+        };
+        let mut fields = Vec::new();
+        // A data poll (no LQI, no RSSI) leaves the link's entities as they are.
+        if lqi.is_some() || !was {
+            let v = d.lqi.map_or(Value::Null, |v| Value::Int(i64::from(v)));
+            fields.push((DeviceField::Linkquality, v));
+        }
+        if rssi.is_some() || !was {
+            let v = d.rssi.map_or(Value::Null, |v| Value::Int(i64::from(v)));
+            fields.push((DeviceField::Rssi, v));
+        }
+        if minute_passed || !was {
+            fields.push((DeviceField::LastSeen, Value::Float(ts(now))));
+        }
+        let mut touched = Vec::new();
+        for (f, v) in fields {
+            for i in 0..d.entities.len() {
+                if !d.entities[i].orphaned
+                    && matches!(d.entities[i].r.def.value.binding, Binding::DeviceField(x) if x == f)
+                {
+                    set_value(d, i, None, v.clone(), now);
+                    touched.push(d.uid(i));
+                }
+            }
+        }
+        if !was || minute_passed || fresh {
+            self.emit(HubEvent::DeviceUpdated(id.to_string()));
+        }
+        // Its first frame since boot: the ops queued before the restart
+        // (results missing) go again; nothing done is repeated.
+        if restored {
+            self.redo_configure(id, now);
+        }
+        let Some(d) = self.devices.get(id) else {
+            return;
+        };
+        if !was {
+            let uids: Vec<String> = d.entities.iter().map(|e| e.uid(&d.id)).collect();
+            for u in uids {
+                self.publish_state(&u);
+            }
+        } else {
+            for u in touched {
+                self.publish_state(&u);
+            }
+        }
+    }
+
+    fn handle_zcl(&mut self, id: &str, ind: &ApsIndication, now: Millis) {
+        let Ok(frame) = ZclFrame::parse(&ind.payload) else {
+            if let Some(d) = self.devices.get_mut(id) {
+                d.diag.count("malformed_zcl");
+            }
+            return;
+        };
+        #[cfg(feature = "advanced")]
+        self.console_answer(id, &frame);
+        // What fell due since the last tick goes before this frame.
+        self.fire_due(id, now);
+        let h = frame.header;
+        let ep = ind.src_ep;
+        self.stub_endpoint(id, ep, ind.profile, ind.cluster);
+        let mut needs_default_rsp = !h.disable_default_response && ind.group.is_none();
+        match (h.frame_type, h.cmd) {
+            (FrameType::Global, global::READ_ATTRIBUTES_RSP) => {
+                needs_default_rsp = false;
+                let recs = zf::parse_read_attributes_rsp(&frame.payload).unwrap_or_default();
+                let purpose = self.take_pending(id, h.tsn).map(|p| p.purpose);
+                let mut values = Vec::new();
+                let mut structural = false;
+                if let Some(d) = self.devices.get_mut(id) {
+                    for r in &recs {
+                        match (&r.value, r.status) {
+                            (Some(v), _) => {
+                                let (sc, vc) = d.attr_set(
+                                    ep,
+                                    ind.cluster,
+                                    r.attr,
+                                    h.mfr,
+                                    Some(v.value.clone()),
+                                );
+                                structural |= sc || (vc && is_structural(ind.cluster, r.attr));
+                                values.push((r.attr, v.clone()));
+                            }
+                            (None, Status::UNSUPPORTED_ATTRIBUTE) => {
+                                structural |= d.attr_set(ep, ind.cluster, r.attr, h.mfr, None).0;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                // Identity strings and versions from any answer (an
+                // interview read stores them, others only fill gaps).
+                if ind.cluster == cl::BASIC && !matches!(purpose, Some(Purpose::Identity)) {
+                    let solicited =
+                        matches!(purpose, Some(Purpose::Interview(InterviewStep::Basic(_))));
+                    structural |= self.learn_basic(id, &values, solicited, now);
+                }
+                match purpose {
+                    Some(Purpose::Interview(step)) => {
+                        self.interview_read(id, step, ind.cluster, &recs, now)
+                    }
+                    Some(Purpose::Configure(key)) => {
+                        self.configure_done(id, &key, true, "SUCCESS".into(), now)
+                    }
+                    Some(Purpose::GpProbe(nwk)) => self.gp_probe_result(nwk, &recs, now),
+                    Some(Purpose::Identity) => self.identity_read(id, &recs, now),
+                    _ => {}
+                }
+                self.dispatch_attrs(id, ep, ind.cluster, h.mfr, &values, false, now);
+                if structural {
+                    self.maybe_reresolve(id, now);
+                }
+            }
+            (FrameType::Global, global::REPORT_ATTRIBUTES) => {
+                let mut recs = zf::parse_report_lenient(ind.cluster, &frame.payload);
+                if ind.cluster == cl::BASIC {
+                    lumi::ff02_as_ff01(&mut recs);
+                }
+                let mfr = lumi::report_mfr(ind.cluster, h.mfr, &recs);
+                let mut structural = false;
+                if let Some(d) = self.devices.get_mut(id) {
+                    // What it reports, the template's poll leaves out.
+                    let polled = d.resolution.electrical_poll != 0
+                        && ep == 1
+                        && matches!(ind.cluster, cl::ELECTRICAL | cl::METERING);
+                    for (a, v) in &recs {
+                        let (sc, vc) = d.attr_set(ep, ind.cluster, *a, mfr, Some(v.value.clone()));
+                        structural |= sc || (vc && is_structural(ind.cluster, *a));
+                        if polled {
+                            d.configure.poll_at.insert((1, ind.cluster, *a), now);
+                        }
+                    }
+                }
+                if ind.cluster == cl::BASIC {
+                    structural |= self.learn_basic(id, &recs, false, now);
+                }
+                self.dispatch_attrs(id, ep, ind.cluster, mfr, &recs, true, now);
+                // Template triggers on reports (17.4).
+                self.dispatch_command(id, ep, ind.cluster, &frame, &recs, now);
+                if ind.cluster == cl::ON_OFF {
+                    self.client_on_off(id, ep, h.tsn, &recs, now);
+                }
+                self.lumi_report(id, ep, ind.cluster, &recs, now);
+                if structural {
+                    self.maybe_reresolve(id, now);
+                }
+            }
+            (FrameType::Global, global::WRITE_ATTRIBUTES_RSP) => {
+                needs_default_rsp = false;
+                let recs = zf::parse_write_attributes_rsp(&frame.payload).unwrap_or_default();
+                let st = recs
+                    .iter()
+                    .map(|r| r.0)
+                    .find(|s| *s != Status::SUCCESS)
+                    .unwrap_or(Status::SUCCESS);
+                self.complete_tsn(id, h.tsn, st, now);
+            }
+            (FrameType::Global, global::CONFIGURE_REPORTING_RSP) => {
+                needs_default_rsp = false;
+                let recs = zf::parse_configure_reporting_rsp(&frame.payload).unwrap_or_default();
+                if let Some(d) = self.devices.get_mut(id) {
+                    for (st, a) in &recs {
+                        if let (Some(a), true) = (a, *st != Status::SUCCESS) {
+                            if !d.configure.unreportable.contains(&(ep, ind.cluster, *a)) {
+                                d.configure.unreportable.push((ep, ind.cluster, *a));
+                                d.configure.poll_at.insert((ep, ind.cluster, *a), now);
+                            }
+                            d.diag.configure.insert(
+                                format!("report:{ep}:0x{:04x}:0x{a:04x}", ind.cluster).into(),
+                                st.name().into(),
+                            );
+                        }
+                    }
+                }
+                self.complete_tsn(id, h.tsn, Status::SUCCESS, now);
+            }
+            (FrameType::Global, global::READ_REPORTING_CONFIG_RSP) => {
+                needs_default_rsp = false;
+                self.reporting_rsp(id, ep, ind.cluster, h.tsn, &frame.payload, now);
+            }
+            (FrameType::Global, global::DEFAULT_RSP) => {
+                needs_default_rsp = false;
+                if let Ok((_, st)) = zf::parse_default_rsp(&frame.payload) {
+                    self.complete_tsn(id, h.tsn, st, now);
+                }
+            }
+            (FrameType::Global, global::READ_ATTRIBUTES)
+                if ind.cluster == cl::TIME && ind.dst_ep == self.cfg.hub_endpoint =>
+            {
+                needs_default_rsp = false;
+                let attrs = zf::parse_read_attributes(&frame.payload).unwrap_or_default();
+                self.serve_time(id, ep, h.tsn, &attrs, now);
+            }
+            (FrameType::Global, _) => needs_default_rsp = false,
+            (FrameType::Cluster, _)
+                if h.direction == Direction::ClientToServer
+                    && self.app_clusters.contains(&ind.cluster) =>
+            {
+                self.app_frames.push(AppFrame {
+                    device: id.to_string(),
+                    ep,
+                    cluster: ind.cluster,
+                    header: h,
+                    payload: frame.payload,
+                });
+                return;
+            }
+            (FrameType::Cluster, cmd) => {
+                if h.direction == Direction::ServerToClient {
+                    self.cluster_response(id, ind.cluster, h.tsn, cmd, &frame.payload, now);
+                }
+                let handled = match ind.cluster {
+                    cl::TUYA => {
+                        needs_default_rsp = false;
+                        self.handle_tuya(id, ep, &h, &frame.payload, now);
+                        true
+                    }
+                    cl::IAS_ZONE if h.direction == Direction::ServerToClient && cmd == 0x00 => {
+                        // A notification sent again (same TSN) is no new alarm.
+                        if frame.payload.len() >= 2 && !self.duplicate(id, ep, ind.cluster, &h, now)
+                        {
+                            let zs = u16::from_le_bytes([frame.payload[0], frame.payload[1]]);
+                            let tv = TypedValue::uint(ZclType::MAP16, u64::from(zs));
+                            if let Some(d) = self.devices.get_mut(id) {
+                                d.attr_set(ep, cl::IAS_ZONE, 0x0002, None, Some(tv.value.clone()));
+                            }
+                            self.dispatch_attrs(
+                                id,
+                                ep,
+                                cl::IAS_ZONE,
+                                None,
+                                &[(0x0002, tv)],
+                                true,
+                                now,
+                            );
+                        }
+                        true
+                    }
+                    cl::IAS_ZONE if h.direction == Direction::ServerToClient && cmd == 0x01 => {
+                        needs_default_rsp = false;
+                        let zone_id = self.zone_id(id);
+                        let f = ZclFrame {
+                            header: ZclHeader {
+                                frame_type: FrameType::Cluster,
+                                mfr: None,
+                                direction: Direction::ClientToServer,
+                                disable_default_response: true,
+                                tsn: h.tsn,
+                                cmd: 0x00,
+                            },
+                            payload: vec![0x00, zone_id],
+                        };
+                        self.send_zcl(id, ep, cl::IAS_ZONE, f, Purpose::None, now);
+                        true
+                    }
+                    cl::GROUPS | cl::SCENES
+                        if h.direction == Direction::ServerToClient
+                            && self.zg_zcl(id, ind.cluster, h.tsn, cmd, &frame.payload) =>
+                    {
+                        needs_default_rsp = false;
+                        true
+                    }
+                    cl::POLL_CONTROL if cmd == 0x00 => {
+                        needs_default_rsp = false;
+                        self.check_in(id, ep, h.tsn, now);
+                        true
+                    }
+                    _ => false,
+                };
+                if !handled {
+                    self.dispatch_command(id, ep, ind.cluster, &frame, &[], now);
+                }
+            }
+        }
+        if needs_default_rsp {
+            let tsn = h.tsn;
+            let f = ZclFrame {
+                header: ZclHeader {
+                    frame_type: FrameType::Global,
+                    mfr: h.mfr,
+                    direction: if h.direction == Direction::ClientToServer {
+                        Direction::ServerToClient
+                    } else {
+                        Direction::ClientToServer
+                    },
+                    disable_default_response: true,
+                    tsn,
+                    cmd: global::DEFAULT_RSP,
+                },
+                payload: zf::default_rsp(h.cmd, Status::SUCCESS),
+            };
+            self.send_zcl(id, ep, ind.cluster, f, Purpose::None, now);
+        }
+    }
+
+    fn zone_id(&self, id: &str) -> u8 {
+        self.devices
+            .keys()
+            .position(|k| k == id)
+            .map_or(0, |p| (p % 254) as u8)
+    }
+
+    /// A frame from an endpoint of a device whose endpoint list the
+    /// interview has not got: kept as a stub endpoint (zigbee-herdsman
+    /// creates endpoints the same way), with Basic as a server cluster
+    /// once Basic frames came from it, so that the interview's Basic reads
+    /// find it. Stubs ([`STUB_DEVICE_ID`]) give no entities; a Simple
+    /// descriptor replaces them.
+    fn stub_endpoint(&mut self, id: &str, ep: u8, profile: u16, cluster: u16) {
+        let Some(d) = self.devices.get_mut(id) else {
+            return;
+        };
+        let i = d.ident();
+        if i.active()
+            || !i.eps().all(|e| e.has(Ep::STUB))
+            || d.gp.is_some()
+            || !(1..=240).contains(&ep)
+        {
+            return;
+        }
+        let basic = cluster == cl::BASIC;
+        match i.ep(ep) {
+            Some(e) if e.has(Ep::STUB) && basic && !e.has(Ep::BASIC) => {
+                if let Some(e) = d.k_mut().fp.endpoints.iter_mut().find(|e| e.ep == ep) {
+                    e.in_clusters.push(cl::BASIC);
+                }
+            }
+            Some(_) => {}
+            None => d.k_mut().fp.endpoints.push(EndpointFp {
+                ep,
+                profile,
+                device_id: STUB_DEVICE_ID,
+                in_clusters: if basic { vec![cl::BASIC] } else { Vec::new() },
+                out_clusters: Vec::new(),
+            }),
+        }
+    }
+
+    fn check_in(&mut self, id: &str, ep: u8, tsn: u8, now: Millis) {
+        let fast = self
+            .devices
+            .get(id)
+            .is_some_and(|d| !d.wait.queue.is_empty() || !d.configure.queue.is_empty());
+        let f = ZclFrame {
+            header: ZclHeader {
+                frame_type: FrameType::Cluster,
+                mfr: None,
+                direction: Direction::ClientToServer,
+                disable_default_response: true,
+                tsn,
+                cmd: 0x00,
+            },
+            payload: vec![u8::from(fast), 0x28, 0x00],
+        };
+        self.send_zcl(id, ep, cl::POLL_CONTROL, f, Purpose::None, now);
+        self.flush_queue(id, now);
+        self.pump_configure(id, now);
+        if fast {
+            let tsn = self.next_zcl_tsn();
+            let mut stop = ZclFrame::command(FrameType::Cluster, tsn, 0x01, None, Vec::new());
+            stop.header.disable_default_response = true;
+            self.send_zcl(id, ep, cl::POLL_CONTROL, stop, Purpose::None, now);
+        }
+    }
+
+    /// Read Attributes on the hub's Time cluster server: thermostats,
+    /// clocks and other devices take the hub's time from it.
+    fn serve_time(&mut self, id: &str, ep: u8, tsn: u8, attrs: &[u16], now: Millis) {
+        let recs: Vec<_> = attrs
+            .iter()
+            .map(|&a| zf::ReadRecord {
+                attr: a,
+                ..time_attr(&self.cfg.clock, now, a)
+            })
+            .collect();
+        let Ok(payload) = zf::read_attributes_rsp(&recs) else {
+            return;
+        };
+        let f = ZclFrame {
+            header: ZclHeader {
+                frame_type: FrameType::Global,
+                mfr: None,
+                direction: Direction::ServerToClient,
+                disable_default_response: true,
+                tsn,
+                cmd: global::READ_ATTRIBUTES_RSP,
+            },
+            payload,
+        };
+        self.send_zcl(id, ep, cl::TIME, f, Purpose::None, now);
+    }
+
+    pub(crate) fn take_pending(&mut self, id: &str, tsn: u8) -> Option<Pending> {
+        let p = self.pending.remove(&(false, tsn))?;
+        if p.device == id {
+            Some(p)
+        } else {
+            self.pending.insert((false, tsn), p);
+            None
+        }
+    }
+
+    /// A cluster-specific response to one of the hub's commands ends it as
+    /// a Default Response would. Only the responses the hub knows count:
+    /// a door lock answers Lock Door, Unlock Door, Toggle and Unlock with
+    /// Timeout (0x00–0x03) with the response of the same ID, a status, and
+    /// no Default Response. Any other frame of the device with a TSN that
+    /// happens to match (a lock's Operation Event Notification) is not an
+    /// answer.
+    fn cluster_response(
+        &mut self,
+        id: &str,
+        cluster: u16,
+        tsn: u8,
+        cmd: u8,
+        p: &[u8],
+        now: Millis,
+    ) {
+        let known = matches!((cluster, cmd), (cl::DOOR_LOCK, 0x00..=0x03));
+        let answers = known
+            && self.pending.get(&(false, tsn)).is_some_and(|q| {
+                q.device == id
+                    && q.req.cluster == cluster
+                    && matches!(q.purpose, Purpose::Command(_))
+                    && ZclFrame::parse(&q.req.payload).is_ok_and(|f| {
+                        f.header.frame_type == FrameType::Cluster && f.header.cmd == cmd
+                    })
+            });
+        if !answers {
+            return;
+        }
+        let st = p.first().map_or(Status::SUCCESS, |s| Status(*s));
+        self.complete_tsn(id, tsn, st, now);
+    }
+
+    fn complete_tsn(&mut self, id: &str, tsn: u8, st: Status, now: Millis) {
+        let Some(p) = self.take_pending(id, tsn) else {
+            return;
+        };
+        match p.purpose {
+            Purpose::Command(t) => self.ticket_part_done(
+                t,
+                if st == Status::SUCCESS {
+                    None
+                } else {
+                    Some(ApiError::zcl(st))
+                },
+                now,
+            ),
+            Purpose::Configure(key) => self.configure_done(id, &key, true, st.name().into(), now),
+            Purpose::Group(op) => self.zg_status(id, op, st),
+            r @ Purpose::Reporting { .. } => self.reporting_failed(id, &r, Ok(st), now),
+            // A Default Response instead of the answer of an interview
+            // read (UNSUP_GENERAL_COMMAND …): the step failed, the
+            // interview goes on.
+            i @ Purpose::Interview(_) => self.fail_purpose(id, &i, ApiError::zcl(st), now),
+            _ => {}
+        }
+    }
+}

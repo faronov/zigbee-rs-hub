@@ -1,0 +1,331 @@
+//! Sending: requests to devices, their tracking and tries, and the queue
+//! of a sleepy device's requests, sent when it is awake.
+
+use super::*;
+
+/// How many times a request is sent before it fails, timeouts and failed
+/// deliveries alike. A sleepy device's request waits for the device's
+/// next frame between its tries, so for it these bound the wake-ups one
+/// interview step takes; zigbee-herdsman's interview tries the Node
+/// descriptor 6 times, the endpoint list and each Basic attribute twice
+/// (a Simple descriptor: its ZDO request's own retry, also 2 here).
+pub(super) fn max_tries(purpose: &Purpose, sleepy: bool) -> u8 {
+    use InterviewStep::{ActiveEp, Basic, NodeDesc, SimpleDesc};
+    match purpose {
+        Purpose::Check => 1,
+        // A mains device's removal has its own deadline; a sleepy device
+        // may wake up several times before the leave reaches it.
+        Purpose::Remove if !sleepy => 2,
+        Purpose::Interview(NodeDesc) | Purpose::Remove if sleepy => 6,
+        Purpose::Interview(ActiveEp | SimpleDesc(_) | Basic(_)) if sleepy => 2,
+        _ => 3,
+    }
+}
+
+/// A request to a device goes to its current address when it is sent
+/// again (a retry, a request parked for a sleeping device): after a
+/// rejoin under a new NWK address, also the address of interest of the
+/// ZDO descriptor requests about it (Node, Power, Simple, Active EP).
+pub(super) fn readdress(req: &mut ApsRequest, nwk: Option<u16>) {
+    let (ApsDst::Nwk(old), Some(nwk)) = (req.dst, nwk) else {
+        return;
+    };
+    if old == nwk {
+        return;
+    }
+    req.dst = ApsDst::Nwk(nwk);
+    if req.profile == 0
+        && (0x0002..=0x0005).contains(&req.cluster)
+        && req.payload.get(1..3) == Some(&old.to_le_bytes()[..])
+    {
+        req.payload[1..3].copy_from_slice(&nwk.to_le_bytes());
+    }
+}
+
+/// The error of an undeliverable request: the delivery status (ZRHP:
+/// `EVT_APS_DATA_CONFIRM.zb_status`, named in the NCP's numbering).
+pub(super) fn not_delivered(e: &CoordError) -> ApiError {
+    let message = match e.meaning() {
+        CoordError::NoAck(c) | CoordError::Backend { code: c, .. } => match c.text {
+            Some(t) => format!("not delivered: {t} (zb_status 0x{:02X})", c.value),
+            None => format!("not delivered (zb_status 0x{:02X})", c.value),
+        },
+        _ => format!("not delivered: {e}"),
+    };
+    ApiError::new("not_delivered", message)
+}
+
+impl<T: ZigbeeTransport> Hub<T> {
+    /// Builds a ZCL request from the hub to a device endpoint.
+    pub(crate) fn zcl_request(
+        &self,
+        dev: &Device,
+        ep: u8,
+        cluster: u16,
+        frame: &ZclFrame,
+    ) -> ApsRequest {
+        let profile = dev.ident().ep(ep).map_or(crate::zcl::PROFILE_HA, |e| {
+            if e.profile == crate::zcl::PROFILE_ZLL {
+                crate::zcl::PROFILE_HA
+            } else {
+                e.profile
+            }
+        });
+        ApsRequest {
+            dst: ApsDst::Nwk(dev.nwk().unwrap_or(0xFFFE)),
+            dst_ep: ep,
+            src_ep: self.cfg.hub_endpoint,
+            profile,
+            cluster,
+            payload: frame.encode(),
+            options: TxOptions {
+                ack: true,
+                extended_timeout: dev.sleepy(),
+            },
+        }
+    }
+
+    /// Sends (or queues for a sleepy device) and tracks the response.
+    pub(crate) fn send_tracked(
+        &mut self,
+        dev_id: &str,
+        req: ApsRequest,
+        purpose: Purpose,
+        tsn: u8,
+        zdo: bool,
+        now: Millis,
+    ) {
+        let _ = self.send_or_queue(dev_id, req, purpose, tsn, zdo, now);
+    }
+
+    /// [`Self::send_tracked`]: the request's ID, `None` when queued.
+    pub(super) fn send_or_queue(
+        &mut self,
+        dev_id: &str,
+        req: ApsRequest,
+        purpose: Purpose,
+        tsn: u8,
+        zdo: bool,
+        now: Millis,
+    ) -> Result<Option<RequestId>, CoordError> {
+        let Some(dev) = self.devices.get_mut(dev_id) else {
+            return Err(CoordError::Other("unknown device".into()));
+        };
+        if dev.sleepy() && now > dev.awake_until {
+            dev.wait.queue.push_back(Queued {
+                req,
+                purpose,
+                tsn,
+                tries: 0,
+            });
+            return Ok(None);
+        }
+        self.transmit(dev_id, req, purpose, tsn, zdo, 0, now)
+            .map(Some)
+    }
+
+    /// Sends a request; `tries`: times it was sent before.
+    #[allow(clippy::too_many_arguments)]
+    fn transmit(
+        &mut self,
+        dev_id: &str,
+        mut req: ApsRequest,
+        purpose: Purpose,
+        tsn: u8,
+        zdo: bool,
+        tries: u8,
+        now: Millis,
+    ) -> Result<RequestId, CoordError> {
+        readdress(&mut req, self.devices.get(dev_id).and_then(Device::nwk));
+        let rid = match self.transport.submit(Request::Aps(req.clone())) {
+            Ok(rid) => rid,
+            Err(e) => {
+                self.refused(control::Ended::Failed {
+                    device: dev_id.to_string(),
+                    purpose,
+                    err: ApiError::new("busy", "transport refused the request"),
+                    now,
+                });
+                return Err(e);
+            }
+        };
+        #[cfg(feature = "advanced")]
+        self.tap_tx(dev_id, &req, now);
+        self.tuya_note_sent(dev_id, &req, now);
+        match purpose {
+            Purpose::None => {}
+            Purpose::App => self.app_sent.push(AppSent {
+                id: rid,
+                device: dev_id.to_string(),
+                cluster: req.cluster,
+                at: now,
+            }),
+            purpose => {
+                self.pending.insert(
+                    (zdo, tsn),
+                    Pending {
+                        device: dev_id.to_string(),
+                        purpose,
+                        sent_at: now,
+                        retries: tries,
+                        req,
+                        rid,
+                    },
+                );
+            }
+        }
+        Ok(rid)
+    }
+
+    /// Sends Write Attributes to a device endpoint.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn send_write(
+        &mut self,
+        id: &str,
+        ep: u8,
+        cluster: u16,
+        mfr: Option<u16>,
+        recs: &[(u16, TypedValue)],
+        purpose: Purpose,
+        now: Millis,
+    ) {
+        let tsn = self.next_zcl_tsn();
+        let p = zf::write_attributes(recs).unwrap_or_default();
+        let f = ZclFrame::command(FrameType::Global, tsn, global::WRITE_ATTRIBUTES, mfr, p);
+        self.send_zcl(id, ep, cluster, f, purpose, now);
+    }
+
+    /// Sends a ZCL frame to a device endpoint.
+    pub(crate) fn send_zcl(
+        &mut self,
+        dev_id: &str,
+        ep: u8,
+        cluster: u16,
+        frame: ZclFrame,
+        purpose: Purpose,
+        now: Millis,
+    ) {
+        let Some(dev) = self.devices.get(dev_id) else {
+            return;
+        };
+        let req = self.zcl_request(dev, ep, cluster, &frame);
+        let tsn = frame.header.tsn;
+        self.send_tracked(dev_id, req, purpose, tsn, false, now);
+    }
+
+    pub(crate) fn send_zdo(
+        &mut self,
+        dev_id: &str,
+        cluster: u16,
+        payload: Vec<u8>,
+        purpose: Purpose,
+        now: Millis,
+    ) {
+        let Some(dev) = self.devices.get(dev_id) else {
+            return;
+        };
+        let tsn = payload[0];
+        let req = ApsRequest {
+            dst: ApsDst::Nwk(dev.nwk().unwrap_or(0xFFFE)),
+            dst_ep: 0,
+            src_ep: 0,
+            profile: 0,
+            cluster,
+            payload,
+            options: TxOptions {
+                ack: true,
+                extended_timeout: dev.sleepy() || !dev.ident().node_desc(),
+            },
+        };
+        self.send_tracked(dev_id, req, purpose, tsn, true, now);
+    }
+
+    pub(crate) fn read_attrs(
+        &mut self,
+        dev_id: &str,
+        ep: u8,
+        cluster: u16,
+        mfr: Option<u16>,
+        attrs: &[u16],
+        purpose: Purpose,
+        now: Millis,
+    ) {
+        let tsn = self.next_zcl_tsn();
+        let f = ZclFrame::command(
+            FrameType::Global,
+            tsn,
+            global::READ_ATTRIBUTES,
+            mfr,
+            zf::read_attributes(attrs),
+        );
+        self.send_zcl(dev_id, ep, cluster, f, purpose, now);
+    }
+
+    pub(super) fn flush_queue(&mut self, dev_id: &str, now: Millis) {
+        let Some(dev) = self.devices.get_mut(dev_id) else {
+            return;
+        };
+        // Taken whole: an emptied queue keeps no buffer.
+        let q = dev
+            .wait
+            .if_set()
+            .map(|w| std::mem::take(&mut w.queue))
+            .unwrap_or_default();
+        dev.wait.tidy();
+        let groups = q.iter().any(|i| matches!(i.purpose, Purpose::Group(_)));
+        for item in q {
+            let zdo = item.req.profile == 0;
+            let (app, cluster) = (matches!(item.purpose, Purpose::App), item.req.cluster);
+            if let Err(e) = self.transmit(
+                dev_id,
+                item.req,
+                item.purpose,
+                item.tsn,
+                zdo,
+                item.tries,
+                now,
+            ) && app
+            {
+                self.app_outcomes.push(AppOutcome {
+                    device: dev_id.to_string(),
+                    cluster,
+                    id: None,
+                    terminal: Terminal::Refused(e),
+                });
+            }
+        }
+        // Their records say `queued` no more.
+        if groups {
+            self.zg_queue_changed(dev_id);
+        }
+    }
+
+    /// Parks a sleepy device's request that timed out or was not
+    /// delivered until the device is next heard from (one more try
+    /// counted), or fails it once it had its tries.
+    pub(super) fn park_or_fail(&mut self, mut p: Pending, tsn: u8, err: ApiError, now: Millis) {
+        let dev = p.device.clone();
+        p.retries += 1;
+        let parked = p.retries < max_tries(&p.purpose, true);
+        if parked {
+            let group = matches!(p.purpose, Purpose::Group(_));
+            if let Some(d) = self.devices.get_mut(&dev) {
+                d.wait.queue.push_back(Queued {
+                    req: p.req,
+                    purpose: p.purpose.clone(),
+                    tsn,
+                    tries: p.retries,
+                });
+            }
+            if group {
+                self.zg_queue_changed(&dev);
+            }
+        } else {
+            self.fail_purpose(&dev, &p.purpose, err, now);
+        }
+        // A lumi device stuck in its interview (hub::lumi).
+        if parked && matches!(p.purpose, Purpose::Interview(_)) {
+            self.lumi_quirk(&dev, false, now);
+        }
+    }
+}

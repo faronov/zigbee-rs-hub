@@ -1,0 +1,132 @@
+//! Command tickets: one API command's parts, optimistic state, awaited
+//! Tuya DPs, and its answer once every part is done.
+
+use super::*;
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Ticket {
+    remaining: u32,
+    error: Option<ApiError>,
+    optimistic: Vec<(String, Option<String>, Value)>,
+    tuya_dps: Vec<(String, u8)>,
+    pub(super) deadline: Millis,
+}
+
+/// Whether a command still waits for DP `dp` of device `id`.
+pub(crate) fn tuya_awaited(tickets: &BTreeMap<u64, Ticket>, id: &str, dp: u8) -> bool {
+    tickets
+        .values()
+        .any(|t| t.tuya_dps.iter().any(|(d, p)| d == id && *p == dp))
+}
+
+impl<T: ZigbeeTransport> Hub<T> {
+    pub(crate) fn new_ticket(&mut self) -> u64 {
+        let t = self.next_ticket;
+        self.next_ticket += 1;
+        self.tickets.insert(t, Ticket::default());
+        t
+    }
+
+    pub(crate) fn ticket_add(
+        &mut self,
+        t: u64,
+        frames: u32,
+        optimistic: Vec<(String, Option<String>, Value)>,
+    ) {
+        if let Some(tk) = self.tickets.get_mut(&t) {
+            tk.remaining += frames;
+            tk.optimistic.extend(optimistic);
+        }
+    }
+
+    pub(crate) fn ticket_wait_tuya(&mut self, t: u64, device: &str, dps: &[u8], deadline: Millis) {
+        if let Some(tk) = self.tickets.get_mut(&t) {
+            tk.tuya_dps
+                .extend(dps.iter().map(|d| (device.to_string(), *d)));
+            tk.deadline = deadline;
+        }
+    }
+
+    pub(crate) fn ticket_part_done(&mut self, t: u64, err: Option<ApiError>, now: Millis) {
+        let Some(tk) = self.tickets.get_mut(&t) else {
+            return;
+        };
+        tk.remaining = tk.remaining.saturating_sub(1);
+        if err.is_some() && tk.error.is_none() {
+            tk.error = err;
+        }
+        if tk.remaining == 0 && tk.tuya_dps.is_empty() {
+            let tk = self.tickets.remove(&t).unwrap();
+            self.finish_ticket(t, tk, now);
+        }
+    }
+
+    pub(super) fn clear_pending_state(&mut self, tk: &Ticket) {
+        let uids: crate::vecmap::VecSet<String> =
+            tk.optimistic.iter().map(|o| o.0.clone()).collect();
+        for uid in uids {
+            if let Some(d) = self.devices.get_mut(device_of_uid(&uid)) {
+                if let Some(i) = d.entity_index(&uid) {
+                    if let Some(c) = d.entities[i].state.cold_if_set() {
+                        c.pending = None;
+                    }
+                }
+            }
+            self.publish_state(&uid);
+        }
+    }
+
+    fn finish_ticket(&mut self, t: u64, tk: Ticket, now: Millis) {
+        match tk.error.clone() {
+            None => {
+                let mut uids = crate::vecmap::VecSet::new();
+                for (uid, part, v) in &tk.optimistic {
+                    if let Some(d) = self.devices.get_mut(device_of_uid(uid)) {
+                        if let Some(i) = d.entity_index(uid) {
+                            if let Some(c) = d.entities[i].state.cold_if_set() {
+                                c.pending = None;
+                            }
+                            if !v.is_null() {
+                                set_value(d, i, part.as_deref(), v.clone(), now);
+                            }
+                            uids.insert(uid.clone());
+                        }
+                    }
+                }
+                for u in uids {
+                    self.publish_state(&u);
+                }
+                self.emit(HubEvent::CommandResult {
+                    ticket: t,
+                    result: Ok("ok".into()),
+                });
+            }
+            Some(e) => {
+                self.clear_pending_state(&tk);
+                self.emit(HubEvent::CommandResult {
+                    ticket: t,
+                    result: Err(e),
+                });
+            }
+        }
+    }
+
+    /// A Tuya DP arrived: completes tickets waiting for it.
+    pub(crate) fn tuya_confirm(&mut self, id: &str, dp: u8, now: Millis) {
+        let done: Vec<u64> = self
+            .tickets
+            .iter_mut()
+            .filter_map(|(k, t)| {
+                let n = t.tuya_dps.len();
+                t.tuya_dps.retain(|(d, p)| !(d == id && *p == dp));
+                (n != t.tuya_dps.len() && t.tuya_dps.is_empty() && t.remaining == 0).then_some(*k)
+            })
+            .collect();
+        for t in done {
+            if let Some(mut tk) = self.tickets.remove(&t) {
+                tk.optimistic.clear();
+                self.finish_ticket(t, tk, now);
+            }
+        }
+    }
+}
