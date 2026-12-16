@@ -1,5 +1,5 @@
 [English](safeboot.md) | **Русский**
-<!-- source: safeboot.md sha256:f30e24ee4224 -->
+<!-- source: safeboot.md sha256:b818e0baa051 -->
 
 # Safeboot: updater хаба на S3
 
@@ -535,6 +535,8 @@ docs/egony-s3-mg21.md) использует таблицу 4 MB для S3
 `zrh-safeboot-<version>-s3mg21.bin`): настройки хаба в пространстве имён NVS
 шлюза (`zrh`), Wi-Fi-станция, только образы `zrh-s3-mg21-` для 4 MB, id
 платы `s3-mg21`, консоль на UART0 (`firmware/safeboot/sdkconfig.s3mg21`:
-CH340C платы; загрузка по USB остаётся на USB-Serial-JTAG). Его загрузчик
+CH340C платы; загрузка по USB остаётся на USB-Serial-JTAG, собственном USB-C
+Super Mini, и годится только при обесточенной плате-носителе:
+[egony-s3-mg21.ru.md](egony-s3-mg21.ru.md#обновления)). Его загрузчик
 берётся из сборки собственного образа (4 MB, quad PSRAM, откат приложения
 включён).

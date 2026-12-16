@@ -4,7 +4,7 @@
 //! in the gateway's NVS namespace. No wired network; the console on UART0
 //! (the V5LAN's CH340C: firmware/safeboot/sdkconfig.s3mg21), the upload over
 //! the S3's USB-Serial-JTAG (the Super Mini's own USB-C) as on the other S3
-//! boards. The updater drives none of the board's pins: the radio's lines
+//! boards, usable only with the carrier unpowered (two supplies otherwise). The updater drives none of the board's pins: the radio's lines
 //! stay as the S3's reset left them (inputs).
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;

@@ -120,8 +120,12 @@ which installs the release from GitHub or the uploaded app file
 (`zrh-s3-mg21-<version>-app.bin`) and boots it on trial
 ([safeboot.md](safeboot.md)). It takes `zrh-s3-mg21-` images for 4 MB
 only: a Thread BR board's `tbr-hub` image is refused. The updater logs on
-UART0 too; its USB upload (`tools/safeboot-upload.py`) is on the S3's
-USB-Serial-JTAG, the Super Mini's own USB-C.
+UART0 too. Its USB upload (`tools/safeboot-upload.py`) is on the S3's
+USB-Serial-JTAG, the Super Mini's own USB-C: **use it only with the
+V5LAN unpowered or the Super Mini off the carrier**, never while the
+carrier feeds the module (two supplies on one rail, especially with the
+3.3 V wiring). With the board assembled, recover over the CH340C with
+esptool through the ROM loader (hold BOOT, press RESET) instead.
 
 ## Size
 

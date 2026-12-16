@@ -533,5 +533,6 @@ the S3's with the feature `board-s3mg21` (`src/board/s3mg21.rs`;
 NVS namespace (`zrh`), the Wi-Fi station, `zrh-s3-mg21-` images for 4 MB
 only, the board id `s3-mg21`, its console on UART0
 (`firmware/safeboot/sdkconfig.s3mg21`: the board's CH340C; the USB upload
-stays on USB-Serial-JTAG). Its bootloader comes from its own image's
+stays on USB-Serial-JTAG, the Super Mini's own USB-C, usable only with the
+carrier unpowered: [egony-s3-mg21.md](egony-s3-mg21.md#updates)). Its bootloader comes from its own image's
 build (4 MB, quad PSRAM, app rollback on).

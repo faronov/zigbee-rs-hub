@@ -1,5 +1,5 @@
 [English](egony-s3-mg21.md) | **Русский**
-<!-- source: egony-s3-mg21.md sha256:c3243e9f866a -->
+<!-- source: egony-s3-mg21.md sha256:f84436afaa74 -->
 
 # Egony S3-MG21: установка хаба
 
@@ -125,9 +125,13 @@ Settings › Firmware или сущность обновления в Home Assis
 (`zrh-s3-mg21-<version>-app.bin`) и запускает его на пробу
 ([safeboot.md](safeboot.ru.md)). Он принимает только образы
 `zrh-s3-mg21-` для 4 МБ: образ `tbr-hub` платы Thread BR отклоняется.
-Updater тоже пишет лог в UART0; его загрузка по USB
+Updater тоже пишет лог в UART0. Его загрузка по USB
 (`tools/safeboot-upload.py`) идёт через USB-Serial-JTAG S3, собственный
-USB-C Super Mini.
+USB-C Super Mini: **пользуйтесь ею только при обесточенной V5LAN или со
+снятой с неё Super Mini**, но не когда плата-носитель питает модуль (два
+источника на одной линии, особенно при подключении 3,3 В). На собранной
+плате восстанавливайте через CH340C с помощью esptool и ROM-загрузчика
+(удерживая BOOT, нажмите RESET).
 
 ## Размер
 
