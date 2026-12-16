@@ -10,10 +10,12 @@ answers: how well does the "one chip, no separate NCP" design hold up on a
 much smaller part, with one core and one 2.4 GHz RF shared by Wi-Fi and
 Zigbee?
 
-Status: **spike, bring-up.** It builds, its memory placement passes the
-S31's check, and its image fits its slot. On the board it boots and starts
-the hub without the radio; the radio and the gates are still to run
-("Hardware gates", "Results").
+Status: **spike, lab-tested.** On the board the hub with the in-process
+NCP formed a network, took a router through join, interview and Identify,
+resumed after resets and in-process restarts, and was measured for RX
+loss during flash writes and Wi-Fi scans. Two limits block a product on
+this chip: internal RAM once Wi-Fi starts, and the NCP's CPU use on the
+single core ("Results"). Wi-Fi association was not tested.
 
 ## Board
 
@@ -318,14 +320,69 @@ flash first.
 
 ### Results
 
-Bring-up only so far (ESP32-C5 v1.0, N8R4: 4 MB quad PSRAM, 8 MB flash);
-the gates C2–C10 have not run.
+ESP32-C5 v1.0, N8R4 (4 MB quad PSRAM, 8 MB flash), the image of this
+branch (PVT and the end-of-stack watchpoint off), coexistence profile
+`coordinator`. The radio-lab sender was an nRF52840 sending ACK-request
+data frames to the coordinator; "ACKed / received" are the sender's ACKs
+and the C5's `radio` `rx frames`. The S31 column is the ESP32-S31 H4 run of
+the same gates.
 
-| Gate | Result |
-|---|---|
-| C1. Boot (no radio) | Passed. ESP-IDF v6.1.1 bootloader and `factory` app at 0x20000; PSRAM found (4 MB, 80 MHz, memory test OK, 3 945 KiB to the heap). Internal heap after the boot report 242 KiB free (largest block 192 KiB). |
-| Hub start without the radio (`start noradio`, `hold-start` build) | Passed. `hubdata` journal opened factory-new, the catalog mapped (1 920 KiB), the registry restored 0 devices. Internal heap after the start **170 KiB free, least 112 KiB, largest block 112 KiB**; PSRAM 3 821 KiB free. The USB console stayed up for the minute the trace ran. |
-| Hub start with the radio (`start`) | Not run yet (see below). |
+| Gate | ESP32-C5 | ESP32-S31 |
+|---|---|---|
+| C1. Boot with the radio: internal heap after the hub's start | **101 KiB free, least 54 KiB, largest block 54 KiB** (246 / 192 / 192 KiB before the hub starts); PSRAM 3 804 KiB free | 255 KiB free, least 180 KiB, largest block 184 320 B |
+| Internal heap with the Wi-Fi station started (not associated) | **32 KiB free, least 19 KiB, largest block 19 KiB** | – |
+| C2. Form | Passed (console API) | Passed |
+| C3, C4. Router join, interview, Identify (EFR32MG24 zigbee-rs router) | Passed: association, network key, Device_annce, unique TCLK (Confirm-Key SUCCESS); interview `complete`; Identify answered (identifying on, then off). 3 "frame counter replay" warnings during the join | Passed; 2 replay warnings during the join |
+| C5. Chip reset (console `restart`) and resume | Passed: registry 1 device, 1 child restored from `zbnv`, resumed in 313–319 ms; Identify worked after it | Passed, resumed in 142 ms |
+| C5. In-process NCP restarts | 120 (`ncp restart` 20, then 100): sessions serving again in 27–35 ms, the hub resumed in 467–596 ms; internal heap +0 B (largest block +0) over 20, unchanged after 120 | sessions in 29–38 ms, the hub resumed in about 91 ms; +0 B over 100 |
+| NCP stack, most used | 29 544 of 49 152 B | 32 044 of 49 152 B |
+| C6. Flash erase and program times (`flashtest`) | erase 23.0–29.4 ms (avg 25.4), program 77.9–147.9 ms (avg 102) | erase 14.2–19.9 ms, program 15.8–28.6 ms |
+| C6. RX during `flashtest`, 100 frames 50 ms apart | 100/100 ACKed and received | 100/100 |
+| C6. RX during `flashtest`, 100 frames 10 ms apart | 91/100 ACKed and received | 86/100 |
+| C7. CPU, network idle (`cpu 5000`) | **`zrhp-ncp` 79.8 % of the only core**, `esp_timer` 4.6 %, idle 13.2 % (the same with the Wi-Fi station started) | on core 1 (its own) |
+| C8. Wi-Fi off, 100 × 50 ms | 100/100 ACKed and received | 96–99 |
+| C8. Wi-Fi off, 100 × 10 ms | 99/100 ACKed and received | 97/97 |
+| C8. Wi-Fi scanning, 50 ms | 98/100 and 58/60 ACKed and received | 95 |
+| C8. Wi-Fi scanning, 10 ms | 87/100 and 90/100 ACKed and received | 99/98 |
+| C8. Wi-Fi associated (idle, busy) | Not run: no Wi-Fi credentials in the lab | – |
+| C8. Profile `idf` | Not run | – |
+| C9. Wi-Fi station and web UI | Not run (no credentials) | – |
+| C10. Soak, 30 min | Passed, router joined, Wi-Fi off: internal heap 101 KiB free, least 54 KiB, largest block 54 KiB at every reading; PSRAM least 3 786 KiB; no reset, the router available, an Identify at 15 min answered | – |
+
+"Wi-Fi scanning" is the station searching for a network that is not
+there: its connect scan covers every 2.4 and 5 GHz channel, the frames
+were sent while it ran. In every C5 run the frames the sender saw ACKed
+were exactly the frames the C5 received (no ACK without a delivery, none
+lost in the ring).
+
+**What the numbers say.**
+
+- **Internal RAM is the limit.** The hub with the in-process NCP leaves
+  54 KiB at its lowest; starting the Wi-Fi station takes about 69 KiB
+  more and leaves 19 KiB. That is below what the hub's join and API paths
+  assume (`join_min_free`), before any association, TLS or API session.
+  The quad PSRAM has plenty of room (3.7 MB free); what has to move is
+  internal: the NCP's 48 KiB stack (it uses 29.5 KiB), Wi-Fi's static
+  buffers, the hub's thread stacks.
+- **The receive poll takes the core.** esp-idf-radio's 200 µs receive
+  poll keeps `zrhp-ncp` at about 80 % of the C5's only core with the
+  network idle; the FreeRTOS idle task gets 13 %, and during the NCP
+  restarts it was starved long enough for the task watchdog to report it
+  (9 times, logged only). On the S31 the same poll runs on a core of its
+  own. An interrupt-driven receive path (a waker from the RX callback) is
+  the fix, and a precondition for a single-core hub.
+- **Coexistence is workable but costs frames under scanning.** With Wi-Fi
+  off the C5 receives as well as the S31. While Wi-Fi scans, frames 10 ms
+  apart lose 10–13 %, more than the S31; frames 50 ms apart, the more
+  common Zigbee load, lose 2–3 %. Associated Wi-Fi (beacons, traffic) is
+  not measured.
+- **Flash writes are slow.** A 4 KiB program takes about 100 ms (the S31
+  about 17 ms), so the radio's blind windows during journal writes are
+  longer; at 10 ms spacing the loss was similar to the S31's, at 50 ms
+  nothing was lost.
+- **Restarts and resume work** as on the S31; the hub's resume after an
+  in-process restart takes about five times as long, consistent with the
+  CPU the NCP leaves to the rest.
 
 **Bring-up findings.**
 
@@ -360,12 +417,12 @@ the gates C2–C10 have not run.
 
 ## Risks
 
-- **Internal RAM.** About 60–80 KiB free is expected with Wi-Fi joined,
-  against the S31's 188 KiB minimum. Many API sessions, a catalog update
-  or a large join may hit `join_min_free` or fail allocations. Gates C1,
-  C9 and C10 decide.
-- **CPU.** The 200 µs receive poll on the only core, under Wi-Fi and lwIP.
-  Gate C7 decides.
+- **Internal RAM (measured).** 54 KiB at the lowest with the hub and the
+  radio, 19 KiB once the Wi-Fi station starts: not enough for a hub on
+  Wi-Fi without moving internal RAM users out (see "Results").
+- **CPU (measured).** The 200 µs receive poll keeps the NCP at about 80 %
+  of the only core; an interrupt-driven receive path in esp-idf-radio is
+  needed.
 - **Coexistence.** Zigbee frames lost while Wi-Fi holds the RF (beacons,
   traffic, scans), or Wi-Fi throughput lost to a coordinator's continuous
   RX. Gate C8 decides; Wi-Fi on demand is the fallback.
