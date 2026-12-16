@@ -33,6 +33,7 @@
 mod api;
 mod board;
 mod button;
+mod coex;
 mod console;
 mod dongle;
 mod entropy;
@@ -196,6 +197,7 @@ fn backend(store: hub_store::Store) -> hub_app::Backend {
     if dongle::source() == dongle::Source::Usb {
         return dongle::backend(store);
     }
+    coex::apply();
     let (rx, tx) = match ncp::start() {
         Ok(ends) => ends,
         Err(why) => {

@@ -9,7 +9,7 @@ use std::time::Duration;
 use log::warn;
 use zrh_espapp::{console, cpu};
 
-use crate::{api, dongle, flashtest, ncp, net, settings};
+use crate::{api, coex, dongle, flashtest, ncp, net, settings};
 
 /// The console thread's stack (internal RAM): the commands' formatting and
 /// `atomics` (whose own threads have their stacks).
@@ -25,6 +25,8 @@ zrh-s31hub console:\r
                        on the USB-A port; the S31's 802.15.4 radio stays off)\r
   radio usb-backend auto|zrhp|ezsp\r
                        the USB dongle's backend from the next `restart`\r
+  coex                 Wi-Fi/802.15.4 coexistence: the 802.15.4 priorities\r
+                       and the Wi-Fi power save mode\r
   ncp restart [n]      restart the in-process NCP n times (teardown and a new\r
                        composition each, the hub's resume), timed, with the\r
                        heaps before/after\r
@@ -87,6 +89,7 @@ fn command(words: &[&str]) -> String {
         ["radio", "usb-backend", s] => {
             dongle::set_backend(s).map_or_else(|e| format!("error: {e}\r\n"), |m| m + "\r\n")
         }
+        ["coex"] => coex::text(),
         ["radio", ..] => "usage: radio | radio use inproc|usb | radio usb-backend auto|zrhp|ezsp\r\n".into(),
         ["ncp", "restart-probe", rest @ ..] => {
             let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2u32).clamp(1, 20);
