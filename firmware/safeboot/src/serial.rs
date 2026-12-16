@@ -74,7 +74,10 @@ pub fn start() {
         warn!("USB console: no driver");
         return;
     }
-    // The console's own writes (the log) through the driver too.
+    // The console's own writes (the log) through the driver too, where the
+    // console is this port (on the Egony S3-MG21 it is UART0: the log stays
+    // there, the upload is here).
+    #[cfg(esp_idf_esp_console_usb_serial_jtag)]
     unsafe { sys::esp_vfs_usb_serial_jtag_use_driver() };
     let spawned = std::thread::Builder::new().stack_size(6144).spawn(|| {
         loop {

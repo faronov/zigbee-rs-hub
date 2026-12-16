@@ -63,6 +63,13 @@
 //! refused). Which of the two the radio's bootloader takes is not the
 //! validator's: the hub reads the bootloader's version from its menu before
 //! it writes a plain image (`gecko::Takes`).
+//!
+//! **An unkeyed EFR32MG21** ([`Policy::mg21`]): a board whose stock
+//! bootloader is not a keyed one (profile `sealed: false`: the Egony
+//! S3-MG21's Ebyte E104) gets the same rules for any EFR32MG21: plain
+//! images inside the application area above, the stack pointer in the RAM
+//! of any of its variants (64 or 96 KiB), and sealed ones for the
+//! bootloader to judge. The menu's version still gates a plain image.
 
 use core::fmt;
 
@@ -194,6 +201,20 @@ impl Policy {
             sealed: false,
             or_sealed: true,
             vectors: Some((0x2000_0000, 0x2001_0000)),
+        }
+    }
+
+    /// Any EFR32MG21 whose stock Gecko bootloader is not a keyed one (a
+    /// board whose loader is not `sealed`: the Egony S3-MG21's Ebyte E104): as
+    /// [`sm011`](Self::sm011), with the initial stack pointer anywhere in
+    /// the RAM of the MG21's variants (64 KiB, or 96 KiB on the 1 MiB
+    /// parts, from `0x2000_0000`). Plain images program from `0x4000` up to
+    /// `0xB_0000` (inside every variant's application area but the 512 KiB
+    /// part's, whose bootloader refuses a record past its flash).
+    pub const fn mg21(max_file: u32) -> Policy {
+        Policy {
+            vectors: Some((0x2000_0000, 0x2001_8000)),
+            ..Policy::sm011(max_file)
         }
     }
 }

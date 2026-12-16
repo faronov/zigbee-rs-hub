@@ -37,6 +37,7 @@ against the hub's own simulators.
 | `zbbridge-pro` | safeboot-lite-4mb | `zrh-safeboot`: release key | ZNP: a Z-Stack 3.x.0 coordinator with the bootloader on DIO_8 (Tasmota's build) on the CC2652P1F | ⚪ built | online · local upload · USB |
 | `avatto-gw90` | safeboot-16mb | `zrh-safeboot`: release key | ZNP: the Z-Stack 3.x.0 coordinator the gateway ships on its CC2652P (a 20240710 build; bootloader on DIO_15) | ⚪ built | online · local upload · USB |
 | `eachen-zb-gw03` | safeboot-lite-4mb | `zrh-safeboot`: release key | EZSP: an EmberZNet NCP 6.7 or newer (EZSP 8 or newer, ncp-uart-sw with XON/XOFF at 115200) on the SM-011's EFR32MG21, signed for the board's Gecko bootloader: V1.2 Tasmota's ncp-uart-sw_6.7.8 (EZSP 8, not yet verified on hardware), V1.4 CoolKit's ncp-uart-sw-7.4.5.0_115200.ota; flashed through Tasmota or from the hub (ncp/update/*, untested) | ⚪ built | online · local upload · USB |
+| `s3-mg21` | safeboot-4mb | `zrh-safeboot`: release key | EZSP: an EmberZNet NCP (EZSP 8 to 18) with hardware flow control (RTS/CTS) at 115200 on the V5LAN's Ebyte E104 EFR32MG21, as Egony's images for the board; replaced from the hub (ncp/update/*, streamed through its Gecko bootloader, untested) | ⚪ built | online · local upload · USB |
 | `sonoff-zbbridge-pr2` | safeboot-16mb | `zrh-safeboot`: release key | ZRHP: the board's ESP32-H2 (v1.2, 2 MB) with the zigbee-rs NCP built for it (release board sonoff-zbbridge-pr2-h2-ncp: 2 MB layout, RTS/CTS on the spare lines GPIO11/12 from the zigbee-rs build with `zbbridge-pr2`, the H2 v1.2 RNG fix of zigbee-rs #68), written by the hub over SONOFF's RCP firmware (ncp/update/*) | 🟡 field-reported (0.7.0) | online · local upload · USB |
 | `sonoff-zbbridge-pr2-matter` | safeboot-16mb | `zrh-safeboot`: release key | ZRHP: the board's ESP32-H2 with the zigbee-rs NCP built for it (as zrh-pr2's: release board sonoff-zbbridge-pr2-h2-ncp), written by the hub over SONOFF's RCP firmware (ncp/update/*) | 🟡 field-reported (0.7.0) | online · local upload · USB |
 | `slzb-06` (no release) | gateway16 | the hub app (uploads; checks release statements) | ZRHP: the zigbee-rs NCP on the MG21 or MG24 | ⚪ built | local upload · USB |
@@ -128,6 +129,15 @@ against the hub's own simulators.
 - Local upload: an app file uploaded to the updater with the API token (web UI, Home Assistant, POST /upload); six quick resets or four crashes in a row start the updater.
 - USB: esptool: the app alone at its slot without an erase keeps settings and devices, the full image with an erase reinstalls everything.
 - Note: No USB bridge on the board: USB recovery needs a serial adapter on the ESP32's debug pads; the way back is the full-flash backup made before the install (Tasmota or the stock firmware, esptool write-flash 0x0, docs/zb-gw03.md).
+
+**`s3-mg21`**
+
+- Updater: verifies the release signature. The updater is written only by a USB install and never updated in the field: a unit keeps the updater of the release it was installed from. This release's updater is the first with the release key: units installed from earlier releases keep keyless updaters (unchecked) until reflashed over USB.
+- EZSP (EmberZNet NCP) on an EmberZNet NCP (EZSP 8 to 18) with hardware flow control (RTS/CTS) at 115200 on the V5LAN's Ebyte E104 EFR32MG21, as Egony's images for the board; replaced from the hub (ncp/update/*, streamed through its Gecko bootloader, untested): EZSP 8 to 18 over ASH (on hardware: EZSP 9 and 13). Evidence: built, new in 0.7.2, untested: no unit has run it; pins from Egony's V5LAN schematic and the board file's planned harness (docs/egony-s3-mg21.md). Simulated by the hub's EZSP simulator (hub-ezsp), not EmberZNet. NCP capabilities: green_power: none with SONOFF's NCP; groups: at most 8 on the hub's endpoint with SONOFF's NCP.
+- Online: the updater downloads the release from GitHub (Settings › Firmware, Home Assistant's update entity).
+- Local upload: an app file uploaded to the updater with the API token (web UI, Home Assistant, POST /upload); six quick resets or four crashes in a row start the updater.
+- USB: the web flasher (the full image, with an erase) or esptool; esptool writes the app alone at its slot without an erase, keeping settings and devices.
+- Note: USB recovery over the V5LAN's CH340C (UART0; BOOT held while RESET is pressed starts the ROM loader): the way back is the full-flash backup made before the install (esptool write-flash 0x0, docs/egony-s3-mg21.md).
 
 **`sonoff-zbbridge-pr2`**
 

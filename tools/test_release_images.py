@@ -482,6 +482,13 @@ class ImagesJsonTests(unittest.TestCase):
                                           "build": m.build_gw03},
                                  m.gw03_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(g3),
                                               f("app.bin", g3["app_offset"]), "0.1.0"))
+        s3 = i["s3-mg21"]
+        out["s3-mg21"] = (m.S3MG21, {"target_dir": m.S3MG21_TARGET, "updater_target": m.S3MG21_SAFEBOOT_TARGET,
+                                     "csv": m.S3MG21_CSV, "app_partition": m.S3MG21_APP_PARTITION,
+                                     "header": m.S3MG21_HEADER, "hardware_status": m.S3MG21_HARDWARE_STATUS,
+                                     "min_rev_full": 0, "build": m.build_s3mg21},
+                          m.s3mg21_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(s3),
+                                         f("app.bin", s3["app_offset"]), "0.1.0"))
         zb = i["zbbridge-pro"]
         out["zbbridge-pro"] = (m.ZBBP, {"target_dir": m.ZBBP_TARGET, "updater_target": m.ZBBP_SAFEBOOT_TARGET,
                                         "csv": m.LITE_CSV, "app_partition": m.LITE_APP_PARTITION, "header": m.LITE_HEADER,
@@ -718,7 +725,8 @@ class TablesTests(unittest.TestCase):
         """An independent record of what the registry releases: an image added, removed or renamed in
         boards/images must be acknowledged here too (with tools/golden, the manifests)."""
         self.assertEqual([i["id"] for i in release_images.load_images()], [
-            "avatto-gw90", "eachen-zb-gw03", "hmg01-plus", "hmg01-plus-znp", "sonoff-dongle-max", "sonoff-dongle-max-devtools",
+            "avatto-gw90", "eachen-zb-gw03", "hmg01-plus", "hmg01-plus-znp", "s3-mg21", "sonoff-dongle-max",
+            "sonoff-dongle-max-devtools",
             "sonoff-zbbridge-pr2", "sonoff-zbbridge-pr2-matter", "thread-br-s3-hub-4mb", "thread-br-s3-hub-4mb-opi",
             "thread-br-s3-hub-8mb", "thread-br-s3-hub-8mb-devtools", "thread-br-s3-hub-8mb-devtools-opi",
             "thread-br-s3-hub-8mb-opi", "zbbridge-pro"])
@@ -794,6 +802,59 @@ class Gw03ImageTests(unittest.TestCase):
     def test_its_bootloader_comes_from_its_own_lite_build(self):
         with self.assertRaises(release_images.ReleaseError):
             release_images.gw03_bootloader("target-does-not-exist")
+
+
+class S3Mg21ImageTests(unittest.TestCase):
+    GOOD = ('CONFIG_SPIRAM=y\nCONFIG_SPIRAM_MODE_QUAD=y\nCONFIG_SPIRAM_IGNORE_NOTFOUND=y\nCONFIG_MBEDTLS_TLS_DISABLED=y\n'
+            'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\nCONFIG_ESP_CONSOLE_UART_DEFAULT=y\n')
+
+    def test_entry_is_installed_with_an_erase_and_gated_as_untested(self):
+        parts = release_images.partitions(release_images.ROOT / release_images.S3MG21_CSV)
+        app_off, _ = parts[release_images.S3MG21_APP_PARTITION]
+        f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
+        files = {"bootloader": f("zrh-s3-mg21-0.7.2-bootloader.bin", 0x0, 20_000),
+                 "partition_table": f("zrh-s3-mg21-0.7.2-partitions.bin", 0x8000, 3072),
+                 "otadata": f("zrh-s3-mg21-0.7.2-otadata.bin", 0xE000, 0x2000),
+                 "safeboot": f("zrh-safeboot-0.2.1-s3mg21.bin", 0x10000, 830_000)}
+        e = release_images.s3mg21_entry("0.7.2", f("zrh-s3-mg21-0.7.2-full.bin", 0, 4 << 20), files,
+                                        f("zrh-s3-mg21-0.7.2-app.bin", app_off, 2_910_000), "0.2.1")
+        self.assertEqual((e["id"], e["firmware"], e["app_version"]), ("s3-mg21", "zrh-s3-mg21", "zrh-s3-mg21-0.7.2"))
+        self.assertNotIn("edition", e)  # the full edition
+        self.assertEqual((e["chip"], e["layout"], e["psram"], e["flash_size"]), ("esp32s3", "safeboot-4mb", "quad", "4MB"))
+        self.assertEqual(e["features"], ["ezsp", "mqtt", "mqtt-lite", "ota"])
+        self.assertIs(e["experimental"], True)
+        self.assertIs(e["hardware_tested"], False)
+        self.assertIn("untested", e["hardware_status"])
+        # The web flasher's erase-only install over the CH340C (the full image alone at 0x0), then Improv.
+        self.assertIs(e["web_install"], True)
+        self.assertIs(e["usb_erase"], True)
+        self.assertEqual((e["flash"], e["files"]["full"]["offset"]), (["full"], 0))
+        self.assertEqual(e["improv"], {"firmware": "zrh-s3-mg21", "wait_time": 20})
+        self.assertEqual(app_off, 0xE0000)
+        steps = " ".join(e["install_steps"])
+        for want in ("BOOT button", "RESET", "read-flash 0 ALL s3mg21-a.bin", "erase-flash",
+                     "write-flash 0x0 zrh-s3-mg21-0.7.2-full.bin",
+                     "0x0 zrh-s3-mg21-0.7.2-bootloader.bin", "0x10000 zrh-safeboot-0.2.1-s3mg21.bin",
+                     "0xE0000 zrh-s3-mg21-0.7.2-app.bin", "EZSP 8 to 18", "Gecko bootloader", "zrh-s3-mg21-XXXX",
+                     "docs/egony-s3-mg21.md"):
+            self.assertIn(want, steps)
+        self.assertIn("hardware flow control", e["radio"])
+
+    def test_its_sdkconfig_is_checked(self):
+        release_images.check_s3mg21_sdkconfig(self.GOOD)
+        for line in self.GOOD.splitlines():
+            with self.subTest(missing=line), self.assertRaises(release_images.ReleaseError):
+                release_images.check_s3mg21_sdkconfig(self.GOOD.replace(line + "\n", ""))
+
+    def test_its_bootloader_comes_from_its_own_build(self):
+        with self.assertRaises(release_images.ReleaseError):
+            release_images.s3mg21_bootloader("target-does-not-exist")
+
+    def test_its_elf_is_checked_for_s32c1i(self):
+        # Its Rust heap is in PSRAM: hub-release.yml's S32C1I check lists its ELF.
+        elfs = release_images.hub_elfs(False, False, s3mg21_target="target-s3mg21")
+        self.assertEqual([(c, e.relative_to(release_images.ROOT).as_posix()) for c, e in elfs],
+                         [("esp32s3", "target-s3mg21/xtensa-esp32s3-espidf/release/zrh-s3-mg21")])
 
 
 class Pr2ImageTests(unittest.TestCase):

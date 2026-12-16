@@ -1,0 +1,36 @@
+[package]
+name = "zrh-s3-mg21"
+version = "0.7.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub for the Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini: 4 MB flash, 2 MB quad PSRAM, Wi-Fi only; EFR32MG21 with an EmberZNet NCP over UART with RTS/CTS; untested board profile): the gateway firmware with the EZSP backend alone, the radio's firmware streamed through its Gecko bootloader, its data on hubdata, updates through the updater, MQTT and Zigbee device OTA"
+publish = false
+
+[[bin]]
+name = "zrh-s3-mg21"
+harness = false
+test = false
+
+[dependencies]
+# Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
+esp-idf-svc = "=0.54.2"
+hub-core = { workspace = true }
+# The EZSP backend alone (as zrh-gw03: no ZRHP host core, no MG24 tools, no
+# `files` region) with the streamed Gecko bootloader update, on the S3's
+# 4 MB safeboot table (`hubdata`, the updater), with PSRAM: the MQTT
+# bridge on its own client (no TLS in the image, as the Thread BR board's
+# 4 MB images), the Zigbee OTA server for streamed images, the network
+# health's extras and the built-in definition examples.
+zrh-gateway = { path = "../gateway", default-features = false, features = ["ezsp-backend", "gecko-stream", "hubdata", "safeboot", "ota", "health-extras", "mqtt-lite", "examples"] }
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+# The gateway's settings (PSRAM support), this board's (the safeboot
+# table's bootloader with app rollback, no TLS, the setup access point, the
+# console on UART0, the image's name), then its board fragment (4 MB DIO
+# 80 MHz, quad PSRAM).
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/s3mg21/sdkconfig.defaults", "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults"]

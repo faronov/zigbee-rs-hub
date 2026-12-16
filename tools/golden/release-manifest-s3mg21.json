@@ -1,0 +1,97 @@
+{
+ "schema": 1,
+ "product": "zigbee-rs-hub",
+ "name": "zigbee-rs hub",
+ "repository": "faronov/zigbee-rs-hub",
+ "tag": "hub-v<version>",
+ "version": "<version>",
+ "prerelease": false,
+ "channel": "stable",
+ "extra_files": [],
+ "boards": [
+  {
+   "id": "s3-mg21",
+   "title": "Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini, 4 MB + 2 MB PSRAM, EFR32MG21): zigbee-rs hub on EmberZNet (untested on hardware)",
+   "product": "zigbee-rs-hub",
+   "firmware": "zrh-s3-mg21",
+   "chip": "esp32s3",
+   "chip_family": "ESP32-S3",
+   "flash_size": "4MB",
+   "layout": "safeboot-4mb",
+   "psram": "quad",
+   "features": [
+    "ezsp",
+    "mqtt",
+    "mqtt-lite",
+    "ota"
+   ],
+   "experimental": true,
+   "hardware_tested": false,
+   "hardware_status": "untested: no unit has run the hub; pins from Egony's V5LAN schematic and the planned harness of the board file",
+   "web_install": true,
+   "usb_erase": true,
+   "improv": {
+    "firmware": "zrh-s3-mg21",
+    "wait_time": 20
+   },
+   "note": "Experimental, untested on hardware (docs/egony-s3-mg21.md): the hub on the Egony S3-MG21 coordinator's ESP32-S3FH4R2 Super Mini (4 MB flash, 2 MB quad PSRAM, Wi-Fi only) with the carrier's EFR32MG21 (Ebyte E104) on the EZSP backend. Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (the catalog on demand only); updates through the updater (no TLS in the hub). The MQTT bridge on its own client; the Zigbee device OTA server for images a client streams; the radio's firmware replaced through its Gecko bootloader from the web UI. Radio: an EmberZNet NCP (EZSP 8 to 18) on the E104's EFR32MG21 with hardware flow control (RTS/CTS) at 115 200 Bd, as Egony's firmware for the board; replaced from the hub's web UI through the radio's Gecko bootloader (docs/egony-s3-mg21.md).",
+   "connect": "The V5LAN's USB-C port (CH340C) on the Super Mini's UART0 (GPIO43/44, the ESP_UART header). The harness carries no DTR/RTS reset: hold the Super Mini's BOOT button while you press its RESET button to start the ROM loader, then connect.",
+   "install_steps": [
+    "Untested on hardware: no S3-MG21 has run the hub yet. Follow docs/egony-s3-mg21.md (the wiring, the radio's firmware, the first boot). esptool 5; esptool 4.x spells the commands with underscores (read_flash, erase_flash, write_flash).",
+    "The radio keeps its firmware: an EmberZNet NCP (EZSP 8 to 18) with hardware flow control at 115 200 Bd, as Egony's images for the board; the hub replaces it later from its web UI (Settings › Zigbee radio firmware) through the EFR32MG21's Gecko bootloader.",
+    "Connect the V5LAN's USB-C port (its CH340C reaches the Super Mini's UART0). The harness has no DTR/RTS reset: hold the Super Mini's BOOT button, press and release its RESET button, then release BOOT (the ROM loader); repeat that for every esptool command below. First: back up the whole flash twice and compare the copies (esptool --chip esp32s3 -p PORT -b 460800 read-flash 0 ALL s3mg21-a.bin, then -b.bin); the backup is the way back.",
+    "Install: the web flasher erases the flash and writes zrh-s3-mg21-<version>-full.bin at 0x0 (the whole 4 MB: bootloader, partition table, otadata, the updater and the hub), or esptool --chip esp32s3 -p PORT erase-flash, then esptool --chip esp32s3 -p PORT -b 460800 write-flash 0x0 zrh-s3-mg21-<version>-full.bin (or the parts: write-flash 0x0 zrh-s3-mg21-<version>-bootloader.bin 0x8000 zrh-s3-mg21-<version>-partitions.bin 0xE000 zrh-s3-mg21-<version>-otadata.bin 0x10000 zrh-safeboot-<safeboot>-s3mg21.bin 0xE0000 zrh-s3-mg21-<version>-app.bin). Press RESET afterwards.",
+    "First boot: Wi-Fi through Improv Serial right after the web flasher's install, or the console on the same port at 115200 8N1 (wifi set <ssid> <password>; token prints the API token), or the setup access point zrh-s3-mg21-XXXX; then the web UI at http://zrh-s3-mg21-xxxx.local/ or the address your router shows. Updates then come from the web UI or Home Assistant (the hub reboots into its updater)."
+   ],
+   "radio": "an EmberZNet NCP (EZSP 8 to 18) on the E104's EFR32MG21 with hardware flow control (RTS/CTS) at 115 200 Bd, as Egony's firmware for the board; replaced from the hub's web UI through the radio's Gecko bootloader (docs/egony-s3-mg21.md)",
+   "app_version": "zrh-s3-mg21-<version>",
+   "safeboot_version": "zrh-safeboot-<safeboot>",
+   "files": {
+    "full": {
+     "name": "zrh-s3-mg21-<version>-full.bin",
+     "offset": 0,
+     "use": "after erase-flash, at 0x0: the whole 4 MB (bootloader, partition table, otadata, the updater, the app)"
+    },
+    "bootloader": {
+     "name": "zrh-s3-mg21-<version>-bootloader.bin",
+     "offset": 0,
+     "use": "this board's build (app rollback)"
+    },
+    "partition_table": {
+     "name": "zrh-s3-mg21-<version>-partitions.bin",
+     "offset": 32768,
+     "use": "the S3's 4 MB safeboot table"
+    },
+    "otadata": {
+     "name": "zrh-s3-mg21-<version>-otadata.bin",
+     "offset": 57344,
+     "partition": "otadata",
+     "use": "a USB install: selects the hub's slot (ota_0), no trial"
+    },
+    "safeboot": {
+     "name": "zrh-safeboot-<safeboot>-s3mg21.bin",
+     "offset": 65536,
+     "partition": "safeboot",
+     "use": "the updater for this board (factory slot)"
+    },
+    "app": {
+     "name": "zrh-s3-mg21-<version>-app.bin",
+     "offset": 917504,
+     "partition": "app",
+     "use": "ota_0; also the file the updater installs (an upload, or the online install)"
+    }
+   },
+   "flash": [
+    "full"
+   ],
+   "preserved": [],
+   "fw_update": null
+  }
+ ],
+ "trust": {
+  "release_keys": [
+   "9f5af66f6b888699",
+   "67bc87d9f9844409"
+  ]
+ }
+}

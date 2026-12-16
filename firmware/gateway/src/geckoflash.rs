@@ -2,7 +2,8 @@
 //! bootloader with nothing stored on the hub (feature `gecko-stream`: the
 //! lite edition's EZSP image for the eWeLink ZB-GW03, whose CoolKit SM-011
 //! takes only CoolKit's signed and encrypted images, or, reflashed over SWD
-//! with an open Gecko bootloader, plain EFR32MG21 images too; `ncp/update/*`,
+//! with an open Gecko bootloader, plain EFR32MG21 images too; the Egony
+//! S3-MG21's `zrh-s3-mg21`, whose E104 is no keyed board; `ncp/update/*`,
 //! maintenance feature `ncp_update`; docs/zb-gw03.md, "The radio's
 //! firmware from the hub"). **Untested on hardware**: the transfer and the
 //! two passes run against `hub_core::gecko`'s simulated bootloader only.
@@ -15,7 +16,9 @@
 //!    sealed image (header encrypted and signed, encryption init, encrypted
 //!    data adding up to it, signature, end with its CRC-32; nothing else) or
 //!    a plain one for the MG21 (its application area, its vector table, no
-//!    bootloader upgrade)), and the CRC-32 of every 4 KiB
+//!    bootloader upgrade); not `sealed`, another EFR32MG21 board such as the
+//!    Egony S3-MG21: `gbl::Policy::mg21`, the same for any MG21 variant's
+//!    RAM), and the CRC-32 of every 4 KiB
 //!    block is kept, and its SHA-256: with `online` (an image of the
 //!    board's pinned allow-list, `hub_core::gecko::pinned`, which the web
 //!    UI downloads) it must be the pinned one. Nothing reaches the radio. A
@@ -68,7 +71,7 @@ use hub_core::gecko::gbl::Policy;
 use hub_core::gecko::pinned::{self, Pinned};
 use hub_core::gecko::stream::{self, Ledger, Replay, Verified};
 use hub_core::gecko::{self as core_gecko, xmodem};
-use hub_core::profile::NcpLoader;
+use hub_core::profile::{NcpChip, NcpLoader};
 use hub_devices::hub::ApiError;
 use log::{error, info, warn};
 use serde_json::{Value as J, json};
@@ -166,11 +169,15 @@ fn bootloader() -> Option<(u8, u8, u8)> {
 
 /// What the board's bootloader may take: the SM-011's (the only `sealed`
 /// board) sealed images, or plain MG21 ones for an open bootloader, which
-/// the write checks against the menu's version.
+/// the write checks against the menu's version; on another EFR32MG21 board
+/// (not `sealed`: the Egony S3-MG21's E104) plain images for any MG21
+/// variant (`Policy::mg21`), the same version gate.
 fn policy() -> Result<Policy, ApiError> {
-    match crate::board().control.loader {
+    let b = crate::board();
+    match b.control.loader {
         NcpLoader::GeckoUart { sealed: true, .. } => Ok(Policy::sm011(stream::MAX_FILE)),
-        NcpLoader::GeckoUart { .. } => Err(api("unsupported", "this board's Gecko bootloader takes plain images: not this image's flasher")),
+        NcpLoader::GeckoUart { .. } if b.ncp == NcpChip::Efr32Mg21 => Ok(Policy::mg21(stream::MAX_FILE)),
+        NcpLoader::GeckoUart { .. } => Err(api("unsupported", "this board's radio is no EFR32MG21: not this image's flasher")),
         _ => Err(api("unsupported", "this board's radio has no Gecko bootloader")),
     }
 }

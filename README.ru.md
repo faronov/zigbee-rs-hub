@@ -38,6 +38,7 @@ Ethernet, мосты — открытый TCP без аутентификаци�
 | SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | ESP32-S3, 16 MB flash, 8 MB octal PSRAM, Wi-Fi | ESP32-H2, NCP zigbee-rs / ZRHP | `zrh-pr2`; `zrh-pr2-matter` с мостом Matter (экспериментально) | USB (веб-прошивальщик), после бэкапа | проверено в поле на одном лабораторном экземпляре ([docs/sonoff-zbbridge-pr2.md](docs/sonoff-zbbridge-pr2.ru.md), [docs/matter-bridge.md](docs/matter-bridge.ru.md)) |
 | HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | классический ESP32 (4 или 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) или NCP zigbee-rs (ZRHP, HMG-01 Plus) | lite-редакция: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: веб-прошивальщик (установка со стиранием) для HMG-01 Plus и GW90-TI; esptool через UART-адаптер для Bridge Pro | экспериментально: HMG-01 Plus запускал `zrh-lite-znp`, Bridge Pro — `zrh-zbbp` 0.6.0 до сбоя PSRAM после программного сброса (исправлен в #201); GW90-TI не проверен ([docs/lite-edition.md](docs/lite-edition.ru.md)) |
 | eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x) или 7.4.x (V1.4, 1.9.x) | `zrh-gw03` (lite-редакция с бэкендом EZSP) | USB (отладочные площадки) | на оборудовании не проверен ([docs/zb-gw03.md](docs/zb-gw03.ru.md)) |
+| Координатор Egony S3-MG21 (V5LAN с ESP32-S3FH4R2 Super Mini) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | EFR32MG21 (Ebyte E104): NCP EmberZNet (EZSP 8–18) с RTS/CTS на 115 200 бод | `zrh-s3-mg21` (бэкенд EZSP, MQTT, Zigbee OTA для передаваемых образов, прошивка радио через его загрузчик Gecko) | USB (CH340C несущей платы): веб-прошивальщик или esptool, для ROM-загрузчика удерживать BOOT | на оборудовании не проверен ([docs/egony-s3-mg21.md](docs/egony-s3-mg21.ru.md)) |
 
 **Радио EmberZNet (EZSP).** Каждый хост EZSP (Linux, Dongle Max, ZB-GW03,
 USB-порт S31, `hubctl`) принимает EmberZNet 6.7 или новее, EZSP от 8 до 18;
@@ -279,7 +280,11 @@ flash, Ethernet с PoE, CC2652P, встроенная PSRAM непригодна
 8 МиБ `hubdata` (`docs/avatto-gw90.md`). eWeLink ZB-GW03 (EACHEN ZbBridge Pro
 Ethernet: 4 МБ flash, без PSRAM, LAN8720, EFR32MG21 с EmberZNet 6.7.8 на V1.2
 или 7.4.5 на V1.4; не проверен) получает EZSP-образ lite-редакции,
-`zrh-gw03`, только с бэкендом EZSP (`docs/zb-gw03.md`). SONOFF Zigbee Bridge
+`zrh-gw03`, только с бэкендом EZSP (`docs/zb-gw03.md`). Координатор Egony
+S3-MG21 (ESP32-S3FH4R2 Super Mini с 4 МБ flash и 2 МБ quad PSRAM на несущей
+плате Egony V5LAN, только Wi-Fi, EFR32MG21 с NCP EmberZNet; не проверен)
+получает `zrh-s3-mg21` — прошивку шлюза только с бэкендом EZSP на таблице
+safeboot 4 МБ для S3, с MQTT и Zigbee OTA (`docs/egony-s3-mg21.md`). SONOFF Zigbee Bridge
 Pro Gen2 (ZBBridge-PR2: ESP32-S3 с 16 МБ flash и 8 МБ octal PSRAM, ESP32-H2,
 только Wi-Fi; экспериментально) получает `tbr-hub`, собранный под его пины,
 `zrh-pr2`, на той же таблице 16 МБ, с NCP zigbee-rs на H2
@@ -313,6 +318,7 @@ Pro Gen2 (ZBBridge-PR2: ESP32-S3 с 16 МБ flash и 8 МБ octal PSRAM, ESP32-H
 | `zrh-pr2-matter` (SONOFF ZBBridge-PR2, экспериментально) | как у `zrh-pr2` с `matter-bridge` | `zrh-pr2` с мостом Matter (rs-matter, тестовые сертификаты, `docs/matter-bridge.md`); IPv6 (`firmware/hub/sdkconfig.matter`); версия приложения `zrh-pr2-matter-<version>`, id релизной платы `sonoff-zbbridge-pr2-matter` (собственный канал обновлений); единственный образ с Matter (релизный скрипт проверяет каждый ELF) |
 | `zrh-gw90` (lite-редакция на 16 МБ, AVATTO GW90-TI) | только `znp` (features шлюза `lite-znp`, `catalog-full`, `ota-store`) | приложение `zrh-lite-znp` с кодом банков полного каталога и хранилищем OTA-образов Zigbee, для координатора Z-Stack 3.x.0 на CC2652P (`docs/avatto-gw90.md`); те же проверки символов |
 | `zrh-gw03` (lite-редакция с EZSP, eWeLink ZB-GW03) | только `ezsp` (feature шлюза `lite-ezsp` = `lite`, `ezsp-backend`, `gecko-stream`: hub-app `ezsp`, `ota`) | приложение хаба на NCP EmberZNet 6.7+ на EFR32MG21, подписанную прошивку которого он передаёт потоком через Gecko bootloader (`docs/zb-gw03.md`); без кода ZRHP (hub-ncp, zigbee-zrhp), ZNP, инструментов MG24 (`ncp`, `files`), ROM-загрузчика TI, MQTT, TLS и удалённого радио (CI проверяет символы) |
+| `zrh-s3-mg21` (Egony S3-MG21) | только `ezsp` (feature шлюза `ezsp-backend`, `gecko-stream`, `hubdata`, `safeboot`, `ota`, `health-extras`, `mqtt-lite`, `examples`: hub-app `ezsp`, `ota`) | приложение хаба с PSRAM на ESP32-S3 платы (атомики Rust без S32C1I), на NCP EmberZNet на EFR32MG21 по UART1 с RTS/CTS, прошивку которого он передаёт потоком через Gecko bootloader (`docs/egony-s3-mg21.md`); таблица safeboot 4 МБ для S3, свой updater; без кода ZRHP (hub-ncp, zigbee-zrhp), ZNP, инструментов MG24, ROM-загрузчика TI, Ethernet, TLS и удалённого радио (CI проверяет символы) |
 
 ```sh
 cargo test -p hub-app                                                       # ZRHP, OTA store, remote radio (defaults)
