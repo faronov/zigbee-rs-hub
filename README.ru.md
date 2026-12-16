@@ -26,6 +26,19 @@ Tasmota; как `tcp://host:6638` у Zigbee2MQTT), например радио �
 radio**; радио ZRHP на обеих платах, EmberZNet (EZSP) на Dongle Max; лучше
 Ethernet, мосты — открытый TCP без аутентификации).
 
+## Снимки экрана
+
+Веб-интерфейс на симулированном хабе, снимки пересобирает
+`tools/screenshots.py` (демон Linux с `--radio sim`, демонстрационные имена,
+вымышленные параметры сети; карточка Firmware и страница настройки получают
+ответы хаба на ESP32-S3 от скрипта, потому что у демона Linux их нет).
+
+| | |
+|---|---|
+| [![Devices](docs/images/ui/devices.png)](docs/images/ui/devices.png) **Devices**: сеть и сущности каждого устройства | [![Устройство](docs/images/ui/device.png)](docs/images/ui/device.png) **Устройство**: управление, настройка и диагностика |
+| [![Карта сети](docs/images/ui/map.png)](docs/images/ui/map.png) **Map**: кто кого слышит, LQI каждой связи ([docs/network-map.md](docs/network-map.ru.md)) | [![Здоровье сети](docs/images/ui/health.png)](docs/images/ui/health.png) **Health**: оценка, связи, счётчики радио, энергия каналов ([docs/network-health.md](docs/network-health.ru.md)) |
+| [![Обновление прошивки](docs/images/ui/firmware.png)](docs/images/ui/firmware.png) **Settings › Firmware**: обновление хаба ([Обновление хаба](#обновление-хаба-и-его-радио)) | [![Страница настройки](docs/images/ui/setup.png)](docs/images/ui/setup.png) **Страница настройки**: Wi-Fi через открытую сеть настройки ([Настройка без сети](#настройка-без-сети)) |
+
 ## Оборудование
 
 | Оборудование | Хост | Радио / бэкенд | Образ | Установка | Состояние |

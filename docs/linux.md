@@ -393,3 +393,14 @@ cargo zigbuild -p zigbee-rs-hub --profile linux --locked --target aarch64-unknow
 cargo +nightly zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-features \
   --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort
 ```
+
+The web UI screenshots (`docs/images/ui/`, README › Screenshots) come
+from this build on the simulated radio: `python3 tools/screenshots.py`
+(Python with `playwright` and `pillow`; `pngquant` and `oxipng` when
+installed) builds the daemon, runs it on `127.0.0.1` with a fresh data
+directory in `target/screenshots/`, restores a backup with fake network
+values (PAN ID 0x1A2B, extended PAN ID 0011223344556677), names the
+simulated devices and captures each screen; it refuses a page that shows
+the host's name, user, home directory, IP addresses, the API token or
+today's date. Run it again after a web UI change (`--only map,health`
+for some screens; `--cargo "cargo +stable"`).
