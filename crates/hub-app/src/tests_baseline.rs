@@ -78,8 +78,8 @@ const VOLATILE: &[&str] = &[
 
 /// The combo light (on/off + GP proxy/sink on EP 242, as in hub-devices'
 /// GP scenarios), joined and interviewed in the scenario.
-const LIGHT: u64 = 0x6d6b_0000_0000_c0b0;
-const LIGHT_NWK: u16 = 0x4444;
+pub(crate) const LIGHT: u64 = 0x6d6b_0000_0000_c0b0;
+pub(crate) const LIGHT_NWK: u16 = 0x4444;
 /// gpsFunctionality of a zigbee-rs combo with a Translation Table (as in
 /// hub-devices' GP scenarios): it takes on-device GP bindings.
 const COMBO: u64 =
@@ -90,7 +90,7 @@ pub(crate) const PLUG_NWK: u16 = 0x5A01;
 /// The GP switch.
 const GPD: u32 = 0x00F4_0002;
 
-fn light() -> SimDevice {
+pub(crate) fn light() -> SimDevice {
     SimDevice::new(LIGHT, LIGHT_NWK, LogicalType::Router, true, 0x6D6B)
         .endpoint(
             11,
@@ -494,7 +494,7 @@ fn render_writes(steps: &[(String, Vec<String>)]) -> String {
     s
 }
 
-fn config() -> AppConfig {
+pub(crate) fn config() -> AppConfig {
     AppConfig {
         api_token: "secret".into(),
         builtin_catalog: false,

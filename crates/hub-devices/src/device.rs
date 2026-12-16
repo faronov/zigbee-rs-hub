@@ -1572,11 +1572,6 @@ impl Device {
             },
             None => ident.model_id().map(String::from),
         };
-        let power = match self.power() {
-            PowerKind::Mains => "mains",
-            PowerKind::Battery => "battery",
-            PowerKind::EnergyHarvesting => "energy_harvesting",
-        };
         let mut v = json!({
             "id": self.id,
             "ieee": ieee,
@@ -1591,7 +1586,7 @@ impl Device {
             "hw_version": ident.hw_version(),
             "name": self.user_name.clone().or_else(|| self.model()),
             "via": "hub",
-            "power": power,
+            "power": self.power(),
             "available": self.available,
             "last_seen": self.last_seen.get().map(ts),
             "lqi": self.lqi,

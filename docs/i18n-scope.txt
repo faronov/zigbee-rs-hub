@@ -33,3 +33,4 @@ docs/network-map.md
 docs/ota.md
 docs/remote-radio.md
 docs/safeboot.md
+docs/api.md
