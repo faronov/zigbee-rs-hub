@@ -1,5 +1,5 @@
 [English](linux.md) | **Русский**
-<!-- source: linux.md sha256:4e461eba688a -->
+<!-- source: linux.md sha256:adc4515e8850 -->
 
 # zigbee-rs-hub в Linux
 
@@ -393,3 +393,15 @@ cargo zigbuild -p zigbee-rs-hub --profile linux --locked --target aarch64-unknow
 cargo +nightly zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-features \
   --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort
 ```
+
+Снимки веб-интерфейса (`docs/images/ui/`, README › «Снимки экрана») делаются
+этой сборкой на симулированном радио: `python3 tools/screenshots.py`
+(Python с `playwright` и `pillow`; `pngquant` и `oxipng`, если установлены)
+собирает демон, запускает его на `127.0.0.1` с новым каталогом данных в
+`target/screenshots/`, восстанавливает резервную копию с вымышленными
+параметрами сети (PAN ID 0x1A2B, extended PAN ID 0011223344556677), даёт
+имена симулированным устройствам и снимает каждый экран; страницу, на которой
+видны имя хоста, пользователь, домашний каталог, IP-адреса, токен API или
+сегодняшняя дата, он не сохраняет. Запускайте его заново после изменений
+веб-интерфейса (`--only map,health` — только некоторые экраны;
+`--cargo "cargo +stable"`).

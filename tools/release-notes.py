@@ -7,7 +7,7 @@ then the install part generated from the release's full manifest
 (release-manifest-full.json, which release-manifest.json names): the asset table,
 the esptool commands, when the release has them, the SONOFF Dongle Max,
 the HMG-01 Plus (lite edition), Zigbee Bridge Pro, AVATTO GW90-TI,
-eWeLink ZB-GW03 and SONOFF ZBBridge-PR2 parts, and the Home Assistant
+eWeLink ZB-GW03, Egony S3-MG21 and SONOFF ZBBridge-PR2 parts, and the Home Assistant
 integration to use with it. GitHub's
 generated list of merged pull requests follows them
 (`gh release create --generate-notes`).
@@ -73,11 +73,12 @@ def changelog_section(text: str, version: str) -> str | None:
     return None
 
 
-# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90, GW03, PR2, PR2_MATTER).
+# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90, GW03, S3MG21, PR2, PR2_MATTER).
 HMG01_IDS = ("hmg01-plus", "hmg01-plus-znp")
 ZBBP_ID = "zbbridge-pro"
 GW90_ID = "avatto-gw90"
 GW03_ID = "eachen-zb-gw03"
+S3MG21_ID = "s3-mg21"
 PR2_ID = "sonoff-zbbridge-pr2"
 PR2_MATTER_ID = "sonoff-zbbridge-pr2-matter"
 
@@ -251,6 +252,25 @@ def install_notes(m: dict) -> list[str]:
                    "esptool --chip esp32 -p <PORT> -b 460800 read-flash 0 0x400000 gw03-esp32-a.bin   # twice, compare; keep it private\n"
                    "esptool --chip esp32 -p <PORT> erase-flash\n"
                    f"esptool --chip esp32 -p <PORT> -b 460800 write-flash 0x0 {files['full']['name']}\n"
+                   "```")
+    for b in (b for b in m["boards"] if b["id"] == S3MG21_ID):
+        doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/egony-s3-mg21.md"
+        files = b["files"]
+        parts = [files[r] for r in ("bootloader", "partition_table", "otadata", "safeboot", "app") if r in files]
+        out.append("\n## Egony S3-MG21: the hub on EmberZNet for its ESP32-S3 (untested on hardware)\n")
+        out.append(f"`{b['firmware']}` for the Egony S3-MG21 coordinator (an ESP32-S3FH4R2 Super Mini with 4 MB flash "
+                   "and 2 MB quad PSRAM, Wi-Fi only, on the V5LAN carrier with an EFR32MG21 on the EZSP backend). "
+                   "**Untested on hardware**: no unit has run it yet. The web flasher installs the full image with "
+                   "an erase over the V5LAN's USB-C port (its CH340C on the S3's UART0; the harness has no DTR/RTS "
+                   "reset: hold BOOT and press RESET for the ROM loader), after a backup of the whole flash "
+                   f"([docs/egony-s3-mg21.md]({doc})). Its bootloader and updater (`zrh-s3-mg21-` images only) are "
+                   f"its own, never the Thread BR board's. Radio: {b['radio']}.\n")
+        out.append(f"Full flash image (0x0, after erase-flash): `{files['full']['name']}`; or the parts: "
+                   + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in parts) + ".")
+        out.append("```\n"
+                   "esptool --chip esp32s3 -p <PORT> -b 460800 read-flash 0 ALL s3mg21-a.bin   # twice, compare\n"
+                   "esptool --chip esp32s3 -p <PORT> erase-flash\n"
+                   f"esptool --chip esp32s3 -p <PORT> -b 460800 write-flash 0x0 {files['full']['name']}\n"
                    "```")
     for b in (b for b in m["boards"] if b["id"] == PR2_ID):
         doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/sonoff-zbbridge-pr2.md"

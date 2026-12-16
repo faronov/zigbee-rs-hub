@@ -21,13 +21,23 @@
 //!   image of its own: the HMG-01 Plus's Ethernet pins are this board's
 //!   radio UART, BSL line, LED, RTC bus and button, and its RMII clock pin
 //!   the PSRAM's clock.
+//! - `s3mg21` (feature `board-s3mg21`): the Egony S3-MG21 coordinator's
+//!   ESP32-S3 (`zrh-s3-mg21`; 4 MB, 2 MB quad PSRAM): Wi-Fi only, the hub's
+//!   settings in the gateway's namespace, the console on UART0, no pin
+//!   driven. An image of its own: a `tbr-hub` image has the Thread BR
+//!   board's H2 and pins.
 
-#[cfg(esp32s3)]
+#[cfg(all(esp32s3, not(feature = "board-s3mg21")))]
 mod s3;
-#[cfg(esp32s3)]
+#[cfg(all(esp32s3, not(feature = "board-s3mg21")))]
 mod s3_usb;
-#[cfg(esp32s3)]
+#[cfg(all(esp32s3, not(feature = "board-s3mg21")))]
 pub use s3::*;
+
+#[cfg(all(esp32s3, feature = "board-s3mg21"))]
+mod s3mg21;
+#[cfg(all(esp32s3, feature = "board-s3mg21"))]
+pub use s3mg21::*;
 
 #[cfg(all(esp32, not(feature = "board-zbbp")))]
 mod lite;
@@ -49,3 +59,7 @@ compile_error!("one board per updater build: board-zbbp, board-gw90 or board-gw0
 compile_error!("board-pr2 is an ESP32-S3 board: no board-zbbp, board-gw90 or board-gw03 with it");
 #[cfg(all(feature = "board-pr2", esp32))]
 compile_error!("board-pr2 is an ESP32-S3 board: build it for xtensa-esp32s3-espidf");
+#[cfg(all(feature = "board-s3mg21", any(feature = "board-pr2", feature = "board-zbbp", feature = "board-gw90", feature = "board-gw03")))]
+compile_error!("board-s3mg21 is an ESP32-S3 board of its own: no other board feature with it");
+#[cfg(all(feature = "board-s3mg21", esp32))]
+compile_error!("board-s3mg21 is an ESP32-S3 board: build it for xtensa-esp32s3-espidf");

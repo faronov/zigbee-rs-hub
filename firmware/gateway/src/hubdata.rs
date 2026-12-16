@@ -1,7 +1,9 @@
-//! The data partition of the images on a safeboot table of the classic
-//! ESP32, `hubdata`: the lite edition's 256 KiB at 0x3C0000 in both of its
-//! tables (`hub_core::layout::lite`), or the 16 MB table's 8 MiB at
-//! 0x800000 (`hub_core::layout::safeboot16`, the AVATTO GW90-TI). The host
+//! The data partition of the images on a safeboot table, `hubdata`: the
+//! lite edition's 256 KiB at 0x3C0000 in both of its tables
+//! (`hub_core::layout::lite`), the S3's 4 MB table's 256 KiB at the same
+//! place (`firmware/hub/partitions-4mb.csv`, the Egony S3-MG21), or the
+//! 16 MB table's 8 MiB at 0x800000 (`hub_core::layout::safeboot16`, the
+//! AVATTO GW90-TI). The host
 //! store journal (its first 128 KiB, and on 8 MiB the 192 KiB it extends
 //! into) and the catalog's areas (`hub_core::layout::HubdataMap::for_size`:
 //! catalog state, manifest, fetched definitions, scratch; on 8 MiB the
@@ -10,15 +12,15 @@
 //! a client.
 //!
 //! The hub uses it only under its board's table ([`Verdict::Ok`] of
-//! [`Layout::Lite`], or of [`Layout::Safeboot16`] for a board whose
-//! profile names that table); any other table (a 16 MB gateway's, a proxy
+//! [`Layout::Lite`], or of [`Layout::Safeboot4`] or [`Layout::Safeboot16`]
+//! for a board whose profile names that table); any other table (a 16 MB gateway's, a proxy
 //! board's) keeps the hub's data in RAM, and the log, `hub` on the console
 //! and `hub/system` `storage` say why.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hub_core::layout::{GATEWAY_HUBDATA, HubdataMap, LITE_HUBDATA, Layout, Verdict, safeboot16};
+use hub_core::layout::{GATEWAY_HUBDATA, HUBDATA_4MB, HubdataMap, LITE_HUBDATA, Layout, Verdict, safeboot16};
 use hub_core::profile::FlashLayout;
 use hub_store::{Flash, Joined};
 use log::{info, warn};
@@ -57,6 +59,7 @@ fn size() -> Option<u32> {
 fn table() -> (Layout, u32, &'static str) {
     match crate::BOARD.get().map(|b| b.memory.layout) {
         Some(FlashLayout::Safeboot16) => (Layout::Safeboot16, safeboot16::HUBDATA_SIZE, "firmware/gw90/partitions.csv"),
+        Some(FlashLayout::Safeboot4) => (Layout::Safeboot4, HUBDATA_4MB, "firmware/hub/partitions-4mb.csv"),
         _ => (Layout::Lite, LITE_HUBDATA, "firmware/lite/partitions-safeboot.csv"),
     }
 }

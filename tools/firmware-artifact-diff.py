@@ -10,7 +10,7 @@ the firmware artifacts of the two runs first, e.g. main's last run and the
 PR's:
 
     for a in firmware donglem-firmware pr2-firmware gw90-firmware \\
-             gw03-firmware lite-firmware zbbp-firmware slzb06-firmware; do
+             gw03-firmware s3mg21-firmware lite-firmware zbbp-firmware slzb06-firmware; do
       gh run download RUN -n "$a" -D "base/$a"
     done
 

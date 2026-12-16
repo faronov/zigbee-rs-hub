@@ -37,7 +37,13 @@ name: Hub release
 # edition's EZSP image, untested on hardware, listed with manual steps,
 # docs/zb-gw03.md): zrh-gw03's full flash image, app, bootloader, partition
 # table and otadata (zrh-gw03-<version>-*, built into target-gw03/) and its
-# updater (zrh-safeboot-<version>-gw03.bin); for the SONOFF ZBBridge-PR2 (tbr-hub
+# updater (zrh-safeboot-<version>-gw03.bin); for the Egony S3-MG21 (the
+# gateway firmware on EZSP for its ESP32-S3 with quad PSRAM, untested on
+# hardware, installed by the web flasher with an erase,
+# docs/egony-s3-mg21.md): zrh-s3-mg21's full flash image (padded to 4 MB),
+# app, bootloader, partition table and otadata (zrh-s3-mg21-<version>-*,
+# built into target-s3mg21/) and its updater
+# (zrh-safeboot-<version>-s3mg21.bin, target-safeboot-s3mg21/); for the SONOFF ZBBridge-PR2 (tbr-hub
 # built for its ESP32-S3, feature board-pr2, on the 16 MB safeboot table,
 # installed by the web flasher with an erase, docs/sonoff-zbbridge-pr2.md):
 # zrh-pr2's full flash image (padded to 16 MB), app, bootloader, partition
@@ -416,6 +422,18 @@ jobs:
                   set -euo pipefail
                   (cd firmware/gw03 && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-gw03" ../../tools/ci-retry-download.sh cargo build --release --locked)
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw03 --locked
+            # The Egony S3-MG21 (untested on hardware): the gateway firmware with the EZSP backend for its ESP32-S3
+            # (quad PSRAM), in target-s3mg21/, and its updater (feature board-s3mg21, its console on UART0) in
+            # target-safeboot-s3mg21/: neither touches the Thread BR board's target dirs.
+            - name: Build zrh-s3-mg21 and its updater (Egony S3-MG21, ESP32-S3 4 MB + 2 MB quad PSRAM, EFR32MG21)
+              env:
+                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+                  CMAKE_C_COMPILER_LAUNCHER: ccache
+                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+              run: |
+                  set -euo pipefail
+                  (cd firmware/s3mg21 && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-s3mg21" ../../tools/ci-retry-download.sh cargo build --release --locked)
+                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-s3mg21 --locked
             # The SONOFF Zigbee Bridge Pro (untested on hardware): the lite edition's ZNP image with PSRAM
             # support, in target-zbbp/ (another sdkconfig), and its updater (Wi-Fi only, feature
             # board-zbbp), built in target-safeboot/ and stashed in target-safeboot-zbbp/; the lite
@@ -461,7 +479,7 @@ jobs:
                   # crashes). Fails closed: a missing ELF or objdump fails the run. Then, per chip, the
                   # positive control of ci.yml: Rust atomics built with S32C1I must fail the check, each
                   # of the control's six found.
-                  python3 tools/release-images.py --list-elfs --boards "$BOARDS" --zbbp --pr2 --pr2-matter >target/hub-elfs.txt
+                  python3 tools/release-images.py --list-elfs --boards "$BOARDS" --zbbp --s3mg21 --pr2 --pr2-matter >target/hub-elfs.txt
                   cat target/hub-elfs.txt
                   [ -s target/hub-elfs.txt ]
                   find_od() { find .embuild/espressif/tools -name "xtensa-$1-elf-objdump" -type f | head -1; }
@@ -494,7 +512,7 @@ jobs:
                   [ "${{ steps.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
                   python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \
                     --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
-                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --gw90 --gw03 --pr2 --pr2-matter --elf-archive "${unsigned[@]}" --out dist
+                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --gw90 --gw03 --s3mg21 --pr2 --pr2-matter --elf-archive "${unsigned[@]}" --out dist
                   ls -l dist
             # What ran for this commit (the ZRHP version-skew check, the last
             # nightly fuzz status: clean, crashed or did not run), and the

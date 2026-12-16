@@ -520,3 +520,19 @@ images only, so neither takes the other's (their UART pins differ). The
 hub maps the catalog's 1 920 KiB of its 8 MiB `hubdata`; the OTA image store
 after it is read through `esp_partition`. No `coredump` partition: the image
 has no core dump writer (`firmware/hub/sdkconfig.pr2`).
+
+**The Egony S3-MG21** (`zrh-s3-mg21`: the gateway firmware with the EZSP
+backend for its ESP32-S3FH4R2 Super Mini, untested on hardware,
+docs/egony-s3-mg21.md) uses the S3's 4 MB table
+(`firmware/hub/partitions-4mb.csv`; the gateway's `hubdata` accepts
+`Layout::Safeboot4` for a board whose profile names it). Its updater is
+the S3's with the feature `board-s3mg21` (`src/board/s3mg21.rs`;
+`tools/build-hub-firmware.sh --layout safeboot-s3mg21`, its own target dir
+`target-safeboot-s3mg21/`, released as
+`zrh-safeboot-<version>-s3mg21.bin`): the hub's settings in the gateway's
+NVS namespace (`zrh`), the Wi-Fi station, `zrh-s3-mg21-` images for 4 MB
+only, the board id `s3-mg21`, its console on UART0
+(`firmware/safeboot/sdkconfig.s3mg21`: the board's CH340C; the USB upload
+stays on USB-Serial-JTAG, the Super Mini's own USB-C, usable only with the
+carrier unpowered: [egony-s3-mg21.md](egony-s3-mg21.md#updates)). Its bootloader comes from its own image's
+build (4 MB, quad PSRAM, app rollback on).
