@@ -511,7 +511,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             for (c, a, m, v) in &recs {
                 let known = d.attrs.contains_key(&(GP_ENDPOINT, *c, *a, *m));
                 d.attr_set(GP_ENDPOINT, *c, *a, *m, Some(v.value.clone()));
-                new_attr |= !known && m.is_none();
+                // A manufacturer's too: the device's support gaps (coverage).
+                new_attr |= !known;
             }
         }
         if new_attr {
@@ -566,7 +567,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                     value: None,
                 },
             );
-            new && generic::command_event(f.command_id).is_some()
+            // A manufacturer's command: the device's support gaps.
+            new && (generic::command_event(f.command_id).is_some()
+                || (0xB0..=0xBF).contains(&f.command_id))
         });
         if new_cmd {
             self.resolve_device(id, now);

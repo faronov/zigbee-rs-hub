@@ -544,6 +544,82 @@ fn generic_gp_tier() {
     assert!(fired(&ev, &format!("{vid}:242:button_1")).is_empty());
 }
 
+/// A GPD without a definition (support coverage, spec 5.6): complete while
+/// its reports are of clusters the generic tier shows; what it reports or
+/// sends beyond them (a cluster without a rule, a manufacturer's attribute
+/// or cluster, a manufacturer command seen only at run time) makes it
+/// partial, each at once (`device_updated`).
+#[test]
+fn gp_support_gaps_follow_the_reports() {
+    let mut hub = hub_with(&[]);
+    let s = GpdId::SrcId(0x0123_4568);
+    commission(
+        &mut hub,
+        s,
+        0x30,
+        payload(
+            0x30,
+            Some(0x1234),
+            Some(0x0001),
+            &[0xA0, 0xA2],
+            &[0x0001, 0x0402],
+            3,
+            None,
+        ),
+        3,
+        T0,
+    );
+    let id = s.device_id();
+    let support = |hub: &Hub<MockTransport>| {
+        let r = hub.device(&id).unwrap().record();
+        (r["support"].clone(), r["support_gaps"].clone())
+    };
+    assert_eq!(support(&hub), (json!("generic_complete"), J::Null));
+    let mut n = 1;
+    let mut send = |hub: &mut Hub<MockTransport>, cmd: u8, p: Vec<u8>| {
+        n += 1;
+        hub.drain_events();
+        hub.on_gp_event(frame(s, 0x30, cmd, p, n, 3, 1), T0 + u64::from(n) * 1000);
+        assert!(
+            hub.drain_events()
+                .iter()
+                .any(|e| matches!(e, HubEvent::DeviceUpdated(i) if *i == id)),
+            "command 0x{cmd:02x}"
+        );
+    };
+    // A standard attribute no generic rule shows.
+    send(
+        &mut hub,
+        0xA2,
+        a2(&[(0x0102, 0x0008, TypedValue::uint(ZclType::U8, 50))]),
+    );
+    // A manufacturer's attribute of a standard cluster, and a manufacturer
+    // cluster (0xA1: manufacturer, cluster, records).
+    let a1 = |c: u16, a: u16| {
+        let mut p = 0x1234u16.to_le_bytes().to_vec();
+        p.extend_from_slice(&c.to_le_bytes());
+        p.extend_from_slice(&a.to_le_bytes());
+        p.extend_from_slice(&[0x29, 0x10, 0x00]);
+        p
+    };
+    send(&mut hub, 0xA1, a1(0x0402, 0x4000));
+    send(&mut hub, 0xA1, a1(0xFC10, 0x0001));
+    // A manufacturer command it never announced.
+    send(&mut hub, 0xB1, vec![0x01]);
+    assert_eq!(
+        support(&hub),
+        (
+            json!("generic_partial"),
+            json!([
+                {"kind": "gp_manufacturer"},
+                {"kind": "unmapped_cluster", "endpoint": 242, "cluster": 0x0102},
+                {"kind": "mfr_cluster", "endpoint": 242, "cluster": 0xFC10},
+                {"kind": "mfr_attribute", "endpoint": 242, "cluster": 0x0402, "attribute": 0x4000, "manufacturer": 0x1234},
+            ])
+        )
+    );
+}
+
 // ---------------------------------------------------------------------------
 // GP bindings.
 

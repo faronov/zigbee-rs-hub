@@ -13,7 +13,9 @@ use serde_json::{Map, Value as J};
 use crate::device::AttrCache;
 use crate::fingerprint::Fingerprint;
 use crate::generic::Support;
-use crate::model::{Binding, EntityDef, Press};
+use crate::gp::GP_ENDPOINT;
+use crate::gp::generic::SEEN_COMMANDS;
+use crate::model::{Binding, EntityDef, GpBinding, Press};
 use crate::resolve::ResolvedEntity;
 use crate::zcl::{PROFILE_GP, cluster as cl};
 
@@ -144,6 +146,7 @@ fn bound(b: &Binding, c: u16) -> bool {
     match b {
         Binding::Zcl(z) => z.cluster == c,
         Binding::IasWarning => c == cl::IAS_WD,
+        Binding::Gp(GpBinding::Report { cluster, .. }) => *cluster == c,
         _ => false,
     }
 }
@@ -158,8 +161,11 @@ fn uses(e: &EntityDef, c: u16) -> bool {
 }
 
 /// The structural gaps of a device that only the generic tier serves:
-/// its server clusters (fingerprint) against the generic entities, and
-/// the manufacturer-specific attributes it answered or reported.
+/// its server clusters (fingerprint; for a GPD the announced ones and
+/// those of the attributes it reported) against the generic entities, and
+/// the manufacturer-specific attributes it answered or reported. A GPD's
+/// manufacturer-specific device ID or commands (announced or seen) are
+/// one gap.
 /// `battery`: the device's effective power is a battery (Power
 /// Configuration is then expected to give the battery entities).
 pub fn structural_gaps(
@@ -169,32 +175,47 @@ pub fn structural_gaps(
     battery: bool,
 ) -> Box<[Gap]> {
     let mut v = Vec::new();
+    let mut clusters: Vec<(u8, u16)> = Vec::new();
     if let Some(g) = &fp.gp {
-        if g.device_id == 0xFE || g.commands.iter().any(|c| (0xB0..=0xBF).contains(c)) {
+        let mfr_cmd = |c: u8| (0xB0..=0xBF).contains(&c);
+        if g.device_id == 0xFE
+            || g.commands.iter().any(|&c| mfr_cmd(c))
+            || attrs
+                .keys()
+                .any(|(e, c, a, _)| e == GP_ENDPOINT && c == SEEN_COMMANDS && mfr_cmd(a as u8))
+        {
             v.push(Gap::new(GapKind::GpManufacturer, 0, 0));
         }
-        return v.into_boxed_slice();
+        clusters.extend(g.server_clusters.iter().map(|&c| (GP_ENDPOINT, c)));
+        for (e, c, _, m) in attrs.keys() {
+            // A manufacturer attribute of a standard cluster: below.
+            if e == GP_ENDPOINT
+                && c != SEEN_COMMANDS
+                && (m.is_none() || c >= 0xFC00)
+                && !clusters.contains(&(e, c))
+            {
+                clusters.push((e, c));
+            }
+        }
+    } else {
+        for epd in &fp.endpoints {
+            if epd.ep != 0 && epd.profile != PROFILE_GP {
+                clusters.extend(epd.in_clusters.iter().map(|&c| (epd.ep, c)));
+            }
+        }
     }
-    for epd in &fp.endpoints {
-        let ep = epd.ep;
-        if ep == 0 || epd.profile == PROFILE_GP {
-            continue;
-        }
-        for &c in &epd.in_clusters {
-            let kind = match c {
-                cl::TUYA => GapKind::TuyaEf00,
-                0xFC00.. => GapKind::MfrCluster,
-                cl::POWER_CONFIG if !battery => continue,
-                _ if infrastructure(c)
-                    || entities.iter().any(|e| e.ep == ep && uses(&e.def, c)) =>
-                {
-                    continue;
-                }
-                _ => GapKind::UnmappedCluster,
-            };
-            let cluster = if kind == GapKind::TuyaEf00 { 0 } else { c };
-            v.push(Gap::new(kind, ep, cluster));
-        }
+    for (ep, c) in clusters {
+        let kind = match c {
+            cl::TUYA => GapKind::TuyaEf00,
+            0xFC00.. => GapKind::MfrCluster,
+            cl::POWER_CONFIG if !battery => continue,
+            _ if infrastructure(c) || entities.iter().any(|e| e.ep == ep && uses(&e.def, c)) => {
+                continue;
+            }
+            _ => GapKind::UnmappedCluster,
+        };
+        let cluster = if kind == GapKind::TuyaEf00 { 0 } else { c };
+        v.push(Gap::new(kind, ep, cluster));
     }
     for ((ep, cluster, attr, mfr), a) in attrs.iter() {
         // Listed once with their cluster.
