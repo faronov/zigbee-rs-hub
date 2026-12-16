@@ -380,6 +380,153 @@
     "message"
    ]
   },
+  "firmware_safeboot": {
+   "type": "object",
+   "properties": {
+    "method": {
+     "const": "safeboot"
+    },
+    "running": {
+     "type": "string"
+    },
+    "version": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "trial": {
+     "type": "string"
+    },
+    "board": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "safeboot": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "trust": {},
+    "last_good_board": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "last_good": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "last_update": {},
+    "upload_url": {
+     "type": "string"
+    },
+    "status_url": {
+     "type": "string"
+    },
+    "offline_s": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "method"
+   ],
+   "description": "`firmware/status` of a safeboot layout (its updater in `factory`; espapp `safeboot::status`)"
+  },
+  "firmware_slots": {
+   "type": "object",
+   "properties": {
+    "running": {},
+    "version": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "target": {
+     "type": "string"
+    },
+    "target_size": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "target_holds": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "replaces_stock": {
+     "type": "boolean"
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "idle",
+      "uploading",
+      "ready"
+     ]
+    },
+    "written": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "size": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "ready_version": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "ready_authenticity": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "ready_release": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "trust": {},
+    "chunk": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "trial": {
+     "type": "string"
+    },
+    "board": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "busy": {}
+   },
+   "required": [
+    "state"
+   ],
+   "description": "`firmware/status` of a hub that updates its other app slot (hub-app `selfupdate`)"
+  },
   "group": {
    "type": "object",
    "properties": {
@@ -1103,6 +1250,8 @@
       "ncp/update/chunk",
       "ncp/update/end",
       "ncp/update/online",
+      "ncp/update/reset",
+      "ncp/update/restore",
       "ncp/update/start",
       "ncp/update/status",
       "network/active_scan",
@@ -1161,6 +1310,7 @@
       "scenes/store",
       "scenes/update",
       "scenes/view",
+      "storage/claim",
       "storage/status",
       "subscribe",
       "tuya/send",
@@ -2818,6 +2968,36 @@
      "if": {
       "properties": {
        "type": {
+        "const": "ncp/update/reset"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     },
+     "then": {
+      "$ref": "#/$defs/requests/ncp~1update~1reset"
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "type": {
+        "const": "ncp/update/restore"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     },
+     "then": {
+      "$ref": "#/$defs/requests/ncp~1update~1restore"
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "type": {
         "const": "ncp/update/start"
        }
       },
@@ -3682,6 +3862,21 @@
      },
      "then": {
       "$ref": "#/$defs/requests/scenes~1view"
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "type": {
+        "const": "storage/claim"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     },
+     "then": {
+      "$ref": "#/$defs/requests/storage~1claim"
      }
     },
     {
@@ -5091,7 +5286,7 @@
     ]
    },
    "firmware/safeboot": {
-    "description": "Restarts into the updater (`for`: upload)",
+    "description": "Restarts into the updater (safeboot layouts)",
     "type": "object",
     "properties": {
      "id": {
@@ -5102,7 +5297,17 @@
       "const": "firmware/safeboot"
      },
      "for": {
-      "type": "string"
+      "type": "string",
+      "enum": [
+       "upload",
+       "online",
+       "idle"
+      ],
+      "description": "What the updater does (default upload)"
+     },
+     "tag": {
+      "type": "string",
+      "description": "`online`: the release tag (hub-v…)"
      }
     },
     "required": [
@@ -5112,7 +5317,7 @@
     "x-provider": "platform"
    },
    "firmware/status": {
-    "description": "The hub's own firmware update: slots, state (unsupported without two app slots)",
+    "description": "The hub's own firmware update: the app's two slots (`state`), or a safeboot layout's updater (`method` safeboot, a firmware's hook); unsupported on a hub with neither",
     "type": "object",
     "properties": {
      "id": {
@@ -6369,6 +6574,42 @@
      "type"
     ]
    },
+   "ncp/update/reset": {
+    "description": "Resets the NCP after an update (a firmware's flasher)",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "type": {
+      "const": "ncp/update/reset"
+     }
+    },
+    "required": [
+     "id",
+     "type"
+    ],
+    "x-provider": "platform"
+   },
+   "ncp/update/restore": {
+    "description": "Restores the network onto the flashed NCP (a firmware's flasher)",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "type": {
+      "const": "ncp/update/restore"
+     }
+    },
+    "required": [
+     "id",
+     "type"
+    ],
+    "x-provider": "platform"
+   },
    "ncp/update/start": {
     "description": "Flashes the uploaded NCP firmware",
     "type": "object",
@@ -7611,8 +7852,29 @@
      "type"
     ]
    },
+   "storage/claim": {
+    "description": "Claims the gateway's storage for the hub (erases it)",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "type": {
+      "const": "storage/claim"
+     },
+     "confirm": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "type"
+    ],
+    "x-provider": "platform"
+   },
    "storage/status": {
-    "description": "The platform's storage (Linux hub)",
+    "description": "The gateway's file storage (the hub's `files` window)",
     "type": "object",
     "properties": {
      "id": {
@@ -7911,89 +8173,13 @@
     }
    },
    "firmware/status": {
-    "type": "object",
-    "properties": {
-     "running": {},
-     "version": {
-      "type": [
-       "string",
-       "null"
-      ]
+    "anyOf": [
+     {
+      "$ref": "#/$defs/firmware_slots"
      },
-     "target": {
-      "type": "string"
-     },
-     "target_size": {
-      "type": "integer",
-      "minimum": 0
-     },
-     "target_holds": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "replaces_stock": {
-      "type": "boolean"
-     },
-     "state": {
-      "type": "string",
-      "enum": [
-       "idle",
-       "uploading",
-       "ready"
-      ]
-     },
-     "written": {
-      "type": [
-       "integer",
-       "null"
-      ],
-      "minimum": 0
-     },
-     "size": {
-      "type": [
-       "integer",
-       "null"
-      ],
-      "minimum": 0
-     },
-     "ready_version": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "ready_authenticity": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "ready_release": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "trust": {},
-     "chunk": {
-      "type": "integer",
-      "minimum": 0
-     },
-     "trial": {
-      "type": "string"
-     },
-     "board": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "busy": {}
-    },
-    "required": [
-     "state"
+     {
+      "$ref": "#/$defs/firmware_safeboot"
+     }
     ]
    },
    "groups/list": {

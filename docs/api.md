@@ -19,7 +19,7 @@ firmware.
 | Part | `$defs` | Covers |
 |---|---|---|
 | Frames | `frames/<type>`, `client_frame`, `server_frame` | `auth`; `auth_required`, `auth_ok`, `auth_invalid`, `result`, `event`, `job_result`, `ota/block_needed` |
-| Requests | `request`, `requests/<type>` | every request type the hub handles (177 in 1.12), each with its parameters; `x-provider`: `engine` (hub-devices' typed parser), `app`, `platform` (a firmware's hooks: `firmware/safeboot`, `storage/status`), `preauth` (`hub/link/start`) |
+| Requests | `request`, `requests/<type>` | every request type the hub handles (180 in 1.12), each with its parameters; `x-provider`: `engine` (hub-devices' typed parser), `app`, `platform` (a firmware's hooks: `firmware/safeboot`, `storage/*`, the gateways' NCP flashers), `preauth` (`hub/link/start`) |
 | Results | `results/<type>`, `job_results/<kind>` | the `result` of the requests clients read (31 in 1.12: `hub/info`, `network/info`, the device, entity and state lists, `subscribe`, the status requests, …) and of the network map job |
 | Events | `event_body`, `events/<topic>` | the snapshot and the deltas (22 topics); `x-topic` names the subscription topic an event comes under |
 | Records | `device`, `entity`, `state`, `network`, `group`, `error` | shared by results and events |
@@ -45,7 +45,9 @@ not know.
 - `tools/api_schema.py generate` makes the schema from the two; a request
   type the hub handles without an entry in `source.py`, an entry the hub
   does not handle, or a parameter whose type disagrees with the parser,
-  fails.
+  fails. The firmwares' request hooks (`firmware/`, the files with a
+  `hub_app::RequestHook`) are scanned for the types they match: each needs
+  an entry with `provider="platform"`.
 - `api/golden/session.jsonl` is a recorded client session, made by the
   same tests: auth, `hub/info`, a subscription with its snapshot, the
   status and list requests Home Assistant makes, a command and its state

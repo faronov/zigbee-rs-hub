@@ -12,7 +12,7 @@ install instructions and the list of merged pull requests. A pre-release
 
 - **The WebSocket API has a machine-readable schema**
   (`api/schema/zrh-api-1.schema.json`, JSON Schema; [docs/api.md](docs/api.md)):
-  every frame, all 177 request types with their parameters, the results
+  every frame, all 180 request types with their parameters, the results
   clients read, the events and topics, for clients to validate against.
   CI checks it against the hub's code and its recorded session, and flags
   breaking changes against the last release's schema; nothing of it is in
@@ -560,7 +560,7 @@ install). **Unsigned release** (see Known limitations).
 - **The lite edition** (HamGeek HMG-01 Plus) updates through its updater
   (#165), has the fixes of its first field report (#171), and flashes its
   TI radio from the web UI (#179, untested on hardware). A board profile
-  for the **SONOFF Zigbee Bridge Pro** (#177, untested).
+  for the **SONOFF Zigbee Bridge Pro** (#180, untested).
 - **Compatibility and recovery passport** (#181): each release lists per
   image its updater's trust, the radio firmware it needs, the evidence for
   every board and backend, and the ways back.

@@ -191,6 +191,11 @@ class GenerateTest(unittest.TestCase):
 
 
 class RepositoryTest(unittest.TestCase):
+    def test_firmware_hooks_are_found(self):
+        hooks = api_schema.platform_types()
+        for ty in ("firmware/safeboot", "storage/claim", "ncp/update/restore"):
+            self.assertIn(ty, hooks)
+
     def test_released_schemas_parse(self):
         for p in sorted(api_schema.RELEASED.glob("*.schema.json")):
             self.assertIn("x-api-version", json.loads(p.read_text()), p)

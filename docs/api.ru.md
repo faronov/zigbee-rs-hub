@@ -1,5 +1,5 @@
 [English](api.md) | **Русский**
-<!-- source: api.md sha256:0974ce4b9999 -->
+<!-- source: api.md sha256:8b236d96c73d -->
 
 # WebSocket API: схема и версии
 
@@ -19,7 +19,7 @@ JSON Schema (2020-12) всех кадров в обе стороны. Её `x-ap
 | Часть | `$defs` | Описывает |
 |---|---|---|
 | Кадры | `frames/<type>`, `client_frame`, `server_frame` | `auth`; `auth_required`, `auth_ok`, `auth_invalid`, `result`, `event`, `job_result`, `ota/block_needed` |
-| Запросы | `request`, `requests/<type>` | все типы запросов, которые обрабатывает хаб (177 в 1.12), с параметрами; `x-provider`: `engine` (типизированный разбор hub-devices), `app`, `platform` (хуки прошивки: `firmware/safeboot`, `storage/status`), `preauth` (`hub/link/start`) |
+| Запросы | `request`, `requests/<type>` | все типы запросов, которые обрабатывает хаб (180 в 1.12), с параметрами; `x-provider`: `engine` (типизированный разбор hub-devices), `app`, `platform` (хуки прошивки: `firmware/safeboot`, `storage/*`, прошивальщики NCP шлюзов), `preauth` (`hub/link/start`) |
 | Результаты | `results/<type>`, `job_results/<kind>` | `result` запросов, которые читают клиенты (31 в 1.12: `hub/info`, `network/info`, списки устройств, сущностей и состояний, `subscribe`, запросы состояния, …), и задачи карты сети |
 | События | `event_body`, `events/<topic>` | снимок и дельты (22 темы); `x-topic` — тема подписки, в которой приходит событие |
 | Записи | `device`, `entity`, `state`, `network`, `group`, `error` | общие для результатов и событий |
@@ -45,7 +45,9 @@ JSON Schema (2020-12) всех кадров в обе стороны. Её `x-ap
 - `tools/api_schema.py generate` собирает схему из обоих; ошибка — тип
   запроса, который хаб обрабатывает, без записи в `source.py`, запись,
   которую хаб не обрабатывает, или параметр, тип которого не совпадает с
-  разбором.
+  разбором. Хуки запросов прошивок (`firmware/`, файлы с
+  `hub_app::RequestHook`) сканируются на типы, которые они обрабатывают:
+  каждому нужна запись с `provider="platform"`.
 - `api/golden/session.jsonl` — записанная сессия клиента, её делают те же
   тесты: auth, `hub/info`, подписка со снимком, запросы состояния и
   списков, которые делает Home Assistant, команда и событие её состояния,

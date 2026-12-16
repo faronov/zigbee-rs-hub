@@ -32,6 +32,10 @@ RELEASED = SCHEMA_DIR / "released"
 SESSION = ROOT / "api" / "golden" / "session.jsonl"
 BASELINE_API = ROOT / "crates" / "hub-app" / "tests" / "golden" / "baseline"
 MESSAGES_RS = ROOT / "crates" / "hub-devices" / "src" / "api" / "messages.rs"
+# The firmwares' request hooks (`hub_app::RequestHook`): request types
+# outside the hub's application, which its tests cannot ask.
+FIRMWARE = ROOT / "firmware"
+HOOK_ARM = re.compile(r'^\s*"([a-z0-9_]+(?:/[a-z0-9_]+)+)"((?:\s*\|\s*"[a-z0-9_/]+")*)(?:\s+if\b[^=]*)?\s*=>', re.M)
 
 # Golden API results of the coordinator-boundary scenario: file → the
 # request type (or `job:<kind>`) whose result it is.
@@ -74,6 +78,19 @@ def api_version_rs() -> str:
     if not m:
         raise SystemExit(f"{MESSAGES_RS}: no API_VERSION")
     return m.group(1)
+
+
+def platform_types(root: Path = FIRMWARE) -> dict[str, str]:
+    """Request types the firmwares' hooks match on: type → the first file."""
+    out: dict[str, str] = {}
+    for f in sorted(root.rglob("*.rs")):
+        text = f.read_text(errors="replace")
+        if "fn prefix(&self)" not in text:
+            continue
+        for m in HOOK_ARM.finditer(text):
+            for ty in [m.group(1), *re.findall(r'"([a-z0-9_/]+)"', m.group(2))]:
+                out.setdefault(ty, str(f.relative_to(root.parent)))
+    return out
 
 
 def load_source(path: Path = SOURCE) -> Any:
@@ -438,7 +455,16 @@ def compat(old: dict[str, Any], new: dict[str, Any]) -> tuple[list[str], list[st
             seen += 1
         return s
 
-    def types(s: dict[str, Any]) -> set[str] | None:
+    def types(s: dict[str, Any], v: Validator | None = None) -> set[str] | None:
+        branches = s.get("anyOf") or s.get("oneOf")
+        if branches and v is not None and "type" not in s:
+            out: set[str] = set()
+            for b in branches:
+                t = types(deref(b, v), v)
+                if t is None:
+                    return None
+                out |= t
+            return out
         if "type" in s:
             t = s["type"]
             ts = {t} if isinstance(t, str) else set(t)
@@ -456,7 +482,7 @@ def compat(old: dict[str, Any], new: dict[str, Any]) -> tuple[list[str], list[st
         for i, (a, b) in enumerate(zip(o.get("allOf", []), n.get("allOf", []), strict=False)):
             if "if" not in a:
                 walk(a, b, where, sent_by_hub, depth + 1)
-        to, tn = types(o), types(n)
+        to, tn = types(o, ro), types(n, rn)
         if sent_by_hub:
             # What clients read: no new types, no new enum values, no
             # field dropped from `required`.
@@ -527,6 +553,13 @@ def check() -> int:
     inventory = json.loads(INVENTORY.read_text())
     schema, gen = generate(source, inventory, api_version_rs())
     problems += gen
+    hooks = platform_types()
+    for ty, f in sorted(hooks.items()):
+        if ty not in source.REQUESTS:
+            problems.append(f"{ty}: handled by {f}, missing from api/schema/source.py REQUESTS (provider='platform')")
+    for ty, r in sorted(source.REQUESTS.items()):
+        if r["provider"] == "platform" and ty not in hooks:
+            problems.append(f"{ty}: provider='platform' in source.py, but no firmware hook matches it")
     problems += [f"unsupported keyword {k}" for k in keywords_used(schema)]
     text = dumps(schema)
     if not SCHEMA.exists() or SCHEMA.read_text() != text:
