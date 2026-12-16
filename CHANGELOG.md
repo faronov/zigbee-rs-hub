@@ -34,6 +34,15 @@ install instructions and the list of merged pull requests. A pre-release
   PSRAM no longer taken at the start next to a bank).
 ### Fixes
 
+- **`network/reset` replaces the network of a radio that is not the
+  store's.** After switching a zigbee-rs NCP hub to another radio holding
+  a network of its own (`ownership` `mismatch`, e.g. the ESP32-S31's
+  in-process NCP after a USB NCP), `network/reset` failed with "form: the
+  network is not in a state for this" because the radio's network was
+  never left; `network/info` showed `state` `none`. The hub now reports
+  what that radio stores (`formed_down`, `up`) and the reset leaves it
+  before forming (#294).
+
 - **No-PSRAM hubs: every API reply takes one block of its exact size.**
   0.7.1 wrote the app's own results that way; the engine's replies
   (device and entity lists, `devices/get`, groups, definitions, events)

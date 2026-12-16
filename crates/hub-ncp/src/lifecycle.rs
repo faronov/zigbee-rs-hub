@@ -888,7 +888,13 @@ impl Hub {
         }
         if foreign_store {
             let why = format!("store belongs to NCP {:02X?}, connected NCP is {:02X?}", meta.ncp_ieee, ieee);
-            self.update(|s| s.ownership = Ownership::Mismatch(why.clone()));
+            // Not resumed or compared, but what the NCP stores is reported:
+            // a network/reset has to leave a network it holds.
+            let reported = ready.as_ref().map_or(0, |r| r.network_state);
+            self.update(|s| {
+                s.ownership = Ownership::Mismatch(why.clone());
+                s.network_state = reported;
+            });
             self.note_error(why);
             return Ok(());
         }

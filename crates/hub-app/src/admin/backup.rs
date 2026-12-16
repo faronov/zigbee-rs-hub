@@ -591,9 +591,11 @@ impl Admin {
             let mut backup = None;
             let state = if mode == Replace::Reset { network_state(&*net) } else { NetState::None };
             // An NCP whose stored network is unknown (an EZSP session that
-            // held it down: the records do not own it) is left too: the
-            // reset replaces whatever it stores.
-            let stored = mode == Replace::Reset && net.status().is_some_and(|s| s.ownership == NetworkOwnership::Unknown);
+            // held it down: the records do not own it) or not the
+            // records' (mismatch: another radio's records) is left too:
+            // the reset replaces whatever it stores.
+            let stored = mode == Replace::Reset
+                && net.status().is_some_and(|s| matches!(s.ownership, NetworkOwnership::Unknown | NetworkOwnership::Mismatch { .. }));
             if state == NetState::Up && !skip_backup {
                 let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
                     ApiError::new(&e.code, format!("automatic backup failed ({}); nothing was changed; set skip_backup to reset anyway", e.message))
