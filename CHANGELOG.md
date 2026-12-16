@@ -32,6 +32,13 @@ install instructions and the list of merged pull requests. A pre-release
   them (about 5.7 KB of flash each). The images with PSRAM keep them and
   now decode them only when no catalog bank is active (about 90 KB of
   PSRAM no longer taken at the start next to a bank).
+- **ESP32-S31 in-process NCP: the radio no longer polls** (zigbee-rs
+  #111): esp-idf-radio's receive, TX and energy-detect waits park until
+  the radio's callback wakes them, instead of polling every 200 µs. On the
+  single-core ESP32-C5 spike (same NCP code) the idle network's CPU went
+  from 84 % (NCP thread and `esp_timer`) to 78 %; the rest is the stack's
+  per-pass work with 2 ms receive slices (see docs/esp32-s31.md). The
+  console's `radio` shows the radio's wake-ups. No change to the API.
 ### Fixes
 
 - **ESP32-S31 hub (development only): a removed device no longer stays a
