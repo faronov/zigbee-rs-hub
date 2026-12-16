@@ -12,7 +12,7 @@
 //!   `esp_ieee802154_set_coex_config` with ESP-IDF's defaults, idle `IDLE`,
 //!   RX/TX `LOW`, ACK-awaited RX/TX `MIDDLE`, set explicitly. A coordinator
 //!   keeps its receiver on, so RX/TX is its priority nearly all the time:
-//!   above `LOW` (RX/TX `MIDDLE`, ACK-awaited `HIGH`, as firmware/c5hub
+//!   above `LOW` (RX/TX `MIDDLE`, ACK-awaited `HIGH`, as the C5 spike, PR #292,
 //!   first chose) the station found its access point but never associated
 //!   on the board (authentication timed out), so Wi-Fi gets the RF during
 //!   its scans, connects, beacons and traffic, and 802.15.4 loses frames
