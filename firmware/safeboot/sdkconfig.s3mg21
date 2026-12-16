@@ -1,0 +1,10 @@
+# The updater for the Egony S3-MG21 coordinator (firmware/safeboot with the
+# feature board-s3mg21; tools/build-hub-firmware.sh --layout
+# safeboot-s3mg21), applied after sdkconfig.defaults and its .esp32s3
+# fragment: the console and the log on UART0 (GPIO43/44, the V5LAN's
+# CH340C), as the hub's, not on the S3's USB-Serial-JTAG (the Super Mini's
+# own USB-C, unplugged on this board). The upload over USB-Serial-JTAG
+# (tools/safeboot-upload.py) installs its own driver and stays.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

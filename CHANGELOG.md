@@ -10,6 +10,22 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **New image: `zrh-s3-mg21` for the Egony S3-MG21 coordinator**
+  (experimental, **untested on hardware**;
+  [docs/egony-s3-mg21.md](docs/egony-s3-mg21.md)): Egony's V5LAN carrier
+  with an ESP32-S3FH4R2 Super Mini (4 MB flash, 2 MB quad PSRAM, Wi-Fi)
+  and its Ebyte E104 EFR32MG21 with an EmberZNet NCP (EZSP 8 to 18,
+  RTS/CTS at 115 200 Bd). The gateway firmware with the EZSP backend
+  alone, MQTT (its own client), the Zigbee OTA server for streamed images
+  and the radio's firmware written through its Gecko bootloader (plain
+  EFR32MG21 images, only to an open bootloader), on the S3's 4 MB
+  safeboot table with its own bootloader and updater
+  (`zrh-safeboot-<version>-s3mg21.bin`: `zrh-s3-mg21-` images only, its
+  console on UART0). Release id and update channel `s3-mg21`; the release
+  assets `zrh-s3-mg21-<version>-app.bin`, `-full.bin` and the parts. The
+  web flasher installs it over the carrier's CH340C with an erase (hold
+  BOOT and press RESET for the ROM loader) after asking to confirm the
+  untested board.
 - **The WebSocket API has a machine-readable schema**
   (`api/schema/zrh-api-1.schema.json`, JSON Schema; [docs/api.md](docs/api.md)):
   every frame, all 180 request types with their parameters, the results

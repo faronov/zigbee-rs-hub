@@ -46,6 +46,11 @@ board-gw03 = []
 # octal PSRAM: src/board/s3.rs with that board's image family and board id;
 # tools/build-hub-firmware.sh --layout safeboot-pr2).
 board-pr2 = []
+# The ESP32-S3 build for the Egony S3-MG21 coordinator (`zrh-s3-mg21`, 4 MB,
+# quad PSRAM: src/board/s3mg21.rs, the hub's settings in the gateway's
+# namespace, the console on UART0 from sdkconfig.s3mg21;
+# tools/build-hub-firmware.sh --layout safeboot-s3mg21).
+board-s3mg21 = []
 
 [build-dependencies]
 embuild = "0.33"
@@ -54,4 +59,4 @@ embuild = "0.33"
 esp_idf_sdkconfig_defaults = ["firmware/safeboot/sdkconfig.defaults"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32s3)", "cfg(esp32)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32s3)", "cfg(esp32)", "cfg(esp_idf_esp_console_usb_serial_jtag)"] }

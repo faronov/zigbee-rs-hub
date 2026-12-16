@@ -30,7 +30,11 @@
 # `all`) builds `zrh-pr2-matter`, the same with the Matter bridge (feature
 # matter-bridge, firmware/hub/sdkconfig.matter: IPv6, its app version), into
 # target-pr2-matter/: the PR2's experimental Matter image (test
-# certificates), released with zrh-pr2's updater.
+# certificates), released with zrh-pr2's updater. `--layout
+# safeboot-s3mg21` (not in `all`) builds the Egony S3-MG21's updater
+# (feature board-s3mg21, firmware/safeboot/sdkconfig.s3mg21: its console on
+# UART0) into target-safeboot-s3mg21/ (its app, zrh-s3-mg21, is a crate
+# build: firmware/s3mg21).
 # One cargo target dir per PSRAM mode; the 8 MB
 # ELFs are kept as target-8mb[-devtools][-opi]/xtensa-esp32s3-espidf/release/tbr-hub,
 # where make-app-image.sh (TARGET_DIR) and release-images.py read them; the
@@ -39,7 +43,7 @@
 # has no `coredump` partition: no core dump writer), so ESP-IDF is built
 # twice per target dir: for the 8 MB images, then again (in place, the
 # Rust crates that do not use it kept) for the 4 MB ones.
-#   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2] [--psram all|quad|octal] [cargo args]
+#   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21] [--psram all|quad|octal] [cargo args]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 layout=all
@@ -56,14 +60,14 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --help)
-      echo "usage: $0 [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2] [--psram all|quad|octal] [cargo args]"
+      echo "usage: $0 [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21] [--psram all|quad|octal] [cargo args]"
       exit 0
       ;;
     --) shift; cargo_args+=("$@"); break ;;
     *) cargo_args+=("$1"); shift ;;
   esac
 done
-case "$layout" in all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2) ;; *) echo "error: unknown layout: $layout" >&2; exit 2 ;; esac
+case "$layout" in all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21) ;; *) echo "error: unknown layout: $layout" >&2; exit 2 ;; esac
 case "$psram_mode" in all|quad|octal) ;; *) echo "error: unknown PSRAM mode: $psram_mode" >&2; exit 2 ;; esac
 cd "$root/firmware/hub"
 elf=xtensa-esp32s3-espidf/release/tbr-hub
@@ -85,7 +89,7 @@ save_sdkconfig() {  # target dir, app-version prefix, name
 }
 for psram in quad octal; do
   if [ "$psram_mode" != all ] && [ "$psram_mode" != "$psram" ]; then continue; fi
-  case "$layout" in safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2) break ;; esac
+  case "$layout" in safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21) break ;; esac
   # The board fragment (flash and PSRAM settings, boards/generated/sdkconfig/ from the
   # Thread BR board's variants: RFC 0001) comes last; the quad 8 MB list is Cargo.toml's.
   sdk="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults"
@@ -165,4 +169,10 @@ if [ "$layout" = safeboot-pr2 ]; then
   cd "$root/firmware/safeboot"
   env -u ESP_IDF_SDKCONFIG_DEFAULTS CARGO_TARGET_DIR="$root/target-safeboot-pr2" cargo build --release --features board-pr2 ${cargo_args[@]+"${cargo_args[@]}"}
   save_sdkconfig "$root/target-safeboot-pr2" zrh-safeboot zrh-safeboot-pr2
+fi
+if [ "$layout" = safeboot-s3mg21 ]; then
+  cd "$root/firmware/safeboot"
+  ESP_IDF_SDKCONFIG_DEFAULTS="firmware/safeboot/sdkconfig.defaults;firmware/safeboot/sdkconfig.s3mg21" \
+    CARGO_TARGET_DIR="$root/target-safeboot-s3mg21" cargo build --release --features board-s3mg21 ${cargo_args[@]+"${cargo_args[@]}"}
+  save_sdkconfig "$root/target-safeboot-s3mg21" zrh-safeboot zrh-safeboot-s3mg21
 fi

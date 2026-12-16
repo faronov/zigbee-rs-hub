@@ -523,3 +523,18 @@ updater платы Thread BR устанавливает только образ�
 1 920 KiB каталога из своих 8 MiB `hubdata`; хранилище OTA-образов за ним
 читается через `esp_partition`. Раздела `coredump` нет: в образе нет записи
 дампа ядра (`firmware/hub/sdkconfig.pr2`).
+
+**Egony S3-MG21** (`zrh-s3-mg21`: прошивка шлюза с бэкендом EZSP для его
+ESP32-S3FH4R2 Super Mini, на оборудовании не проверена,
+docs/egony-s3-mg21.md) использует таблицу 4 MB для S3
+(`firmware/hub/partitions-4mb.csv`; `hubdata` шлюза принимает
+`Layout::Safeboot4` для платы, профиль которой её называет). Его updater —
+от S3 с feature `board-s3mg21` (`src/board/s3mg21.rs`;
+`tools/build-hub-firmware.sh --layout safeboot-s3mg21`, собственный целевой
+каталог `target-safeboot-s3mg21/`, выпускается как
+`zrh-safeboot-<version>-s3mg21.bin`): настройки хаба в пространстве имён NVS
+шлюза (`zrh`), Wi-Fi-станция, только образы `zrh-s3-mg21-` для 4 MB, id
+платы `s3-mg21`, консоль на UART0 (`firmware/safeboot/sdkconfig.s3mg21`:
+CH340C платы; загрузка по USB остаётся на USB-Serial-JTAG). Его загрузчик
+берётся из сборки собственного образа (4 MB, quad PSRAM, откат приложения
+включён).

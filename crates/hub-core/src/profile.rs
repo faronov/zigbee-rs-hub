@@ -346,7 +346,8 @@ pub enum NcpLoader {
         /// encrypted (the ZB-GW03's CoolKit SM-011; one reflashed over SWD
         /// with an open bootloader takes plain images too:
         /// `hub_core::gecko::gbl::Policy::sm011`, `hub_core::gecko::Takes`);
-        /// `false`: plain GBLs (the MG24's).
+        /// `false`: plain GBLs (the MG24's; an EFR32MG21's on the Egony
+        /// S3-MG21: `Policy::mg21`).
         sealed: bool,
     },
     /// TI CC13xx/CC26xx ROM serial bootloader: `boot` (the pin the

@@ -337,6 +337,7 @@ struct Radio {
 #[derive(Default)]
 struct Network {
     has_eth: bool,
+    #[cfg(esp32)]
     eth_text: String,
     /// Ethernet has had an address since.
     eth_up_since: Option<Instant>,
@@ -360,6 +361,9 @@ struct Network {
 }
 
 impl Network {
+    /// The Ethernet driver's state (the classic ESP32's EMAC; the S3 has
+    /// none).
+    #[cfg(esp32)]
     fn ethernet(&mut self, (text, up, ip): (String, bool, String)) {
         let now = Instant::now();
         if up {

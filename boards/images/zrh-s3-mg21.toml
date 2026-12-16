@@ -1,0 +1,48 @@
+#:schema ../schema/image.schema.json
+# zrh-s3-mg21: the hub on the Egony S3-MG21 coordinator's ESP32-S3FH4R2
+# Super Mini (4 MB flash, 2 MB quad PSRAM, Wi-Fi only): the gateway firmware
+# (firmware/gateway) with the EZSP backend alone for the carrier's
+# EFR32MG21 (Ebyte E104, an EmberZNet NCP over UART1 with RTS/CTS), the
+# radio's firmware streamed through its Gecko bootloader, MQTT and Zigbee
+# device OTA, on the S3's 4 MB safeboot table (firmware/hub/partitions-4mb.csv)
+# with its own bootloader (built with it) and its own updater
+# (firmware/safeboot with board-s3mg21: zrh-s3-mg21- images, the console on
+# UART0). docs/egony-s3-mg21.md.
+#
+# tools/release-images.py takes its release values from
+# boards/generated/images.json (RFC 0001, PR 7).
+schema = 1
+id = "s3-mg21"
+firmware = "zrh-s3-mg21"
+board = "s3-mg21"
+edition = "full"
+title = "Egony S3-MG21 coordinator (ESP32-S3FH4R2 Super Mini, 4 MB + 2 MB PSRAM, EFR32MG21): zigbee-rs hub on EmberZNet (untested on hardware)"
+radio = "an EmberZNet NCP (EZSP 8 to 18) on the E104's EFR32MG21 with hardware flow control (RTS/CTS) at 115 200 Bd, as Egony's firmware for the board; replaced from the hub's web UI through the radio's Gecko bootloader (docs/egony-s3-mg21.md)"
+features = ["ezsp", "mqtt", "mqtt-lite", "ota"]
+experimental = true
+hardware_status = "untested: no unit has run the hub; pins from Egony's V5LAN schematic and the planned harness of the board file"
+web_install = true
+usb_erase = true
+connect = "The V5LAN's USB-C port (CH340C) on the Super Mini's UART0 (GPIO43/44, the ESP_UART header). The harness carries no DTR/RTS reset: hold the Super Mini's BOOT button while you press its RESET button to start the ROM loader, then connect."
+note = "Experimental, untested on hardware (docs/egony-s3-mg21.md): the hub on the Egony S3-MG21 coordinator's ESP32-S3FH4R2 Super Mini (4 MB flash, 2 MB quad PSRAM, Wi-Fi only) with the carrier's EFR32MG21 (Ebyte E104) on the EZSP backend. Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (the catalog on demand only); updates through the updater (no TLS in the hub). The MQTT bridge on its own client; the Zigbee device OTA server for images a client streams; the radio's firmware replaced through its Gecko bootloader from the web UI. Radio: an EmberZNet NCP (EZSP 8 to 18) on the E104's EFR32MG21 with hardware flow control (RTS/CTS) at 115 200 Bd, as Egony's firmware for the board; replaced from the hub's web UI through the radio's Gecko bootloader (docs/egony-s3-mg21.md)."
+
+[flasher]
+improv_wait_s = 20
+
+[build]
+crate = "firmware/s3mg21"
+target_dir = "target-s3mg21"
+sdkconfig = [
+  "firmware/gateway/sdkconfig.defaults",
+  "firmware/s3mg21/sdkconfig.defaults",
+]
+csv = "firmware/hub/partitions-4mb.csv"
+app_partition = "app"
+
+[updater]
+crate = "firmware/safeboot"
+build = "safeboot-s3mg21"
+features = ["board-s3mg21"]
+target_dir = "target-safeboot-s3mg21"
+partition = "safeboot"
+suffix = "s3mg21"
