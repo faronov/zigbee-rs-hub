@@ -238,16 +238,7 @@ fn until(what: &str, mut f: impl FnMut() -> bool) {
 
 /// The topics Home Assistant subscribes to (its `TOPICS`, then `network`,
 /// `automations` and `ota` on hubs that have them).
-const HA_TOPICS: &[&str] = &[
-    "devices",
-    "entities",
-    "events",
-    "gp",
-    "groups",
-    "network",
-    "automations",
-    "ota",
-];
+const HA_TOPICS: &[&str] = &["devices", "entities", "events", "network", "automations", "ota"];
 
 #[test]
 fn api_session_transcript() {
