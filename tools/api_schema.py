@@ -313,7 +313,7 @@ def generate(source: Any, inventory: dict[str, Any], api_version: str) -> tuple[
         "type": "object",
         "properties": {"id": {"type": "integer", "minimum": 0}, "type": {"enum": sorted(requests)}},
         "required": ["id", "type"],
-        "allOf": [{"if": {"properties": {"type": {"const": t}}}, "then": ref("requests", t)} for t in sorted(requests)],
+        "allOf": [{"if": {"properties": {"type": {"const": t}}, "required": ["type"]}, "then": ref("requests", t)} for t in sorted(requests)],
     }
     defs["requests"] = requests
     defs["results"] = results
@@ -323,7 +323,7 @@ def generate(source: Any, inventory: dict[str, Any], api_version: str) -> tuple[
         "type": "object",
         "properties": {"topic": {"type": "string"}},
         "required": ["topic"],
-        "allOf": [{"if": {"properties": {"topic": {"const": t}}}, "then": ref("events", t)} for t in sorted(events)],
+        "allOf": [{"if": {"properties": {"topic": {"const": t}}, "required": ["topic"]}, "then": ref("events", t)} for t in sorted(events)],
     }
     defs["events"] = events
     schema = {

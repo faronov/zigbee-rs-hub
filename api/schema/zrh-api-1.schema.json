@@ -1185,7 +1185,10 @@
        "type": {
         "const": "automations/create"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/automations~1create"
@@ -1197,7 +1200,10 @@
        "type": {
         "const": "automations/delete"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/automations~1delete"
@@ -1209,7 +1215,10 @@
        "type": {
         "const": "automations/disable"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/automations~1disable"
@@ -1221,7 +1230,10 @@
        "type": {
         "const": "automations/enable"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/automations~1enable"
@@ -1233,7 +1245,10 @@
        "type": {
         "const": "automations/get"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/automations~1get"
@@ -1245,7 +1260,10 @@
        "type": {
         "const": "automations/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/automations~1list"
@@ -1257,7 +1275,10 @@
        "type": {
         "const": "automations/run"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/automations~1run"
@@ -1269,7 +1290,10 @@
        "type": {
         "const": "automations/traces"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/automations~1traces"
@@ -1281,7 +1305,10 @@
        "type": {
         "const": "automations/update"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/automations~1update"
@@ -1293,7 +1320,10 @@
        "type": {
         "const": "automations/validate"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/automations~1validate"
@@ -1305,7 +1335,10 @@
        "type": {
         "const": "bindings/create"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/bindings~1create"
@@ -1317,7 +1350,10 @@
        "type": {
         "const": "bindings/delete"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/bindings~1delete"
@@ -1329,7 +1365,10 @@
        "type": {
         "const": "bindings/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/bindings~1list"
@@ -1341,7 +1380,10 @@
        "type": {
         "const": "bindings/read"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/bindings~1read"
@@ -1353,7 +1395,10 @@
        "type": {
         "const": "catalog/abort"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/catalog~1abort"
@@ -1365,7 +1410,10 @@
        "type": {
         "const": "catalog/commit"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/catalog~1commit"
@@ -1377,7 +1425,10 @@
        "type": {
         "const": "catalog/config"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/catalog~1config"
@@ -1389,7 +1440,10 @@
        "type": {
         "const": "catalog/missing"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/catalog~1missing"
@@ -1401,7 +1455,10 @@
        "type": {
         "const": "catalog/mode/get"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/catalog~1mode~1get"
@@ -1413,7 +1470,10 @@
        "type": {
         "const": "catalog/mode/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/catalog~1mode~1set"
@@ -1425,7 +1485,10 @@
        "type": {
         "const": "catalog/status"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/catalog~1status"
@@ -1437,7 +1500,10 @@
        "type": {
         "const": "catalog/update"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/catalog~1update"
@@ -1449,7 +1515,10 @@
        "type": {
         "const": "catalog/upload_chunk"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/catalog~1upload_chunk"
@@ -1461,7 +1530,10 @@
        "type": {
         "const": "definitions/delete"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/definitions~1delete"
@@ -1473,7 +1545,10 @@
        "type": {
         "const": "definitions/fetch"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/definitions~1fetch"
@@ -1485,7 +1560,10 @@
        "type": {
         "const": "definitions/get"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/definitions~1get"
@@ -1497,7 +1575,10 @@
        "type": {
         "const": "definitions/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/definitions~1list"
@@ -1509,7 +1590,10 @@
        "type": {
         "const": "definitions/preview"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/definitions~1preview"
@@ -1521,7 +1605,10 @@
        "type": {
         "const": "definitions/scaffold"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/definitions~1scaffold"
@@ -1533,7 +1620,10 @@
        "type": {
         "const": "definitions/upload"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/definitions~1upload"
@@ -1545,7 +1635,10 @@
        "type": {
         "const": "definitions/validate"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/definitions~1validate"
@@ -1557,7 +1650,10 @@
        "type": {
         "const": "devices/diagnostics"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/devices~1diagnostics"
@@ -1569,7 +1665,10 @@
        "type": {
         "const": "devices/get"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/devices~1get"
@@ -1581,7 +1680,10 @@
        "type": {
         "const": "devices/health"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/devices~1health"
@@ -1593,7 +1695,10 @@
        "type": {
         "const": "devices/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/devices~1list"
@@ -1605,7 +1710,10 @@
        "type": {
         "const": "devices/pin_definition"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/devices~1pin_definition"
@@ -1617,7 +1725,10 @@
        "type": {
         "const": "devices/reconfigure"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/devices~1reconfigure"
@@ -1629,7 +1740,10 @@
        "type": {
         "const": "devices/reinterview"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/devices~1reinterview"
@@ -1641,7 +1755,10 @@
        "type": {
         "const": "devices/remove"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/devices~1remove"
@@ -1653,7 +1770,10 @@
        "type": {
         "const": "devices/update"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/devices~1update"
@@ -1665,7 +1785,10 @@
        "type": {
         "const": "entities/command"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/entities~1command"
@@ -1677,7 +1800,10 @@
        "type": {
         "const": "entities/delete"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/entities~1delete"
@@ -1689,7 +1815,10 @@
        "type": {
         "const": "entities/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/entities~1list"
@@ -1701,7 +1830,10 @@
        "type": {
         "const": "entities/refresh"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/entities~1refresh"
@@ -1713,7 +1845,10 @@
        "type": {
         "const": "entities/reporting"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/entities~1reporting"
@@ -1725,7 +1860,10 @@
        "type": {
         "const": "entities/states"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/entities~1states"
@@ -1737,7 +1875,10 @@
        "type": {
         "const": "entities/update"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/entities~1update"
@@ -1749,7 +1890,10 @@
        "type": {
         "const": "firmware/abort"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/firmware~1abort"
@@ -1761,7 +1905,10 @@
        "type": {
         "const": "firmware/begin"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/firmware~1begin"
@@ -1773,7 +1920,10 @@
        "type": {
         "const": "firmware/chunk"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/firmware~1chunk"
@@ -1785,7 +1935,10 @@
        "type": {
         "const": "firmware/end"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/firmware~1end"
@@ -1797,7 +1950,10 @@
        "type": {
         "const": "firmware/safeboot"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/firmware~1safeboot"
@@ -1809,7 +1965,10 @@
        "type": {
         "const": "firmware/status"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/firmware~1status"
@@ -1821,7 +1980,10 @@
        "type": {
         "const": "gp/bindings/create"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1bindings~1create"
@@ -1833,7 +1995,10 @@
        "type": {
         "const": "gp/bindings/delete"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1bindings~1delete"
@@ -1845,7 +2010,10 @@
        "type": {
         "const": "gp/bindings/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1bindings~1list"
@@ -1857,7 +2025,10 @@
        "type": {
         "const": "gp/bindings/update"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1bindings~1update"
@@ -1869,7 +2040,10 @@
        "type": {
         "const": "gp/bindings/verify"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1bindings~1verify"
@@ -1881,7 +2055,10 @@
        "type": {
         "const": "gp/commissioning/close"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1commissioning~1close"
@@ -1893,7 +2070,10 @@
        "type": {
         "const": "gp/commissioning/open"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1commissioning~1open"
@@ -1905,7 +2085,10 @@
        "type": {
         "const": "gp/commissioning/status"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1commissioning~1status"
@@ -1917,7 +2100,10 @@
        "type": {
         "const": "gp/config"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1config"
@@ -1929,7 +2115,10 @@
        "type": {
         "const": "gp/config/get"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1config~1get"
@@ -1941,7 +2130,10 @@
        "type": {
         "const": "gp/devices/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1devices~1list"
@@ -1953,7 +2145,10 @@
        "type": {
         "const": "gp/devices/remove"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1devices~1remove"
@@ -1965,7 +2160,10 @@
        "type": {
         "const": "gp/targets/probe"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1targets~1probe"
@@ -1977,7 +2175,10 @@
        "type": {
         "const": "groups/add_member"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/groups~1add_member"
@@ -1989,7 +2190,10 @@
        "type": {
         "const": "groups/create"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/groups~1create"
@@ -2001,7 +2205,10 @@
        "type": {
         "const": "groups/delete"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/groups~1delete"
@@ -2013,7 +2220,10 @@
        "type": {
         "const": "groups/endpoints"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/groups~1endpoints"
@@ -2025,7 +2235,10 @@
        "type": {
         "const": "groups/identify"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/groups~1identify"
@@ -2037,7 +2250,10 @@
        "type": {
         "const": "groups/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/groups~1list"
@@ -2049,7 +2265,10 @@
        "type": {
         "const": "groups/membership"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/groups~1membership"
@@ -2061,7 +2280,10 @@
        "type": {
         "const": "groups/remove_member"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/groups~1remove_member"
@@ -2073,7 +2295,10 @@
        "type": {
         "const": "groups/update"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/groups~1update"
@@ -2085,7 +2310,10 @@
        "type": {
         "const": "groups/view"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/groups~1view"
@@ -2097,7 +2325,10 @@
        "type": {
         "const": "hub/crash"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1crash"
@@ -2109,7 +2340,10 @@
        "type": {
         "const": "hub/crash/ack"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1crash~1ack"
@@ -2121,7 +2355,10 @@
        "type": {
         "const": "hub/crash/clear"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1crash~1clear"
@@ -2133,7 +2370,10 @@
        "type": {
         "const": "hub/crash/coredump"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1crash~1coredump"
@@ -2145,7 +2385,10 @@
        "type": {
         "const": "hub/developer/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1developer~1set"
@@ -2157,7 +2400,10 @@
        "type": {
         "const": "hub/identify"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1identify"
@@ -2169,7 +2415,10 @@
        "type": {
         "const": "hub/info"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1info"
@@ -2181,7 +2430,10 @@
        "type": {
         "const": "hub/link/start"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1link~1start"
@@ -2193,7 +2445,10 @@
        "type": {
         "const": "hub/logs"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1logs"
@@ -2205,7 +2460,10 @@
        "type": {
         "const": "hub/mode/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1mode~1set"
@@ -2217,7 +2475,10 @@
        "type": {
         "const": "hub/radio"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1radio"
@@ -2229,7 +2490,10 @@
        "type": {
         "const": "hub/radio/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1radio~1set"
@@ -2241,7 +2505,10 @@
        "type": {
         "const": "hub/reboot"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1reboot"
@@ -2253,7 +2520,10 @@
        "type": {
         "const": "hub/system"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1system"
@@ -2265,7 +2535,10 @@
        "type": {
         "const": "hub/time"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1time"
@@ -2277,7 +2550,10 @@
        "type": {
         "const": "hub/time/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1time~1set"
@@ -2289,7 +2565,10 @@
        "type": {
         "const": "hub/token/rotate"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1token~1rotate"
@@ -2301,7 +2580,10 @@
        "type": {
         "const": "hub/wifi/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/hub~1wifi~1set"
@@ -2313,7 +2595,10 @@
        "type": {
         "const": "matter/commissioning/open"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/matter~1commissioning~1open"
@@ -2325,7 +2610,10 @@
        "type": {
         "const": "matter/config/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/matter~1config~1set"
@@ -2337,7 +2625,10 @@
        "type": {
         "const": "matter/pairing"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/matter~1pairing"
@@ -2349,7 +2640,10 @@
        "type": {
         "const": "matter/reset"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/matter~1reset"
@@ -2361,7 +2655,10 @@
        "type": {
         "const": "matter/status"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/matter~1status"
@@ -2373,7 +2670,10 @@
        "type": {
         "const": "mqtt/config/get"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/mqtt~1config~1get"
@@ -2385,7 +2685,10 @@
        "type": {
         "const": "mqtt/config/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/mqtt~1config~1set"
@@ -2397,7 +2700,10 @@
        "type": {
         "const": "mqtt/status"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/mqtt~1status"
@@ -2409,7 +2715,10 @@
        "type": {
         "const": "ncp/backend/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ncp~1backend~1set"
@@ -2421,7 +2730,10 @@
        "type": {
         "const": "ncp/status"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ncp~1status"
@@ -2433,7 +2745,10 @@
        "type": {
         "const": "ncp/update/abort"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ncp~1update~1abort"
@@ -2445,7 +2760,10 @@
        "type": {
         "const": "ncp/update/begin"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ncp~1update~1begin"
@@ -2457,7 +2775,10 @@
        "type": {
         "const": "ncp/update/chunk"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ncp~1update~1chunk"
@@ -2469,7 +2790,10 @@
        "type": {
         "const": "ncp/update/end"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ncp~1update~1end"
@@ -2481,7 +2805,10 @@
        "type": {
         "const": "ncp/update/online"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ncp~1update~1online"
@@ -2493,7 +2820,10 @@
        "type": {
         "const": "ncp/update/start"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ncp~1update~1start"
@@ -2505,7 +2835,10 @@
        "type": {
         "const": "ncp/update/status"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ncp~1update~1status"
@@ -2517,7 +2850,10 @@
        "type": {
         "const": "network/active_scan"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1active_scan"
@@ -2529,7 +2865,10 @@
        "type": {
         "const": "network/adopt"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1adopt"
@@ -2541,7 +2880,10 @@
        "type": {
         "const": "network/backup"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1backup"
@@ -2553,7 +2895,10 @@
        "type": {
         "const": "network/backup/last"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1backup~1last"
@@ -2565,7 +2910,10 @@
        "type": {
         "const": "network/backup/replaced"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1backup~1replaced"
@@ -2577,7 +2925,10 @@
        "type": {
         "const": "network/change_channel"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1change_channel"
@@ -2589,7 +2940,10 @@
        "type": {
         "const": "network/diagnostics"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1diagnostics"
@@ -2601,7 +2955,10 @@
        "type": {
         "const": "network/energy_scan"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1energy_scan"
@@ -2613,7 +2970,10 @@
        "type": {
         "const": "network/events"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1events"
@@ -2625,7 +2985,10 @@
        "type": {
         "const": "network/form"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1form"
@@ -2637,7 +3000,10 @@
        "type": {
         "const": "network/health"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1health"
@@ -2649,7 +3015,10 @@
        "type": {
         "const": "network/health/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1health~1set"
@@ -2661,7 +3030,10 @@
        "type": {
         "const": "network/import"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1import"
@@ -2673,7 +3045,10 @@
        "type": {
         "const": "network/import/preview"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1import~1preview"
@@ -2685,7 +3060,10 @@
        "type": {
         "const": "network/info"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1info"
@@ -2697,7 +3075,10 @@
        "type": {
         "const": "network/install_code/add"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1install_code~1add"
@@ -2709,7 +3090,10 @@
        "type": {
         "const": "network/install_code/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1install_code~1list"
@@ -2721,7 +3105,10 @@
        "type": {
         "const": "network/install_code/remove"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1install_code~1remove"
@@ -2733,7 +3120,10 @@
        "type": {
         "const": "network/job/cancel"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1job~1cancel"
@@ -2745,7 +3135,10 @@
        "type": {
         "const": "network/job/result"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1job~1result"
@@ -2757,7 +3150,10 @@
        "type": {
         "const": "network/jobs"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1jobs"
@@ -2769,7 +3165,10 @@
        "type": {
         "const": "network/manufacturer_code"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1manufacturer_code"
@@ -2781,7 +3180,10 @@
        "type": {
         "const": "network/manufacturer_code/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1manufacturer_code~1set"
@@ -2793,7 +3195,10 @@
        "type": {
         "const": "network/ncp_log"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1ncp_log"
@@ -2805,7 +3210,10 @@
        "type": {
         "const": "network/paths"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1paths"
@@ -2817,7 +3225,10 @@
        "type": {
         "const": "network/permit_join"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1permit_join"
@@ -2829,7 +3240,10 @@
        "type": {
         "const": "network/registry/adopt"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1registry~1adopt"
@@ -2841,7 +3255,10 @@
        "type": {
         "const": "network/registry/clear"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1registry~1clear"
@@ -2853,7 +3270,10 @@
        "type": {
         "const": "network/reset"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1reset"
@@ -2865,7 +3285,10 @@
        "type": {
         "const": "network/restore"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1restore"
@@ -2877,7 +3300,10 @@
        "type": {
         "const": "network/set_tx_power"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1set_tx_power"
@@ -2889,7 +3315,10 @@
        "type": {
         "const": "network/topology"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/network~1topology"
@@ -2901,7 +3330,10 @@
        "type": {
         "const": "ota/abort"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1abort"
@@ -2913,7 +3345,10 @@
        "type": {
         "const": "ota/block_data"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1block_data"
@@ -2925,7 +3360,10 @@
        "type": {
         "const": "ota/devices/check"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1devices~1check"
@@ -2937,7 +3375,10 @@
        "type": {
         "const": "ota/devices/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1devices~1list"
@@ -2949,7 +3390,10 @@
        "type": {
         "const": "ota/devices/policy"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1devices~1policy"
@@ -2961,7 +3405,10 @@
        "type": {
         "const": "ota/images/delete"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1images~1delete"
@@ -2973,7 +3420,10 @@
        "type": {
         "const": "ota/images/list"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1images~1list"
@@ -2985,7 +3435,10 @@
        "type": {
         "const": "ota/settings/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1settings~1set"
@@ -2997,7 +3450,10 @@
        "type": {
         "const": "ota/start"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1start"
@@ -3009,7 +3465,10 @@
        "type": {
         "const": "ota/status"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1status"
@@ -3021,7 +3480,10 @@
        "type": {
         "const": "ota/store/format"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1store~1format"
@@ -3033,7 +3495,10 @@
        "type": {
         "const": "ota/stream/close"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1stream~1close"
@@ -3045,7 +3510,10 @@
        "type": {
         "const": "ota/stream/offer"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1stream~1offer"
@@ -3057,7 +3525,10 @@
        "type": {
         "const": "ota/upload/abort"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1upload~1abort"
@@ -3069,7 +3540,10 @@
        "type": {
         "const": "ota/upload/begin"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1upload~1begin"
@@ -3081,7 +3555,10 @@
        "type": {
         "const": "ota/upload/chunk"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1upload~1chunk"
@@ -3093,7 +3570,10 @@
        "type": {
         "const": "ota/upload/commit"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/ota~1upload~1commit"
@@ -3105,7 +3585,10 @@
        "type": {
         "const": "reporting/defaults/get"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/reporting~1defaults~1get"
@@ -3117,7 +3600,10 @@
        "type": {
         "const": "reporting/defaults/set"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/reporting~1defaults~1set"
@@ -3129,7 +3615,10 @@
        "type": {
         "const": "scenes/recall"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/scenes~1recall"
@@ -3141,7 +3630,10 @@
        "type": {
         "const": "scenes/remove"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/scenes~1remove"
@@ -3153,7 +3645,10 @@
        "type": {
         "const": "scenes/store"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/scenes~1store"
@@ -3165,7 +3660,10 @@
        "type": {
         "const": "scenes/update"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/scenes~1update"
@@ -3177,7 +3675,10 @@
        "type": {
         "const": "scenes/view"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/scenes~1view"
@@ -3189,7 +3690,10 @@
        "type": {
         "const": "storage/status"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/storage~1status"
@@ -3201,7 +3705,10 @@
        "type": {
         "const": "subscribe"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/subscribe"
@@ -3213,7 +3720,10 @@
        "type": {
         "const": "tuya/send"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/tuya~1send"
@@ -3225,7 +3735,10 @@
        "type": {
         "const": "unsubscribe"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/unsubscribe"
@@ -3237,7 +3750,10 @@
        "type": {
         "const": "zcl/command"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/zcl~1command"
@@ -3249,7 +3765,10 @@
        "type": {
         "const": "zcl/configure_reporting"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/zcl~1configure_reporting"
@@ -3261,7 +3780,10 @@
        "type": {
         "const": "zcl/discover"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/zcl~1discover"
@@ -3273,7 +3795,10 @@
        "type": {
         "const": "zcl/read"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/zcl~1read"
@@ -3285,7 +3810,10 @@
        "type": {
         "const": "zcl/read_reporting"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/zcl~1read_reporting"
@@ -3297,7 +3825,10 @@
        "type": {
         "const": "zcl/write"
        }
-      }
+      },
+      "required": [
+       "type"
+      ]
      },
      "then": {
       "$ref": "#/$defs/requests/zcl~1write"
@@ -7880,7 +8411,10 @@
        "topic": {
         "const": "device_added"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/device_added"
@@ -7892,7 +8426,10 @@
        "topic": {
         "const": "device_removal"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/device_removal"
@@ -7904,7 +8441,10 @@
        "topic": {
         "const": "device_removed"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/device_removed"
@@ -7916,7 +8456,10 @@
        "topic": {
         "const": "device_updated"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/device_updated"
@@ -7928,7 +8471,10 @@
        "topic": {
         "const": "entity_added"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/entity_added"
@@ -7940,7 +8486,10 @@
        "topic": {
         "const": "entity_event"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/entity_event"
@@ -7952,7 +8501,10 @@
        "topic": {
         "const": "entity_removed"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/entity_removed"
@@ -7964,7 +8516,10 @@
        "topic": {
         "const": "entity_reporting"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/entity_reporting"
@@ -7976,7 +8531,10 @@
        "topic": {
         "const": "entity_state"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/entity_state"
@@ -7988,7 +8546,10 @@
        "topic": {
         "const": "entity_updated"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/entity_updated"
@@ -8000,7 +8561,10 @@
        "topic": {
         "const": "health"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/health"
@@ -8012,7 +8576,10 @@
        "topic": {
         "const": "hub_updated"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/hub_updated"
@@ -8024,7 +8591,10 @@
        "topic": {
         "const": "interview_progress"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/interview_progress"
@@ -8036,7 +8606,10 @@
        "topic": {
         "const": "job_done"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/job_done"
@@ -8048,7 +8621,10 @@
        "topic": {
         "const": "job_failed"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/job_failed"
@@ -8060,7 +8636,10 @@
        "topic": {
         "const": "job_progress"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/job_progress"
@@ -8072,7 +8651,10 @@
        "topic": {
         "const": "network_state"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/network_state"
@@ -8084,7 +8666,10 @@
        "topic": {
         "const": "permit_join"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/permit_join"
@@ -8096,7 +8681,10 @@
        "topic": {
         "const": "resolution_changed"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/resolution_changed"
@@ -8108,7 +8696,10 @@
        "topic": {
         "const": "snapshot"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/snapshot"
@@ -8120,7 +8711,10 @@
        "topic": {
         "const": "store"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/store"
@@ -8132,7 +8726,10 @@
        "topic": {
         "const": "store_refused"
        }
-      }
+      },
+      "required": [
+       "topic"
+      ]
      },
      "then": {
       "$ref": "#/$defs/events/store_refused"
