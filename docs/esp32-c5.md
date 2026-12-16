@@ -10,9 +10,10 @@ answers: how well does the "one chip, no separate NCP" design hold up on a
 much smaller part, with one core and one 2.4 GHz RF shared by Wi-Fi and
 Zigbee?
 
-Status: **spike, built, not run.** It builds, its memory placement passes
-the S31's check, and its image fits its slot. Nothing has run on hardware
-yet ("Hardware gates").
+Status: **spike, bring-up.** It builds, its memory placement passes the
+S31's check, and its image fits its slot. On the board it boots and starts
+the hub without the radio; the radio and the gates are still to run
+("Hardware gates", "Results").
 
 ## Board
 
@@ -317,7 +318,45 @@ flash first.
 
 ### Results
 
-None yet: the board was not available to this spike.
+Bring-up only so far (ESP32-C5 v1.0, N8R4: 4 MB quad PSRAM, 8 MB flash);
+the gates C2–C10 have not run.
+
+| Gate | Result |
+|---|---|
+| C1. Boot (no radio) | Passed. ESP-IDF v6.1.1 bootloader and `factory` app at 0x20000; PSRAM found (4 MB, 80 MHz, memory test OK, 3 945 KiB to the heap). Internal heap after the boot report 242 KiB free (largest block 192 KiB). |
+| Hub start without the radio (`start noradio`, `hold-start` build) | Passed. `hubdata` journal opened factory-new, the catalog mapped (1 920 KiB), the registry restored 0 devices. Internal heap after the start **170 KiB free, least 112 KiB, largest block 112 KiB**; PSRAM 3 821 KiB free. The USB console stayed up for the minute the trace ran. |
+| Hub start with the radio (`start`) | Not run yet (see below). |
+
+**Bring-up findings.**
+
+- **End-of-stack watchpoint.** With `CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK`
+  the first boot panicked as the scheduler started: on RISC-V ESP-IDF sets
+  the watchpoint through a semihosting call when the debug module looks
+  attached. It is off in this image (the stack canary stays).
+- **PVT.** `CONFIG_ESP_ENABLE_PVT` is off. The board's eFuse block version
+  is below 2, so ESP-IDF would skip it anyway; a ROM "saved PC" in
+  `pvt_func_enable` had made it a suspect, but the image with PVT on boots
+  and runs the console as well.
+- **The "dead USB" states were a wedged USB link, not a dead chip.** Twice
+  a reset made by the debug module (`reset kind=soc`, the RTC-watchdog
+  reset) was "armed but never observed" by the probe; afterwards the
+  C5's USB-Serial-JTAG answered nothing (console, ROM loader, JTAG) while
+  the host still listed the device as attached. The host's kernel log
+  shows the link: from the second the reset was armed, every transfer to
+  the device's CDC endpoints fails (`pipe stalled` on 0x81, `transaction
+  error` on 0x82), about 2 300 errors a second, continuously, until the
+  device re-enumerates; tools that open the port block meanwhile. The
+  chip itself was alive: after the host was recovered, the same image was
+  found running at its console prompt. The likely cause is a C5 reset that
+  restarts the USB-Serial-JTAG controller without dropping the D+ pull-up,
+  so the host never sees a disconnect. Recovery is a USB re-enumeration (a
+  port power cycle or replug) or the board's RESET; avoid the debug
+  module's SoC reset on this board.
+- **Force download boot persists.** The trace build's self-recovery
+  (`LP_AON` force download boot, then a restart) works: after its minute
+  the chip was in the ROM loader without a button. But the bit survives
+  every reset short of a chip (power-on or RTC) reset, so the chip keeps
+  entering the loader until then; the trace build is for bring-up only.
 
 ## Risks
 
