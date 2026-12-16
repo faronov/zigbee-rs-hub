@@ -32,6 +32,11 @@ RELEASED = SCHEMA_DIR / "released"
 SESSION = ROOT / "api" / "golden" / "session.jsonl"
 BASELINE_API = ROOT / "crates" / "hub-app" / "tests" / "golden" / "baseline"
 MESSAGES_RS = ROOT / "crates" / "hub-devices" / "src" / "api" / "messages.rs"
+# The web UI's pages, and its calls with a literal request type (and a
+# literal flat object of parameters).
+WEB = ROOT / "crates" / "hub-web" / "web"
+WEB_CALL = re.compile(r'\b(?:call|act|jobStart|zReq|gpL|mgSend)\(\s*"([a-z0-9_]+(?:/[a-z0-9_]+)+)"\s*(?:,\s*\{([^{}]*)\})?')
+WEB_KEY = re.compile(r"(?:^|,)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?=[:,]|$)")
 # The firmwares' request hooks (`hub_app::RequestHook`): request types
 # outside the hub's application, which its tests cannot ask.
 FIRMWARE = ROOT / "firmware"
@@ -90,6 +95,30 @@ def platform_types(root: Path = FIRMWARE) -> dict[str, str]:
         for m in HOOK_ARM.finditer(text):
             for ty in [m.group(1), *re.findall(r'"([a-z0-9_/]+)"', m.group(2))]:
                 out.setdefault(ty, str(f.relative_to(root.parent)))
+    return out
+
+
+def web_calls(root: Path = WEB) -> list[tuple[str, str, set[str] | None]]:
+    """`(file, request type, parameter names or None)` of the web UI's calls."""
+    out = []
+    for f in sorted(root.rglob("*.html")):
+        for m in WEB_CALL.finditer(f.read_text(errors="replace")):
+            keys = set(WEB_KEY.findall(m.group(2))) if m.group(2) is not None else None
+            out.append((str(f.relative_to(root.parent.parent.parent)), m.group(1), keys))
+    return out
+
+
+def web_problems(schema: dict[str, Any], calls: list[tuple[str, str, set[str] | None]]) -> list[str]:
+    """Web UI calls of request types, or with parameters, the schema lacks."""
+    reqs = schema["$defs"]["requests"]
+    out = []
+    for f, ty, keys in calls:
+        if ty not in reqs:
+            out.append(f"{f}: sends {ty}, which the schema does not have")
+        elif keys:
+            undeclared = sorted(keys - set(reqs[ty].get("properties", {})))
+            if undeclared:
+                out.append(f"{f}: sends {ty} with {undeclared}, which the schema does not declare")
     return out
 
 
@@ -561,6 +590,8 @@ def check() -> int:
         if r["provider"] == "platform" and ty not in hooks:
             problems.append(f"{ty}: provider='platform' in source.py, but no firmware hook matches it")
     problems += [f"unsupported keyword {k}" for k in keywords_used(schema)]
+    calls = web_calls()
+    problems += web_problems(schema, calls)
     text = dumps(schema)
     if not SCHEMA.exists() or SCHEMA.read_text() != text:
         problems.append(f"{SCHEMA.relative_to(ROOT)} is not up to date: tools/api_schema.py generate")
@@ -588,7 +619,8 @@ def check() -> int:
         print(
             f"api schema {schema['x-api-version']}: {len(defs['requests'])} requests "
             f"({len(defs['results'])} with results), {len(defs['frames'])} frame types, "
-            f"{len(defs['events'])} events, {len(schema['x-topics'])} topics: ok"
+            f"{len(defs['events'])} events, {len(schema['x-topics'])} topics; "
+            f"{len(calls)} web UI calls of {len({c[1] for c in calls})} request types: ok"
         )
     return 1 if problems else 0
 

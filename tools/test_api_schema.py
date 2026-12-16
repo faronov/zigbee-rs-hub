@@ -190,6 +190,24 @@ class GenerateTest(unittest.TestCase):
         self.assertIn("sent as invalid", api_schema.validate_session(s, [("invalid", {"id": 2, "type": "x"})])[0])
 
 
+class WebUiTest(unittest.TestCase):
+    def test_web_calls_off_the_schema_are_found(self):
+        calls = [
+            ("index.html", "devices/get", {"device"}),
+            ("index.html", "devices/get", {"device", "verbose"}),
+            ("index.html", "devices/ping", None),
+            ("index.html", "devices/get", None),
+        ]
+        problems = api_schema.web_problems(schema(), calls)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("devices/get with ['verbose']", problems[0])
+        self.assertIn("devices/ping, which the schema does not have", problems[1])
+
+    def test_the_web_ui_is_scanned(self):
+        types = {ty for _, ty, _ in api_schema.web_calls()}
+        self.assertIn("network/permit_join", types)
+
+
 class RepositoryTest(unittest.TestCase):
     def test_firmware_hooks_are_found(self):
         hooks = api_schema.platform_types()

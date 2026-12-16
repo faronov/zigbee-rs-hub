@@ -416,6 +416,8 @@ OK_STATUS = obj({"status": S}, ("status",))
 JOB = desc(obj({"job": U, "kind": S}, ("job",)), "A background job started: its `job_result` follows")
 CONFIRM = desc({"const": "RESET"}, "Confirmation: the string RESET")
 CHUNK = {"data": desc(S, "Base64"), "offset": U}
+# What the ZCL console addresses (14.7).
+ZCL_TARGET = {"device": DEVICE_ID, "endpoint": U, "cluster": ANY, "manufacturer": ANY}
 
 REQUESTS: dict[str, dict[str, Any]] = {
     # Subscriptions (14.1)
@@ -473,7 +475,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
             }
         ),
     ),
-    "hub/logs": R("The hub's recent log lines"),
+    "hub/logs": R("The hub's recent log lines", {"lines": U}),
     "hub/time": R(
         "The hub's clock and time zone",
         complete=True,
@@ -493,13 +495,13 @@ REQUESTS: dict[str, dict[str, Any]] = {
             ("time_synced",),
         ),
     ),
-    "hub/time/set": R("Sets the time zone (POSIX TZ) and SNTP servers", {"tz": S, "tz_name": S, "ntp": ANY}),
-    "hub/wifi/set": R("Sets the Wi-Fi credentials"),
+    "hub/time/set": R("Sets the time zone (POSIX TZ) and SNTP servers", {"tz": S, "tz_name": opt(S), "servers": arr(S)}),
+    "hub/wifi/set": R("Sets the Wi-Fi credentials", {"ssid": S, "password": S}),
     "hub/token/rotate": R("A new API token"),
     "hub/reboot": R("Restarts the hub", complete=True, result=obj({"rebooting": B})),
     "hub/identify": R("Blinks the hub's LED"),
-    "hub/mode/set": R("Switches the hub's mode (normal, bridge, …)"),
-    "hub/developer/set": R("Developer mode on or off"),
+    "hub/mode/set": R("Switches the hub's mode (normal, bridge, …)", {"mode": S}),
+    "hub/developer/set": R("Developer mode on or off", {"enabled": B}),
     "hub/crash": R(
         "Crash reports (API 1.10)",
         {"record": ANY},
@@ -525,7 +527,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
         },
         complete=True,
     ),
-    "network/energy_scan": R("Energy scan of the channels (a job)", result=JOB),
+    "network/energy_scan": R("Energy scan of the channels (a job)", {"passes": U, "duration_exp": U, "channels": ANY}, result=JOB),
     "network/active_scan": R("Active scan for other networks (a job)", result=JOB),
     "network/change_channel": R("Moves the network to another channel", {"channel": U}),
     "network/set_tx_power": R("Sets the NCP's transmit power", {"dbm": I}),
@@ -539,7 +541,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "network/paths": R("Routes the hub knows"),
     "network/health": R(
         "Network health: score, devices' links (API 1.11)",
-        {"offset": U, "limit": U},
+        {"offset": U, "limit": U, "refresh": B},
         result=obj({"score": opt(N), "grade": opt(S), "devices": A, "total": U, "offset": U}),
     ),
     "network/health/set": R("Network health settings", {"light_scan_h": U}),
@@ -547,7 +549,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "network/backup/last": R("The last automatic backup"),
     "network/backup/replaced": R("Backups of replaced networks", {"ext_pan_id": S}),
     "network/jobs": R("Running and finished jobs", complete=True, result=obj({"running": A, "results": A}, ("running", "results"))),
-    "network/job/result": R("A finished job's result", {"job": U}),
+    "network/job/result": R("A finished job's result (by `job`, or the last of a `kind`)", {"job": U, "kind": S}),
     "network/job/cancel": R("Cancels a job", {"job": U}),
     "network/restore": R(
         "Restores a backup onto the NCP",
@@ -568,11 +570,14 @@ REQUESTS: dict[str, dict[str, Any]] = {
         result=O,
     ),
     "network/form": R("Forms a network on an NCP without one"),
-    "network/adopt": R("Adopts the NCP's network"),
+    "network/adopt": R("Adopts the NCP's network", {"confirm": S}),
     "network/registry/adopt": R("Adopts another backend's device registry"),
     "network/registry/clear": R("Clears the device registry"),
-    "network/install_code/add": R("Adds an install code (API 1.10)", {"ieee": S, "code": S, "ttl_s": U}),
-    "network/install_code/remove": R("Removes an install code", {"ieee": S}),
+    "network/install_code/add": R(
+        "Adds an install code (API 1.10; `ieee` or `device`, `code` or `key`)",
+        {"ieee": S, "device": DEVICE_ID, "code": S, "key": S, "ttl_s": U},
+    ),
+    "network/install_code/remove": R("Removes an install code (`ieee` or `device`)", {"ieee": S, "device": DEVICE_ID}),
     "network/install_code/list": R("Install codes"),
     "network/manufacturer_code": R("The manufacturer code the NCP announces"),
     "network/manufacturer_code/set": R("Sets the manufacturer code rules"),
@@ -636,7 +641,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
         complete=True,
         result=obj({"definitions": U, "user_definitions": U, "features": arr(S), "unavailable": S}),
     ),
-    "catalog/config": R("Catalog settings (base URL, automatic updates)"),
+    "catalog/config": R("Catalog settings (base URL, automatic updates)", {"base_url": S, "auto_update": B, "auto_fetch": B}),
     "catalog/upload_chunk": R(
         "A piece of a catalog file",
         {"target": S, "offset": U, "data": S, "size": U, "sha256": S},
@@ -644,7 +649,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "catalog/commit": R("Installs the uploaded catalog file", {"target": S, "shard": ANY, "force": B}),
     "catalog/abort": R("Drops an upload"),
     "catalog/mode/get": R("Catalog mode (full or on demand, API 1.11)"),
-    "catalog/mode/set": R("Sets the catalog mode"),
+    "catalog/mode/set": R("Sets the catalog mode", {"mode": S}),
     "catalog/missing": R("Shards the hub wants"),
     "catalog/update": R("Has the hub update its catalog now"),
     # Green Power (13)
@@ -681,12 +686,24 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "gp/bindings/verify": R("Checks GP bindings on their devices", {"binding": opt(U)}, complete=True),
     "gp/targets/probe": R("What a device offers as a GP target", {"device": DEVICE_ID}, complete=True),
     # ZCL console (14.7, advanced images)
-    "zcl/read": R("Reads attributes (advanced images)", feature="advanced"),
-    "zcl/write": R("Writes attributes (advanced images)", feature="advanced"),
-    "zcl/configure_reporting": R("Configures reporting (advanced images)", feature="advanced"),
-    "zcl/read_reporting": R("Reads a reporting configuration (advanced images)", feature="advanced"),
-    "zcl/discover": R("Discovers attributes (advanced images)", feature="advanced"),
-    "zcl/command": R("Sends a cluster command (advanced images)", feature="advanced"),
+    "zcl/read": R("Reads attributes (advanced images)", {**ZCL_TARGET, "attributes": ANY}, feature="advanced"),
+    "zcl/write": R(
+        "Writes attributes (advanced images)",
+        {**ZCL_TARGET, "attribute": ANY, "data_type": ANY, "value": ANY},
+        feature="advanced",
+    ),
+    "zcl/configure_reporting": R(
+        "Configures reporting (advanced images)",
+        {**ZCL_TARGET, "attribute": ANY, "data_type": ANY, "min": U, "max": U, "change": ANY},
+        feature="advanced",
+    ),
+    "zcl/read_reporting": R("Reads a reporting configuration (advanced images)", {**ZCL_TARGET, "attributes": ANY}, feature="advanced"),
+    "zcl/discover": R("Discovers attributes or commands (advanced images)", {**ZCL_TARGET, "what": S, "start": ANY}, feature="advanced"),
+    "zcl/command": R(
+        "Sends a cluster command (advanced images)",
+        {**ZCL_TARGET, "command": ANY, "payload": ANY, "global": B, "to_client": B, "disable_default_response": B},
+        feature="advanced",
+    ),
     "tuya/send": R("Sends a Tuya data point (advanced images)", feature="advanced"),
     # Groups, scenes, bindings (14.6)
     "groups/list": R("Groups", complete=True, result=arr(ref("group"))),
@@ -699,7 +716,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "groups/membership": R("A device's group memberships", {"device": DEVICE_ID}),
     "groups/view": R("A group's record", {"group": U}),
     "groups/identify": R("Identifies a group's members", {"group": U}),
-    "scenes/store": R("Stores a scene", {"group": U, "scene": U}),
+    "scenes/store": R("Stores a scene", {"group": U, "scene": U, "name": S}),
     "scenes/recall": R("Recalls a scene", {"group": U, "scene": U}),
     "scenes/remove": R("Removes a scene", {"group": U, "scene": U}),
     "scenes/update": R("Renames a scene", {"group": U, "scene": U}),
@@ -707,12 +724,12 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "bindings/list": R("ZDO bindings the hub knows", {"device": DEVICE_ID}, result=A),
     "bindings/read": R("Reads a device's binding table", {"device": DEVICE_ID}),
     "bindings/create": R(
-        "Binds a device's clusters to a target",
-        {"device": DEVICE_ID, "endpoint": U, "clusters": arr(U), "target": ANY},
+        "Binds a device's clusters to a target (`cluster`: one)",
+        {"device": DEVICE_ID, "endpoint": U, "cluster": U, "clusters": arr(U), "target": ANY},
     ),
     "bindings/delete": R(
-        "Unbinds a device's clusters",
-        {"device": DEVICE_ID, "endpoint": U, "clusters": arr(U), "target": ANY},
+        "Unbinds a device's clusters (`cluster`: one)",
+        {"device": DEVICE_ID, "endpoint": U, "cluster": U, "clusters": arr(U), "target": ANY},
     ),
     # Automations
     "automations/list": R(
@@ -728,7 +745,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "automations/enable": R("Enables a rule", {"automation": ANY}),
     "automations/disable": R("Disables a rule", {"automation": ANY}),
     "automations/run": R("Runs a rule's actions now", {"automation": ANY}),
-    "automations/traces": R("A rule's recent runs", {"automation": ANY}),
+    "automations/traces": R("A rule's recent runs", {"automation": ANY, "limit": U}),
     # Hub firmware (self-update)
     "firmware/status": R(
         "The hub's own firmware update: the app's two slots (`state`), or a safeboot layout's updater (`method` safeboot, a firmware's hook); unsupported on a hub with neither",
@@ -744,18 +761,24 @@ REQUESTS: dict[str, dict[str, Any]] = {
         provider="platform",
     ),
     "storage/status": R("The gateway's file storage (the hub's `files` window)", provider="platform"),
-    "storage/claim": R("Claims the gateway's storage for the hub (erases it)", {"confirm": B}, provider="platform"),
+    "storage/claim": R("Claims the gateway's storage for the hub (erases it)", {"confirm": B, "recover": ANY}, provider="platform"),
     # NCP firmware
     "ncp/status": R("The NCP's firmware and bootloader"),
     "ncp/update/status": R("The NCP firmware update's state (`release_board`: the board's release image)", result=O),
-    "ncp/update/begin": R("Starts an upload of NCP firmware", {"size": U, "sha256": S, "release": ANY}),
+    "ncp/update/begin": R(
+        "Starts an upload of NCP firmware",
+        {"size": U, "sha256": S, "release": ANY, "part": ANY, "online": ANY, "verify": B, "crc32": ANY},
+    ),
     "ncp/update/chunk": R("A piece of NCP firmware", CHUNK),
     "ncp/update/end": R("Checks the uploaded NCP firmware"),
     "ncp/update/abort": R("Drops an upload"),
-    "ncp/update/start": R("Flashes the uploaded NCP firmware", {"confirm": ANY, "force": B, "foreign": B, "restore": ANY}),
-    "ncp/update/online": R("Downloads and flashes an NCP release"),
+    "ncp/update/start": R(
+        "Flashes the uploaded NCP firmware",
+        {"confirm": ANY, "force": B, "foreign": B, "restore": ANY, "reinstall": B, "method": S},
+    ),
+    "ncp/update/online": R("Downloads and flashes an NCP release", {"confirm": B, "tag": S, "method": S}),
     "ncp/update/reset": R("Resets the NCP after an update (a firmware's flasher)", provider="platform"),
-    "ncp/update/restore": R("Restores the network onto the flashed NCP (a firmware's flasher)", provider="platform"),
+    "ncp/update/restore": R("Restores the network onto the flashed NCP (a firmware's flasher)", {"confirm": B}, provider="platform"),
     "ncp/backend/set": R("Switches the NCP backend (ZRHP, EZSP, ZNP)"),
     # Zigbee OTA server
     "ota/status": R("The OTA server: settings, store, streams", result=O),
@@ -772,7 +795,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "ota/block_data": R("Bytes of a streamed image", {"session": U, **CHUNK}),
     "ota/devices/list": R("Devices' OTA state", result=A),
     "ota/devices/check": R("Asks devices for their image"),
-    "ota/devices/policy": R("A device's OTA policy"),
+    "ota/devices/policy": R("A device's OTA policy", {"device": DEVICE_ID, "policy": opt(S)}),
     "ota/start": R("Upgrades a device", {"device": DEVICE_ID, "image": ANY, "force": B}),
     "ota/abort": R("Stops a device's upgrade"),
     # MQTT bridge
@@ -783,7 +806,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "matter/status": R("The Matter bridge's state"),
     "matter/pairing": R("Pairing codes"),
     "matter/commissioning/open": R("Opens Matter commissioning"),
-    "matter/reset": R("Resets the Matter fabric"),
+    "matter/reset": R("Resets the Matter fabric", {"confirm": B}),
     "matter/config/set": R("Matter bridge settings"),
 }
 

@@ -55,9 +55,14 @@ not know.
   the schema must refuse). Volatile values keep their JSON type (numbers
   0, strings `"<volatile>"`), so a client can replay the session.
 
+- The web UI's requests (`crates/hub-web/web/`: the calls with a literal
+  request type, and their parameters when they are a literal flat object)
+  must be request types and parameters the schema has.
+
 CI (`tools/api_schema.py check`) fails when the schema is not up to date
 with `source.py` and the inventory, when it uses JSON Schema keywords the
-checker does not implement, when the session, the coordinator-boundary API
+checker does not implement, when the web UI sends what the schema lacks,
+when the session, the coordinator-boundary API
 goldens (`crates/hub-app/tests/golden/baseline/api/`, `contract/routing.txt`)
 do not validate, or when it breaks compatibility with the last release's
 schema (below). The hub-app tests fail when the inventory or the session
