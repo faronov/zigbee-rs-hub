@@ -490,6 +490,58 @@ fn temperature_sensor_interview_configure_and_reports() {
     assert!(hub.device(id).unwrap().available);
 }
 
+/// The sensor's clusters are all generic: `support` says so; what generic
+/// does not expose (a manufacturer-specific attribute it reports, Xiaomi's
+/// 0xFF01 kept without its code, or refused reporting) makes it partial,
+/// with the device record updated.
+#[test]
+fn a_standard_sensor_is_generic_complete_until_it_shows_more() {
+    let mut hub = hub_with(&[]);
+    let mut sim = Sim::default();
+    sim.devices.push(sensor());
+    sim.join(&mut hub, SENSOR, T0);
+    let id = "zb:00158d0001a2b3c4";
+    let rec = hub.device(id).unwrap().record();
+    assert_eq!(rec["support"], "generic_complete", "{rec}");
+    assert!(rec.get("support_gaps").is_none(), "{rec}");
+    hub.drain_events();
+
+    let s = sim.dev(SENSOR).clone();
+    hub.on_aps_indication(
+        s.report(
+            1,
+            0x0000,
+            Some(0x115F),
+            &[(0xFF01, TypedValue::uint(ZclType::U8, 1))],
+        ),
+        T0 + 60_000,
+    );
+    assert!(
+        hub.drain_events()
+            .iter()
+            .any(|e| matches!(e, HubEvent::DeviceUpdated(i) if i == id))
+    );
+    let rec = hub.device(id).unwrap().record();
+    assert_eq!(rec["support"], "generic_partial");
+    assert_eq!(
+        rec["support_gaps"],
+        json!([{"kind": "mfr_attribute", "endpoint": 1, "cluster": 0, "attribute": 0xFF01}])
+    );
+
+    let mut sim = Sim::default();
+    let mut dev = sensor();
+    dev.unreportable.insert((0x0402, 0x0000));
+    sim.devices.push(dev);
+    let mut hub = hub_with(&[]);
+    sim.join(&mut hub, SENSOR, T0);
+    let rec = hub.device(id).unwrap().record();
+    assert_eq!(rec["support"], "generic_partial");
+    assert_eq!(
+        rec["support_gaps"],
+        json!([{"kind": "reporting_refused", "cluster": 0x0402}])
+    );
+}
+
 fn light() -> SimDevice {
     SimDevice::new(LIGHT, 0x2001, LogicalType::Router, true, 0x100B)
         .endpoint(

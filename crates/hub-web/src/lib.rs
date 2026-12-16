@@ -1052,6 +1052,25 @@ eq(apx({definition_model:"TS011F_plug_1"}),"");
         assert!(node(&js, ""), "approximate definition text");
     }
 
+    /// The generic badge's list of what generic support lacks (API 1.13
+    /// `support_gaps`): clusters and attributes in hex, unknown kinds as
+    /// they are.
+    #[test]
+    fn support_gaps_are_listed() {
+        let page = include_str!("../web/index.html");
+        let gaps = page.lines().find(|l| l.starts_with(" gaps=")).expect("gaps").trim().trim_end_matches(',');
+        let js = format!(
+            "const {gaps};\n{}",
+            r#"
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+eq(gaps({support:"generic_complete"}),"");
+eq(gaps({support_gaps:[{kind:"mfr_cluster",endpoint:1,cluster:64704},{kind:"mfr_attribute",endpoint:1,cluster:0,attribute:65281},{kind:"tuya_ef00",endpoint:1},{kind:"new_kind"}]}),
+ "cluster 0xFCC0, attribute 0x0000/0xFF01, Tuya datapoints, new_kind");
+"#
+        );
+        assert!(node(&js, ""), "support gaps text");
+    }
+
     /// Routes and links (the page's own `route`, `tabOf`, `hr`, `dA` and
     /// `tabs`, run in Node against a stand-in DOM with the page's tabs,
     /// when Node is installed): a route shows its page (aliases, a device's

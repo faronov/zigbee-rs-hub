@@ -23,6 +23,7 @@ pub mod codec;
 pub mod cold;
 pub mod commands;
 pub mod configure;
+pub mod coverage;
 #[cfg(feature = "advanced")]
 pub mod console;
 pub mod device;

@@ -325,6 +325,8 @@ fn partial_fetched_definition_is_applied_and_marked() {
     assert_eq!(rec["definition_model"], "E2001/E2002/E2313");
     assert_eq!(rec["definition"][1]["partial"], true, "{rec}");
     assert!(rec["definition"][0].get("partial").is_none(), "{rec}");
+    assert_eq!(rec["support"], "definition");
+    assert!(rec.get("support_gaps").is_none(), "{rec}");
 }
 
 fn sml001_fp() -> crate::fingerprint::Fingerprint {
