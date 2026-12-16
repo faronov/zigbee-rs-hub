@@ -25,7 +25,8 @@ pub struct Resources {
     /// Assistant) keeps its socket and a new connection is refused.
     pub http_lru_purge: bool,
     /// Bytes queued to one WebSocket client before it is closed (a single
-    /// message to a client with nothing queued always goes).
+    /// message to a client with nothing queued may go past it:
+    /// [`ws_admit`]).
     pub ws_client_bytes: usize,
     /// Bytes queued to all WebSocket clients together.
     pub ws_total_bytes: usize,
@@ -375,6 +376,58 @@ pub const HOST_MAX_MESSAGE: usize = 64 * 1024;
 /// [`Resources::ws_in_client_bytes`].
 pub const WS_IN_OVERHEAD: usize = 64;
 
+/// Bytes queued to a WebSocket client, or to all of them, not sent yet
+/// ([`ws_admit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WsQueue {
+    /// All of them.
+    pub queued: usize,
+    /// Of those, the messages queued as [`WsAdmit::Oversize`].
+    pub over: usize,
+}
+
+/// How a frame is queued to a WebSocket client ([`ws_admit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WsAdmit {
+    /// Over the budgets: the client is closed.
+    Refused,
+    /// Within them.
+    Queued,
+    /// A message longer than the client's budget, counted apart
+    /// ([`WsQueue::over`]) until it is sent.
+    Oversize,
+}
+
+/// Whether a frame that costs `cost` bytes (its allocation's capacity and
+/// the queue's overhead) may be queued to a WebSocket client (`client`,
+/// before it) while all clients have `all` queued, within the budgets of
+/// one client (`client_max`, [`Resources::ws_client_bytes`]) and of all
+/// (`total_max`, [`Resources::ws_total_bytes`]).
+///
+/// A message longer than a client's budget (a large reply) goes to a
+/// client with nothing queued, one such message at a time on the whole hub
+/// unless they all fit the total; it is counted apart while it is queued.
+/// Any other frame goes to a client that has none of its other frames
+/// queued (it is not behind, whatever the others are), or that stays within
+/// its budget and the total, both without the long messages. So a client
+/// is closed only when it falls behind itself or the clients' queues are
+/// full, never because a long message to another client (or to itself) is
+/// on its way; all clients together hold at most the total, one long
+/// message and one frame per client that has nothing else queued.
+pub const fn ws_admit(client: WsQueue, all: WsQueue, cost: usize, client_max: usize, total_max: usize) -> WsAdmit {
+    if cost > client_max {
+        let one = all.over == 0 || all.queued.saturating_add(cost) <= total_max;
+        return if client.queued == 0 && one { WsAdmit::Oversize } else { WsAdmit::Refused };
+    }
+    let mine = client.queued.saturating_sub(client.over);
+    let others = all.queued.saturating_sub(all.over);
+    if mine == 0 || (mine.saturating_add(cost) <= client_max && others.saturating_add(cost) <= total_max) {
+        WsAdmit::Queued
+    } else {
+        WsAdmit::Refused
+    }
+}
+
 /// Devices of the no-PSRAM profile (see [`Resources::max_devices`]): the
 /// RAM its first 16 devices took (~4.05 KB each with their link history, 8
 /// diagnostics frames included) at ~2.57 KB per catalog device with its
@@ -560,6 +613,62 @@ mod tests {
             assert!(r.paths_reply_bytes() < r.ws_client_bytes);
             assert!(r.health_reply_bytes() < r.ws_client_bytes);
         }
+    }
+
+    #[test]
+    fn idle_clients_take_one_message_past_the_budgets_at_a_time() {
+        use WsAdmit::*;
+        let (client, all) = (16 * 1024, 32 * 1024);
+        let q = |queued, over| WsQueue { queued, over };
+        let admit = |c, a, cost| ws_admit(c, a, cost, client, all);
+        // A client with frames queued stays within both budgets.
+        assert_eq!(admit(q(1, 0), q(1, 0), client - 1), Queued);
+        assert_eq!(admit(q(1, 0), q(1, 0), client), Refused);
+        assert_eq!(admit(q(1, 0), q(all - 2048, 0), 4096), Refused);
+        // An idle client's reply longer than its budget goes...
+        assert_eq!(admit(q(0, 0), q(0, 0), 100 * 1024), Oversize);
+        assert_eq!(admit(q(0, 0), q(all - 1024, 0), 100 * 1024), Oversize);
+        // ...one at a time: not while another one is queued...
+        assert_eq!(admit(q(0, 0), q(100 * 1024, 100 * 1024), 20 * 1024), Refused);
+        // ...nor to a client with frames queued.
+        assert_eq!(admit(q(64, 0), q(64, 0), 20 * 1024), Refused);
+        let mut total = q(0, 0);
+        for _ in 0..8 {
+            if admit(q(0, 0), total, 100 * 1024) == Oversize {
+                total = q(total.queued + 100 * 1024, total.over + 100 * 1024);
+            }
+        }
+        assert_eq!(total.queued, 100 * 1024);
+    }
+
+    /// A map scan on a lite hub: a long `job_result` to the web page is on
+    /// its way while Home Assistant gets its events (`job_done`, states).
+    /// Neither is closed for it, as long as each keeps up itself.
+    #[test]
+    fn a_long_message_on_its_way_closes_no_other_client() {
+        use WsAdmit::*;
+        let lite = Resources::LITE;
+        let (client, all) = (lite.ws_client_bytes, lite.ws_total_bytes);
+        let admit = |c, a, cost| ws_admit(c, a, cost, client, all);
+        let map = 77 * 1024;
+        let mut ui = WsQueue::default();
+        let mut ha = WsQueue::default();
+        let total = |ui: WsQueue, ha: WsQueue| WsQueue { queued: ui.queued + ha.queued, over: ui.over + ha.over };
+        assert_eq!(admit(ui, total(ui, ha), map), Oversize);
+        ui = WsQueue { queued: map, over: map };
+        // The page's own `job_done` behind its map.
+        assert_eq!(admit(ui, total(ui, ha), 300), Queued);
+        ui.queued += 300;
+        // Home Assistant: `job_done` and a burst of states, nothing sent yet.
+        for _ in 0..20 {
+            assert_eq!(admit(ha, total(ui, ha), 400), Queued);
+            ha.queued += 400;
+        }
+        // A client that does fall behind is still closed.
+        while admit(ha, total(ui, ha), 400) == Queued {
+            ha.queued += 400;
+        }
+        assert!(ha.queued + 400 > client);
     }
 
     #[test]

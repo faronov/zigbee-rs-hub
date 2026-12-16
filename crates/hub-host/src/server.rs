@@ -42,7 +42,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hub_app::{App, Pieces, SessionSink};
-use hub_core::resources::{HOST_MAX_MESSAGE, Resources};
+use hub_core::resources::{HOST_MAX_MESSAGE, Resources, WsAdmit, WsQueue, ws_admit};
 use tungstenite::protocol::frame::Frame;
 use tungstenite::protocol::frame::coding::{CloseCode, Data, OpCode};
 use tungstenite::protocol::{CloseFrame, WebSocketConfig};
@@ -78,7 +78,8 @@ pub struct ServerOptions {
     pub write_timeout: Duration,
     /// Bytes of frames queued to one WebSocket client and not written yet;
     /// a client that falls further behind is closed (1013). A single
-    /// message to a client with nothing queued always goes.
+    /// message to a client with nothing queued may go past it, one at a
+    /// time on the server (`hub_core::resources::ws_admit`).
     pub max_queued: usize,
     /// The same for all clients together.
     pub max_queued_total: usize,
@@ -112,6 +113,8 @@ const FRAME_OVERHEAD: usize = 64;
 #[derive(Debug, Default)]
 pub struct ServerStats {
     queued: AtomicUsize,
+    /// Of those, the messages longer than a client's budget.
+    over: AtomicUsize,
     high_water: AtomicUsize,
     behind: AtomicUsize,
 }
@@ -367,6 +370,8 @@ enum Out {
 struct Conn {
     /// Bytes queued to it and not written yet.
     queued: AtomicUsize,
+    /// Of those, a message longer than its budget.
+    over: AtomicUsize,
     /// Its thread still runs.
     open: AtomicBool,
     /// It fell behind, or the app dropped its session: what is queued
@@ -380,6 +385,8 @@ struct Conn {
 struct Queued {
     text: String,
     cost: usize,
+    /// Longer than the client's budget: counted apart.
+    over: bool,
     conn: Arc<Conn>,
     stats: Arc<ServerStats>,
 }
@@ -394,6 +401,10 @@ impl Drop for Queued {
     fn drop(&mut self) {
         self.conn.queued.fetch_sub(self.cost, Ordering::Relaxed);
         self.stats.queued.fetch_sub(self.cost, Ordering::Relaxed);
+        if self.over {
+            self.conn.over.fetch_sub(self.cost, Ordering::Relaxed);
+            self.stats.over.fetch_sub(self.cost, Ordering::Relaxed);
+        }
     }
 }
 
@@ -408,31 +419,51 @@ struct Sink {
 }
 
 impl Sink {
-    /// Queues a frame without waiting; a client with frames queued that
-    /// this one would take over its or the server's budget is closed.
+    /// Queues a frame without waiting; a client this one would take over
+    /// its or the server's budget (`hub_core::resources::ws_admit`) is
+    /// closed.
     fn queue(&mut self, text: String, piece: Option<(bool, bool)>) -> bool {
         if self.conn.closing.load(Ordering::Relaxed) {
             return false;
         }
-        let cost = text.len() + FRAME_OVERHEAD;
-        let mine = self.conn.queued.fetch_add(cost, Ordering::Relaxed);
+        // The block, not the length: a piece's buffer holds all of it.
+        let cost = text.capacity() + FRAME_OVERHEAD;
+        let load = |q: &AtomicUsize, o: &AtomicUsize| WsQueue {
+            queued: q.load(Ordering::Relaxed),
+            over: o.load(Ordering::Relaxed),
+        };
+        // Only the app thread adds; the connections' threads take away.
+        let mine = load(&self.conn.queued, &self.conn.over);
+        let all = load(&self.stats.queued, &self.stats.over);
+        let over = match ws_admit(mine, all, cost, self.max_queued, self.max_total) {
+            WsAdmit::Refused => {
+                log::warn!(
+                    "ws: a client {} B behind ({} B queued in all), closing it",
+                    mine.queued,
+                    all.queued
+                );
+                self.close();
+                return false;
+            }
+            WsAdmit::Oversize => true,
+            WsAdmit::Queued => false,
+        };
+        self.conn.queued.fetch_add(cost, Ordering::Relaxed);
         let total = self.stats.queued.fetch_add(cost, Ordering::Relaxed);
+        if over {
+            self.conn.over.fetch_add(cost, Ordering::Relaxed);
+            self.stats.over.fetch_add(cost, Ordering::Relaxed);
+        }
+        self.stats
+            .high_water
+            .fetch_max(total + cost, Ordering::Relaxed);
         let q = Queued {
             text,
             cost,
+            over,
             conn: self.conn.clone(),
             stats: self.stats.clone(),
         };
-        if mine == 0 || (mine + cost <= self.max_queued && total + cost <= self.max_total) {
-            self.stats
-                .high_water
-                .fetch_max(total + cost, Ordering::Relaxed);
-        } else {
-            drop(q);
-            log::warn!("ws: a client {mine} B behind ({total} B queued in all), closing it");
-            self.close();
-            return false;
-        }
         let out = match piece {
             None => Out::Text(q),
             Some((first, last)) => Out::Piece(q, first, last),
@@ -556,6 +587,7 @@ fn connection(
     let (tx, rx) = mpsc::channel::<Out>();
     let conn = Arc::new(Conn {
         queued: AtomicUsize::new(0),
+        over: AtomicUsize::new(0),
         open: AtomicBool::new(true),
         closing: AtomicBool::new(false),
     });
