@@ -17,6 +17,9 @@ What the script sets up, and what it changes in the page:
   00158d000100000x and a4c1380000000001);
 - the devices get generic names ("Living room light", "Kitchen plug", ...)
   and a few commands, so the routers have been heard;
+- the simulated TS011F plug's metering (the simulator's test values, 120 A
+  and 1234 kWh) is replaced in the page by plausible demo values
+  (`DEMO_STATES`: 0.42 A, 92 W, 12.3 kWh, 231 V) in every screen;
 - map.png: the simulated NCP answers no Mgmt_Lqi, so the page gets a fixed
   demo topology for `network/topology` (WebSocket route below);
 - firmware.png: the Linux daemon has no `firmware/*` (its package updates
@@ -78,6 +81,13 @@ NAMES = {
     PLUG: "Kitchen plug",
     REMOTE: "Hallway remote",
     TS011F: "Washing machine plug",
+}
+# Entity states the page shows instead of the simulator's (its fixtures stay as the tests need them).
+DEMO_STATES = {
+    f"zb:{TS011F}:1:current": 0.42,
+    f"zb:{TS011F}:1:power": 92.0,
+    f"zb:{TS011F}:1:energy": 12.3,
+    f"zb:{TS011F}:1:voltage": 231.0,
 }
 SHOTS = ["devices", "device", "map", "health", "firmware", "setup"]
 
@@ -279,8 +289,20 @@ def releases(version: str) -> dict:
     return {"products": [{"product": "zigbee-rs-hub", "releases": [rel]}]}
 
 
+def demo_states(v) -> int:
+    """`DEMO_STATES` over every entity state in a message from the hub (results and events): how many it set."""
+    if isinstance(v, list):
+        return sum(demo_states(x) for x in v)
+    if not isinstance(v, dict):
+        return 0
+    hit = int(v.get("uid") in DEMO_STATES and "state" in v)
+    if hit:
+        v["state"] = DEMO_STATES[v["uid"]]
+    return hit + sum(demo_states(x) for x in v.values())
+
+
 def mock_ws(context, mocks: dict, maintenance_add=()):
-    """Answers the requests in `mocks` (type -> result) in the page; passes the rest to the hub."""
+    """Answers the requests in `mocks` (type -> result) in the page, shows `DEMO_STATES`; passes the rest to the hub."""
 
     def handler(ws):
         server = ws.connect_to_server()
@@ -296,12 +318,15 @@ def mock_ws(context, mocks: dict, maintenance_add=()):
             server.send(m)
 
         def from_hub(m):
-            if maintenance_add and isinstance(m, str) and '"result"' in m:
-                j = json.loads(m)
-                if j.get("id") in info_ids and isinstance(j.get("result"), dict):
-                    j["result"]["maintenance"] = list(j["result"].get("maintenance", [])) + list(maintenance_add)
-                    m = json.dumps(j)
-            ws.send(m)
+            if not isinstance(m, str):
+                return ws.send(m)
+            j, changed = json.loads(m), False
+            if maintenance_add and j.get("id") in info_ids and isinstance(j.get("result"), dict):
+                j["result"]["maintenance"] = list(j["result"].get("maintenance", [])) + list(maintenance_add)
+                changed = True
+            if TS011F in m and demo_states(j):
+                changed = True
+            ws.send(json.dumps(j) if changed else m)
 
         ws.on_message(from_page)
         server.on_message(from_hub)
@@ -386,8 +411,7 @@ def capture(args, hub: Hub, out: Path):
         def session(mocks=None, add=()):
             ctx = browser.new_context(**opts)
             ctx.add_init_script(login)
-            if mocks:
-                mock_ws(ctx, mocks, add)
+            mock_ws(ctx, mocks or {}, add)
             page = ctx.new_page()
             page.goto(hub.url)
             page.wait_for_selector("text=connected")
