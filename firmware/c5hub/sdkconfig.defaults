@@ -12,6 +12,12 @@ CONFIG_APP_PROJECT_VER="zrh-c5hub-0.7.1"
 CONFIG_APP_COMPILE_TIME_DATE=n
 
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# No PVT auto voltage regulation (ESP-IDF's default on the C5; off by default
+# on the C6 and S31). The lab board's eFuse block version is below 2, so
+# ESP-IDF does not start it, but the ROM's saved PC after the board went
+# dark (USB-Serial-JTAG and JTAG lost) pointed into pvt_func_enable: off
+# until that is understood (docs/esp32-c5.md, "Bring-up").
+CONFIG_ESP_ENABLE_PVT=n
 CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
 CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=6144

@@ -7,7 +7,9 @@
 //! - 0x000..0x040: one byte per boot step ([`step`]), in order;
 //! - 0x1000..: 48-byte heartbeat records ([`start_heartbeat`]): magic
 //!   `HBT1`, number, ms since boot, then the registers below;
-//! - after a minute the chip restarts into the ROM loader ([`back_to_loader`]).
+//! - after a minute the chip restarts into the ROM loader ([`back_to_loader`]);
+//!   the LP watchdog ([`arm`]) does the same 75 s after the start if the
+//!   chip hung.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -65,14 +67,47 @@ fn registers() -> [u32; 8] {
 const BACK_TO_LOADER_MS: u32 = 60_000;
 
 /// LP_AON_SYS_CFG_REG (0x600B1034) FORCE_DOWNLOAD_BOOT (bits 30:29) = 01:
-/// download boot 0 (UART/USB) at the next reset; then a software restart.
-fn back_to_loader() -> ! {
-    step(b'Z');
+/// download boot 0 (UART/USB) at the next reset that is not a chip reset
+/// (LP_AON keeps it), whatever resets the chip: the minute's restart, a
+/// panic, or the watchdog of [`arm`].
+fn force_download_boot() {
     unsafe {
         let r = 0x600B_1034 as *mut u32;
         r.write_volatile((r.read_volatile() & !(3 << 29)) | (1 << 29));
-        sys::esp_restart()
     }
+}
+
+/// The LP (RTC) watchdog, which runs from the slow clock whatever the HP
+/// side does (a stalled bus, a hung CPU): stage 0 resets the system after
+/// [`WATCHDOG_S`] (ESP-IDF v6.1.1 `lpwdt_ll.h`: write key 0x50D83AA1,
+/// stage 0 hold = ticks >> (1 + eFuse WDT_DELAY_SEL), RC_SLOW about
+/// 136 kHz). With `CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE` the
+/// bootloader's 9 s watchdog also covers the start before this.
+pub fn arm() {
+    force_download_boot();
+    const WDT: usize = 0x600B_1C00;
+    let ticks: u32 = WATCHDOG_S * 136_000;
+    let sel = (reg(0x600B_4834) >> 27) & 3;
+    unsafe {
+        let w = |off: usize, v: u32| ((WDT + off) as *mut u32).write_volatile(v);
+        w(0x18, 0x50D8_3AA1);
+        w(0x0, 0);
+        w(0x4, ticks >> (1 + sel));
+        // EN, stage 0 = reset system (3), CPU and system reset length 3.2 µs,
+        // paused in sleep, no flash-boot mode.
+        w(0x0, (1 << 31) | (3 << 28) | (7 << 16) | (7 << 13) | (1 << 9));
+        w(0x14, 1 << 31);
+        w(0x18, 0);
+    }
+}
+
+/// The watchdog's timeout: after the minute's own restart.
+const WATCHDOG_S: u32 = 75;
+
+fn back_to_loader() -> ! {
+    step(b'Z');
+    force_download_boot();
+    unsafe { sys::esp_restart() }
 }
 
 /// A low-priority thread writing a record every 250 ms for 30 s, then

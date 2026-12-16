@@ -45,4 +45,5 @@ __pycache__/
 /firmware/s31hub/.embuild
 # The ESP32-C5 spike: its own workspace too (docs/esp32-c5.md)
 /firmware/c5hub/target
+/firmware/c5hub/target-trace
 /firmware/c5hub/.embuild
