@@ -39,6 +39,7 @@ CLEAN = """
 2f000308:\taddi\ta1,a1,28 # 101c <CSR_UINTSTATUS+0x36b>
 2f00030c:\tbeqz\ta0,2f000310 <_ZN13esp_idf_radio6shared10on_rx_done17h0E+0x10>
 2f000310:\tjalr\t-1834(ra) # 4028ecaa <esp_ieee802154_receive_handle_done>
+2f000314:\tjalr\t1024(ra) # 2f002f0c <esp_timer_start_once>
 """
 
 
@@ -65,6 +66,8 @@ class PlacementTests(unittest.TestCase):
             ({("zrh_s31hub", "ncp", "stack", "DEVICE"): (0x2F018000, 0x100, "b")}, CLEAN, "not in .ext_ram.bss"),
             ({}, CLEAN + "2f000314:\tjalr\t0(ra) # 40001234 <memcpy>\n", "references memcpy"),
             ({}, CLEAN + "2f000318:\taddi\ta0,a0,0 # 50000000 <_ZN3ncp5stack3APP>\n", "references"),
+            ({}, CLEAN.replace("2f002f0c <esp_timer_start_once>", "40012f0c <esp_timer_start_once>"),
+             "esp_timer_start_once at 0x40012f0c: not in .iram0.text"),
         ]
         for overrides, listing, why in cases:
             with self.subTest(why=why):
