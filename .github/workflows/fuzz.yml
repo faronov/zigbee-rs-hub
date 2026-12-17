@@ -7,7 +7,10 @@
 # own (success clean, failure crashed, neutral did not run or partial). The
 # release workflow reports the last nightly's status (tools/release-gates.py).
 #
-# - Pull requests that touch a parser: every target for 30 s, one job.
+# - Pull requests that touch a parser: the targets that reach the changed
+#   code (tools/ci-changes.py fuzz: the crates they name and every crate
+#   those link), 20 s each, one job; the others are "not selected" in the
+#   status (docs/ci.md). Superseded runs of a pull request are cancelled.
 # - Nightly (cron) and on demand: every target for 10 min, a job each,
 #   the corpus kept between runs (actions/cache).
 #
@@ -32,9 +35,10 @@ on:
       - "crates/hub-host/src/**"
       - "crates/zdef/src/**"
       - "tools/hubctl/src/import/**"
-      - "Cargo.lock"
+      - "Cargo.toml"
       - "fuzz/**"
       - ".github/workflows/fuzz.yml"
+      - "tools/ci-changes.py"
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
@@ -43,9 +47,11 @@ on:
         description: Seconds per target
         default: "600"
 
+# A pull request's new push cancels its run in progress; the nightly and
+# workflow_dispatch runs are a group each, never cancelled.
 concurrency:
-  group: fuzz-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -59,11 +65,28 @@ env:
   TRIPLE: x86_64-unknown-linux-gnu
 
 jobs:
-  smoke:
-    name: Fuzz smoke (every target, 30 s)
+  # The targets a pull request's changes reach (tools/ci-changes.py fuzz).
+  changes:
+    name: Fuzz targets the changes reach
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    outputs:
+      targets: ${{ steps.select.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: select
+        run: python3 tools/ci-changes.py fuzz | tee -a "$GITHUB_OUTPUT"
+
+  smoke:
+    name: Fuzz smoke (the targets the changes reach, 20 s each)
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.targets != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TARGETS: ${{ needs.changes.outputs.targets }}
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain
@@ -87,19 +110,19 @@ jobs:
         id: build
         if: steps.setup.outcome == 'success'
         working-directory: fuzz
-        run: cargo +"$TOOLCHAIN" fuzz build --target "$TRIPLE"
-      - name: Run every target for 30 s
+        run: for t in $TARGETS; do cargo +"$TOOLCHAIN" fuzz build --target "$TRIPLE" "$t"; done
+      - name: Run each target for 20 s
         id: run
         if: steps.setup.outcome == 'success'
         working-directory: fuzz
         run: |
           failed=""
-          for t in $(cargo +"$TOOLCHAIN" fuzz list); do
+          for t in $TARGETS; do
             echo "::group::$t"
             mkdir -p "corpus/$t"
             seeds=""; [ -d "seeds/$t" ] && seeds="seeds/$t"
             dict=""; [ -f "dict/$t.dict" ] && dict="-dict=dict/$t.dict"
-            if ! cargo +"$TOOLCHAIN" fuzz run --target "$TRIPLE" "$t" "corpus/$t" $seeds -- -max_total_time=30 $FUZZ_FLAGS $dict; then
+            if ! cargo +"$TOOLCHAIN" fuzz run --target "$TRIPLE" "$t" "corpus/$t" $seeds -- -max_total_time=20 $FUZZ_FLAGS $dict; then
               failed="$failed $t"
               echo "$t crash" >>"$RUNNER_TEMP/fuzz-results.txt"
             else
@@ -123,9 +146,9 @@ jobs:
       - name: Status (clean, crash or did not run per target)
         if: always()
         run: >-
-          python3 fuzz/status.py record --job smoke --setup "${{ steps.setup.outcome }}"
+          python3 fuzz/status.py record --job smoke --targets "$TARGETS" --setup "${{ steps.setup.outcome }}"
           --build "${{ steps.build.outcome }}" --run "${{ steps.run.outcome }}"
-          --results "$RUNNER_TEMP/fuzz-results.txt" --seconds 30 --out fuzz-status/smoke.json
+          --results "$RUNNER_TEMP/fuzz-results.txt" --seconds 20 --out fuzz-status/smoke.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -229,7 +252,7 @@ jobs:
 
   status:
     name: Fuzz status (clean, crashed or did not run)
-    needs: [smoke, nightly]
+    needs: [changes, smoke, nightly]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -242,12 +265,16 @@ jobs:
           pattern: fuzz-status-*
           path: fuzz-status
           merge-multiple: true
+      # A pull request: the targets its changes do not reach are "not
+      # selected" (not "did not run"); none reached is "not needed".
       - name: Merge
         id: merge
+        env:
+          SELECTED: ${{ github.event_name == 'pull_request' && needs.changes.result == 'success' && format('--selected={0}', needs.changes.outputs.targets) || '' }}
         run: |
           shopt -s nullglob
           files=(fuzz-status/*.json)
-          overall=$(python3 fuzz/status.py merge "${files[@]}" --out fuzz-status.json --markdown fuzz-status.md)
+          overall=$(python3 fuzz/status.py merge "${files[@]}" ${SELECTED:+"$SELECTED"} --out fuzz-status.json --markdown fuzz-status.md)
           cat fuzz-status.md >>"$GITHUB_STEP_SUMMARY"
           echo "overall=$overall" >>"$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
@@ -264,6 +291,7 @@ jobs:
           case "$OVERALL" in
             clean) conclusion=success ;;
             crashed) conclusion=failure ;;
+            "not needed") conclusion=skipped ;;
             *) conclusion=neutral; echo "::warning::fuzzing: $OVERALL, not a clean result (fuzz-status.json)" ;;
           esac
           gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name="Fuzz result" -f head_sha="$SHA" \
