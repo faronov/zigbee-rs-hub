@@ -1162,7 +1162,11 @@
         "km/kWh",
         "dBA",
         "pH",
-        "m²"
+        "m²",
+        "g/m³",
+        "L/h",
+        "mm/s",
+        "rpm"
       ]
     },
     "name_match": {
