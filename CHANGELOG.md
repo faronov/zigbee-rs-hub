@@ -109,9 +109,7 @@ install instructions and the list of merged pull requests. A pre-release
 - **A fresh hub offers to create its network.** The Network cards (Devices
   page and Settings) show "No Zigbee network yet" with **Create network**
   (on the channel the last energy scan recommends, else the quietest);
-  the energy scan's recommendation offers "Create network on channel N"
-  instead of moving a network that does not exist. *Change channel*
-  without a network says so.
+  the energy scan no longer offers to move a network that does not exist.
 - **A radio that cannot run Zigbee is reported as such** (API 1.15
   `network/info` `fault`). A zigbee-rs NCP image built for a larger flash
   than the radio has (the 4 MB `thread-br-h2-ncp` image on a Thread BR
