@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         The web UI fills in most of this form: the device's page › **Report device support**
-        (hub newer than 0.7.1). You may write in English or Russian (можно писать по-русски).
+        (hub newer than 0.7.1, not in the 4 MB images). You may write in English or Russian (можно писать по-русски).
 
         **Privacy:** remove the device's IEEE and NWK addresses, PAN IDs, the channel, keys,
         IP addresses and host names from anything you paste. The web UI's report does this

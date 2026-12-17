@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         The web UI fills in most of this form: **Settings › Diagnostics › Report a problem**
-        (hub newer than 0.7.1). A short report is fine: fill in what you know.
+        (hub newer than 0.7.1, not in the 4 MB images). A short report is fine: fill in what you know.
         You may write in English or Russian (можно писать по-русски).
 
         **Privacy:** before you paste anything, remove IP and MAC addresses, IEEE and NWK

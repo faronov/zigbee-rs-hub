@@ -95,16 +95,16 @@ pub const MODULE_BUDGETS: [(&str, usize); 13] = [
 /// streamed update in the gateway's, +1 297 B; from 72 KiB, where the
 /// largest variant, 73 548 B after the zigbee-rs radios' updates over their
 /// own link, went to 74 319 B with the join workarounds' card, +771 B; from
-/// 73 KiB, where the largest variant, 74 631 B, went to 77 444 B with the
-/// problem reports' module `rep`, +2 813 B, the restored headroom about
-/// 1.4 KiB).
+/// 73 KiB, where the largest variant, 74 631 B, went to 77 466 B with the
+/// problem reports' module `rep` (feature `report`), +2 835 B, the
+/// restored headroom about 1.4 KiB).
 pub const TOTAL_BUDGET: usize = 77 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
 /// room for its developer tools (raised from 64 and 68 KiB, lowered from
 /// 76 KiB, with [`TOTAL_BUDGET`]; raised from 74 KiB with it, where the
-/// largest, 74 533 B, went to 77 366 B with the problem reports' module).
+/// largest, 74 533 B, went to 77 381 B with the problem reports' module).
 pub const DEV_TOTAL_BUDGET: usize = 78 * 1024;
 
 /// Strong ETag of [`INDEX_HTML_GZ`], with its quotes.
@@ -245,10 +245,11 @@ mod tests {
         dev: cfg!(feature = "dev"),
         health_extras: cfg!(feature = "health-extras"),
         ti_update: cfg!(feature = "ti-update"),
+        report: cfg!(feature = "report"),
     };
 
     const PLAIN: Features =
-        Features { advanced: false, ota: false, ota_store: false, gateway: false, dev: false, health_extras: false, ti_update: false };
+        Features { advanced: false, ota: false, ota_store: false, gateway: false, dev: false, health_extras: false, ti_update: false, report: false };
 
     fn gunzip(gz: &[u8]) -> String {
         assert_eq!(&gz[..4], &[0x1f, 0x8b, 8, 0], "gzip, deflate, no optional fields");
@@ -330,7 +331,7 @@ mod tests {
     /// sizes. The same for every feature selection: CI runs it once
     /// (`cargo test -p hub-web -- --ignored`), not in each selection's run.
     #[test]
-    #[ignore = "all 36 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
+    #[ignore = "all 108 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
     fn every_variant_fits_its_budgets() {
         let sizes: Vec<(Features, usize, Vec<(&str, usize)>)> = std::thread::scope(|s| {
             let jobs: Vec<_> = Features::all()
@@ -1928,6 +1929,20 @@ const NONE={definitions:3,user_definitions:0,features:["tuya"],unavailable:why};
             let page = select(&src("index.html"), &f.sections()).unwrap();
             for item in [r#"ui("tiup")"#, r#"data-mod="tiup""#] {
                 assert_eq!(page.contains(item), f.ti_update, "{item}: {f:?}");
+            }
+        }
+    }
+
+    /// The problem reports (module `rep`, its buttons and loaders) only in
+    /// the images with `report`: not in the 4 MB ones.
+    #[test]
+    fn problem_reports_only_with_their_feature() {
+        for f in Features::all() {
+            let has = bundle::modules(f).iter().any(|(name, _)| *name == "rep");
+            assert_eq!(has, f.report, "{f:?}");
+            let page = select(&src("index.html"), &f.sections()).unwrap();
+            for item in [r#"ui("rep")"#, r#"data-mod="rep""#, r#"id="rqb""#, "Report device support"] {
+                assert_eq!(page.contains(item), f.report, "{item}: {f:?}");
             }
         }
     }

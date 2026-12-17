@@ -233,10 +233,16 @@ progress{width:12em}
 <p class="mut">The hub's devices in Matter controllers (Home Assistant, Apple Home, Google Home) as a bridge. Add it on its network with the pairing code or the QR code. Experimental: test certificates, not certified (the controller warns; Home Assistant: turn on the Matter Server app's test-net DCL option first, Settings › Apps › Matter Server › Configuration, <code>enable_test_net_dcl</code>).</p>
 <dl class="kv" id="mts"></dl><div id="mtq" style="max-width:180px"></div>
 <div class="row acts"><button id="mto">Open pairing (15 min)</button><button id="mtr">Reset Matter…</button></div></section>
-<section class="card"><h2>Diagnostics</h2><div class="row acts"><button id="dgb">Refresh</button><button id="dgr">Reset counters</button><button id="lgb" class="f-logs">Logs</button><button id="crb" class="f-crash">Crashes</button><button id="rqb">Report a problem</button></div><div id="dg"></div><div id="cr"></div><pre id="lg" class="hide"></pre></section>
+<section class="card"><h2>Diagnostics</h2><div class="row acts"><button id="dgb">Refresh</button><button id="dgr">Reset counters</button><button id="lgb" class="f-logs">Logs</button><button id="crb" class="f-crash">Crashes</button>
+<!-- report:start -->
+<button id="rqb">Report a problem</button>
+<!-- report:end -->
+</div><div id="dg"></div><div id="cr"></div><pre id="lg" class="hide"></pre></section>
 </div>
 </main>
+<!-- report:start -->
 <div data-mod="rep"></div>
+<!-- report:end -->
 <div id="toast"></div>
 <script>
 "use strict";
@@ -524,7 +530,9 @@ function devCard(id,f){
    // What the device reported and the hub made of it (module diag),
    // under these buttons.
    bt("Diagnostics",()=>ui("diag").then(()=>{dgOpen.delete(id)||dgOpen.add(id);renderDev(id)})),
+// report:start
    bt("Report device support",()=>ui("rep").then(()=>rqDev(id))),
+// report:end
    d.removal=="removing"?"":bt("Remove",()=>confirm("Remove "+(d.name||id)+"? The hub asks it to leave the network and removes it once it confirms"+(d.sleepy?", when it next wakes up":"")+".")?act("devices/remove",{device:id,wait:false}):Promise.resolve(),"d")),rmRow(d,id),dgOpen.has(id)?dg||dgPanel(id):""]:[],
   ...c,f&&bOpen.has(id)?bindPanel(id):"",f&&rOpen.has(id)?rp||repPanel(id):"");
 }
@@ -1029,8 +1037,10 @@ function diag(reset,b){busy(b,act("network/diagnostics",reset?{reset:true}:{}).t
  if(d.errors.length)box.append(el("p",{class:"warn"},d.errors.join("; ")))})).catch(()=>{})}
 $("#dgb").onclick=e=>diag(false,e.target);$("#dgr").onclick=e=>{if(confirm("Reset the NCP's counters?"))diag(true,e.target)};
 $("#crb").onclick=()=>ui("diag").then(crShow,()=>{});
+// report:start
 // A GitHub issue prefilled and sanitized in the browser (module rep).
 $("#rqb").onclick=()=>ui("rep").then(()=>rqHub(),()=>{});
+// report:end
 $("#lgb").onclick=()=>act("hub/logs",{lines:200}).then(r=>{const p=$("#lg");p.textContent=r.lines.join("\n");p.classList.remove("hide");p.scrollTop=p.scrollHeight}).catch(()=>{});
 let mapData=null,mapPas=null;
 // Actual routes: the passive map (`network/paths`), over the last scan or alone.

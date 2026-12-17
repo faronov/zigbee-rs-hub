@@ -54,7 +54,7 @@ tbr-bridge = { path = "../bridge" }
 zrh-espapp = { path = "../espapp" }
 
 [features]
-default = ["zrhp", "app", "remote-radio", "health-extras", "catalog-full"]
+default = ["zrhp", "app", "remote-radio", "health-extras", "catalog-full", "report"]
 # The coordinator backend; exactly one (`compile_error!` otherwise). The
 # Thread BR board's H2 NCP speaks ZRHP: the only one this firmware has.
 # Implied like `app`: build.rs does not mark it in the image.
@@ -89,6 +89,9 @@ ezsp = ["remote-radio", "dep:hub-ezsp", "hub-app/ezsp", "hub-link/ezsp"]
 # build.rs does not mark it); about 14 KB, left out of the 4 MB image
 # (`--no-default-features`).
 health-extras = ["app", "hub-app/health-extras", "hub-web/health-extras"]
+# The web UI's Report a problem and Report device support (hub-web
+# `report`, some 2.8 KB): in the 8 MB and 16 MB images, not the 4 MB one.
+report = ["app", "hub-web/report"]
 # Manual ZCL/Tuya console and frame viewer: in the 8 MB images (its web
 # tab behind the hub's developer mode, Settings › Hub), also buildable for
 # 4 MB. Every image detects PSRAM at boot (`resources`).

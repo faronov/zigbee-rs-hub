@@ -192,14 +192,14 @@ jobs:
       - name: hub-app without `ota` links no hub-ota
         run: "! cargo tree -p hub-app --no-default-features -e normal | grep -q ' hub-ota v'"
       - run: cargo test -p hub-web --features advanced
-      # The gateway's page (zrh-donglem): advanced, OTA store, gateway cards, the health extras.
-      - run: cargo test -p hub-web --features advanced,ota-store,gateway,health-extras
+      # The gateway's page (zrh-donglem): advanced, OTA store, gateway cards, the health extras, the problem reports.
+      - run: cargo test -p hub-web --features advanced,ota-store,gateway,health-extras,report
       # The lite edition's page (zrh-lite): streamed OTA, gateway cards, the TI radio's update, the health extras,
       # no advanced console.
       - run: cargo test -p hub-web --features ota,gateway,health-extras,ti-update
       # The developer edition's pages (devtools: the ZCL console module always served), S3 and Dongle-M.
-      - run: cargo test -p hub-web --features dev,ota-store
-      - run: cargo test -p hub-web --features dev,ota-store,gateway
+      - run: cargo test -p hub-web --features dev,ota-store,report
+      - run: cargo test -p hub-web --features dev,ota-store,gateway,report
 
   miri:
     name: Miri (hubdata views, leases and the held bytes they hand out)

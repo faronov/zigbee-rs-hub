@@ -18,6 +18,8 @@ and MAC addresses, IEEE and NWK addresses, PAN IDs, the channel, keys,
 tokens, Wi-Fi and host names with placeholders first and shows the text to
 check. Attach the crash's report (Copy report) and the log there; a device
 page's **Report device support** does the same for the device support form.
+The 4 MB images (the lite edition, the 4 MB S3s) leave the buttons out for
+flash; use the forms directly there.
 
 ## What a report holds
 

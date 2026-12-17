@@ -49,7 +49,7 @@ log = "0.4"
 # The 16 MB gateways' image (Dongle-M, SLZB-06): EZSP and the MG24 tools,
 # data on a `files` region, A/B self-update, MQTT, the advanced console,
 # Zigbee OTA with its image store, the migration of JSON device records.
-default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-store", "json-migration", "health-extras", "catalog-full"]
+default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-store", "json-migration", "health-extras", "catalog-full", "report"]
 # Device records in the JSON of a release before 0.5.0 read and stored
 # compact (hub-app `json-migration`). Not in the lite images (no release
 # before 0.5.0 wrote their data).
@@ -64,6 +64,9 @@ examples = ["hub-app/examples"]
 # counters and tables, the energy scans and the light scan, a device's
 # hours. In every gateway image, the lite ones too.
 health-extras = ["hub-app/health-extras", "hub-web/health-extras"]
+# The web UI's Report a problem and Report device support (hub-web
+# `report`, some 2.8 KB): in the full gateway images, not the lite ones.
+report = ["hub-web/report"]
 # The ZRHP backend: the zigbee-rs NCP through the ZRHP host core.
 zrhp = ["dep:hub-ncp", "hub-app/zrhp"]
 # EmberZNet NCPs: the EZSP backend, the boot's backend detection between

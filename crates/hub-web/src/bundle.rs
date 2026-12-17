@@ -32,12 +32,13 @@ pub const SOURCES: [&str; 13] = ["defs", "catalog", "zcl", "ota", "mig", "diag",
 /// migration wizard and the Zigbee radio card (Settings), the device
 /// page's diagnostics, the install codes (Network), a radio's stored
 /// network the hub does not own (`held`, Network), the join workarounds
-/// (`mfr`, Settings), the Health tab and the problem reports (`rep`, a
-/// GitHub issue prefilled from Diagnostics or a device page) always; the TI radio's streamed update (`tiup`, script only: the
+/// (`mfr`, Settings) and the Health tab always; the problem reports (`rep`,
+/// a GitHub issue prefilled from Diagnostics or a device page) with
+/// `report`; the TI radio's streamed update (`tiup`, script only: the
 /// radio card's) where the firmware has it (`ti_update`: not on the
 /// Dongle Max, whose radio is an MG24).
 pub fn modules(f: Features) -> Vec<(&'static str, bool)> {
-    let mut m = std::vec![("defs", false), ("catalog", false), ("mig", false), ("diag", false), ("radio", false), ("icode", false), ("health", false), ("held", false), ("mfr", false), ("rep", false)];
+    let mut m = std::vec![("defs", false), ("catalog", false), ("mig", false), ("diag", false), ("radio", false), ("icode", false), ("health", false), ("held", false), ("mfr", false)];
     if f.advanced || f.dev {
         m.push(("zcl", !f.dev));
     }
@@ -46,6 +47,9 @@ pub fn modules(f: Features) -> Vec<(&'static str, bool)> {
     }
     if f.ti_update {
         m.push(("tiup", false));
+    }
+    if f.report {
+        m.push(("rep", false));
     }
     m
 }

@@ -160,10 +160,11 @@ The issue forms ask for what helps, and say what to leave out:
   board, the hub and radio firmware versions, how you installed it and
   what works. Your reports move boards from ⚪ to 🟡.
 
-The web UI's buttons replace IP and MAC addresses, IEEE and NWK
-addresses, PAN IDs, the channel, keys, tokens, Wi-Fi and host names with
-placeholders and show you the text before anything is sent. Remove them
-from logs and other files you attach yourself.
+The web UI's buttons (not in the 4 MB images) replace IP and MAC
+addresses, IEEE and NWK addresses, PAN IDs, the channel, keys, tokens,
+Wi-Fi and host names with placeholders and show you the text before
+anything is sent. Remove them from logs and other files you attach
+yourself.
 
 ## More documentation
 
