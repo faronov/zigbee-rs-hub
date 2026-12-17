@@ -106,18 +106,19 @@ install instructions and the list of merged pull requests. A pre-release
   `reason` and `hint` from now on; the radio's statuses in messages are in
   words with their number ("the radio refused: the network is not up
   (ZRHP status 0x05)"). The web UI shows the hint with every error.
-- **A fresh hub offers to create its network.** The Network cards (Devices
-  page and Settings) show "No Zigbee network yet" with **Create network**
-  (on the channel the last energy scan recommends, else the quietest);
-  the energy scan no longer offers to move a network that does not exist.
+  Shorter texts on the TX power and radio firmware cards keep the page
+  within its budget.
+- **A fresh hub offers to create its network.** The Network card (Devices
+  page) shows "No Zigbee network yet" with **Create network** (on the
+  channel the last energy scan recommends, else the quietest).
 - **A radio that cannot run Zigbee is reported as such** (API 1.15
   `network/info` `fault`). A zigbee-rs NCP image built for a larger flash
   than the radio has (the 4 MB `thread-br-h2-ncp` image on a Thread BR
   board whose H2 has 2 MB) keeps its Zigbee stack off. The hub showed only
   "NCP error: NCP fatal kind 1 … layout mismatch" on the Hub card, said
-  `no_network` and "up to date" for the radio firmware. Now both Network
-  cards say "The radio cannot run a Zigbee network: the radio's firmware is
-  built for a 4 MB chip but this radio has 2 MB of flash" with the image to
+  `no_network` and "up to date" for the radio firmware. Now the Network
+  card says "the radio's firmware is built for a 4 MB chip but this radio
+  has 2 MB of flash: its Zigbee stack does not start" with what to
   install, the radio firmware card never says "up to date" then, and
   *Permit join*, `network/form`, `network/reset`, `network/adopt`,
   `network/restore` and `network/import` answer `ncp_layout_mismatch` with

@@ -1,5 +1,5 @@
 [English](thread-br-board.md) | **Русский**
-<!-- source: thread-br-board.md sha256:99dfc29ad800 -->
+<!-- source: thread-br-board.md sha256:22f7aea0226d -->
 
 # Плата Espressif Thread Border Router / Zigbee Gateway
 
@@ -86,7 +86,7 @@ flash 2048 KiB`). Хаб читает размер у NCP (`SYS_GET_INFO`) и п
 
 ## Если что-то не так
 
-- **«The radio cannot run a Zigbee network: the radio's firmware is built
+- **«the radio's firmware is built
   for a 4 MB chip but this radio has 2 MB of flash»** (`network/info`
   `fault` `ncp_layout_mismatch`; хаб 0.7.1 и более ранние версии показывали только «NCP error: NCP
   fatal kind 1 code 0x00200000: layout mismatch» в карточке Hub, а

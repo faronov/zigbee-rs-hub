@@ -85,7 +85,7 @@ sizes (`[[ncp.flash_variants]]`).
 
 ## Troubleshooting
 
-- **"The radio cannot run a Zigbee network: the radio's firmware is built
+- **"the radio's firmware is built
   for a 4 MB chip but this radio has 2 MB of flash"** (`network/info`
   `fault` `ncp_layout_mismatch`; hub 0.7.1 and earlier showed only the Hub card's
   "NCP error: NCP fatal kind 1 code 0x00200000: layout mismatch", while

@@ -1,5 +1,5 @@
 [English](setup.md) | **Русский**
-<!-- source: setup.md sha256:1b0fffa549bf -->
+<!-- source: setup.md sha256:438164bf44c8 -->
 
 # Установка и первая настройка
 
@@ -157,7 +157,7 @@ hub's button**:
 - Создайте сеть Zigbee: у нового хаба её нет. Нажмите **Create network**
   в карточке Network (страница Devices) или Settings › New network; до
   этого *Permit join* отвечает «there is no Zigbee network yet». Если в
-  карточке написано «The radio cannot run a Zigbee network», радио нужна
+  карточке написано, что прошивка радио ему не подходит («…its Zigbee stack does not start»), радио нужна
   другая прошивка: сообщение говорит какая (для платы Thread BR:
   [её раздел «Если что-то не так»](thread-br-board.ru.md#если-что-то-не-так)).
 - Подключите устройства: нажмите **Permit join** в веб-интерфейсе или

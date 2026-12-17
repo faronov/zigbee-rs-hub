@@ -159,7 +159,7 @@ reads the token on the USB console (`token`) or in the web UI.
 - Create the Zigbee network: a fresh hub has none. Click **Create
   network** on the Network card (Devices page) or use Settings › New
   network; until then *Permit join* answers "there is no Zigbee network
-  yet". If the card says "The radio cannot run a Zigbee network", the
+  yet". If the card says the radio's firmware does not fit it ("…its Zigbee stack does not start"), the
   radio needs other firmware: the message says which (for the Thread BR
   board: [its troubleshooting](thread-br-board.md#troubleshooting)).
 - Pair your devices: click **Permit join** in the web UI, or press the
