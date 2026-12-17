@@ -53,6 +53,20 @@ CI* (or *: Hub release*), or comments on the open one, with the failed
 jobs; the next green run closes it (`tools/ci-main-report.sh`). Fix `main`
 first: a pull request may have skipped the job that fails.
 
+## Image sizes
+
+Each image job writes a size record per image (`tools/size-report.py
+--record`: the app image's bytes, its slot, the reserve CI keeps free in
+it, the image bytes of every ESP-IDF component and Rust crate) and uploads
+it as the artifact `size-<job>`. When a run builds an image, the job
+*Firmware size against the base* compares its records with those of the
+base commit's run on `main` (the newest `main` run with records when that
+run has none) and puts the table in its job summary. For each image it
+shows base and head bytes, the change, what is left in the slot and above
+the reserve, and the owners that changed most. On a pull request from
+this repository it also writes the table as one comment, updated on each
+run. A skipped image job leaves its image out.
+
 ## Changing the rules
 
 `tools/ci-changes.py` holds them (`CI_RULES`, `S31_INPUTS`,
