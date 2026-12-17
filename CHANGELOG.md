@@ -64,7 +64,8 @@ install instructions and the list of merged pull requests. A pre-release
   sides, rotations with the angle, the side up as a sensor; the T1 Pro's
   operation mode) resolve to their definitions instead of the generic
   tier. Older hubs refuse these definitions and keep the devices generic,
-  as before.
+  as before; so does the ZB-GW03 image (`zrh-gw03`), which leaves these
+  helpers out for lack of flash.
 - **No more `jammed` lock on Xiaomi sensors**: the generic tier makes a
   lock from Door Lock only if the device's lock state is not refused, and
   for a Xiaomi device only if it answered it; otherwise the cluster is

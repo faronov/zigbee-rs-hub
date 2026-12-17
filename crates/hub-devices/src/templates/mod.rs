@@ -459,8 +459,10 @@ pub(crate) enum TExpr {
     /// `state.detection_interval` (else this) + 2.
     Interval(u8),
     /// Battery % of mV on a linear curve.
+    #[cfg(not(feature = "no-lumi-motion"))]
     BatteryLinear(u16, u16),
-    /// Lumi vibration sensors ([`lumi::Vib`]).
+    /// Lumi vibration sensors and cubes ([`lumi::Vib`]).
+    #[cfg(not(feature = "no-lumi-motion"))]
     Vib(lumi::Vib),
 }
 
@@ -471,6 +473,7 @@ impl std::fmt::Debug for TExpr {
 }
 
 impl crate::expr::Expression for TExpr {
+    #[cfg(not(feature = "no-lumi-motion"))]
     fn keeps(&self) -> bool {
         matches!(self, Self::Vib(_))
     }
@@ -502,10 +505,12 @@ impl crate::expr::Expression for TExpr {
                 let i = c.env.state("detection_interval").as_f64();
                 Value::Float(i.unwrap_or(f64::from(*d)) + 2.0)
             }
+            #[cfg(not(feature = "no-lumi-motion"))]
             Self::BatteryLinear(lo, hi) => x.map_or(Value::Null, |x| {
                 let b = crate::model::BatteryCurve::Linear(f64::from(*lo), f64::from(*hi));
                 Value::Float(b.percent(x))
             }),
+            #[cfg(not(feature = "no-lumi-motion"))]
             Self::Vib(v) => v.eval(c),
         }
     }
@@ -517,8 +522,13 @@ impl crate::expr::Expression for TExpr {
 pub const REVISION: u32 = fold(CODE, &[tuya::NAMES, lumi::NAMES]);
 
 /// Bumped when the templates implement more under the same names (an
-/// expose, an argument value).
-const CODE: u32 = 2;
+/// expose, an argument value); another in the builds without the Lumi
+/// vibration sensors and cubes (`no-lumi-motion`).
+const CODE: u32 = if cfg!(feature = "no-lumi-motion") {
+    0x102
+} else {
+    2
+};
 
 /// Whether `name`, a feature a definition requires, is an item of a family
 /// template this build implements (`template.tuya.<item>`,

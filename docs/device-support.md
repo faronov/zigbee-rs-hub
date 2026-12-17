@@ -4679,7 +4679,10 @@ count.
   `action_mode`/`scene_mode`, sent when the cube is next heard from — zhc
   waits for its hourly 0x00F7 report, so throw it or press LINK). A value
   a report does not carry (a tilt for `vibration`, a zero strength, a
-  shake for `side`) leaves the state as it was, as in zhc. Not
+  shake for `side`) leaves the state as it was, as in zhc. These
+  (`templates/lumi/motion.rs`, about 4 KB of an image) are left out of
+  `zrh-gw03` (hub-devices `no-lumi-motion`, for its 128 KiB of free slot):
+  there their definitions are refused and the devices run generic. Not
   implemented: lights, curtains, locks, alarms, the settings old models
   write as Basic 0xFFF0 frames, the old wall switches' hold and release
   (QBKG03/04/11/21/22LM).
