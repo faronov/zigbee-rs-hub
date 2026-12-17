@@ -1,5 +1,5 @@
 [English](lite-edition.md) | **Русский**
-<!-- source: lite-edition.md sha256:5c728003fd75 -->
+<!-- source: lite-edition.md sha256:c472c82482b3 -->
 
 # Lite-редакция (классический ESP32 с 4 MB без PSRAM)
 
