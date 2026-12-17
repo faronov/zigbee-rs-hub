@@ -1227,3 +1227,309 @@ fn opple_buttons_without_their_descriptors() {
     hub.on_aps_indication(pv, T0 + 300_000);
     assert_eq!(events(&mut hub, &uid), ["button_3_single"]);
 }
+
+const VIB: u64 = 0x0015_8d00_00cc_0007;
+const VIB_ID: &str = "zb:00158d0000cc0007";
+
+/// The values of zhc 26.143.0's `lumi_vibration_analog` for accelerometer
+/// reports (DoorLock 0x0508): x, y, z, then `angle_x`, `angle_y`,
+/// `angle_z`.
+const AXES: [[i64; 6]; 7] = [
+    [0, 0, 1000, 0, 0, 90],
+    [12, -40, 1010, 1, -2, 88],
+    [-1000, 5, 3, -90, 0, 0],
+    [700, 700, 10, 45, 45, 1],
+    [-3, -1024, -17, 0, -89, -1],
+    [500, -866, 0, 30, -60, 0],
+    [1, 1, 1, 35, 35, 35],
+];
+
+/// Aqara DJT11LM (`lumi_vibration_analog`, `lumi_vibration_sensitivity`,
+/// `lumi_basic`) as zhc 26.143.0 converts its reports: DoorLock 0x0055
+/// actions, `vibration` cleared 90 s after the last vibration (not after
+/// a tilt or drop), strength from 0x0505, the axes and their angles from
+/// 0x0508; the sensitivity written to Basic 0xFF0D with the Lumi
+/// manufacturer code when the sleepy sensor is next heard from. Its Door
+/// Lock cluster makes no lock.
+#[test]
+fn djt11lm_vibration_strength_axes_and_sensitivity() {
+    let mut hub = hub_of(&[include_str!("fixtures/aqara-djt11lm.yaml")]);
+    let mut sim = Sim::default();
+    sim.devices.push(
+        SimDevice::new(VIB, 0x6107, LogicalType::EndDevice, false, 0x115F)
+            .endpoint(
+                1,
+                0x0104,
+                0x000A,
+                &[0x0000, 0x0003, 0x0019, 0x0101],
+                &[0x0000, 0x0004, 0x0003, 0x0005, 0x0019, 0x0101],
+            )
+            .basic("LUMI", "lumi.vibration.aq1", 0x03),
+    );
+    sim.join(&mut hub, VIB, T0);
+    assert_eq!(layer(&hub, VIB_ID), "aqara/djt11lm");
+    let k = keys(&hub, VIB_ID);
+    for want in [
+        "action",
+        "vibration",
+        "strength",
+        "x_axis",
+        "y_axis",
+        "z_axis",
+        "angle_x",
+        "angle_y",
+        "angle_z",
+        "sensitivity",
+        "battery",
+        "voltage",
+        "device_temperature",
+    ] {
+        assert!(k.iter().any(|x| x == &format!("1:{want}")), "{want}: {k:?}");
+    }
+    assert!(!k.iter().any(|x| x.contains("lock")), "{k:?}");
+    let s = sim.dev(VIB).clone();
+    let uid = format!("{VIB_ID}:1:action");
+    let u = |k: &str| format!("{VIB_ID}:1:{k}");
+    let lock = |tsn, attr, v: TypedValue| report(&s, 1, 0x0101, None, tsn, &[(attr, v)]);
+    let n16 = |v| TypedValue::uint(ZclType::U16, v);
+    hub.drain_events();
+    let t = T0 + 10_000;
+    hub.on_aps_indication(lock(1, 0x0055, n16(1)), t);
+    assert_eq!(state(&hub, &u("vibration")), json!(true));
+    hub.on_aps_indication(lock(2, 0x0055, n16(2)), t + 30_000);
+    hub.on_aps_indication(lock(3, 0x0055, n16(3)), t + 40_000);
+    assert_eq!(events(&mut hub, &uid), ["vibration", "tilt", "drop"]);
+    hub.tick(t + 89_999);
+    assert_eq!(state(&hub, &u("vibration")), json!(true));
+    hub.tick(t + 90_000);
+    assert_eq!(state(&hub, &u("vibration")), json!(false));
+
+    let n32 = |v| TypedValue::uint(ZclType::U32, v);
+    hub.on_aps_indication(lock(4, 0x0505, n32(0x0012_3400)), t + 100_000);
+    assert_eq!(state(&hub, &u("strength")), json!(13330));
+    hub.on_aps_indication(lock(5, 0x0505, n32(0x0A0B_0C0D)), t + 101_000);
+    assert_eq!(state(&hub, &u("strength")), json!(3083));
+    // zhc publishes nothing for a zero.
+    hub.on_aps_indication(lock(6, 0x0505, n32(0)), t + 102_000);
+    assert_eq!(state(&hub, &u("strength")), json!(3083));
+    let names = [
+        "x_axis", "y_axis", "z_axis", "angle_x", "angle_y", "angle_z",
+    ];
+    for (i, v) in AXES.iter().enumerate() {
+        let raw = (0..3).fold(0u64, |r, k| r | u64::from(v[k] as i16 as u16) << (16 * k));
+        let tv = TypedValue::uint(ZclType::U48, raw);
+        hub.on_aps_indication(lock(10 + i as u8, 0x0508, tv), t + 110_000 + i as u64);
+        for (n, want) in names.iter().zip(v) {
+            assert_eq!(state(&hub, &u(n)), json!(want), "{n} of {v:?}");
+        }
+    }
+
+    // Sensitivity: queued for the sleepy sensor, written with the Lumi
+    // manufacturer code at its next frame.
+    let t = t + 200_000;
+    hub.entity_command(&u("sensitivity"), "set_value", &json!({"value": 21}), t)
+        .unwrap();
+    sim.run(&mut hub, t);
+    let sens = |sim: &mut Sim| {
+        sim.dev(VIB)
+            .writes
+            .iter()
+            .filter(|w| (w.1, w.2) == (0x0000, 0xFF0D))
+            .map(|w| (w.3, w.4.value.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert!(sens(&mut sim).is_empty(), "it waits for the sensor");
+    hub.on_aps_indication(lock(30, 0x0055, n16(1)), t + 60_000);
+    sim.run(&mut hub, t + 60_000);
+    assert_eq!(sens(&mut sim), [(Some(0x115F), ZclValue::Uint(21))]);
+}
+
+/// Aqara DJT12LM (`lumi_vibration`, `lumi_battery`): shake and triple
+/// strike from IAS Zone 0x002D, a triple strike from Multistate
+/// presentValue 1, movement from 0xFCC0 0x0118; battery from the 0x00F7
+/// struct's voltage on the helper's curve (2850–3000 mV).
+#[test]
+fn djt12lm_actions_and_battery() {
+    const T1: u64 = 0x0015_8d00_00cc_0008;
+    let id = "zb:00158d0000cc0008";
+    let mut hub = hub_of(&[include_str!("fixtures/aqara-djt12lm.yaml")]);
+    let mut sim = Sim::default();
+    sim.devices.push(
+        SimDevice::new(T1, 0x6108, LogicalType::EndDevice, false, 0x115F)
+            .endpoint(
+                1,
+                0x0104,
+                0x0402,
+                &[0x0000, 0x0001, 0x0003, 0x0012, 0x0500, 0xFCC0],
+                &[0x0003, 0x0019],
+            )
+            .basic("LUMI", "lumi.vibration.agl01", 0x03),
+    );
+    sim.join(&mut hub, T1, T0);
+    assert_eq!(layer(&hub, id), "aqara/djt12lm");
+    let s = sim.dev(T1).clone();
+    let uid = format!("{id}:1:action");
+    hub.drain_events();
+    let n = |ty, v| TypedValue::uint(ty, v);
+    let t = T0 + 10_000;
+    for (k, (c, a, v)) in [
+        (0x0500, 0x002D, 1),
+        (0x0500, 0x002D, 2),
+        (0x0012, 0x0055, 1),
+        (0x0012, 0x0055, 0),
+        (0xFCC0, 0x0118, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mfr = (c == 0xFCC0).then_some(0x115F);
+        let ind = report(&s, 1, c, mfr, k as u8 + 1, &[(a, n(ZclType::U8, v))]);
+        hub.on_aps_indication(ind, t + k as u64 * 1000);
+    }
+    assert_eq!(
+        events(&mut hub, &uid),
+        ["shake", "triple_strike", "triple_strike", "movement"]
+    );
+    // 0x00F7: tag 1 voltage 2955 mV.
+    let f7 = vec![0x01, 0x21, 0x8B, 0x0B];
+    let v = TypedValue::new(ZclType::OCTET_STR, ZclValue::Octets(f7));
+    hub.on_aps_indication(
+        report(&s, 1, 0xFCC0, Some(0x115F), 9, &[(0x00F7, v)]),
+        t + 9000,
+    );
+    assert_eq!(state(&hub, &format!("{id}:1:voltage")), json!(2955));
+    assert_eq!(state(&hub, &format!("{id}:1:battery")), json!(70.0));
+}
+
+const CUBE: u64 = 0x0015_8d00_00cc_0009;
+const CUBE_ID: &str = "zb:00158d0000cc0009";
+
+/// A cube on endpoints 1 (Basic), 2 (Multistate Input) and 3 (Analog
+/// Input).
+fn cube_dev(model: &str) -> SimDevice {
+    SimDevice::new(CUBE, 0x6109, LogicalType::EndDevice, false, 0x115F)
+        .endpoint(1, 0x0104, 0x5F01, &[0x0000, 0x0003, 0x0019, 0x0012], &[])
+        .endpoint(2, 0x0104, 0x5F02, &[0x0003, 0x0012], &[0x0004, 0x0003])
+        .endpoint(3, 0x0104, 0x5F03, &[0x0003, 0x000C], &[0x0004, 0x0003])
+        .basic("LUMI", model, 0x03)
+}
+
+/// The presentValues of zhc 26.143.0's `lumi_action_multistate` vectors
+/// and what it gives for MFKZQ01LM and CTP-R01: action, `side`,
+/// `action_from_side`, `action_to_side` (`-1`: none; `""`: no action).
+const CUBE_PV: [(u64, [(&str, i64, i64, i64); 2]); 11] = [
+    (0, [("shake", -1, -1, -1), ("shake", -1, -1, -1)]),
+    (1, [("throw", -1, -1, -1), ("throw", -1, -1, -1)]),
+    (
+        2,
+        [("wakeup", -1, -1, -1), ("1_min_inactivity", -1, -1, -1)],
+    ),
+    (3, [("fall", -1, -1, -1), ("", -1, -1, -1)]),
+    (4, [("", -1, -1, -1), ("hold", -1, -1, -1)]),
+    (85, [("flip90", 5, 2, 5), ("flip90", 6, 3, -1)]),
+    (131, [("flip180", 3, -1, -1), ("flip180", 4, 3, -1)]),
+    (257, [("slide", 1, -1, -1), ("slide", 2, -1, -1)]),
+    (516, [("tap", 4, -1, -1), ("tap", 5, -1, -1)]),
+    (600, [("tap", 88, -1, -1), ("tap", 89, -1, -1)]),
+    (1030, [("tap", 518, -1, -1), ("flip_to_side", 7, -1, -1)]),
+];
+
+/// Aqara cubes MFKZQ01LM (`lumi_action_multistate`, `lumi_action_analog`,
+/// `lumi_basic`) and CTP-R01 (with `lumi_specific` and
+/// `lumi_cube_operation_mode`): the presentValue actions with their sides
+/// as zhc gives them, the side up kept by actions without one, rotations
+/// with their angle floored to 0.01; the T1 Pro's operation mode written
+/// to 0xFCC0 0x0148 with the Lumi manufacturer code.
+#[test]
+fn cube_actions_sides_and_rotation() {
+    for (m, model, file) in [
+        (
+            0,
+            "lumi.sensor_cube.aqgl01",
+            include_str!("fixtures/aqara-mfkzq01lm.yaml"),
+        ),
+        (
+            1,
+            "lumi.remote.cagl02",
+            include_str!("fixtures/aqara-ctp-r01.yaml"),
+        ),
+    ] {
+        let mut hub = hub_of(&[file]);
+        let mut sim = Sim::default();
+        sim.devices.push(cube_dev(model));
+        sim.join(&mut hub, CUBE, T0);
+        let s = sim.dev(CUBE).clone();
+        let k = keys(&hub, CUBE_ID);
+        assert!(k.iter().any(|x| x == "2:side"), "{k:?}");
+        let act = k.iter().find(|x| x.ends_with(":action")).unwrap().clone();
+        let uid = format!("{CUBE_ID}:{act}");
+        let side = format!("{CUBE_ID}:2:side");
+        hub.drain_events();
+        let mut t = T0 + 10_000;
+        let mut up = json!(null);
+        for (k, (pv, want)) in CUBE_PV.iter().enumerate() {
+            let tv = TypedValue::uint(ZclType::U16, *pv);
+            let ind = report(&s, 2, 0x0012, None, k as u8 + 1, &[(0x0055, tv)]);
+            hub.on_aps_indication(ind, t);
+            t += 1000;
+            let ev = fired(&hub.drain_events(), &uid);
+            let (a, sd, from, to) = want[m];
+            if a.is_empty() {
+                assert!(ev.is_empty(), "{model} {pv}: {ev:?}");
+                continue;
+            }
+            assert_eq!(ev.len(), 1, "{model} {pv}");
+            assert_eq!(ev[0].0, a, "{model} {pv}");
+            let at = |n: &str| ev[0].1.get(n).cloned().unwrap_or(json!(-1));
+            assert_eq!(
+                (at("side"), at("action_from_side"), at("action_to_side")),
+                (json!(sd), json!(from), json!(to)),
+                "{model} {pv}"
+            );
+            assert_eq!(at("action_side"), json!(to), "{model} {pv}");
+            if sd >= 0 {
+                up = json!(sd);
+            }
+            assert_eq!(state(&hub, &side), up, "{model} {pv}");
+        }
+        for (k, (v, a, angle)) in [
+            (-23.456f32, "rotate_left", -23.46),
+            (90.129, "rotate_right", 90.12),
+            (0.0, "rotate_right", 0.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tv = TypedValue::new(ZclType::SINGLE, ZclValue::Float(f64::from(v)));
+            let ind = report(&s, 3, 0x000C, None, 40 + k as u8, &[(0x0055, tv)]);
+            hub.on_aps_indication(ind, t);
+            t += 1000;
+            let ev = fired(&hub.drain_events(), &uid);
+            assert_eq!(ev.len(), 1);
+            assert_eq!(ev[0].0, a);
+            let got = ev[0].1["action_angle"].as_f64().unwrap();
+            assert!((got - angle).abs() < 1e-9, "{v}: {got}");
+        }
+        if m == 1 {
+            let mode = format!("{CUBE_ID}:1:operation_mode");
+            hub.entity_command(&mode, "select_option", &json!({"option": "scene_mode"}), t)
+                .unwrap();
+            let ind = report(
+                &s,
+                2,
+                0x0012,
+                None,
+                60,
+                &[(0x0055, TypedValue::uint(ZclType::U16, 0))],
+            );
+            hub.on_aps_indication(ind, t + 1000);
+            sim.run(&mut hub, t + 1000);
+            let w = &sim.dev(CUBE).writes;
+            assert!(
+                w.iter().any(|w| (w.1, w.2, w.3, &w.4.value)
+                    == (0xFCC0, 0x0148, Some(0x115F), &ZclValue::Uint(1))),
+                "{w:?}"
+            );
+        }
+    }
+}

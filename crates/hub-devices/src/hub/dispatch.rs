@@ -299,6 +299,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 decoded.push((i, p, v, flags));
             }
         }
+        decoded.retain(|w| !w.3.keep);
         let d = self.devices.get_mut(id).unwrap();
         if d.resolution.metering_zero_debounce {
             crate::templates::zero_debounce(d, &mut decoded, now);

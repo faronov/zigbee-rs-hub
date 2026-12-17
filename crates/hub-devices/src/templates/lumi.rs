@@ -40,15 +40,24 @@
 //!   switches, none on the button endpoints 4–6), `lumi_temperature` (the
 //!   generic temperature).
 //!
-//! Not implemented (the definition is refused): cubes, lights, curtains,
-//! locks, alarms, the settings old models write as Basic 0xFFF0 frames,
-//! the old wall switches' hold and release (QBKG03/04/11/21/22LM).
+//! - Vibration sensors and cubes (`Vib`): DJT11LM's Door Lock reports
+//!   (`lumi_vibration_analog`; `lumi_vibration_sensitivity` writes Basic
+//!   0xFF0D), DJT12LM's actions (`lumi_vibration`) and battery
+//!   (`lumi_battery`: the 0x00F7 struct on its own curve), the cubes'
+//!   presentValue actions with their sides (`lumi_action_multistate`),
+//!   rotations (`lumi_action_analog`) and CTP-R01's operation mode.
+//!
+//! Not implemented (the definition is refused): lights, curtains, locks,
+//! alarms, the settings old models write as Basic 0xFFF0 frames, the old
+//! wall switches' hold and release (QBKG03/04/11/21/22LM).
 
 use serde_json::Value as J;
 
 use super::{Cx, K, Row, TExpr, build, cat, h, lab, tx};
 use crate::expr::Value;
-use crate::model::{AttrTiming, Binding, Codec, ConfigureOp, StateClass, TriggerSource};
+use crate::model::{
+    Access, AttrTiming, Binding, Codec, ConfigureOp, EventSel, StateClass, Trigger, TriggerSource,
+};
 use crate::zcl::ZclType;
 
 const LUMI: u16 = 0xFCC0;
@@ -230,6 +239,17 @@ const ROWS: &[(u32, Row)] = &[
             false,
         ),
     ),
+    (
+        h("lumi_cube_operation_mode"),
+        (
+            "operation_mode",
+            K::Select(&[(0, "action_mode"), (1, "scene_mode")]),
+            LUMI,
+            0x0148,
+            U8,
+            true,
+        ),
+    ),
     // R_CONSUMER
     (
         0,
@@ -338,14 +358,52 @@ const ROWS: &[(u32, Row)] = &[
             true,
         ),
     ),
+    // R_VIB: `lumi_vibration_analog` (DoorLock, [`Vib`] in this order),
+    // `lumi_vibration_sensitivity`, a cube's side.
+    (
+        0,
+        (
+            "vibration",
+            K::Binary("vibration"),
+            LOCK,
+            0x0055,
+            U16,
+            false,
+        ),
+    ),
+    (0, ("strength", K::Sensor("", ""), LOCK, 0x0505, U32, false)),
+    (0, ("x_axis", K::Sensor("", ""), LOCK, 0x0508, U48, false)),
+    (0, ("y_axis", K::Sensor("", ""), LOCK, 0x0508, U48, false)),
+    (0, ("z_axis", K::Sensor("", ""), LOCK, 0x0508, U48, false)),
+    (0, ("angle_x", K::Sensor("", "°"), LOCK, 0x0508, U48, false)),
+    (0, ("angle_y", K::Sensor("", "°"), LOCK, 0x0508, U48, false)),
+    (0, ("angle_z", K::Sensor("", "°"), LOCK, 0x0508, U48, false)),
+    (
+        0,
+        (
+            "sensitivity",
+            K::Number(1.0, 21.0, ""),
+            0x0000,
+            0xFF0D,
+            U8,
+            true,
+        ),
+    ),
+    (0, ("side", K::Sensor("", ""), 0x0012, 0x0055, U16, false)),
 ];
 
 const R_POM: usize = 1;
-const R_CONSUMER: usize = 18;
-const R_POB: usize = 19;
-const R_OPERATION: usize = 20;
-const R_BASIC_MODE: usize = 22;
-const R_OCCUPANCY: usize = 25;
+const R_CONSUMER: usize = 19;
+const R_POB: usize = 20;
+const R_OPERATION: usize = 21;
+const R_BASIC_MODE: usize = 23;
+const R_OCCUPANCY: usize = 26;
+const R_VIB: usize = 29;
+
+const LOCK: u16 = 0x0101;
+const U16: ZclType = ZclType::U16;
+const U32: ZclType = ZclType::U32;
+const U48: ZclType = ZclType::U48;
 
 /// The helpers that are not one row of [`ROWS`], in the order [`feature`]
 /// matches them; from `lumi_action_on` on, Opple remotes' commands in
@@ -367,6 +425,11 @@ const HELPERS: &[u32] = &[
     h("lumi_action_multistate"),
     h("lumi_action"),
     h("lumi_action_wxkg01_lm"),
+    h("lumi_vibration_analog"),
+    h("lumi_vibration_sensitivity"),
+    h("lumi_action_analog"),
+    h("lumi_vibration"),
+    h("lumi_battery"),
     h("lumi_action_on"),
     h("lumi_action_off"),
     h("lumi_action_step"),
@@ -584,6 +647,7 @@ pub(crate) const NAMES: u32 = {
     }
     x = super::fold(x, METER_ARGS);
     x = super::fold(x, ON_OFF_ARGS);
+    x = super::fold(x, &[H_CURVE]);
     super::fold(x, ACTION_ARGS)
 };
 
@@ -607,6 +671,7 @@ const ACTION_ARGS: &[u32] = &[
 ];
 
 const H_POM: u32 = h("lumi_switch_power_outage_memory");
+const H_CURVE: u32 = h("voltageToPercentage");
 const H_CLICK: u32 = h("lumi_switch_click_mode");
 const H_OPERATION: u32 = h("operationMode");
 const H_LOCK: u32 = h("lockRelay");
@@ -698,10 +763,8 @@ pub(crate) fn feature<'a>(cx: &mut Cx<'a>, f: &str, p: &'a J) -> bool {
                 cx.add(e);
             }
         }
+        13 if fl & CUBE != 0 => cube(cx, m == "CTP-R01"),
         13 => {
-            if fl & CUBE != 0 {
-                return false;
-            }
             cx.provide(&["action"]);
             let mut acts = lab(MULTI);
             if fl & SHAKE != 0 {
@@ -737,9 +800,245 @@ pub(crate) fn feature<'a>(cx: &mut Cx<'a>, f: &str, p: &'a J) -> bool {
             let n = AttrTiming::Now;
             clicks(cx, buttons(0), COUNT_8000, n, &lab(CLICKS), Some("many"));
         }
+        16 => {
+            let acts = lab(&[(1, "vibration"), (2, "tilt"), (3, "drop")]);
+            cx.on_label(attr(LOCK, 0x0055), acts, ("", ""), None);
+            for (k, r) in ROWS[R_VIB..R_VIB + 8].iter().enumerate() {
+                let v = match k {
+                    0 => Vib::On,
+                    1 => Vib::Strength,
+                    _ => Vib::Axis(k as u8 - 2),
+                };
+                let mut e = reported(&r.1, v);
+                if k == 0 {
+                    // zhc's 90 s: no detection interval on this model.
+                    e.reset_after = Some(tx(TExpr::Interval(88)));
+                }
+                cx.add(e);
+            }
+        }
+        17 => {
+            // Written only (zhc keeps what it wrote); a sleepy device gets it
+            // when next heard from.
+            let mut e = build(&ROWS[R_VIB + 8].1, None);
+            e.value.access = Some(Access {
+                read: false,
+                write: true,
+                report: false,
+            });
+            cx.add(e);
+        }
+        18 if fl & CUBE != 0 => {
+            let a = cx.action_entity();
+            a.event_types
+                .extend(["rotate_left", "rotate_right"].map(String::from));
+            a.triggers.push(Trigger {
+                source: attr(0x000C, 0x0055),
+                when: None,
+                event: EventSel::Expr(tx(TExpr::Vib(Vib::Rotate(0)))),
+                attrs: vec![("action_angle".into(), tx(TExpr::Vib(Vib::Rotate(1))))],
+            });
+            cx.provide(&["action_angle"]);
+        }
+        18 => return false,
+        19 => {
+            let ias = lab(&[(1, "shake"), (2, "triple_strike")]);
+            cx.on_label(attr(0x0500, 0x002D), ias, ("", ""), None);
+            let strike = lab(&[(1, "triple_strike")]);
+            cx.on_label(attr(0x0012, 0x0055), strike, ("", ""), None);
+            let movement = lab(&[(1, "movement")]);
+            cx.on_label(attr(LUMI, 0x0118), movement, ("", ""), None);
+        }
+        20 => {
+            // zhc `lumiBattery` with its defaults: tag 1 of the 0x00F7
+            // struct, the battery from it on the curve given.
+            cx.args(f, p, &[H_CURVE]);
+            let c = p.get("voltageToPercentage");
+            let n = |k: &str| c.and_then(|c| c.get(k)).and_then(J::as_u64);
+            match (n("min"), n("max")) {
+                (Some(lo), Some(hi)) => cx.curve = Some((lo as u16, hi as u16)),
+                _ => cx.lack("lumi_battery.voltageToPercentage"),
+            }
+            cx.flags |= SPECIFIC;
+        }
         _ => {}
     }
     true
+}
+
+/// A report trigger on any endpoint.
+fn attr(cluster: u16, attr: u16) -> TriggerSource {
+    TriggerSource::Attr {
+        ep: None,
+        cluster,
+        attr,
+        timing: AttrTiming::Now,
+    }
+}
+
+/// The entity of a [`Row`] from the device's reports only (zhc reads
+/// none), its value [`Vib`] `v`.
+fn reported(r: &Row, v: Vib) -> crate::model::EntityDef {
+    let mut e = build(r, None);
+    e.value.access = Some(Access {
+        read: false,
+        write: false,
+        report: true,
+    });
+    e.value.transforms.from = Some(tx(TExpr::Vib(v)));
+    e
+}
+
+/// zhc `lumi_action_multistate` of the cubes (MFKZQ01LM; `pro`: CTP-R01):
+/// the action with its sides, and the side up as a sensor.
+fn cube(cx: &mut Cx<'_>, pro: bool) {
+    let types: &[&str] = if pro {
+        &["1_min_inactivity", "hold", "flip_to_side"]
+    } else {
+        &["wakeup", "fall"]
+    };
+    let common = ["shake", "throw", "tap", "slide", "flip180", "flip90"];
+    let a = cx.action_entity();
+    a.event_types
+        .extend(common.iter().chain(types).map(|t| t.to_string()));
+    let side = |f| tx(TExpr::Vib(Vib::Cube(f, pro)));
+    a.triggers.push(Trigger {
+        source: attr(0x0012, 0x0055),
+        when: None,
+        event: EventSel::Expr(side(0)),
+        attrs: vec![
+            ("side".into(), side(1)),
+            ("action_side".into(), side(3)),
+            ("action_from_side".into(), side(2)),
+            ("action_to_side".into(), side(3)),
+        ],
+    });
+    let mut e = reported(&ROWS[R_VIB + 9].1, Vib::Cube(4, pro));
+    // Both cubes report their actions from endpoint 2 (endpoint 1 has the
+    // cluster as well).
+    e.ep = Some(2);
+    e.state_class = None;
+    cx.add(e);
+    cx.provide(&["action_side", "action_from_side", "action_to_side"]);
+}
+
+/// Values of the vibration sensor DJT11LM and the cubes ([`TExpr::Vib`]),
+/// as zhc `lumi_vibration_analog`, `lumi_action_multistate` and
+/// `lumi_action_analog` give them.
+#[derive(Clone, Copy)]
+pub(crate) enum Vib {
+    /// DoorLock 0x0055: `true` for a vibration (1). A `null` here leaves
+    /// the state as it was ([`TExpr`] `keeps`).
+    On,
+    /// DoorLock 0x0505: its bytes 1 and 2, swapped; 0: unchanged.
+    Strength,
+    /// DoorLock 0x0508 (x, y, z: signed 16-bit): axis 0–2, or the angle
+    /// of axis 3–5 to the plane of the others in whole degrees.
+    Axis(u8),
+    /// Multistate presentValue of a cube (`true`: CTP-R01): the action
+    /// (0), its side (1), from side (2), to side (3); the side up,
+    /// unchanged when the action has none (4).
+    Cube(u8, bool),
+    /// Analog presentValue of a cube: `rotate_left` or `rotate_right` (0),
+    /// the angle floored to 0.01 (1).
+    Rotate(u8),
+}
+
+impl Vib {
+    pub(crate) fn eval(self, c: &crate::expr::ExprCtx<'_>) -> Value {
+        let Some(x) = c.x.as_f64() else {
+            return Value::Null;
+        };
+        let v = x as i64;
+        match self {
+            Self::On if v == 1 => Value::Bool(true),
+            Self::On => Value::Null,
+            Self::Strength if v == 0 => Value::Null,
+            Self::Strength => Value::Int(((v >> 8) & 0xFF) << 8 | ((v >> 16) & 0xFF)),
+            Self::Axis(n) => axis(v, n),
+            Self::Cube(f, pro) => {
+                let (act, sides) = cube_action(v, pro);
+                match f {
+                    0 => act.map_or(Value::Null, |a| Value::Str(a.into())),
+                    _ => {
+                        let s = sides[usize::from(f % 4).saturating_sub(1)];
+                        if s < 0 { Value::Null } else { Value::Int(s) }
+                    }
+                }
+            }
+            Self::Rotate(0) => Value::Str(
+                if x < 0.0 {
+                    "rotate_left"
+                } else {
+                    "rotate_right"
+                }
+                .into(),
+            ),
+            Self::Rotate(_) => Value::Float((x * 100.0).floor() / 100.0),
+        }
+    }
+}
+
+/// A cube's presentValue: the action, its side, from side and to side
+/// (-1: none).
+fn cube_action(v: i64, pro: bool) -> (Option<&'static str>, [i64; 3]) {
+    let o = i64::from(pro);
+    let (a, s, from, to) = match v {
+        0 => ("shake", -1, -1, -1),
+        1 => ("throw", -1, -1, -1),
+        2 if pro => ("1_min_inactivity", -1, -1, -1),
+        2 => ("wakeup", -1, -1, -1),
+        3 if !pro => ("fall", -1, -1, -1),
+        4 if pro => ("hold", -1, -1, -1),
+        1024.. if pro => ("flip_to_side", v - 1023, -1, -1),
+        512.. => ("tap", v - 512 + o, -1, -1),
+        256.. => ("slide", v - 256 + o, -1, -1),
+        128.. if pro => ("flip180", v - 127, 134 - v, -1),
+        128.. => ("flip180", v - 128, -1, -1),
+        64.. if pro => ("flip90", v % 8 + 1, (v - 64) / 8 + 1, -1),
+        64.. => ("flip90", v % 8, (v - 64) / 8, v % 8),
+        _ => return (None, [-1; 3]),
+    };
+    (Some(a), [s, from, to])
+}
+
+/// tan² of 0.5°, 1.5° … 44.5°, scaled by 2³²: the rounding bounds of
+/// whole degrees up to 45°.
+const TAN2: [u32; 45] = [
+    327097, 2945070, 8187401, 16066898, 26602850, 39821136, 55754357, 74442006, 95930679,
+    120274326, 147534539, 177780886, 211091301, 247552511, 287260534, 330321222, 376850887,
+    426976985, 480838888, 538588742, 600392420, 666430588, 736899888, 812014254, 892006382,
+    977129364, 1067658518, 1163893420, 1266160189, 1374814034, 1490242117, 1612866760, 1743149058,
+    1881592943, 2028749776, 2185223529, 2351676669, 2528836829, 2717504395, 2918561175, 3132980289,
+    3361837520, 3606324354, 3867763000, 4147623765,
+];
+
+/// Axis `n` of an accelerometer report (3–5: zhc's
+/// `round(atan(a / sqrt(b² + c²)))` in degrees, in integers: the squares
+/// compared with [`TAN2`]).
+fn axis(v: i64, n: u8) -> Value {
+    let a = |i: u8| i64::from((v >> (16 * (i % 3))) as u16 as i16);
+    if n < 3 {
+        return Value::Int(a(n));
+    }
+    let s = a(n);
+    let num = (s * s) as u64;
+    let den = (a(n + 1).pow(2) + a(n + 2).pow(2)) as u64;
+    if num == 0 && den == 0 {
+        return Value::Null;
+    }
+    // Whole degrees below 45 of atan(sqrt(p / q)), p <= q.
+    let deg = |p: u64, q: u64| {
+        TAN2.iter()
+            .filter(|&&t| p << 32 >= q * u64::from(t))
+            .count() as i64
+    };
+    let d = if num <= den {
+        deg(num, den)
+    } else {
+        90 - deg(den, num)
+    };
+    Value::Int(if s < 0 { -d } else { d })
 }
 
 /// zhc `lumi.modernExtend.lumiOnOff`.
@@ -844,7 +1143,7 @@ pub(crate) fn finish(cx: &mut Cx<'_>) {
         cx.add(build(&ROWS[R_CONSUMER].1, None));
     }
     let (fl, _) = model(&cx.d.model);
-    let battery = cx.d.device.battery.is_some();
+    let battery = cx.d.device.battery.is_some() || cx.curve.is_some();
     for &(key, tag, k, div, from) in TAGS {
         let given = cx.provided.iter().any(|p| p == key);
         let fits = match tag {
@@ -873,10 +1172,11 @@ pub(crate) fn finish(cx: &mut Cx<'_>) {
         if div != 0 {
             t.div = Some(f64::from(div));
         }
-        t.from = match from {
-            1 => Some(tx(TExpr::Battery)),
-            2 => Some(tx(TExpr::Less1)),
-            3 => Some(tx(TExpr::Count16)),
+        t.from = match (from, cx.curve) {
+            (1, Some((lo, hi))) => Some(tx(TExpr::BatteryLinear(lo, hi))),
+            (1, None) => Some(tx(TExpr::Battery)),
+            (2, _) => Some(tx(TExpr::Less1)),
+            (3, _) => Some(tx(TExpr::Count16)),
             _ => None,
         };
         if from >= 2 || tag == 149 {
@@ -888,5 +1188,57 @@ pub(crate) fn finish(cx: &mut Cx<'_>) {
         // Device temperature and power outage count: disabled by default.
         e.enabled = tag != 3 && tag != 5;
         cx.add(e);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The integer angles are zhc's `Math.round(atan(a / sqrt(b² + c²)))`
+    /// in degrees within 1° (exactly but for float rounding at the
+    /// half-degree bounds), over the whole signed 16-bit range.
+    #[test]
+    fn accelerometer_angles_match_zhc_within_a_degree() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            // Small values as often as large ones.
+            let v = (seed >> 16) as u16 as i16;
+            if seed & 1 == 0 {
+                v >> (seed >> 8 & 15)
+            } else {
+                v
+            }
+        };
+        let mut exact = 0;
+        let n = 200_000;
+        for _ in 0..n {
+            let (x, y, z) = (next(), next(), next());
+            if (x, y, z) == (0, 0, 0) {
+                continue;
+            }
+            let raw = i64::from(x as u16) | i64::from(y as u16) << 16 | i64::from(z as u16) << 32;
+            let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
+            let js = |a: f64, b: f64, c: f64| {
+                ((a / (b * b + c * c).sqrt()).atan().to_degrees() + 0.5).floor()
+            };
+            for (k, want) in [js(x, y, z), js(y, z, x), js(z, x, y)]
+                .into_iter()
+                .enumerate()
+            {
+                let Value::Int(got) = axis(raw, 3 + k as u8) else {
+                    panic!("{x} {y} {z}");
+                };
+                assert!(
+                    (got as f64 - want).abs() <= 1.0,
+                    "{x} {y} {z} {k}: {got} {want}"
+                );
+                exact += usize::from(got as f64 == want);
+            }
+        }
+        assert!(exact * 1000 >= 3 * n * 999, "{exact} of {}", 3 * n);
     }
 }

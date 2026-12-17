@@ -53,6 +53,23 @@ install instructions and the list of merged pull requests. A pre-release
   work on older hubs. A device without a definition may ask the on-demand
   catalog for up to two more shards (its model's lowercase and uppercase
   keys).
+- **Aqara vibration sensors and cubes run their definitions**
+  ([docs/device-support.md 17.4](docs/device-support.md#174-vendor-templates-c-tier)):
+  the `lumi` template implements Zigbee2MQTT's vibration and cube helpers,
+  so the DJT11LM (vibration, tilt and drop actions, `vibration` cleared
+  90 s after the last one, strength, the three axes and their angles,
+  sensitivity 1–21 written when the sleepy sensor next wakes), the T1
+  DJT12LM (shake, triple strike, movement, battery), the cube MFKZQ01LM
+  and the Cube T1 Pro CTP-R01 (shake, throw, tap, slide, flips with their
+  sides, rotations with the angle, the side up as a sensor; the T1 Pro's
+  operation mode) resolve to their definitions instead of the generic
+  tier. Older hubs refuse these definitions and keep the devices generic,
+  as before.
+- **No more `jammed` lock on Xiaomi sensors**: the generic tier makes a
+  lock from Door Lock only if the device's lock state is not refused, and
+  for a Xiaomi device only if it answered it; otherwise the cluster is
+  listed under `support_gaps` (the DJT11LM reports its vibrations on Door
+  Lock).
 - **Catalog banks can hold the Lumi and Tuya definitions the hub runs**
   ([docs/device-support.md 17.4](docs/device-support.md#174-vendor-templates-c-tier),
   "Catalog banks and older hubs"): `hub-devices` gets the example

@@ -756,7 +756,7 @@ successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 | 0x0204 Thermostat UI | | `keypad_lockout`: select config 0x0001; `temperature_display_mode`: select config 0x0000 | |
 | 0x0202 Fan Control | | `fan`: fan; FanMode 0x0000 {0 off, 1 low, 2 medium, 3 high, 4 on, 5 auto, 6 smart}, presets from FanModeSequence 0x0001 | |
 | 0x0102 Window Covering | | `cover`: cover; position from 0x0008 CurrentPositionLiftPercentage, tilt from 0x0009; commands 0x00 Up/Open, 0x01 Down/Close, 0x02 Stop, 0x05 Go To Lift Percentage, 0x08 Go To Tilt Percentage | HA position = 100 − ZCL percentage (ZCL 0 % = open); `invert: true` in a definition flips it for devices that report the other way |
-| 0x0101 Door Lock | | `lock`: lock; state 0x0000 LockState {0 not fully locked → jammed, 1 locked, 2 unlocked}; commands 0x00 Lock, 0x01 Unlock; `lock_event`: event from Operation Event Notification 0x20 | PIN management is out of scope for v1 |
+| 0x0101 Door Lock | LockState 0x0000 not refused (read at configure); a Xiaomi device's (manufacturer `LUMI`, code 0x115F or model `lumi.*`) must have answered it | `lock`: lock; state 0x0000 LockState {0 not fully locked → jammed, 1 locked, 2 unlocked}; commands 0x00 Lock, 0x01 Unlock; `lock_event`: event from Operation Event Notification 0x20 | PIN management is out of scope for v1. Xiaomi sensors report other things on Door Lock (the DJT11LM its vibrations): without the lock state the cluster is a support gap (5.6), not a lock that shows `jammed` |
 | 0x0702 Metering | | `energy`: sensor energy kWh, total_increasing, 0x0000 CurrentSummationDelivered (uint48) × Multiplier 0x0301 / Divisor 0x0302, unit from 0x0300 UnitOfMeasure (0 kWh; 1 m³ → gas/water volume); `power`: sensor power W from 0x0400 InstantaneousDemand (int24, same scaling, kW → W) if no 0x0B04 | |
 | 0x0B04 Electrical Measurement | | `power` W 0x050B ActivePower × 0x0604/0x0605; `voltage` V 0x0505 RMSVoltage × 0x0600/0x0601; `current` A 0x0508 RMSCurrent × 0x0602/0x0603; `power_factor` % 0x0510; `frequency` Hz 0x0300 × 0x0400/0x0401 | multipliers/divisors read once at configure and cached; definitions may fix them (`innr-sp120.yaml`) |
 | 0x0003 Identify | | `identify`: button identify, config | |
@@ -4655,9 +4655,33 @@ count.
   action (their definitions write event mode at configure);
   `lumi_set_event_mode` (configure writes 0xFCC0 0x0009 = 1),
   `lumi_prevent_reset` (a Basic 0xFFF0 reset announcement is answered),
-  `lumi_prevent_leave` (0x00FC false is written true). Not implemented:
-  cubes, lights, curtains, locks, alarms, the settings old models write as
-  Basic 0xFFF0 frames, the old wall switches' hold and release
+  `lumi_prevent_leave` (0x00FC false is written true);
+  the vibration sensor DJT11LM (`lumi_vibration_analog`: Door Lock 0x0055
+  `action` `vibration`/`tilt`/`drop`, `vibration` on and off 90 s after
+  the last vibration, `strength` from 0x0505 — its bytes 1 and 2 swapped —,
+  `x_axis`/`y_axis`/`z_axis` from 0x0508 and `angle_x`/`_y`/`_z`, zhc's
+  `round(atan(a / sqrt(b² + c²)))` in whole degrees computed in integers
+  (squares compared with a table of tan², no float trigonometry);
+  `lumi_vibration_sensitivity`: `sensitivity` 1–21 written to Basic
+  0xFF0D with the manufacturer code, queued for the sleepy sensor until
+  it is next heard from), the T1 vibration sensor DJT12LM
+  (`lumi_vibration`: `shake`/`triple_strike` from IAS Zone 0x002D,
+  `triple_strike` from presentValue 1, `movement` from 0xFCC0 0x0118;
+  `lumi_battery`: battery and voltage from the 0x00F7 struct on the
+  `voltageToPercentage` curve), the cubes MFKZQ01LM and CTP-R01
+  (`lumi_action_multistate`: zhc's presentValue actions — `shake`,
+  `throw`, `wakeup`/`1_min_inactivity`, `fall`/`hold`, `tap`, `slide`,
+  `flip180`, `flip90`, `flip_to_side` — with `side`, `action_from_side`,
+  `action_to_side`, `action_side` as event attributes and the side up as
+  the `side` sensor (endpoint 2, kept by actions without a side);
+  `lumi_action_analog`: `rotate_left`/`rotate_right` with `action_angle`
+  floored to 0.01; `lumi_cube_operation_mode`: 0xFCC0 0x0148
+  `action_mode`/`scene_mode`, sent when the cube is next heard from — zhc
+  waits for its hourly 0x00F7 report, so throw it or press LINK). A value
+  a report does not carry (a tilt for `vibration`, a zero strength, a
+  shake for `side`) leaves the state as it was, as in zhc. Not
+  implemented: lights, curtains, locks, alarms, the settings old models
+  write as Basic 0xFFF0 frames, the old wall switches' hold and release
   (QBKG03/04/11/21/22LM).
 
 Event triggers of these templates may listen to an attribute of Report
@@ -4675,8 +4699,8 @@ Coverage of zhc 26.143.0's generated definitions (hub-devices test
 `template_coverage`): of the 224 using `tuya`, 50 fully translated and 8
 partial run (166 refused: Tuya lights `tuya_light` 44, the legacy EF00
 helpers, covers, breakers' value converters, thermostats); of the 181
-using `lumi`, 94 and 6 run (81 refused: lights, curtains, TRVs, presence
-sensors, locks, alarms, cubes). App image cost (8 MB S3 image):
+using `lumi`, 98 and 6 run (77 refused: lights, curtains, TRVs, presence
+sensors, locks, alarms; 94 before the vibration and cube helpers). App image cost (8 MB S3 image):
 `tuya` with the template machinery ~14 KiB, `lumi` ~16 KiB more. A
 refusal of `template.tuya.<item>` or `template.lumi.<item>` saved by a hub
 whose templates had another revision (helper, argument and model names, by
@@ -4696,7 +4720,16 @@ per hub release):
 - A hub with the family refuses at load what the definition's template
   needs beyond its helpers (`template.<family>.<item>`), with the same
   outcome. Hubs 0.4.3 to 0.7.1 implement the same helpers
-  (`templates/lumi.rs` and `tuya.rs` have not changed since).
+  (`templates/lumi.rs` and `tuya.rs` did not change in between). The
+  next release adds `lumi_vibration_analog`, `lumi_vibration_sensitivity`,
+  `lumi_vibration`, `lumi_battery`, `lumi_action_analog`,
+  `lumi_cube_operation_mode` and the cubes' `lumi_action_multistate`
+  (DJT11LM, DJT12LM, MFKZQ01LM, CTP-R01): 0.4.3–0.7.1 refuse these four
+  definitions this way (`template.lumi.lumi_vibration_analog`, …, the
+  cubes' `template.lumi.lumi_action_multistate`) and keep their devices
+  where they were. No per-helper `requires` bit is needed for a new
+  helper: the family's bit gates hubs without the family, the load-time
+  check every hub with it.
 - The catalog build (faronov/zigbee-rs-definitions,
   `tools/catalog/build.py`) puts a fully translated template definition
   into the banks only if every helper it uses is in `catalog.yaml`

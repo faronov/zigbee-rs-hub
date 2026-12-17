@@ -242,6 +242,8 @@ pub(crate) struct Cx<'a> {
     missing: Vec<String>,
     /// The family's own notes.
     pub flags: u8,
+    /// A battery curve of the helpers' arguments (mV).
+    pub curve: Option<(u16, u16)>,
 }
 
 impl<'a> Cx<'a> {
@@ -315,6 +317,14 @@ impl<'a> Cx<'a> {
         self.provided.push(e.key.clone());
         self.x.entities.push(e);
     }
+    /// The `action` event entity the features build together.
+    pub fn action_entity(&mut self) -> &mut EntityDef {
+        self.action.get_or_insert_with(|| {
+            let mut e = EntityDef::new("action", Platform::Event);
+            e.device_class = Some("button".into());
+            e
+        })
+    }
     /// Adds a trigger to the `action` event entity whose event type is
     /// `<pre><label><post>` of a raw value ([`TExpr::Label`]: `other` for
     /// a value not in `map`), with its event types.
@@ -326,11 +336,7 @@ impl<'a> Cx<'a> {
         (pre, post): (&str, &str),
         other: Option<&str>,
     ) -> &mut Trigger {
-        let a = self.action.get_or_insert_with(|| {
-            let mut e = EntityDef::new("action", Platform::Event);
-            e.device_class = Some("button".into());
-            e
-        });
+        let a = self.action_entity();
         for l in map.iter().map(|m| m.1.as_str()).chain(other) {
             let ty = cat(pre, l, post);
             if !a.event_types.contains(&ty) {
@@ -452,6 +458,10 @@ pub(crate) enum TExpr {
     Lux,
     /// `state.detection_interval` (else this) + 2.
     Interval(u8),
+    /// Battery % of mV on a linear curve.
+    BatteryLinear(u16, u16),
+    /// Lumi vibration sensors ([`lumi::Vib`]).
+    Vib(lumi::Vib),
 }
 
 impl std::fmt::Debug for TExpr {
@@ -461,6 +471,9 @@ impl std::fmt::Debug for TExpr {
 }
 
 impl crate::expr::Expression for TExpr {
+    fn keeps(&self) -> bool {
+        matches!(self, Self::Vib(_))
+    }
     fn eval(&self, c: &ExprCtx<'_>) -> Value {
         let first = c.payload.and_then(|p| p.first()).map(|b| f64::from(*b));
         let x = c.x.as_f64();
@@ -489,6 +502,11 @@ impl crate::expr::Expression for TExpr {
                 let i = c.env.state("detection_interval").as_f64();
                 Value::Float(i.unwrap_or(f64::from(*d)) + 2.0)
             }
+            Self::BatteryLinear(lo, hi) => x.map_or(Value::Null, |x| {
+                let b = crate::model::BatteryCurve::Linear(f64::from(*lo), f64::from(*hi));
+                Value::Float(b.percent(x))
+            }),
+            Self::Vib(v) => v.eval(c),
         }
     }
 }
@@ -500,7 +518,7 @@ pub const REVISION: u32 = fold(CODE, &[tuya::NAMES, lumi::NAMES]);
 
 /// Bumped when the templates implement more under the same names (an
 /// expose, an argument value).
-const CODE: u32 = 1;
+const CODE: u32 = 2;
 
 /// Whether `name`, a feature a definition requires, is an item of a family
 /// template this build implements (`template.tuya.<item>`,
@@ -575,6 +593,7 @@ fn run<'a>(d: &'a Definition, t: &'a Template) -> Option<Cx<'a>> {
         ep_names: Vec::new(),
         missing: Vec::new(),
         flags: 0,
+        curve: None,
     };
     let feats = t.params.get("features").and_then(J::as_object);
     for (f, p) in feats.into_iter().flatten() {
