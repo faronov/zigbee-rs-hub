@@ -153,10 +153,11 @@ pub fn time_sync_payload(now_unix: i64, tz_offset_s: i64, epoch: TimeSync) -> Op
     Some(out)
 }
 
-/// mcuGatewayConnectionStatus (0x25) answer: `payloadSize` 1, status 1
-/// (connected).
-pub fn gateway_status_payload() -> Vec<u8> {
-    vec![0x01, 0x00, 0x01]
+/// mcuGatewayConnectionStatus (0x25): `payloadSize` is the request
+/// sequence, echoed verbatim before status 1 (connected).
+pub fn gateway_status_payload(request: &[u8]) -> Option<Vec<u8>> {
+    let [lo, hi, ..] = request else { return None };
+    Some(vec![*lo, *hi, 0x01])
 }
 
 /// MCU version byte → `a.b.c` (herdsman `mcuVersionResponse`).
