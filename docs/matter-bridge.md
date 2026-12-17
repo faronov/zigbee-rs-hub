@@ -246,7 +246,8 @@ added without the first one's help). The QR payload's discovery bit is
 address once it is up; SLAAC adds a routable one where the router
 advertises a prefix.
 
-The hub's own mDNS responder (`<host>.local`, `_http._tcp`) and
+The hub's own mDNS responder (`<host>.local`, `_http._tcp`,
+`_zigbee-rs-hub._tcp`) and
 rs-matter's share UDP 5353: both sockets have `SO_REUSEADDR` and lwIP
 (`LWIP_SO_REUSE_RXTOALL`) hands every multicast to both.
 

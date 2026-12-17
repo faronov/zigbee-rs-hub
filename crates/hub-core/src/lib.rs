@@ -20,7 +20,8 @@
 //!   opens and closes, the button press that guards its page, the phones'
 //!   connectivity checks it answers with its page (captive portal).
 //! - [`dns`]: the setup access point's captive DNS and the hub's own name
-//!   on the LAN by multicast DNS (`<host>.local`, `_http._tcp`), as bytes.
+//!   on the LAN by multicast DNS (`<host>.local`, `_http._tcp`,
+//!   `_zigbee-rs-hub._tcp`), as bytes.
 //! - [`link`]: the link button: a LAN client without the API token gets it
 //!   when someone at the hub holds its button (`hub/link/start`).
 //! - [`gecko`]: the Silicon Labs Gecko bootloader's UART XMODEM path to an

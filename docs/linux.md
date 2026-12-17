@@ -259,6 +259,36 @@ anew.
 - **Integration** ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)):
   host, port 8080 and the token, as for the ESP hubs.
 
+### Home Assistant discovery (Avahi)
+
+The daemon does not answer mDNS itself (the host's Avahi, when there is
+one, owns UDP 5353). On a host with Avahi a service file has it offer a
+standalone hub's API as the ESP hubs do (`_zigbee-rs-hub._tcp`,
+[device-support 15](device-support.md#15-boundary-to-a-home-assistant-integration)),
+and Home Assistant offers to add it; Avahi reads the file when it changes.
+`/etc/avahi/services/zigbee-rs-hub.service`:
+
+```xml
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">zrh-%h</name>
+  <service>
+    <type>_zigbee-rs-hub._tcp</type>
+    <port>8080</port>
+    <txt-record>id=COORDINATOR_IEEE</txt-record>
+    <txt-record>path=/api</txt-record>
+  </service>
+</service-group>
+```
+
+`port` is the daemon's `listen` port; `COORDINATOR_IEEE` its coordinator's
+IEEE address (`hub/info` `coordinator_ieee`, or the daemon's log at the
+start: `coordinator …`), so that the discovered hub and an entry added by
+address are one. Without the `id` line Home Assistant still offers the hub
+and takes the ID from it once the token is typed in (the daemon has no
+link button). Not for the add-on: the Supervisor's discovery announces it.
+
 ## Configuration
 
 Every key can be set in the configuration file (TOML; `.json`: a JSON
