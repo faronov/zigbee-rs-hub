@@ -975,7 +975,7 @@ hub, received cluster commands become one `action` event entity per device
 | 0x0005: 0x05 Recall scene | `recall_<scene id>` for the scene IDs listed by the definition, else `recall_scene` with attribute `scene` |
 | 0x0300: 0x4B Move color temp, 0x4C Step color temp, 0x0A Move to color temp | `color_temperature_move_up`/`_down`/`_stop`, `color_temperature_step_up`/`_down`, `color_temperature_move` |
 | 0x0102: 0x00, 0x01, 0x02 | `open`, `close`, `stop` |
-| 0x0006 of a Tuya device (`_TZ…`, `_TYZB…`): 0xFD, payload 0 / 1 / 2 | `single`, `double`, `hold`; with several button endpoints `<ep>_single`, … (zhc's `tuya.fz.on_off_action`) |
+| 0x0006 of a Tuya device (`_TZ…`, `_TYZB…`): 0xFD, payload 0 / 1 / 2 | `single`, `double`, `hold` (the button: the event's `endpoint`; zhc's `tuya.fz.on_off_action`, whose definitions name them `<button>_single`, …) |
 
 A battery (or sleepy) device's controller endpoint (5.1: device ID
 0x0000, 0x0001, 0x0006, 0x0103–0x0105, 0x0800–0x0830) with an On/Off

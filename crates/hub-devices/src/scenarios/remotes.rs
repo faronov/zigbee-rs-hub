@@ -345,7 +345,7 @@ fn a_battery_scene_switch_s_on_off_servers_are_buttons() {
         .def
         .event_types
         .clone();
-    assert!(types.contains(&"4_hold".to_string()), "{types:?}");
+    assert!(types.contains(&"hold".to_string()), "{types:?}");
 
     hub.drain_events();
     let s = sim.dev(SCENE).clone();
@@ -361,7 +361,8 @@ fn a_battery_scene_switch_s_on_off_servers_are_buttons() {
         payload: vec![0x01],
     };
     hub.on_aps_indication(s.ind(2, 0x0104, 0x0006, f.encode()), T0 + 60_000);
-    assert_eq!(fired(&hub.drain_events(), &uid)[0].0, "2_double");
+    let ev = &fired(&hub.drain_events(), &uid)[0];
+    assert_eq!((ev.0.as_str(), &ev.1["endpoint"]), ("double", &json!(2)));
 
     let battery = format!("{SCENE_ID}:1:battery");
     assert_eq!(

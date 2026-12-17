@@ -1251,7 +1251,6 @@ pub fn remote_action(fp: &Fingerprint) -> Option<EntityDef> {
     e.device_class = Some("button".into());
     e.ep = Some(first);
     let mut types: Vec<&str> = Vec::new();
-    let mut types_owned: Vec<String> = Vec::new();
     for c in clusters {
         match c {
             cl::ON_OFF => {
@@ -1266,33 +1265,23 @@ pub fn remote_action(fp: &Fingerprint) -> Option<EntityDef> {
                     e.triggers.push(fixed(c, id, ev));
                 }
                 // Tuya's scene switches: command 0xFD, a press of the
-                // endpoint's button (payload 0 single, 1 double, 2 hold),
-                // named after its endpoint when there are several
-                // (zhc's `tuya.fz.on_off_action`).
+                // endpoint's button (payload 0 single, 1 double, 2 hold;
+                // the event's `endpoint` says which button).
                 if is_tuya(fp) {
-                    let buttons: Vec<u8> = eps.iter().filter(|e| on_off(e)).map(|e| e.ep).collect();
-                    for &ep in &buttons {
-                        let prefix = if buttons.len() > 1 {
-                            format!("{ep}_")
-                        } else {
-                            String::new()
-                        };
-                        for press in ["single", "double", "hold"] {
-                            types_owned.push(format!("{prefix}{press}"));
-                        }
-                        e.triggers.push(Trigger {
-                            source: TriggerSource::Cmd {
-                                ep: Some(ep),
-                                cluster: c,
-                                id: 0xFD,
-                                mfr: None,
-                                global: false,
-                            },
-                            when: None,
-                            event: EventSel::Expr(tuya_press(prefix)),
-                            attrs: Vec::new(),
-                        });
-                    }
+                    types.extend(["single", "double", "hold"]);
+                    e.triggers.push(trig(
+                        c,
+                        0xFD,
+                        NativeExpr::new("tuya_press", |c| {
+                            match c.payload.and_then(|p| p.first()) {
+                                Some(0) => Value::Str("single".into()),
+                                Some(1) => Value::Str("double".into()),
+                                Some(2) => Value::Str("hold".into()),
+                                _ => Value::Null,
+                            }
+                        }),
+                        vec![],
+                    ));
                 }
             }
             cl::LEVEL => {
@@ -1442,28 +1431,8 @@ pub fn remote_action(fp: &Fingerprint) -> Option<EntityDef> {
             _ => {}
         }
     }
-    e.event_types = types
-        .into_iter()
-        .map(str::to_string)
-        .chain(types_owned)
-        .collect();
+    e.event_types = types.into_iter().map(str::to_string).collect();
     Some(e)
-}
-
-/// The event of a Tuya button press (command 0xFD): `prefix` and single,
-/// double or hold from the payload's first byte.
-fn tuya_press(prefix: String) -> crate::expr::Expr {
-    let param = prefix.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    NativeExpr::with_param("tuya_press", param, move |c| {
-        match c.payload.and_then(|p| p.first()) {
-            Some(0) => Value::Str(format!("{prefix}single")),
-            Some(1) => Value::Str(format!("{prefix}double")),
-            Some(2) => Value::Str(format!("{prefix}hold")),
-            _ => Value::Null,
-        }
-    })
 }
 
 #[cfg(test)]
