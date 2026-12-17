@@ -345,8 +345,8 @@ pub fn hub_endpoint(ota: bool) -> EndpointRecord {
         version: 0,
         in_clusters,
         // Clients the hub drives: On/Off, Level, Scenes, Groups, Color, IAS
-        // Zone (CIE), measurement reads.
-        out_clusters: vec![0x0000, 0x0003, 0x0004, 0x0005, 0x0006, 0x0008, 0x0300, 0x0500, 0x0402, 0x0405],
+        // Zone (CIE), measurement reads, Poll Control.
+        out_clusters: vec![0x0000, 0x0003, 0x0004, 0x0005, 0x0006, 0x0008, 0x0300, 0x0500, 0x0402, 0x0405, 0x0020],
     }
 }
 

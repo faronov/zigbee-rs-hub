@@ -25,6 +25,9 @@ install instructions and the list of merged pull requests. A pre-release
   Zigbee2MQTT's converters): the zdef unit table gains them at the end, so
   catalogs that use them still load on older hubs, which show those
   entities without a unit.
+- **Sleepy devices** can discover the hub's Poll Control client. The hub
+  answers Check-in before sending waiting requests and no longer stops
+  fast polling while the device is still answering them.
 - **Three boards are field-tested**: a tester's units run hub 0.7.x on
   the SONOFF Zigbee Bridge Pro gen 1 (ZBBridge-P, `zrh-zbbp`), the AVATTO
   GW90-TI (`zrh-gw90`, installed with 0.7.0 and updated online through

@@ -899,9 +899,10 @@ At configure (and when the configure hash changes), per endpoint:
    (0x00, code 0 success, zone ID allocated per device), and read
    0x0000 ZoneState / 0x0001 ZoneType.
 5. **Poll Control** (0x0020): bind, write 0x0000 Check-in Interval if a
-   definition asks; answer Check-in (0x00) with Check-in Response
-   (start fast poll = true only while the pending queue is non-empty,
-   timeout 0x0028), then send the queue, then Fast Poll Stop (0x01).
+   definition asks. Endpoint 1 advertises the Poll Control client. Answer
+   Check-in before sending queued work. Request fast polling for up to 10 s
+   only with queued or outstanding work, then send Fast Poll Stop when
+   that work finishes while the device is awake.
 6. Definition `configure:` ops (6.8) after the generic ones.
 
 Xiaomi (`lumi.*`) devices report on their own and refuse most binds:
