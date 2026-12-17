@@ -882,7 +882,23 @@ builds load without it).
 
 At configure (and when the configure hash changes), per endpoint:
 
-1. **Bind** every server cluster that has a reported attribute, and every
+1. **IAS Zone enrollment** first (zigbee-herdsman enrolls during the
+   interview, and many zones leave the network when they are not enrolled
+   soon after joining): write 0x0500/0x0010 IAS_CIE_Address = coordinator
+   IEEE, then, once that write succeeded, send a Zone Enroll Response
+   (0x00, code 0 success, zone ID allocated per device) without waiting
+   for a request: the auto-enroll-response method, for zones that send no
+   Zone Enroll Request (`devices/diagnostics` `configure` `enroll:<ep>`).
+   A Zone Enroll Request (command 0x01) is answered with a Zone Enroll
+   Response too, and 0x0000 ZoneState / 0x0001 ZoneType are read. A zone
+   finds its CIE with a Match_Desc_req for an IAS Zone client: the
+   coordinator's stack (Z-Stack, EmberZNet, the zigbee-rs NCP) answers it
+   from the hub endpoint 1, which lists IAS Zone 0x0500 as a client
+   cluster; a lookup for a cluster the hub endpoint does not list (a
+   manufacturer's) gets no answer, as with zigbee-herdsman. A zone that
+   left the network and joins again is enrolled again (the write and the
+   Zone Enroll Response go out again; its binds and reporting stay).
+2. **Bind** every server cluster that has a reported attribute, and every
    client cluster whose commands become events (5.4), to the hub's endpoint
    1 (`Bind_req`, destination = the coordinator IEEE, endpoint 1). The
    client-cluster binds (a remote's, a button's) are listed in the
@@ -891,13 +907,9 @@ At configure (and when the configure hash changes), per endpoint:
    endpoint to the group (`NWK_GROUP_MEMBERSHIP`; EZSP: a multicast table
    entry) when a definition asks for it (`configure: - group: …`), and
    for IKEA remotes that bind to a group only (below).
-2. **Configure Reporting** (ZCL 0x06) per attribute, at most 3 records per
+3. **Configure Reporting** (ZCL 0x06) per attribute, at most 3 records per
    frame so responses fit without fragmentation.
-3. **Read** the initial value of every exposed attribute (≤ 5 per Read).
-4. **IAS Zone enrollment:** write 0x0500/0x0010 IAS_CIE_Address = coordinator
-   IEEE, answer Zone Enroll Request (command 0x01) with Zone Enroll Response
-   (0x00, code 0 success, zone ID allocated per device), and read
-   0x0000 ZoneState / 0x0001 ZoneType.
+4. **Read** the initial value of every exposed attribute (≤ 5 per Read).
 5. **Poll Control** (0x0020): bind, write 0x0000 Check-in Interval if a
    definition asks; answer Check-in (0x00) with Check-in Response
    (start fast poll = true only while the pending queue is non-empty,

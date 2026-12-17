@@ -122,6 +122,19 @@ impl<T: ZigbeeTransport> Hub<T> {
         if let Some(d) = self.devices.get_mut(&id) {
             d.awake_until = now + AWAKE_AFTER_JOIN_MS;
             let back = d.left || !d.available;
+            // An IAS zone that left the network forgot its CIE address and
+            // its enrollment (and leaves again when it is not enrolled):
+            // both go out again.
+            let reenroll = d.left
+                && d.k()
+                    .configure_done
+                    .keys()
+                    .any(|k| crate::configure::ias_enroll_key(k));
+            if reenroll {
+                d.k_mut()
+                    .configure_done
+                    .retain(|k, _| !crate::configure::ias_enroll_key(k));
+            }
             self.renumber(&id, nwk);
             if back {
                 self.seen(&id, None, None, now);
@@ -135,6 +148,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                 return;
             }
             self.on_rejoin(&id, now);
+            if reenroll {
+                self.redo_configure(&id, now);
+            }
             // Awake: what waits for it goes out (to its new address).
             self.flush_queue(&id, now);
             return;

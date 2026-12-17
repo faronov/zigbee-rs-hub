@@ -495,7 +495,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
-    fn zone_id(&self, id: &str) -> u8 {
+    pub(crate) fn zone_id(&self, id: &str) -> u8 {
         self.devices
             .keys()
             .position(|k| k == id)

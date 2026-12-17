@@ -169,6 +169,22 @@ install instructions and the list of merged pull requests. A pre-release
   squeezed to one character per line. The title now keeps its width, the
   badges move below it when they do not fit beside it, and "Press a button
   on the device to wake it" is a line of its own under the title.
+- **IAS zones that wait to be enrolled stay on the network** (an OSRAM
+  SMART+ Motion Sensor, a CentraLite design, never finished its interview:
+  it left and joined again every few minutes). Such a zone sends no Zone
+  Enroll Request: it waits for an unsolicited Zone Enroll Response and
+  leaves the network when none comes soon after it joined. The hub now
+  enrolls IAS zones first in their configure, before binds and reporting:
+  the IAS_CIE_Address write, then, once that succeeded, a Zone Enroll
+  Response (success, the device's zone ID), as zigbee-herdsman does (a
+  Zone Enroll Request is still answered too). A zone that left the network
+  and joins again is enrolled again (its binds and reporting stay). The
+  zone's lookup for its CIE (Match_Desc_req for an IAS Zone client) was
+  already answered on every backend by the radio's stack from the hub
+  endpoint, which lists IAS Zone as a client cluster; the simulated
+  Z-Stack, EmberZNet and zigbee-rs NCPs now answer it too, and a suite run
+  on every backend covers the lookup, the enrollment and the zone's
+  alarm.
 
 - **ESP32-S31 hub (development only): a removed device no longer stays a
   child of the in-process NCP.** `devices/remove` asks the NCP to remove

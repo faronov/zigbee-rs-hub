@@ -491,6 +491,21 @@ impl SimDevice {
                     let mut r = rsp(FrameType::Cluster, cmd, p);
                     r.header.disable_default_response = true;
                     Some(r)
+                } else if req.cluster == 0x0500 && cmd == 0x00 {
+                    // Zone Enroll Response: success enrolls a zone that has
+                    // its CIE address (ZoneState 1, ZoneID).
+                    let cie = self.attrs.contains_key(&(ep, 0x0500, 0x0010, None));
+                    if cie && f.payload.len() >= 2 && f.payload[0] == 0 {
+                        self.attrs.insert(
+                            (ep, 0x0500, 0x0000, None),
+                            TypedValue::uint(ZclType::ENUM8, 1),
+                        );
+                        self.attrs.insert(
+                            (ep, 0x0500, 0x0011, None),
+                            TypedValue::uint(ZclType::U8, u64::from(f.payload[1])),
+                        );
+                    }
+                    None
                 } else if req.cluster == 0x0101 && cmd <= 0x03 {
                     // Lock, Unlock, Toggle, Unlock with Timeout: a lock
                     // answers with their response (its status), no Default
