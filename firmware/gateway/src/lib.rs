@@ -5,10 +5,10 @@
 //! (classic ESP32 without PSRAM, LAN8720, EmberZNet) and the lite
 //! edition's HamGeek HMG-01 Plus (4 MB classic ESP32 without PSRAM,
 //! LAN8720, CC2652P7 with the zigbee-rs ZRHP NCP; feature `lite`,
-//! `firmware/lite`, `docs/lite-edition.md`) and, untested, the SONOFF
+//! `firmware/lite`, `docs/lite-edition.md`) and, field-tested, the SONOFF
 //! Zigbee Bridge Pro (classic ESP32 with 2 MB PSRAM, Wi-Fi only, CC2652P1F
 //! on Z-Stack: `lite-znp` built with PSRAM support, `firmware/zbbp`,
-//! `docs/zbbridge-pro.md`) and, untested, the AVATTO GW90-TI (the HMG-01
+//! `docs/zbbridge-pro.md`) and, field-tested, the AVATTO GW90-TI (the HMG-01
 //! Plus's wiring on 16 MB, no usable PSRAM: `lite-znp` with `catalog-full`
 //! and `ota-store` on its 16 MB safeboot table, `firmware/gw90`,
 //! `docs/avatto-gw90.md`). The Thread BR board

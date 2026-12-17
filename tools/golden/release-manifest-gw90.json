@@ -11,7 +11,7 @@
  "boards": [
   {
    "id": "avatto-gw90",
-   "title": "AVATTO GW90-TI (16 MB ESP32, CC2652P, PoE Ethernet): zigbee-rs hub on Z-Stack 3.x.0 (untested on hardware)",
+   "title": "AVATTO GW90-TI (16 MB ESP32, CC2652P, PoE Ethernet): zigbee-rs hub on Z-Stack 3.x.0 (experimental)",
    "product": "zigbee-rs-hub",
    "firmware": "zrh-gw90",
    "edition": "lite",
@@ -27,18 +27,18 @@
     "catalog-full"
    ],
    "experimental": true,
-   "hardware_tested": false,
-   "hardware_status": "untested: no unit has run the hub; pins from the vendor's open firmware",
+   "hardware_tested": true,
+   "hardware_status": "field-reported (0.7.x): a tester's unit runs the hub (installed with 0.7.0, then updated online through its updater); no full checklist; pins from the vendor's open firmware",
    "web_install": true,
    "usb_erase": true,
    "improv": {
     "firmware": "zrh-gw90",
     "wait_time": 20
    },
-   "note": "The lite edition's ZNP image (docs/lite-edition.md, docs/avatto-gw90.md) for the AVATTO GW90-TI: classic ESP32-D0WDR2-V3 (its in-package PSRAM unused: the no-PSRAM profile), 16 MB flash, LAN8720 Ethernet with PoE or Wi-Fi, CC2652P radio. Untested on hardware. 16 MB safeboot layout: the updater (1 984 KiB), one 6 MiB app slot, 8 MiB hubdata (the full catalog's bank slots and the web tools, the Zigbee OTA image store); updates through the updater (it downloads the release; no TLS in the hub). No MQTT. Radio: the Z-Stack 3.x.0 ZNP coordinator the gateway ships on its CC2652P (a 20240710 build), kept as it is; the hub's radio update writes builds whose bootloader pin is DIO_15, active low.",
+   "note": "The lite edition's ZNP image (docs/lite-edition.md, docs/avatto-gw90.md) for the AVATTO GW90-TI: classic ESP32-D0WDR2-V3 (its in-package PSRAM unused: the no-PSRAM profile), 16 MB flash, LAN8720 Ethernet with PoE or Wi-Fi, CC2652P radio. Field-reported: a tester's unit runs it (0.7.x); no full checklist yet. 16 MB safeboot layout: the updater (1 984 KiB), one 6 MiB app slot, 8 MiB hubdata (the full catalog's bank slots and the web tools, the Zigbee OTA image store); updates through the updater (it downloads the release; no TLS in the hub). No MQTT. Radio: the Z-Stack 3.x.0 ZNP coordinator the gateway ships on its CC2652P (a 20240710 build), kept as it is; the hub's radio update writes builds whose bootloader pin is DIO_15, active low.",
    "connect": "The GW90-TI's USB port (the USB-serial bridge on UART0 of the ESP32); esptool's DTR/RTS reset starts its ROM loader. PoE or USB power.",
    "install_steps": [
-    "Untested on hardware: no AVATTO GW90-TI has run the hub yet. Follow docs/avatto-gw90.md (the backup, the first boot, the way back to the stock firmware). esptool 5; esptool 4.x spells the commands with underscores (read_flash, erase_flash, write_flash).",
+    "Experimental: a tester's AVATTO GW90-TI runs the hub (0.7.x), no full checklist yet. Follow docs/avatto-gw90.md (the backup, the first boot, the way back to the stock firmware). esptool 5; esptool 4.x spells the commands with underscores (read_flash, erase_flash, write_flash).",
     "First, over USB (the gateway's USB port; esptool resets the ESP32 into its ROM loader through DTR/RTS): back up the whole 16 MB flash twice and compare the copies (esptool --chip esp32 -p PORT -b 460800 read-flash 0 ALL gw90-esp32-a.bin, then -b.bin; cmp, or fc /b on Windows); the backup holds the stock firmware and its settings (Wi-Fi password, MQTT credentials: keep it private) and is the way back.",
     "Install: esptool --chip esp32 -p PORT erase-flash, then esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 zrh-gw90-<version>-full.bin (the whole 16 MB: bootloader, partition table, otadata, the updater and the hub; or the parts: write-flash 0x1000 zrh-gw90-<version>-bootloader.bin 0x8000 zrh-gw90-<version>-partitions.bin 0xE000 zrh-gw90-<version>-otadata.bin 0x10000 zrh-safeboot-<safeboot>-gw90.bin 0x200000 zrh-gw90-<version>-app.bin).",
     "Updates keep the settings and the data: Settings › Firmware in the hub's web UI, or Home Assistant's update entity (the hub reboots into its updater, which installs the release from GitHub or the uploaded app file, zrh-gw90-<version>-app.bin).",

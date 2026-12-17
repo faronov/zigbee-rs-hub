@@ -11,7 +11,7 @@
  "boards": [
   {
    "id": "zbbridge-pro",
-   "title": "SONOFF Zigbee Bridge Pro (ZBBridge-P, 4 MB ESP32 + 2 MB PSRAM, CC2652P1F): zigbee-rs hub lite edition on Z-Stack 3.x.0 (untested on hardware)",
+   "title": "SONOFF Zigbee Bridge Pro (ZBBridge-P, 4 MB ESP32 + 2 MB PSRAM, CC2652P1F): zigbee-rs hub lite edition on Z-Stack 3.x.0 (experimental)",
    "product": "zigbee-rs-hub",
    "firmware": "zrh-zbbp",
    "edition": "lite",
@@ -25,13 +25,13 @@
     "znp"
    ],
    "experimental": true,
-   "hardware_tested": false,
-   "hardware_status": "untested: one tester's unit ran zrh-zbbp and failed its PSRAM test after a software reset (fixed in #201, docs/zbbridge-pro.md); nothing else confirmed; pins from Tasmota's template and flasher",
+   "hardware_tested": true,
+   "hardware_status": "field-reported (0.7.x): a tester's unit runs the hub (its 0.6.0 PSRAM failure after a software reset was fixed in #201, docs/zbbridge-pro.md); no full checklist; pins from Tasmota's template and flasher",
    "web_install": false,
-   "note": "Lite edition (docs/lite-edition.md, docs/zbbridge-pro.md) for the SONOFF Zigbee Bridge Pro (ZBBridge-P): classic ESP32-D0WD-V3 with 2 MB PSRAM (the hub's PSRAM profile: no device cap), 4 MB flash, Wi-Fi only, CC2652P1F radio. Untested on hardware. Safeboot layout: the updater (896 KiB, Wi-Fi only), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater. No MQTT. Radio: a Z-Stack 3.x.0 ZNP coordinator on the CC2652P1F: Koenkk's 20240710 build with the bootloader pin moved to DIO_8 (Tasmota's SonoffZBPro_coord_20240710.hex, flashed from the hub's web UI or through Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it reports no build revision).",
+   "note": "Lite edition (docs/lite-edition.md, docs/zbbridge-pro.md) for the SONOFF Zigbee Bridge Pro (ZBBridge-P): classic ESP32-D0WD-V3 with 2 MB PSRAM (the hub's PSRAM profile: no device cap), 4 MB flash, Wi-Fi only, CC2652P1F radio. Field-reported: a tester's unit runs it (0.7.x); no full checklist yet. Safeboot layout: the updater (896 KiB, Wi-Fi only), one 2 880 KiB app slot, 256 KiB hubdata; updates through the updater. No MQTT. Radio: a Z-Stack 3.x.0 ZNP coordinator on the CC2652P1F: Koenkk's 20240710 build with the bootloader pin moved to DIO_8 (Tasmota's SonoffZBPro_coord_20240710.hex, flashed from the hub's web UI or through Tasmota, docs/zbbridge-pro.md); SONOFF's own radio firmware is refused (it reports no build revision).",
    "connect": "A 3.3 V USB-UART adapter on header J3 inside the case (GND, GPIO0, RXD0, TXD0, 3V3); GPIO0 held to GND at power-up starts the ROM loader. The micro-USB socket is power only.",
    "install_steps": [
-    "Untested on hardware: no Zigbee Bridge Pro has run the hub yet. Follow docs/zbbridge-pro.md (the radio's firmware first, the wiring, the first boot). esptool 5; esptool 4.x spells the commands with underscores (read_flash, erase_flash, write_flash).",
+    "Experimental: a tester's Zigbee Bridge Pro runs the hub (0.7.x), no full checklist yet. Follow docs/zbbridge-pro.md (the radio's firmware first, the wiring, the first boot). esptool 5; esptool 4.x spells the commands with underscores (read_flash, erase_flash, write_flash).",
     "The board has no USB-serial chip (its micro-USB is power only): open it and wire a 3.3 V USB-UART adapter to header J3 (GND to GND, the adapter's TX to RXD0, RX to TXD0, 3V3 to 3V3), and hold GPIO0 to GND while it powers up (the ROM loader); repeat that for every esptool command below.",
     "First: back up the whole flash twice and compare the copies (esptool --chip esp32 -p PORT -b 460800 read-flash 0 0x400000 zbbp-esp32-a.bin, then -b.bin; cmp, or fc /b on Windows); the backup holds SONOFF's firmware and settings (or Tasmota's) and is the way back.",
     "The radio: a Z-Stack 3.x.0 coordinator on the CC2652P1F (SONOFF's own radio firmware is refused); docs/zbbridge-pro.md says how (from the hub's web UI after this install, or through Tasmota before it).",

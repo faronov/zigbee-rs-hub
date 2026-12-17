@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "zigbee-rs-hub for the AVATTO GW90-TI (ESP32-D0WDR2-V3 with its PSRAM unusable, 16 MB flash, LAN8720 Ethernet with PoE, CC2652P with a Z-Stack ZNP coordinator; untested board profile): zrh-lite-znp's features on the 16 MB safeboot table, with the full catalog's bank slots and the Zigbee OTA image store in its 8 MiB hubdata"
+description = "zigbee-rs-hub for the AVATTO GW90-TI (ESP32-D0WDR2-V3 with its PSRAM unusable, 16 MB flash, LAN8720 Ethernet with PoE, CC2652P with a Z-Stack ZNP coordinator; field-tested board profile): zrh-lite-znp's features on the 16 MB safeboot table, with the full catalog's bank slots and the Zigbee OTA image store in its 8 MiB hubdata"
 publish = false
 
 [[bin]]

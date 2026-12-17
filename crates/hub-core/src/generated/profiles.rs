@@ -2,10 +2,10 @@
 // Do not edit: change the board file and regenerate. Included by
 // crates/hub-core/src/profile.rs.
 
-/// AVATTO GW90-TI: `boards/boards/avatto/gw90-ti.toml` (untested).
+/// AVATTO GW90-TI: `boards/boards/avatto/gw90-ti.toml` (field-tested).
 pub const AVATTO_GW90: BoardProfile = BoardProfile {
     id: "avatto-gw90",
-    name: "AVATTO GW90-TI (untested)",
+    name: "AVATTO GW90-TI",
     host: HostChip::Esp32,
     ncp: NcpChip::Cc2652,
     uart: NcpUart {
@@ -37,7 +37,7 @@ pub const AVATTO_GW90: BoardProfile = BoardProfile {
     pta: Pta::NONE,
     uart_mux: Some(Output::low(33)),
     buzzer: None,
-    untested: true,
+    untested: false,
 };
 
 /// SONOFF Dongle Max (Dongle-M): `boards/boards/sonoff/dongle-max.toml` (bring-up).
@@ -78,10 +78,10 @@ pub const DONGLE_M: BoardProfile = BoardProfile {
     untested: false,
 };
 
-/// eWeLink ZB-GW03: `boards/boards/eachen/zb-gw03.toml` (untested).
+/// eWeLink ZB-GW03: `boards/boards/eachen/zb-gw03.toml` (field-tested).
 pub const ZB_GW03: BoardProfile = BoardProfile {
     id: "eachen-zb-gw03",
-    name: "eWeLink ZB-GW03 (untested)",
+    name: "eWeLink ZB-GW03",
     host: HostChip::Esp32,
     ncp: NcpChip::Efr32Mg21,
     uart: NcpUart {
@@ -113,7 +113,7 @@ pub const ZB_GW03: BoardProfile = BoardProfile {
     pta: Pta::NONE,
     uart_mux: None,
     buzzer: None,
-    untested: true,
+    untested: false,
 };
 
 /// HamGeek HMG-01 Plus: `boards/boards/hamgeek/hmg01-plus.toml` (untested).
@@ -396,10 +396,10 @@ pub const THREAD_BR: BoardProfile = BoardProfile {
     untested: false,
 };
 
-/// SONOFF Zigbee Bridge Pro: `boards/boards/sonoff/zbbridge-pro.toml` (untested).
+/// SONOFF Zigbee Bridge Pro: `boards/boards/sonoff/zbbridge-pro.toml` (field-tested).
 pub const ZBBRIDGE_PRO: BoardProfile = BoardProfile {
     id: "zbbridge-pro",
-    name: "SONOFF Zigbee Bridge Pro (untested)",
+    name: "SONOFF Zigbee Bridge Pro",
     host: HostChip::Esp32,
     ncp: NcpChip::Cc2652,
     uart: NcpUart {
@@ -423,5 +423,5 @@ pub const ZBBRIDGE_PRO: BoardProfile = BoardProfile {
     pta: Pta::NONE,
     uart_mux: None,
     buzzer: Some(Output::high(4)),
-    untested: true,
+    untested: false,
 };

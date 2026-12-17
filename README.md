@@ -33,9 +33,9 @@ The web interface, shown with demo data.
 | SONOFF Dongle Max (Dongle-M) | Upload in SONOFF's web page, or USB | 🟢 Tested | [guide](docs/dongle-max.md) |
 | SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | Web flasher, USB | 🟡 Reported | [guide](docs/sonoff-zbbridge-pr2.md) |
 | HamGeek HMG-01 Plus | Web flasher, USB | 🟡 Reported | [guide](docs/hmg01-plus.md) |
-| SONOFF Zigbee Bridge Pro, first generation (ZBBridge-P) | USB-UART adapter, open the case | ⚪ Untested | [guide](docs/zbbridge-pro.md) |
-| AVATTO GW90-TI | Web flasher, USB | ⚪ Untested | [guide](docs/avatto-gw90.md) |
-| eWeLink ZB-GW03 | USB-UART adapter, soldering | ⚪ Untested | [guide](docs/zb-gw03.md) |
+| SONOFF Zigbee Bridge Pro, first generation (ZBBridge-P) | USB-UART adapter, open the case | 🟡 Reported | [guide](docs/zbbridge-pro.md) |
+| AVATTO GW90-TI | Web flasher, USB | 🟡 Reported | [guide](docs/avatto-gw90.md) |
+| eWeLink ZB-GW03 | USB-UART adapter, soldering | 🟡 Reported | [guide](docs/zb-gw03.md) |
 | Egony S3-MG21 | Web flasher, USB | ⚪ Untested | [guide](docs/egony-s3-mg21.md) |
 | Espressif ESP32-S31 board | Build from source | 🧪 Experimental | [guide](docs/esp32-s31.md) |
 | Linux PC, Raspberry Pi, Home Assistant add-on | Download or Docker, plus a USB or network Zigbee adapter | 🔵 Simulated | [guide](docs/linux.md) |
@@ -144,6 +144,15 @@ definition it uses. Details: [Device support](docs/device-support.md).
   Backup and restore › Download backup** in the web interface.
 - Recovery and the ways back, for every board:
   [Compatibility and recovery](docs/compatibility.md).
+
+## Report your board
+
+Did you run the hub on a board? Tell us, whether it works or not:
+[open a hardware report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml).
+It asks for the board, the hub and radio firmware versions, how you
+installed it and what works. Your reports move boards from ⚪ to 🟡.
+Remove IP and MAC addresses, PAN IDs and network keys from logs before
+you post them.
 
 ## More documentation
 

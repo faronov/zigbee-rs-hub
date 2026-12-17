@@ -1,13 +1,14 @@
 [English](zbbridge-pro.md) | **Русский**
-<!-- source: zbbridge-pro.md sha256:bd01ab50288a -->
+<!-- source: zbbridge-pro.md sha256:e177b7213b3a -->
 
 # SONOFF Zigbee Bridge Pro: установка lite-редакции
 
-**Состояние: не проверено.** Экземпляр одного тестировщика запускал
-`zrh-zbbp` 0.6.0 и его updater, что выявило проблему с PSRAM, описанную в
-разделе [Известные проблемы](#известные-проблемы); больше ничего об этой
-плате на оборудовании не подтверждено, и её профиль платы остаётся
-`untested`. Образ (`zrh-zbbp`) и его updater собираются в CI с проверками
+**Состояние: есть отчёт (0.7.x).** У тестировщика на плате работает хаб
+(`zrh-zbbp` 0.7.x); полной проверки пока нет, поэтому релиз по-прежнему
+помечает образ как экспериментальный. Его updater версии 0.6.0 выявил
+проблему с PSRAM, описанную в разделе
+[Известные проблемы](#известные-проблемы) (исправлена в #201). Хаб работал
+и на вашей плате? См. [Расскажите о своей плате](../README.ru.md#расскажите-о-своей-плате). Образ (`zrh-zbbp`) и его updater собираются в CI с проверками
 размера, а профиль платы проверен хостовыми тестами по шаблону Tasmota. Пины
 взяты из шаблона Tasmota, прошивальщика радио Tasmota и обсуждения Tasmota
 #14419 (источники ниже). Чипы — по фотографиям платы V1.1 (2021.11.12) от
@@ -343,8 +344,7 @@ Wi-Fi, сбрасывается так же). После шести таких �
 проблемы](#известные-проблемы). Ожидайте:
 
 ```text
-zrh-gateway … on SONOFF Zigbee Bridge Pro (untested), reset: power-on
-SONOFF Zigbee Bridge Pro (untested): untested board profile (pins from vendor sources, not run on a unit)
+zrh-gateway … on SONOFF Zigbee Bridge Pro, reset: power-on
 app zrh-zbbp-<version> (ESP-IDF v5.5.6), chip model 1 package … rev v3.x, 2 cores, …
 memory mode psram (… KiB PSRAM; the board has 2048 KiB)
 flash 4096 KiB, table Ok(Lite), running app @0x0F0000, boot app @0x0F0000

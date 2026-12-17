@@ -21,15 +21,15 @@ table, the otadata that selects the hub's slot and the updater
 (`zrh-safeboot` for the classic ESP32, the factory slot); the web flasher
 installs the full image with an erase only (`usb_erase`: after the backup
 it asks for) and then offers Improv Serial's Wi-Fi setup (`improv`). With --zbbp, the SONOFF Zigbee
-Bridge Pro (docs/zbbridge-pro.md; untested on hardware): `zrh-zbbp`, the lite edition's ZNP image with
+Bridge Pro (docs/zbbridge-pro.md; field-tested, experimental): `zrh-zbbp`, the lite edition's ZNP image with
 PSRAM support, on the same table with its own bootloader (a PSRAM build for chip revision 3) and
 updater (Wi-Fi only), listed by the web flasher with its manual steps (`web_install: false`: no USB
 bridge on the board, an adapter on its header). With --gw90, the AVATTO GW90-TI (docs/avatto-gw90.md;
-untested on hardware): `zrh-gw90`, the lite edition's ZNP image with the full catalog's bank slots and the
+field-tested, experimental): `zrh-gw90`, the lite edition's ZNP image with the full catalog's bank slots and the
 Zigbee OTA image store, on the classic ESP32 gateways' 16 MB safeboot table with its own bootloader (16 MB)
 and updater; a full flash image padded to 16 MB and its parts, installed by the web flasher like the HMG-01
 Plus's (`usb_erase`, after the backup; then Improv). With --gw03, the eWeLink ZB-GW03 (docs/zb-gw03.md;
-untested on hardware): `zrh-gw03`, the lite edition's EZSP image, on the lite safeboot table with its own
+field-tested, experimental): `zrh-gw03`, the lite edition's EZSP image, on the lite safeboot table with its own
 bootloader and updater, listed by the web flasher with its manual steps (`web_install: false`: no USB
 bridge on the board, an adapter on its debug pads). With --s3mg21, the Egony S3-MG21 coordinator (docs/egony-s3-mg21.md; untested on hardware): `zrh-s3-mg21`, the
 gateway firmware with the EZSP backend alone for its ESP32-S3 Super Mini (4 MB, quad PSRAM) and EFR32MG21, on the
@@ -158,7 +158,7 @@ DONGLE_TABLE_SIZE = 0xC00
 
 
 # The SONOFF Zigbee Bridge Pro (docs/zbbridge-pro.md): `zrh-zbbp`, the lite edition's ZNP image built
-# with PSRAM support (its ESP32-D0WD-V3 has 2 MB on GPIO18/GPIO5), an untested board profile, on the lite
+# with PSRAM support (its ESP32-D0WD-V3 has 2 MB on GPIO18/GPIO5), a field-tested board profile, on the lite
 # safeboot table with a bootloader of its own (the PSRAM build: chip revision 3) and its own updater
 # (Wi-Fi only: tools/build-hub-firmware.sh --layout safeboot-zbbp). hub-release.yml builds it into
 # target-zbbp/ (another sdkconfig than target-lite/'s).
@@ -166,7 +166,7 @@ DONGLE_TABLE_SIZE = 0xC00
 
 
 # The AVATTO GW90-TI (docs/avatto-gw90.md): `zrh-gw90`, the lite edition's ZNP image with the full catalog's
-# bank slots and the Zigbee OTA image store, an untested board profile, on the classic ESP32 gateways' 16 MB
+# bank slots and the Zigbee OTA image store, a field-tested board profile, on the classic ESP32 gateways' 16 MB
 # safeboot table (firmware/gw90/partitions.csv: the updater in `factory`, the hub in `ota_0` at 0x200000,
 # hubdata of 8 MiB) with a bootloader of its own (16 MB in its header) and its own updater (the HMG-01
 # Plus's, built with this board's profile: `zrh-gw90-` images for 16 MB; tools/build-hub-firmware.sh
@@ -176,7 +176,7 @@ DONGLE_TABLE_SIZE = 0xC00
 
 
 # The eWeLink ZB-GW03 (docs/zb-gw03.md): `zrh-gw03`, the lite edition's EZSP image (the EZSP backend alone,
-# `Resources::LITE_EZSP`) for its EFR32MG21 with EmberZNet ≥ 7.4, an untested board profile, on the lite
+# `Resources::LITE_EZSP`) for its EFR32MG21 with EmberZNet ≥ 7.4, a field-tested board profile, on the lite
 # safeboot table with a bootloader of its own build (the lite settings: no PSRAM, app rollback) and its own
 # updater (its LAN8720's address and power line: tools/build-hub-firmware.sh --layout safeboot-gw03). No
 # USB-serial chip (UART0 on debug pads), so listed by the web flasher with its manual steps, as the Zigbee
@@ -1108,7 +1108,7 @@ def zbbp_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
     """Shown by the web flasher instead of an install button (docs/zbbridge-pro.md has the whole
     procedure)."""
     return [
-        "Untested on hardware: no Zigbee Bridge Pro has run the hub yet. Follow docs/zbbridge-pro.md (the "
+        "Experimental: a tester's Zigbee Bridge Pro runs the hub (0.7.x), no full checklist yet. Follow docs/zbbridge-pro.md (the "
         "radio's firmware first, the wiring, the first boot). esptool 5; esptool 4.x spells the commands "
         "with underscores (read_flash, erase_flash, write_flash).",
         "The board has no USB-serial chip (its micro-USB is power only): open it and wire a 3.3 V USB-UART "
@@ -1267,7 +1267,7 @@ def gw90_bootloader(target: str | None = None) -> Path:
 def gw90_install_steps(full: str, parts: list[tuple[int, str]], app: str) -> list[str]:
     """Shown by the web flasher with its erase-only install (docs/avatto-gw90.md has the whole procedure)."""
     return [
-        "Untested on hardware: no AVATTO GW90-TI has run the hub yet. Follow docs/avatto-gw90.md (the backup, "
+        "Experimental: a tester's AVATTO GW90-TI runs the hub (0.7.x), no full checklist yet. Follow docs/avatto-gw90.md (the backup, "
         "the first boot, the way back to the stock firmware). esptool 5; esptool 4.x spells the commands with "
         "underscores (read_flash, erase_flash, write_flash).",
         "First, over USB (the gateway's USB port; esptool resets the ESP32 into its ROM loader through DTR/RTS): "
@@ -1412,7 +1412,7 @@ def gw03_bootloader(target: str | None = None) -> Path:
 def gw03_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
     """Shown by the web flasher instead of an install button (docs/zb-gw03.md has the whole procedure)."""
     return [
-        "Untested on hardware: no ZB-GW03 has run the hub yet. Follow docs/zb-gw03.md (the radio's firmware "
+        "Experimental: a tester's ZB-GW03 runs the hub (0.7.x), no full checklist yet. Follow docs/zb-gw03.md (the radio's firmware "
         "first, the wiring, the first boot). esptool 5; esptool 4.x spells the commands with underscores "
         "(read_flash, erase_flash, write_flash).",
         "The radio first, while Tasmota still runs: an image signed for the board's bootloader, through "
@@ -1452,7 +1452,7 @@ def gw03_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safe
         "psram": spec["psram"],
         "features": spec["features"],
         "experimental": spec["experimental"],
-        # RFC 0001 decision Q2: an untested board's images are gated as experimental in the web flasher.
+        # RFC 0001 decision Q2: an untested board's images are gated in the web flasher.
         "hardware_tested": spec["hardware_tested"],
         "hardware_status": GW03_HARDWARE_STATUS,
         # Listed with its manual steps: no USB-serial chip on the board (an adapter on its debug pads,

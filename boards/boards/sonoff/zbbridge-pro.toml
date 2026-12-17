@@ -8,12 +8,13 @@ name = "SONOFF Zigbee Bridge Pro"
 vendor = "sonoff"
 model = "ZBBridge-P"
 revisions = ["V1.1"]
-status = "untested"
+status = "field-tested"
 sources = [
   "Tasmota template 'Sonoff Zigbee Pro' (Sonoff_ZBPro.autoconf; templates.blakadder.com/sonoff_ZBBridge-P.html)",
   "Tasmota cc2652_flasher.be (Rx=23 Tx=19 Rst-1=15 Rst-2=22; ROM bootloader by DIO_8 low)",
   "Tasmota platformio_tasmota_env32.ini env tasmota32-zbbrdgpro: CONFIG_D0WD_PSRAM_CLK_IO=5, CONFIG_D0WD_PSRAM_CS_IO=18",
-  "Tasmota discussion #14419 (LED colours, the DS1302-type RTC); not run on a unit",
+  "Tasmota discussion #14419 (LED colours, the DS1302-type RTC)",
+  "field report: a tester's unit runs hub 0.7.x (zrh-zbbp; its 0.6.0 PSRAM failure after a software reset was fixed in #201); no full checklist",
 ]
 
 [host]

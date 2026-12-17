@@ -10,6 +10,23 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **Three boards are field-tested**: a tester's units run hub 0.7.x on
+  the SONOFF Zigbee Bridge Pro gen 1 (ZBBridge-P, `zrh-zbbp`), the AVATTO
+  GW90-TI (`zrh-gw90`, installed with 0.7.0 and updated online through
+  its updater) and the eWeLink ZB-GW03 (`zrh-gw03`, its radio reflashed
+  over SWD with an open Gecko bootloader 3.2.1 and EmberZNet 9.0.2,
+  EZSP 18). There is no full checklist yet, so their images stay
+  experimental, but their release manifest entries now say
+  `"hardware_tested": true`: the web flasher no longer asks to confirm an
+  untested board for them. Their board names lose the " (untested)"
+  suffix, and the console no longer prints the untested-profile warning.
+  [docs/compatibility.md](docs/compatibility.md) lists them as 🟡
+  field-reported (0.7.x).
+- **Hardware reports**: a GitHub issue form,
+  [Hardware report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml),
+  asks for the board, the hub and radio firmware versions, how it was
+  installed and what works; the README links it under "Report your
+  board".
 - **A device without a definition says whether generic support covers
   it** (API 1.13): the device record's `support` is `definition`,
   `generic_complete` (a standard ZCL device whose clusters the generic

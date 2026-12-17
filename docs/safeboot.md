@@ -476,7 +476,7 @@ LED, RTC and button, and GPIO5 is its PSRAM's clock. Its bootloader is
 its own image's (a PSRAM build for chip revision 3, app rollback on).
 
 **The AVATTO GW90-TI** (`zrh-gw90`: the lite edition's ZNP image on
-16 MB, untested on hardware, docs/avatto-gw90.md) has the HMG-01 Plus's
+16 MB, field-reported on 0.7.x, docs/avatto-gw90.md) has the HMG-01 Plus's
 wiring on 16 MB of flash and a table of its own,
 `firmware/gw90/partitions.csv` (`hub_core::layout::safeboot16`): the same
 front (`nvs` 20 KiB at 0x9000, `otadata` at 0xE000, the updater in
@@ -491,7 +491,7 @@ board id `avatto-gw90`. Its bootloader is its own image's (16 MB, app
 rollback on); the updater gets the flash size from it.
 
 **The eWeLink ZB-GW03** (`zrh-gw03`: the lite edition's EZSP image,
-untested on hardware, docs/zb-gw03.md) uses the lite table
+field-reported on 0.7.x, docs/zb-gw03.md) uses the lite table
 (`firmware/lite/partitions-safeboot.csv`). Its updater is
 `src/board/lite.rs` with the feature `board-gw03`
 (`tools/build-hub-firmware.sh --layout safeboot-gw03`, released as

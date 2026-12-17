@@ -2,12 +2,16 @@
 
 # eWeLink ZB-GW03: installing the hub
 
-**Status: untested on hardware.** No ZB-GW03 has run the hub yet. The
+**Status: field-reported (0.7.x).** A tester's ZB-GW03 runs the hub
+(0.7.x); its radio was reflashed over SWD with an open Gecko bootloader
+3.2.1 and EmberZNet 9.0.2 (EZSP 18, see
+[open bootloader](#open-bootloader-reflashed-over-swd)). There is no full
+checklist yet, so the release still lists the image as experimental. The
 image (`zrh-gw03`) and its updater build in CI with size and stack gates,
 and the board profile is host-tested against Tasmota's template. The pins
 come from Tasmota's template and from a unit's Tasmota 9.5.0.8 settings
-(sources below). The release lists the image as experimental and
-untested. Keep the backup this page makes: it is the way back.
+(sources below). Keep the backup this page makes: it is the way back.
+Has yours run it? See [Report your board](../README.md#report-your-board).
 
 The ZB-GW03 is also sold as the EACHEN eWeLink ZbBridge Pro (Ethernet) and
 the SmartWise Zigbee Bridge Pro; this page was written for board
@@ -547,8 +551,7 @@ the log. Plug in Ethernet and power the board from its USB-C. On the
 adapter's port at 115 200 Bd, expect:
 
 ```text
-zrh-gateway … on eWeLink ZB-GW03 (untested), reset: power-on
-eWeLink ZB-GW03 (untested): untested board profile (pins from vendor sources, not run on a unit)
+zrh-gateway … on eWeLink ZB-GW03, reset: power-on
 app zrh-gw03-<version> (ESP-IDF v5.5.6), chip model 1 package … rev v3.0, 2 cores, …
 memory mode no-psram (0 KiB PSRAM; the board has 0 KiB)
 flash 4096 KiB, table Ok(Lite), running app @0x0F0000, boot app @0x0F0000
@@ -641,8 +644,9 @@ or keep 7.4.5 for ZHA or Zigbee2MQTT over Tasmota's TCP bridge.
 
 ## Known limitations
 
-- **Untested**: the pins and levels come from Tasmota's template and the
-  ESPHome configuration, not from a unit running the hub.
+- **No full checklist**: the pins and levels come from Tasmota's template
+  and the ESPHome configuration; a tester's unit runs the hub, but not
+  every function has been checked on it.
 - **The radio's firmware must be signed for the board's bootloader**
   (V1.2: Tasmota's 6.7.8 / 6.7.9; V1.4: CoolKit's builds), unless the
   bootloader was replaced over SWD with an open one

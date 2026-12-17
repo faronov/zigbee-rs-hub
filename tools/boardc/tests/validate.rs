@@ -651,10 +651,6 @@ fn an_image_must_resolve_against_its_board_and_layout() {
             "updater partition \"nvs\" is not an app partition",
         ),
         (
-            Box::new(|i| i.experimental = false),
-            "board \"avatto-gw90\" is Untested: its image must be experimental",
-        ),
-        (
             Box::new(|i| i.features.push("znp".into())),
             "feature \"znp\" listed twice",
         ),
@@ -971,6 +967,18 @@ fn a_developer_edition_names_the_feature_it_needs() {
 }
 
 #[test]
+fn only_an_untested_boards_image_must_be_experimental() {
+    // The GW90-TI is field-tested: its image may leave experimental.
+    let mut d = gw90_image(|i| i.experimental = false);
+    let e = image_errors(&d);
+    assert!(e.is_empty(), "{e:?}");
+    d.boards.get_mut("avatto-gw90").unwrap().status = Status::Untested;
+    let e = image_errors(&d);
+    let want = "board \"avatto-gw90\" is Untested: its image must be experimental";
+    assert!(e.iter().any(|m| m.contains(want)), "want {want:?} in {e:?}");
+}
+
+#[test]
 fn hardware_tested_is_the_boards_status() {
     // RFC 0001 decision Q2: an image is hardware-tested when a unit of its
     // board ran the hub (`hil-qualified` or `field-tested`).
@@ -990,7 +998,8 @@ fn hardware_tested_is_the_boards_status() {
             .unwrap()
             .hardware_tested
     );
-    assert!(!d.plan(&d.images["avatto-gw90"]).unwrap().hardware_tested);
+    assert!(d.plan(&d.images["avatto-gw90"]).unwrap().hardware_tested);
+    assert!(!d.plan(&d.images["s3-mg21"]).unwrap().hardware_tested);
 }
 
 #[test]

@@ -18,8 +18,8 @@ HamGeek HMG-01 Plus v1.5 (ESP32-WROOM-32, LAN8720 Ethernet, CH340C USB,
 RF-BM-2652P4I = CC2652P7; the ZigStar UZG-01 design).
 
 **With PSRAM: `zrh-zbbp`.** The SONOFF Zigbee Bridge Pro (4 MB flash,
-2 MB PSRAM, Wi-Fi only, CC2652P1F; untested: one tester's unit ran 0.6.0
-into a PSRAM failure, fixed in #201, [zbbridge-pro.md](zbbridge-pro.md)) runs `zrh-lite-znp`'s features built
+2 MB PSRAM, Wi-Fi only, CC2652P1F; field-reported: a tester's unit runs
+0.7.x, its 0.6.0 PSRAM failure was fixed in #201, [zbbridge-pro.md](zbbridge-pro.md)) runs `zrh-lite-znp`'s features built
 with PSRAM support:
 
 - the same layout, with its own bootloader and a Wi-Fi-only updater;
@@ -35,7 +35,7 @@ measured cost: no flash, about 5 KB of IRAM and 0.4 KB of static DRAM.
 
 **With 16 MB: `zrh-gw90`.** The AVATTO GW90-TI (the HMG-01 Plus's
 wiring on an ESP32-D0WDR2-V3 whose PSRAM is unusable, 16 MB flash, PoE;
-untested, [avatto-gw90.md](avatto-gw90.md)) runs `zrh-lite-znp`'s
+field-reported on 0.7.x, [avatto-gw90.md](avatto-gw90.md)) runs `zrh-lite-znp`'s
 features with this page's limits, on a 16 MB safeboot table of its own
 (`hub_core::layout::safeboot16`: the updater, a 6 MiB app slot, 8 MiB of
 `hubdata`) with its own bootloader and updater, and with what that
@@ -46,7 +46,7 @@ static RAM the same.
 
 **With EmberZNet: `zrh-gw03`.** The eWeLink ZB-GW03 (EACHEN ZbBridge Pro
 Ethernet: 4 MB flash, no PSRAM, LAN8720, an EFR32MG21 with an EmberZNet
-NCP; untested, [zb-gw03.md](zb-gw03.md)) runs this page's layout with
+NCP; field-reported on 0.7.x, [zb-gw03.md](zb-gw03.md)) runs this page's layout with
 the **EZSP backend alone** (gateway feature `lite-ezsp`: `lite` and
 `ezsp-backend`, without the ZRHP host core, the ZNP backend, the Dongle
 Max's MG24 tools or a `files` region) and its own limits

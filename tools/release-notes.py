@@ -198,10 +198,10 @@ def install_notes(m: dict) -> list[str]:
         doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/zbbridge-pro.md"
         files = b["files"]
         parts = [files[r] for r in ("bootloader", "partition_table", "otadata", "safeboot", "app") if r in files]
-        out.append("\n## SONOFF Zigbee Bridge Pro: lite edition with PSRAM support (untested on hardware)\n")
+        out.append("\n## SONOFF Zigbee Bridge Pro: lite edition with PSRAM support (experimental, field-tested)\n")
         out.append(f"`{b['firmware']}` for the ZBBridge-P (ESP32-D0WD-V3 with 2 MB PSRAM, 4 MB flash, Wi-Fi only, "
-                   "CC2652P1F). **Untested on hardware**: one tester's unit ran 0.6.0 into a PSRAM failure after a "
-                   "software reset (fixed in #201); nothing else is confirmed. Listed by the web flasher without "
+                   "CC2652P1F). **Field-tested**: a tester's unit runs the hub (0.7.x; its 0.6.0 PSRAM failure after a "
+                   "software reset was fixed in #201); no full checklist yet. Listed by the web flasher without "
                    "an install button: the board has no USB-serial chip, so it is installed with a 3.3 V USB-UART "
                    f"adapter on its header J3 (GPIO0 held low at power-up), as [docs/zbbridge-pro.md]({doc}) "
                    "describes, after a backup of the whole flash. Its bootloader and updater are its own (Wi-Fi "
@@ -218,9 +218,10 @@ def install_notes(m: dict) -> list[str]:
         doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/avatto-gw90.md"
         files = b["files"]
         parts = [files[r] for r in ("bootloader", "partition_table", "otadata", "safeboot", "app") if r in files]
-        out.append("\n## AVATTO GW90-TI: the lite edition's ZNP image on 16 MB (untested on hardware)\n")
+        out.append("\n## AVATTO GW90-TI: the lite edition's ZNP image on 16 MB (experimental, field-tested)\n")
         out.append(f"`{b['firmware']}` for the GW90-TI (ESP32-D0WDR2-V3 with its PSRAM unused, 16 MB flash, LAN8720 "
-                   "Ethernet with PoE or Wi-Fi, CC2652P). **Untested on hardware**: no unit has run it yet. The web "
+                   "Ethernet with PoE or Wi-Fi, CC2652P). **Field-tested**: a tester's unit runs the hub (0.7.x, updated "
+                   "online through its updater); no full checklist yet. The web "
                    "flasher installs the full image with an erase, after a backup of the whole flash (the stock "
                    f"firmware's settings, the way back), as [docs/avatto-gw90.md]({doc}) describes. Its bootloader "
                    "(16 MB) and updater (`zrh-gw90-` images only) are its own, never the HMG-01 Plus's. Its 16 MB "
@@ -237,10 +238,10 @@ def install_notes(m: dict) -> list[str]:
         doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/zb-gw03.md"
         files = b["files"]
         parts = [files[r] for r in ("bootloader", "partition_table", "otadata", "safeboot", "app") if r in files]
-        out.append("\n## eWeLink ZB-GW03: the lite edition's EZSP image (untested on hardware)\n")
+        out.append("\n## eWeLink ZB-GW03: the lite edition's EZSP image (experimental, field-tested)\n")
         out.append(f"`{b['firmware']}` for the ZB-GW03 (EACHEN ZbBridge Pro Ethernet: ESP32-D0WDQ6-V3 without PSRAM, "
-                   "4 MB flash, LAN8720 Ethernet or Wi-Fi, an EFR32MG21 on the EZSP backend). **Untested on "
-                   "hardware**: no unit has run it yet. Listed by the web flasher without an install button: the "
+                   "4 MB flash, LAN8720 Ethernet or Wi-Fi, an EFR32MG21 on the EZSP backend). **Field-tested**: a "
+                   "tester's unit runs the hub (0.7.x); no full checklist yet. Listed by the web flasher without an install button: the "
                    "board has no USB-serial chip, so it is installed with a 3.3 V USB-UART adapter on its debug "
                    f"pads (GPIO0 held low at power-up), as [docs/zb-gw03.md]({doc}) describes, after a backup of "
                    "the whole flash. The radio needs an EmberZNet image signed for the board's bootloader first (V1.2: "

@@ -8,12 +8,13 @@ id = "avatto-gw90"
 name = "AVATTO GW90-TI"
 vendor = "avatto"
 model = "GW90-TI"
-status = "untested"
+status = "field-tested"
 sources = [
   "AVATTO-smart/avatto-gw90-firmware src/config.h (LAN8720 at 0, MDC 23, MDIO 18, ETH_CLOCK_GPIO17_OUT, PHY reset GPIO5; radio RX 36, TX 4, reset 16, BSL 32 with NEED_BSL_PIN 15 level 0; button 35; MODE_SWITCH 33; LED_USB 12, LED_PWR 14)",
   "AVATTO-smart/avatto-gw90-firmware src/main.cpp setup() and initLan() (idle levels, PHY reset before ETH.begin())",
   "yoziru's fork ARCHITECTURE.md (D0WDR2-V3 from its eFuses, PSRAM left off for the radio's reset line)",
   "ESP-IDF v5.5.1 esp_psram_impl_quad.c (D0WDR2_V3_PSRAM_CS_IO = 16); the owner's esptool report and stock image headers (DIO, 40 MHz, 16 MB)",
+  "field report: a tester's unit runs hub 0.7.x (installed with 0.7.0, then updated online through its updater); no full checklist",
 ]
 
 [host]

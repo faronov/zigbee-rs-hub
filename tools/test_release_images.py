@@ -359,7 +359,10 @@ class ZbbpImageTests(unittest.TestCase):
                                       f("zrh-zbbp-0.5.0-app.bin", app_off, 2_780_000), "0.1.0")
         self.assertEqual((e["id"], e["firmware"], e["app_version"]), ("zbbridge-pro", "zrh-zbbp", "zrh-zbbp-0.5.0"))
         self.assertEqual((e["edition"], e["layout"], e["psram"], e["flash_size"]), ("lite", "safeboot-lite-4mb", "quad", "4MB"))
-        self.assertIn("untested", e["hardware_status"])
+        self.assertIn("field-reported", e["hardware_status"])
+        # Field-tested: no confirmation in the web flasher, still experimental.
+        self.assertIs(e["experimental"], True)
+        self.assertIs(e["hardware_tested"], True)
         # Listed, never installed by the page: no install button, and no `usb_erase` with the full image
         # alone (the web flasher would make that its erase-only install).
         self.assertIs(e["web_install"], False)
@@ -421,7 +424,9 @@ class Gw90ImageTests(unittest.TestCase):
         self.assertEqual((e["id"], e["firmware"], e["app_version"]), ("avatto-gw90", "zrh-gw90", "zrh-gw90-0.5.0"))
         self.assertEqual((e["layout"], e["psram"], e["flash_size"], e["chip_family"]), ("safeboot-16mb", None, "16MB", "ESP32"))
         self.assertEqual(e["features"], ["lite", "znp", "ota-store", "catalog-full"])
-        self.assertIn("untested", e["hardware_status"])
+        self.assertIn("field-reported", e["hardware_status"])
+        self.assertIs(e["experimental"], True)
+        self.assertIs(e["hardware_tested"], True)
         # The web flasher's erase-only install (usb_erase with the full image alone at 0x0), then Improv.
         self.assertIs(e["web_install"], True)
         self.assertIs(e["usb_erase"], True)
@@ -769,7 +774,7 @@ class TablesTests(unittest.TestCase):
 
 
 class Gw03ImageTests(unittest.TestCase):
-    def test_entry_is_listed_with_manual_steps_and_gated_as_untested(self):
+    def test_entry_is_listed_with_manual_steps_and_marked_field_tested(self):
         parts = release_images.partitions(release_images.ROOT / release_images.LITE_CSV)
         app_off, _ = parts[release_images.LITE_APP_PARTITION]
         f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
@@ -782,9 +787,9 @@ class Gw03ImageTests(unittest.TestCase):
         self.assertEqual((e["id"], e["firmware"], e["app_version"]), ("eachen-zb-gw03", "zrh-gw03", "zrh-gw03-0.6.0"))
         self.assertEqual((e["edition"], e["layout"], e["psram"], e["flash_size"]), ("lite", "safeboot-lite-4mb", None, "4MB"))
         self.assertEqual(e["features"], ["lite", "ezsp"])
-        self.assertIn("untested", e["hardware_status"])
+        self.assertIn("field-reported", e["hardware_status"])
         self.assertIs(e["experimental"], True)
-        self.assertIs(e["hardware_tested"], False)
+        self.assertIs(e["hardware_tested"], True)
         # No USB bridge: listed with its steps, never installed by the page.
         self.assertIs(e["web_install"], False)
         self.assertNotIn("usb_erase", e)
