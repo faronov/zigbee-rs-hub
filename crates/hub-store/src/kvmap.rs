@@ -14,7 +14,7 @@ use crate::state::KvEntry;
 /// The record key prefixes kept as an IEEE (`<prefix>zb:<16 lowercase hex>`).
 const DEVICE_PREFIXES: [&str; 2] = ["dev/zb:", "st/zb:"];
 /// The longest such key.
-const DEVICE_KEY_MAX: usize = 7 + 16;
+pub const DEVICE_KEY_MAX: usize = 7 + 16;
 
 /// A key of the index: a device's record key as its IEEE, any other as
 /// its text. One key text has one form (a device key is never text), so
@@ -75,17 +75,12 @@ impl KvKey {
         }
     }
 
-    /// Runs `f` with the key's text (a device key's written on the stack).
-    pub fn with_str<R>(&self, f: impl FnOnce(&str) -> R) -> R {
+    /// The key's text (a device key's written into `buf`).
+    pub fn text<'a>(&'a self, buf: &'a mut [u8; DEVICE_KEY_MAX]) -> &'a str {
         match &self.0 {
-            Repr::Text(t) => f(t),
+            Repr::Text(t) => t,
             Repr::Device(p, [lo, hi]) => {
-                let mut buf = [0; DEVICE_KEY_MAX];
-                f(device_text(
-                    *p,
-                    u64::from(*lo) | u64::from(*hi) << 32,
-                    &mut buf,
-                ))
+                device_text(*p, u64::from(*lo) | u64::from(*hi) << 32, buf)
             }
         }
     }
@@ -94,7 +89,7 @@ impl KvKey {
     pub fn as_str(&self) -> Cow<'_, str> {
         match &self.0 {
             Repr::Text(t) => Cow::Borrowed(t),
-            Repr::Device(..) => Cow::Owned(self.with_str(str::to_string)),
+            Repr::Device(..) => Cow::Owned(self.text(&mut [0; DEVICE_KEY_MAX]).to_string()),
         }
     }
 
@@ -113,12 +108,12 @@ impl KvKey {
 
     /// Whether the text starts with `prefix`.
     pub fn starts_with(&self, prefix: &str) -> bool {
-        self.with_str(|t| t.starts_with(prefix))
+        self.text(&mut [0; DEVICE_KEY_MAX]).starts_with(prefix)
     }
 
     /// The order of the key's text and `text`.
     pub fn cmp_str(&self, text: &str) -> Ordering {
-        self.with_str(|t| t.cmp(text))
+        self.text(&mut [0; DEVICE_KEY_MAX]).cmp(text)
     }
 }
 
@@ -147,7 +142,7 @@ impl Ord for KvKey {
                 let v = |[lo, hi]: [u32; 2]| u64::from(lo) | u64::from(hi) << 32;
                 v(*x).cmp(&v(*y))
             }
-            _ => self.with_str(|a| other.cmp_str(a).reverse()),
+            _ => self.cmp_str(other.text(&mut [0; DEVICE_KEY_MAX])),
         }
     }
 }
@@ -160,13 +155,13 @@ impl PartialOrd for KvKey {
 
 impl fmt::Display for KvKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.with_str(|t| f.write_str(t))
+        f.write_str(self.text(&mut [0; DEVICE_KEY_MAX]))
     }
 }
 
 impl fmt::Debug for KvKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.with_str(|t| fmt::Debug::fmt(t, f))
+        fmt::Debug::fmt(self.text(&mut [0; DEVICE_KEY_MAX]), f)
     }
 }
 

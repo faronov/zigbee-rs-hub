@@ -101,7 +101,7 @@ pub fn adopt(store: &mut Store) -> io::Result<RegistryState> {
 /// `network/registry/clear`: every network-scoped record deleted, then
 /// [`adopt`]; how many were deleted.
 pub fn clear(store: &mut Store) -> io::Result<usize> {
-    let keys: Vec<String> = store.state().kv.keys().filter(|k| k.with_str(scope) == Scope::Network).map(|k| k.to_string()).collect();
+    let keys: Vec<String> = store.state().kv.keys().filter(|k| scope(&k.as_str()) == Scope::Network).map(|k| k.to_string()).collect();
     for k in &keys {
         store.kv_delete(k)?;
     }
