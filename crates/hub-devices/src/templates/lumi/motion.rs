@@ -184,7 +184,7 @@ fn cube(cx: &mut Cx<'_>, pro: bool) {
 /// Values of the vibration sensor DJT11LM and the cubes ([`TExpr::Vib`]),
 /// as zhc `lumi_vibration_analog`, `lumi_action_multistate` and
 /// `lumi_action_analog` give them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Vib {
     /// DoorLock 0x0055: `true` for a vibration (1). A `null` here leaves
     /// the state as it was ([`TExpr`] `keeps`).
