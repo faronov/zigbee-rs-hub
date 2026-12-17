@@ -419,3 +419,32 @@ fn the_hub_downloads_a_signed_release() {
     assert!(download_with(&Fake(files), base, &[*kp.pk], &mut s, None, None, 0x1E_0000).is_err());
     assert!(s.fw_update().is_none());
 }
+
+/// A 2 MB H2 running the 4 MB build (layout mismatch): the in-band file,
+/// even the 2 MB build's, does not go over FW_* (it would land in the
+/// running layout's slot); auto takes the recovery path, a job refuses.
+#[test]
+fn a_layout_mismatch_radio_takes_no_fw_update() {
+    let r = rig_with(Store::volatile(), |s| {
+        br_sim(s);
+        s.with(|s| s.layout_mismatch = true);
+    });
+    let app = App::start(r.ncp.clone(), cfg());
+    let net = app.network_admin();
+    let t0 = std::time::Instant::now();
+    while layout_facts(&*net) != (2 << 20, true) {
+        assert!(t0.elapsed() < T, "the fault");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mut image = esp_image("0.1.11", 40_000);
+    image[3] = 0x1F;
+    let set = staged(&envelope((0, 1, 11), &image));
+    match choose(&*net, &set) {
+        Method::Recovery(why) => assert!(why.contains("FW_*"), "{why}"),
+        m => panic!("{m:?}"),
+    }
+    let e = run(&app, &set, &Opts::default(), &job()).unwrap_err();
+    assert!(e.contains("does not fit its 2 MB"), "{e}");
+    assert_eq!(count(&r.sim, ids::FW_BEGIN), 0, "nothing sent");
+    end(app, r);
+}

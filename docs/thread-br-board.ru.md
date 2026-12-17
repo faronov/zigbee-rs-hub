@@ -1,5 +1,5 @@
 [English](thread-br-board.md) | **Русский**
-<!-- source: thread-br-board.md sha256:22f7aea0226d -->
+<!-- source: thread-br-board.md sha256:c373b8557319 -->
 
 # Плата Espressif Thread Border Router / Zigbee Gateway
 

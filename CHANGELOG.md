@@ -109,7 +109,13 @@ install instructions and the list of merged pull requests. A pre-release
   running image does not fit (layout mismatch), *Install from GitHub*
   flashes the whole set with the partition table through the ROM loader
   (where the release mirror has every part), else points to the web
-  flasher or a `…-merged.bin` upload.
+  flasher or a `…-merged.bin` upload. On the hub's side a layout change
+  (the radio's firmware does not fit its flash, or an image built for
+  another flash) is refused over `FW_*` and as an app alone through the
+  ROM loader: `ncp/update/start` and `ncp/update/online` answer
+  `ncp_layout_mismatch` unless the bootloader and the partition table are
+  staged with the app, and a staged table must match the app's layout
+  ([docs/ncp-update.md](docs/ncp-update.md)).
 
 - **Permit join says why it cannot open, and what to do** (API 1.15). A
   hub whose network is not up no longer answers *Permit join* with the

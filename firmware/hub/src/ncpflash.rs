@@ -542,6 +542,14 @@ fn start_rom(o: StartOpts) -> Result<J, ApiError> {
         let running = running.as_deref().and_then(ncpfw::version_word);
         ncpfw::version_check(running, offered, &o.zrhp)?;
     }
+    // A layout change needs the whole set: an app alone would run under
+    // the old partition table.
+    let (flash, fault) = match crate::APP.get() {
+        Some(app) => ncpfw::layout_facts(&*app.network_admin()),
+        None => (h2_flash_known(), false),
+    };
+    let flash = if flash == 0 { h2_flash_known() } else { flash };
+    staging(|s| s.layout_check(flash, fault, true)).map_err(|e| api(e.code, e.message))?;
     if kind != Kind::Zrhp && !o.foreign {
         return Err(api(
             "confirm_required",

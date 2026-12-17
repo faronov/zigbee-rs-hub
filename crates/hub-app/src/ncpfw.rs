@@ -269,6 +269,11 @@ pub fn choose(net: &dyn NetworkAdmin, set: &Staging) -> Method {
     if set.fw_update().is_none() {
         return Method::Recovery("the staged file is an app (…-app.bin): FW_* takes the signed in-band update file (…-fw-signed.bin)".into());
     }
+    // A layout change goes through the ROM loader with the whole set.
+    let (flash, fault) = layout_facts(net);
+    if let Err(e) = set.layout_check(flash, fault, false) {
+        return Method::Recovery(e.message);
+    }
     match zrhp_check(net, set.target()) {
         Ok(r) => Method::Zrhp(r),
         Err(NotReady { why, transient: true }) => Method::Wait(why),
@@ -474,6 +479,9 @@ fn run_inner(app: &App, net: &dyn NetworkAdmin, set: &Staging, opts: &Opts, job:
         }
         r => r.map_err(|e| e.why)?,
     };
+    // Not over FW_* when the layout changes (also after a download).
+    let (flash, fault) = layout_facts(net);
+    set.layout_check(flash, fault, false).map_err(|e| e.message)?;
     job.phase("checking");
     // The running slot's version is the NCP's own word for it.
     let slots = fw.slots().map_err(|e| format!("FW_GET_SLOTS: {e}"))?;
@@ -675,6 +683,15 @@ pub fn zrhp_json(net: &dyn NetworkAdmin, target: &Target, job: &JobCell) -> J {
         "release_board": target.release_board_for(ncp_flash(net)),
         "job": job.json(Some(net)),
     })
+}
+
+/// The NCP's flash as it reports it (0: unknown) and whether its running
+/// firmware does not fit it (layout mismatch), for
+/// [`Staging::layout_check`].
+pub fn layout_facts(net: &dyn NetworkAdmin) -> (u32, bool) {
+    let st = net.status();
+    let fault = st.as_ref().is_some_and(|s| matches!(s.fault, Some(hub_coord::NcpFault::LayoutMismatch { .. })));
+    (ncp_flash(net), fault)
 }
 
 /// The NCP's flash size as it reports it (0: unknown).

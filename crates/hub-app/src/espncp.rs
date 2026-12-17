@@ -393,6 +393,8 @@ pub struct AppInfo {
     pub project: String,
     /// Its `SYS_GET_INFO.board` (a zigbee-rs NCP for this board).
     pub board: Option<&'static [u8]>,
+    /// The flash its ESP image header names (its build's layout), bytes.
+    pub flash: Option<u32>,
 }
 
 /// Why an upload is refused (`code` for the API).
@@ -643,7 +645,7 @@ impl Staging {
             (Part::App, Some(app)) => {
                 let project = app.project.as_str().to_string();
                 let kind = if project == NCP_PROJECT { Kind::Zrhp } else { Kind::Other };
-                up.app = Some(AppInfo { kind, version: app.version.as_str().to_string(), project, board: None });
+                up.app = Some(AppInfo { kind, version: app.version.as_str().to_string(), project, board: None, flash: espimage::flash_size_bytes(h.flash_size) });
                 Ok(())
             }
             (Part::App, None) => Err(refuse(
@@ -691,7 +693,7 @@ impl Staging {
         let app = h.app.ok_or_else(|| refuse("unsupported", "fw_update: its ESP image has no application description"))?;
         let project = app.project.as_str().to_string();
         let kind = if project == NCP_PROJECT { Kind::Zrhp } else { Kind::Other };
-        up.app = Some(AppInfo { kind, version: app.version.as_str().to_string(), project, board: None });
+        up.app = Some(AppInfo { kind, version: app.version.as_str().to_string(), project, board: None, flash: espimage::flash_size_bytes(h.flash_size) });
         Ok(())
     }
 
@@ -819,6 +821,56 @@ impl Staging {
     /// file's image).
     pub fn app(&self) -> Option<&AppInfo> {
         self.app.as_ref().filter(|_| self.get(Part::App).is_some() || self.get(Part::FwUpdate).is_some())
+    }
+
+    /// The flash the staged partition table is laid out for: its end
+    /// rounded up to a power of two, bytes.
+    pub fn table_flash(&self) -> Option<u32> {
+        let end = partitions::entries(&self.get(Part::PartitionTable)?.data)?.map(|e| e.offset.saturating_add(e.size)).max()?;
+        Some(end.max(MB).next_power_of_two())
+    }
+
+    /// Whether this staged set may go onto an NCP with `flash` bytes of
+    /// flash (0: unknown) whose running firmware does not fit it
+    /// (`fault`: the layout mismatch of [`hub_coord::NcpFault`]), over
+    /// `FW_*` (`rom` false) or through the ROM loader. A layout change
+    /// (the fault, or an image built for another flash than the NCP's)
+    /// needs the bootloader and the partition table with the app: `FW_*`
+    /// writes into the running layout's slot and an app alone keeps the
+    /// old table, under which the new app's layout and later updates would
+    /// disagree. A staged table must be the app's layout.
+    pub fn layout_check(&self, flash: u32, fault: bool, rom: bool) -> Result<(), StageError> {
+        let image = self.app().and_then(|a| a.flash);
+        let mb = |b: u32| b / MB;
+        let change = match (fault, image) {
+            (true, _) => Some(format!("the radio's running firmware does not fit its {} MB of flash", mb(flash))),
+            (false, Some(f)) if flash != 0 && f != flash => {
+                Some(format!("the image is built for {} MB of flash, the radio has {} MB", mb(f), mb(flash)))
+            }
+            _ => None,
+        };
+        if let (Some(t), Some(f)) = (self.table_flash(), image)
+            && t != f
+        {
+            return Err(refuse("ncp_layout_mismatch", format!("the partition table is laid out for {} MB, the app for {} MB", mb(t), mb(f))));
+        }
+        let Some(why) = change else { return Ok(()) };
+        if !rom {
+            return Err(refuse(
+                "ncp_layout_mismatch",
+                format!(
+                    "{why}: FW_* writes into the running layout; install the whole image set for its flash through the ROM \
+                     loader (the release's merged image, or its bootloader, partition table and app)"
+                ),
+            ));
+        }
+        if self.get(Part::Bootloader).is_none() || self.get(Part::PartitionTable).is_none() {
+            return Err(refuse(
+                "ncp_layout_mismatch",
+                format!("{why}: the layout changes, so the bootloader and the partition table go with the app (the release's merged image, or all its parts)"),
+            ));
+        }
+        Ok(())
     }
 
     /// The staged in-band update file and its envelope header.
@@ -1081,6 +1133,59 @@ mod tests {
         let mut s = Staging::default();
         s.set_ncp_flash(4 << 20);
         assert_eq!(upload(&mut s, Part::App, &br_ncp(20_000)), Ok(Part::App));
+    }
+
+    /// The 2 MB build's parts: app, bootloader, table (zbnv ending at 2 MB).
+    fn two_mb_set(s: &mut Staging, with: &[Part]) {
+        let mut app = br_ncp(20_000);
+        app[3] = 0x1F;
+        upload(s, Part::App, &app).unwrap();
+        if with.contains(&Part::Bootloader) {
+            let mut boot = image(chip::ESP32H2, "", "", &[], 3000);
+            boot[32..36].fill(0);
+            boot[3] = 0x1F;
+            upload(s, Part::Bootloader, &boot).unwrap();
+        }
+        if with.contains(&Part::PartitionTable) {
+            let mut t = table(0xE_0000);
+            t[64 + 4..64 + 8].copy_from_slice(&0x1D_0000u32.to_le_bytes());
+            upload(s, Part::PartitionTable, &t).unwrap();
+        }
+    }
+
+    /// A layout change (the radio's firmware does not fit its flash, or an
+    /// image for another flash) goes only through the ROM loader with the
+    /// bootloader and the partition table; never over FW_* and never as an
+    /// app under the old table.
+    #[test]
+    fn a_layout_change_needs_the_whole_set_through_the_rom_loader() {
+        const MB2: u32 = 2 << 20;
+        const MB4: u32 = 4 << 20;
+        let mut app_only = Staging::default();
+        two_mb_set(&mut app_only, &[]);
+        let mut whole = Staging::default();
+        two_mb_set(&mut whole, &[Part::Bootloader, Part::PartitionTable]);
+        // A 2 MB H2 running the 4 MB build (layout mismatch).
+        for rom in [false, true] {
+            let e = app_only.layout_check(MB2, true, rom).unwrap_err();
+            assert_eq!(e.code, "ncp_layout_mismatch");
+        }
+        assert!(whole.layout_check(MB2, true, false).unwrap_err().message.contains("FW_*"));
+        assert_eq!(whole.layout_check(MB2, true, true), Ok(()));
+        // A 4 MB H2 running the 4 MB layout: the 2 MB build changes it.
+        assert!(app_only.layout_check(MB4, false, true).unwrap_err().message.contains("the bootloader and the partition table"));
+        assert_eq!(whole.layout_check(MB4, false, true), Ok(()));
+        // The same layout: the app alone, over either path.
+        assert_eq!(app_only.layout_check(MB2, false, true), Ok(()));
+        assert_eq!(app_only.layout_check(MB2, false, false), Ok(()));
+        assert_eq!(app_only.layout_check(0, false, true), Ok(()), "unknown flash: nothing refused");
+        // A table of another layout than the app's.
+        let mut mixed = Staging::default();
+        upload(&mut mixed, Part::App, &br_ncp(20_000)).unwrap();
+        let mut t = table(0xE_0000);
+        t[64 + 4..64 + 8].copy_from_slice(&0x1D_0000u32.to_le_bytes());
+        upload(&mut mixed, Part::PartitionTable, &t).unwrap();
+        assert!(mixed.layout_check(MB4, false, true).unwrap_err().message.contains("laid out for 2 MB, the app for 4 MB"));
     }
 
     #[test]
