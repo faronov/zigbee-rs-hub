@@ -637,6 +637,75 @@ than one device (per-device figures from the probe), this release's ZRHP
 host core on an ESP32 (its 7.66 KB from the host's measurement and the
 32-bit layouts).
 
+### Retained RAM per device
+
+`crates/hub-app/tests/lite_retained.rs` measures what the app keeps per
+device on a 32-bit target (`wasm32-wasip1-threads` under wasmtime: the
+classic ESP32's pointer and `usize` sizes and `u64` alignment), gated in
+CI (job `lite-retained`). A fixed mix of 30 devices, six of each — a
+temperature/humidity sensor with a battery (SONOFF SNZB-02), a metering
+plug (Innr SP 120), a colour light (Gledopto GL-C-008), a LUMI switch
+(Aqara WXKG11LM) and a Tuya EF00 radiator valve (AVATTO ME167) — joins the
+app on each backend's simulator (ZNP: `zrh-lite-znp`, `zrh-gw90`; EZSP:
+`zrh-gw03`; ZRHP: `zrh-lite`) with the image's `Resources::LITE*` limits.
+Their definitions are the current catalog's
+(`tests/lite_retained/*.yaml`, from faronov/zigbee-rs-definitions),
+fetched on demand as the web UI does (signed manifest, the missing
+devices' shards). The devices are interviewed, configured and report; the
+registry and last values are written (as within a hub's first hours).
+Only the hub's allocations count (not the simulators' nor the test's),
+by the bytes asked for: the ESP32's heap adds a block header to each
+(the test prints the number of blocks), and thread stacks are not heap
+here.
+
+Then the app is taken apart on its own thread
+(`App::retained_breakdown`, hub-app feature `mem-bench`, tests only), one
+kind of memory at a time, each cut's freed bytes counted:
+
+| Kind, bytes (32-bit) | ZNP | EZSP | ZRHP | Per device | |
+|---|---:|---:|---:|---:|---|
+| App started (no device) | 16 834 | 17 840 | 24 994 | | fixed |
+| **30 devices, all of it** | 159 120 | 159 896 | 157 421 | **5 247–5 329** | gated |
+| Interview knowledge cache (2 devices) | 1 186 | 1 186 | 1 308 | | budget |
+| Diagnostics frames (1 KiB budget) | 1 003 | 1 003 | 1 003 | | budget |
+| Configure results | 1 920 | 1 920 | 1 920 | 64 | |
+| Diagnostics counters | 4 928 | 5 160 | 4 920 | 164–172 | |
+| Attribute cache | 6 816 | 6 816 | 6 816 | 227 | |
+| Entity states | 5 280 | 5 280 | 5 280 | 176 | |
+| Entities | 14 112 | 14 112 | 14 112 | 470 | |
+| Identity, endpoints | 288 | 288 | 288 | 9 | names interned |
+| Other device fields | 240 | 240 | 240 | 8 | |
+| Link history (3 h) | 3 328 | 3 328 | 3 328 | 110 | |
+| Passive routes | 1 280 | 1 280 | 1 280 | 42 | |
+| Host store index (`dev/`, `st/`) | 3 195 | 3 195 | 3 195 | 106 | |
+| Device shell (`Device`, id, maps, notes) | 14 978 | 14 978 | 14 978 | 499 | |
+| Shared resolutions, dispatch tables | 1 752 | 1 752 | 1 752 | | per model |
+| Shared entity definitions | 89 834 | 89 834 | 89 834 | | per model |
+| Backend, not reached by the cuts | 8 980 | 9 524 | 7 167 | 238–317 | |
+
+So per device: **~2.1 KB** without the budgets and the definitions,
+61 heap blocks; the five models' definitions take **~18 KB each**
+(91.6 KB), 3.05 KB per device of this mix. Most of that is not shared at
+all: a definition fetched on demand is decoded again for every device it
+resolves, so the entity definitions with an expression (the LUMI switch's
+`action`, `battery`, `power_outage_count`, the valve's `battery_low`)
+compare unequal and are kept once per device (6 copies each), not once
+per model. The figures and the gate: `BASELINE` in the test (1 % and
+24 B per device over it fail, 1 % and 512 B at the start).
+
+Run it (wasmtime 36, the last release with WASI threads; one backend a
+process, the string interner being the process's):
+
+```text
+CARGO_TARGET_WASM32_WASIP1_THREADS_RUNNER="wasmtime run -W threads=y -S threads=y --" \
+  cargo test -p hub-app --no-default-features --features zrhp,znp,ezsp,ota,health-extras,cold-data,mem-bench \
+  --test lite_retained --target wasm32-wasip1-threads -- --exact znp --nocapture
+```
+
+On the host the same test prints the 64-bit figures (not gated);
+`HUB_RETAINED_TRACE=1` there lists what the cuts left by the code that
+allocated it.
+
 ## LED and button
 
 The HMG-01 Plus's LED on GPIO14 (the profile drives one LED; GPIO12, the
