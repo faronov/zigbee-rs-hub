@@ -847,6 +847,36 @@ mod tests {
         assert_eq!(zdef_fingerprint(&fp).self_description, None);
     }
 
+    /// A unit appended to the table (zhc's absolute humidity in g/m³)
+    /// reaches the entity; a unit code past this build's table, as an older
+    /// hub sees one of a newer catalog, keeps the entity without a unit.
+    #[test]
+    fn appended_unit_and_unit_code_from_a_newer_table() {
+        let src = r#"
+zdef: 1
+id: test/abs_humidity
+revision: 1
+vendor: Test
+model: AH
+match: [{manufacturer: Test, model: AH}]
+entities:
+  - {key: absolute_humidity, platform: sensor, device_class: absolute_humidity, unit: "g/m³", state_class: measurement, zcl: {cluster: 0xFC00, attr: 0, type: u16}}
+"#;
+        assert_eq!(load(src).entities[0].unit.as_deref(), Some("g/m³"));
+
+        let c = zdefc::compile_str(src, zdefc::Format::Yaml, &zdefc::Options::default()).unwrap();
+        let mut d = zdef::decode(&c.cbor).unwrap();
+        let newer = zdef::enums::UNITS.len() as u16;
+        d.entities[0].unit = Some(zdef::enums::TableRef::Unknown(newer));
+        let def = load_cbor(&d.encode().unwrap(), LayerSource::Catalog).unwrap();
+        assert_eq!(def.entities.len(), 1);
+        assert_eq!(def.entities[0].unit, None);
+        assert_eq!(
+            def.entities[0].device_class.as_deref(),
+            Some("absolute_humidity")
+        );
+    }
+
     const TRV: &str = r#"
 zdef: 1
 id: test/trv

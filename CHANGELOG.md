@@ -10,6 +10,11 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **Definitions can use the units `g/m³`, `L/h`, `mm/s` and `rpm`**
+  (absolute humidity, water flow rate, slide speed and motor speed in
+  Zigbee2MQTT's converters): the zdef unit table gains them at the end, so
+  catalogs that use them still load on older hubs, which show those
+  entities without a unit.
 - **A device without a definition says whether generic support covers
   it** (API 1.13): the device record's `support` is `definition`,
   `generic_complete` (a standard ZCL device whose clusters the generic
