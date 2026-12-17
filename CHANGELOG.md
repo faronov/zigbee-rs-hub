@@ -10,6 +10,17 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **Report a problem from the web UI**: Settings › Diagnostics › Report a
+  problem and a device page's Report device support open GitHub's bug
+  report or device support form filled in with what the hub knows (version,
+  board, radio firmware, connection, free heap, uptime, reset reason,
+  crashes; for a device its manufacturer, model, support and gaps,
+  endpoints and clusters). The browser replaces IP and MAC addresses, IEEE
+  and NWK addresses, PAN IDs, the channel, keys, tokens, Wi-Fi and host
+  names with placeholders first and shows the text to check; a report too
+  long for a link is copied to paste into the form. The repository has
+  issue forms for bug reports, device support and hardware reports. The
+  web UI grows by about 2.8 KB compressed (a module loaded on click).
 - **Definitions can use the units `g/m³`, `L/h`, `mm/s` and `rpm`**
   (absolute humidity, water flow rate, slide speed and motor speed in
   Zigbee2MQTT's converters): the zdef unit table gains them at the end, so

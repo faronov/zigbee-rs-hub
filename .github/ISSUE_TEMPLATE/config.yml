@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/faronov/zigbee-rs-hub/blob/main/docs/index.md
+    about: Install, setup, boards, Home Assistant, updates and device support guides.
+  - name: Supported hardware
+    url: https://github.com/faronov/zigbee-rs-hub#supported-hardware
+    about: Which boards and radios run the hub, and how well each one is tested.

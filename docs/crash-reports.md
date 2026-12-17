@@ -11,6 +11,14 @@ Router board's S3, the core dump. The web UI shows them
 Assistant raises a repair issue for each one nobody has seen yet, and the
 API serves them (`hub/crash*`, device-support 14.6).
 
+**Report a problem** next to Crashes opens GitHub's bug report form filled
+in with the hub's version, board, radio firmware, connection, free heap,
+uptime, reset reason and a summary of the crashes; the browser replaces IP
+and MAC addresses, IEEE and NWK addresses, PAN IDs, the channel, keys,
+tokens, Wi-Fi and host names with placeholders first and shows the text to
+check. Attach the crash's report (Copy report) and the log there; a device
+page's **Report device support** does the same for the device support form.
+
 ## What a report holds
 
 | Field | Where it comes from |

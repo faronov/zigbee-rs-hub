@@ -1,0 +1,87 @@
+name: Device support
+description: A Zigbee device the hub does not support, or not fully.
+title: "[device] <manufacturer> <model>"
+labels: ["device-support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The web UI fills in most of this form: the device's page › **Report device support**
+        (hub newer than 0.7.1). You may write in English or Russian (можно писать по-русски).
+
+        **Privacy:** remove the device's IEEE and NWK addresses, PAN IDs, the channel, keys,
+        IP addresses and host names from anything you paste. The web UI's report does this
+        for its own text; check the diagnostics JSON you attach too.
+  - type: input
+    id: manufacturer
+    attributes:
+      label: Manufacturer
+      description: As the device reports it (the device page, or Diagnostics › Manufacturer).
+      placeholder: _TZE200_bjawzodf
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: As the device reports it (Basic model ID, the device page › Diagnostics › Model ID).
+      placeholder: TS0601
+    validations:
+      required: true
+  - type: dropdown
+    id: support
+    attributes:
+      label: Support
+      description: The hub's `support` value for the device (its badge on the device page; API 1.13).
+      options:
+        - definition
+        - generic_complete
+        - generic_partial
+        - I don't know
+  - type: input
+    id: gaps
+    attributes:
+      label: Support gaps
+      description: The hub's `support_gaps` (the badge's "missing …"), if any.
+      placeholder: cluster 0xEF00, Tuya datapoints
+  - type: input
+    id: hub-version
+    attributes:
+      label: Hub version
+      description: Settings › Hub › Version.
+      placeholder: zrh-gw90-0.7.1
+  - type: textarea
+    id: missing
+    attributes:
+      label: What is missing
+      description: What Zigbee2MQTT (or the vendor's app) offers that the hub does not, or what works differently.
+      placeholder: The temperature works, but the hub has no battery level and no child lock switch.
+    validations:
+      required: true
+  - type: input
+    id: z2m-link
+    attributes:
+      label: Zigbee2MQTT device page
+      description: The device's page on zigbee2mqtt.io, if it has one.
+      placeholder: https://www.zigbee2mqtt.io/devices/....html
+  - type: textarea
+    id: summary
+    attributes:
+      label: Device summary
+      description: Definition, Basic cluster versions, power, endpoints and clusters (the web UI's report fills this in).
+      render: text
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Device diagnostics JSON
+      description: |
+        The device's page › Diagnostics › Copy JSON (or Download JSON). Replace the device's IEEE
+        and NWK addresses and anything else that identifies your network first.
+      render: json
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I removed IPs, MACs, IEEE/NWK addresses, PAN IDs, network keys, tokens and host names from what I pasted.
+          required: true
