@@ -266,6 +266,35 @@ jobs:
           grep -q '^hub-znp ' <<<"$deps"
           if grep -E '^(hub-ncp|zigbee-zrhp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
 
+  # docs/lite-edition.md "Retained RAM per device": the lite images' heap
+  # per device on a 32-bit target (the classic ESP32's layouts), 30 devices
+  # of five catalog models on each backend's simulator, gated against
+  # tests/lite_retained.rs BASELINE. wasmtime 36 (LTS), the last release
+  # with WASI threads (`-S threads`).
+  lite-retained:
+    name: Lite retained heap per device (32-bit, wasm32 under wasmtime)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      WASMTIME_VERSION: v36.0.24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1-threads
+      - name: wasmtime
+        run: |
+          curl -sSfL "https://github.com/bytecodealliance/wasmtime/releases/download/$WASMTIME_VERSION/wasmtime-$WASMTIME_VERSION-x86_64-linux.tar.xz" | tar xJ
+          echo "$PWD/wasmtime-$WASMTIME_VERSION-x86_64-linux" >>"$GITHUB_PATH"
+      - name: Retained heap per device, each backend in a process of its own
+        env:
+          CARGO_TARGET_WASM32_WASIP1_THREADS_RUNNER: wasmtime run -W threads=y -S threads=y --
+        run: |
+          for b in znp ezsp zrhp; do
+            cargo test -p hub-app --no-default-features --features zrhp,znp,ezsp,ota,health-extras,cold-data,mem-bench \
+              --test lite_retained --target wasm32-wasip1-threads -- --exact "$b" --nocapture
+          done
+
   # tools/zrhp-skew/README.md: this commit's ZRHP host against the zigbee-rs
   # NCP of every pin (the previous release, the current candidate), each a
   # process of the NCP's own code. A scenario that did not run fails the job.
