@@ -26,7 +26,7 @@ use zigbee_zrhp::msg::network::{
     NwkEnergyScan, NwkForm, NwkGetInfoRsp, NwkInit, NwkInitRsp, NwkPermitJoin, NwkSetTxPower, NwkSetTxPowerRsp, ScanResult,
 };
 use zigbee_zrhp::msg::security::{EvtFcCheckpoint, SecGetFrameCountersRsp, SecGetNetworkKeyRsp};
-use zigbee_zrhp::msg::system::{Capacity, EvtNcpReady, SysGetInfoRsp, SysGetStatusRsp, SysNegotiateReq, SysNegotiateRsp, SysSetUart, capacity, caps};
+use zigbee_zrhp::msg::system::{Capacity, EvtFatal, EvtNcpReady, SysGetInfoRsp, SysGetStatusRsp, SysNegotiateReq, SysNegotiateRsp, SysSetUart, capacity, caps};
 use zigbee_zrhp::msg::tables::{TableKey, TblInvalidate, TblRead, TblReadEntry, TblReadRsp, TblSyncRsp};
 use zigbee_zrhp::msg::{Batch, Kind, RawMessage, ids};
 use zigbee_zrhp::queue::EndpointQueues;
@@ -145,6 +145,12 @@ pub struct SimState {
     pub finish_refusal: Option<Status>,
     /// `NWK_FORM` refused with this status, nothing formed.
     pub form_refusal: Option<Status>,
+    /// Requests with these IDs refused with the status, without effect.
+    pub refusals: Vec<(u16, Status)>,
+    /// A 4 MB image on a 2 MB chip (zigbee-rs NCP layout mismatch): 2 MB
+    /// reported, `EVT_FATAL` kind 1 after `EVT_NCP_READY`, `NWK_INIT` and
+    /// `NWK_FORM` refused `INVALID_STATE`.
+    pub layout_mismatch: bool,
     /// Swallow requests with this ID (no response) while set.
     pub stall: Option<u16>,
     /// Requests with this ID wait, unanswered, while set; cleared, the NCP
@@ -492,6 +498,8 @@ impl SimNcp {
             fc_back: 0,
             finish_refusal: None,
             form_refusal: None,
+            refusals: Vec::new(),
+            layout_mismatch: false,
             stall: None,
             hold: None,
             stuck: false,
@@ -894,6 +902,10 @@ impl SimNcp {
                             };
                             seq = 1;
                             let _ = q.event(seq, &ready);
+                            if s.layout_mismatch {
+                                seq += 1;
+                                let _ = q.event(seq, &EvtFatal { kind: 1, code: 2 << 20, text: Bytes8(b"layout mismatch") });
+                            }
                         }
                         Some(payload) => {
                             let Ok(batch) = Batch::parse(&payload) else {
@@ -978,6 +990,12 @@ impl SimNcp {
         if s.unsupported.contains(&m.header.msg_id) {
             return (status(Status::UnsupportedCommand), actions);
         }
+        if let Some((_, st)) = s.refusals.iter().find(|(id, _)| *id == m.header.msg_id) {
+            return (status(*st), actions);
+        }
+        if s.layout_mismatch && matches!(m.header.msg_id, ids::NWK_INIT | ids::NWK_FORM) {
+            return (status(Status::InvalidState), actions);
+        }
         let rsp = match m.header.msg_id {
             ids::SYS_NEGOTIATE => {
                 let r: SysNegotiateReq = m.decode().unwrap();
@@ -1019,7 +1037,7 @@ impl SimNcp {
                 ieee_active: Ieee([0x5A, 0x51, 0, 0, 0, 0, 0x01, 0x02]),
                 ieee_source: 0,
                 chip_rev: 1,
-                flash_size: 4 << 20,
+                flash_size: if s.layout_mismatch { 2 << 20 } else { 4 << 20 },
                 transport: 2,
                 uart_baud: s.line.ncp.load(Ordering::SeqCst),
                 uart_flow: s.uart_flow,

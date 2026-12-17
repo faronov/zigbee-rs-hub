@@ -56,6 +56,7 @@ mod tickets;
 mod tx;
 pub mod zgroups;
 
+pub use control::network_not_up;
 use dispatch::is_structural;
 pub use dispatch::{Dispatch, Hit};
 pub(crate) use dispatch::{eval_trigger, set_value, value_of};
@@ -157,6 +158,20 @@ pub struct ApiError {
     /// ZCL status name for `zcl_status`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zcl_status: Option<String>,
+    /// `reason` and `hint` (API 1.15), boxed: errors travel in results
+    /// that stay small.
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<Box<ErrorWhy>>,
+}
+
+/// Why an [`ApiError`] happened and what to do about it (API 1.15).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ErrorWhy {
+    /// Why, as a word (`network_not_up`: `no_network`, `lost`, `mismatch`,
+    /// `held`, `starting`, `not_up`).
+    pub reason: String,
+    /// What the operator can do about it, for people.
+    pub hint: String,
 }
 
 impl ApiError {
@@ -166,7 +181,24 @@ impl ApiError {
             code: code.into(),
             message: message.into(),
             zcl_status: None,
+            why: None,
         }
+    }
+    /// With a [`reason`](Self::reason) and a [`hint`](Self::hint).
+    pub fn with_hint(mut self, reason: &str, hint: impl Into<String>) -> Self {
+        self.why = Some(Box::new(ErrorWhy {
+            reason: reason.into(),
+            hint: hint.into(),
+        }));
+        self
+    }
+    /// Its reason (API 1.15).
+    pub fn reason(&self) -> Option<&str> {
+        self.why.as_ref().map(|w| w.reason.as_str())
+    }
+    /// Its hint (API 1.15).
+    pub fn hint(&self) -> Option<&str> {
+        self.why.as_ref().map(|w| w.hint.as_str())
     }
     /// `no_space`: the hub's heap has no block for a result.
     pub fn out_of_memory() -> Self {
@@ -181,6 +213,7 @@ impl ApiError {
             code: "zcl_status".into(),
             message: format!("device answered {}", st.name()),
             zcl_status: Some(st.name().into()),
+            why: None,
         }
     }
 }

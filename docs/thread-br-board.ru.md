@@ -1,5 +1,5 @@
 [English](thread-br-board.md) | **Русский**
-<!-- source: thread-br-board.md sha256:94469a310a30 -->
+<!-- source: thread-br-board.md sha256:99dfc29ad800 -->
 
 # Плата Espressif Thread Border Router / Zigbee Gateway
 
@@ -22,7 +22,8 @@
 3. Прошейте S3 через порт **USB2** пунктом *Thread Border Router board, S3*.
    При первой установке поставьте галочку **Erase**.
 4. Прошейте H2 через порт **USB1** пунктом *Thread Border Router board, H2*
-   (NCP zigbee-rs).
+   (NCP zigbee-rs). У модуля H2 бывает **2 МБ или 4 МБ** флеша, и каждому
+   нужен свой образ NCP: см. [Флеш H2: 2 МБ или 4 МБ](#флеш-h2-2-мб-или-4-мб).
 5. После установки S3 запускается как USB-мост, а не как хаб. Откройте
    консоль в браузере <https://faronov.github.io/zigbee-rs/flasher/console/>
    и нажмите **Set up Wi-Fi**. Она сохранит Wi-Fi, переключит плату в режим
@@ -63,8 +64,43 @@
 - Образы для 8 MB ещё не запускались на плате с 8 MB (пока только образец
   на 4 MB).
 
+## Флеш H2: 2 МБ или 4 МБ
+
+Модуль ESP32-H2-MINI-1 на плате бывает с 2 МБ или 4 МБ флеша. У платы в
+hwlab (ранний образец с S3 на 4 МБ) — 4 МБ; на плате из продажи с S3 на
+8 МБ встретился H2 с 2 МБ. Размер не зависит от S3.
+
+| Флеш H2 | Образ NCP zigbee-rs (плата в релизе) |
+|---|---|
+| 4 МБ | `thread-br-h2-ncp` (`zrhp-ncp-h2-br-…`): все релизы NCP до сих пор |
+| 2 МБ | `thread-br-h2-ncp-2mb`: начиная с NCP zigbee-rs 0.1.11 |
+
+**Как узнать свой:** в веб-интерфейсе Settings › Network, строка *NCP*
+(«… 2048 KiB flash» или «4096 KiB flash»), или в консоли `info` (`ncp: …
+flash 2048 KiB`). Хаб читает размер у NCP (`SYS_GET_INFO`) и предлагает
+образ NCP для него. Образ для 4 МБ на H2 с 2 МБ запускается, отвечает хабу
+и сообщает размер, но стек Zigbee не включает: см. *layout mismatch* ниже.
+
+В реестре плат (`boards/boards/espressif/thread-br.toml`) перечислены оба
+размера (`[[ncp.flash_variants]]`).
+
 ## Если что-то не так
 
+- **«The radio cannot run a Zigbee network: the radio's firmware is built
+  for a 4 MB chip but this radio has 2 MB of flash»** (`network/info`
+  `fault` `ncp_layout_mismatch`; хаб 0.7.1 и более ранние версии показывали только «NCP error: NCP
+  fatal kind 1 code 0x00200000: layout mismatch» в карточке Hub, а
+  *Permit join* отвечал «ZRHP status 0x05»). У H2 2 МБ флеша, а на нём
+  образ NCP для 4 МБ ([выше](#флеш-h2-2-мб-или-4-мб)): он не запускает стек
+  Zigbee, поэтому сеть не создать и ничего не подключить. Хаб отказывает в
+  `network/form`, `network/reset`, `network/restore` и *Permit join* с этим
+  сообщением. Установите образ NCP для 2 МБ (NCP zigbee-rs 0.1.11 или
+  новее): Settings › Zigbee radio firmware или пункт H2 веб-прошивальщика
+  на **USB1**. На S3 ничего менять не нужно, и сеть не потеряна: её не было.
+- **«Permit join: there is no Zigbee network yet»** (`network_not_up`,
+  `reason` `no_network`). После новой установки сети нет, пока хаб её не
+  создаст: нажмите **Create network** в карточке Network (страница
+  Devices) или Settings › New network, затем *Permit join*.
 - **`ownership` `lost`, «the NCP has no network but the store has one:
   restore needed» сразу после создания сети.** Хаб до версии 0.7.1
   сохранял новую сеть до того, как радио её создаст, и оставлял её, когда
@@ -104,9 +140,11 @@
   плата работала без PSRAM. На других платах встречаются N4R2 (2 МБ quad, у
   пользователя), в продаже — N8R2/N8R8; смотрите маркировку модуля или
   `esptool chip-id` («Embedded PSRAM 8MB»/«2MB»).
-- H2: ESP32-H2 **ревизии v0.1**, флеш **4 МБ** (GigaDevice c84016). Это
-  закрывает открытый в спецификации вопрос 2 МБ/4 МБ для этой платы; NCP
-  всё равно определяет размер при работе (решение N4 спецификации).
+- H2: ESP32-H2 **ревизии v0.1**, флеш **4 МБ** (GigaDevice c84016) на этой
+  плате. На других платах стоит H2 с 2 МБ (плата из продажи с S3 на 8 МБ),
+  так что размер для платы не фиксирован: NCP определяет его при работе
+  (решение N4 спецификации), а хаб выбирает образ NCP под него
+  ([Флеш H2](#флеш-h2-2-мб-или-4-мб)).
 - R18, R19 и R20 запаяны (2026-11-19, `tools/flow/reserved_lines.py`):
   каждый пин S3, выставленный в 0/1, читался на H2 (ROM-загрузчик,
   `GPIO_IN`), и каждый пин H2, выставленный в 1/0, читался на S3.

@@ -1,5 +1,5 @@
 [English](device-support.md) | **Русский**
-<!-- source: device-support.md sha256:d16f189b0627 -->
+<!-- source: device-support.md sha256:b795502e1aaa -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Исходный
 > документ — спецификация на ~370 КБ. Здесь сохранены все разделы,
@@ -18,7 +18,7 @@
 (3–5, 10–13) — в `crates/hub-devices`
 ([README](../crates/hub-devices/README.ru.md)); каталог, хранение и
 WebSocket API (9, 14, 16) — в `crates/hub-app` и `crates/hub-web` (версия
-API 1.13; у каждого дополнения указана версия, которая его принесла). Не
+API 1.15; у каждого дополнения указана версия, которая его принесла). Не
 реализован только хук WASM (6.9, зарезервирован). Разделы 17 и 18
 сочетают измерения с планом тестирования.
 
@@ -777,7 +777,7 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe`.
 ## 14. WebSocket API
 
 Устройства, сущности, описания и (14.6) обслуживание сети и хаба.
-Текущая версия API — 1.13.
+Текущая версия API — 1.15.
 Машиночитаемая схема всех сообщений (JSON Schema, в CI сверяется с кодом
 и со схемой последнего релиза) и правила версий: [api.ru.md](api.ru.md).
 
@@ -807,6 +807,18 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe`.
 `devices/list`, `devices/get`, `devices/update`, `devices/remove`,
 `devices/reinterview`, `devices/reconfigure`, `devices/diagnostics`,
 `devices/pin_definition`.
+
+API 1.15: в `network/info` есть `fault`, пока радио не запускает стек
+Zigbee (`code` `ncp_layout_mismatch`: прошивка собрана для флеша больше,
+чем у радио, например образ zigbee-rs NCP для 4 MB на ESP32-H2 с 2 MB;
+`message`, `hint`, `flash_kib`). `network/permit_join` при неподнятой сети
+отказывает, ничего не посылая NCP: `ncp_layout_mismatch` или
+`network_not_up` с `reason` (`no_network` — сети нет, `lost`, `mismatch`,
+`held`, `starting`, `not_up`) и `hint` (что сделать); раньше был `busy` с
+сырым статусом NCP. У любой ошибки могут быть `reason` и `hint`; статус NCP
+в сообщении — словами и с номером. `network/reset`, `network/form`,
+`network/adopt`, `network/restore` и `network/import` при `fault` отказывают
+с `ncp_layout_mismatch`, ничего не меняя.
 
 ### 14.3 Сущности
 

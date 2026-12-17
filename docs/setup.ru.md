@@ -1,5 +1,5 @@
 [English](setup.md) | **Русский**
-<!-- source: setup.md sha256:e3b399de83e8 -->
+<!-- source: setup.md sha256:1b0fffa549bf -->
 
 # Установка и первая настройка
 
@@ -154,6 +154,12 @@ hub's button**:
 ## Что дальше
 
 - Подключите Home Assistant: [home-assistant.ru.md](home-assistant.ru.md).
+- Создайте сеть Zigbee: у нового хаба её нет. Нажмите **Create network**
+  в карточке Network (страница Devices) или Settings › New network; до
+  этого *Permit join* отвечает «there is no Zigbee network yet». Если в
+  карточке написано «The radio cannot run a Zigbee network», радио нужна
+  другая прошивка: сообщение говорит какая (для платы Thread BR:
+  [её раздел «Если что-то не так»](thread-br-board.ru.md#если-что-то-не-так)).
 - Подключите устройства: нажмите **Permit join** в веб-интерфейсе или
   коротко нажмите кнопку хаба. Затем переведите устройство в режим
   подключения.

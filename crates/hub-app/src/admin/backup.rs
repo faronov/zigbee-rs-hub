@@ -408,6 +408,9 @@ impl Admin {
             return fail(ApiError::new("unsupported", "the NCP has no BACKUP_RESTORE"));
         }
         let st = ctx.status;
+        if let Some(f) = &st.fault {
+            return fail(crate::transport::fault_error(f));
+        }
         if st.network_state != NetState::None && !force {
             let pan = st.network.map_or(String::from("?"), |n| format!("0x{:04X}", n.pan_id));
             return fail(bad(format!(
@@ -510,6 +513,11 @@ impl Admin {
             Ok(q) => q,
             Err(e) => return fail(e),
         };
+        // A radio without a Zigbee stack forms or adopts nothing; a reset
+        // would back up, leave and then fail.
+        if let Some(f) = &ctx.status.fault {
+            return fail(crate::transport::fault_error(f));
+        }
         let form_only = mode == Replace::Form;
         let adopt = mode == Replace::Adopt;
         if adopt {

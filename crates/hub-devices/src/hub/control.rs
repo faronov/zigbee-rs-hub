@@ -158,6 +158,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         install_codes_only: bool,
         now: Millis,
     ) -> Result<J, ApiError> {
+        if duration_s > 0
+            && let Some(e) = self
+                .transport
+                .network_info()
+                .and_then(|i| network_not_up(&i))
+        {
+            return Err(e);
+        }
         if duration_s > 0 && self.full() {
             return Err(ApiError::new(
                 "device_limit",
@@ -335,6 +343,13 @@ impl<T: ZigbeeTransport> Hub<T> {
                 None
             }
             Then::PermitJoin { gp, at, codes_only } => match (r, gp) {
+                // The NCP found its network not up after all (the facts
+                // checked before the request were older).
+                (Err(e), _) if refused_not_up(&e) => Some(Err(self
+                    .transport
+                    .network_info()
+                    .and_then(|i| network_not_up(&i))
+                    .unwrap_or_else(not_up))),
                 (Err(e), _) if codes_only => Some(Err(codes_only_error(e))),
                 (Err(e), _) => Some(Err(busy(e))),
                 (Ok(()), Some(d)) => {
@@ -446,6 +461,109 @@ impl<T: ZigbeeTransport> Hub<T> {
 /// (the coordinator has no such policy: ZRHP) and `invalid_value` (no
 /// install code waits for its device) keep their meaning; anything else is
 /// `busy`, as for every permit join.
+/// Why nothing can join the network `network/info` describes (`info`), with
+/// what to do about it; `None`: the network is up, or nothing is known
+/// against it. A radio that runs no Zigbee stack answers its own `fault`
+/// (`ncp_layout_mismatch`); a network not up, `network_not_up` with the
+/// `reason`: the session not ready or the network not started yet
+/// (`starting`), a stored network the radio keeps off the air (`held`),
+/// none formed (`no_network`), the hub's network gone from the radio
+/// (`lost`), another radio or network (`mismatch`), else `not_up`.
+pub fn network_not_up(info: &J) -> Option<ApiError> {
+    if let Some(f) = info.get("fault").filter(|f| f.is_object()) {
+        let code = f["code"].as_str().unwrap_or("ncp_fault");
+        return Some(
+            ApiError::new(
+                code,
+                f["message"]
+                    .as_str()
+                    .unwrap_or("the radio runs no Zigbee stack"),
+            )
+            .with_hint(
+                code,
+                f["hint"].as_str().unwrap_or("replace the radio's firmware"),
+            ),
+        );
+    }
+    let state = info.get("state")?.as_str()?;
+    if state == "up" {
+        return None;
+    }
+    let session = info["session"].as_str().unwrap_or("");
+    let ownership = info["ownership"].as_str().unwrap_or("");
+    let (reason, message, hint) = if session != "ready" {
+        (
+            "starting",
+            format!("the radio is not ready yet (session {session})"),
+            "wait until the hub is connected to its radio, then try again",
+        )
+    } else if info.get("held").is_some_and(J::is_object) {
+        (
+            "held",
+            "the radio keeps a network this hub does not own off the air".into(),
+            "Settings › Network: Adopt network to make it this hub's, or New network to replace it",
+        )
+    } else if state == "formed_down" && ownership == "owned" {
+        (
+            "starting",
+            "the network is starting".into(),
+            "try again in a few seconds",
+        )
+    } else {
+        match ownership {
+            "no_network" => (
+                "no_network",
+                "there is no Zigbee network yet".into(),
+                "create one: Create network on the Network card, or Settings › New network",
+            ),
+            "lost" => (
+                "lost",
+                "the radio has lost the hub's network".into(),
+                "restore it from a backup (Settings › Backup and restore) or start a new one (Settings › New network)",
+            ),
+            "mismatch" => (
+                "mismatch",
+                "the radio is not this hub's, or runs another network".into(),
+                "restore the hub's network onto it (Settings › Backup and restore), replace its network (Settings › New network), or switch back to the hub's radio",
+            ),
+            _ => (
+                "not_up",
+                "the Zigbee network is not up".into(),
+                "see Settings › Network",
+            ),
+        }
+    };
+    Some(ApiError::new("network_not_up", message).with_hint(reason, hint))
+}
+
+/// The backend refused because its network is not up: an invalid state
+/// (ZRHP `INVALID_STATE`, EmberZNet `NETWORK_DOWN`/`NOT_JOINED`, Z-Stack's
+/// invalid request) or ZRHP `NOT_FORMED`.
+fn refused_not_up(e: &CoordError) -> bool {
+    match e.meaning() {
+        CoordError::Backend {
+            kind: hub_coord::Kind::InvalidState,
+            ..
+        } => true,
+        CoordError::Backend { code, .. } => {
+            code.backend == hub_coord::BackendKind::Zrhp && code.value == 0x0B
+        }
+        _ => false,
+    }
+}
+
+/// [`network_not_up`] without facts about the network against it.
+fn not_up() -> ApiError {
+    ApiError::new(
+        "network_not_up",
+        "the radio says the Zigbee network is not up",
+    )
+    .with_hint(
+        "not_up",
+        "see Settings › Network; try again once the network is up",
+    )
+}
+
 fn codes_only_error(e: CoordError) -> ApiError {
     let code = match e.meaning() {
         CoordError::Unsupported => "unsupported",
@@ -456,4 +574,44 @@ fn codes_only_error(e: CoordError) -> ApiError {
         _ => "busy",
     };
     ApiError::new(code, e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::network_not_up;
+    use serde_json::json;
+
+    #[test]
+    fn network_not_up_names_the_reason() {
+        let ready = |state: &str, ownership: &str| json!({"state": state, "session": "ready", "ownership": ownership});
+        let reason = |i| {
+            network_not_up(&i).map(|e| (e.code.clone(), e.reason().unwrap_or_default().to_string()))
+        };
+        let nu = |r: &str| Some(("network_not_up".to_string(), r.to_string()));
+        assert_eq!(reason(ready("up", "owned")), None);
+        assert_eq!(
+            reason(json!({"pan_id": 1})),
+            None,
+            "nothing known against it"
+        );
+        assert_eq!(reason(ready("none", "no_network")), nu("no_network"));
+        assert_eq!(reason(ready("none", "lost")), nu("lost"));
+        assert_eq!(reason(ready("none", "mismatch")), nu("mismatch"));
+        assert_eq!(reason(ready("formed_down", "owned")), nu("starting"));
+        assert_eq!(reason(ready("none", "observed")), nu("not_up"));
+        let mut held = ready("none", "unknown");
+        held["held"] = json!({"reason": "foreign"});
+        assert_eq!(reason(held), nu("held"));
+        assert_eq!(
+            reason(json!({"state": "none", "session": "resuming", "ownership": "unknown"})),
+            nu("starting")
+        );
+        let fault = json!({"state": "none", "session": "ready", "ownership": "no_network",
+            "fault": {"code": "ncp_layout_mismatch", "message": "m", "hint": "h"}});
+        let e = network_not_up(&fault).unwrap();
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str(), e.hint()),
+            ("ncp_layout_mismatch", "m", Some("h"))
+        );
+    }
 }
