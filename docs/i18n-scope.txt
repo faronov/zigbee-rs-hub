@@ -7,10 +7,13 @@
 
 README.md
 boards/README.md
+docs/index.md
 keys/README.md
 docs/TRANSLATING.md
 
 # User guides: boards and gateways
+docs/hardware.md
+docs/thread-br-board.md
 docs/avatto-gw90.md
 docs/dongle-max.md
 docs/egony-s3-mg21.md
@@ -23,7 +26,11 @@ docs/sonoff-zbbridge-pr2.md
 docs/zb-gw03.md
 docs/zbbridge-pro.md
 
-# User guides: features
+# User guides: setup, updates, features
+docs/setup.md
+docs/updating.md
+docs/home-assistant.md
+docs/mqtt.md
 docs/crash-reports.md
 docs/ncp-update.md
 docs/install-codes.md
@@ -35,3 +42,7 @@ docs/ota.md
 docs/remote-radio.md
 docs/safeboot.md
 docs/api.md
+
+# Developer documentation
+docs/building.md
+docs/architecture.md

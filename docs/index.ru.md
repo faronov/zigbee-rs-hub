@@ -1,0 +1,65 @@
+[English](index.md) | **Русский**
+<!-- source: index.md sha256:cc4738b204bb -->
+
+# Документация
+
+Начните с [README](../README.ru.md). Здесь перечислено всё остальное.
+
+## С чего начать
+
+- [Поддерживаемое оборудование](hardware.ru.md): все платы и хосты
+  подробно.
+- [Установка и первая настройка](setup.ru.md): веб-прошивальщик,
+  настройка Wi-Fi, API-токен.
+- [Интеграция с Home Assistant](home-assistant.ru.md)
+- [Переход с Zigbee2MQTT или ZHA](migration.ru.md) без повторного
+  подключения устройств.
+- [Обновление хаба, его радио и устройств](updating.ru.md)
+- [Compatibility and recovery](compatibility.md) (на английском): что
+  запускалось на каком образе и как вернуться назад.
+
+## Платы
+
+- [Плата Espressif Thread Border Router / Zigbee Gateway](thread-br-board.ru.md)
+- [SONOFF Dongle Max](dongle-max.ru.md)
+- [SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)](sonoff-zbbridge-pr2.ru.md)
+- [HamGeek HMG-01 Plus](hmg01-plus.ru.md)
+- [SONOFF Zigbee Bridge Pro](zbbridge-pro.ru.md)
+- [AVATTO GW90-TI](avatto-gw90.ru.md)
+- [eWeLink ZB-GW03](zb-gw03.ru.md)
+- [Egony S3-MG21](egony-s3-mg21.ru.md)
+- [ESP32-S31](esp32-s31.ru.md)
+- [Linux, Docker и дополнение Home Assistant](linux.ru.md)
+- [Lite-редакция](lite-edition.ru.md): шлюзы на ESP32 с 4 МБ без PSRAM.
+- [Профиль без PSRAM](no-psram.ru.md)
+- [Профили прошивки и бэкенды координатора](coordinator-profiles.ru.md)
+
+## Возможности
+
+- [MQTT (совместимо с Zigbee2MQTT)](mqtt.ru.md)
+- [Мост Matter (экспериментально)](matter-bridge.ru.md)
+- [Удалённое радио по TCP](remote-radio.ru.md)
+- [Карта сети](network-map.ru.md)
+- [Здоровье сети](network-health.ru.md)
+- [Install code](install-codes.ru.md)
+- [Zigbee OTA для ваших устройств](ota.ru.md)
+- [Отчёты о сбоях](crash-reports.ru.md)
+
+## Обновления и безопасность
+
+- [Safeboot: updater хаба](safeboot.ru.md)
+- [Подпись релизов](release-signing.ru.md)
+- [Обновление радио zigbee-rs по его собственному каналу](ncp-update.ru.md)
+
+## Для разработчиков
+
+- [Сборка и выпуск релизов](building.ru.md)
+- [Архитектура и заметки разработчика](architecture.ru.md)
+- [WebSocket API](api.ru.md)
+- [Спецификация поддержки устройств](device-support.ru.md)
+- [zdef и zdefc](zdef.ru.md)
+- [Граница бэкенда координатора](coordinator-boundary.ru.md)
+- [Бэкенд EZSP](ezsp-backend.ru.md) и [бэкенд ZNP](znp-backend.ru.md)
+- RFC: [0001 декларативные описания плат](rfc/0001-declarative-board-definitions.ru.md),
+  [0002 перенос устройств между хабами](rfc/0002-device-migration-between-hubs.ru.md)
+- [Перевод документации](TRANSLATING.ru.md)

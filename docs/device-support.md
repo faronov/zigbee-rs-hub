@@ -3889,8 +3889,8 @@ model (`api_resyncs`). The bridge model keeps only the fields it maps;
 the snapshot is split into records without one JSON tree (3.4 KB per
 device measured on a 64-bit host, `tests/heap.rs`). On boards without
 PSRAM the bridge starts only with at least 64 KB of free internal heap
-(`low_memory` until then, checked every 30 s). Firmware cost: see the
-README (MQTT section).
+(`low_memory` until then, checked every 30 s). Firmware cost: see
+[mqtt.md](mqtt.md).
 
 Tests: `crates/hub-mqtt` host tests run the engine with simulated devices
 (sensor, colour-temperature light, two-gang relay, Tuya TRV, remote)
@@ -4278,7 +4278,7 @@ first frame or API access, then the CBOR is freed.
 
 The app slot is 4 MiB on 8 MB boards and 2 944 KiB on 4 MB boards (the
 safeboot layouts, docs/safeboot.md; D24); the measured application build (engine, ZRHP host core, Wi-Fi,
-WebSocket API: 2.1 MiB) is in the README ("Stage 2"). The estimate below
+WebSocket API: 2.1 MiB) is in [architecture.md](architecture.md) ("Stage 2"). The estimate below
 covers the definition engine only.
 
 CBOR decoder ~15 KB, expression VM + verifier ~12 KB, generic ZCL rules and

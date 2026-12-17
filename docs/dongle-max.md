@@ -193,7 +193,7 @@ The first boot claims SONOFF's `files` partition for the hub's data
 API token. The web UI is at `http://<address>/` once Ethernet or Wi-Fi has
 an address (`http://zrh-dongle-m-xxxx.local/`; Wi-Fi from the UI, the
 setup access point `zrh-dongle-m-XXXX`, a captive portal the phone opens
-itself: [README](../README.md#setup-without-a-network), or `wifi set <ssid>
+itself: [Setup without a network](setup.md#setup-without-a-network), or `wifi set <ssid>
 <password>` on the console). Its token prompt gets the API token with the
 dongle's button: click **Get the token with the hub's button** and hold the
 button 3–10 s within a minute, until the LED blinks white fast; the page
