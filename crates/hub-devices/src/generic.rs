@@ -292,7 +292,7 @@ fn is_controller(profile: u16, device_id: u16) -> bool {
 /// sends commands from it (the Tuya TS004x scene switches announce On/Off
 /// as an input cluster and send command 0xFD), not a switch the hub can
 /// turn on and off: its presses are `action` events, never a `switch`.
-fn sends_on_off(epd: &crate::fingerprint::EndpointFp, battery: bool) -> bool {
+pub(crate) fn sends_on_off(epd: &crate::fingerprint::EndpointFp, battery: bool) -> bool {
     battery && epd.in_clusters.contains(&cl::ON_OFF) && is_controller(epd.profile, epd.device_id)
 }
 

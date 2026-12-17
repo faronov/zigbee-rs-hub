@@ -310,7 +310,12 @@ fn ts0044() -> SimDevice {
         &[0x0019, 0x000A],
     );
     for ep in 2..=4 {
-        d = d.endpoint(ep, 0x0104, 0x0000, &[0x0001, 0x0006], &[]);
+        d = d.endpoint(ep, 0x0104, 0x0000, &[0x0001, 0x0006], &[]).attr(
+            ep,
+            0x0001,
+            0x0020,
+            TypedValue::uint(ZclType::U8, 30),
+        );
     }
     d.basic("_TZ3000_a4xycprs", "TS0044", 0x03)
         .attr(
@@ -332,6 +337,13 @@ fn a_battery_scene_switch_s_on_off_servers_are_buttons() {
     let (mut hub, mut sim) = joined(ts0044());
     let keys = keys(&hub, SCENE_ID);
     assert!(!keys.iter().any(|k| k.ends_with(":switch")), "{keys:?}");
+    // Its buttons are generic support's: nothing is missing.
+    let rec = hub.device(SCENE_ID).unwrap().record();
+    assert_eq!(
+        rec["support"], "generic_complete",
+        "{}",
+        rec["support_gaps"]
+    );
     assert!(keys.contains(&"1:action".to_string()), "{keys:?}");
     let uid = format!("{SCENE_ID}:1:action");
     let types = hub
