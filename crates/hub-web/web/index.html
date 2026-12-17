@@ -146,7 +146,7 @@ progress{width:12em}
 <div data-tab="catalog" data-title="Catalog" data-mod="catalog" class="tab"></div>
 <div data-tab="map" data-title="Map" class="tab">
 <section class="card"><div class="row"><h2 style="flex:1;margin:0">Network map</h2><label class="mut"><input type="checkbox" id="mprt"> Actual routes</label><span id="mpt" class="mut"></span><button class="p" id="mpb">Scan</button></div>
-<p class="mut">The coordinator's tables, then every router asked for its neighbours (Mgmt_Lqi) and routes. Lines: LQI as each side reports it (A/B when they differ), green ≥ 150, orange ≥ 80, red below, thicker is better; dashed: an end device and its parent. Actual routes: the path each device's frames took to the coordinator, from the traffic (Route Records, last hops; no scan): a wide band, strong when learned in the last 15 min, faint when older, dotted where hops between are unknown. Tap a device for its links and routes.</p>
+<p class="mut">Every router asked for its neighbours (Mgmt_Lqi) and routes. Lines: LQI as each side reports it (A/B), green ≥ 150, orange ≥ 80, red below; dashed: an end device and its parent. Actual routes (from traffic, no scan): wide bands, strong when learned in the last 15 min, dotted where hops are unknown. Tap a device for its links.</p>
 <div id="mp"></div><div id="mpd"></div><div id="mpl"></div></section>
 </div>
 <div data-tab="health" data-title="Health" data-mod="health" class="tab"></div>
@@ -183,7 +183,7 @@ progress{width:12em}
 <div class="row acts f-restore"><label>Restore from a file <input id="rsf" type="file" accept=".json,application/json"></label></div><div id="bks" class="mut"></div></section>
 <section class="card f-restore"><h2>Migrate from Zigbee2MQTT or ZHA</h2><p class="mut">Moves their network and devices to this hub without pairing again; names and groups come along.</p><button id="mgo">Start</button><div data-mod="mig"></div></section>
 <section class="card"><h2>New network</h2>
-<p class="mut">Leaves the current network and forms a new one; every device must then be paired again. The current network is backed up and the file offered first.</p>
+<p class="mut">Replaces the network: every device must pair again. The current one is backed up and its file offered first.</p>
 <div class="row"><label>Channel <select id="nch"><option value="">quietest</option></select></label><label>PAN ID <input id="npan" placeholder="random" size="6"></label><label>Ext. PAN ID <input id="nepid" placeholder="random" size="17"></label><label>TX power <input id="ntx" type="number" class="num" placeholder="keep"></label><label><input id="nlv" type="checkbox"> announce the leave on air</label></div>
 <div class="row acts"><input id="nconf" placeholder="type RESET" size="11"><button class="d" id="nrb">Back up and reset</button></div></section>
 <section class="card f-radio"><h2>Zigbee radio</h2><div data-mod="radio"></div></section>
