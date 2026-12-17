@@ -10,6 +10,10 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **The host store's index keeps a device's record keys as its IEEE**
+  (`dev/zb:…`, `st/zb:…`: two allocations of 22–23 bytes each before),
+  in RAM only: the journal and the keys its users see are unchanged.
+  ~30 B and two heap blocks less per device on the ESP32.
 - **Devices of one model keep their entity definitions once, also with
   expressions** (LUMI devices' `action`, `battery`, Tuya datapoints with a
   `from:`): a definition fetched on demand is decoded again for each

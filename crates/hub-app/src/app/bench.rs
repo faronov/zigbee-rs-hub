@@ -58,7 +58,7 @@ pub struct Breakdown {
 }
 
 /// Bytes of one entry of the host store's key index (its `VecMap` slot).
-const INDEX_SLOT: usize = std::mem::size_of::<(Box<str>, hub_store::state::KvEntry)>();
+const INDEX_SLOT: usize = std::mem::size_of::<(hub_store::KvKey, hub_store::KvEntry)>();
 
 pub(super) fn breakdown(r: &mut Runner, live: Live) -> Breakdown {
     let ids: Vec<String> = r.engine.devices().map(|d| d.id.clone()).collect();
