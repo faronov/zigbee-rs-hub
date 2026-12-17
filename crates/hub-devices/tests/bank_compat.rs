@@ -14,6 +14,8 @@
 //! builds on hub-v0.7.1 unchanged (copy it into a worktree of the release
 //! tag and run it there against the new bank).
 
+#![cfg(feature = "bank")]
+
 use std::collections::BTreeMap;
 
 use hub_devices::bankcat::BankCatalog;
