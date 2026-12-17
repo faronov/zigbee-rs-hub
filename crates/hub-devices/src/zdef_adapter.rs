@@ -23,6 +23,9 @@ use crate::zcl::ZclType;
 pub struct ZdefExpr {
     def: Arc<z::Definition>,
     code: z::Expr,
+    /// The first 8 bytes of the definition's content hash (0: none): the
+    /// same CBOR decodes to the same constants.
+    of: u64,
 }
 
 impl std::fmt::Debug for ZdefExpr {
@@ -82,14 +85,14 @@ impl Expression for ZdefExpr {
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
-    /// The same code over the same constant pool.
+    /// The same code of the same definition (its content hash).
     fn same(&self, other: &dyn Expression) -> bool {
         other
             .as_any()
             .and_then(|o| o.downcast_ref::<ZdefExpr>())
             .is_some_and(|o| {
                 self.code.code() == o.code.code()
-                    && (Arc::ptr_eq(&self.def, &o.def) || self.def.consts == o.def.consts)
+                    && (Arc::ptr_eq(&self.def, &o.def) || (self.of != 0 && self.of == o.of))
             })
     }
     fn eval(&self, ctx: &ExprCtx<'_>) -> Value {
@@ -125,6 +128,7 @@ pub struct AdaptError(pub String);
 
 struct Cx {
     def: Arc<z::Definition>,
+    of: u64,
 }
 
 impl Cx {
@@ -132,6 +136,7 @@ impl Cx {
         Arc::new(ZdefExpr {
             def: self.def.clone(),
             code: e.clone(),
+            of: self.of,
         })
     }
     fn opt_expr(&self, e: &Option<z::Expr>) -> Option<Expr> {
@@ -552,7 +557,14 @@ pub fn adapt(
     content_hash: Option<String>,
 ) -> Result<Definition, AdaptError> {
     let def = Arc::new(zd);
-    let cx = Cx { def: def.clone() };
+    let of = content_hash
+        .as_deref()
+        .and_then(|h| u64::from_str_radix(h.get(..16)?, 16).ok())
+        .unwrap_or(0);
+    let cx = Cx {
+        def: def.clone(),
+        of,
+    };
     let zd = &*def;
     let source = if zd.is_fragment() {
         LayerSource::SelfDescription
