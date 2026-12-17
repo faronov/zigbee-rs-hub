@@ -237,7 +237,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                             .push((None, on.map_or(Value::Null, Value::Bool)));
                     }
                     _ => {
-                        let on = on.unwrap_or_else(|| ent.state.value.truthy() != Some(true));
+                        let on =
+                            on.unwrap_or_else(|| ent.state.with_value(Value::truthy) != Some(true));
                         plan.actions.push(self.write_action(
                             d,
                             e,

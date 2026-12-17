@@ -33,12 +33,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut es = Map::new();
         for e in d.entities.iter().filter(|e| !e.orphaned) {
             let s = &e.state;
-            if s.value == Value::Null && s.parts().is_empty() {
+            let null = s.value_is(&Value::Null);
+            if null && s.parts().is_empty() {
                 continue;
             }
             let mut o = Map::new();
-            if s.value != Value::Null {
-                o.insert("v".into(), s.value.to_json());
+            if !null {
+                o.insert("v".into(), s.with_value(Value::to_json));
             }
             if !s.parts().is_empty() {
                 // Inserted one by one: a collected map pulls a sort into the firmware.
@@ -112,10 +113,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             let Some(J::Object(o)) = es.get(&format!("{}:{}", e.r.ep, e.r.def.key)) else {
                 continue;
             };
-            if s.value != Value::Null || !s.parts().is_empty() || s.last_reported().is_some() {
+            if !s.value_is(&Value::Null) || !s.parts().is_empty() || s.last_reported().is_some() {
                 continue;
             }
-            s.value = o.get("v").map_or(Value::Null, Value::from_json);
+            s.set_value(o.get("v").map_or(Value::Null, Value::from_json));
             if let Some(J::Object(p)) = o.get("p") {
                 for (k, v) in p {
                     s.parts_mut().insert(k.into(), Value::from_json(v));

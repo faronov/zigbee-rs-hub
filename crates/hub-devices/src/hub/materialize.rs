@@ -181,12 +181,13 @@ impl<T: ZigbeeTransport> Hub<T> {
                 None => {
                     let mut st = EntityState::default();
                     if let Binding::Hub { default } = &r.def.value.binding {
-                        st.value = d
-                            .cold
-                            .options
-                            .get(&r.def.key)
-                            .cloned()
-                            .unwrap_or_else(|| default.clone());
+                        st.set_value(
+                            d.cold
+                                .options
+                                .get(&r.def.key)
+                                .cloned()
+                                .unwrap_or_else(|| default.clone()),
+                        );
                     }
                     added.push(uid.clone());
                     entities.push(Entity {

@@ -10,6 +10,11 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **An entity's own value takes 8 bytes in RAM instead of 16**: a float,
+  an integer of up to 48 bits, a boolean or nothing is packed into the
+  entity's state; text, bytes and larger integers are kept apart as
+  before, unchanged in the API and the stored last values. 8 B less per
+  entity (~70 B per device on the ESP32).
 - **The host store's index keeps a device's record keys as its IEEE**
   (`dev/zb:…`, `st/zb:…`: two allocations of 22–23 bytes each before),
   in RAM only: the journal and the keys its users see are unchanged.
