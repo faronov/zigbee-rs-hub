@@ -295,7 +295,8 @@ fn published_catalog_model_id_in_another_case() {
 /// another case, padded or not, finds and picks the `zigbeeModel`
 /// definition through the shard index, as zhc 26.143.0 does (it looks
 /// model IDs up lowercased and compares `zigbeeModel` case-insensitively);
-/// fingerprint clauses (Tuya names) and manufacturer names stay exact.
+/// fingerprint clauses (Tuya names, a model ID alone marked
+/// `x-fingerprint`) and manufacturer names stay exact.
 #[test]
 fn model_id_case_is_folded_for_zigbee_model_clauses() {
     let defs = [
@@ -305,6 +306,9 @@ fn model_id_case_is_folded_for_zigbee_model_clauses() {
          match: [{model: button}]\n",
         "zdef: 1\nid: tuya/ts0601_test\nrevision: 1\nvendor: Tuya\nmodel: TS0601_test\n\
          match: [{model: TS0601, manufacturer: _TZE200_abcdefgh}]\n",
+        // zhc fingerprint {modelID: 'C-RFZB-SM1'}: compared as it is.
+        "zdef: 1\nid: candeo/c-rfzb-sm1\nrevision: 1\nvendor: Candeo\nmodel: C-RFZB-SM1\n\
+         match: [{model: C-RFZB-SM1, x-fingerprint: true}]\n",
     ];
     let items: Vec<zdefc::bank::Item> = defs
         .iter()
@@ -354,4 +358,9 @@ fn model_id_case_is_folded_for_zigbee_model_clauses() {
     );
     assert_eq!(pick(&device("_TZE200_abcdefgh", "ts0601")), None);
     assert_eq!(pick(&device("_tze200_abcdefgh", "TS0601")), None);
+    assert_eq!(
+        pick(&device("Candeo", "C-RFZB-SM1")).as_deref(),
+        Some("C-RFZB-SM1")
+    );
+    assert_eq!(pick(&device("Candeo", "c-rfzb-sm1")), None);
 }

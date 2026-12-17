@@ -1131,15 +1131,21 @@ keys stay exact names (older hubs look these up); a model-only clause
 whose name has both upper- and lowercase letters also gets `(*,
 lowercase model)`, and a hub looks the device's model ID up as reported,
 in lowercase and in uppercase, so an all-lowercase or all-uppercase name
-is found in any case in catalogs built before as well. Measured with the
-vectors of zhc 26.130.0 plus each `zigbeeModel` and fingerprint model ID
-lowercased, uppercased and with swapped case (17,489 vectors): 14,959
-pick zhc's definition (before: 8,801; 6,162 stayed generic). Known
-differences: a fingerprint with a model ID only (its clause is model-only,
-case-insensitive; zhc compares it as is: 3 vectors), and a fingerprint
-without a model ID (zhc reaches it with the definition's model IDs in any
-case; its clause has them exact: 1 vector). Letters outside ASCII compare
-exactly (zhc lowercases them as well; no model ID of the catalog has one).
+is found in any case in catalogs built before as well. A zhc fingerprint
+of a model ID alone would be a model-only clause too: the generator marks
+it `x-fingerprint: true` (8.2), an extension, so it is not folded (hubs
+that do not know the key ignore it; they compare every name exactly).
+Measured with the vectors of zhc 26.143.0 plus each `zigbeeModel` and
+fingerprint model ID lowercased, uppercased and with swapped case (17,949
+vectors): 15,384 pick zhc's definition (before: 9,065; 6,326 stayed
+generic). Known differences: a fingerprint without a model ID (zhc reaches
+it with the definition's model IDs in any case; its clause has them exact:
+1 vector), and zhc's raw lookup shadowing the normalized one (a padded
+model ID in another case that is some fingerprint's raw model ID gives zhc
+only that definition, whose fingerprint then fails; the hub takes the
+`zigbeeModel` definition: 6 vectors, Paulmann `RGBW light `). Letters
+outside ASCII compare exactly (zhc lowercases them as well; no model ID of
+the catalog has one).
 
 ### 6.3 Entities
 
@@ -1608,8 +1614,10 @@ coordinator manufacturer code a device of the definition wants while it
 joins again) and `66 x-join-workarounds` (`[{match: IEEE prefix, code:
 u16}]`, at most 32, in the catalog's record `hub/join-workarounds`; both
 [`docs/coordinator-boundary.md` §2.8](coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)), match clause `64 x-priority` (zhc's
-definition priority) and `65 x-white-label` (`true`: the clause only lists
-white-label manufacturer names and scores as if it had none, 3.3). A
+definition priority), `65 x-white-label` (`true`: the clause only lists
+white-label manufacturer names and scores as if it had none, 3.3) and
+`66 x-fingerprint` (`true`: a zhc fingerprint of a model ID alone, compared
+case-sensitively, 6.2). A
 white-label entry's `model_id`, `sw_build`, `logical_type`, `hw_version`
 and `endpoints` are keys 64–68 of its map (`endpoints` in a clause's form),
 in the extension range, so hubs before them skip them (they select the

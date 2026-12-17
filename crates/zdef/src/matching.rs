@@ -231,9 +231,10 @@ fn same_name(a: &str, b: &str, fold: bool) -> bool {
 /// Whether a clause compares the model ID case-insensitively (ASCII): a
 /// clause of exact model names and nothing else, zigbee-herdsman-converters'
 /// `zigbeeModel`, which zhc looks up and compares lowercased. Every other
-/// clause (a manufacturer name, versions, endpoints, …: zhc fingerprints,
-/// whose `modelID` it compares as is) stays case-sensitive; manufacturer
-/// names always do.
+/// clause (a manufacturer name, versions, endpoints, an extension such as
+/// `x-fingerprint` that marks a zhc fingerprint of a model ID alone: zhc
+/// compares a fingerprint's `modelID` as it is) stays case-sensitive;
+/// manufacturer names always do.
 pub fn folds_model(c: &MatchClause) -> bool {
     matches!(c.model, Some(NameMatch::Exact(_) | NameMatch::Any(_)))
         && c.manufacturer.is_none()
@@ -976,6 +977,18 @@ mod case_tests {
             ..Default::default()
         };
         assert!(!folds_model(&sw));
+        // A zhc fingerprint of a model ID alone (`x-fingerprint: true`, the
+        // generator's mark): Candeo C-RFZB-SM1, which zhc does not give to
+        // `c-rfzb-sm1`.
+        let candeo = MatchClause {
+            model: Some(NameMatch::Exact("C-RFZB-SM1".into())),
+            ext: vec![(66, vec![0xF5])],
+            ..Default::default()
+        };
+        assert!(!folds_model(&candeo));
+        assert!(score(&candeo, &device(None, "C-RFZB-SM1")).is_some());
+        assert_eq!(score(&candeo, &device(None, "c-rfzb-sm1")), None);
+        assert_eq!(clause_keys(&candeo).unwrap().len(), 1);
         let mut fp = device(None, "rgbww");
         fp.sw_build_id = Some("1.2".into());
         assert_eq!(score(&sw, &fp), None);

@@ -344,6 +344,7 @@ impl L {
                 "gp",
                 "x-priority",
                 "x-white-label",
+                "x-fingerprint",
             ],
         )?;
         let mut c = MatchClause::default();
