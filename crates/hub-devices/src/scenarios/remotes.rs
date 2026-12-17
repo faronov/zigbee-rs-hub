@@ -293,3 +293,121 @@ fn a_full_group_table_stops_the_group_joins_until_a_group_is_left() {
         }
     )));
 }
+
+const SCENE: u64 = 0xa4c1380000440001;
+const SCENE_ID: &str = "zb:a4c1380000440001";
+
+/// A Tuya TS0044 4-button scene switch: sleepy, each button an endpoint
+/// (device ID 0x0000 On/Off Switch) with On/Off as an input cluster, which
+/// it sends command 0xFD from; its battery reads 0 % until it has
+/// measured.
+fn ts0044() -> SimDevice {
+    let mut d = SimDevice::new(SCENE, 0x7003, LogicalType::EndDevice, false, 0x1141).endpoint(
+        1,
+        0x0104,
+        0x0000,
+        &[0x0000, 0x0001, 0x0006],
+        &[0x0019, 0x000A],
+    );
+    for ep in 2..=4 {
+        d = d.endpoint(ep, 0x0104, 0x0000, &[0x0001, 0x0006], &[]);
+    }
+    d.basic("_TZ3000_a4xycprs", "TS0044", 0x03)
+        .attr(
+            1,
+            0x0006,
+            0x0000,
+            TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))),
+        )
+        .attr(1, 0x0001, 0x0020, TypedValue::uint(ZclType::U8, 30))
+        .attr(1, 0x0001, 0x0021, TypedValue::uint(ZclType::U8, 0))
+}
+
+/// Generic support (no definition): the scene switch's On/Off servers are
+/// its buttons, not four switches; a press (Tuya's 0xFD) is the `action`
+/// event of its button, and its battery stays unknown until it reports
+/// one (the 0 it answers to the interview's read is not shown as 0 %).
+#[test]
+fn a_battery_scene_switch_s_on_off_servers_are_buttons() {
+    let (mut hub, mut sim) = joined(ts0044());
+    let keys = keys(&hub, SCENE_ID);
+    assert!(!keys.iter().any(|k| k.ends_with(":switch")), "{keys:?}");
+    assert!(keys.contains(&"1:action".to_string()), "{keys:?}");
+    let uid = format!("{SCENE_ID}:1:action");
+    let types = hub
+        .device(SCENE_ID)
+        .unwrap()
+        .entities
+        .iter()
+        .find(|e| e.r.def.key == "action")
+        .unwrap()
+        .r
+        .def
+        .event_types
+        .clone();
+    assert!(types.contains(&"4_hold".to_string()), "{types:?}");
+
+    hub.drain_events();
+    let s = sim.dev(SCENE).clone();
+    let f = ZclFrame {
+        header: ZclHeader {
+            frame_type: FrameType::Cluster,
+            mfr: None,
+            direction: Direction::ServerToClient,
+            disable_default_response: true,
+            tsn: 0x21,
+            cmd: 0xFD,
+        },
+        payload: vec![0x01],
+    };
+    hub.on_aps_indication(s.ind(2, 0x0104, 0x0006, f.encode()), T0 + 60_000);
+    assert_eq!(fired(&hub.drain_events(), &uid)[0].0, "2_double");
+
+    let battery = format!("{SCENE_ID}:1:battery");
+    assert_eq!(
+        state(&hub, &battery),
+        J::Null,
+        "the 0 read at the interview"
+    );
+    hub.on_aps_indication(
+        s.report(
+            1,
+            0x0001,
+            None,
+            &[(0x0021, TypedValue::uint(ZclType::U8, 0))],
+        ),
+        T0 + 70_000,
+    );
+    assert_eq!(state(&hub, &battery), json!(0.0), "a reported 0 is shown");
+    hub.on_aps_indication(
+        s.report(
+            1,
+            0x0001,
+            None,
+            &[(0x0021, TypedValue::uint(ZclType::U8, 180))],
+        ),
+        T0 + 80_000,
+    );
+    assert_eq!(state(&hub, &battery), json!(90.0));
+}
+
+/// A mains-powered device with an On/Off server is still a switch, whatever
+/// its device ID.
+#[test]
+fn a_mains_on_off_switch_endpoint_is_still_a_switch() {
+    let dev = SimDevice::new(SCENE, 0x7004, LogicalType::Router, true, 0x1141)
+        .endpoint(1, 0x0104, 0x0000, &[0x0000, 0x0006], &[])
+        .basic("_TZ3000_relay0000", "TS0001", 0x01)
+        .attr(
+            1,
+            0x0006,
+            0x0000,
+            TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(true))),
+        );
+    let (hub, _) = joined(dev);
+    assert!(
+        keys(&hub, SCENE_ID).contains(&"1:switch".to_string()),
+        "{:?}",
+        keys(&hub, SCENE_ID)
+    );
+}

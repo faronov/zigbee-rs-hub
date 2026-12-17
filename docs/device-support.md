@@ -730,7 +730,7 @@ successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 | Cluster | Condition | Entities (key: platform, device class, unit; ZCL attribute) | Notes |
 |---|---|---|---|
 | 0x0006 On/Off | endpoint device ID is a light (HA profile 0x0100, 0x0101, 0x0102, 0x010C, 0x010D; ZLL profile 0xC05E 0x0000, 0x0100, 0x0200, 0x0210, 0x0220) or 0x0300 is present | `light`: light (part on_off 0x0000) | merged with 0x0008/0x0300 into one light |
-| 0x0006 On/Off | otherwise | `switch`: switch (device class `outlet` for device IDs 0x0009 mains power outlet, 0x0051 smart plug, 0x010A on/off plug-in unit; ZLL 0x0010) | |
+| 0x0006 On/Off | otherwise | `switch`: switch (device class `outlet` for device IDs 0x0009 mains power outlet, 0x0051 smart plug, 0x010A on/off plug-in unit; ZLL 0x0010) | none on a battery (or sleepy) device's controller endpoint (device ID 0x0000 On/Off Switch, 0x0001, 0x0006 Remote Control, 0x0103–0x0105, the ZLL controllers 0x0800–0x0830): a button that sends commands from its On/Off server (Tuya TS004x), whose presses are events (5.4) |
 | 0x0006 | attribute 0x4003 StartUpOnOff readable | `power_on_behavior`: select config {0 off, 1 on, 2 toggle, 255 previous} | |
 | 0x0008 Level | with a light | light part brightness (0x0000 CurrentLevel, commands Move to Level with On/Off 0x04) | |
 | 0x0008 | 0x0011 OnLevel, 0x0010 OnOffTransitionTime readable | `on_level`, `transition`: number config | disabled by default |
@@ -743,7 +743,7 @@ successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 | 0x040D CO2 (and 0x040C–0x042F concentration clusters) | | `co2`: sensor carbon_dioxide ppm; 0x0000 single × 10^6 | the other concentration clusters map to their HA device class (pm25, pm10, volatile_organic_compounds_parts, carbon_monoxide …) where HA has one, else a sensor with the unit only; gases in ppm (× 10^6), TVOC (`voc`) and formaldehyde in ppb (× 10^9: their readings are fractions of a ppm), particles in µg/m³ |
 | 0x042A PM2.5 | | `pm25`: sensor pm25 µg/m³; 0x0000 single | |
 | 0x0408 Soil moisture | | `soil_moisture`: sensor moisture %; 0x0000 / 100 | |
-| 0x0001 Power Configuration | battery powered (Node descriptor / Basic 0x0007), or a sleepy end device whatever Basic 0x0007 says (e.g. DC source 0x04: `power` stays `mains`) | `battery`: sensor battery %, 0x0021 / 2 (0.5 %), invalid 0xFF; `battery_voltage`: sensor voltage V, diagnostic, disabled, 0x0020 / 10 | definitions may derive % from voltage (`device.battery`) |
+| 0x0001 Power Configuration | battery powered (Node descriptor / Basic 0x0007), or a sleepy end device whatever Basic 0x0007 says (e.g. DC source 0x04: `power` stays `mains`) | `battery`: sensor battery %, 0x0021 / 2 (0.5 %), invalid 0xFF; a 0 read (not reported) while it has no value stays unknown until a report (Tuya remotes answer 0 until they have measured); `battery_voltage`: sensor voltage V, diagnostic, disabled, 0x0020 / 10 | definitions may derive % from voltage (`device.battery`) |
 | 0x0002 Device Temperature | | `device_temperature`: sensor temperature °C, diagnostic, disabled; 0x0000 int16 | |
 | 0x0500 IAS Zone | | binary sensors from ZoneType 0x0001: 0x000D motion → `motion`; 0x0015 contact → `contact` (door); 0x0028 fire → `smoke`; 0x002A water → `water_leak` (moisture); 0x002B CO → `carbon_monoxide`; 0x002D vibration → `vibration`; 0x0225/others → `alarm` (safety). Plus `tamper` (bit 2, diagnostic), `battery_low` (bit 3, battery, diagnostic) | state from ZoneStatus 0x0002 and Zone Status Change Notification (command 0x00), bit 0 Alarm1; enrollment 5.3 |
 | 0x0502 IAS WD | | `siren`: siren (Start Warning 0x00, Squawk 0x01) | |
@@ -975,6 +975,14 @@ hub, received cluster commands become one `action` event entity per device
 | 0x0005: 0x05 Recall scene | `recall_<scene id>` for the scene IDs listed by the definition, else `recall_scene` with attribute `scene` |
 | 0x0300: 0x4B Move color temp, 0x4C Step color temp, 0x0A Move to color temp | `color_temperature_move_up`/`_down`/`_stop`, `color_temperature_step_up`/`_down`, `color_temperature_move` |
 | 0x0102: 0x00, 0x01, 0x02 | `open`, `close`, `stop` |
+| 0x0006 of a Tuya device (`_TZ…`, `_TYZB…`): 0xFD, payload 0 / 1 / 2 | `single`, `double`, `hold`; with several button endpoints `<ep>_single`, … (zhc's `tuya.fz.on_off_action`) |
+
+A battery (or sleepy) device's controller endpoint (5.1: device ID
+0x0000, 0x0001, 0x0006, 0x0103–0x0105, 0x0800–0x0830) with an On/Off
+*server* cluster counts as one with the client: its On/Off commands are
+`action` events too, and it gets no `switch`. Tuya's TS0044 and its kin
+announce On/Off as an input cluster on each button's endpoint and send
+0xFD from it.
 
 Xiaomi buttons (WXKG01LM, also the MCCGQ01LM's contact) ignore the
 direction: they send Report Attributes of their On/Off *client* cluster's
