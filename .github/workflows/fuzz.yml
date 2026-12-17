@@ -260,7 +260,9 @@ jobs:
       checks: write
     steps:
       - uses: actions/checkout@v4
+      # None when no job ran (a pull request that reaches no target).
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           pattern: fuzz-status-*
           path: fuzz-status
