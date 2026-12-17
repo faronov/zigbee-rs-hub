@@ -299,7 +299,6 @@ impl<T: ZigbeeTransport> Hub<T> {
                 decoded.push((i, p, v, flags));
             }
         }
-        decoded.retain(|w| !w.3.keep);
         let d = self.devices.get_mut(id).unwrap();
         if d.resolution.metering_zero_debounce {
             crate::templates::zero_debounce(d, &mut decoded, now);
@@ -339,6 +338,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         let mut touched = crate::vecmap::VecSet::new();
         for (i, p, v, flags) in decoded {
+            // Not in this report: the state stays.
+            if flags.keep {
+                continue;
+            }
             if flags.map_miss || flags.expr_error {
                 d.entities[i].state.cold_mut().errors += 1;
                 d.diag.count(if flags.map_miss {
