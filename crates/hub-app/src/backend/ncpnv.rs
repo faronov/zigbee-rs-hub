@@ -565,7 +565,7 @@ impl Records for NcpNvRecords {
     fn clear(&self, now: Report<'_>) -> io::Result<usize> {
         let keys: Vec<String> = {
             let store = self.store();
-            store.state().kv.keys().filter(|k| k.with_str(scope) == Scope::Network).map(|k| k.to_string()).collect()
+            store.state().kv.keys().filter(|k| scope(&k.as_str()) == Scope::Network).map(|k| k.to_string()).collect()
         };
         {
             let mut store = self.store();
