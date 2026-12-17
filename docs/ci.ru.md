@@ -1,5 +1,5 @@
 [English](ci.md) | **Русский**
-<!-- source: ci.md sha256:9b8acb0e54bc -->
+<!-- source: ci.md sha256:e4572e865e2b -->
 
 # Непрерывная интеграция
 
@@ -20,7 +20,7 @@
 
 | Workflow | Задача | Запускается в pull request, когда он меняет |
 |---|---|---|
-| CI | *Documentation, API schema, Python tools and source rules* | всегда (только Python и `grep`, около минуты) |
+| CI | *Documentation, API schema, board registry, Python tools and source rules* | всегда (без сборки workspace и прошивок: Python, `grep` и компилятор реестра плат `tools/boardc`, чьи тесты читают workflow, скрипты сборки и крейт каждого образа) |
 | CI | задачи Rust на хосте (тесты, clippy, fmt, Miri, демон Linux, zdef) | всё, кроме документации, инструментов на Python, крейта одного образа, другого workflow |
 | CI | задача образа ESP | крейты хаба, общие крейты прошивок (`espapp`, `gateway`, `hub`, `bridge`, `safeboot`, `espupdate`), `boards/`, скрипты сборки, `Cargo.*`, таблицы разделов, `.github/` — или собственный крейт этого образа (`firmware/donglem/` собирает только zrh-donglem) |
 | CI | zrh-s31hub | линкуемые им крейты (`S31_INPUTS`: у него свой workspace) |
@@ -37,8 +37,11 @@ workflow (каждый путь `tools/` и `firmware/`, названный за
 сравнивающие её с кодом, и `tools/api_schema.py check` задачи проверок.
 
 Новый push в pull request **отменяет его идущие запуски** (CI, Hub
-release, Fuzz). Добавление метки ничего не запускает, кроме
-`release-dry-run`, которая запускает пробный прогон. Запустить всё на
+release, Fuzz). Метки не запускают прогонов: метка `release-dry-run`
+читается при каждом push, поэтому добавьте её и сделайте push или сразу
+запустите пробный прогон: `gh workflow run hub-release.yml --ref <ветка>`
+(запуск от посторонней метки пропустил бы все задачи и скрыл бы упавшие
+проверки пробного прогона на том же коммите). Запустить всё на
 ветке: `gh workflow run ci.yml --ref <ветка>` (и `hub-release.yml`); любое
 событие, кроме pull request, запускает все задачи.
 

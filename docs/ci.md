@@ -19,7 +19,7 @@ it as success).
 
 | Workflow | Job | Runs on a pull request when it changes |
 |---|---|---|
-| CI | *Documentation, API schema, Python tools and source rules* | always (Python and `grep` only, about a minute) |
+| CI | *Documentation, API schema, board registry, Python tools and source rules* | always (no workspace or firmware build: Python, `grep` and the board registry's compiler `tools/boardc`, whose tests read the workflows, build scripts and every image's crate) |
 | CI | host Rust jobs (tests, clippy, fmt, Miri, Linux daemon, zdef) | anything but docs, Python tools, its own image's crate, another workflow |
 | CI | an ESP image's job | the hub's crates, shared firmware crates (`espapp`, `gateway`, `hub`, `bridge`, `safeboot`, `espupdate`), `boards/`, build scripts, `Cargo.*`, partition tables, `.github/` — or that image's own crate (`firmware/donglem/` builds only zrh-donglem) |
 | CI | zrh-s31hub | the crates it links (`S31_INPUTS`: its own workspace) |
@@ -36,8 +36,11 @@ the host Rust jobs, which compare it with the code, and the checks job's
 `tools/api_schema.py check`.
 
 A new push to a pull request **cancels its runs in progress** (CI, Hub
-release, Fuzz). Adding a label starts nothing, except `release-dry-run`,
-which starts the dry run. To run everything on a branch:
+release, Fuzz). Labels start no run: the label `release-dry-run` is read
+on each push, so add it and push, or start the dry run at once with
+`gh workflow run hub-release.yml --ref <branch>` (a run started by an
+unrelated label would skip every job and hide a failed dry run's checks
+on the same commit). To run everything on a branch:
 `gh workflow run ci.yml --ref <branch>` (and `hub-release.yml`); any event
 but a pull request runs every job.
 

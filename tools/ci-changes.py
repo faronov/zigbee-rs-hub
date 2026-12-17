@@ -49,6 +49,8 @@ NO_BUILD = (
     "tools/passport.py", "tools/passport-evidence.json", "tools/screenshots.py",
     "tools/release-notes.py", "tools/release-gates.py", "tools/sign-manifest.py",
     "tools/flasher_site.py", "tools/ci-changes.py", "tools/ci-main-report.sh",
+    # The board registry's compiler: its tests and checks run in the always-run job.
+    "tools/boardc/src/**", "tools/boardc/tests/**",
 )
 
 # First match wins; a path no rule matches selects every job (ALL).
@@ -59,10 +61,10 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     # hub-core's tests read the partition tables (crates/hub-core/src/layout.rs).
     (("firmware/**/*.csv",), ALL),
     # A member's manifest is the workspace's: every cargo command reads it.
-    (("firmware/*/Cargo.toml",), ALL),
+    (("*Cargo.toml",), ALL),
     # The Linux daemon and the host-only crates and tools: no ESP image links them.
     (("firmware/linux/**", "crates/hub-host/**", "crates/zdefc-wasm/**", "tools/hubctl/**",
-      "tools/boardc/**", "tools/zrhp-skew/**", "tools/zdef-size/**", "tools/firmware-clippy/**",
+      "tools/zrhp-skew/**", "tools/zdef-size/**", "tools/firmware-clippy/**",
       "tools/build-linux.sh", "tools/ci-retry-registry.sh", "api/**"), frozenset({RUST})),
     # One image's own crate (its sdkconfig, sources, build script).
     (("firmware/donglem/**",), frozenset({"donglem"})),

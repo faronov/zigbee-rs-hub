@@ -19,7 +19,8 @@ def selected(files):
 def jobs(workflow: str) -> dict[str, str]:
     """A workflow's jobs: id -> its text."""
     text = (ROOT / ".github/workflows" / workflow).read_text().split("\njobs:\n", 1)[1]
-    parts = re.split(r"\n(?=  [a-z0-9-]+:\n)", "\n" + text)
+    indent = re.search(r"(?m)^( +)[a-z0-9-]+:$", text).group(1)
+    parts = re.split(rf"\n(?={indent}[a-z0-9-]+:\n)", "\n" + text)
     return {p.strip().split(":", 1)[0]: p for p in parts if p.strip()}
 
 
@@ -48,8 +49,46 @@ class CiSelection(unittest.TestCase):
 
     def test_host_only_paths(self):
         for f in ("crates/hub-host/src/main.rs", "firmware/linux/Dockerfile", "tools/hubctl/src/main.rs",
-                  "api/schema/inventory.json", "tools/boardc/src/main.rs"):
+                  "api/schema/inventory.json"):
             self.assertEqual(selected([f]), {"rust"}, f)
+
+    def test_a_workspace_members_manifest_builds_everything(self):
+        for f in ("tools/hubctl/Cargo.toml", "crates/hub-host/Cargo.toml", "tools/boardc/Cargo.toml",
+                  "firmware/linux/Cargo.toml", "Cargo.toml"):
+            self.assertEqual(selected([f]), {"rust", *IMAGES} | ({"s31hub"} if f == "Cargo.toml" else set()), f)
+
+    def test_the_board_registry_runs_on_every_pull_request(self):
+        # tools/boardc's tests read the workflows, build-hub-firmware.sh, every image's
+        # sdkconfig, sources and partition tables: no path rule follows them, so the
+        # always-run job runs them, and no gated job does.
+        ci = jobs("ci.yml")
+        self.assertNotIn("needs.changes", ci["docs"])
+        for step in ("cargo test -p hub-boardc", "boardc -- validate", "boardc -- gen --check"):
+            self.assertIn(step, ci["docs"])
+            self.assertEqual([j for j, t in ci.items() if j != "docs" and step in t], [])
+        self.assertEqual(selected(["tools/boardc/src/main.rs", "tools/boardc/tests/images.rs"]), set())
+
+    def test_rust_tests_read_only_paths_that_select_the_rust_jobs(self):
+        # Every repository path a host crate's code or tests name (outside its crate)
+        # must select the host Rust jobs (tools/boardc runs in the always-run job).
+        literal = re.compile(r'"(?:\.\./)*((?:docs|firmware|tools|boards|api|schema|definitions|keys|fuzz|'
+                             r'research|\.github)(?:/[^"{}\s]*)?)"')
+        files = [*ROOT.glob("crates/**/*.rs"), *ROOT.glob("tools/**/*.rs"), *ROOT.glob("firmware/linux/**/*.rs")]
+        checked = 0
+        for f in files:
+            rel = f.relative_to(ROOT)
+            if "target" in rel.parts or rel.parts[:2] == ("tools", "boardc"):
+                continue
+            for ref in literal.findall(f.read_text(errors="ignore")):
+                path = ROOT / ref.rstrip("/")
+                while not path.exists() and path != ROOT:
+                    path = path.parent
+                if path == ROOT:
+                    continue
+                example = path.relative_to(ROOT).as_posix() + ("/x" if path.is_dir() else "")
+                checked += 1
+                self.assertIn("rust", ci_changes.ci_keys(example), f"{rel} reads {ref}")
+        self.assertGreater(checked, 10)
 
     def test_one_image_crate_builds_its_image_only(self):
         self.assertEqual(selected(["firmware/donglem/src/main.rs"]), {"donglem"})
@@ -101,6 +140,14 @@ class ReleaseSelection(unittest.TestCase):
         for f in ("boards/boards/x.toml", "tools/build-hub-firmware.sh", "firmware/hub/Cargo.toml",
                   "firmware/hub/sdkconfig.pr2", "tools/golden/release-manifest-tbr.json", "keys/x.pem"):
             self.assertEqual(ci_changes.select_release([f], [])[0], True, f)
+
+    def test_no_labeled_trigger(self):
+        # A run started by an unrelated label would skip every job and replace a
+        # failed dry run's checks on the same commit; the label is read on each push.
+        text = (ROOT / ".github/workflows/hub-release.yml").read_text()
+        on = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertNotRegex("\n".join(l.split("#", 1)[0] for l in on.splitlines()), r"\blabeled\b")
+        self.assertNotRegex(jobs("hub-release.yml")["changes"], r"\n        if:")
 
     def test_every_tool_the_release_runs_selects_it(self):
         text = (ROOT / ".github/workflows/hub-release.yml").read_text()

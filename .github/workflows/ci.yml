@@ -64,17 +64,6 @@ jobs:
       # The host core with zrh-lite's link (feature minimal-link: the minimal
       # host's window of 4, spec 3.3).
       - run: cargo test -p hub-ncp --features minimal-link
-      # The board registry (boards/, tools/boardc, RFC 0001): the compiler's
-      # tests, the registry valid (errors fail, warnings are listed), its
-      # JSON Schemas and hub-core's profile constants the generated ones.
-      - name: Board registry (boards/) and its compiler (tools/boardc)
-        run: |
-          cargo test -p hub-boardc
-          cargo fmt -p hub-boardc -- --check
-          cargo clippy -p hub-boardc --all-targets -- -D warnings
-          cargo run -q --bin boardc -- validate
-          cargo run -q --bin boardc -- schema --check
-          cargo run -q --bin boardc -- gen --check
       - name: hub-store links no ZRHP code
         run: "! cargo tree -p hub-store -e normal | grep -q zigbee-zrhp"
       - name: hub-coord stays backend-neutral (no hub-store, hub-ncp or zigbee-zrhp)
@@ -151,18 +140,34 @@ jobs:
       - run: cargo clippy -p hub-ota --all-targets -- -D warnings
       - run: cargo clippy -p hub-ota --no-default-features --all-targets -- -D warnings
 
-  # Every run (Python and text checks only, no build): the docs, the API
-  # schema and compatibility passport (they read the code and the docs),
-  # the Python tools' tests and the firmware sources' text rules.
+  # Every run (no firmware or workspace build): the docs, the API schema
+  # and compatibility passport (they read the code and the docs), the board
+  # registry's compiler and its tests (they read the workflows, the build
+  # scripts and every image's crate: no path rule could follow them), the
+  # Python tools' tests and the firmware sources' text rules.
   docs:
-    name: Documentation, API schema, Python tools and source rules
+    name: Documentation, API schema, board registry, Python tools and source rules
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - run: python3 -m unittest tools/test_docs_i18n_check.py
       # Errors fail (a missing pair, header lines, broken links); a stale
       # translation is a warning annotation (docs/TRANSLATING.md).
       - run: python3 tools/docs_i18n_check.py
+      # The board registry (boards/, tools/boardc, RFC 0001): the compiler's
+      # tests, the registry valid (errors fail, warnings are listed), its
+      # JSON Schemas and hub-core's profile constants the generated ones.
+      - name: Board registry (boards/) and its compiler (tools/boardc)
+        run: |
+          cargo test -p hub-boardc
+          cargo fmt -p hub-boardc -- --check
+          cargo clippy -p hub-boardc --all-targets -- -D warnings
+          cargo run -q --bin boardc -- validate
+          cargo run -q --bin boardc -- schema --check
+          cargo run -q --bin boardc -- gen --check
       - name: S3 flashing helpers (partition offsets from the device's table)
         run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
       - name: CI job selection, firmware build selection, release image checks, size accounting, download retries, toolchain checksums, release manifest signing
