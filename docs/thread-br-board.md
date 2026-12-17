@@ -60,6 +60,17 @@ documentation: board facts, the USB bridge and its measurements.
 - The 8 MB images have not run on an 8 MB board yet (only the 4 MB sample
   so far).
 
+## Troubleshooting
+
+- **`ownership` `lost`, "the NCP has no network but the store has one:
+  restore needed", right after forming a network.** Hub releases up to
+  0.7.1 stored a new network before the radio formed it and kept it when
+  the radio refused (for example the layout mismatch below). Update the
+  hub: at the next start it drops a stored network the radio never
+  confirmed (`network/info` `ownership` `no_network`), and a network can
+  be formed again. A network the radio did run and lost still needs a
+  restore from a backup (`network/restore`) or a new network.
+
 ## Board facts (checked against Espressif sources)
 
 Sources: esp-thread-br docs "Hardware Platforms" (GPIO allocation) and the

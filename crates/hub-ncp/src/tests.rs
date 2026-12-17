@@ -745,18 +745,86 @@ fn ownership_tag_follows_the_owned_network() {
 }
 
 #[test]
-fn an_interrupted_formation_keeps_the_records_owned() {
+fn a_refused_formation_leaves_the_store_and_the_records_as_they_were() {
     use hub_coord::RegistryState;
+    use hub_store::OWNER_KEY;
     let (hub, sim) = formed(15);
     hub.with_store(|s| s.kv_put("dev/zb:1", b"{}")).unwrap();
     hub.leave_reset(false).unwrap();
-    // The new network is stored, then NWK_FORM fails.
-    sim.with(|s| s.unsupported.push(ids::NWK_FORM));
-    assert!(hub.form(FormRequest { channel_mask: 1 << 20, ..FormRequest::default() }).is_err());
-    assert!(hub.store_state().network.is_some());
+    let tag = hub.with_store(|s| s.kv_get(OWNER_KEY));
+    // The NCP refuses NWK_FORM (a layout-mismatch NCP: INVALID_STATE).
+    sim.with(|s| s.form_refusal = Some(Status::InvalidState));
+    let e = hub.form(FormRequest { channel_mask: 1 << 20, ..FormRequest::default() }).unwrap_err();
+    assert_eq!(e, Error::Status(Status::InvalidState));
+    assert_eq!(hub.store_state().network, None, "no network the NCP never had");
+    assert_eq!(hub.with_store(|s| s.kv_get(OWNER_KEY)), tag, "the tag as before");
     assert_eq!(hub.registry(), RegistryState::Owned);
-    // The next start finds the records the stored network's.
     assert_eq!(hub.with_store(|s| crate::coord::owner::open(s, true)), RegistryState::Owned);
+    // The next session finds nothing to restore.
+    let resumes = hub.status().resumes;
+    reboot(&hub, &sim);
+    assert!(hub.wait_status(T, |s| s.resumes > resumes));
+    assert_eq!(hub.status().ownership, Ownership::NoNetwork);
+    // Once the NCP takes it, the formation goes through.
+    sim.with(|s| s.form_refusal = None);
+    hub.form(FormRequest { channel_mask: 1 << 20, ..FormRequest::default() }).unwrap();
+    assert_eq!(hub.store_state().network.map(|n| n.channel), Some(20));
+    assert_eq!(hub.status().ownership, Ownership::Owned);
+    hub.shutdown();
+    sim.stop();
+}
+
+#[test]
+fn a_refused_first_formation_leaves_the_hub_untagged() {
+    use hub_coord::RegistryState;
+    use hub_store::OWNER_KEY;
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    sim.with(|s| s.form_refusal = Some(Status::InvalidState));
+    assert!(hub.form(FormRequest::default()).is_err());
+    assert_eq!(hub.store_state().network, None);
+    assert_eq!(hub.with_store(|s| s.kv_get(OWNER_KEY)), None);
+    assert_eq!(hub.registry(), RegistryState::Untagged);
+    assert_eq!(hub.status().ownership, Ownership::NoNetwork);
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A store a hub without the fix left behind: the network of a refused
+/// formation, never confirmed (channel 0), on an NCP without a network.
+#[test]
+fn an_unconfirmed_stored_network_is_dropped_when_the_ncp_has_none() {
+    use crate::store::{Change, NetworkRecord};
+    let mut store = Store::volatile();
+    let n = NetworkRecord {
+        pan_id: 0x1A2B,
+        ext_pan_id: [8, 7, 6, 5, 4, 3, 2, 1],
+        channel: 0,
+        channel_mask: 1 << 13,
+        network_key: [0x11; 16],
+        key_seq: 0,
+        nwk_update_id: 0,
+        tx_power: 0,
+        nwk_manager: 0,
+    };
+    store.commit(Change::Network(n)).unwrap();
+    let (hub, sim) = start(store);
+    assert!(hub.wait_status(T, |s| s.ownership != Ownership::Unknown));
+    assert_eq!(hub.status().ownership, Ownership::NoNetwork, "not lost: nothing to restore");
+    assert_eq!(hub.store_state().network, None);
+    hub.form(FormRequest { channel_mask: 1 << 13, ..FormRequest::default() }).unwrap();
+    assert_eq!(hub.status().ownership, Ownership::Owned);
+    hub.shutdown();
+    sim.stop();
+
+    // A confirmed network (its channel known) the NCP lost still needs a
+    // restore.
+    let mut store = Store::volatile();
+    store.commit(Change::Network(NetworkRecord { channel: 13, ..n })).unwrap();
+    let (hub, sim) = start(store);
+    assert!(hub.wait_status(T, |s| s.ownership != Ownership::Unknown));
+    assert_eq!(hub.status().ownership, Ownership::Lost);
+    assert!(hub.store_state().network.is_some());
     hub.shutdown();
     sim.stop();
 }

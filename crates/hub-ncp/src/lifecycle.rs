@@ -901,7 +901,16 @@ impl Hub {
 
         // 3. Network.
         let mut network_state = ready.as_ref().map_or(0, |r| r.network_state);
-        let stored = self.inner.store.lock().unwrap().state().network;
+        let mut stored = self.inner.store.lock().unwrap().state().network;
+        // A network stored for a formation the NCP never confirmed (its
+        // channel is still 0) that this NCP does not hold either was never
+        // formed: no device can know it. Hubs before the refused formation
+        // was undone kept such a record ("restore needed").
+        if network_state == 0 && stored.is_some_and(|n| n.channel == 0) && (policy.adopt || policy.init_network) {
+            warn!("hub: dropping the stored network of a formation the NCP never confirmed");
+            self.commit(Change::NetworkClear);
+            stored = None;
+        }
         let stride = negotiated.capacity(capacity::FC_STRIDE);
         let mut initialized = false;
         if network_state == 1 && policy.init_network && (stored.is_some() || policy.adopt) {
@@ -1464,6 +1473,8 @@ impl Hub {
             tx_power: req.tx_power,
             nwk_manager: 0,
         };
+        let before = self.with_store(|s| (s.state().network, s.kv_get(hub_store::OWNER_KEY)));
+        let registry_before = *self.inner.registry.lock().unwrap();
         self.commit(Change::Network(record));
         // The records follow it now: an interrupted formation leaves them
         // this network's, not foreign.
@@ -1481,9 +1492,24 @@ impl Hub {
         let opts = CallOpts { confirm: Some(Confirm::network_state(Duration::from_secs(60))), ..CallOpts::default() };
         // The NCP drops its install keys with the old network.
         self.install_codes_clear();
-        let outcome = self.inner.client.call_raw(NwkForm::ID, &driver::encode_body(&body)?, opts)?;
+        // An NCP that refused the request, or reported the formation failed
+        // with no network, never had this one: the store goes back to what
+        // it held. One whose outcome is unknown (timeout, NCP restart) stays
+        // stored, tagged, unconfirmed (channel 0) until the NCP shows it.
+        let outcome = match self.inner.client.call_raw(NwkForm::ID, &driver::encode_body(&body)?, opts) {
+            Ok(o) => o,
+            Err(e) => {
+                if matches!(e, Error::Status(_) | Error::Rejected(_)) {
+                    self.form_undone(before, registry_before);
+                }
+                return Err(e);
+            }
+        };
         let ev: EvtNetworkState = outcome.confirm.as_ref().ok_or(Error::Codec)?.decode()?;
         if ev.state != 2 {
+            if ev.state == 0 {
+                self.form_undone(before, registry_before);
+            }
             return Err(Error::Other(format!("formation failed: state {} zb_status 0x{:02X}", ev.state, ev.zb_status)));
         }
         let nwk = self.get_network_info(CallOpts::default())?;
@@ -1584,6 +1610,28 @@ impl Hub {
         if self.inner.policy.adopt || self.inner.policy.init_network {
             self.registry_op(&mut |s, state| *state = owner::mirror(s, *state, force));
         }
+    }
+
+    /// A formation the NCP refused: the network it stored and the tag it
+    /// wrote replaced by what the store held before ([`Hub::form`]).
+    #[inline(never)]
+    fn form_undone(&self, before: (Option<NetworkRecord>, Option<Vec<u8>>), registry: RegistryState) {
+        let (network, tag) = before;
+        warn!("hub: the NCP refused the formation: the stored network is left as it was");
+        self.commit(network.map_or(Change::NetworkClear, Change::Network));
+        if !(self.inner.policy.adopt || self.inner.policy.init_network) {
+            return;
+        }
+        self.registry_op(&mut |s, state| {
+            let r = match &tag {
+                Some(t) => s.kv_put(hub_store::OWNER_KEY, t),
+                None => s.kv_delete(hub_store::OWNER_KEY),
+            };
+            match r {
+                Ok(()) => *state = registry,
+                Err(e) => error!("hub: ownership tag not restored: {e}"),
+            }
+        });
     }
 
     /// `op` on the store and the records' state (locked in this order),
