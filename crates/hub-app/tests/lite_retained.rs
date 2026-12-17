@@ -176,20 +176,30 @@ unsafe impl GlobalAlloc for Counting {
         unsafe { System.dealloc(p, l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
+        // Out of the count before the block can move: once `System.realloc`
+        // frees `p`, another thread may be handed it and count it.
+        let was = uncount(p);
         let q = unsafe { System.realloc(p, l, new) };
-        if !q.is_null() {
-            // Still the hub's if it was; the hub's growth of another's.
-            let was = uncount(p);
-            if was || hubs() {
-                guarded(|| {
-                    COUNTED.lock().unwrap().get_or_insert_with(HashMap::new).insert(q as usize, new);
-                    LIVE.fetch_add(new as isize, Ordering::SeqCst);
-                    BLOCKS.fetch_add(1, Ordering::SeqCst);
-                });
+        if q.is_null() {
+            // `p` is still the block it was.
+            if was {
+                recount(p, l.size());
             }
+        } else if was || hubs() {
+            // Still the hub's if it was; the hub's growth of another's.
+            recount(q, new);
         }
         q
     }
+}
+
+/// Counts `p` as the hub's whatever the thread (a block it already had).
+fn recount(p: *mut u8, size: usize) {
+    guarded(|| {
+        COUNTED.lock().unwrap().get_or_insert_with(HashMap::new).insert(p as usize, size);
+        LIVE.fetch_add(size as isize, Ordering::SeqCst);
+        BLOCKS.fetch_add(1, Ordering::SeqCst);
+    });
 }
 
 #[global_allocator]
