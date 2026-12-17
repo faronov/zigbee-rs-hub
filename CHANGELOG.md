@@ -79,6 +79,13 @@ install instructions and the list of merged pull requests. A pre-release
   change to the API.
 ### Fixes
 
+- **Web UI: a sleepy device's card keeps its title readable while it is
+  interviewed.** A model id without spaces (`lumi.vibration.aq1`,
+  `TS0044`) next to the "interviewing" badge and its wake-up hint was
+  squeezed to one character per line. The title now keeps its width, the
+  badges move below it when they do not fit beside it, and "Press a button
+  on the device to wake it" is a line of its own under the title.
+
 - **ESP32-S31 hub (development only): a removed device no longer stays a
   child of the in-process NCP.** `devices/remove` asks the NCP to remove
   the device (`NWK_REMOVE_DEVICE`), which the in-process zigbee-rs NCP now
