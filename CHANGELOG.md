@@ -98,6 +98,19 @@ install instructions and the list of merged pull requests. A pre-release
   Response from the hub. Unicast behavior is unchanged.
   installed and what works; the README links it under "Report a
   problem".
+- **The radio firmware update picks the image for the radio's flash.**
+  `ncp/update/status` `release_board` is the zigbee-rs NCP release board
+  whose image fits the flash the NCP reports: on a Thread BR board whose
+  H2 has 2 MB, `thread-br-h2-ncp-2mb` (built from zigbee-rs NCP 0.1.11
+  on; null with `release_board_why` when no image is known for the
+  flash). The hub's own download and *Install from GitHub* use it; an
+  image whose header names more flash than the radio has, or a partition
+  table ending beyond it, is refused before anything is written. When the
+  running image does not fit (layout mismatch), *Install from GitHub*
+  flashes the whole set with the partition table through the ROM loader
+  (where the release mirror has every part), else points to the web
+  flasher or a `…-merged.bin` upload.
+
 - **Permit join says why it cannot open, and what to do** (API 1.15). A
   hub whose network is not up no longer answers *Permit join* with the
   radio's raw status ("network/permit_join: ZRHP status 0x05"): the error

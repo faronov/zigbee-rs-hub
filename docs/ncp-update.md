@@ -124,7 +124,7 @@ If something fails:
 
 | Request | Fields | Result |
 |---|---|---|
-| `ncp/update/status` | | `zrhp`: `supported`, `why_not`, `running`, `release_board`, `job` (`running`, `phase`, `sent`, `total`, `result`: `confirmed`, `rolled_back` or `failed`, `message`, `timings`); `online`: the hub downloads releases itself |
+| `ncp/update/status` | | `release_board`: the zigbee-rs NCP release board whose image fits the radio's flash as it reports it (the Thread BR board's 2 MB H2: `thread-br-h2-ncp-2mb`, from NCP 0.1.11; null with `release_board_why` when this hub knows none for that flash); `zrhp`: `supported`, `why_not`, `running`, `release_board`, `job` (`running`, `phase`, `sent`, `total`, `result`: `confirmed`, `rolled_back` or `failed`, `message`, `timings`); `online`: the hub downloads releases itself |
 | `ncp/update/begin` | `part` `fw_update`, `size`, `sha256`, `release` | as for the app |
 | `ncp/update/chunk`, `ncp/update/end`, `ncp/update/abort` | | as for the app |
 | `ncp/update/start` | `confirm`, `method` (`auto`, `zrhp`, `rom`), `allow_downgrade`, `reinstall`, `force` (no backup when it fails) | `method` taken |

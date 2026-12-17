@@ -1,5 +1,5 @@
 [English](ncp-update.md) | **Русский**
-<!-- source: ncp-update.md sha256:44dbbff320d1 -->
+<!-- source: ncp-update.md sha256:08cd0080f0c0 -->
 
 # Обновление радио zigbee-rs по его собственному каналу (`FW_*`)
 
@@ -124,7 +124,7 @@ ROM-загрузчик H2
 
 | Запрос | Поля | Результат |
 |---|---|---|
-| `ncp/update/status` | | `zrhp`: `supported`, `why_not`, `running`, `release_board`, `job` (`running`, `phase`, `sent`, `total`, `result`: `confirmed`, `rolled_back` или `failed`, `message`, `timings`); `online`: хаб сам скачивает релизы |
+| `ncp/update/status` | | `release_board`: плата релиза NCP zigbee-rs, чей образ подходит к флешу радио, как радио его сообщает (H2 на 2 МБ платы Thread BR: `thread-br-h2-ncp-2mb`, начиная с NCP 0.1.11; null и `release_board_why`, если хаб не знает образа для такого флеша); `zrhp`: `supported`, `why_not`, `running`, `release_board`, `job` (`running`, `phase`, `sent`, `total`, `result`: `confirmed`, `rolled_back` или `failed`, `message`, `timings`); `online`: хаб сам скачивает релизы |
 | `ncp/update/begin` | `part` `fw_update`, `size`, `sha256`, `release` | как для приложения |
 | `ncp/update/chunk`, `ncp/update/end`, `ncp/update/abort` | | как для приложения |
 | `ncp/update/start` | `confirm`, `method` (`auto`, `zrhp`, `rom`), `allow_downgrade`, `reinstall`, `force` (без бэкапа, если он не удался) | выбранный `method` |

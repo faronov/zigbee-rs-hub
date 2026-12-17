@@ -398,6 +398,12 @@ fn the_hub_downloads_a_signed_release() {
     assert_eq!((d.tag.as_str(), d.version.as_str()), ("ncp-v0.1.10", "0.1.10"));
     let j = s.image_json();
     assert_eq!((j["authenticity"].as_str(), j["release"].as_str()), (Some("verified"), Some("ncp-v0.1.10")), "{j}");
+    // A 2 MB H2 needs the 2 MB build: a release without it installs nothing.
+    let mut s = Staging::new(&THREAD_BR);
+    s.set_ncp_flash(2 << 20);
+    let e = download_with(&Fake(files.clone()), base, &[*kp.pk], &mut s, None, Some("0.1.9"), 0xE_0000).unwrap_err();
+    assert!(e.contains("no board thread-br-h2-ncp-2mb"), "{e}");
+    assert!(s.fw_update().is_none());
     // Older than the running one on the newest-release path: refused.
     let mut s = Staging::new(&THREAD_BR);
     let e = download_with(&Fake(files.clone()), base, &[*kp.pk], &mut s, None, Some("0.1.11"), 0x1E_0000).unwrap_err();

@@ -112,8 +112,12 @@ static RESTORING: Mutex<bool> = Mutex::new(false);
 static PARKED: Mutex<Option<esp::Parked>> = Mutex::new(None);
 
 fn staging<R>(f: impl FnOnce(&mut Staging) -> R) -> R {
+    let flash = h2_flash_known();
     let mut g = STAGING.lock().unwrap();
-    f(g.get_or_insert_with(|| Box::new(Staging::new(crate::board::NCP_TARGET))))
+    let s = g.get_or_insert_with(|| Box::new(Staging::new(crate::board::NCP_TARGET)));
+    // Images and tables for more flash than the H2 has are refused.
+    s.set_ncp_flash(flash);
+    f(s)
 }
 
 /// The flash under way (or the last one in this boot).
@@ -174,6 +178,13 @@ fn flashing() -> bool {
 
 fn hub() -> Option<&'static hub_ncp::lifecycle::Hub> {
     crate::HUB.get()
+}
+
+/// The H2's flash size from its session or as seen last; 0: never seen (an
+/// H2 that has not answered: no image is refused for its size).
+fn h2_flash_known() -> u32 {
+    let seen = hub().and_then(|h| h.status().ncp.and_then(|n| n.info.as_ref().map(|i| i.flash_size))).filter(|s| *s >= 1 << 20);
+    seen.or_else(|| mode::get_str(FLASH_KEY).and_then(|v| v.parse().ok())).unwrap_or(0)
 }
 
 /// The H2's flash size: from its session, else as seen last, else 2 MB
@@ -470,6 +481,7 @@ fn online(req: &J, o: StartOpts) -> Result<J, ApiError> {
     let spawned = crate::update::spawn("ncp-dl", 16 * 1024, Box::new(move || {
         ZJOB.phase("downloading");
         let mut set = Box::new(Staging::new(crate::board::NCP_TARGET));
+        set.set_ncp_flash(h2_flash_known());
         let app_max = espncp::app_slot(h2_flash_size());
         match ncpfw::download(&*fetch, &mut set, tag.as_deref(), running.as_deref(), app_max) {
             Ok(d) => {
@@ -857,13 +869,9 @@ pub fn status_json() -> J {
         s.ncp.as_ref().map(|n| format!("zigbee-rs NCP {} ({:?})", n.negotiated.fw, s.session))
     });
     let flash = h2_flash_size();
-    json!({
+    let mut o = json!({
         "flasher": "esp-rom",
         "chip": "ESP32-H2",
-        // The zigbee-rs NCP release's board for this H2 (the web UI's
-        // "Install from GitHub"): the Thread BR board's 4 MB build would not
-        // start its stack on the ZBBridge-PR2's 2 MB H2.
-        "release_board": crate::board::NCP_RELEASE_BOARD,
         "backend": {"running": "zrhp", "why": crate::board::H2_NCP, "found": ncp, "uart_parked": esp::parked()},
         "image": image,
         "store": {"size": espncp::app_slot(flash), "available": true, "memory": "RAM (lost at a reboot)", "h2_flash": flash},
@@ -875,7 +883,12 @@ pub fn status_json() -> J {
         "chunk": CHUNK_MAX,
         "zrhp": zrhp_json(),
         "online": FETCH.get().is_some(),
-    })
+    });
+    // The zigbee-rs NCP release's board of the image for this H2's flash
+    // (the web UI's "Install from GitHub"): a 4 MB build does not start its
+    // stack on a 2 MB H2 (the ZBBridge-PR2's, some Thread BR boards').
+    ncpfw::release_json(crate::board::NCP_TARGET, h2_flash_known(), &mut o);
+    o
 }
 
 /// `ncp/update/status` `zrhp`: whether the H2 takes `FW_*` now and the

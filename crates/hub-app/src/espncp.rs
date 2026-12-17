@@ -78,13 +78,23 @@ pub const NCP_BOARD: &[u8] = b"esp-thread-br-zigbee-gw";
 
 /// The zigbee-rs NCP release's board id of the Thread BR board's H2.
 pub const RELEASE_BOARD: &str = "thread-br-h2-ncp";
+/// The release board id of the Thread BR board's 2 MB H2 (zigbee-rs NCP
+/// 0.1.11 on; boards/boards/espressif/thread-br.toml `flash_variants`).
+pub const RELEASE_BOARD_2MB: &str = "thread-br-h2-ncp-2mb";
+
+const MB: u32 = 1024 * 1024;
 
 /// The NCP image a board takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Target {
     /// The zigbee-rs NCP release's board id (release statements, the web
-    /// UI's "Install from GitHub").
+    /// UI's "Install from GitHub") of the image for the board's usual
+    /// flash ([`Target::release_board_for`] chooses by the NCP's).
     pub release_board: &'static str,
+    /// The release board id of each flash size this board's radio comes
+    /// with, largest first: `(flash in bytes, id)`. The image built for the
+    /// largest size not above the NCP's flash fits it.
+    pub flash_variants: &'static [(u32, &'static str)],
     /// `SYS_GET_INFO.board` names compiled into the images it accepts, the
     /// current build's first.
     pub boards: &'static [&'static [u8]],
@@ -95,8 +105,14 @@ pub struct Target {
 }
 
 /// The Thread BR board's H2 (4 MB, RTS/CTS on GPIO4/5).
-pub const THREAD_BR: Target =
-    Target { release_board: RELEASE_BOARD, boards: &[NCP_BOARD], name: "the Thread BR board's H2", chip: chip::ESP32H2 };
+/// Its ESP32-H2-MINI-1 has 2 MB or 4 MB of flash, each with its own image.
+pub const THREAD_BR: Target = Target {
+    release_board: RELEASE_BOARD,
+    flash_variants: &[(4 * MB, RELEASE_BOARD), (2 * MB, RELEASE_BOARD_2MB)],
+    boards: &[NCP_BOARD],
+    name: "the Thread BR board's H2",
+    chip: chip::ESP32H2,
+};
 
 /// The ZBBridge-PR2's H2 (2 MB, RTS/CTS on GPIO11/12; zigbee-rs feature
 /// `zbbridge-pr2`). The builds from before its flow-control lines carried
@@ -104,6 +120,7 @@ pub const THREAD_BR: Target =
 /// the hub still finds); the Thread BR board's hub takes neither PR2 name.
 pub const ZBBRIDGE_PR2: Target = Target {
     release_board: "sonoff-zbbridge-pr2-h2-ncp",
+    flash_variants: &[(2 * MB, "sonoff-zbbridge-pr2-h2-ncp")],
     boards: &[b"sonoff-zbbridge-pr2", NCP_BOARD],
     name: "the ZBBridge-PR2's H2",
     chip: chip::ESP32H2,
@@ -113,14 +130,37 @@ pub const ZBBRIDGE_PR2: Target = Target {
 /// desktop's USB radio).
 pub const H2_DEVKIT: Target = Target {
     release_board: "esp32h2-devkit-ncp",
+    flash_variants: &[(4 * MB, "esp32h2-devkit-ncp")],
     boards: &[b"esp32-h2-devkitm-1"],
     name: "the ESP32-H2 DevKit",
     chip: chip::ESP32H2,
 };
 
 /// The ESP32-C6 DevKit's NCP (USB-Serial-JTAG).
-pub const C6_DEVKIT: Target =
-    Target { release_board: "esp32c6-devkit-ncp", boards: &[b"esp32-c6-devkit"], name: "the ESP32-C6 DevKit", chip: chip::ESP32C6 };
+pub const C6_DEVKIT: Target = Target {
+    release_board: "esp32c6-devkit-ncp",
+    flash_variants: &[(4 * MB, "esp32c6-devkit-ncp")],
+    boards: &[b"esp32-c6-devkit"],
+    name: "the ESP32-C6 DevKit",
+    chip: chip::ESP32C6,
+};
+
+impl Target {
+    /// The release board id of the image for an NCP with `flash_size`
+    /// bytes of flash (`SYS_GET_INFO.flash_size`; 0: unknown, the usual
+    /// image); `None`: no image of this board fits that flash.
+    pub fn release_board_for(&self, flash_size: u32) -> Option<&'static str> {
+        if flash_size == 0 {
+            return Some(self.release_board);
+        }
+        self.flash_variants.iter().find(|(f, _)| *f <= flash_size).map(|(_, id)| *id)
+    }
+
+    /// Why no image of this board fits `flash_size` bytes, for people.
+    pub fn no_image_for(&self, flash_size: u32) -> String {
+        format!("no zigbee-rs NCP image of {} is known for {} MB of flash", self.name, flash_size / MB)
+    }
+}
 
 /// Every board whose NCP release this hub knows, for a hub that finds out
 /// from the NCP ([`target_for`]).
@@ -140,7 +180,18 @@ pub fn expect() -> Expect<'static> {
 
 /// What a release statement of `target`'s H2 file must name.
 pub fn expect_for(target: &'static Target) -> Expect<'static> {
-    crate::provenance::ncp(core::slice::from_ref(&target.release_board), &["app", "bootloader", "partition_table", "otadata", "fw_update"])
+    crate::provenance::ncp(target.release_ids(), &["app", "bootloader", "partition_table", "otadata", "fw_update"])
+}
+
+impl Target {
+    /// Every release board id of this board's images (a statement may
+    /// name any): those of its [`Target::flash_variants`].
+    fn release_ids(&'static self) -> &'static [&'static str] {
+        match self.release_board {
+            RELEASE_BOARD => &[RELEASE_BOARD, RELEASE_BOARD_2MB],
+            _ => core::slice::from_ref(&self.release_board),
+        }
+    }
 }
 
 /// Said when an app upload looks like a release's whole-flash image.
@@ -380,6 +431,9 @@ pub struct Staging {
     envelope: Option<Envelope>,
     upload: Option<Upload>,
     target: &'static Target,
+    /// The NCP's flash in bytes (0: unknown): images and tables for more
+    /// are refused.
+    ncp_flash: u32,
 }
 
 impl Default for Staging {
@@ -394,8 +448,24 @@ fn hex(b: &[u8]) -> String {
 }
 
 /// The start of an NCP image: its header, for the NCP's chip `want`.
-fn chip_header(part: Part, head: &[u8], want: u16) -> Result<Header, StageError> {
+fn chip_header(part: Part, head: &[u8], want: u16, ncp_flash: u32) -> Result<Header, StageError> {
     let h = Header::parse(head).map_err(|e| refuse("unsupported", format!("{}: {e}", part.as_str())))?;
+    // An image built for more flash than the NCP has: its NCP would keep
+    // its Zigbee stack off (layout mismatch).
+    if let Some(built) = espimage::flash_size_bytes(h.flash_size)
+        && ncp_flash != 0
+        && built > ncp_flash
+    {
+        return Err(refuse(
+            "unsupported",
+            format!(
+                "{}: built for {} MB of flash, the NCP has {} MB: choose the image for its flash",
+                part.as_str(),
+                built / MB,
+                ncp_flash / MB
+            ),
+        ));
+    }
     if h.chip != want {
         return Err(refuse(
             "unsupported",
@@ -414,7 +484,18 @@ fn chip_header(part: Part, head: &[u8], want: u16) -> Result<Header, StageError>
 impl Staging {
     /// Nothing staged, for `target`'s H2.
     pub fn new(target: &'static Target) -> Self {
-        Self { parts: Default::default(), app: None, envelope: None, upload: None, target }
+        Self { parts: Default::default(), app: None, envelope: None, upload: None, target, ncp_flash: 0 }
+    }
+
+    /// The NCP's flash size (`SYS_GET_INFO.flash_size`; 0: unknown): an
+    /// image or partition table for more flash is refused from now on.
+    pub fn set_ncp_flash(&mut self, flash_size: u32) {
+        self.ncp_flash = flash_size;
+    }
+
+    /// [`Staging::set_ncp_flash`]'s value.
+    pub fn ncp_flash(&self) -> u32 {
+        self.ncp_flash
     }
 
     /// The board this staging is for.
@@ -521,8 +602,8 @@ impl Staging {
         if bytes.is_empty() || up.data.len() + bytes.len() > up.size as usize {
             return Err(refuse("invalid_value", format!("chunk of {} B at {offset} of {}", bytes.len(), up.size)));
         }
-        let chip = self.target.chip;
-        if let Err(e) = Self::check_start(up, bytes, chip) {
+        let (chip, ncp_flash) = (self.target.chip, self.ncp_flash);
+        if let Err(e) = Self::check_start(up, bytes, chip, ncp_flash) {
             self.upload = None;
             return Err(StageError { message: format!("{} (upload aborted)", e.message), ..e });
         }
@@ -533,7 +614,7 @@ impl Staging {
         up.sha.update(bytes);
         up.data.extend_from_slice(bytes);
         if up.part == Part::FwUpdate
-            && let Err(e) = Self::check_envelope(up, chip)
+            && let Err(e) = Self::check_envelope(up, chip, ncp_flash)
         {
             self.upload = None;
             return Err(StageError { message: format!("{} (upload aborted)", e.message), ..e });
@@ -542,7 +623,7 @@ impl Staging {
     }
 
     /// An image's start, once its header is in.
-    fn check_start(up: &mut Upload, bytes: &[u8], chip: u16) -> Result<(), StageError> {
+    fn check_start(up: &mut Upload, bytes: &[u8], chip: u16, ncp_flash: u32) -> Result<(), StageError> {
         let was = up.head.bytes().len();
         let needs = match up.part {
             Part::App => espimage::HEAD_LEN,
@@ -557,7 +638,7 @@ impl Staging {
         if have < needs && have < up.size as usize {
             return Ok(());
         }
-        let h = chip_header(up.part, up.head.bytes(), chip)?;
+        let h = chip_header(up.part, up.head.bytes(), chip, ncp_flash)?;
         match (up.part, h.app) {
             (Part::App, Some(app)) => {
                 let project = app.project.as_str().to_string();
@@ -579,7 +660,7 @@ impl Staging {
 
     /// The in-band update file's start, once its bytes are in: its envelope
     /// header, then its ESP image's (as an app's).
-    fn check_envelope(up: &mut Upload, chip: u16) -> Result<(), StageError> {
+    fn check_envelope(up: &mut Upload, chip: u16, ncp_flash: u32) -> Result<(), StageError> {
         let not = || {
             refuse(
                 "unsupported",
@@ -606,7 +687,7 @@ impl Staging {
             return Ok(());
         }
         let head = &up.data[start..start + have.min(espimage::HEAD_LEN)];
-        let h = chip_header(Part::FwUpdate, head, chip)?;
+        let h = chip_header(Part::FwUpdate, head, chip, ncp_flash)?;
         let app = h.app.ok_or_else(|| refuse("unsupported", "fw_update: its ESP image has no application description"))?;
         let project = app.project.as_str().to_string();
         let kind = if project == NCP_PROJECT { Kind::Zrhp } else { Kind::Other };
@@ -677,6 +758,18 @@ impl Staging {
                 self.app = Some(app);
             }
             Part::PartitionTable => {
+                let end = partitions::entries(&up.data).into_iter().flatten().map(|e| e.offset.saturating_add(e.size)).max().unwrap_or(0);
+                if self.ncp_flash != 0 && end > self.ncp_flash {
+                    return Err(refuse(
+                        "unsupported",
+                        format!(
+                            "partition_table: it ends at {} KiB, the NCP has {} MB of flash: choose the table of the image for its flash \
+                             (upload aborted)",
+                            end / 1024,
+                            self.ncp_flash / MB
+                        ),
+                    ));
+                }
                 let ota = partitions::find(&up.data, 1, 0);
                 let ota0 = partitions::find(&up.data, 0, 0x10);
                 let app_len = self.parts[Part::App.index()].as_ref().map_or(0, |s| s.data.len() as u32);
@@ -707,7 +800,9 @@ impl Staging {
 
     /// Drops everything (the board stays).
     pub fn clear(&mut self) {
+        let flash = self.ncp_flash;
         *self = Staging::new(self.target);
+        self.ncp_flash = flash;
     }
 
     /// The upload under way: part, received, size.
@@ -942,6 +1037,50 @@ mod tests {
         assert!(Provenance::check(&stmt.0, &stmt.1, &[stmt.2], &expect(), pr2.len() as u32, None).is_err());
         let br = statement(Part::App, RELEASE_BOARD, &pr2);
         assert!(Provenance::check(&br.0, &br.1, &[br.2], &expect_for(&ZBBRIDGE_PR2), pr2.len() as u32, None).is_err());
+    }
+
+    #[test]
+    fn the_image_follows_the_ncps_flash() {
+        let mb = 1 << 20;
+        assert_eq!(THREAD_BR.release_board_for(4 * mb), Some(RELEASE_BOARD));
+        assert_eq!(THREAD_BR.release_board_for(16 * mb), Some(RELEASE_BOARD));
+        assert_eq!(THREAD_BR.release_board_for(2 * mb), Some(RELEASE_BOARD_2MB));
+        assert_eq!(THREAD_BR.release_board_for(0), Some(RELEASE_BOARD), "unknown: the usual one");
+        assert_eq!(THREAD_BR.release_board_for(mb), None);
+        assert_eq!(ZBBRIDGE_PR2.release_board_for(2 * mb), Some("sonoff-zbbridge-pr2-h2-ncp"));
+        assert_eq!(H2_DEVKIT.release_board_for(2 * mb), None);
+        // A statement of either Thread BR image is the board's.
+        let app = br_ncp(20_000);
+        for board in [RELEASE_BOARD, RELEASE_BOARD_2MB] {
+            let st = statement(Part::App, board, &app);
+            assert!(Provenance::check(&st.0, &st.1, &[st.2], &expect(), app.len() as u32, None).is_ok(), "{board}");
+        }
+    }
+
+    /// A 4 MB build on a 2 MB H2 keeps its Zigbee stack off: neither its
+    /// app, its in-band file nor its partition table goes up.
+    #[test]
+    fn an_image_for_more_flash_than_the_ncp_has_is_refused() {
+        let mut s = Staging::default();
+        s.set_ncp_flash(2 << 20);
+        let e = upload(&mut s, Part::App, &br_ncp(20_000)).unwrap_err();
+        assert_eq!(e.code, "unsupported");
+        assert!(e.message.contains("built for 4 MB of flash, the NCP has 2 MB"), "{}", e.message);
+        let mut two = br_ncp(20_000);
+        two[3] = 0x1F;
+        assert_eq!(upload(&mut s, Part::App, &two), Ok(Part::App));
+        let e = upload(&mut s, Part::PartitionTable, &table(0x1E_0000)).unwrap_err();
+        assert!(e.message.contains("the NCP has 2 MB"), "{}", e.message);
+        // The 2 MB layout's table (zbnv ends at 2 MB) is taken (a refusal
+        // drops the set: the app first again).
+        assert_eq!(upload(&mut s, Part::App, &two), Ok(Part::App));
+        let mut t = table(0xE_0000);
+        t[64 + 4..64 + 8].copy_from_slice(&0x1D_0000u32.to_le_bytes());
+        assert_eq!(upload(&mut s, Part::PartitionTable, &t), Ok(Part::PartitionTable));
+        // On a 4 MB H2 the 4 MB build goes up.
+        let mut s = Staging::default();
+        s.set_ncp_flash(4 << 20);
+        assert_eq!(upload(&mut s, Part::App, &br_ncp(20_000)), Ok(Part::App));
     }
 
     #[test]
