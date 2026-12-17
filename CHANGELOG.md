@@ -10,6 +10,20 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **A model ID in another case finds its definition, as in Zigbee2MQTT**:
+  a device that reports `TRADFRI Signal Repeater` gets the definition of
+  `TRADFRI signal repeater`, `Button` that of `button`, `ts011f` the
+  `TS011F` one. Like zigbee-herdsman-converters, only a definition's plain
+  model names (`zigbeeModel`) compare case-insensitively; fingerprints
+  (Tuya `_TZE200_…` names and the like) and manufacturer names stay exact
+  ([docs/device-support.md 6.2](docs/device-support.md#62-match-clauses)).
+  Names entirely in lowercase or uppercase are found with the catalogs
+  already installed; mixed-case ones (IKEA's `TRADFRI …` and the like)
+  need a catalog built with this release's `zdefc`, which adds their
+  lowercase index keys (about 6 KB more in the bank); such catalogs still
+  work on older hubs. A device without a definition may ask the on-demand
+  catalog for up to two more shards (its model's lowercase and uppercase
+  keys).
 - **Catalog banks can hold the Lumi and Tuya definitions the hub runs**
   ([docs/device-support.md 17.4](docs/device-support.md#174-vendor-templates-c-tier),
   "Catalog banks and older hubs"): `hub-devices` gets the example

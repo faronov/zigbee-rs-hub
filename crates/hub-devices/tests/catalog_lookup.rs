@@ -172,6 +172,17 @@ fn picked(r: &Resolution) -> (Option<&str>, Option<&str>) {
     (r.def_model.as_deref(), r.model.as_deref())
 }
 
+/// The shards `nums` of the published catalog-2026.11.24 the fixture has.
+fn published_shards(nums: &[u8]) -> BTreeMap<u8, Vec<u8>> {
+    let dir = format!(
+        "{}/tests/fixtures/catalog-2026.11.24",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    nums.iter()
+        .filter_map(|n| Some((*n, std::fs::read(format!("{dir}/shard-{n:02x}.cbor")).ok()?)))
+        .collect()
+}
+
 /// The plug of the hub 0.3.0 report, `_TZ3000_gjnozsaz` / `TS011F`, against
 /// the published catalog-2026.11.24 (the shards it asks for, unchanged):
 /// the in-memory matcher (every record of those shards, the parity test's
@@ -181,10 +192,6 @@ fn picked(r: &Resolution) -> (Option<&str>, Option<&str>) {
 /// generic only; 0.4 with `tuya_metering_zero_debounce` only: plug_1).
 #[test]
 fn published_catalog_gjnozsaz_ts011f() {
-    let dir = format!(
-        "{}/tests/fixtures/catalog-2026.11.24",
-        env!("CARGO_MANIFEST_DIR")
-    );
     let every: Vec<&str> = (0..128u64)
         .filter_map(zdef::enums::Feature::from_code)
         .map(|f| f.as_str())
@@ -200,20 +207,14 @@ fn published_catalog_gjnozsaz_ts011f() {
             .collect();
         nums.sort();
         nums.dedup();
+        // Hub 0.3.0's keys, and 0x01: the lowercase model key (6.2), which
+        // this catalog has no record under.
         assert_eq!(
             nums,
-            [0x08, 0x7d, 0xb0, 0xc6, 0xd9],
+            [0x01, 0x08, 0x7d, 0xb0, 0xc6, 0xd9],
             "the shards catalog/status names"
         );
-        let shards: BTreeMap<u8, Vec<u8>> = nums
-            .iter()
-            .map(|n| {
-                (
-                    *n,
-                    std::fs::read(format!("{dir}/shard-{n:02x}.cbor")).unwrap(),
-                )
-            })
-            .collect();
+        let shards = published_shards(&nums);
         // The index path, decoded whatever features they need.
         let found = lookup(&shards, &fp);
         let mut ids: Vec<&str> = found.0.iter().map(|d| d.id.as_str()).collect();
@@ -251,4 +252,106 @@ fn published_catalog_gjnozsaz_ts011f() {
         );
         assert_eq!(picked(&on_hub), (Some(want.0), Some(want.1)), "app {app}");
     }
+}
+
+/// A model ID in another case against a catalog built before case-folded
+/// index keys (the published catalog-2026.11.24): the all-uppercase
+/// `zigbeeModel` key is found by the device's uppercase model ID, and only
+/// the model-only clause (zhc `zigbeeModel`) takes it. zhc 26.143.0 gives
+/// `ts011f` the `zigbeeModel` definition TS011F_plug_1 whatever the
+/// application version (its fingerprints compare `modelID` as it is: not
+/// TS011F_plug_3 for 69), with the white label of `_TZ3000_gjnozsaz`
+/// (`tuya.whitelabel`: a manufacturer-name fingerprint).
+#[test]
+fn published_catalog_model_id_in_another_case() {
+    let every: Vec<&str> = (0..128u64)
+        .filter_map(zdef::enums::Feature::from_code)
+        .map(|f| f.as_str())
+        .collect();
+    for model in ["ts011f", "Ts011F\0\0"] {
+        for app in [77, 69] {
+            let fp = plug("_TZ3000_gjnozsaz", app, model);
+            let mut nums: Vec<u8> = fingerprint_keys(&fp)
+                .iter()
+                .map(|k| zdef::bank::shard_of(*k))
+                .collect();
+            nums.sort();
+            nums.dedup();
+            let found = lookup(&published_shards(&nums), &fp);
+            assert!(
+                found.0.iter().any(|d| d.id == "tuya/ts011f_plug_1"),
+                "{model:?} app {app}"
+            );
+            assert_eq!(
+                picked(&resolve_with(&found, &fp, &every)),
+                (Some("TS011F_plug_1"), Some("NAS-WR01B")),
+                "{model:?} app {app}"
+            );
+        }
+    }
+}
+
+/// A catalog built with case-folded keys (6.2, 9.1): a model ID in
+/// another case, padded or not, finds and picks the `zigbeeModel`
+/// definition through the shard index, as zhc 26.143.0 does (it looks
+/// model IDs up lowercased and compares `zigbeeModel` case-insensitively);
+/// fingerprint clauses (Tuya names) and manufacturer names stay exact.
+#[test]
+fn model_id_case_is_folded_for_zigbee_model_clauses() {
+    let defs = [
+        "zdef: 1\nid: ikea/e1746\nrevision: 1\nvendor: IKEA\nmodel: E1746\n\
+         match: [{model: TRADFRI signal repeater}]\n",
+        "zdef: 1\nid: smartthings/button\nrevision: 1\nvendor: SmartThings\nmodel: IM6001-BTP01\n\
+         match: [{model: button}]\n",
+        "zdef: 1\nid: tuya/ts0601_test\nrevision: 1\nvendor: Tuya\nmodel: TS0601_test\n\
+         match: [{model: TS0601, manufacturer: _TZE200_abcdefgh}]\n",
+    ];
+    let items: Vec<zdefc::bank::Item> = defs
+        .iter()
+        .enumerate()
+        .map(|(i, src)| {
+            let c = zdefc::compile_str(src, zdefc::Format::Yaml, &zdefc::Options::default())
+                .unwrap_or_else(|e| panic!("{e:?}"));
+            zdefc::bank::Item::new(&format!("def{i}"), c.cbor).unwrap()
+        })
+        .collect();
+    let shards = zdefc::bank::build_shards(&items.iter().collect::<Vec<_>>())
+        .unwrap()
+        .0;
+    let device = |mfr: &str, model: &str| Fingerprint {
+        manufacturer_name: Some(mfr.into()),
+        model_id: Some(model.into()),
+        ..Default::default()
+    };
+    let pick = |fp: &Fingerprint| {
+        resolve_with(&lookup(&shards, fp), fp, HUB_FEATURES)
+            .def_model
+            .map(|m| m.to_string())
+    };
+    for model in [
+        "TRADFRI signal repeater",
+        "TRADFRI Signal Repeater",
+        "tradfri signal repeater",
+        "TRADFRI SIGNAL REPEATER\0\0",
+        " TRADFRI Signal Repeater ",
+    ] {
+        assert_eq!(
+            pick(&device("IKEA of Sweden", model)).as_deref(),
+            Some("E1746"),
+            "{model:?}"
+        );
+    }
+    for model in ["button", "Button", "BUTTON "] {
+        assert_eq!(
+            pick(&device("SmartThings", model)).as_deref(),
+            Some("IM6001-BTP01"),
+            "{model:?}"
+        );
+    }
+    assert_eq!(
+        pick(&device("_TZE200_abcdefgh", "TS0601")).as_deref(),
+        Some("TS0601_test")
+    );
+    assert_eq!(pick(&device("_TZE200_abcdefgh", "ts0601")), None);
+    assert_eq!(pick(&device("_tze200_abcdefgh", "TS0601")), None);
 }

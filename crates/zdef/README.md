@@ -92,8 +92,10 @@ let best = select_best(&[(Source::Catalog, &a), (Source::Fetched, &b)],
 let hashes = lookup_hashes(Identity::Gp(&gpfp));                // bank index lookups
 ```
 
-Names compare exactly after trimming trailing NULs/spaces; `{prefix}` and
-`{any: [...]}` (Tuya `_TZE…` lists) are supported. GP clauses match DeviceID,
+Names compare exactly after trimming trailing NULs/spaces, except the model
+ID of a clause of model names only (`folds_model`, zhc `zigbeeModel`), which
+compares ASCII case-insensitively; `{prefix}` and `{any: [...]}` (Tuya
+`_TZE…` lists) are supported. GP clauses match DeviceID,
 Manufacturer ID, Model ID with mask, SrcID range, IEEE prefix, command and
 cluster subsets. `Fingerprint::hash16()` is the spec 3.2 fingerprint hash.
 

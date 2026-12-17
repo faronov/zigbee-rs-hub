@@ -476,7 +476,8 @@ fn published_catalog_resolves_a_ts011f_plug() {
         assert_eq!(m["result"]["catalog_date"], 20261124, "{m}");
         let st = call(&app_, sid, &rx, 900, json!({"type": "catalog/status"}));
         let miss = st["result"]["missing"].clone();
-        assert_eq!(miss, json!([{"device": PLUG, "shards": [0x08, 0x7d, 0xb0, 0xc6, 0xd9]}]), "{st}");
+        // Hub 0.3.0's shards, and 0x01 of the lowercase model key (6.2).
+        assert_eq!(miss, json!([{"device": PLUG, "shards": [0x01, 0x08, 0x7d, 0xb0, 0xc6, 0xd9]}]), "{st}");
         let (mut stored, mut said) = (Vec::new(), json!([]));
         for n in miss[0]["shards"].as_array().unwrap() {
             let n = n.as_u64().unwrap();
@@ -619,15 +620,19 @@ fn a_shard_of_another_device_does_not_end_a_recheck() {
     let (ep, ea) = (entry(&m2, &p.id).unwrap(), entry(&m2, &a.id).unwrap());
     assert_eq!(ep["recheck"], true, "{m2}");
     let (sp, sa) = (shards(&ep), shards(&ea));
-    assert!(sa.len() == 1 && sp.contains(&sa[0]) && sp.len() > 1, "{m2}");
-    // A's shard alone (shared with P): A gets its definition, P stays
-    // approximate and listed with the rest of its shards.
-    let c = upload(&app, sid, &rx, &mut id, "shard", &v2[&format!("shard-{:02x}.cbor", sa[0])], 0, json!({"shard": sa[0]}));
+    // A's shard of the manufacturer key, shared with P (A's other shards,
+    // such as that of its lowercase model key, hold nothing for it).
+    let shared: Vec<u64> = sa.iter().copied().filter(|n| sp.contains(n)).collect();
+    assert!(shared.len() == 1 && sp.len() > 1, "{m2}");
+    let shared = shared[0];
+    // That shard alone: A gets its definition, P stays approximate and
+    // listed with the rest of its shards.
+    let c = upload(&app, sid, &rx, &mut id, "shard", &v2[&format!("shard-{shared:02x}.cbor")], 0, json!({"shard": shared}));
     assert_eq!(c["result"]["definitions"], json!(["test/zzzzzzzz_switch"]), "{c}");
     let m3 = missing(903);
     assert!(entry(&m3, &a.id).is_none(), "{m3}");
     let ep = entry(&m3, &p.id).expect("P still to check");
-    assert_eq!((ep["recheck"].clone(), shards(&ep)), (json!(true), sp.iter().copied().filter(|n| *n != sa[0]).collect::<Vec<_>>()));
+    assert_eq!((ep["recheck"].clone(), shards(&ep)), (json!(true), sp.iter().copied().filter(|n| *n != shared).collect::<Vec<_>>()));
     assert_eq!(approx(904), plug_3);
     // The rest: checked, still approximate (plug_3 still needs the inching switch).
     for n in shards(&ep) {

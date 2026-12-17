@@ -1,5 +1,5 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:dd38354bdfda -->
+<!-- source: README.md sha256:30022b57f8ae -->
 
 # zdef
 
@@ -96,8 +96,10 @@ let best = select_best(&[(Source::Catalog, &a), (Source::Fetched, &b)],
 let hashes = lookup_hashes(Identity::Gp(&gpfp));                // bank index lookups
 ```
 
-Имена сравниваются точно после отбрасывания завершающих NUL и пробелов;
-поддерживаются `{prefix}` и `{any: [...]}` (списки Tuya `_TZE…`). Условия GP
+Имена сравниваются точно после отбрасывания завершающих NUL и пробелов,
+кроме модели в условии только из имён моделей (`folds_model`, `zigbeeModel`
+zhc): она сравнивается без учёта регистра ASCII; поддерживаются `{prefix}`
+и `{any: [...]}` (списки Tuya `_TZE…`). Условия GP
 сопоставляют DeviceID, Manufacturer ID, Model ID с маской, диапазон SrcID,
 префикс IEEE, подмножества команд и кластеров. `Fingerprint::hash16()` —
 хеш отпечатка из раздела 3.2 спецификации.

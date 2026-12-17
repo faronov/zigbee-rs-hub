@@ -211,15 +211,50 @@ pub enum Identity<'a> {
     Gp(&'a GpFingerprint),
 }
 
-fn names_match(m: &NameMatch, v: Option<&str>) -> bool {
+fn names_match(m: &NameMatch, v: Option<&str>, fold: bool) -> bool {
     let Some(v) = v.map(trim_name) else {
         return false;
     };
     match m {
-        NameMatch::Exact(s) => trim_name(s) == v,
-        NameMatch::Any(list) => list.iter().any(|s| trim_name(s) == v),
+        NameMatch::Exact(s) => same_name(trim_name(s), v, fold),
+        NameMatch::Any(list) => list.iter().any(|s| same_name(trim_name(s), v, fold)),
         NameMatch::Prefix(p) => v.starts_with(p.as_str()),
     }
+}
+
+/// `a == b`, ASCII case-insensitive with `fold`.
+#[inline(never)]
+fn same_name(a: &str, b: &str, fold: bool) -> bool {
+    a == b || (fold && a.eq_ignore_ascii_case(b))
+}
+
+/// Whether a clause compares the model ID case-insensitively (ASCII): a
+/// clause of exact model names and nothing else, zigbee-herdsman-converters'
+/// `zigbeeModel`, which zhc looks up and compares lowercased. Every other
+/// clause (a manufacturer name, versions, endpoints, …: zhc fingerprints,
+/// whose `modelID` it compares as is) stays case-sensitive; manufacturer
+/// names always do.
+pub fn folds_model(c: &MatchClause) -> bool {
+    matches!(c.model, Some(NameMatch::Exact(_) | NameMatch::Any(_)))
+        && c.manufacturer.is_none()
+        && c.mfr_code.is_none()
+        && c.app_version.is_none()
+        && c.stack_version.is_none()
+        && c.hw_version.is_none()
+        && c.sw_build.is_none()
+        && c.date_code.is_none()
+        && c.power.is_none()
+        && c.logical_type.is_none()
+        && c.endpoints.is_empty()
+        && c.gp.is_none()
+        && c.ext.is_empty()
+}
+
+/// Whether a name has ASCII letters of both cases: its lowercase form is
+/// indexed as well (9.1), the hub looks a device's model ID up in both
+/// lowercase and uppercase.
+fn mixed_case(s: &str) -> bool {
+    s.bytes().any(|b| b.is_ascii_uppercase()) && s.bytes().any(|b| b.is_ascii_lowercase())
 }
 
 fn in_range(r: &VersionRange, v: Option<u8>) -> bool {
@@ -294,12 +329,7 @@ pub fn score_clause(c: &MatchClause, id: Identity<'_>) -> Option<u16> {
             }
             let mut extra = 0u16;
             if let Some(m) = &c.manufacturer {
-                if !names_match(m, fp.manufacturer_name.as_deref()) {
-                    return None;
-                }
-            }
-            if let Some(m) = &c.model {
-                if !names_match(m, fp.model_id.as_deref()) {
+                if !names_match(m, fp.manufacturer_name.as_deref(), false) {
                     return None;
                 }
             }
@@ -322,13 +352,13 @@ pub fn score_clause(c: &MatchClause, id: Identity<'_>) -> Option<u16> {
                 }
             }
             if let Some(m) = &c.sw_build {
-                if !names_match(m, fp.sw_build_id.as_deref()) {
+                if !names_match(m, fp.sw_build_id.as_deref(), false) {
                     return None;
                 }
                 extra += 1;
             }
             if let Some(m) = &c.date_code {
-                if !names_match(m, fp.date_code.as_deref()) {
+                if !names_match(m, fp.date_code.as_deref(), false) {
                     return None;
                 }
                 extra += 1;
@@ -351,6 +381,20 @@ pub fn score_clause(c: &MatchClause, id: Identity<'_>) -> Option<u16> {
                     if !ep_matches(m, e) {
                         return None;
                     }
+                }
+            }
+            // `folds_model`, from what was checked above.
+            let fold = c.manufacturer.is_none()
+                && extra == 0
+                && c.endpoints.is_empty()
+                && c.ext.is_empty();
+            debug_assert!(
+                !matches!(c.model, Some(NameMatch::Exact(_) | NameMatch::Any(_)))
+                    || fold == folds_model(c)
+            );
+            if let Some(m) = &c.model {
+                if !names_match(m, fp.model_id.as_deref(), fold) {
+                    return None;
                 }
             }
             // CBOR `true` under `x-white-label` (keys::CLAUSE_EXT).
@@ -384,10 +428,13 @@ pub fn score_clause(c: &MatchClause, id: Identity<'_>) -> Option<u16> {
             }
             // Ties (zhc semantics): one point less for a model ID equal only
             // after normalization, and for endpoints that are not exactly
-            // the device's (zhc compares the endpoint list as a whole).
+            // the device's (zhc compares the endpoint list as a whole). The
+            // case of a folded model ID does not count (zhc looks the raw
+            // model ID up lowercased).
             let mut tie = 0;
             if let Some(v) = fp.model_id.as_deref() {
-                let raw = |s: &str| s.trim_end_matches('\0') == v.trim_end_matches('\0');
+                let raw =
+                    |s: &str| same_name(s.trim_end_matches('\0'), v.trim_end_matches('\0'), fold);
                 let normalized_only = match &c.model {
                     Some(NameMatch::Exact(s)) => !raw(s),
                     Some(NameMatch::Any(l)) => !l.iter().any(|s| raw(s)),
@@ -576,6 +623,12 @@ pub enum IndexKey<'a> {
     Names(&'a str, &'a str),
     /// `[1, model]` (model-only and manufacturer-prefix clauses)
     Model(&'a str),
+    /// `[1, lowercase(model)]`: the key [`IndexKey::Model`] of the ASCII
+    /// lowercase name, for case-insensitive model-only clauses
+    /// ([`folds_model`]) with a mixed-case name.
+    ModelLower(&'a str),
+    /// `[1, uppercase(model)]`, looked up for a device's model ID.
+    ModelUpper(&'a str),
     /// `[2, mfr_code|null, profile, device_id]` (fingerprint-only clauses)
     Fingerprint(Option<u16>, u16, u16),
     /// `[3, manufacturer_id, model_id]` (GP, unmasked model ID)
@@ -602,6 +655,17 @@ impl IndexKey<'_> {
                 w.array(2);
                 w.uint(1);
                 w.text(n);
+            }
+            IndexKey::ModelLower(n) | IndexKey::ModelUpper(n) => {
+                let mut t = String::from(*n);
+                if matches!(self, IndexKey::ModelUpper(_)) {
+                    t.make_ascii_uppercase();
+                } else {
+                    t.make_ascii_lowercase();
+                }
+                w.array(2);
+                w.uint(1);
+                w.text(&t);
             }
             IndexKey::Fingerprint(c, p, d) => {
                 w.array(4);
@@ -709,10 +773,19 @@ pub fn clause_keys(c: &MatchClause) -> Result<Vec<(IndexKey<'_>, u8)>, NotIndexa
                 }
             }
         }
-        (None, Some(NameMatch::Exact(n))) => out.push((IndexKey::Model(trim_name(n)), rf)),
-        (None, Some(NameMatch::Any(ns))) => {
+        (None, Some(NameMatch::Exact(_) | NameMatch::Any(_))) => {
+            let ns = match &c.model {
+                Some(NameMatch::Exact(n)) => core::slice::from_ref(n),
+                Some(NameMatch::Any(ns)) => ns.as_slice(),
+                _ => &[],
+            };
+            let fold = folds_model(c);
             for n in ns {
-                out.push((IndexKey::Model(trim_name(n)), rf));
+                let n = trim_name(n);
+                out.push((IndexKey::Model(n), rf));
+                if fold && mixed_case(n) {
+                    out.push((IndexKey::ModelLower(n), key_flags::RECHECK));
+                }
             }
         }
         (Some(NameMatch::Prefix(_)), Some(NameMatch::Exact(n))) => {
@@ -759,6 +832,11 @@ pub fn lookup_hashes(id: Identity<'_>) -> Vec<u64> {
             }
             if let Some(n) = model {
                 out.push(IndexKey::Model(n).hash());
+                // Case-insensitive model-only clauses (`folds_model`): an
+                // all-lowercase or all-uppercase name is indexed as it is,
+                // a mixed-case one also in lowercase (duplicates go below).
+                out.push(IndexKey::ModelLower(n).hash());
+                out.push(IndexKey::ModelUpper(n).hash());
             }
             if let Some(m) = mfr {
                 out.push(IndexKey::Manufacturer(m).hash());
@@ -807,5 +885,159 @@ mod name_tests {
             "\0\u{2}\0\u{4}^I\0\0\u{e}"
         );
         assert_eq!(trim_name("\0\u{2}\0\0"), "\0\u{2}");
+    }
+}
+
+#[cfg(test)]
+mod case_tests {
+    use super::*;
+    use alloc::string::ToString;
+    use alloc::vec;
+
+    fn model_only(names: &[&str]) -> MatchClause {
+        MatchClause {
+            model: Some(match names {
+                [n] => NameMatch::Exact(n.to_string()),
+                _ => NameMatch::Any(names.iter().map(|n| n.to_string()).collect()),
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn device(manufacturer: Option<&str>, model: &str) -> Fingerprint {
+        Fingerprint {
+            manufacturer_name: manufacturer.map(String::from),
+            model_id: Some(model.into()),
+            ..Default::default()
+        }
+    }
+
+    fn score(c: &MatchClause, fp: &Fingerprint) -> Option<u16> {
+        score_clause(c, Identity::Zigbee(fp))
+    }
+
+    #[test]
+    fn model_only_clauses_compare_the_model_id_case_insensitively() {
+        let c = model_only(&["TRADFRI signal repeater"]);
+        // Any case scores as the exact name (zhc looks the lowercase model
+        // ID up); only a padded one (equal after normalization) one point
+        // less, as before.
+        for m in [
+            "TRADFRI signal repeater",
+            "TRADFRI Signal Repeater",
+            "tradfri signal repeater",
+            "TRADFRI SIGNAL REPEATER\0\0",
+        ] {
+            let got = score(&c, &device(Some("IKEA of Sweden"), m));
+            assert_eq!(got, Some(score::MODEL_EXACT), "{m:?}");
+        }
+        let padded = score(&c, &device(None, " Tradfri Signal Repeater "));
+        assert_eq!(padded, Some(score::MODEL_EXACT - score::TIE));
+        // zhc picks the definition whose zigbeeModel is the raw model ID
+        // in any case: livolo `TI0001          ` over iHORN `TI0001 `.
+        let livolo = model_only(&["TI0001          "]);
+        let ihorn = model_only(&["TI0001 "]);
+        let fp = device(None, "ti0001          ");
+        assert!(score(&livolo, &fp) > score(&ihorn, &fp));
+        let any = model_only(&["button", "Contact Sensor"]);
+        assert!(score(&any, &device(None, "Button")).is_some());
+        assert!(score(&any, &device(None, "CONTACT SENSOR")).is_some());
+        assert_eq!(score(&c, &device(None, "TRADFRI signal repeater 2")), None);
+    }
+
+    #[test]
+    fn fingerprint_clauses_and_manufacturer_names_stay_case_sensitive() {
+        // zhc fingerprints (Tuya names and the like) compare as they are.
+        let tuya = MatchClause {
+            model: Some(NameMatch::Exact("TS0601".into())),
+            manufacturer: Some(NameMatch::Any(vec!["_TZE200_abcdefgh".into()])),
+            ..Default::default()
+        };
+        assert!(score(&tuya, &device(Some("_TZE200_abcdefgh"), "TS0601")).is_some());
+        assert_eq!(
+            score(&tuya, &device(Some("_TZE200_abcdefgh"), "ts0601")),
+            None
+        );
+        assert_eq!(
+            score(&tuya, &device(Some("_TZE200_ABCDEFGH"), "TS0601")),
+            None
+        );
+        let mfr_only = MatchClause {
+            manufacturer: Some(NameMatch::Exact("_TZ3000_abcdefgh".into())),
+            ..Default::default()
+        };
+        assert_eq!(
+            score(&mfr_only, &device(Some("_tz3000_abcdefgh"), "TS0001")),
+            None
+        );
+        let sw = MatchClause {
+            model: Some(NameMatch::Exact("RGBWW".into())),
+            sw_build: Some(NameMatch::Exact("1.2".into())),
+            ..Default::default()
+        };
+        assert!(!folds_model(&sw));
+        let mut fp = device(None, "rgbww");
+        fp.sw_build_id = Some("1.2".into());
+        assert_eq!(score(&sw, &fp), None);
+    }
+
+    #[test]
+    fn index_keys_reach_model_only_clauses_in_any_case() {
+        let hashes = |c: &MatchClause| -> Vec<u64> {
+            clause_keys(c)
+                .unwrap()
+                .iter()
+                .map(|(k, _)| k.hash())
+                .collect()
+        };
+        // Mixed case: the exact key (what older hubs look up) and the
+        // lowercase one.
+        let mixed = model_only(&["TRADFRI signal repeater"]);
+        let keys = hashes(&mixed);
+        assert_eq!(
+            keys,
+            [
+                IndexKey::Model("TRADFRI signal repeater").hash(),
+                IndexKey::Model("tradfri signal repeater").hash(),
+            ]
+        );
+        // One case only: the exact key; devices look it up in both cases.
+        assert_eq!(
+            hashes(&model_only(&["TS0601"])),
+            [IndexKey::Model("TS0601").hash()]
+        );
+        assert_eq!(
+            hashes(&model_only(&["button"])),
+            [IndexKey::Model("button").hash()]
+        );
+        // Fingerprint clauses keep their exact keys only.
+        let names = MatchClause {
+            model: Some(NameMatch::Exact("TRADFRI signal repeater".into())),
+            manufacturer: Some(NameMatch::Exact("IKEA of Sweden".into())),
+            ..Default::default()
+        };
+        assert_eq!(hashes(&names).len(), 1);
+        let reach = |c: &MatchClause, m: &str| {
+            let l = lookup_hashes(Identity::Zigbee(&device(Some("x"), m)));
+            hashes(c).iter().any(|h| l.contains(h))
+        };
+        for m in [
+            "TRADFRI Signal Repeater",
+            "TRADFRI SIGNAL REPEATER\0",
+            "tradfri signal repeater",
+        ] {
+            assert!(reach(&mixed, m), "{m:?}");
+        }
+        assert!(reach(&model_only(&["TS0601"]), "ts0601 "));
+        assert!(reach(&model_only(&["button"]), "Button"));
+        assert!(reach(&model_only(&["button"]), "BUTTON"));
+        // A catalog built before: only exact keys. All-uppercase and
+        // all-lowercase names are still reached in another case.
+        let old = |n: &str| IndexKey::Model(n).hash();
+        let l = lookup_hashes(Identity::Zigbee(&device(None, "Button")));
+        assert!(l.contains(&old("button")) && l.contains(&old("BUTTON")));
+        // The device's exact model key is still looked up.
+        let l = lookup_hashes(Identity::Zigbee(&device(None, "TRADFRI signal repeater")));
+        assert!(l.contains(&old("TRADFRI signal repeater")));
     }
 }
