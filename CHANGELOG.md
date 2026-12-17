@@ -10,6 +10,17 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **A device without a definition says whether generic support covers
+  it** (API 1.13): the device record's `support` is `definition`,
+  `generic_complete` (a standard ZCL device whose clusters the generic
+  rules all expose, such as a temperature/humidity/battery sensor) or
+  `generic_partial`, with `support_gaps` naming what is not exposed (a
+  manufacturer cluster or attribute, Tuya EF00, a cluster no generic rule
+  maps, refused reporting, an incomplete interview;
+  [docs/device-support.md 5.6](docs/device-support.md#56-support-coverage)).
+  The web UI's device badge reads "generic, complete" or "generic:
+  missing …"; the Home Assistant integration can list only the devices
+  that lack something instead of every device without a definition.
 - **New image: `zrh-s3-mg21` for the Egony S3-MG21 coordinator**
   (experimental, **untested on hardware**;
   [docs/egony-s3-mg21.md](docs/egony-s3-mg21.md)): Egony's V5LAN carrier

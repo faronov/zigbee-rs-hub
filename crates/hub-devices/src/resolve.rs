@@ -489,6 +489,9 @@ pub struct Resolution {
     /// The coordinator manufacturer code the device wants while it joins
     /// again (`x-join-mfr-code` of the topmost layer that has one).
     pub join_mfr_code: Option<u16>,
+    /// What the generic tier does not expose of a device without a
+    /// definition ([`crate::coverage`]; none with one).
+    pub gaps: Box<[crate::coverage::Gap]>,
 }
 
 impl Resolution {

@@ -99,7 +99,6 @@ impl<T: ZigbeeTransport> Hub<T> {
         let gen_gp = |_p: PowerKind| crate::gp::generic::gp_generic_entities(fp, &d.attrs);
         let generic: &dyn Fn(PowerKind) -> Vec<EntityDef> = if gp_seen { &gen_gp } else { &gen_zb };
         let sd = d.cold.schema.fragment.clone();
-        #[cfg_attr(not(feature = "cold-data"), allow(unused_mut))]
         let mut res = resolve(&ResolveInput {
             fp,
             generic,
@@ -109,6 +108,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             pinned: d.cold.pinned.as_deref(),
             features: &self.features,
         });
+        if res.layers.iter().all(|l| l.source == LayerSource::Generic) {
+            let battery =
+                res.power.unwrap_or_else(|| d.ident().power()) == PowerKind::Battery || fp.sleepy();
+            res.gaps = crate::coverage::structural_gaps(fp, &res.entities, &d.attrs, battery);
+        }
         // The endpoint of a reporting op without one, as `build_ops` takes
         // it: what the device's reporting and availability read with every
         // report and tick, without the fingerprint (`cold-data`: no record
@@ -152,6 +156,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         let old_layers = d.resolution.layers.clone();
+        let gaps_changed = d.resolution.gaps != res.gaps;
         let mut old: crate::vecmap::VecMap<String, Entity> =
             d.entities.drain(..).map(|e| (e.uid(&d.id), e)).collect();
         let mut added = Vec::new();
@@ -242,6 +247,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                 orphaned,
                 removed,
             });
+            self.emit(HubEvent::DeviceUpdated(id.to_string()));
+        } else if gaps_changed {
+            // The record's `support_gaps`.
             self.emit(HubEvent::DeviceUpdated(id.to_string()));
         }
         // New entities start from what the hub already knows (a read that

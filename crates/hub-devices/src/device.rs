@@ -1637,6 +1637,20 @@ impl Device {
         if let Some(a) = self.approximate_json() {
             v["definition_approximate"] = a;
         }
+        // How much of the device the hub exposes (API 1.13).
+        let (support, gaps) = crate::coverage::support(
+            self.resolution
+                .layers
+                .iter()
+                .any(|l| l.source != LayerSource::Generic),
+            v["interview"] != "complete",
+            &self.resolution.gaps,
+            &self.configure.unreportable,
+        );
+        v["support"] = support.into();
+        if !gaps.is_empty() {
+            v["support_gaps"] = gaps.into();
+        }
         v
     }
 }

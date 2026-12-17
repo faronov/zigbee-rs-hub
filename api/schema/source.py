@@ -152,10 +152,39 @@ DEFS: dict[str, Any] = {
                 "rejoins": U,
                 "announces": U,
                 "leaves": U,
+                "support": desc(
+                    enum("definition", "generic_complete", "generic_partial"),
+                    "API 1.13 (spec 5.6): a definition matched, else whether generic support exposes everything the device has",
+                ),
+                "support_gaps": desc(
+                    arr(ref("support_gap")),
+                    "API 1.13, `generic_partial` only: what generic support does not expose (at most 8)",
+                ),
             },
             ("id", "name", "available", "interview"),
         ),
         "Device record (spec 4.1); a group's device (`grp:`) has fewer fields",
+    ),
+    "support_gap": desc(
+        obj(
+            {
+                "kind": enum(
+                    "interview_incomplete",
+                    "tuya_ef00",
+                    "mfr_cluster",
+                    "unmapped_cluster",
+                    "mfr_attribute",
+                    "reporting_refused",
+                    "gp_manufacturer",
+                ),
+                "endpoint": U,
+                "cluster": U,
+                "attribute": U,
+                "manufacturer": U,
+            },
+            ("kind",),
+        ),
+        "What generic support does not expose (spec 5.6); clients show kinds they do not know generically",
     ),
     "entity": desc(
         obj(

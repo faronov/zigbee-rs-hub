@@ -25,6 +25,7 @@ pub mod commands;
 pub mod configure;
 #[cfg(feature = "advanced")]
 pub mod console;
+pub mod coverage;
 pub mod device;
 pub mod expr;
 pub mod fingerprint;

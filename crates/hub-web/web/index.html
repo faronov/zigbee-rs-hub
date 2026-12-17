@@ -473,12 +473,14 @@ const eg=e=>e.category=="diagnostic"?4:e.category?3:e.platform=="event"?2:/senso
  dL=d=>(d.definition||[]).filter(l=>l.source!="generic"),
  // No definition matched: generic ZCL support only.
  gn=d=>d.interview=="complete"&&!dL(d).length,
+ // What generic support does not expose (API 1.13 support_gaps).
+ gaps=d=>{const h=n=>"0x"+(n|0).toString(16).toUpperCase().padStart(4,"0");return(d.support_gaps||[]).map(g=>({interview_incomplete:"interview incomplete",tuya_ef00:"Tuya datapoints",mfr_cluster:"cluster "+h(g.cluster),unmapped_cluster:"cluster "+h(g.cluster),mfr_attribute:"attribute "+h(g.cluster)+"/"+h(g.attribute),reporting_refused:"reporting of "+h(g.cluster),gp_manufacturer:"manufacturer commands"}[g.kind]||g.kind)).join(", ")},
  // A lower-scoring definition while the best match needs what this firmware lacks.
  apx=d=>{const a=d.definition_approximate;return a?"The best match, "+a.better+", needs "+a.needs.join(", ")+"; this hub uses "+(d.definition_model||"another definition")+" until it is supported":""},
  // A sleepy device answers when it is awake: the hint while it is waited for.
  WK="press a button on the device to wake it",
  bdg=d=>[d.interview=="complete"?"":el("span",{class:"badge"},d.interview=="partial"?"partial interview":"interviewing"+(d.step?": "+d.step:"")+(d.sleepy?" · "+WK:"")),
-  gn(d)?el("span",{class:"badge",title:"No device definition matched: generic support only"},"generic"):"",
+  gn(d)?el("span",{class:"badge"+(d.support=="generic_partial"?" warn":""),title:"No device definition matched: generic support "+(d.support=="generic_partial"?"lacks "+gaps(d):d.support?"exposes everything the device has":"only")},d.support=="generic_partial"?"generic: missing "+gaps(d).split(", ")[0]+(d.support_gaps.length>1?" …":""):d.support?"generic, complete":"generic"):"",
   apx(d)?el("span",{class:"badge",title:apx(d)},"approx."):"",
   d.removal?el("span",{class:"badge bad"},d.removal=="removing"?"removing…":"remove failed"):"",
   (d.warnings||[]).includes("not_saved")?el("span",{class:"badge bad",title:"Storage full: not saved, gone after a restart"},"not saved"):"",
@@ -502,7 +504,7 @@ function netLine(id){const d=devs[id],v=lv(id),q=v.linkquality,lo=v.b===true||v.
 // it, generic support gives the rest.
 function defLn(d){const l=dL(d),pa=l.some(x=>x.partial),S={fetched:"catalog",self_description:"self-description"};
  return el("div",{class:"mut",title:(d.definition||[]).map(x=>x.id+" ("+x.source+", rev "+x.revision+")").join(" + ")},"definition: "+(l.length?(d.definition_model?(d.model==d.definition_model?d.manufacturer+" ":"")+d.definition_model:l[l.length-1].id)+
-  " ("+[...new Set(l.map(x=>S[x.source]||x.source))].join(" + ")+(pa?", partial: generic support for the rest":"")+")"+(apx(d)?" · approx.: "+apx(d):""):"generic only"))}
+  " ("+[...new Set(l.map(x=>S[x.source]||x.source))].join(" + ")+(pa?", partial: generic support for the rest":"")+")"+(apx(d)?" · approx.: "+apx(d):""):"generic only"+(d.support=="generic_complete"?", complete":d.support=="generic_partial"?", missing: "+gaps(d):"")))}
 // f: the device page (everything, entities grouped), else the card.
 function devCard(id,f){
  const d=devs[id],h=hr("device",id),rp=document.getElementById("rp-"+id),dg=document.getElementById("dg-"+id),c=[];let ul,k;

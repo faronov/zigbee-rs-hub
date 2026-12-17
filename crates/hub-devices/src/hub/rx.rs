@@ -344,12 +344,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             (FrameType::Global, global::CONFIGURE_REPORTING_RSP) => {
                 needs_default_rsp = false;
                 let recs = zf::parse_configure_reporting_rsp(&frame.payload).unwrap_or_default();
+                let mut refused = false;
                 if let Some(d) = self.devices.get_mut(id) {
                     for (st, a) in &recs {
                         if let (Some(a), true) = (a, *st != Status::SUCCESS) {
                             if !d.configure.unreportable.contains(&(ep, ind.cluster, *a)) {
                                 d.configure.unreportable.push((ep, ind.cluster, *a));
                                 d.configure.poll_at.insert((ep, ind.cluster, *a), now);
+                                refused = true;
                             }
                             d.diag.configure.insert(
                                 format!("report:{ep}:0x{:04x}:0x{a:04x}", ind.cluster).into(),
@@ -357,6 +359,16 @@ impl<T: ZigbeeTransport> Hub<T> {
                             );
                         }
                     }
+                    // The record's `support_gaps` (while it is interviewed,
+                    // its end updates the record).
+                    refused &= d.interview == InterviewStep::Done
+                        && d.resolution
+                            .layers
+                            .iter()
+                            .all(|l| l.source == LayerSource::Generic);
+                }
+                if refused {
+                    self.emit(HubEvent::DeviceUpdated(id.to_string()));
                 }
                 self.complete_tsn(id, h.tsn, Status::SUCCESS, now);
             }

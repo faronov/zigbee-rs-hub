@@ -22,6 +22,7 @@ run on the host without hardware.
 | `expr` | Expression boundary: values, context, `Expression` trait | 7 |
 | `zdef_adapter` | `zdef::load` + conversion into `model`; bytecode run on the `zdef` VM; scoring through `zdef::matching`; self-description decoder | 8, 12.3 |
 | `generic` | Tier a: server-cluster rules, reporting defaults, client clusters → `action` events, device-level diagnostics | 5 |
+| `coverage` | Support coverage of a device without a definition: what generic support does not expose (`support`, `support_gaps`) | 5.6 |
 | `resolve` | Layer merge (generic < catalog < self-description < user < overrides), knobs, white labels, `present_if`, default endpoints | 3.3, 6.3 |
 | `values`, `codec` | Transform pipeline (decode and inverse), named codecs (`zcl_tagged`, `tuya_schedule_day`, …) | 6.4, 6.6 |
 | `hub` | Device manager and entity runtime: interview, materialization (uids, orphans), table-driven dispatch, events, availability, sleepy queue, self-description chunks, tickets | 3, 4.5–4.7 |
