@@ -287,6 +287,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             let scale = |c: u16, a: u16| d.attrs.number(c, a);
             for (i, p, raw) in work {
                 let e = &d.entities[i];
+                if !push && unreported_empty_battery(e, p, &raw) {
+                    continue;
+                }
                 let vd = value_of(&e.r.def, p);
                 let is_bool = match p {
                     None => e.r.def.platform.is_bool(),
@@ -586,4 +589,16 @@ impl<T: ZigbeeTransport> Hub<T> {
             d.dispatch = t;
         }
     }
+}
+
+/// A battery percentage (Power Configuration 0x0021) of 0 the device did
+/// not report (a read, the attribute cache) while the entity has no value
+/// yet: many battery devices (Tuya's scene switches) answer 0 until they
+/// have measured, so it stays unknown until a report says otherwise,
+/// instead of a "0 %, low" battery.
+fn unreported_empty_battery(e: &crate::device::Entity, part: Option<usize>, raw: &Value) -> bool {
+    part.is_none()
+        && e.state.value == Value::Null
+        && matches!(&e.r.def.value.binding, Binding::Zcl(z) if z.cluster == cl::POWER_CONFIG && z.attr == 0x0021)
+        && raw.as_f64() == Some(0.0)
 }

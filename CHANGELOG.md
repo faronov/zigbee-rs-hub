@@ -106,6 +106,20 @@ install instructions and the list of merged pull requests. A pre-release
   change to the API.
 ### Fixes
 
+- **A battery scene switch is buttons, not switches.** A Tuya TS0044
+  (and its kin) announces On/Off as an input cluster on each button's
+  endpoint and sends command 0xFD from it: generic support showed four
+  `switch` entities that could not control anything, while the device
+  was being interviewed and also under its catalog definition. A battery
+  (or sleepy) device's controller endpoint (On/Off Switch, Remote
+  Control, light switches, the ZLL controllers) with an On/Off server now
+  gets no switch; its commands are `action` events, and Tuya's 0xFD
+  press is `single`, `double` or `hold` with the button's `endpoint`
+  (`1_single`, `2_double`, … under the catalog definition). Its battery no
+  longer shows "0 %, low" before the device reports one: a 0 read at the
+  interview (Tuya remotes answer 0 until they have measured) stays
+  unknown until a report.
+
 - **ZNP hubs (HMG-01 Plus, GW90-TI, ZBBridge Pro): a network backup no
   longer takes the heap's last 20 KB.** The backup (Home Assistant takes
   one 2 minutes after devices joined) read the Z-Stack address manager,

@@ -273,6 +273,36 @@ fn is_light(profile: u16, device_id: u16, has_color: bool) -> bool {
             && matches!(device_id, 0x0000 | 0x0100 | 0x0200 | 0x0210 | 0x0220))
 }
 
+/// Controllers' device IDs: switches, remotes and scene controllers (HA
+/// 0x0000 On/Off Switch, 0x0001 Level Control Switch, 0x0006 Remote
+/// Control, 0x0103–0x0105 light switches and dimmers; the ZLL controllers
+/// 0x0800–0x0830 in either profile). The ZLL profile's 0x0000 is a light.
+fn is_controller(profile: u16, device_id: u16) -> bool {
+    let zll = matches!(device_id, 0x0800 | 0x0810 | 0x0820 | 0x0830);
+    (profile == crate::zcl::PROFILE_HA
+        && (zll
+            || matches!(
+                device_id,
+                0x0000 | 0x0001 | 0x0006 | 0x0103 | 0x0104 | 0x0105
+            )))
+        || (profile == crate::zcl::PROFILE_ZLL && zll)
+}
+
+/// A battery controller's endpoint with an On/Off server: a button that
+/// sends commands from it (the Tuya TS004x scene switches announce On/Off
+/// as an input cluster and send command 0xFD), not a switch the hub can
+/// turn on and off: its presses are `action` events, never a `switch`.
+pub(crate) fn sends_on_off(epd: &crate::fingerprint::EndpointFp, battery: bool) -> bool {
+    battery && epd.in_clusters.contains(&cl::ON_OFF) && is_controller(epd.profile, epd.device_id)
+}
+
+/// Tuya's manufacturer names (`_TZ3000_…`, `_TYZB01_…`).
+fn is_tuya(fp: &Fingerprint) -> bool {
+    fp.manufacturer_name
+        .as_deref()
+        .is_some_and(|m| m.starts_with("_TZ") || m.starts_with("_TYZB"))
+}
+
 fn is_outlet(profile: u16, device_id: u16) -> bool {
     (profile == crate::zcl::PROFILE_HA && matches!(device_id, 0x0009 | 0x0051 | 0x010A))
         || (profile == crate::zcl::PROFILE_ZLL && device_id == 0x0010)
@@ -329,8 +359,13 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
             out.push(e);
         };
 
-        // On/Off, Level, Color → light or switch.
-        if has(cl::ON_OFF) && present(ep, cl::ON_OFF, 0) {
+        // A sleepy end device has a battery whatever its Basic PowerSource
+        // says (a sensor image that declares a DC source, 0x04).
+        let battery = input.power == PowerKind::Battery || fp.sleepy();
+
+        // On/Off, Level, Color → light or switch (a battery button's
+        // On/Off server: events, [`remote_action`]).
+        if has(cl::ON_OFF) && present(ep, cl::ON_OFF, 0) && !sends_on_off(epd, battery) {
             if is_light(epd.profile, epd.device_id, has(cl::COLOR)) {
                 push(light(ep, epd, a));
             } else {
@@ -390,10 +425,8 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
             }
         }
 
-        // Measurements and power configuration. A sleepy end device has a
-        // battery whatever its Basic PowerSource says (a sensor image that
-        // declares a DC source, 0x04): it gets the battery entities too.
-        let battery = input.power == PowerKind::Battery || fp.sleepy();
+        // Measurements and power configuration (a sleepy end device gets
+        // the battery entities too).
         for &c in &epd.in_clusters {
             let attrs: &[u16] = match c {
                 cl::POWER_CONFIG if battery => &[0x0021, 0x0020],
@@ -1191,17 +1224,28 @@ pub fn remote_action(fp: &Fingerprint) -> Option<EntityDef> {
         cl::WINDOW_COVERING,
         cl::IAS_ACE,
     ];
+    let battery = fp.sleepy() || fp.power() == PowerKind::Battery;
+    // Endpoints whose presses come as On/Off commands: its client, or the
+    // server of a battery button.
+    let on_off = |e: &crate::fingerprint::EndpointFp| {
+        e.out_clusters.contains(&cl::ON_OFF) || sends_on_off(e, battery)
+    };
     let eps: Vec<_> = fp
         .endpoints
         .iter()
         .filter(|e| {
-            e.profile != PROFILE_GP && e.out_clusters.iter().any(|c| EVENT_CLUSTERS.contains(c))
+            e.profile != PROFILE_GP
+                && (e.out_clusters.iter().any(|c| EVENT_CLUSTERS.contains(c))
+                    || sends_on_off(e, battery))
         })
         .collect();
     let first = eps.iter().map(|e| e.ep).min()?;
     let clusters: Vec<u16> = EVENT_CLUSTERS
         .into_iter()
-        .filter(|c| eps.iter().any(|e| e.out_clusters.contains(c)))
+        .filter(|c| {
+            eps.iter()
+                .any(|e| e.out_clusters.contains(c) || (*c == cl::ON_OFF && on_off(e)))
+        })
         .collect();
     let mut e = EntityDef::new("action", Platform::Event);
     e.device_class = Some("button".into());
@@ -1219,6 +1263,25 @@ pub fn remote_action(fp: &Fingerprint) -> Option<EntityDef> {
                     (0x42, "on"),
                 ] {
                     e.triggers.push(fixed(c, id, ev));
+                }
+                // Tuya's scene switches: command 0xFD, a press of the
+                // endpoint's button (payload 0 single, 1 double, 2 hold;
+                // the event's `endpoint` says which button).
+                if is_tuya(fp) {
+                    types.extend(["single", "double", "hold"]);
+                    e.triggers.push(trig(
+                        c,
+                        0xFD,
+                        NativeExpr::new("tuya_press", |c| {
+                            match c.payload.and_then(|p| p.first()) {
+                                Some(0) => Value::Str("single".into()),
+                                Some(1) => Value::Str("double".into()),
+                                Some(2) => Value::Str("hold".into()),
+                                _ => Value::Null,
+                            }
+                        }),
+                        vec![],
+                    ));
                 }
             }
             cl::LEVEL => {
