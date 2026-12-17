@@ -19,8 +19,8 @@ PSRAM**, и радио на UART ESP32. Первая плата: HamGeek HMG-01 
 конструкция ZigStar UZG-01).
 
 **С PSRAM: `zrh-zbbp`.** SONOFF Zigbee Bridge Pro (4 MB flash, 2 MB PSRAM,
-только Wi-Fi, CC2652P1F; не проверен: экземпляр одного тестировщика запускал
-0.6.0 до сбоя PSRAM, исправленного в #201,
+только Wi-Fi, CC2652P1F; есть отчёт: у тестировщика работает 0.7.x, сбой
+PSRAM на 0.6.0 исправлен в #201,
 [zbbridge-pro.md](zbbridge-pro.ru.md)) запускает возможности `zrh-lite-znp`,
 собранные с поддержкой PSRAM:
 
@@ -36,7 +36,7 @@ PSRAM**, и радио на UART ESP32. Первая плата: HamGeek HMG-01 
 измеренную цену: flash — ничего, около 5 KB IRAM и 0,4 KB статической DRAM.
 
 **С 16 MB: `zrh-gw90`.** AVATTO GW90-TI (разводка HMG-01 Plus на
-ESP32-D0WDR2-V3, чья PSRAM непригодна, 16 MB flash, PoE; не проверен,
+ESP32-D0WDR2-V3, чья PSRAM непригодна, 16 MB flash, PoE; есть отчёт о работе 0.7.x,
 [avatto-gw90.md](avatto-gw90.ru.md)) запускает возможности `zrh-lite-znp` с
 пределами этой страницы на собственной таблице safeboot 16 MB
 (`hub_core::layout::safeboot16`: updater, слот приложения 6 MiB, 8 MiB
@@ -47,7 +47,7 @@ ESP32-D0WDR2-V3, чья PSRAM непригодна, 16 MB flash, PoE; не пр�
 та же.
 
 **С EmberZNet: `zrh-gw03`.** eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet:
-4 MB flash, без PSRAM, LAN8720, EFR32MG21 с NCP EmberZNet; не проверен,
+4 MB flash, без PSRAM, LAN8720, EFR32MG21 с NCP EmberZNet; есть отчёт о работе 0.7.x,
 [zb-gw03.md](zb-gw03.ru.md)) запускает раскладку этой страницы **только с
 бэкендом EZSP** (feature шлюза `lite-ezsp`: `lite` и `ezsp-backend`, без
 хостового ядра ZRHP, бэкенда ZNP, инструментов MG24 от Dongle Max и области

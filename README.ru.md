@@ -1,5 +1,5 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:a8482535efd1 -->
+<!-- source: README.md sha256:3197a59dc209 -->
 
 # zigbee-rs-hub
 
@@ -34,9 +34,9 @@ Zigbee2MQTT для Node-RED, ioBroker, openHAB и похожих програм�
 | SONOFF Dongle Max (Dongle-M) | Загрузка через веб-страницу SONOFF или USB | 🟢 Проверено | [инструкция](docs/dongle-max.ru.md) |
 | SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | Веб-прошивальщик, USB | 🟡 Есть отчёты | [инструкция](docs/sonoff-zbbridge-pr2.ru.md) |
 | HamGeek HMG-01 Plus | Веб-прошивальщик, USB | 🟡 Есть отчёты | [инструкция](docs/hmg01-plus.ru.md) |
-| SONOFF Zigbee Bridge Pro, первое поколение (ZBBridge-P) | USB-UART-адаптер, нужно вскрыть корпус | ⚪ Не проверено | [инструкция](docs/zbbridge-pro.ru.md) |
-| AVATTO GW90-TI | Веб-прошивальщик, USB | ⚪ Не проверено | [инструкция](docs/avatto-gw90.ru.md) |
-| eWeLink ZB-GW03 | USB-UART-адаптер, пайка | ⚪ Не проверено | [инструкция](docs/zb-gw03.ru.md) |
+| SONOFF Zigbee Bridge Pro, первое поколение (ZBBridge-P) | USB-UART-адаптер, нужно вскрыть корпус | 🟡 Есть отчёты | [инструкция](docs/zbbridge-pro.ru.md) |
+| AVATTO GW90-TI | Веб-прошивальщик, USB | 🟡 Есть отчёты | [инструкция](docs/avatto-gw90.ru.md) |
+| eWeLink ZB-GW03 | USB-UART-адаптер, пайка | 🟡 Есть отчёты | [инструкция](docs/zb-gw03.ru.md) |
 | Egony S3-MG21 | Веб-прошивальщик, USB | ⚪ Не проверено | [инструкция](docs/egony-s3-mg21.ru.md) |
 | Плата Espressif ESP32-S31 | Сборка из исходников | 🧪 Экспериментально | [инструкция](docs/esp32-s31.ru.md) |
 | ПК с Linux, Raspberry Pi, дополнение Home Assistant | Скачать или Docker, плюс USB- или сетевой Zigbee-адаптер | 🔵 В симуляции | [инструкция](docs/linux.ru.md) |
@@ -149,6 +149,15 @@ SONOFF ZBDongle-P (экспериментально). Шлюз, которому
   веб-интерфейсе **Settings › Backup and restore › Download backup**.
 - Восстановление и возврат к прежней прошивке для каждой платы:
   [Compatibility and recovery](docs/compatibility.md) (на английском).
+
+## Расскажите о своей плате
+
+Запустили хаб на плате? Расскажите нам, работает он или нет:
+[отправьте отчёт об оборудовании](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml)
+(форма на английском). В нём спрашиваются плата, версии хаба и прошивки
+радио, способ установки и что работает. По вашим отчётам платы
+переходят из ⚪ в 🟡. Перед публикацией уберите из логов IP- и
+MAC-адреса, PAN ID и ключи сети.
 
 ## Документация
 

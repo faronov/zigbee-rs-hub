@@ -1149,7 +1149,7 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   zbbp:
-    name: zrh-zbbp and its updater (lite edition with PSRAM support, 4 MB classic ESP32 + 2 MB PSRAM; SONOFF Zigbee Bridge Pro, untested board profile)
+    name: zrh-zbbp and its updater (lite edition with PSRAM support, 4 MB classic ESP32 + 2 MB PSRAM; SONOFF Zigbee Bridge Pro, field-tested board profile)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1265,7 +1265,7 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   gw90:
-    name: zrh-gw90 and its updater (the lite edition's ZNP image on the 16 MB safeboot table, classic ESP32 without PSRAM; AVATTO GW90-TI, untested board profile)
+    name: zrh-gw90 and its updater (the lite edition's ZNP image on the 16 MB safeboot table, classic ESP32 without PSRAM; AVATTO GW90-TI, field-tested board profile)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1377,7 +1377,7 @@ jobs:
             target/zrh-gw90.elf
 
   gw03:
-    name: zrh-gw03 and its updater (the lite edition's EZSP image, 4 MB classic ESP32 without PSRAM; eWeLink ZB-GW03, untested board profile)
+    name: zrh-gw03 and its updater (the lite edition's EZSP image, 4 MB classic ESP32 without PSRAM; eWeLink ZB-GW03, field-tested board profile)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1470,8 +1470,8 @@ jobs:
           echo "== zrh-gw03: size by owner (top 60)"; cat target/zrh-gw03-size.txt
           grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) " target/zrh-gw03-sections.txt
       # hub-release.yml's assembly: the full flash image (its own bootloader, the lite table, otadata, its
-      # updater, the app; padded to 4 MB), the parts, its manifest entry (listed with manual steps, gated as
-      # untested).
+      # updater, the app; padded to 4 MB), the parts, its manifest entry (listed with manual steps, experimental,
+      # field-tested).
       - name: Release images of the eWeLink ZB-GW03 (dry run)
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
@@ -1481,7 +1481,7 @@ jobs:
           # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
           python3 tools/manifest-golden.py --check target/release-dryrun-gw03/release-manifest-full.json tools/golden/release-manifest-gw03.json
           ls -l target/release-dryrun-gw03
-          jq -e '.boards[0] | .id == "eachen-zb-gw03" and .web_install == false and .experimental == true and .hardware_tested == false and .flash == ["full"] and .files.full.size == 4194304 and .layout == "safeboot-lite-4mb"' target/release-dryrun-gw03/release-manifest-full.json
+          jq -e '.boards[0] | .id == "eachen-zb-gw03" and .web_install == false and .experimental == true and .hardware_tested == true and .flash == ["full"] and .files.full.size == 4194304 and .layout == "safeboot-lite-4mb"' target/release-dryrun-gw03/release-manifest-full.json
       - uses: actions/upload-artifact@v4
         with:
           name: gw03-firmware

@@ -13,14 +13,15 @@ rust_const = "ZB_GW03"
 vendor = "eachen"
 model = "ZB-GW03"
 revisions = ["V1.2"]
-status = "untested"
+status = "field-tested"
 sources = [
   "Tasmota template 'ZB-GW03-V1.2' (templates.blakadder.com/ewelink_ZB-GW03): Zigbee Tx 2, Rx 4, Rst 1 GPIO13, Rst 2 GPIO12, Led_i 1 GPIO14, LedLink GPIO15, ETH POWER 16, ETH MDIO 18, ETH MDC 23, I2C SCL 32 / SDA 33, Button 1 GPIO34",
   "a unit's Tasmota 9.5.0.8 settings (the same template; eth_type 0 LAN8720, eth_address 1, eth_clk_mode 3 ETH_CLOCK_GPIO17_OUT)",
   "Tasmota 9.5.0 xdrv_23_zigbee_9a_upload.ino (Rst 2 low across a 100 ms Rst 1 pulse enters the Gecko bootloader; both idle high)",
   "syssi/esphome-zb-gw03 packages (GPIO13 the SM-011's nRST, GPIO12 its PA00, both inverted; GPIO14 green LED inverted; GPIO15 red status LED inverted)",
   "xsp1989/zigbeeFirmware ZigbeeBridge_SM-011-signed (EFR32MG21A020F768IM32, TX PB01, RX PB00, CTS/RTS PD03/PD04 unused, Gecko Bootloader 1.9.1, ncp-uart-sw at 115200 with XON/XOFF)",
-  "the owner's esptool report (ESP32-D0WDQ6-V3 rev v3.0, 40 MHz crystal, 4 MB Zbit flash); not run on a unit",
+  "the owner's esptool report (ESP32-D0WDQ6-V3 rev v3.0, 40 MHz crystal, 4 MB Zbit flash)",
+  "field report: a tester's unit runs hub 0.7.x (its radio reflashed by SWD with Gecko bootloader 3.2.1 and EmberZNet 9.0.2, EZSP 18); no full checklist",
 ]
 
 [host]

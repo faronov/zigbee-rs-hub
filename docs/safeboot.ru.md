@@ -1,5 +1,5 @@
 [English](safeboot.md) | **Русский**
-<!-- source: safeboot.md sha256:b818e0baa051 -->
+<!-- source: safeboot.md sha256:9326351eadcd -->
 
 # Safeboot: updater хаба на S3
 
@@ -480,8 +480,8 @@ feature `board-zbbp` (`src/board/zbbp.rs`, `tools/build-hub-firmware.sh
 PSRAM. Его загрузчик — от собственного образа (сборка с PSRAM для ревизии
 чипа 3, откат приложения включён).
 
-**AVATTO GW90-TI** (`zrh-gw90`: ZNP-образ lite-редакции на 16 MB, на
-оборудовании не проверен, docs/avatto-gw90.md) имеет разводку HMG-01 Plus на
+**AVATTO GW90-TI** (`zrh-gw90`: ZNP-образ lite-редакции на 16 MB, есть
+отчёт о работе 0.7.x, docs/avatto-gw90.md) имеет разводку HMG-01 Plus на
 16 MB flash и собственную таблицу, `firmware/gw90/partitions.csv`
 (`hub_core::layout::safeboot16`): то же начало (`nvs` 20 KiB по 0x9000,
 `otadata` по 0xE000, updater в `factory` по 0x10000, 1 984 KiB), один слот
@@ -494,8 +494,8 @@ OTA-образов Zigbee). Его updater — `src/board/lite.rs` с feature `b
 платы `avatto-gw90`. Его загрузчик — от собственного образа (16 MB, откат
 приложения включён); updater берёт размер flash из него.
 
-**eWeLink ZB-GW03** (`zrh-gw03`: EZSP-образ lite-редакции, на оборудовании не
-проверен, docs/zb-gw03.md) использует таблицу lite
+**eWeLink ZB-GW03** (`zrh-gw03`: EZSP-образ lite-редакции, есть отчёт о работе
+0.7.x, docs/zb-gw03.md) использует таблицу lite
 (`firmware/lite/partitions-safeboot.csv`). Его updater — `src/board/lite.rs`
 с feature `board-gw03` (`tools/build-hub-firmware.sh --layout safeboot-gw03`,
 выпускается как `zrh-safeboot-<version>-gw03.bin`): LAN8720 по адресу 1 с

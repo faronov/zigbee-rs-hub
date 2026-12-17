@@ -2,12 +2,15 @@
 
 # AVATTO GW90-TI: installing the hub
 
-**Status: untested on hardware.** No GW90-TI has run the hub yet. The
-image builds in CI with its size and stack gates, the board profile is
-host-tested against the vendor's pin definitions, and its wiring is the
-one the HamGeek HMG-01 Plus runs with ([hmg01-plus.md](hmg01-plus.md),
-the same UZG-01 design). The first unit to run it is a tester's: keep the
-backup this page makes, it is the way back.
+**Status: field-reported (0.7.x).** A tester's GW90-TI runs the hub: it
+was installed with 0.7.0 and updated online through its updater. There is
+no full checklist yet, so the release still lists the image as
+experimental. The image builds in CI with its size and stack gates, the
+board profile is host-tested against the vendor's pin definitions, and
+its wiring is the one the HamGeek HMG-01 Plus runs with
+([hmg01-plus.md](hmg01-plus.md), the same UZG-01 design). Keep the backup
+this page makes, it is the way back. Has yours run it? See
+[Report your board](../README.md#report-your-board).
 
 The GW90-TI is a PoE gateway: an **ESP32-D0WDR2-V3** with **16 MB** of
 flash, a **LAN8720** Ethernet PHY, a USB-serial bridge on the ESP32's
@@ -260,12 +263,11 @@ Open the console at 115 200 Bd (`screen PORT 115200`, `picocom -b 115200
 PORT`, PuTTY) and press reset (or replug). Expect lines like:
 
 ```text
-zrh-gateway 0.2.0 on AVATTO GW90-TI (untested), reset: power-on
+zrh-gateway 0.2.0 on AVATTO GW90-TI, reset: power-on
 app zrh-gw90-<version> (ESP-IDF v5.5.6), chip model 1 package … rev v3.1, 2 cores, …
 memory mode no-psram (0 KiB PSRAM; the board has 0 KiB)
 flash 16384 KiB, table Ok(Safeboot16), running app @0x200000, boot app @0x200000
 hubdata (8192 KiB): …
-AVATTO GW90-TI (untested): untested board profile (pins from vendor sources, not run on a unit)
 NCP UART1: tx 4 rx 36 at 115200 Bd, no flow control
 hubdata: 8192 KiB, the hub's data
 host store: hubdata journal …
@@ -378,8 +380,9 @@ the network moved.
 
 ## Known limitations
 
-- **Untested**: the pins and levels come from the vendor's source, not
-  from a unit running the hub.
+- **No full checklist**: the pins and levels come from the vendor's
+  source; a tester's unit runs the hub, but not every function has been
+  checked on it.
 - **No PSRAM**: the no-PSRAM limits (33 devices on Ethernet, about 24 on
   Wi-Fi; joining stops below 48 KiB free), Ethernet or Wi-Fi one at a
   time, no MQTT bridge, no TLS in the hub (the updater, the web UI and
