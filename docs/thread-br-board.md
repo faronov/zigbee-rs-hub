@@ -66,9 +66,10 @@ documentation: board facts, the USB bridge and its measurements.
   restore needed", right after forming a network.** Hub releases up to
   0.7.1 stored a new network before the radio formed it and kept it when
   the radio refused (for example the layout mismatch below). Update the
-  hub: at the next start it drops a stored network the radio never
-  confirmed (`network/info` `ownership` `no_network`), and a network can
-  be formed again. A network the radio did run and lost still needs a
+  hub: at the next start it drops a stored network no radio confirmed
+  and nothing used (no device paired, no frame counter), so
+  `network/info` says `ownership` `no_network` and a network can be
+  formed again. A network the radio did run and lost still needs a
   restore from a backup (`network/restore`) or a new network.
 
 ## Board facts (checked against Espressif sources)

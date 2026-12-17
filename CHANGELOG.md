@@ -181,10 +181,14 @@ install instructions and the list of merged pull requests. A pre-release
   `lost` ("the NCP has no network but the store has one: restore needed")
   for a network that never existed. A refusal now puts the store and the
   ownership tag back as they were. A hub that already stored such a
-  network (never confirmed by the NCP, its channel still 0) drops it at
-  the next NCP session when the NCP has no network: `ownership` becomes
+  network (never confirmed by an NCP, its channel still 0) drops it at the
+  next NCP session when the NCP has no network and nothing used it (no
+  device, frame counter or network record): `ownership` becomes
   `no_network` again and a network can be formed, no restore needed
-  ([Troubleshooting](docs/thread-br-board.md#troubleshooting)).
+  ([Troubleshooting](docs/thread-br-board.md#troubleshooting)). A stored
+  network the NCP reports up later (a formation whose confirmation came
+  late) gets its channel and becomes the hub's, as a formed one; one that
+  may have run is never dropped.
 
 - **ESP32-S31 hub (development only): a removed device no longer stays a
   child of the in-process NCP.** `devices/remove` asks the NCP to remove
