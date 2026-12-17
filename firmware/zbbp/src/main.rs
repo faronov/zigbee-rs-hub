@@ -8,7 +8,8 @@
 //! into a run-time one, run ESP-IDF's PSRAM probe on its radio reset and
 //! Ethernet clock pins and route its Rust atomics through ESP-IDF's
 //! PSRAM-safe functions (`.cargo/config.toml`).
-//! **Untested** board profile (`hub_core::profile::ZBBRIDGE_PRO`).
+//! **Field-tested** board profile (`hub_core::profile::ZBBRIDGE_PRO`): a tester's unit runs
+//! it, no full checklist.
 
 fn main() {
     zrh_gateway::run(&hub_core::profile::ZBBRIDGE_PRO);

@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "zigbee-rs-hub for the eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet: classic ESP32 without PSRAM, 4 MB flash, LAN8720 Ethernet, EFR32MG21 with an EmberZNet NCP; untested board profile): the lite edition with the EZSP backend only, its data on a hubdata partition, Ethernet or Wi-Fi one at a time, no MQTT and no TLS"
+description = "zigbee-rs-hub for the eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet: classic ESP32 without PSRAM, 4 MB flash, LAN8720 Ethernet, EFR32MG21 with an EmberZNet NCP; field-tested board profile): the lite edition with the EZSP backend only, its data on a hubdata partition, Ethernet or Wi-Fi one at a time, no MQTT and no TLS"
 publish = false
 
 [[bin]]

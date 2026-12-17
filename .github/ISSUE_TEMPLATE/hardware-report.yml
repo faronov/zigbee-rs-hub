@@ -1,0 +1,102 @@
+name: Hardware report
+description: Tell us how the hub runs on your board, whether it works or not.
+title: "[hardware] <board>: hub <version>"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! A report moves a board from ⚪ untested to 🟡 reported in the
+        [hardware table](https://github.com/faronov/zigbee-rs-hub#supported-hardware).
+        A short report is fine: fill in what you know.
+
+        **Privacy:** before you paste anything, remove IP and MAC addresses, IEEE addresses,
+        PAN IDs and extended PAN IDs, network keys, Wi-Fi names and passwords, API tokens and
+        host names.
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board
+      options:
+        - Espressif Thread Border Router / Zigbee Gateway board
+        - SONOFF Dongle Max (Dongle-M)
+        - SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)
+        - HamGeek HMG-01 Plus
+        - SONOFF Zigbee Bridge Pro, first generation (ZBBridge-P)
+        - AVATTO GW90-TI
+        - eWeLink ZB-GW03
+        - Egony S3-MG21
+        - Espressif ESP32-S31 board
+        - Linux / Docker / Home Assistant add-on
+        - Other (say which below)
+    validations:
+      required: true
+  - type: input
+    id: board-details
+    attributes:
+      label: Board revision or other board
+      description: The revision printed on the PCB or label (for example V1.2), or the board's name if you chose "Other".
+  - type: input
+    id: hub-version
+    attributes:
+      label: Hub version and image
+      description: Settings › Firmware in the web UI, or the console's first line.
+      placeholder: zrh-gw90-0.7.1
+    validations:
+      required: true
+  - type: input
+    id: radio-firmware
+    attributes:
+      label: Radio firmware and version
+      description: What runs on the Zigbee radio (Z-Stack build, EmberZNet version and EZSP version, zigbee-rs NCP), and its bootloader if you changed it.
+      placeholder: EmberZNet 7.4.5 (EZSP 13), stock bootloader
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      multiple: true
+      options:
+        - Web flasher
+        - esptool over the board's USB port
+        - esptool over a USB-UART adapter
+        - Online update from an earlier hub version
+        - Vendor's web page (upload)
+        - Docker / Linux / add-on
+        - Other (say how below)
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      description: Tick what you tried and saw working. Leave the rest unticked and say what failed under Problems.
+      options:
+        - label: Boots (the hub starts and stays up)
+        - label: Zigbee network formed, or an existing network adopted (backup restore)
+        - label: Devices paired and reporting
+        - label: Home Assistant integration
+        - label: Web UI
+        - label: Online update of the hub
+        - label: Radio firmware update from the hub
+        - label: Ethernet
+        - label: Wi-Fi
+  - type: input
+    id: uptime
+    attributes:
+      label: Uptime and network size
+      description: How long it has been running, and about how many devices are on the network.
+      placeholder: 5 days, 20 devices
+  - type: textarea
+    id: problems
+    attributes:
+      label: Problems
+      description: What did not work, or worked differently from the board's guide. "None" is a useful answer too.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Console output (115 200 Bd) or the web UI's log, if you have it. Remove IP and MAC addresses,
+        IEEE addresses, PAN IDs, network keys, Wi-Fi names and passwords and API tokens first.
+      render: text

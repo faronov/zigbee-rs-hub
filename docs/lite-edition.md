@@ -18,8 +18,8 @@ HamGeek HMG-01 Plus v1.5 (ESP32-WROOM-32, LAN8720 Ethernet, CH340C USB,
 RF-BM-2652P4I = CC2652P7; the ZigStar UZG-01 design).
 
 **With PSRAM: `zrh-zbbp`.** The SONOFF Zigbee Bridge Pro (4 MB flash,
-2 MB PSRAM, Wi-Fi only, CC2652P1F; untested: one tester's unit ran 0.6.0
-into a PSRAM failure, fixed in #201, [zbbridge-pro.md](zbbridge-pro.md)) runs `zrh-lite-znp`'s features built
+2 MB PSRAM, Wi-Fi only, CC2652P1F; field-reported: a tester's unit runs
+0.7.x, its 0.6.0 PSRAM failure was fixed in #201, [zbbridge-pro.md](zbbridge-pro.md)) runs `zrh-lite-znp`'s features built
 with PSRAM support:
 
 - the same layout, with its own bootloader and a Wi-Fi-only updater;
@@ -35,7 +35,7 @@ measured cost: no flash, about 5 KB of IRAM and 0.4 KB of static DRAM.
 
 **With 16 MB: `zrh-gw90`.** The AVATTO GW90-TI (the HMG-01 Plus's
 wiring on an ESP32-D0WDR2-V3 whose PSRAM is unusable, 16 MB flash, PoE;
-untested, [avatto-gw90.md](avatto-gw90.md)) runs `zrh-lite-znp`'s
+field-reported on 0.7.x, [avatto-gw90.md](avatto-gw90.md)) runs `zrh-lite-znp`'s
 features with this page's limits, on a 16 MB safeboot table of its own
 (`hub_core::layout::safeboot16`: the updater, a 6 MiB app slot, 8 MiB of
 `hubdata`) with its own bootloader and updater, and with what that
@@ -46,7 +46,7 @@ static RAM the same.
 
 **With EmberZNet: `zrh-gw03`.** The eWeLink ZB-GW03 (EACHEN ZbBridge Pro
 Ethernet: 4 MB flash, no PSRAM, LAN8720, an EFR32MG21 with an EmberZNet
-NCP; untested, [zb-gw03.md](zb-gw03.md)) runs this page's layout with
+NCP; field-reported on 0.7.x, [zb-gw03.md](zb-gw03.md)) runs this page's layout with
 the **EZSP backend alone** (gateway feature `lite-ezsp`: `lite` and
 `ezsp-backend`, without the ZRHP host core, the ZNP backend, the Dongle
 Max's MG24 tools or a `files` region) and its own limits
@@ -484,6 +484,35 @@ httpd 2 792, main 2 532, the rest as `zrh-lite`.
 The station's 24 KB is less than the no-PSRAM profile's 54 KiB: no WPA3
 or Enterprise (the Wi-Fi task's stack is 3 KiB instead of 6), and no
 thread of its own (the network thread runs it).
+
+#### Peaks of the ZNP image with devices pairing
+
+A field report (`zrh-lite-znp` 0.7.1 on an HMG-01 Plus, Koenkk's Z-Stack
+on its CC2652P7, five devices paired, Home Assistant connected): 47 KiB
+free, **minimum 3 KiB**. `crates/hub-app/tests/lite_znp_heap.rs` runs
+that sequence on the simulated Z-Stack with a Koenkk build's tables (285
+address manager entries, 200 TCLK and 200 APS key data slots) and the
+`LITE_ZNP` limits, clients served in 3 KiB snapshot pieces within their
+12 KiB budget; peaks above the heap before each step, on the host
+(64-bit):
+
+| Step | Before | Now |
+|---|---:|---:|
+| Home Assistant's backup after the joins (`backup_on_change`, 120 s after a `device_added`; a job: its 12 KiB stack besides) | 31–33 KB | 8–10 KB |
+| The NCP device import at every ZNP session start | +4.3 KB with the Koenkk tables | the same with either |
+| Five devices paired at once and interviewed (event fan-out to two clients, resolution, configure) | 88 KB (50 KB of it the devices) | 88 KB |
+| A page load with Home Assistant subscribed | 18 KB | 18 KB |
+
+The backup read the address manager, TCLK and APS key data tables whole
+into RAM (about 20 KB on the ESP32 next to the job's stack, so a backup
+admitted with the job reserve of 16 KiB free could take the hub close to
+none); the import read the address manager whole at every session start.
+Both read an entry at a time now and keep only the devices' entries.
+Measured with the catalog's real shards (`catalog-2026.12.17`) uploaded
+by a client for these five devices: installing the shards of the TS011F
+model key (`tuya/ts011f_plug_1`, then `tuya/ts011f_with_threshold`) peaks
+at 48–52 KB on the host while the definitions are decoded and the device
+resolved again; the others at 4–33 KB.
 
 ### Device caps
 

@@ -325,30 +325,32 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// The highest NWK frame counter of the security material (every
     /// network the NCP knew): a floor for the next network.
     pub(super) fn frame_counter_floor(&mut self) -> Result<u32, HostError> {
-        Ok(self
-            .host
-            .nv_read_table(exnv::NWK_SEC_MATERIAL_TABLE, 64)?
-            .iter()
-            .filter_map(|v| NwkSecMaterial::decode(v).ok())
-            .map(|e| e.frame_counter)
-            .max()
-            .unwrap_or(0))
+        let mut max = 0;
+        self.host
+            .nv_scan_table(exnv::NWK_SEC_MATERIAL_TABLE, 64, |_, v| {
+                if let Ok(e) = NwkSecMaterial::decode(v) {
+                    max = max.max(e.frame_counter);
+                }
+            })?;
+        Ok(max)
     }
 
     /// The NWK frame counter of network `epid` (the global entry, all
     /// ones, when it has none of its own).
     pub(super) fn frame_counter_of(&mut self, epid: [u8; 8]) -> Result<Option<u32>, HostError> {
-        let entries: Vec<_> = self
-            .host
-            .nv_read_table(exnv::NWK_SEC_MATERIAL_TABLE, 64)?
-            .iter()
-            .filter_map(|v| NwkSecMaterial::decode(v).ok())
-            .collect();
-        Ok(entries
-            .iter()
-            .find(|e| e.ext_pan_id == epid)
-            .or_else(|| entries.iter().find(|e| e.ext_pan_id == [0xFF; 8]))
-            .map(|e| e.frame_counter))
+        let (mut own, mut global) = (None, None);
+        self.host
+            .nv_scan_table(exnv::NWK_SEC_MATERIAL_TABLE, 64, |_, v| {
+                let Ok(e) = NwkSecMaterial::decode(v) else {
+                    return;
+                };
+                if e.ext_pan_id == epid {
+                    own = own.or(Some(e.frame_counter));
+                } else if e.ext_pan_id == [0xFF; 8] {
+                    global = global.or(Some(e.frame_counter));
+                }
+            })?;
+        Ok(own.or(global))
     }
 
     /// Forming (design §2.6 `form`), first part: only over a definite "no

@@ -11,10 +11,10 @@
 //! | [`SLZB_06M`], [`SLZB_06MG24`] (untested) | classic ESP32 | EFR32MG21, EFR32MG24 (EZSP; `zrh-slzb06` is the SLZB-06M's) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (USB bridge) | 16 MB / none |
 //! | [`SLZB_06P7`], [`SLZB_06_CC2652P`] (untested, no image) | classic ESP32 | CC2652P7, CC2652P (ZNP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (USB bridge) | 16 MB / none |
 //! | [`HMG01_PLUS`] (untested) | ESP32-WROOM-32 (D0WD-V3) | CC2652P7 (RF-BM-2652P4I, zigbee-rs ZRHP NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (CH340C) | 4 MB / none (lite edition) |
-//! | [`ZBBRIDGE_PRO`] (untested) | ESP32-D0WD-V3 | CC2652P1F (SM-031, Z-Stack ZNP) | Wi-Fi | UART0 (header J3, no USB bridge) | 4 MB / 2 MB on GPIO18/GPIO5 (lite edition's `zrh-zbbp`) |
-//! | [`AVATTO_GW90`] (untested) | ESP32-D0WDR2-V3 | CC2652P (Z-Stack ZNP) | LAN8720 RMII Ethernet (PoE), Wi-Fi | UART0 (USB bridge) | 16 MB / none usable (its in-package 2 MB PSRAM's chip select is the radio's reset line; `zrh-gw90`) |
+//! | [`ZBBRIDGE_PRO`] (field-tested) | ESP32-D0WD-V3 | CC2652P1F (SM-031, Z-Stack ZNP) | Wi-Fi | UART0 (header J3, no USB bridge) | 4 MB / 2 MB on GPIO18/GPIO5 (lite edition's `zrh-zbbp`) |
+//! | [`AVATTO_GW90`] (field-tested) | ESP32-D0WDR2-V3 | CC2652P (Z-Stack ZNP) | LAN8720 RMII Ethernet (PoE), Wi-Fi | UART0 (USB bridge) | 16 MB / none usable (its in-package 2 MB PSRAM's chip select is the radio's reset line; `zrh-gw90`) |
 //! | [`ZBBRIDGE_PR2`] | ESP32-S3 | ESP32-H2 | Wi-Fi | TinyUSB CDC (the USB-C port) | 16 MB / 8 MB octal (`zrh-pr2`) |
-//! | [`ZB_GW03`] (untested) | ESP32-D0WDQ6-V3 | EFR32MG21 (CoolKit SM-011, EmberZNet ≥ 7.4 NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (debug pads, no USB bridge) | 4 MB / none (lite edition's `zrh-gw03`) |
+//! | [`ZB_GW03`] (field-tested) | ESP32-D0WDQ6-V3 | EFR32MG21 (CoolKit SM-011, EmberZNet ≥ 7.4 NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (debug pads, no USB bridge) | 4 MB / none (lite edition's `zrh-gw03`) |
 //! | [`S3_MG21`] (untested, no image) | ESP32-S3 | EFR32MG21 (Ebyte E104, EZSP) | Wi-Fi | UART0 (CH340C) | 4 MB / 2 MB quad |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
@@ -1310,7 +1310,7 @@ mod tests {
                 .expect(name)
         };
         let p = AVATTO_GW90;
-        assert!(p.untested && p.check().is_ok());
+        assert!(!p.untested && p.check().is_ok());
         assert_eq!((p.uart.tx, p.uart.rx, p.uart.line), (def("CC2652P_TXD"), def("CC2652P_RXD"), LineSpec { baud: 115_200, flow: false }));
         assert_eq!(p.control.reset, Some(Output::low(def("CC2652P_RST"))));
         assert_eq!(

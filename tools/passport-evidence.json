@@ -161,8 +161,9 @@
       "backends": {
         "znp": {
           "radio": "a Z-Stack 3.x.0 coordinator with the bootloader on DIO_8 (Tasmota's build) on the CC2652P1F",
-          "level": "built",
-          "evidence": "untested: one tester's unit ran 0.6.0 and failed its PSRAM test after a software reset (fixed in #201, not yet run on a unit); nothing else confirmed; pins from Tasmota's template",
+          "level": "field-reported",
+          "as_of": "0.7.x",
+          "evidence": "a tester's unit runs it, no full checklist (its 0.6.0 PSRAM failure after a software reset was fixed in #201); pins from Tasmota's template",
           "source": "docs/zbbridge-pro.md"
         }
       },
@@ -173,8 +174,9 @@
       "backends": {
         "znp": {
           "radio": "the Z-Stack 3.x.0 coordinator the gateway ships on its CC2652P (a 20240710 build; bootloader on DIO_15)",
-          "level": "built",
-          "evidence": "new in 0.7.0, untested: no unit has run it; pins from the vendor's open firmware (the HMG-01 Plus's wiring)",
+          "level": "field-reported",
+          "as_of": "0.7.x",
+          "evidence": "a tester's unit runs it, no full checklist: installed with 0.7.0, then updated online through its updater; pins from the vendor's open firmware (the HMG-01 Plus's wiring)",
           "source": "docs/avatto-gw90.md"
         }
       },
@@ -185,8 +187,9 @@
       "backends": {
         "ezsp": {
           "radio": "an EmberZNet NCP 6.7 or newer (EZSP 8 or newer, ncp-uart-sw with XON/XOFF at 115200) on the SM-011's EFR32MG21, signed for the board's Gecko bootloader: V1.2 Tasmota's ncp-uart-sw_6.7.8 (EZSP 8, not yet verified on hardware), V1.4 CoolKit's ncp-uart-sw-7.4.5.0_115200.ota; flashed through Tasmota or from the hub (ncp/update/*, untested)",
-          "level": "built",
-          "evidence": "new in 0.7.0, untested: no unit has run it; pins from Tasmota's template and a unit's Tasmota 9.5.0.8 settings",
+          "level": "field-reported",
+          "as_of": "0.7.x",
+          "evidence": "a tester's unit runs it, no full checklist, its radio reflashed by SWD with an open Gecko bootloader 3.2.1 and EmberZNet 9.0.2 (EZSP 18); pins from Tasmota's template and a unit's Tasmota 9.5.0.8 settings",
           "source": "docs/zb-gw03.md"
         }
       },
