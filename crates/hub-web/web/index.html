@@ -1009,14 +1009,18 @@ $("#gfi").onclick=e=>{const h=rel.hub;if(h&&confirm("Install "+h.tag+"? "+(gfw.m
  busy(e.target,gfw.method=="safeboot"?sbRun({for:"online",tag:h.tag}):relBytes(h).then(u=>gfUp(u,h.f.sha256,h.release))).catch(gfErr)};
 // Over the radio's own link when it takes FW_*: the hub downloads the signed file itself (online), else this browser
 // does where the mirror has it; through the ROM loader with the app file otherwise.
+// hub:start
 // A firmware that does not fit the radio's flash (network/info fault): its partition table changes too, so the whole
 // set goes through the ROM loader, from the mirror where it has every part.
 function relParts(d,board){const p=d&&d.products.find(p=>p.product=="zrhp-ncp");for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board);if(!b)continue;
  const ps=["app","bootloader","partition_table","otadata"].map(role=>{const f=b.files.find(f=>f.role==role);return f&&f.site&&{role,f,url:REL+f.site,release:f.statement&&{statement:f.statement,signature:f.statement_signature}}});return ps.every(Boolean)?ps:null}return null}
 async function gnSet(ps){for(const p of ps){const u=await relBytes(p);await gnUp(u,p.f.sha256,p.role,p.release)}return act("ncp/update/start",{confirm:true,method:"rom"})}
+// hub:end
 $("#gni").onclick=e=>{const n=rel.ncp,w=rel.fw,z=gnc.zrhp&&gnc.zrhp.supported,dl=z&&gnc.online,up=z&&!dl&&w&&w.url&&w.release;if(!n)return;
+// hub:start
  if(net.fault){const ps=relParts(rel.d,rel.rb);if(!ps)return toast("Install "+n.tag+" ("+rel.rb+") with the web flasher on the radio's USB port, or upload its …-merged.bin here and Flash…: its partition table changes too");
   if(confirm("Flash "+n.tag+" ("+rel.rb+", with its partition table) onto the "+gnChip()+" through its ROM loader? The hub restarts on the new firmware."))busy(e.target,gnSet(ps).then(()=>{toast("Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)});return}
+// hub:end
  if(!confirm(z&&(dl||up)?"Install "+n.tag+" over the "+gnChip()+"'s own link?":"Download "+n.tag+" and flash it onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware."))return;
  const go=dl?act("ncp/update/online",{confirm:true,tag:n.tag,method:"zrhp"}):up?relBytes(w).then(u=>gnUp(u,w.f.sha256,"fw_update",w.release)).then(gnStart):relBytes(n).then(u=>gnUp(u,n.f.sha256,void 0,n.release)).then(()=>act("ncp/update/start",{confirm:true,method:"rom"}));
  busy(e.target,go.then(()=>{toast(z?"Updating…":"Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
