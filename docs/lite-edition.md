@@ -485,6 +485,35 @@ The station's 24 KB is less than the no-PSRAM profile's 54 KiB: no WPA3
 or Enterprise (the Wi-Fi task's stack is 3 KiB instead of 6), and no
 thread of its own (the network thread runs it).
 
+#### Peaks of the ZNP image with devices pairing
+
+A field report (`zrh-lite-znp` 0.7.1 on an HMG-01 Plus, Koenkk's Z-Stack
+on its CC2652P7, five devices paired, Home Assistant connected): 47 KiB
+free, **minimum 3 KiB**. `crates/hub-app/tests/lite_znp_heap.rs` runs
+that sequence on the simulated Z-Stack with a Koenkk build's tables (285
+address manager entries, 200 TCLK and 200 APS key data slots) and the
+`LITE_ZNP` limits, clients served in 3 KiB snapshot pieces within their
+12 KiB budget; peaks above the heap before each step, on the host
+(64-bit):
+
+| Step | Before | Now |
+|---|---:|---:|
+| Home Assistant's backup after the joins (`backup_on_change`, 120 s after a `device_added`; a job: its 12 KiB stack besides) | 31–33 KB | 8–10 KB |
+| The NCP device import at every ZNP session start | +4.3 KB with the Koenkk tables | the same with either |
+| Five devices paired at once and interviewed (event fan-out to two clients, resolution, configure) | 88 KB (50 KB of it the devices) | 88 KB |
+| A page load with Home Assistant subscribed | 18 KB | 18 KB |
+
+The backup read the address manager, TCLK and APS key data tables whole
+into RAM (about 20 KB on the ESP32 next to the job's stack, so a backup
+admitted with the job reserve of 16 KiB free could take the hub close to
+none); the import read the address manager whole at every session start.
+Both read an entry at a time now and keep only the devices' entries.
+Measured with the catalog's real shards (`catalog-2026.12.17`) uploaded
+by a client for these five devices: installing the shards of the TS011F
+model key (`tuya/ts011f_plug_1`, then `tuya/ts011f_with_threshold`) peaks
+at 48–52 KB on the host while the definitions are decoded and the device
+resolved again; the others at 4–33 KB.
+
 ### Device caps
 
 Per device on the ESP32: the engine 1.84–2.26 KB without the diagnostics

@@ -700,7 +700,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// The devices of the address manager (children: associated).
     pub(super) fn inventory(&mut self) -> Result<Inventory, HostError> {
         let mut inv = Inventory::default();
-        for e in self.address_manager()? {
+        for (_, e) in self.address_manager()? {
             let child = e.user & addr_mgr_user::ASSOC != 0;
             inv.devices.push(InventoryDevice {
                 ieee: u64::from_le_bytes(e.ieee),
@@ -712,15 +712,17 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         Ok(inv)
     }
 
-    /// The devices of the address manager table.
-    pub(super) fn address_manager(&mut self) -> Result<Vec<AddrMgrEntry>, HostError> {
-        Ok(self
-            .host
-            .nv_read_table(exnv::ADDRMGR, TABLE_MAX)?
-            .iter()
-            .filter_map(|v| AddrMgrEntry::decode(v).ok())
-            .filter(AddrMgrEntry::is_device)
-            .collect())
+    /// The devices of the address manager table, with their entries'
+    /// indexes (the link key table refers to them): only those, not the
+    /// table's hundreds of empty slots.
+    pub(super) fn address_manager(&mut self) -> Result<Vec<(u16, AddrMgrEntry)>, HostError> {
+        let mut out = Vec::new();
+        self.host.nv_scan_table(exnv::ADDRMGR, TABLE_MAX, |i, v| {
+            if let Some(e) = AddrMgrEntry::decode(v).ok().filter(AddrMgrEntry::is_device) {
+                out.push((i, e));
+            }
+        })?;
+        Ok(out)
     }
 }
 

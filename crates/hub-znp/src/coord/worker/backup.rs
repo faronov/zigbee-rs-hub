@@ -26,52 +26,57 @@ const COUNTER_CEILING: u64 = 1 << 32;
 
 impl<T: Transport, C: Clock> Worker<T, C> {
     /// The devices' link keys: hashed TCLK entries under `seed`, unhashed
-    /// keys of the APS key data table (through the link key table).
+    /// keys of the APS key data table (through the link key table). The
+    /// tables are read an entry at a time: only the devices' entries are
+    /// kept.
     fn link_keys(
         &mut self,
         seed: Option<[u8; 16]>,
-        devices: &[AddrMgrEntry],
-        addr_table: &[Vec<u8>],
+        devices: &[(u16, AddrMgrEntry)],
     ) -> Result<Vec<LinkKey>, HostError> {
         let mut out = Vec::new();
         if let Some(seed) = seed {
-            for v in self.host.nv_read_table(exnv::TCLK_TABLE, TABLE_MAX)? {
-                let Ok(e) = TclkDevEntry::decode(&v) else {
-                    continue;
-                };
-                if e.ieee == [0; 8] || e.ieee == [0xFF; 8] {
-                    continue;
-                }
-                if !devices.iter().any(|d| d.ieee == e.ieee) {
-                    continue;
-                }
-                let key = security::hashed_key(&e.ieee, &seed, e.seed_shift);
-                out.push((e.ieee, key, e.tx_counter, e.rx_counter, 4));
-            }
+            self.host
+                .nv_scan_table(exnv::TCLK_TABLE, TABLE_MAX, |_, v| {
+                    let Ok(e) = TclkDevEntry::decode(v) else {
+                        return;
+                    };
+                    if e.ieee == [0; 8] || e.ieee == [0xFF; 8] {
+                        return;
+                    }
+                    if !devices.iter().any(|(_, d)| d.ieee == e.ieee) {
+                        return;
+                    }
+                    let key = security::hashed_key(&e.ieee, &seed, e.seed_shift);
+                    out.push((e.ieee, key, e.tx_counter, e.rx_counter, 4));
+                })?;
         }
-        let data = self
-            .host
-            .nv_read_table(exnv::APS_KEY_DATA_TABLE, TABLE_MAX)?;
         let table = match self.host.osal_read(nv::APS_LINK_KEY_TABLE)? {
             Some(t) => decode_link_key_table(&t).unwrap_or_default(),
             None => Vec::new(),
         };
-        for e in table {
-            if e.auth_state != AUTHENTICATED_CBCK {
-                continue;
-            }
-            let (Some(k), Some(a)) = (
-                data.get(usize::from(e.key_nv_id)),
-                addr_table.get(usize::from(e.addr_index)),
-            ) else {
-                continue;
-            };
-            let (Ok(k), Ok(a)) = (ApsKeyData::decode(k), AddrMgrEntry::decode(a)) else {
-                continue;
-            };
-            if devices.iter().any(|d| d.ieee == a.ieee) && !out.iter().any(|x| x.0 == a.ieee) {
-                out.push((a.ieee, k.key, k.tx_counter, k.rx_counter, 3));
-            }
+        // The authenticated entries of the devices: (key slot, IEEE).
+        let wanted: Vec<(u16, [u8; 8])> = table
+            .iter()
+            .filter(|e| e.auth_state == AUTHENTICATED_CBCK)
+            .filter_map(|e| {
+                let (_, d) = devices.iter().find(|(i, _)| *i == e.addr_index)?;
+                Some((e.key_nv_id, d.ieee))
+            })
+            .collect();
+        drop(table);
+        if !wanted.is_empty() {
+            self.host
+                .nv_scan_table(exnv::APS_KEY_DATA_TABLE, TABLE_MAX, |i, v| {
+                    for (_, ieee) in wanted.iter().filter(|(slot, _)| *slot == i) {
+                        let Ok(k) = ApsKeyData::decode(v) else {
+                            continue;
+                        };
+                        if !out.iter().any(|x| x.0 == *ieee) {
+                            out.push((*ieee, k.key, k.tx_counter, k.rx_counter, 3));
+                        }
+                    }
+                })?;
         }
         Ok(out)
     }
@@ -114,12 +119,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 tx_power: self.tx_power.or(self.network.and_then(|n| n.tx_power)),
             },
         ];
-        let addr_table = self.host.nv_read_table(exnv::ADDRMGR, TABLE_MAX)?;
-        let devices: Vec<AddrMgrEntry> = addr_table
-            .iter()
-            .filter_map(|v| AddrMgrEntry::decode(v).ok())
-            .filter(AddrMgrEntry::is_device)
-            .collect();
+        let devices = self.address_manager()?;
         let key = if keys {
             match self.host.osal_read(nv::NWK_ACTIVE_KEY_INFO) {
                 Ok(Some(k)) => NwkKeyDesc::decode(&k).ok().filter(|k| k.key != [0; 16]),
@@ -143,7 +143,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 Ok(None) | Err(HostError::Status { .. }) => None,
                 Err(e) => return Err(e),
             };
-            links = self.link_keys(seed, &devices, &addr_table)?;
+            links = self.link_keys(seed, &devices)?;
             // Z-Stack keeps an APS counter per device key: the highest is
             // the trust center's floor.
             let aps = links.iter().map(|l| l.2).max().unwrap_or(0);
@@ -159,7 +159,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         } else if keys {
             info!("znp: the network key is not readable: backup without keys");
         }
-        for d in &devices {
+        for (_, d) in &devices {
             let child = d.user & addr_mgr_user::ASSOC != 0;
             let capability = if child {
                 match self.host.call(&Request::AssocGetWithAddress {
@@ -443,11 +443,16 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let mut hashed = Vec::new();
         let mut unhashed = Vec::new();
         let mut links = Vec::new();
-        let key_slots = self
-            .host
-            .nv_read_table(exnv::APS_KEY_DATA_TABLE, TABLE_MAX)?
-            .len();
-        let tclk_slots = self.host.nv_read_table(exnv::TCLK_TABLE, TABLE_MAX)?.len();
+        let key_slots = usize::from(self.host.nv_scan_table(
+            exnv::APS_KEY_DATA_TABLE,
+            TABLE_MAX,
+            |_, _| {},
+        )?);
+        let tclk_slots = usize::from(self.host.nv_scan_table(
+            exnv::TCLK_TABLE,
+            TABLE_MAX,
+            |_, _| {},
+        )?);
         for (index, d) in &plan.devices {
             let mut user = addr_mgr_user::DEFAULT;
             if d.is_child {

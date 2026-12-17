@@ -366,6 +366,11 @@ the seed rotated by the entry's shift, XOR the IEEE) and unhashed ones
 (`APS_LINK_KEY_TABLE` + `APS_KEY_DATA_TABLE`) with their counters; a
 child's flag from `UTIL_ASSOC_GET_WITH_ADDRESS`. The OCB export writes
 `metadata.internal.znpVersion` 1 (zigbee-herdsman's value for 3.x.0).
+The tables are read an entry at a time and only the devices' entries are
+kept (`ZnpHost::nv_scan_table`), as for the device inventory: a Koenkk
+build has 285 address manager entries and some 200 slots in each key
+table, which read whole took ~20 KB of heap on a hub without PSRAM
+(23 KB on the host; `crates/hub-app/tests/lite_znp_heap.rs`).
 
 **Restore** (zigpy-znp's `write_network_info`): checked first (the
 network frame counter starts above the backup's and every counter the
