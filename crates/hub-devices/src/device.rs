@@ -494,6 +494,7 @@ impl Packed {
     }
 
     /// `v` packed, or `None` when it needs [`StateMore`].
+    #[inline(never)]
     fn pack(v: &Value) -> Option<Self> {
         match v {
             Value::Null => Some(Self::boxed(Self::NULL, 0)),
@@ -507,6 +508,7 @@ impl Packed {
     }
 
     /// The value, or `None`: in [`StateMore`].
+    #[inline(never)]
     fn unpack(self) -> Option<Value> {
         let b = self.bits();
         if b & Self::BOX != Self::BOX {
@@ -547,11 +549,13 @@ impl EntityState {
     }
 
     /// The own value.
+    #[inline(never)]
     pub fn value(&self) -> Value {
         self.v.unpack().unwrap_or_else(|| self.more.value.clone())
     }
 
     /// Whether the own value is `v` (without a copy of a text).
+    #[inline(never)]
     pub fn value_is(&self, v: &Value) -> bool {
         match self.v.unpack() {
             Some(x) => x == *v,
@@ -559,15 +563,8 @@ impl EntityState {
         }
     }
 
-    /// Runs `f` with the own value (without a copy of a text).
-    pub fn with_value<R>(&self, f: impl FnOnce(&Value) -> R) -> R {
-        match self.v.unpack() {
-            Some(x) => f(&x),
-            None => f(&self.more.value),
-        }
-    }
-
     /// Sets the own value.
+    #[inline(never)]
     pub fn set_value(&mut self, v: Value) {
         match Packed::pack(&v) {
             Some(p) => {
@@ -2154,9 +2151,9 @@ impl Entity {
             }
             Platform::Event => s.last_reported().get().map_or(J::Null, |t| json!(ts(t))),
             Platform::Sensor if e.device_class.as_deref() == Some("timestamp") => {
-                s.with_value(Value::as_f64).map_or(J::Null, |t| json!(t))
+                s.value().as_f64().map_or(J::Null, |t| json!(t))
             }
-            _ => s.with_value(Value::to_json),
+            _ => s.value().to_json(),
         };
         if let Some(p) = &s.cold().pending {
             attrs.insert("pending".into(), p.clone());

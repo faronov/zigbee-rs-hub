@@ -838,7 +838,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .collect();
         let on = |s: &EntityState| match platform {
             Platform::Light => s.parts().get("on_off").and_then(Value::truthy),
-            _ => s.with_value(Value::truthy),
+            _ => s.value().truthy(),
         };
         let any_on = states.iter().any(|s| on(s) == Some(true));
         let all_known = !states.is_empty() && states.iter().all(|s| on(s).is_some());

@@ -109,7 +109,7 @@ pub(crate) fn zero_debounce(d: &mut Device, decoded: &mut Decoded, now: Millis) 
                     .state
                     .cold_if_set()
                     .and_then(|c| c.held.take())
-                    .map_or_else(|| d.entities[pw].state.with_value(zero_like), |h| h.1),
+                    .map_or_else(|| zero_like(&d.entities[pw].state.value()), |h| h.1),
             };
             out.push((pw, None, zero, DecodeFlags::default()));
         }
@@ -136,7 +136,7 @@ pub(crate) fn due(d: &mut Device, now: Millis) -> Vec<(usize, Value, Millis)> {
                     c.held = None;
                 }
                 out.retain(|(j, ..)| *j != pw);
-                let z = d.entities[pw].state.with_value(zero_like);
+                let z = zero_like(&d.entities[pw].state.value());
                 out.push((pw, z, at));
             }
         }

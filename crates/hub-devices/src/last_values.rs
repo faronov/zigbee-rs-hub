@@ -39,7 +39,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             let mut o = Map::new();
             if !null {
-                o.insert("v".into(), s.with_value(Value::to_json));
+                o.insert("v".into(), s.value().to_json());
             }
             if !s.parts().is_empty() {
                 // Inserted one by one: a collected map pulls a sort into the firmware.
