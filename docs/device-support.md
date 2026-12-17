@@ -4585,18 +4585,50 @@ first (a WXKG01LM released 1.5 s after its press between two ticks gives
 values are scaled by exact divisors (tag 150 voltage /10, 151 current
 /1000, 100–102 /100).
 
-Coverage of zhc 26.130.0's generated definitions (hub-devices test
-`template_coverage`): of the 223 using `tuya`, 50 fully translated and 8
-partial run (165 refused: Tuya lights `tuya_light` 44, the legacy EF00
-helpers, covers, breakers' value converters, thermostats); of the 178
-using `lumi`, 93 and 6 run (79 refused: lights, curtains, TRVs, presence
+Coverage of zhc 26.143.0's generated definitions (hub-devices test
+`template_coverage`): of the 224 using `tuya`, 50 fully translated and 8
+partial run (166 refused: Tuya lights `tuya_light` 44, the legacy EF00
+helpers, covers, breakers' value converters, thermostats); of the 181
+using `lumi`, 94 and 6 run (81 refused: lights, curtains, TRVs, presence
 sensors, locks, alarms, cubes). App image cost (8 MB S3 image):
-`tuya` with the template machinery ~14 KiB, `lumi` ~16 KiB more. The
-catalog lists the implemented helpers in `templates_available`
-(`<family>.<helper>`), so that its banks hold the definitions the released
-hub runs. A refusal of `template.tuya.<item>` or `template.lumi.<item>`
-saved by a hub whose templates had another revision (helper, argument and
-model names, by hash) is checked again on restore (9.3).
+`tuya` with the template machinery ~14 KiB, `lumi` ~16 KiB more. A
+refusal of `template.tuya.<item>` or `template.lumi.<item>` saved by a hub
+whose templates had another revision (helper, argument and model names, by
+hash) is checked again on restore (9.3).
+
+**Catalog banks and older hubs.** Every hub of a slot size gets the same
+bank, so template definitions are gated per definition, with what the
+format has, not by a minimum hub version (no manifest `requires`, no bank
+per hub release):
+
+- `requires` (8.5) carries the template's feature (`21 template.lumi`,
+  `22 template.tuya`, `23 template.tuya_metering_zero_debounce`). A hub
+  without it — before 0.4.3 for `tuya` and `lumi`, before 0.4.0 for
+  `tuya_metering_zero_debounce` — treats the definition as non-matching
+  (3.3): the device gets the next candidate or the generic tier, as it did
+  while the definition was in the shards only (9.4).
+- A hub with the family refuses at load what the definition's template
+  needs beyond its helpers (`template.<family>.<item>`), with the same
+  outcome. Hubs 0.4.3 to 0.7.1 implement the same helpers
+  (`templates/lumi.rs` and `tuya.rs` have not changed since).
+- The catalog build (faronov/zigbee-rs-definitions,
+  `tools/catalog/build.py`) puts a fully translated template definition
+  into the banks only if every helper it uses is in `catalog.yaml`
+  `templates_available` (`<family>.<helper>`, added when the hub release
+  that implements the helper is out) and the hub's template check runs it
+  (`cargo run -p hub-devices --example template_check -- <sources>`, the
+  hub at the catalog's zdefc commit): helper arguments, exposes and model
+  variants a list of helpers cannot express. An older hub that refuses a
+  bank definition loses only the bank bytes it takes.
+- `hub-devices` test `bank_compat` (`ZDEF_BANK=<bank>`; the file also
+  builds on hub-v0.7.1) loads every definition of a bank and resolves each
+  template definition's own name. The 4 MB bank of zhc 26.143.0 with the
+  implemented helpers (2 480 definitions, 143 with `lumi` 93 / `tuya` 50,
+  241.3 KiB of 256 KiB; 222.0 KiB without them): on hub-v0.7.1 and
+  hub-v0.4.3 every definition loads and the 143 run and are chosen; on
+  hub-v0.4.2 every definition loads, the 143 are refused by `requires`
+  and their devices fall back as before (8 to another bank definition,
+  135 to the generic tier).
 
 ### 17.5 Generator results (herdsman-gen, zhc 26.130.0)
 
