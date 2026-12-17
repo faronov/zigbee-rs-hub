@@ -726,6 +726,16 @@ zone keeps no cold part for it (kept there, it cost 296 B per zone,
 1 480 B for the five). The figures and the gate: `BASELINE` in the test (1 % and
 24 B per device over it fail, 1 % and 512 B at the start).
 
+What it means for the caps (an estimate: the ESP32's heap adds about 8 B
+per block, ~0.26 KB per device here): this mix takes ~2.9 KB per device
+on the ESP32 without the budgets (5.7 KB before the savings above), so
+the room at peak of [Device caps](#device-caps) (less the 5.0 KB fixed)
+holds about 23 such devices on `zrh-lite` (Ethernet; 15 on Wi-Fi), 31 on
+`zrh-lite-znp` / `zrh-gw90` (23) and 30 on `zrh-gw03` (22) — fewer than
+the caps (25, 33, 33) for a network of LUMI and Tuya devices like this
+one, more for generic devices (~2.3 KB each). The caps stay until a unit
+is measured with such a network.
+
 Run it (wasmtime 36, the last release with WASI threads; one backend a
 process, the string interner being the process's):
 
