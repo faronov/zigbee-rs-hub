@@ -41,8 +41,8 @@ install instructions and the list of merged pull requests. A pre-release
 - **Hardware reports**: a GitHub issue form,
   [Hardware report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml),
   asks for the board, the hub and radio firmware versions, how it was
-  installed and what works; the README links it under "Report your
-  board".
+  installed and what works; the README links it under "Report a
+  problem".
 - **A device without a definition says whether generic support covers
   it** (API 1.13): the device record's `support` is `definition`,
   `generic_complete` (a standard ZCL device whose clusters the generic
