@@ -146,8 +146,8 @@ hub firmware:\r
                        (hub/link/start; as BOOT held 3-10 s)\r
   catalog              trusted definitions-catalog keys (app build)\r
   api <json>           one WebSocket API request (hub mode, app build), e.g.\r
-                       {"type":"devices/list"}, {"type":"devices/remove",\r
-                       "device":"<id>","force":true} (at most 119 characters)\r
+                       {\"type\":\"devices/list\"}, {\"type\":\"devices/remove\",\r
+                       \"device\":\"<id>\",\"force\":true} (at most 119 characters)\r
 ",
     board_help!()
 );
