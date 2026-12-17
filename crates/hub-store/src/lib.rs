@@ -22,6 +22,7 @@ pub mod files;
 pub mod flash;
 pub mod journal;
 pub mod kv;
+pub mod kvmap;
 pub mod littlefs;
 pub mod state;
 #[cfg(test)]
@@ -34,6 +35,7 @@ use std::io;
 pub use flash::{FileFlash, Flash, Gated, Joined, MemFlash, WriteGate};
 pub use journal::{FILL_MAX, Journal, JournalStats};
 pub use kv::{Gate, Guarded, Kv, KvStore, OWNER_KEY, Scope};
+pub use kvmap::{KvKey, KvMap};
 pub use state::{
     Change, DeviceRecord, EndpointRecord, FcRecord, FwPending, HostState, KV_INLINE, KvData, KvEntry, Meta, NetworkRecord, kv_hash,
 };
@@ -170,8 +172,9 @@ impl Store {
     pub fn records(&self) -> io::Result<Vec<Change>> {
         let mut out = self.state().snapshot_without_kv();
         for k in self.state().kv.keys() {
-            if let Some(v) = self.kv_read(k)? {
-                out.extend(HostState::kv_changes(k, &v));
+            let k = k.as_str();
+            if let Some(v) = self.kv_read(&k)? {
+                out.extend(HostState::kv_changes(&k, &v));
             }
         }
         Ok(out)

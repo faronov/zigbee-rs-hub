@@ -10,6 +10,10 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **The host store's index keeps a device's record keys as its IEEE**
+  (`dev/zb:…`, `st/zb:…`: two allocations of 22–23 bytes each before),
+  in RAM only: the journal and the keys its users see are unchanged.
+  ~30 B and two heap blocks less per device on the ESP32.
 - **EZSP 19** (EmberZNet 9.1, Simplicity SDK 2026.6: SONOFF's Dongle Max
   MG24 image 9.1.0) is a supported version: the host asks for 19 first,
   and the simulator runs it through the session, the requests, backup and
