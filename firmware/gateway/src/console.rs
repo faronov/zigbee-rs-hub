@@ -174,16 +174,29 @@ static PORT: OnceLock<Console> = OnceLock::new();
 /// those pins, so without this the application's console is silent and
 /// deaf. Call before anything logs.
 pub fn route(console: Console) {
+    #[cfg(not(esp_idf_esp_console_usb_serial_jtag))]
     if console == Console::Uart0 {
         unsafe {
             sys::uart_set_pin(0, 1, 3, -1, -1);
         }
     }
+    #[cfg(esp_idf_esp_console_usb_serial_jtag)]
+    let _ = console;
 }
 
 /// Install the console driver and route stdout through it.
 pub fn init(console: Console) {
     let _ = PORT.set(console);
+    #[cfg(esp_idf_esp_console_usb_serial_jtag)]
+    unsafe {
+        let mut cfg = sys::usb_serial_jtag_driver_config_t { tx_buffer_size: 1024, rx_buffer_size: 512 };
+        if sys::usb_serial_jtag_driver_install(&mut cfg) != sys::ESP_OK {
+            log::warn!("console: no USB-Serial-JTAG driver: no console input");
+        } else {
+            sys::esp_vfs_usb_serial_jtag_use_driver();
+        }
+    }
+    #[cfg(not(esp_idf_esp_console_usb_serial_jtag))]
     if console == Console::Uart0 {
         unsafe {
             sys::uart_driver_install(0, 512, 0, 0, core::ptr::null_mut(), 0);
@@ -501,6 +514,11 @@ pub(crate) fn reply(s: &str) {
 
 /// One input byte (waits up to 1 s).
 fn read_byte(b: &mut [u8; 1]) -> bool {
+    #[cfg(esp_idf_esp_console_usb_serial_jtag)]
+    unsafe {
+        sys::usb_serial_jtag_read_bytes(b.as_mut_ptr().cast(), 1, 1000) == 1
+    }
+    #[cfg(not(esp_idf_esp_console_usb_serial_jtag))]
     match PORT.get() {
         Some(Console::Uart0) => unsafe { sys::uart_read_bytes(0, b.as_mut_ptr().cast(), 1, 1000) == 1 },
         _ => {
