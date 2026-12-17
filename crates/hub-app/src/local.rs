@@ -100,24 +100,23 @@ impl Local {
     /// `line`, one request frame as a client sends it (`{"type": …}`): its
     /// result frame goes to `out` as the hub renders it, a list piece by
     /// piece, waiting at most `timeout` for each (a console's `api <json>`).
+    #[inline(never)]
     pub fn stream(&mut self, line: &str, timeout: Duration, out: &mut dyn FnMut(&str)) -> Result<(), String> {
         use hub_devices::api::{MAX_JSON_DEPTH, json_nests_within};
+        const USAGE: &str = "usage: api {\"type\": \"<request>\", ...} (JSON, one line)";
         // Parsed on the caller's stack (a console thread's): as deep as a
         // client's request may nest.
-        if !json_nests_within(line.as_bytes(), MAX_JSON_DEPTH) {
-            return Err("nested too deep".into());
-        }
-        let mut body: J = serde_json::from_slice(line.as_bytes()).map_err(|e| format!("not JSON: {e}"))?;
-        if !body.is_object() || !body["type"].is_string() {
-            return Err("usage: api {\"type\": \"<request>\", ...}".into());
-        }
+        let body = json_nests_within(line.as_bytes(), MAX_JSON_DEPTH).then(|| serde_json::from_slice::<J>(line.as_bytes()).ok());
+        let Some(mut body) = body.flatten().filter(|b| b["type"].is_string()) else {
+            return Err(USAGE.into());
+        };
         body["id"] = 1.into();
         if !self.app.text(self.sid, body.to_string()) {
             return Err("busy: the hub has no room for another request now".into());
         }
         let mut answer = false;
         loop {
-            let (t, end) = self.recv(Instant::now() + timeout).ok_or_else(|| format!("no answer within {} s", timeout.as_secs()))?;
+            let (t, end) = self.recv(Instant::now() + timeout).ok_or("no answer in time")?;
             // A whole frame other than the result (the session subscribes
             // to nothing: none yet) is skipped; pieces are the result's.
             answer |= !end || t.contains("\"type\":\"result\"");

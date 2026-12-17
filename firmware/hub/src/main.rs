@@ -145,10 +145,9 @@ hub firmware:\r
   link confirm         give the API token to the client waiting for it\r
                        (hub/link/start; as BOOT held 3-10 s)\r
   catalog              trusted definitions-catalog keys (app build)\r
-  api <json>           one request of the WebSocket API, its result printed\r
-                       (hub mode, app build): {"type":"devices/list"}; a stuck\r
-                       device goes with {"type":"devices/remove",\r
-                       "device":"<id>","force":true}\r
+  api <json>           one WebSocket API request (hub mode, app build), e.g.\r
+                       {"type":"devices/list"}, {"type":"devices/remove",\r
+                       "device":"<id>","force":true} (at most 119 characters)\r
 ",
     board_help!()
 );

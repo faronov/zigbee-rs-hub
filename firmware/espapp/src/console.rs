@@ -50,6 +50,7 @@ pub const COMMON_HELP: &str = "\
 /// (`hub_app::local::Local::stream`) through `out` (the console's
 /// writer). For what the web UI cannot do now, e.g. removing a stuck
 /// device.
+#[inline(never)]
 pub fn api(app: Option<&hub_app::App>, words: &[&str], out: &mut dyn FnMut(&str)) -> String {
     let Some(app) = app else {
         return "api: the hub is not running\r\n".into();
@@ -63,8 +64,7 @@ pub fn api(app: Option<&hub_app::App>, words: &[&str], out: &mut dyn FnMut(&str)
 
 /// The help lines of [`api`].
 pub const API_HELP: &str = "\
-  api <json>           one request of the WebSocket API, its result printed:\r
-                       {\"type\":\"devices/list\"}; a stuck device goes with\r
+  api <json>           one WebSocket API request, e.g. {\"type\":\"devices/list\"},\r
                        {\"type\":\"devices/remove\",\"device\":\"<id>\",\"force\":true}\r
 ";
 
