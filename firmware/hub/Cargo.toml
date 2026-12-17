@@ -90,7 +90,8 @@ ezsp = ["remote-radio", "dep:hub-ezsp", "hub-app/ezsp", "hub-link/ezsp"]
 # (`--no-default-features`).
 health-extras = ["app", "hub-app/health-extras", "hub-web/health-extras"]
 # The web UI's Report a problem and Report device support (hub-web
-# `report`, some 2.8 KB): in the 8 MB and 16 MB images, not the 4 MB one.
+# `report`, some 2.8 KB): in the 8 MB and 16 MB images, not the 4 MB one
+# (implied like the health extras: build.rs does not mark it).
 report = ["app", "hub-web/report"]
 # Manual ZCL/Tuya console and frame viewer: in the 8 MB images (its web
 # tab behind the hub's developer mode, Settings › Hub), also buildable for
