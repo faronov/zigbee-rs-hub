@@ -158,11 +158,16 @@ impl<T: ZigbeeTransport> Hub<T> {
         install_codes_only: bool,
         now: Millis,
     ) -> Result<J, ApiError> {
+        // Refused at once when the network is known not to come up by
+        // itself; one still starting (no session yet, not started) goes to
+        // the transport, which holds device traffic for the first
+        // session's decision.
         if duration_s > 0
             && let Some(e) = self
                 .transport
                 .network_info()
                 .and_then(|i| network_not_up(&i))
+            && e.reason() != Some("starting")
         {
             return Err(e);
         }
@@ -343,6 +348,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                 None
             }
             Then::PermitJoin { gp, at, codes_only } => match (r, gp) {
+                // A window for install codes only: INVALID_STATE is "no
+                // code waits" there.
+                (Err(e), _) if codes_only => Some(Err(codes_only_error(e))),
                 // The NCP found its network not up after all (the facts
                 // checked before the request were older).
                 (Err(e), _) if refused_not_up(&e) => Some(Err(self
@@ -350,7 +358,6 @@ impl<T: ZigbeeTransport> Hub<T> {
                     .network_info()
                     .and_then(|i| network_not_up(&i))
                     .unwrap_or_else(not_up))),
-                (Err(e), _) if codes_only => Some(Err(codes_only_error(e))),
                 (Err(e), _) => Some(Err(busy(e))),
                 (Ok(()), Some(d)) => {
                     self.gp_open(u16::from(d), true, false, answer, at);

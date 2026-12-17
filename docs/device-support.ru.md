@@ -814,7 +814,9 @@ Zigbee (`code` `ncp_layout_mismatch`: прошивка собрана для ф�
 `message`, `hint`, `flash_kib`). `network/permit_join` при неподнятой сети
 отказывает, ничего не посылая NCP: `ncp_layout_mismatch` или
 `network_not_up` с `reason` (`no_network` — сети нет, `lost`, `mismatch`,
-`held`, `starting`, `not_up`) и `hint` (что сделать); раньше был `busy` с
+`held`, `not_up`) и `hint` (что сделать); сеть, которая ещё запускается,
+не отклоняется: запрос, как и раньше, ждёт решения первой сессии, а отказ
+NCP тогда называет `starting`; раньше был `busy` с
 сырым статусом NCP. У любой ошибки могут быть `reason` и `hint`; статус NCP
 в сообщении — словами и с номером. `network/reset`, `network/form`,
 `network/adopt`, `network/restore` и `network/import` при `fault` отказывают
