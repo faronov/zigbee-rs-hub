@@ -19,9 +19,11 @@ use crate::fingerprint::Fingerprint;
 use crate::model::*;
 use crate::zcl::ZclType;
 
-/// A `zdef` bytecode expression run on the `zdef` VM.
+/// A `zdef` bytecode expression run on the `zdef` VM, with its
+/// definition's constant pool (shared by the definition's expressions; not
+/// the whole definition, which the entity definitions outlive).
 pub struct ZdefExpr {
-    def: Arc<z::Definition>,
+    consts: Arc<[z::Const]>,
     code: z::Expr,
     /// The first 8 bytes of the definition's content hash (0: none): the
     /// same CBOR decodes to the same constants.
@@ -92,7 +94,7 @@ impl Expression for ZdefExpr {
             .and_then(|o| o.downcast_ref::<ZdefExpr>())
             .is_some_and(|o| {
                 self.code.code() == o.code.code()
-                    && (Arc::ptr_eq(&self.def, &o.def) || (self.of != 0 && self.of == o.of))
+                    && (Arc::ptr_eq(&self.consts, &o.consts) || (self.of != 0 && self.of == o.of))
             })
     }
     fn eval(&self, ctx: &ExprCtx<'_>) -> Value {
@@ -110,7 +112,7 @@ impl Expression for ZdefExpr {
             last: ctx.last,
         };
         let mut vm = Vm::new();
-        match vm.eval_or_null(self.code.code(), &self.def.consts, &inputs, &host) {
+        match vm.eval_or_null(self.code.code(), &self.consts, &inputs, &host) {
             ZValue::Null => Value::Null,
             ZValue::Bool(b) => Value::Bool(b),
             ZValue::Int(i) => Value::Int(i),
@@ -127,14 +129,14 @@ impl Expression for ZdefExpr {
 pub struct AdaptError(pub String);
 
 struct Cx {
-    def: Arc<z::Definition>,
+    consts: Arc<[z::Const]>,
     of: u64,
 }
 
 impl Cx {
     fn expr(&self, e: &z::Expr) -> Expr {
         Arc::new(ZdefExpr {
-            def: self.def.clone(),
+            consts: self.consts.clone(),
             code: e.clone(),
             of: self.of,
         })
@@ -562,7 +564,7 @@ pub fn adapt(
         .and_then(|h| u64::from_str_radix(h.get(..16)?, 16).ok())
         .unwrap_or(0);
     let cx = Cx {
-        def: def.clone(),
+        consts: def.consts.as_slice().into(),
         of,
     };
     let zd = &*def;
@@ -874,6 +876,25 @@ mod tests {
         // Different code is not the same function.
         let c = load(&src.replace("x == 1", "x == 2"));
         assert_ne!(a.entities, c.entities);
+    }
+
+    /// An entity definition's expressions keep their constants, not the
+    /// whole `zdef` definition (its matches, white labels, other entities):
+    /// the engine keeps entity definitions for as long as devices use them.
+    #[test]
+    fn expressions_keep_the_constants_not_the_definition() {
+        let src = "zdef: 1\nid: t/consts\nrevision: 1\nvendor: T\nmodel: M\nmatch: [{model: M}]\n\
+                   entities:\n  - key: mode\n    platform: sensor\n    tuya: [4, value]\n    from: x * 2.5\n";
+        let d = load(src);
+        let z = d.zdef.clone().unwrap();
+        let e = d.entities[0].clone();
+        drop(d);
+        assert_eq!(Arc::strong_count(&z), 1);
+        let from = e.value.transforms.from.as_ref().unwrap();
+        assert_eq!(
+            from.eval(&ExprCtx::with_x(Value::Int(2), &Opts)).as_f64(),
+            Some(5.0)
+        );
     }
 
     /// Text that is not hex where the adapter reads hex (a GP clause's
