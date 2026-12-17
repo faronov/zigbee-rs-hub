@@ -454,6 +454,11 @@ pub const UNITS: &[&str] = &[
     "dBA",
     "pH",
     "m²",
+    // 114..
+    "g/m³",
+    "L/h",
+    "mm/s",
+    "rpm",
 ];
 
 pub fn device_class_code(s: &str) -> Option<u16> {

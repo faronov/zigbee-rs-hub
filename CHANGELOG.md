@@ -10,6 +10,11 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **Definitions can use the units `g/m³`, `L/h`, `mm/s` and `rpm`**
+  (absolute humidity, water flow rate, slide speed and motor speed in
+  Zigbee2MQTT's converters): the zdef unit table gains them at the end, so
+  catalogs that use them still load on older hubs, which show those
+  entities without a unit.
 - **Three boards are field-tested**: a tester's units run hub 0.7.x on
   the SONOFF Zigbee Bridge Pro gen 1 (ZBBridge-P, `zrh-zbbp`), the AVATTO
   GW90-TI (`zrh-gw90`, installed with 0.7.0 and updated online through
