@@ -565,8 +565,8 @@ impl Admin {
     ) -> Vec<String> {
         let fail = |e: ApiError| vec![frame(id, Err(e))];
         let s = ctx.status;
-        if let Some(f) = &s.fault {
-            return fail(crate::transport::fault_error(f));
+        if let Some(e) = crate::transport::fault_refusal(s) {
+            return fail(e);
         }
         if !same {
             if !s.caps.as_ref().is_some_and(|c| c.backup.restore) {

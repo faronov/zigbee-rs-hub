@@ -775,7 +775,7 @@ function renderSNet(){
  if(n.channel&&document.activeElement!=$("#ch"))$("#ch").value=n.channel;
  if(n.tx_power!=null&&document.activeElement!=$("#txp"))$("#txp").value=n.tx_power;txHint();
 }
-$("#chb").onclick=e=>{const c=+$("#ch").value;if(net.state!="up")return toast("No network up");if(c==net.channel)return toast("Already on channel "+c);
+$("#chb").onclick=e=>{const c=+$("#ch").value;if(c==net.channel)return toast("Already on channel "+c);
  if(!confirm("Move the network to channel "+c+"? Routers follow within about 10 s; sleepy devices find it when they next wake up (some only after a rejoin)."))return;
  busy(e.target,act("network/change_channel",{channel:c}).then(r=>toast("Network on channel "+r.channel))).catch(()=>{})};
 // TX power: antenna-referred; the NCP clamps and rounds down to its steps.
@@ -826,7 +826,7 @@ function drawScan(){
   add("text",{x:x+(bw-8)/2,y:156,"text-anchor":"middle","font-weight":c.ch==cur?"bold":""},c.ch);
   if(c.ch==best)add("text",{x:x+(bw-8)/2,y:134-h,"text-anchor":"middle"},"★")});
  $("#es").textContent="";$("#es").append(svg,el("p",{class:"mut"},"Bars: energy per channel (lower is better); orange: under Wi-Fi"+(W.length?" ("+W.join(", ")+")":"")+"; bold: current; ★ recommended."),
-  noNet()?el("button",{class:"p",onclick:e=>busy(e.target,netCreate(best)).catch(()=>{})},"Create network on channel "+best):best!=cur?el("button",{onclick:()=>{$("#ch").value=best;$("#chb").click()}},"Move to channel "+best):"");
+  best!=cur&&!noNet()?el("button",{onclick:()=>{$("#ch").value=best;$("#chb").click()}},"Move to channel "+best):"");
 }
 $("#asb").onclick=()=>{$("#as").textContent="";jobStart("network/active_scan",{},"active_scan").catch(()=>{})};
 // One row per network and channel (the hub keeps the best beacon of each).
