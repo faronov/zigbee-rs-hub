@@ -124,6 +124,29 @@ messages of code that runs with the cache off), measured with
 `CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE`; on the classic ESP32
 gateways about 5 KB of their scarcer internal RAM.
 
+**No panic locations in the constrained images.** `zrh-lite`,
+`zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90`, `zrh-gw03`, `zrh-s3-mg21` and every
+`tbr-hub` image (4 MB, 8 MB, `zrh-pr2`) are built with
+`-Zlocation-detail=none` (their `firmware/*/.cargo/config.toml`): the image
+keeps no source file names and line numbers for Rust panics, about 52 to
+63 KB of flash. A report's `panic` then reads
+`thread 'hub-app' panicked at <redacted>:0:0:` and the message. The
+message, the `backtrace` and the release's ELF still locate the panic:
+`addr2line` on the backtrace's PCs (after the dozen frames of the panic
+machinery) names the function, file and line from the ELF's debug
+information, as above. `zrh-donglem`, `zrh-slzb06` and `zrh-s31hub` keep
+the locations.
+
+**ESP-IDF errors as hex in the 4 MB images.** The 4 MB images (`zrh-lite`,
+`zrh-lite-znp`, `zrh-zbbp`, `zrh-gw03`, `zrh-s3-mg21` and the 4 MB
+`tbr-hub` images) are built without ESP-IDF's table of error names
+(`CONFIG_ESP_ERR_TO_NAME_LOOKUP=n`, about 7 KB). Every image wraps
+`esp_err_to_name` (`firmware/espapp/src/errname.rs`): a code ESP-IDF has
+no name for is shown as hex, in ESP-IDF's log lines and in the hub's error
+texts alike, for example `0x105` for `ESP_ERR_NOT_FOUND`, `-0x1` for
+`ESP_FAIL` and `0x3001` for `ESP_ERR_WIFI_NOT_INIT`. ESP-IDF's `esp_err.h`
+and its components' headers (`ESP_ERR_WIFI_BASE` 0x3000, …) name the code.
+
 ## Thread names
 
 Rust threads are FreeRTOS tasks named after their `std::thread::Builder`

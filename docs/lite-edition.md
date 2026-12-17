@@ -193,6 +193,17 @@ RAM is the same in both:
 `.dram0.data` 15 944 B, `.dram0.bss` 16 656 B, IRAM code 95 147 B
 (`zrh-slzb06`: 16 680 / 17 376 / 95 307).
 
+After 0.7.1 the lite images (`zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`,
+`zrh-gw03`, `zrh-gw90`) are built without Rust panic locations
+(`-Zlocation-detail=none` in each crate's `.cargo/config.toml`, about
+52 to 63 KB per image) and, except `zrh-gw90` (16 MB), without ESP-IDF's
+error names (`CONFIG_ESP_ERR_TO_NAME_LOOKUP=n` in
+`firmware/lite/sdkconfig.defaults`, about 7 KB). A crash report's panic
+then names no file and line, and ESP-IDF errors show as hex codes
+([crash-reports.md](crash-reports.md)). The CI job `size-summary` shows
+every image's app bytes, its headroom and the owners that changed most
+against the base, in the job summary and on the pull request.
+
 ZRHP against ZNP (image bytes by owner, `tools/size-report.py`): the ZNP
 image is **42 128 B smaller**.
 

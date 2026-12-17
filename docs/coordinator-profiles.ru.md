@@ -1,5 +1,5 @@
 [English](coordinator-profiles.md) | **Русский**
-<!-- source: coordinator-profiles.md sha256:dd253e440eb0 -->
+<!-- source: coordinator-profiles.md sha256:2b9db038bf93 -->
 
 # Профили прошивки, бэкенды координатора и матрица функций
 
@@ -353,7 +353,7 @@ S3. Запас на 8 МБ — самый тесный; проход по ра�
 | Сортировки вставками (`hub_vecmap::sort`) для шести коротких срезов вместо driftsort/ipnsort из core | −20 720 |
 | mbedTLS только как клиент TLS, без Wi-Fi Enterprise | −7 360 |
 
-Измерено и не взято: `-Zlocation-detail=none` (−73 472 Б: сообщения о
+Измерено и тогда не взято: `-Zlocation-detail=none` (−73 472 Б: сообщения о
 паниках, в том числе в записи о сбое, потеряли бы файл и строку),
 `CONFIG_ESP_ERR_TO_NAME_LOOKUP=n` (−7 744 Б: ошибки ESP-IDF потеряли бы
 имена), `optimize_for_size` из std (стек, см.
@@ -398,6 +398,20 @@ serde_json для JSON, а не форматтером float из core (`flt2dec
 значений с немногими дробными битами, примерно от 1e9); `{:.N}` совпадает
 с core при `|v| < 1e12` и `N <= 3` (хаб пишет `{:.1}`; дальше — debug
 assertion).
+
+После 0.7.1 образы с малым запасом берут обе экономии, не взятые выше.
+`zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90`, `zrh-gw03`,
+`zrh-s3-mg21` и все образы `tbr-hub` (4 MB, 8 MB, `zrh-pr2`; у них общий
+`firmware/hub/.cargo/config.toml`) собираются без мест паник
+(`-Zlocation-detail=none`, от 52 до 63 КБ на образ). Образы 4 MB к тому же
+собираются без имён ошибок ESP-IDF (`CONFIG_ESP_ERR_TO_NAME_LOOKUP=n`,
+около 7 КБ; `zrh_espapp::errname` показывает код без имени в hex). Тогда
+паника в отчёте о сбое не называет файл и строку; найти её можно по
+сообщению, backtrace и ELF релиза ([crash-reports.md](crash-reports.ru.md)).
+На каждом pull request задание CI `size-summary` (`tools/size-report.py
+--compare` по записям размеров из заданий) показывает для каждого образа
+байты приложения, запас в слоте и владельцев, изменившихся сильнее всего
+относительно базы, — в сводке задания и в одном комментарии к pull request.
 
 Каждый образ определяет PSRAM при загрузке. Образ, собранный для PSRAM и
 не нашедший её, не запускает приложение (на лабораторной плате N4R8 с
