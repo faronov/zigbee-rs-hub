@@ -1282,6 +1282,22 @@ reserved. A hub without WASM support treats any definition that `requires:
 the generic tier on older hubs. Semantics, sandbox limits and signing of
 modules are out of scope here.
 
+### 6.10 Tools
+
+Besides `zdefc` and the web UI's definition editor (14.4),
+[ZHA Quirk Builder](https://github.com/faronov/zha-quirk-builder#zigbee-rs-hub-export),
+a desktop editor for ZHA quirks, exports its projects as definitions:
+**Export → zigbee-rs-hub (.yaml)** turns each attribute mapping into an
+entity with a `zcl` binding (manufacturer code, scaling, rounding,
+limits, enum `map`, reporting), a cluster's skipped Configure Reporting
+into `report: off` and `generic.patch`, and replaced ZHA default entities
+into `generic.exclude`. What has no equivalent here (adding a cluster to
+the descriptor, a bind without reporting, attributes of client clusters)
+is listed as a warning and left out. The file is validated against
+`schema/zdef-v1.schema.json` and, with `zdefc` installed, compiled; it is
+uploaded as a user definition from the builder (`definitions/upload`) or
+from the web UI's Catalog page.
+
 ---
 
 ## 7. Expression language
