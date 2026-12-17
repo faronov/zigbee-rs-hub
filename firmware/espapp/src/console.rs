@@ -10,6 +10,9 @@
 //! - `link confirm`: the API token to the client waiting for it
 //!   (`hub/link/start`), as the board's button held 3–10 s.
 //!
+//! - `api <json>`: one request of the hub's API ([`api`]; the gateways'
+//!   and the S3 hub's consoles, the S31's has its own).
+//!
 //! The firmware keeps its own commands ([`run`]'s `command`) and answers
 //! these with [`common`] first. The other consoles still have their own
 //! copies (their images keep their bytes); they can move onto this module.
@@ -38,6 +41,31 @@ pub const COMMON_HELP: &str = "\
   token                the API token (WebSocket API, web UI, Home Assistant)\r
   link confirm         give the API token to the client waiting for it\r
                        (hub/link/start; as the button held 3-10 s)\r
+";
+
+/// `api <json>` (the words joined again with single spaces: the console
+/// splits at whitespace): one request of the hub's API in a trusted
+/// session, the console's owner trust (`token` prints the API token); its
+/// result frame is printed as the hub renders it, a list piece by piece
+/// (`hub_app::local::Local::stream`) through `out` (the console's
+/// writer). For what the web UI cannot do now, e.g. removing a stuck
+/// device.
+pub fn api(app: Option<&hub_app::App>, words: &[&str], out: &mut dyn FnMut(&str)) -> String {
+    let Some(app) = app else {
+        return "api: the hub is not running\r\n".into();
+    };
+    let timeout = std::time::Duration::from_secs(60);
+    match crate::local::Local::open(app).and_then(|mut l| l.stream(&words.join(" "), timeout, out)) {
+        Ok(()) => "\r\n".into(),
+        Err(e) => format!("api: {e}\r\n"),
+    }
+}
+
+/// The help lines of [`api`].
+pub const API_HELP: &str = "\
+  api <json>           one request of the WebSocket API, its result printed:\r
+                       {\"type\":\"devices/list\"}; a stuck device goes with\r
+                       {\"type\":\"devices/remove\",\"device\":\"<id>\",\"force\":true}\r
 ";
 
 /// Writes `s` to the console (stdout: the USB-Serial-JTAG driver once
