@@ -79,6 +79,17 @@ install instructions and the list of merged pull requests. A pre-release
   change to the API.
 ### Fixes
 
+- **ZNP hubs (HMG-01 Plus, GW90-TI, ZBBridge Pro): a network backup no
+  longer takes the heap's last 20 KB.** The backup (Home Assistant takes
+  one 2 minutes after devices joined) read the Z-Stack address manager,
+  TCLK and APS key tables whole into RAM: 285 + 200 + 200 entries on
+  Koenkk's builds, about 20 KB on the ESP32 next to the job's 12 KiB
+  stack, while the devices were still being interviewed (a lite hub with
+  five devices pairing reported 3 KiB free at its lowest). The import of the NCP's devices at every session start read the
+  address manager whole too. Both now read an entry at a time and keep
+  only the devices' entries (31 → 8 KB for the backup, measured on the
+  host; `docs/lite-edition.md`, "Peaks of the ZNP image").
+
 - **ESP32-S31 hub (development only): a removed device no longer stays a
   child of the in-process NCP.** `devices/remove` asks the NCP to remove
   the device (`NWK_REMOVE_DEVICE`), which the in-process zigbee-rs NCP now
