@@ -46,7 +46,7 @@ pub const RTS_PIN: i32 = board::RTS_TO_H2;
 pub const CTS_PIN: i32 = board::CTS_FROM_H2;
 /// RTS is deasserted when the 128-byte RX FIFO holds this many bytes.
 const RX_FLOW_THRESHOLD: u8 = 100;
-/// Flow control at boot; R19/R20 are fitted on the hwlab board (see README),
+/// Flow control at boot; R19/R20 are fitted on the hwlab board (see docs/thread-br-board.md),
 /// the PR2's lines are its own.
 pub const DEFAULT_FLOW: bool = FLOW_WIRED;
 

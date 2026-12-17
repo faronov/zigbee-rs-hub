@@ -1,4 +1,4 @@
-//! The setup access point (README "Setup without a network",
+//! The setup access point (docs/setup.md "Setup without a network",
 //! docs/lite-edition.md): when a hub with no network opens its own Wi-Fi
 //! access point with a setup page ([`ApPolicy`]), and the physical proof
 //! that guards what the page may do through it ([`Proof`]).

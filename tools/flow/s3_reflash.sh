@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Button-free S3 reflash (README "Flashing the S3"): hand the USB PHY back to
+# Button-free S3 reflash (docs/thread-br-board.md "Flashing the S3"): hand the USB PHY back to
 # USB-Serial-JTAG, take hwlab's guard backup, program the app partition of
 # the table on the device (the hub's ota_0; SLOT safeboot: the updater).
 # Booting the new image needs the USJ RTS reset (hwlab uart plugin, MCP)

@@ -306,7 +306,7 @@ Wi-Fi change), and never opens again in that boot once one had: a hub
 whose Wi-Fi drops later keeps trying the station, without an access
 point, until a restart. `setup off` (Ethernet only) keeps it closed;
 `setup` on the console says where it stands. Details:
-[README](../README.md#setup-without-a-network).
+[Setup without a network](setup.md#setup-without-a-network).
 
 **The hub's name.** On the LAN the hub answers multicast DNS as
 `zrh-<board>-xxxx.local` (the setup access point's SSID in lower case)
@@ -321,7 +321,7 @@ hold the button 3–10 s within a minute (the LED blinks fast once held
 long enough) and the page gets the token; `link confirm` on the console
 does the same. Never through the setup access point, and only for a
 client on the hub's own subnet, a browser there only from the hub's own
-page ([README](../README.md#setup-without-a-network)): from another
+page ([Setup without a network](setup.md#setup-without-a-network)): from another
 subnet or VLAN read the token on the console.
 
 **Improv Serial.** The console answers Improv Serial (115 200 Bd, the

@@ -569,7 +569,7 @@ The page takes the token by itself (`hub/link/start`, API 1.12). It works
 from a browser on the hub's own subnet: a browser on another VLAN gets
 `forbidden`, and then `token` on the console is the way. Home Assistant
 on the same subnet gets the token with the same button hold
-(README, "The API token without the console").
+([The API token without the console](setup.md#the-api-token-without-the-console-link-button)).
 
 **Without Ethernet**, 30 s after boot the hub opens the setup access
 point `zrh-eachen-zb-gw03-XXXX`:
