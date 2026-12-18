@@ -6443,7 +6443,7 @@
     ]
    },
    "matter/config/set": {
-    "description": "Matter bridge settings",
+    "description": "Matter bridge settings (applied at the next start)",
     "type": "object",
     "properties": {
      "id": {
@@ -6452,6 +6452,9 @@
      },
      "type": {
       "const": "matter/config/set"
+     },
+     "enabled": {
+      "type": "boolean"
      }
     },
     "required": [
