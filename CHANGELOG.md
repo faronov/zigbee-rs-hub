@@ -223,6 +223,39 @@ install instructions and the list of merged pull requests. A pre-release
   network the NCP reports up later (a formation whose confirmation came
   late) gets its channel and becomes the hub's, as a formed one; one that
   may have run is never dropped.
+- **IAS zones that wait to be enrolled stay on the network** (an OSRAM
+  SMART+ Motion Sensor, a CentraLite design, never finished its interview:
+  it left and joined again every few minutes). Such a zone sends no Zone
+  Enroll Request: it waits for an unsolicited Zone Enroll Response and
+  leaves the network when none comes soon after it joined. The hub now
+  enrolls IAS zones first in their configure, before binds and reporting:
+  the IAS_CIE_Address write, then, once that succeeded, a Zone Enroll
+  Response (success, the zone's ID), as zigbee-herdsman does (a Zone
+  Enroll Request is still answered too). The enrollment stays first when
+  the write is retried (a sleeping zone missed it) and when a zone that
+  left the network joins again: it is enrolled again at once, a request
+  still waiting for its previous address dropped (its binds and reporting
+  stay). The
+  zone's lookup for its CIE (Match_Desc_req for an IAS Zone client) was
+  already answered on every backend by the radio's stack from the hub
+  endpoint, which lists IAS Zone as a client cluster; the simulated
+  Z-Stack, EmberZNet and zigbee-rs NCPs now answer it too, and a suite run
+  on every backend covers the lookup, the enrollment and the zone's
+  alarm.
+- **IAS zone IDs are stable and unique** (#345). A zone's ID came from the
+  device's position among all devices: pairing or removing any device
+  could move it, and the endpoints of a device with two zones had the
+  same one. Each zone endpoint now gets the lowest ID no other zone of the
+  hub has, kept in the device's record (also readable by earlier builds)
+  and used for every Zone Enroll Response; a removed device frees its
+  IDs. Zones paired before get theirs when the records are loaded and are
+  enrolled with it at their next configure (the auto-enroll above). With
+  all 255 IDs taken a zone is answered Too Many Zones.
+- **A definition's IAS zone alarm is not shown twice.** Under a definition
+  that maps an IAS zone's ZoneStatus (the OSRAM SMART+ Motion Sensor's
+  `occupancy`, a door sensor's `contact`), the generic entity the zone
+  type names on that endpoint (`motion` …) is no longer added beside it;
+  the generic `tamper` and `battery_low` stay.
 
 - **ESP32-S31 hub (development only): a removed device no longer stays a
   child of the in-process NCP.** `devices/remove` asks the NCP to remove

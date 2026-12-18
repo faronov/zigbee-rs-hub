@@ -111,6 +111,12 @@ pub struct SimState {
     pub trace: Option<Vec<(u16, Vec<u8>)>>,
     /// Host endpoints registered this boot.
     pub endpoints: Vec<u8>,
+    /// Their descriptors `(endpoint, profile, input clusters, output
+    /// clusters)`: the NCP's ZDO server answers `Match_Desc_req` with them.
+    pub endpoint_descs: Vec<(u8, u16, Vec<u16>, Vec<u16>)>,
+    /// The ZDO responses the NCP's ZDO server sent devices on its own:
+    /// `(destination, cluster, ASDU)`.
+    pub zdo_answers: Vec<(u16, u16, Vec<u8>)>,
     /// Slot images `(version, sha256)`; index = slot.
     pub slots: [(u32, [u8; 32]); 2],
     /// Running slot.
@@ -477,6 +483,8 @@ impl SimNcp {
             requests: Vec::new(),
             trace: None,
             endpoints: Vec::new(),
+            endpoint_descs: Vec::new(),
+            zdo_answers: Vec::new(),
             slots: [(0x0001_0000, [0x11; 32]), (0, [0; 32])],
             running: 0,
             trial: false,
@@ -626,6 +634,9 @@ impl SimNcp {
     /// payload, as if the network produced it (indications, joins, GP
     /// frames).
     pub fn inject_event(&self, msg_id: u16, payload: Vec<u8>) {
+        if msg_id == ids::EVT_APS_DATA_INDICATION {
+            self.zdo_server(&payload);
+        }
         let authorized = (msg_id == ids::EVT_DEVICE_JOINED && self.with(|s| s.authorize))
             .then(|| <zigbee_zrhp::msg::network::EvtDeviceJoined as zigbee_zrhp::codec::Wire>::read(&mut zigbee_zrhp::codec::Reader::new(&payload)).ok())
             .flatten()
@@ -642,6 +653,51 @@ impl SimNcp {
         if let Some(b) = authorized {
             q.push((ids::EVT_DEVICE_AUTHORIZED, b));
         }
+    }
+
+    /// The NCP's ZDO server (zigbee-rs `handle_match_desc_req`): a
+    /// `Match_Desc_req` about the NCP (or a broadcast address) gets the host
+    /// endpoints with the profile and an input cluster among the input
+    /// clusters asked for or an output cluster among the output ones;
+    /// nothing when none matches (only broadcast requests are modelled).
+    fn zdo_server(&self, indication: &[u8]) {
+        use zigbee_zrhp::msg::data::EvtApsDataIndication;
+        let Ok(i) = <EvtApsDataIndication as zigbee_zrhp::codec::Wire>::read(&mut zigbee_zrhp::codec::Reader::new(indication)) else {
+            return;
+        };
+        let p = i.asdu.0;
+        if i.profile != 0 || i.dst_ep != 0 || i.cluster != 0x0006 {
+            return;
+        }
+        let list = |at: usize| -> Option<(Vec<u16>, usize)> {
+            let n = usize::from(*p.get(at)?);
+            let b = p.get(at + 1..at + 1 + 2 * n)?;
+            Some((b.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(), at + 1 + 2 * n))
+        };
+        let parsed = (|| {
+            let aoi = u16::from_le_bytes([*p.get(1)?, *p.get(2)?]);
+            let profile = u16::from_le_bytes([*p.get(3)?, *p.get(4)?]);
+            let (ins, at) = list(5)?;
+            let (outs, _) = list(at)?;
+            Some((p[0], aoi, profile, ins, outs))
+        })();
+        let Some((tsn, aoi, profile, ins, outs)) = parsed else { return };
+        if aoi != 0x0000 && aoi < 0xFFFC {
+            return;
+        }
+        self.with(|s| {
+            let eps: Vec<u8> = s
+                .endpoint_descs
+                .iter()
+                .filter(|(_, pr, i, o)| *pr == profile && (ins.iter().any(|c| i.contains(c)) || outs.iter().any(|c| o.contains(c))))
+                .map(|d| d.0)
+                .collect();
+            if !eps.is_empty() {
+                let mut rsp = vec![tsn, 0x00, 0x00, 0x00, eps.len() as u8];
+                rsp.extend_from_slice(&eps);
+                s.zdo_answers.push((i.src_nwk, 0x8006, rsp));
+            }
+        });
     }
 
     /// `src` reaches the NCP through `relays` (Route Record order: the
@@ -768,6 +824,7 @@ impl SimNcp {
             }
         }
         s.endpoints.clear();
+        s.endpoint_descs.clear();
         s.held_confirms.clear();
         s.indirect.clear();
         s.drop_install_keys();
@@ -1353,6 +1410,11 @@ impl SimNcp {
             }
             ids::NWK_ADD_ENDPOINT => {
                 s.endpoints.push(m.payload.first().copied().unwrap_or(0));
+                if let Ok(e) = m.decode::<zigbee_zrhp::msg::network::NwkAddEndpoint>() {
+                    // A registered endpoint with the same number is replaced.
+                    s.endpoint_descs.retain(|d| d.0 != e.ep);
+                    s.endpoint_descs.push((e.ep, e.profile, e.in_clusters.iter().collect(), e.out_clusters.iter().collect()));
+                }
                 status(Status::Success)
             }
             ids::APS_DATA_REQUEST => {

@@ -33,6 +33,23 @@ fn client_cluster(fp: &Fingerprint, ep: u8, cluster: u16) -> bool {
         .is_some_and(|e| e.out_clusters.contains(&cluster) && !e.in_clusters.contains(&cluster))
 }
 
+/// The configure key of the IAS_CIE_Address write of endpoint `ep`.
+pub(crate) fn ias_cie_key(ep: u8, coordinator: u64) -> String {
+    format!("write:{ep}:0500:-:0010={coordinator:016x}")
+}
+
+/// A configure key of IAS enrollment: the IAS_CIE_Address write or the
+/// Zone Enroll Response.
+pub(crate) fn ias_enroll_key(key: &str) -> bool {
+    key.starts_with("enroll:") || (key.starts_with("write:") && key.contains(":0500:-:0010="))
+}
+
+/// Forgets the results of `d`'s IAS enrollment ops: they run again.
+#[inline(never)]
+pub(crate) fn forget_enrollment(d: &mut Device) {
+    d.k_mut().configure_done.retain(|k, _| !ias_enroll_key(k));
+}
+
 pub(crate) fn first_ep_with(fp: &Fingerprint, cluster: u16) -> u8 {
     let app = fp.endpoints.iter().filter(|e| e.profile != PROFILE_GP);
     app.clone()
@@ -76,6 +93,33 @@ pub fn build_ops(
                 mfr: None,
                 attrs,
             },
+        );
+    }
+    // IAS enrollment first (zigbee-herdsman enrolls during the interview):
+    // many zones leave the network when they are not enrolled soon after
+    // joining. The CIE address, then the auto-enroll Zone Enroll Response
+    // (a zone that waits for one sends no Zone Enroll Request), before the
+    // reads of ZoneState/ZoneType.
+    for epd in fp
+        .endpoints
+        .iter()
+        .filter(|e| e.in_clusters.contains(&cl::IAS_ZONE))
+    {
+        push(
+            &mut ops,
+            ias_cie_key(epd.ep, coordinator),
+            OpKind::Write {
+                ep: epd.ep,
+                cluster: cl::IAS_ZONE,
+                mfr: None,
+                attr: 0x0010,
+                value: TypedValue::uint(ZclType::IEEE, coordinator),
+            },
+        );
+        push(
+            &mut ops,
+            format!("enroll:{}", epd.ep),
+            OpKind::Enroll { ep: epd.ep },
         );
     }
     // Reporting configs by (ep, cluster, mfr).
@@ -236,24 +280,6 @@ pub fn build_ops(
                 },
             );
         }
-    }
-    // IAS enrollment: CIE address before the reads of ZoneState/ZoneType.
-    for epd in fp
-        .endpoints
-        .iter()
-        .filter(|e| e.in_clusters.contains(&cl::IAS_ZONE))
-    {
-        push(
-            &mut ops,
-            format!("write:{}:0500:-:0010={coordinator:016x}", epd.ep),
-            OpKind::Write {
-                ep: epd.ep,
-                cluster: cl::IAS_ZONE,
-                mfr: None,
-                attr: 0x0010,
-                value: TypedValue::uint(ZclType::IEEE, coordinator),
-            },
-        );
     }
     for ((ep, cluster, mfr), attrs) in reads {
         if cluster == cl::TUYA {
@@ -665,6 +691,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             });
         }
         let queued: Vec<String> = d.configure.queue.iter().map(|o| o.key.clone()).collect();
+        // IAS enrollment goes first, also when it is retried (a write the
+        // sleeping zone never got) or redone (a zone that left): behind the
+        // binds and reporting of a sleepy zone it would come minutes late,
+        // after the zone left the network again.
+        let mut ias = Vec::new();
         for op in ops {
             let done = d.k().configure_done.get(op.key.as_str()).copied();
             if done == Some(true) || queued.contains(&op.key) {
@@ -675,7 +706,14 @@ impl<T: ZigbeeTransport> Hub<T> {
                 d.k_mut().configure_done.insert(Sym::from(op.key), true);
                 continue;
             }
-            d.configure.queue.push_back(op);
+            if ias_enroll_key(&op.key) {
+                ias.push(op);
+            } else {
+                d.configure.queue.push_back(op);
+            }
+        }
+        for op in ias.into_iter().rev() {
+            d.configure.queue.push_front(op);
         }
         configured(d);
         if let Some(t) = &d.resolution.tuya {
@@ -786,6 +824,31 @@ impl<T: ZigbeeTransport> Hub<T> {
                         continue;
                     }
                     self.send_zcl(id, ep, cluster, f, purpose, now);
+                }
+                OpKind::Enroll { ep } => {
+                    // Without the CIE address the zone has nowhere to send:
+                    // retried with the write.
+                    let cie = ias_cie_key(ep, self.cfg.coordinator_ieee);
+                    let written = self
+                        .devices
+                        .get(id)
+                        .is_some_and(|d| d.k().configure_done.get(cie.as_str()) == Some(&true));
+                    if !written {
+                        self.configure_result(id, &key, false, "NO_CIE_ADDRESS".into(), now);
+                        continue;
+                    }
+                    let zone = self.zone_id(id, ep);
+                    let f = Self::enroll_rsp(self.next_zcl_tsn(), zone);
+                    self.send_zcl(id, ep, cl::IAS_ZONE, f, Purpose::None, now);
+                    // Too Many Zones is not tried again before the zone
+                    // joins again after a leave or a reconfigure.
+                    let status = if zone.is_some() {
+                        "SENT"
+                    } else {
+                        "TOO_MANY_ZONES"
+                    };
+                    self.configure_result(id, &key, true, status.into(), now);
+                    continue;
                 }
                 OpKind::Group { .. } if self.group_table_full => {
                     self.configure_result(id, &key, false, "TABLE_FULL".into(), now);
