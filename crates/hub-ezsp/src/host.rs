@@ -515,7 +515,11 @@ impl<T: Transport, C: Clock> EzspHost<T, C> {
     /// [`start`](Self::start) with a short reset budget: one RSTACK wait of
     /// `rstack_timeout_ms`, `reset_retries` resets more (a probe of another
     /// line rate). The configured budget applies again afterwards.
-    pub fn start_probe(&mut self, rstack_timeout_ms: u32, reset_retries: u8) -> Result<NcpInfo, HostError> {
+    pub fn start_probe(
+        &mut self,
+        rstack_timeout_ms: u32,
+        reset_retries: u8,
+    ) -> Result<NcpInfo, HostError> {
         let (t, r) = self.ash.set_reset_budget(rstack_timeout_ms, reset_retries);
         let res = self.start();
         self.ash.set_reset_budget(t, r);

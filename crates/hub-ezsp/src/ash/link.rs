@@ -420,7 +420,11 @@ impl Ash {
 
     /// Sets how long a reset waits for RSTACK and how often it is sent
     /// again; returns the previous values.
-    pub(crate) fn set_reset_budget(&mut self, rstack_timeout_ms: u32, reset_retries: u8) -> (u32, u8) {
+    pub(crate) fn set_reset_budget(
+        &mut self,
+        rstack_timeout_ms: u32,
+        reset_retries: u8,
+    ) -> (u32, u8) {
         let old = (self.cfg.rstack_timeout_ms, self.cfg.reset_retries);
         self.cfg.rstack_timeout_ms = rstack_timeout_ms.max(1);
         self.cfg.reset_retries = reset_retries;

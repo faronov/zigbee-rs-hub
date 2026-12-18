@@ -2871,7 +2871,11 @@ fn rate_rig(ncp_baud: u32, probe: bool) -> (Rig, Arc<SimRate>) {
     sim.set_pace(Some(PACE));
     sim.set_ncp_baud(ncp_baud);
     sim.set_host_baud(115_200);
-    let rate = Arc::new(SimRate { sim: sim.clone(), set: Mutex::new(Vec::new()), found: Mutex::new(Vec::new()) });
+    let rate = Arc::new(SimRate {
+        sim: sim.clone(),
+        set: Mutex::new(Vec::new()),
+        found: Mutex::new(Vec::new()),
+    });
     let mut o = opts();
     o.host.ash.rstack_timeout_ms = 500;
     o.host.ash.reset_retries = 0;
@@ -2881,9 +2885,18 @@ fn rate_rig(ncp_baud: u32, probe: bool) -> (Rig, Arc<SimRate>) {
         o.line_rate = Some(rate.clone());
     }
     let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
-    let backend = BackendConfig { endpoints: vec![hub_endpoint()] };
+    let backend = BackendConfig {
+        endpoints: vec![hub_endpoint()],
+    };
     let (coord, admin) = EzspCoordinator::start(transport, clock, o, backend, q.clone()).unwrap();
-    let rig = Rig { sim, coord: Some(coord), admin, q, log: Vec::new(), ids: Vec::new() };
+    let rig = Rig {
+        sim,
+        coord: Some(coord),
+        admin,
+        q,
+        log: Vec::new(),
+        ids: Vec::new(),
+    };
     (rig, rate)
 }
 
@@ -2892,8 +2905,14 @@ fn rate_rig(ncp_baud: u32, probe: bool) -> (Rig, Arc<SimRate>) {
 /// comes up at the NCP's, reports it and keeps it.
 #[test]
 fn an_ncp_at_another_rate_is_found_and_its_rate_kept() {
-    assert_eq!(candidate_rates(115_200, 115_200), [115_200, 230_400, 460_800, 921_600]);
-    assert_eq!(candidate_rates(921_600, 115_200), [921_600, 115_200, 230_400, 460_800]);
+    assert_eq!(
+        candidate_rates(115_200, 115_200),
+        [115_200, 230_400, 460_800, 921_600]
+    );
+    assert_eq!(
+        candidate_rates(921_600, 115_200),
+        [921_600, 115_200, 230_400, 460_800]
+    );
     let (mut rig, rate) = rate_rig(921_600, true);
     let from = rig.log.len();
     rig.until("session up", |l| l[from..].iter().any(|e| up(e).is_some()));

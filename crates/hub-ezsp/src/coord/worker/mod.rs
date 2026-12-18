@@ -1337,7 +1337,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.times = SessionTimes::default();
         let t0 = self.now();
         let started = match self.host.start() {
-            Err(HostError::ResetTimeout) if self.opts.line_rate.is_some() && self.opts.rates.len() > 1 => {
+            Err(HostError::ResetTimeout)
+                if self.opts.line_rate.is_some() && self.opts.rates.len() > 1 =>
+            {
                 self.probe_rates()
             }
             other => other,
@@ -1382,7 +1384,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         };
         let current = self.opts.baud;
         let t0 = self.now();
-        for rate in self.opts.rates.clone().into_iter().filter(|r| *r != current) {
+        for rate in self
+            .opts
+            .rates
+            .clone()
+            .into_iter()
+            .filter(|r| *r != current)
+        {
             if !lr.set(rate) {
                 continue;
             }
@@ -1399,7 +1407,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 Err(e) => debug!("ezsp: {rate} Bd: {e}"),
             }
         }
-        info!("ezsp: no answer at {:?} Bd either; back to {current} Bd", self.opts.rates);
+        info!(
+            "ezsp: no answer at {:?} Bd either; back to {current} Bd",
+            self.opts.rates
+        );
         lr.set(current);
         Err(HostError::ResetTimeout)
     }
