@@ -209,18 +209,26 @@ fn tuya_trv_me167() {
 
     // mcuSyncTime: answered with seconds since 2000 (utc, local).
     let s = sim.dev(TRV).clone();
-    hub.on_aps_indication(
-        s.zcl(
-            1,
-            0xEF00,
-            crate::zcl::FrameType::Cluster,
-            None,
-            0x21,
-            cmd::MCU_SYNC_TIME,
-            vec![0x00, 0x01],
-        ),
-        T0 + 6000,
+    std::sync::Arc::make_mut(&mut hub.device_mut(id).unwrap().resolution)
+        .tuya
+        .as_mut()
+        .unwrap()
+        .force_time_sync_s = Some(3600);
+    let sync = s.zcl(
+        2,
+        0xEF00,
+        crate::zcl::FrameType::Cluster,
+        None,
+        0x21,
+        cmd::MCU_SYNC_TIME,
+        vec![0x00, 0x01],
     );
+    hub.cfg.clock.synced = false;
+    hub.on_aps_indication(sync.clone(), T0 + 5000);
+    assert!(hub.transport.aps().is_empty(), "uptime is not UTC");
+    hub.cfg.clock.synced = true;
+    hub.on_aps_indication(sync, T0 + 6000);
+    assert_eq!(hub.transport.aps().len(), 1, "no second forced time push");
     let a = hub
         .transport
         .aps()
@@ -229,6 +237,7 @@ fn tuya_trv_me167() {
         .unwrap()
         .clone();
     let f = crate::zcl::ZclFrame::parse(&a.payload).unwrap();
+    assert_eq!(a.dst_ep, 2);
     assert_eq!(f.header.cmd, cmd::MCU_SYNC_TIME);
     let utc = u32::from_be_bytes(f.payload[2..6].try_into().unwrap());
     assert_eq!(&f.payload[..2], &[0x08, 0x00]);
@@ -274,7 +283,7 @@ fn tuya_trv_me167() {
     );
     assert_eq!(recs[4].status, crate::zcl::Status::UNSUPPORTED_ATTRIBUTE);
     hub.transport.take();
-    // mcuGatewayConnectionStatus: connected.
+    // The first two bytes identify the request, not the length of the reply.
     hub.on_aps_indication(
         s.zcl(
             1,
@@ -283,7 +292,7 @@ fn tuya_trv_me167() {
             None,
             0x22,
             cmd::MCU_GATEWAY_CONNECTION_STATUS,
-            vec![0x00, 0x05],
+            vec![0x2A, 0x05],
         ),
         T0 + 7000,
     );
@@ -296,8 +305,22 @@ fn tuya_trv_me167() {
         .clone();
     assert_eq!(
         &a.payload[2..],
-        &[cmd::MCU_GATEWAY_CONNECTION_STATUS, 0x01, 0x00, 0x01]
+        &[cmd::MCU_GATEWAY_CONNECTION_STATUS, 0x2A, 0x05, 0x01]
     );
+    hub.transport.take();
+    hub.on_aps_indication(
+        s.zcl(
+            1,
+            0xEF00,
+            crate::zcl::FrameType::Cluster,
+            None,
+            0x23,
+            cmd::MCU_GATEWAY_CONNECTION_STATUS,
+            vec![0x2A],
+        ),
+        T0 + 8000,
+    );
+    assert!(!hub.transport.aps().iter().any(|a| a.cluster == 0xEF00));
 }
 
 #[test]

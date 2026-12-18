@@ -124,7 +124,7 @@ fn get(n: &EspNvs<NvsDefault>, key: &str) -> Option<String> {
 
 /// The running image's version as its app description has it
 /// (`tbr-hub-0.5.0`, `zrh-lite-znp-0.5.1`).
-fn app_version() -> &'static str {
+pub(crate) fn app_version() -> &'static str {
     static V: OnceLock<String> = OnceLock::new();
     V.get_or_init(|| {
         let d = unsafe { &*sys::esp_app_get_description() };

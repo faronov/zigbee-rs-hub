@@ -1,5 +1,5 @@
 [English](matter-bridge.md) | **Русский**
-<!-- source: matter-bridge.md sha256:bbf5d579fd5f -->
+<!-- source: matter-bridge.md sha256:ddeb9572f6ae -->
 
 # Мост Matter (экспериментально)
 
@@ -252,7 +252,8 @@ open`, веб-интерфейс «Open pairing»; так же добавляе�
 создаёт link-local адрес станции, как только она поднимается; SLAAC
 добавляет маршрутизируемый адрес там, где роутер объявляет префикс.
 
-Собственный mDNS-ответчик хаба (`<host>.local`, `_http._tcp`) и ответчик
+Собственный mDNS-ответчик хаба (`<host>.local`, `_http._tcp`,
+`_zigbee-rs-hub._tcp`) и ответчик
 rs-matter делят UDP 5353: у обоих сокетов `SO_REUSEADDR`, и lwIP
 (`LWIP_SO_REUSE_RXTOALL`) отдаёт каждый multicast-пакет обоим.
 

@@ -525,7 +525,7 @@ fn generic_remote_events_and_poll_control() {
         .find(|a| a.cluster == 0x0020)
         .cloned()
         .unwrap();
-    assert_eq!(&a.payload[1..], &[14, 0x00, 0x00, 0x28, 0x00]);
+    assert_eq!(&a.payload[1..], &[14, 0x00, 0x00, 0x00, 0x00]);
 }
 
 #[test]

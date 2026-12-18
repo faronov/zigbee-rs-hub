@@ -58,7 +58,7 @@ embedded-storage = "0.3"
 # The NCP's idle wait (esp-idf-radio's `time-driver` is the image's only
 # embassy-time driver: esp-idf-svc's `embassy-time-driver` stays off).
 embassy-time = { version = "0.4", default-features = false }
-zrh-espapp = { path = "../espapp", features = ["app", "catalog-full"] }
+zrh-espapp = { path = "../espapp", features = ["app", "catalog-full", "api-mdns"] }
 serde_json = "1"
 log = "0.4"
 

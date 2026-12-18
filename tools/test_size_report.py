@@ -1,8 +1,10 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 spec = importlib.util.spec_from_file_location("size_report", Path(__file__).with_name("size-report.py"))
@@ -84,6 +86,21 @@ class SizeReportTests(unittest.TestCase):
             (Path(d) / "junk.json").write_text("not json")
             self.assertEqual(report.load_records(d), {"zrh-lite": r})
             self.assertEqual(report.load_records(None), {})
+
+    def test_saved_owners_stand_in_for_the_build_dir(self):
+        # A build dir with one component archive and a fake `nm` that lists one symbol per archive.
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as d:
+            build = Path(d, "build")
+            (build / "esp-idf" / "esp-mqtt").mkdir(parents=True)
+            (build / "esp-idf" / "esp-mqtt" / "libesp-mqtt.a").write_bytes(b"!<arch>\n")
+            (build / "CMakeCache.txt").write_text("IDF_TARGET:STRING=esp32s3\n")
+            nm = Path(d, "xtensa-esp32s3-elf-nm")
+            nm.write_text("#!/bin/sh\necho '00000000 T esp_mqtt_client_init'\n")
+            nm.chmod(0o755)
+            out = Path(d, "owners.json")
+            with mock.patch.object(report, "NM", str(nm)), mock.patch.object(sys, "argv", ["size-report.py", "--save-owners", str(out), str(build)]):
+                self.assertEqual(report.main(), 0)
+            self.assertEqual(report.load_owners(out), ("esp32s3", {"esp_mqtt_client_init": "esp-mqtt"}))
 
 
 if __name__ == "__main__":

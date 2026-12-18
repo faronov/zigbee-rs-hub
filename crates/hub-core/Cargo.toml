@@ -17,6 +17,11 @@ default = []
 # it: images of other coordinator backends link no ZRHP code).
 zrhp = ["dep:zigbee-zrhp"]
 std = ["zigbee-zrhp?/std"]
+# The mDNS responder (`dns::Mdns`) offers the hub's WebSocket API as
+# `<host>._zigbee-rs-hub._tcp.local` (Home Assistant's discovery) and
+# leaves out the answers a query already knows (RFC 6762 7.1): in every
+# image but zrh-gw03 (firmware/espapp `api-mdns`).
+mdns-api = []
 
 [dev-dependencies]
 # The simulated ROM loader's SPI_FLASH_MD5 (the firmware uses the chip's ROM MD5).

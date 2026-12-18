@@ -69,6 +69,11 @@ lite = []
 lite-znp = ["lite"]
 # `lite-ezsp`: those of its EZSP image (`Resources::LITE_EZSP`).
 lite-ezsp = ["lite"]
+# The WebSocket API offered by mDNS as `<host>._zigbee-rs-hub._tcp.local`
+# (`names`; Home Assistant's discovery), next to the web UI's
+# `_http._tcp`: in every image but zrh-gw03 (about 2 KB of flash it has
+# not got to spare).
+api-mdns = ["app", "hub-core/mdns-api"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp_coredump_enable_to_flash)", "cfg(esp_idf_mbedtls_custom_mem_alloc)", "cfg(esp_idf_esp_wifi_softap_support)", "cfg(esp_idf_lwip_dhcps_add_dns)", "cfg(esp_idf_httpd_ws_post_handshake_cb_support)", "cfg(esp_idf_esp_console_usb_serial_jtag)", "cfg(esp_idf_version_at_least_6_0_0)"] }

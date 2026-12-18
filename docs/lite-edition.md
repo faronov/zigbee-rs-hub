@@ -321,7 +321,10 @@ point, until a restart. `setup off` (Ethernet only) keeps it closed;
 
 **The hub's name.** On the LAN the hub answers multicast DNS as
 `zrh-<board>-xxxx.local` (the setup access point's SSID in lower case)
-with its web UI as the `_http._tcp` service, and its DHCP clients send
+with its web UI as the `_http._tcp` service and its API as
+`_zigbee-rs-hub._tcp` (Home Assistant finds it; not zrh-gw03:
+[device-support 15](device-support.md#15-boundary-to-a-home-assistant-integration)),
+and its DHCP clients send
 the same host name (routers list it). One UDP socket, the group joined on
 the interface with an address, answered by the network thread between
 its turns: no task, no ESP-IDF mDNS component.

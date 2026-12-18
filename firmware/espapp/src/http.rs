@@ -24,6 +24,7 @@ pub fn close_after(req: *mut esp_idf_svc::sys::httpd_req_t) {
 
 /// The server of a running app: page, modules, web tools, `/api`.
 pub fn api_server(app: App) -> Result<EspHttpServer<'static>, EspError> {
+    crate::names::offer_api(&app);
     let r = crate::resources::get();
     let mut server = EspHttpServer::new(&server::Configuration {
         stack_size: r.http_stack,
