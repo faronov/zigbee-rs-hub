@@ -112,7 +112,8 @@ yet this backend) confirmed:
 | Simplicity SDK 2024.6.0–.2 | 8.0.0–8.0.2 | 14 | supported | no |
 | Simplicity SDK 2024.6.3, 2024.12.x | 8.0.3, 8.1.x | 16 | supported | no |
 | Simplicity SDK 2025.6.0–.1 | 8.2.0–8.2.1 | 17 | supported | no |
-| Simplicity SDK 2025.6.2–.3 | 8.2.2–8.2.3 | 18 | supported | no |
+| Simplicity SDK 2025.6.2–.3, 2025.12.x | 8.2.2–8.2.3, 9.0.x | 18 | supported | no |
+| Simplicity SDK 2026.6.x | 9.1.x | 19 | supported | no: SONOFF's Dongle Max image 9.1.0 (`donglem_mg24_zigbee_stable_9.1.0_*.gbl`) |
 
 "Supported": the frames were compared in the SDK sources of that version
 (EZSP 8: Gecko SDK 4.0.2; 9: 4.1.0 and 4.1.3; 10: 4.2.1; 11: 4.2.4; 12:
@@ -126,9 +127,9 @@ EZSP 8 as Gecko SDK 4.0 does, but no 6.x source was compared.
 
 EZSP 4–7 (EmberZNet ≤ 6.6) are refused (`TooOld`: `NCP speaks EZSP 7, at
 least 8 (EmberZNet 6.7) is required: older NCPs use the legacy frame
-format`). 15 (no public SDK tag) and versions above 18 are refused unless
+format`). 15 (no public SDK tag) and versions above 19 are refused unless
 `VersionPolicy::accept_unverified` (the hub's images set it; they then use
-the 14+ layout). The host asks for 18 in the first, legacy-format `version`
+the 14+ layout). The host asks for 19 in the first, legacy-format `version`
 command (EZSP 4–7 framing: sequence, one frame control byte, frame ID 0);
 the NCP answers with its own version, which a second, extended-format
 `version` confirms. bellows asks for 4 first; any number gets the NCP's
@@ -169,11 +170,21 @@ without a network, then `setInitialSecurityState` with
 `NO_FRAME_COUNTER_RESET`, with the same margins and the same two NCP
 resets.
 
-Layouts that change between 13 and 14+ (all others are identical in 13–18),
+EZSP 19 (Simplicity SDK 2026.6, EmberZNet 9.1) and 18 as built by
+Simplicity SDK 2025.12 (EmberZNet 9.0) are not on GitHub; they were
+compared against the EZSP 19 support of bellows (`bellows/ezsp/v19`) and
+zigbee-herdsman (`ember` adapter, EZSP 19): 19 adds one frame to 18
+(`clearBindingTableOnLeave`, 0x006D), 2025.12 widened `getTokenInfo`'s
+size to u32 and removed `radioSetSchedulerPriorities`; the hub uses none
+of them. The manufacturing tokens `STRING`, `BOOTLOAD_AES_KEY` and
+`STORAGE` are gone on Series 3 parts only (an empty `STRING` reads as
+none). Every frame below is the same in 19 as in 18.
+
+Layouts that change between 13 and 14+ (all others are identical in 13–19),
 from `command-functions.h` / `ezsp-frame-utilities.{c,h}` of Gecko SDK 4.4.6
 and Simplicity SDK 2024.6.0 / 2025.6.3:
 
-| Frame | EZSP 13 | EZSP 14–18 |
+| Frame | EZSP 13 | EZSP 14–19 |
 |---|---|---|
 | statuses | `EzspStatus` / `EmberStatus` (u8) | `sl_status_t` (u32) |
 | `startScan`, `exportKey`, `importTransientKey`, `getNetworkKeyInfo` | `sl_status_t` already | `sl_status_t` |
