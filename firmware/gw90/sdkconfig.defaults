@@ -15,4 +15,8 @@
 # the updater (firmware/safeboot, feature board-gw90) in `factory`, the hub
 # in `ota_0` at 0x200000, hubdata of 8 MiB at 0x800000.
 
+# ESP-IDF's error names, which firmware/lite/sdkconfig.defaults leaves out
+# of the 4 MB images: the 6 MiB slot has room for them.
+CONFIG_ESP_ERR_TO_NAME_LOOKUP=y
+
 CONFIG_APP_PROJECT_VER="zrh-gw90-0.7.1"

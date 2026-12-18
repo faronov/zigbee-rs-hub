@@ -1,5 +1,5 @@
 [English](linux.md) | **Русский**
-<!-- source: linux.md sha256:adc4515e8850 -->
+<!-- source: linux.md sha256:55060a30c7cd -->
 
 # zigbee-rs-hub в Linux
 
@@ -258,6 +258,36 @@ OS). Новый именованный том получает `/data` обра�
   (faronov/ha-zigbee-rs-hub#7) добавляет его после одного подтверждения.
 - **Интеграция** ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)):
   хост, порт 8080 и токен, как для ESP-хабов.
+
+### Обнаружение Home Assistant (Avahi)
+
+Демон сам на mDNS не отвечает (UDP 5353 занимает Avahi хоста, если он
+есть). На хосте с Avahi файл службы объявляет API отдельного хаба так же,
+как это делают ESP-хабы (`_zigbee-rs-hub._tcp`,
+[device-support 15](device-support.ru.md#15-граница-с-интеграцией-home-assistant)),
+и Home Assistant предлагает его добавить; Avahi перечитывает файл, когда он
+меняется. `/etc/avahi/services/zigbee-rs-hub.service`:
+
+```xml
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">zrh-%h</name>
+  <service>
+    <type>_zigbee-rs-hub._tcp</type>
+    <port>8080</port>
+    <txt-record>id=COORDINATOR_IEEE</txt-record>
+    <txt-record>path=/api</txt-record>
+  </service>
+</service-group>
+```
+
+`port` — порт `listen` демона; `COORDINATOR_IEEE` — IEEE-адрес его
+координатора (`hub/info` `coordinator_ieee` или журнал демона при старте:
+`coordinator …`), чтобы обнаруженный хаб и запись, добавленная по адресу,
+были одной записью. Без строки `id` Home Assistant всё равно предлагает хаб
+и берёт ID у него, когда введён токен (у демона нет кнопки привязки). Не для
+дополнения: его объявляет обнаружение через Supervisor.
 
 ## Конфигурация
 

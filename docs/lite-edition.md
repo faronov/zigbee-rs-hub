@@ -193,6 +193,17 @@ RAM is the same in both:
 `.dram0.data` 15 944 B, `.dram0.bss` 16 656 B, IRAM code 95 147 B
 (`zrh-slzb06`: 16 680 / 17 376 / 95 307).
 
+After 0.7.1 the lite images (`zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`,
+`zrh-gw03`, `zrh-gw90`) are built without Rust panic locations
+(`-Zlocation-detail=none` in each crate's `.cargo/config.toml`, about
+52 to 63 KB per image) and, except `zrh-gw90` (16 MB), without ESP-IDF's
+error names (`CONFIG_ESP_ERR_TO_NAME_LOOKUP=n` in
+`firmware/lite/sdkconfig.defaults`, about 7 KB). A crash report's panic
+then names no file and line, and ESP-IDF errors show as hex codes
+([crash-reports.md](crash-reports.md)). The CI job `size-summary` shows
+every image's app bytes, its headroom and the owners that changed most
+against the base, in the job summary and on the pull request.
+
 ZRHP against ZNP (image bytes by owner, `tools/size-report.py`): the ZNP
 image is **42 128 B smaller**.
 
@@ -310,7 +321,10 @@ point, until a restart. `setup off` (Ethernet only) keeps it closed;
 
 **The hub's name.** On the LAN the hub answers multicast DNS as
 `zrh-<board>-xxxx.local` (the setup access point's SSID in lower case)
-with its web UI as the `_http._tcp` service, and its DHCP clients send
+with its web UI as the `_http._tcp` service and its API as
+`_zigbee-rs-hub._tcp` (Home Assistant finds it; not zrh-gw03:
+[device-support 15](device-support.md#15-boundary-to-a-home-assistant-integration)),
+and its DHCP clients send
 the same host name (routers list it). One UDP socket, the group joined on
 the interface with an address, answered by the network thread between
 its turns: no task, no ESP-IDF mDNS component.

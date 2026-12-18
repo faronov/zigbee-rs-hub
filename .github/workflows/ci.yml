@@ -690,9 +690,39 @@ jobs:
           TARGET_DIR=target-safeboot FLASH_SIZE=4MB MAX_APP_BYTES=851968 tools/make-app-image.sh release target/zrh-safeboot-4mb.bin zrh-safeboot
           # What the remote radio (feature remote-radio) would add to the 4 MB image.
           TARGET_DIR=target-4mb-rr FLASH_SIZE=4MB tools/make-app-image.sh release target/tbr-hub-4mb-rr.bin tbr-hub
+          # No ESP-IDF error name table in the 4 MB images (firmware/hub/sdkconfig.4mb), the names in the 8 MB ones;
+          # every image wraps esp_err_to_name (zrh-espapp errname: a code without a name as hex).
+          for c in tbr-hub-4mb tbr-hub-4mb-opi; do grep -qx '# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set' "target/sdkconfig/$c.sdkconfig"; done
+          for c in tbr-hub-8mb tbr-hub-8mb-opi; do grep -qx 'CONFIG_ESP_ERR_TO_NAME_LOOKUP=y' "target/sdkconfig/$c.sdkconfig"; done
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
+          for d in target target-opi target-8mb target-8mb-opi; do
+            "$nm" "$d/xtensa-esp32s3-espidf/release/tbr-hub" | grep -q ' T __wrap_esp_err_to_name$' || { echo "$d: esp_err_to_name not wrapped"; exit 1; }
+          done
           on=$(stat -c %s target/tbr-hub-4mb-rr.bin) off=$(stat -c %s target/tbr-hub-4mb-app.bin) sb=$(stat -c %s target/zrh-safeboot-4mb.bin)
           echo "tbr-hub 4 MB image: $off bytes of 3014656 ($((3014656 - off)) free), $on with the remote radio (+$((on - off)) bytes)"
           echo "zrh-safeboot: $sb bytes of 851968 ($((851968 - sb)) free)"
+      # The 8 MB ELFs' ESP-IDF archives: target/'s build (the 4 MB images' configuration; the symbols' components
+      # are the same).
+      - name: Size records of the 4 MB and 8 MB tbr-hub images (tools/size-report.py; the size summary against the base, job size-summary)
+        run: |
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
+          mkdir -p target/size
+          rec() {
+            local image=$1 dir=$2 slot=$3 build
+            build="$(ls -td "$4"/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build | head -1)"
+            echo "::group::$image"
+            PATH="$(dirname "$nm"):$PATH" python3 tools/size-report.py --top 60 "$dir/xtensa-esp32s3-espidf/release/tbr-hub" "$build" \
+              --record "target/size/$image.json" --image "$image" --app-bin "target/$image-app.bin" --slot "$slot"
+            echo "::endgroup::"
+          }
+          rec tbr-hub-4mb target 3014656 target
+          rec tbr-hub-4mb-opi target-opi 3014656 target-opi
+          rec tbr-hub-8mb target-8mb 4194304 target
+          rec tbr-hub-8mb-opi target-8mb-opi 4194304 target-opi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-firmware
+          path: target/size/
       - name: Partition tables (the 8 MB and 4 MB safeboot layouts)
         run: |
           tools/make-partition-table.sh firmware/hub/partitions-8mb.csv target/partitions-8mb.bin 8MB
@@ -921,6 +951,17 @@ jobs:
           esptool --chip esp32 image-info target/zrh-donglem-app.bin | grep -q "App version: zrh-donglem-"
           # The built-in examples: loaded with its PSRAM (hub-app examples).
           (cd firmware/donglem && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'
+      - name: Size record of zrh-donglem (tools/size-report.py; the size summary against the base, job size-summary)
+        run: |
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
+          mkdir -p target/size
+          PATH="$(dirname "$nm"):$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
+            python3 tools/size-report.py --top 60 target/xtensa-esp32-espidf/release/zrh-donglem \
+              --record target/size/zrh-donglem.json --image zrh-donglem --app-bin target/zrh-donglem-app.bin --slot 6291456
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-donglem
+          path: target/size/
       - name: Partition table identical to SONOFF's stock one, otadata sector selecting ota_1
         run: |
           tools/make-partition-table.sh firmware/donglem/partitions.csv target/partitions-donglem.bin 16MB
@@ -1019,6 +1060,17 @@ jobs:
           # Blank otadata: the bootloader starts ota_0.
           esptool --chip esp32 merge-bin -o target/zrh-slzb06-full.bin --flash-mode dio --flash-freq 40m --flash-size 16MB \
             0x1000 target/bootloader-slzb06.bin 0x8000 target/partitions-slzb06.bin 0x20000 target/zrh-slzb06-app.bin
+      - name: Size record of zrh-slzb06 (tools/size-report.py; the size summary against the base, job size-summary)
+        run: |
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
+          mkdir -p target/size
+          PATH="$(dirname "$nm"):$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
+            python3 tools/size-report.py --top 60 target/xtensa-esp32-espidf/release/zrh-slzb06 \
+              --record target/size/zrh-slzb06.json --image zrh-slzb06 --app-bin target/zrh-slzb06-app.bin --slot 6291456
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-slzb06
+          path: target/size/
       - name: Static RAM (internal DRAM/IRAM)
         run: |
           size="$(find .embuild/espressif/tools -name xtensa-esp32-elf-size -type f | head -1)"
@@ -1146,10 +1198,13 @@ jobs:
               if grep -q "$s" <<<"$syms"; then echo "$s linked into $v"; exit 1; fi
             done
             grep -q "$own" <<<"$syms" || { echo "$v has no $own"; exit 1; }
+            grep -q ' T __wrap_esp_err_to_name$' <<<"$syms" || { echo "$v: esp_err_to_name not wrapped"; exit 1; }
             CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=2949120 tools/make-app-image.sh release "target/$v-app.bin" "$v"
             esptool --chip esp32 image-info "target/$v-app.bin" | grep -q "App version: $v-[0-9]"
+            mkdir -p target/size
             PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-              python3 tools/size-report.py --top 60 "$elf" > "target/$v-size.txt"
+              python3 tools/size-report.py --top 60 "$elf" \
+                --record "target/size/$v.json" --image "$v" --app-bin "target/$v-app.bin" --slot 2949120 > "target/$v-size.txt"
             "$tools/xtensa-esp32-elf-size" -A "$elf" > "target/$v-sections.txt"
             cp "$elf" "target/$v.elf"
             echo "::endgroup::"
@@ -1193,6 +1248,10 @@ jobs:
             echo "== $v: size by owner (top 60)"; cat "target/$v-size.txt"
             grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) " "target/$v-sections.txt"
           done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-lite
+          path: target/size/
       - uses: actions/upload-artifact@v4
         with:
           name: lite-firmware
@@ -1285,8 +1344,10 @@ jobs:
           esptool --chip esp32 image-info target/zrh-zbbp-app.bin | grep -q "App version: zrh-zbbp-[0-9]"
           TARGET_DIR=target-safeboot-zbbp CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-zbbp.bin zrh-safeboot
           tools/check-safeboot-ram.sh target-safeboot-zbbp/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-zbbp
+          mkdir -p target/size
           PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" > target/zrh-zbbp-size.txt
+            python3 tools/size-report.py --top 60 "$elf" \
+              --record target/size/zrh-zbbp.json --image zrh-zbbp --app-bin target/zrh-zbbp-app.bin --slot 2949120 > target/zrh-zbbp-size.txt
           "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-zbbp-sections.txt
           cp "$elf" target/zrh-zbbp.elf
           sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-zbbp-sections.txt; }
@@ -1315,6 +1376,10 @@ jobs:
           python3 tools/manifest-golden.py --check target/release-dryrun-zbbp/release-manifest-full.json tools/golden/release-manifest-zbbp.json
           ls -l target/release-dryrun-zbbp
           jq -e '.boards[0] | .id == "zbbridge-pro" and .web_install == false and (has("usb_erase") | not)' target/release-dryrun-zbbp/release-manifest-full.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-zbbp
+          path: target/size/
       - uses: actions/upload-artifact@v4
         with:
           name: zbbp-firmware
@@ -1410,8 +1475,10 @@ jobs:
           esptool --chip esp32 image-info target/zrh-gw90-app.bin | grep -q "App version: zrh-gw90-[0-9]"
           TARGET_DIR=target-safeboot-gw90 CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=2031616 tools/make-app-image.sh release target/zrh-safeboot-gw90.bin zrh-safeboot
           tools/check-safeboot-ram.sh target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-gw90
+          mkdir -p target/size
           PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" > target/zrh-gw90-size.txt
+            python3 tools/size-report.py --top 60 "$elf" \
+              --record target/size/zrh-gw90.json --image zrh-gw90 --app-bin target/zrh-gw90-app.bin --slot 6291456 > target/zrh-gw90-size.txt
           "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-gw90-sections.txt
           cp "$elf" target/zrh-gw90.elf
           sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-gw90-sections.txt; }
@@ -1441,6 +1508,10 @@ jobs:
           python3 tools/manifest-golden.py --check target/release-dryrun-gw90/release-manifest-full.json tools/golden/release-manifest-gw90.json
           ls -l target/release-dryrun-gw90
           jq -e '.boards[0] | .id == "avatto-gw90" and .web_install == true and .usb_erase == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb"' target/release-dryrun-gw90/release-manifest-full.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-gw90
+          path: target/size/
       - uses: actions/upload-artifact@v4
         with:
           name: gw90-firmware
@@ -1526,8 +1597,10 @@ jobs:
           if [ $((2949120 - app)) -lt 131072 ]; then echo "zrh-gw03: $app B leaves less than 128 KiB of the 2 880 KiB slot"; exit 1; fi
           TARGET_DIR=target-safeboot-gw03 CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-gw03.bin zrh-safeboot
           tools/check-safeboot-ram.sh target-safeboot-gw03/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-gw03
+          mkdir -p target/size
           PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" > target/zrh-gw03-size.txt
+            python3 tools/size-report.py --top 60 "$elf" \
+              --record target/size/zrh-gw03.json --image zrh-gw03 --app-bin target/zrh-gw03-app.bin --slot 2949120 --reserve 131072 > target/zrh-gw03-size.txt
           "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-gw03-sections.txt
           cp "$elf" target/zrh-gw03.elf
           sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-gw03-sections.txt; }
@@ -1558,6 +1631,10 @@ jobs:
           python3 tools/manifest-golden.py --check target/release-dryrun-gw03/release-manifest-full.json tools/golden/release-manifest-gw03.json
           ls -l target/release-dryrun-gw03
           jq -e '.boards[0] | .id == "eachen-zb-gw03" and .web_install == false and .experimental == true and .hardware_tested == true and .flash == ["full"] and .files.full.size == 4194304 and .layout == "safeboot-lite-4mb"' target/release-dryrun-gw03/release-manifest-full.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-gw03
+          path: target/size/
       - uses: actions/upload-artifact@v4
         with:
           name: gw03-firmware
@@ -1646,8 +1723,10 @@ jobs:
           app=$(stat -c %s target/zrh-s3-mg21-app.bin)
           if [ $((3014656 - app)) -lt 65536 ]; then echo "zrh-s3-mg21: $app B leaves less than 64 KiB of the 2 944 KiB slot"; exit 1; fi
           TARGET_DIR=target-safeboot-s3mg21 FLASH_SIZE=4MB MAX_APP_BYTES=851968 tools/make-app-image.sh release target/zrh-safeboot-s3mg21.bin zrh-safeboot
+          mkdir -p target/size
           PATH="$tools:$PATH" NM=xtensa-esp32s3-elf-nm CPPFILT=xtensa-esp32s3-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" > target/zrh-s3-mg21-size.txt
+            python3 tools/size-report.py --top 60 "$elf" \
+              --record target/size/zrh-s3-mg21.json --image zrh-s3-mg21 --app-bin target/zrh-s3-mg21-app.bin --slot 3014656 --reserve 65536 > target/zrh-s3-mg21-size.txt
           "$tools/xtensa-esp32s3-elf-size" -A "$elf" > target/zrh-s3-mg21-sections.txt
           cp "$elf" target/zrh-s3-mg21.elf
           sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-s3-mg21-sections.txt; }
@@ -1681,6 +1760,10 @@ jobs:
           test -f "target/release-dryrun-s3mg21/zrh-s3-mg21-$version-app.bin"
           test -f "target/release-dryrun-s3mg21/zrh-s3-mg21-$version-full.bin"
           ls target/release-dryrun-s3mg21/zrh-safeboot-*-s3mg21.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-s3mg21
+          path: target/size/
       - uses: actions/upload-artifact@v4
         with:
           name: s3mg21-firmware
@@ -1769,8 +1852,10 @@ jobs:
           TARGET_DIR=target-pr2 FLASH_SIZE=16MB MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-pr2-app.bin tbr-hub
           esptool --chip esp32s3 image-info target/zrh-pr2-app.bin | grep -q "App version: zrh-pr2-[0-9]"
           TARGET_DIR=target-safeboot-pr2 FLASH_SIZE=16MB MAX_APP_BYTES=2031616 tools/make-app-image.sh release target/zrh-safeboot-pr2.bin zrh-safeboot
+          mkdir -p target/size
           PATH="$tools:$PATH" NM=xtensa-esp32s3-elf-nm CPPFILT=xtensa-esp32s3-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" > target/zrh-pr2-size.txt
+            python3 tools/size-report.py --top 60 "$elf" \
+              --record target/size/zrh-pr2.json --image zrh-pr2 --app-bin target/zrh-pr2-app.bin --slot 6291456 > target/zrh-pr2-size.txt
           "$tools/xtensa-esp32s3-elf-size" -A "$elf" > target/zrh-pr2-sections.txt
           cp "$elf" target/zrh-pr2.elf
           sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-pr2-sections.txt; }
@@ -1822,6 +1907,10 @@ jobs:
           jq -e --arg v "$version" '.boards[0] as $p | .boards[1] | .id == "sonoff-zbbridge-pr2-matter" and .firmware == "zrh-pr2-matter" and .edition == "matter" and .experimental == true and .app_version == "zrh-pr2-matter-" + $v and (.features | index("matter-bridge")) and .files.full.size == 16777216 and .files.app.name != $p.files.app.name and ([.files.bootloader, .files.partition_table, .files.otadata, .files.safeboot] | map(.sha256)) == ([$p.files.bootloader, $p.files.partition_table, $p.files.otadata, $p.files.safeboot] | map(.sha256))' "$m"
       - uses: actions/upload-artifact@v4
         with:
+          name: size-pr2
+          path: target/size/
+      - uses: actions/upload-artifact@v4
+        with:
           name: pr2-firmware
           path: |
             target/sdkconfig/
@@ -1848,3 +1937,81 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
         run: tools/ci-main-report.sh
+
+  # Every image's app bytes, headroom and the owners that changed most against the base: the base commit's
+  # run on main (a pull request's base, a push's previous main), else the newest main run with size records
+  # (the size-* artifacts of the firmware jobs, tools/size-report.py --record). In the job summary; on a pull
+  # request from this repository also one comment, updated on each run.
+  size-summary:
+    name: Firmware size against the base (job summary, pull request comment)
+    needs: [changes, firmware, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, pr2]
+    # When this run builds an image (a skipped image job leaves its image out).
+    if: >-
+      ${{ !cancelled() && (
+      needs.changes.outputs.tbr == 'true' ||
+      needs.changes.outputs.pr2 == 'true' ||
+      needs.changes.outputs.donglem == 'true' ||
+      needs.changes.outputs.slzb06 == 'true' ||
+      needs.changes.outputs.lite == 'true' ||
+      needs.changes.outputs.zbbp == 'true' ||
+      needs.changes.outputs.gw90 == 'true' ||
+      needs.changes.outputs.gw03 == 'true' ||
+      needs.changes.outputs.s3mg21 == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      # A failed firmware job leaves its images out of the summary.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: size-*
+          path: target/size-head
+          merge-multiple: true
+      - name: The base's size records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mkdir -p target/size-base
+          runs() { gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b main -e push -L 20 ${1:+--commit "$1"} --json databaseId,headSha -q '.[] | "\(.databaseId) \(.headSha)"'; }
+          fetch() { rm -rf target/size-dl && gh run download "$1" -R "$GITHUB_REPOSITORY" -p 'size-*' -D target/size-dl >/dev/null 2>&1; }
+          label=
+          if [ -n "${BASE_SHA//0/}" ]; then
+            while read -r id sha; do
+              if fetch "$id"; then label="main at ${sha:0:10} (the base)"; break; fi
+            done < <(runs "$BASE_SHA")
+          fi
+          if [ -z "$label" ]; then
+            while read -r id sha; do
+              [ "$id" = "$GITHUB_RUN_ID" ] && continue
+              if fetch "$id"; then label="main at ${sha:0:10} (the newest run with size records, not the base)"; break; fi
+            done < <(runs "")
+          fi
+          if [ -n "$label" ]; then find target/size-dl -name '*.json' -exec cp {} target/size-base/ \;; fi
+          echo "BASE_LABEL=${label:-the base}" >> "$GITHUB_ENV"
+      - name: Summary
+        run: |
+          # No image built (a pull request whose changes reach no firmware job, docs/ci.md): no summary.
+          ls target/size-head/*.json >/dev/null 2>&1 || exit 0
+          python3 tools/size-report.py --compare target/size-base target/size-head --owners 8 --base-label "$BASE_LABEL" > target/size-summary.md
+          cat target/size-summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat target/size-summary.md
+      - name: Pull request comment (one, updated on each run)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('target/size-summary.md') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          marker='<!-- zrh-size-summary -->'
+          body="$(printf '%s\n%s\n\n_CI run %s, commit %s._' "$marker" "$(cat target/size-summary.md)" "$GITHUB_RUN_ID" "${{ github.event.pull_request.head.sha }}")"
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -q ".[] | select(.body | startswith(\"$marker\")) | .id" | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+          fi

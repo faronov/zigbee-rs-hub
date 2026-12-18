@@ -24,6 +24,20 @@ install instructions and the list of merged pull requests. A pre-release
   the 4 MB images (the lite edition, the 4 MB S3s) leave the buttons out
   and keep the web UI's 73 KiB budget; only the images with the buttons
   get 77 KiB.
+- **Home Assistant finds the hub on the LAN** (zeroconf): the ESP hubs
+  offer their WebSocket API by mDNS as the DNS-SD service
+  `<host>._zigbee-rs-hub._tcp.local` (port 80, next to the web UI's
+  `_http._tcp`) once the coordinator is known, with a small TXT record:
+  `id` (the coordinator's IEEE address, the integration's unique ID),
+  `api`, `fw`, `board` and `path`
+  ([docs/device-support.md 15](docs/device-support.md#15-boundary-to-a-home-assistant-integration)).
+  An integration with zeroconf support offers to add a discovered hub
+  (with its link button or the token) and follows a hub that moved to
+  another address. The responder no longer repeats the answers a query
+  says it knows (RFC 6762 7.1). Not on the eWeLink ZB-GW03 (`zrh-gw03`:
+  no flash to spare; add it by address); a standalone Linux hub can be
+  advertised by Avahi ([docs/linux.md](docs/linux.md#home-assistant-discovery-avahi)).
+  No API change.
 - **Catalog banks can hold the Lumi and Tuya definitions the hub runs**
   ([docs/device-support.md 17.4](docs/device-support.md#174-vendor-templates-c-tier),
   "Catalog banks and older hubs"): `hub-devices` gets the example
@@ -118,6 +132,20 @@ install instructions and the list of merged pull requests. A pre-release
   The rest is the stack's per-pass work with 2 ms receive slices (see
   docs/esp32-s31.md). The console's `radio` shows the radio's wake-ups. No
   change to the API.
+- **More flash headroom in the constrained images: no panic locations, no
+  ESP-IDF error names.** `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`,
+  `zrh-gw90` and every `tbr-hub` image (4 MB, 8 MB, `zrh-pr2`) are built
+  without Rust panic locations (`-Zlocation-detail=none`, as `zrh-gw03` and
+  `zrh-s3-mg21`), about 52 to 63 KB less per image. A crash report's
+  `panic` then reads `panicked at <redacted>:0:0` with its message: the
+  message, the backtrace and the release's ELF archive still locate it
+  ([docs/crash-reports.md](docs/crash-reports.md)). The 4 MB images
+  (`zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw03`, `zrh-s3-mg21`, the
+  4 MB `tbr-hub` images) also leave out ESP-IDF's table of error names
+  (about 7 KB): ESP-IDF errors show as hex codes in logs and error texts
+  (`0x105` instead of `ESP_ERR_NOT_FOUND`, `-0x1` for `ESP_FAIL`), not as
+  `UNKNOWN ERROR`. The 8 MB and 16 MB images keep the names. No change to
+  the API.
 ### Fixes
 
 - **A battery scene switch is buttons, not switches.** A Tuya TS0044

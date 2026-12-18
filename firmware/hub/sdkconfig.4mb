@@ -10,3 +10,7 @@ CONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y
 # 1 536 B): a panic in an interrupt (the interrupt watchdog's) records its
 # report on them with the same headroom as before.
 CONFIG_FREERTOS_ISR_STACKSIZE=2096
+# No ESP-IDF error name table (about 7 KB of flash): esp_err_t codes as
+# hex (`0x105`, `-0x1`), by zrh-espapp's esp_err_to_name wrapper
+# (firmware/espapp/src/errname.rs); the 8 MB images keep the names.
+CONFIG_ESP_ERR_TO_NAME_LOOKUP=n
