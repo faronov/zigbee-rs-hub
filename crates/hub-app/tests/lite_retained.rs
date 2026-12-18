@@ -3,10 +3,11 @@
 //! CI's `lite-retained` job), and its gate (docs/lite-edition.md,
 //! "Retained RAM per device").
 //!
-//! A fixed mix of 30 devices, six of each — a temperature/humidity sensor
+//! A fixed mix of 30 devices, five of each — a temperature/humidity sensor
 //! with a battery (SONOFF SNZB-02), a metering plug (Innr SP 120), a colour
-//! light (Gledopto GL-C-008), a LUMI switch (Aqara WXKG11LM) and a Tuya
-//! EF00 radiator valve (AVATTO ME167) — joins the app on each simulated
+//! light (Gledopto GL-C-008), a LUMI switch (Aqara WXKG11LM), a Tuya EF00
+//! radiator valve (AVATTO ME167) and an IAS contact zone (SONOFF SNZB-04,
+//! enrolled with its zone ID) — joins the app on each simulated
 //! coordinator of the lite images (ZNP: zrh-lite-znp, zrh-gw90; EZSP:
 //! zrh-gw03; ZRHP: zrh-lite), with the `LITE*` profile's limits. Their
 //! definitions are the current catalog's (`tests/lite_retained/*.yaml`,
@@ -74,7 +75,7 @@ use zigbee_zrhp::types::Ieee;
 /// amortized over the 30 devices included). Lower them with a change that
 /// saves memory; a change that needs more raises them in its own commit,
 /// with its reason.
-const BASELINE: [(&str, isize, isize); 3] = [("znp", 16_834, 5_304), ("ezsp", 17_840, 5_329), ("zrhp", 24_994, 5_247)];
+const BASELINE: [(&str, isize, isize); 3] = [("znp", 16_834, 5_654), ("ezsp", 17_840, 5_688), ("zrhp", 24_994, 5_611)];
 
 /// Above the baseline by more than 1 % and `slack` fails (threads and
 /// timing move a few allocations: ±50 B per device run to run).
@@ -244,8 +245,8 @@ impl<T: hub_ezsp::host::Transport> hub_ezsp::host::Transport for SimUart<T> {
 
 // ---- The devices ------------------------------------------------------------
 
-const KINDS: usize = 5;
-const EACH: u16 = 6;
+const KINDS: usize = 6;
+const EACH: u16 = 5;
 const N: u16 = EACH * KINDS as u16;
 
 fn b(v: bool) -> TypedValue {
@@ -256,7 +257,7 @@ fn i16v(v: i64) -> TypedValue {
     TypedValue::new(ZclType::I16, ZclValue::Int(v))
 }
 
-/// Device `i` of the mix (kind `i % 5`), its descriptors as the real ones
+/// Device `i` of the mix (kind `i % 6`), its descriptors as the real ones
 /// announce them.
 fn device(i: u16) -> SimDevice {
     let nwk = 0x3000 + i;
@@ -298,9 +299,18 @@ fn device(i: u16) -> SimDevice {
             .endpoint(1, 0x0104, 0x5F01, &[0x0000, 0x0012, 0x0006], &[0x0000])
             .basic("LUMI", "lumi.sensor_switch.aq2", 3),
         // AVATTO ME167 (Tuya TS0601 thermostat, EF00).
-        _ => SimDevice::new(0xA4_C138_0005_0000 | n, nwk, LogicalType::EndDevice, false, 0x1002)
+        4 => SimDevice::new(0xA4_C138_0005_0000 | n, nwk, LogicalType::EndDevice, false, 0x1002)
             .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0004, 0x0005, 0xEF00], &[0x000A, 0x0019])
             .basic("_TZE200_bvu2wnxz", "TS0601", 3),
+        // SONOFF SNZB-04 (eWeLink DS01): an IAS contact zone, enrolled.
+        _ => SimDevice::new(0x00_124B_0006_0000 | n, nwk, LogicalType::EndDevice, false, 0x0000)
+            .endpoint(1, 0x0104, 0x0402, &[0x0000, 0x0003, 0x0500, 0x0001], &[0x0003])
+            .basic("eWeLink", "DS01", 3)
+            .attr(1, 0x0001, 0x0020, TypedValue::uint(ZclType::U8, 30))
+            .attr(1, 0x0001, 0x0021, TypedValue::uint(ZclType::U8, 200))
+            .attr(1, 0x0500, 0x0000, TypedValue::uint(ZclType::ENUM8, 0))
+            .attr(1, 0x0500, 0x0001, TypedValue::uint(ZclType::ENUM16, 0x0015))
+            .attr(1, 0x0500, 0x0002, TypedValue::uint(ZclType::MAP16, 0)),
     }
 }
 
@@ -326,6 +336,12 @@ fn reports(d: &SimDevice, i: u16, k: u16) -> Vec<hub_coord::ApsIndication> {
             d.report(11, 0x0300, None, &[(0x0003, v(24000 + k)), (0x0004, v(24500)), (0x0007, v(300)), (0x0008, TypedValue::uint(ZclType::ENUM8, 1))]),
         ],
         3 => vec![d.report(1, 0x0006, None, &[(0x0000, b(k % 2 == 0))])],
+        // A Zone Status Change Notification (the door opens, closes) and
+        // the battery.
+        5 => vec![
+            d.zcl(1, 0x0500, hub_devices::zcl::FrameType::Cluster, None, (0x40 + k) as u8, 0x00, vec![(k % 2 == 0).into(), 0, 0, 0, 0, 0]),
+            d.report(1, 0x0001, None, &[(0x0020, TypedValue::uint(ZclType::U8, 29)), (0x0021, TypedValue::uint(ZclType::U8, 190))]),
+        ],
         _ => {
             let val = |x: i32| x.to_be_bytes().to_vec();
             vec![d.tuya_frame(
@@ -528,6 +544,7 @@ fn release() -> (Vec<u8>, Vec<(u8, Vec<u8>)>) {
         include_str!("lite_retained/gledopto-gl-c-008-1id.yaml"),
         include_str!("lite_retained/aqara-wxkg11lm.yaml"),
         include_str!("lite_retained/tuya-ts0601-thermostat-3.yaml"),
+        include_str!("lite_retained/sonoff-snzb-04.yaml"),
     ];
     let items: Vec<Item> = sources
         .iter()
@@ -789,6 +806,9 @@ fn measure(backend: &str) -> Measured {
     let list = || api.borrow_mut().devices(&app);
     wait_for("definitions", || list().iter().filter(|d| from_catalog(d)).count() == usize::from(N), || summary(list()));
     let mut api = api.into_inner();
+    // The contact zones are enrolled (each with its zone ID).
+    let zoned = devs.lock().unwrap().iter().filter(|d| d.attrs.contains_key(&(1, 0x0500, 0x0011, None))).count();
+    assert_eq!(zoned, usize::from(EACH), "enrolled zones");
     // They run: reports, two rounds.
     for k in 0..2 {
         for i in 0..N {

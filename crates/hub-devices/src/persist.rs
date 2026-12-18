@@ -328,7 +328,7 @@ impl DeviceSnapshot {
                     .iter()
                     .map(|(k, v)| (k.to_string(), *v))
                     .collect();
-                for (ep, z) in &d.cold.zones {
+                for (ep, z) in d.zones() {
                     done.insert(format!("{ZONE_KEY}{ep}={z}"), true);
                 }
                 done
@@ -447,7 +447,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if let Some(old) = old {
             d.kind = old.kind.clone();
             // An import's snapshot has none: the zones keep their IDs.
-            zones_before = std::mem::take(&mut old.cold.zones);
+            zones_before = old.zones().collect();
             d.entities = std::mem::take(&mut old.entities);
             let stale: Vec<(bool, u8)> = self
                 .pending
@@ -471,7 +471,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             zones = zones_before;
         }
         if !zones.is_empty() {
-            d.cold.zones = zones;
+            d.set_zones(&zones);
         }
         d.interview = if s.interviewed {
             InterviewStep::Done

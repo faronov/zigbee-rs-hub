@@ -493,7 +493,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub(crate) fn zone_id(&mut self, id: &str, ep: u8) -> Option<u8> {
         let mut used = [false; 0xFF];
         for d in self.devices.values() {
-            for &(e, z) in &d.cold.zones {
+            for (e, z) in d.zones() {
                 if e == ep && d.id == id {
                     return Some(z);
                 }
@@ -503,7 +503,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
         }
         let z = used.iter().position(|u| !u)? as u8;
-        self.devices.get_mut(id)?.cold.zones.push((ep, z));
+        let d = self.devices.get_mut(id)?;
+        let mut zones: Vec<(u8, u8)> = d.zones().collect();
+        zones.push((ep, z));
+        d.set_zones(&zones);
         self.updated(id);
         Some(z)
     }
@@ -517,25 +520,24 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut used = [false; 0xFF];
         let mut missing: Vec<(String, u8)> = Vec::new();
         for d in self.devices.values_mut() {
-            if d.cold.zones.is_empty() && d.ident().ep_with(Ep::IAS).is_none() {
+            if d.zone == 0 && d.ident().ep_with(Ep::IAS).is_none() {
                 continue;
             }
-            let mut i = 0;
-            while i < d.cold.zones.len() {
-                let z = d.cold.zones[i].1;
-                match used.get_mut(usize::from(z)) {
-                    Some(u) if !*u => {
-                        *u = true;
-                        i += 1;
-                    }
-                    _ => {
-                        d.cold.zones.remove(i);
-                        crate::configure::forget_enrollment(d);
-                    }
+            let mut zones: Vec<(u8, u8)> = d.zones().collect();
+            let n = zones.len();
+            zones.retain(|&(_, z)| match used.get_mut(usize::from(z)) {
+                Some(u) if !*u => {
+                    *u = true;
+                    true
                 }
+                _ => false,
+            });
+            if zones.len() != n {
+                d.set_zones(&zones);
+                crate::configure::forget_enrollment(d);
             }
             for e in d.ident().eps() {
-                if e.has(Ep::IAS) && !d.cold.zones.iter().any(|z| z.0 == e.ep) {
+                if e.has(Ep::IAS) && !zones.iter().any(|z| z.0 == e.ep) {
                     missing.push((d.id.clone(), e.ep));
                 }
             }

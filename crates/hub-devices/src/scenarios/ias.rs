@@ -362,6 +362,13 @@ fn zone_ids_are_unique_and_stable() {
     u.dedup();
     assert_eq!(u.len(), 4, "{ids:?}");
     let b = ids[3];
+    // A zone's ID is in the device itself: no cold part kept for it (a
+    // device with a second zone keeps that one there).
+    hub.tick(T0 + 5_000);
+    let a = hub.device("zb:00158d0000000a01").unwrap();
+    assert_eq!(a.zones().collect::<Vec<_>>(), vec![(1, ids[2])]);
+    assert!(!a.cold.is_set(), "{:?}", a.cold);
+    assert_eq!(hub.device(ID).unwrap().cold.zones, vec![(3, ids[1])]);
     assert_eq!(
         enroll_request(&mut hub, &mut sim, B, 1, T0 + 10_000),
         (0x00, b)
@@ -383,13 +390,15 @@ fn zone_ids_are_unique_and_stable() {
     // Every ID taken (C holds all those the two-zone device does not).
     hub.device_mut(&format!("zb:{B:016x}"))
         .unwrap()
-        .cold
-        .zones
-        .clear();
-    hub.device_mut("zb:00158d0000000c01").unwrap().cold.zones = (0..=0xFEu8)
+        .set_zones(&[]);
+    let rest: Vec<(u8, u8)> = (0..=0xFEu8)
         .filter(|z| ![ids[0], ids[1]].contains(z))
-        .map(|z| (z, z))
+        .enumerate()
+        .map(|(i, z)| (i as u8 + 1, z))
         .collect();
+    hub.device_mut("zb:00158d0000000c01")
+        .unwrap()
+        .set_zones(&rest);
     assert_eq!(
         enroll_request(&mut hub, &mut sim, B, 1, T0 + 40_000),
         (0x03, 0xFF)
@@ -424,7 +433,10 @@ fn zone_ids_survive_a_restart_and_records_without_them_get_one() {
         .restore_device(restored.clone(), None, T0 + 1000)
         .unwrap();
     again.assign_zones();
-    assert_eq!(again.device(ID).unwrap().cold.zones, vec![(1, z)]);
+    assert_eq!(
+        again.device(ID).unwrap().zones().collect::<Vec<_>>(),
+        vec![(1, z)]
+    );
     assert_eq!(
         enroll_request(&mut again, &mut sim, MOTION, 1, T0 + 2000),
         (0x00, z)
@@ -435,9 +447,12 @@ fn zone_ids_survive_a_restart_and_records_without_them_get_one() {
     old.configure_done.retain(|k, _| !k.starts_with("zone:"));
     let mut fresh = super::hub_with(&[]);
     fresh.restore_device(old, None, T0 + 1000).unwrap();
-    assert!(fresh.device(ID).unwrap().cold.zones.is_empty());
+    assert!(fresh.device(ID).unwrap().zones().next().is_none());
     fresh.assign_zones();
-    assert_eq!(fresh.device(ID).unwrap().cold.zones, vec![(1, 0)]);
+    assert_eq!(
+        fresh.device(ID).unwrap().zones().collect::<Vec<_>>(),
+        vec![(1, 0)]
+    );
     assert!(
         fresh
             .snapshot_device(ID)
@@ -457,7 +472,7 @@ fn zone_ids_survive_a_restart_and_records_without_them_get_one() {
     clash.restore_device(other, None, T0).unwrap();
     clash.restore_device(restored, None, T0 + 1000).unwrap();
     clash.assign_zones();
-    let zones = |i: &str| clash.device(i).unwrap().cold.zones.clone();
+    let zones = |i: &str| clash.device(i).unwrap().zones().collect::<Vec<_>>();
     let (a, b) = (zones(ID), zones(&door));
     assert!(
         a.len() == 1 && b.len() == 1 && a[0].1 != b[0].1,
