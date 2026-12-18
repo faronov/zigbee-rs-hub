@@ -446,7 +446,16 @@ runs and before the first). Before the claim starts: `confirm_required`,
    back, then the index's `DONE` word. SONOFF's file system is still
    intact. While the region is claimed, the Zigbee OTA image store ends at
    the lowest spill slot (`files` and `storage/status` `copy.spill` say
-   how many; ~244 KiB less with SONOFF's staged EmberZNet 9.1.0).
+   how many; ~244 KiB less with SONOFF's staged EmberZNet 9.1.0). Until
+   the commit SONOFF's file system is live: when a claim is made again or
+   undone, a spill slot is erased only while it still holds what the copy
+   put there (its CRC-32C, or a write of its block cut short), never a
+   block SONOFF's firmware wrote since. The claim records of a copy with
+   spill slots are of version 2: a hub image without spill slots (before
+   this change) reads no claim on such a region and keeps its data in RAM
+   there (it neither uses the region, whose full `ota_store` would
+   overwrite the spill slots, nor claims it again); go back to a newer
+   image.
 3. **Commit.** A claim record (`erasing`) over block 0, the LittleFS
    superblock: from here the region is the hub's. Block 1 and the hub's
    areas (`hubdata`, `ota_store`, `radio`; blocks already erased are only
