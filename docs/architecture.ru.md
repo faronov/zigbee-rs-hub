@@ -36,7 +36,7 @@ Home Assistant, начиная с хаба 0.5.0; [docs/linux.md](linux.ru.md)).
 | **2** | Самостоятельный хаб: таблицы на стороне хоста (подкачка, журнал хранилища хоста), WebSocket JSON API, Wi-Fi и Ethernet W5500, PTA-сосуществование включается автоматически при работающем Wi-Fi | **в работе** (ветка `stage2`): движок на ядре хоста, реестр устройств в `hubdata`, WebSocket JSON API на компьютере (`hubctl serve`) и на S3 через Wi-Fi, проверка каталога, разметки 8 МБ (продукт) / 4 МБ (разработка); сборка приложения для S3 — 2,1 МиБ, см. «Этап 2» |
 
 ## Структура репозитория
-<!-- source: #repository-layout sha256:e0fdddf2556c -->
+<!-- source: #repository-layout sha256:024cecfa1470 -->
 
 | Путь | Что |
 |---|---|
@@ -48,6 +48,7 @@ Home Assistant, начиная с хаба 0.5.0; [docs/linux.md](linux.ru.md)).
 | `crates/hub-app` | Этап 2: движок на бэкенде координатора (`Backend`: ZRHP с фичей `zrhp`, EZSP с `ezsp`), транспорт, реестр устройств в хранилище хоста и владение им (решение `NcpNv` для EZSP), поток приложения с сессиями API, проверка каталога (доверенные ключи) |
 | `crates/hub-ezsp` | Хост ASH + EZSP для NCP EmberZNet (EZSP 8–18), симулированный NCP, бэкенд координатора EZSP ([`docs/ezsp-backend.md`](ezsp-backend.ru.md)) |
 | `crates/hub-znp` | Хост TI MT (ZNP) для прошивки координатора Z-Stack 3.x.0 (CC2652P/P7, CC1352P, CC2674P10), симулированный NCP Z-Stack, бэкенд координатора ZNP ([`docs/znp-backend.md`](znp-backend.ru.md)) |
+| `crates/hub-zigate` | Хост ZiGate для образа Hub NCP ABI из zigate-jn5169-firmware (NXP JN5169), симулированный образ, бэкенд координатора ZiGate демона для Linux ([`docs/zigate-backend.md`](zigate-backend.ru.md)) |
 | `crates/hub-mqtt` | MQTT-мост, совместимый с Zigbee2MQTT: топики, сообщения и exposes из сущностей хаба, MQTT discovery HA, поток моста с переподключениями; MQTT-клиент для компьютера и тестовый брокер |
 | `crates/hub-ncp` | Этап 1: переносимое ядро ZRHP-хоста (`std`): драйвер линка, сессии и восстановление, клиентский API, жизненный цикл NCP, потоковая передача `FW_*`, журнал хранилища хоста, симулированный NCP (`sim`) |
 | `crates/hub-host` | Хаб на ОС общего назначения (`hubctl`, демон Linux): HTTP-сервер с веб-интерфейсом и WebSocket API, NCP на последовательном порту (управление потоком, сброс DTR/RTS) или удалённое радио по TCP, симулированные устройства |

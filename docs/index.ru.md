@@ -59,7 +59,7 @@
 - [Обновление радио zigbee-rs по его собственному каналу](ncp-update.ru.md)
 
 ## Для разработчиков
-<!-- source: #for-developers sha256:02e9d72c400d -->
+<!-- source: #for-developers sha256:c35499b05958 -->
 
 - [Сборка и выпуск релизов](building.ru.md)
 - [Непрерывная интеграция: что запускает pull request](ci.ru.md)
@@ -68,7 +68,7 @@
 - [Спецификация поддержки устройств](device-support.ru.md)
 - [zdef и zdefc](zdef.ru.md)
 - [Граница бэкенда координатора](coordinator-boundary.ru.md)
-- [Бэкенд EZSP](ezsp-backend.ru.md) и [бэкенд ZNP](znp-backend.ru.md)
+- [Бэкенд EZSP](ezsp-backend.ru.md), [бэкенд ZNP](znp-backend.ru.md) и [бэкенд ZiGate](zigate-backend.ru.md) (Linux, экспериментально)
 - RFC: [0001 декларативные описания плат](rfc/0001-declarative-board-definitions.ru.md),
   [0002 перенос устройств между хабами](rfc/0002-device-migration-between-hubs.ru.md)
 - [Участие в разработке: фрагменты журнала, реестры, конфликты слияния](../CONTRIBUTING.ru.md)

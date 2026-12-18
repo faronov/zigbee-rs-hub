@@ -1,0 +1,213 @@
+**English** | [Русский](zigate-backend.ru.md)
+
+# ZiGate coordinator backend
+
+`hub_zigate::coord` (crate `hub-zigate`, feature `coord`) is the hub's
+coordinator backend for a ZiGate: an NXP JN5169 running the **Hub NCP ABI
+image** (`HUB_NCP=1`) of
+[faronov/zigate-jn5169-firmware](https://github.com/faronov/zigate-jn5169-firmware).
+It is `hub-coord`'s `Coordinator` and `NetworkAdmin` over the ZiGate serial
+protocol, and it follows the ZNP backend (`docs/znp-backend.md`): the radio
+keeps the network in its own persistent memory (`NcpNv`), and the hub
+compares what the radio reports with its ownership tag. The radio's side
+is described in the firmware's `docs/HUB_NCP_ABI.md` (the commands) and
+`docs/HUB_COORDINATOR_AUDIT.md` (what the hub needs and what the firmware
+provides).
+
+**Status: host-tested, not hardware-qualified.** The backend passes the
+coordinator contract suite (`hub_coord::testkit`, all eleven scenarios)
+against the simulated Hub NCP image of `hub_zigate::sim`, its own tests
+(session, stock firmware refusal, addressing, events, control requests,
+forming, network reset, energy scan, tables, ZDO, backup export, noise on
+the line), a remote radio over a loopback TCP bridge, and the Linux
+daemon end to end over TCP. No JN5169 has run it yet: the HIL checklist
+below is open. **Linux only** (`firmware/linux`, cargo feature `zigate`,
+on by default there); no ESP image carries it.
+
+Contents: [Targets](#targets) · [Firmware](#firmware) ·
+[Configuration](#configuration) · [Session](#session) ·
+[Requests](#requests) · [Administration](#administration) ·
+[Capabilities](#capabilities) · [Limitations](#limitations) ·
+[HIL checklist](#hil-checklist)
+
+## Targets
+
+Any JN5169 board that runs the Hub NCP ABI image: a ZiGate v1 (USB-TTL),
+a PiZiGate on a Raspberry Pi's UART, or a ZiGate behind a serial-over-TCP
+bridge (ZiGate Ethernet, `ser2net`). The image has RF module variants
+(the firmware's `docs/RF_MODULE_VARIANTS.md`): `LEGACY` (stock behaviour)
+or the module's own variant (NXP JN5169-001 modules, Ebyte E75, Aqara
+ZHWG11LM), which caps the TX power per module and channel. The variant is
+reported in `network/info` `ncp.board` (`JN5169 (<variant>)`).
+
+## Firmware
+
+The backend needs the **Hub NCP ABI image**; the stock ZiGate firmware is
+refused (below). Build it in the firmware repository (`HUB_NCP=1 sh
+scripts/build.sh all`, which also turns on the trusted-serial key export
+the hub's backups need) and flash the BIN with a JN5169 ROM-bootloader
+flasher (for example zigpy-zigate's flasher or NXP's JN51xx Production
+Flash Programmer), with the board in its flash mode (the ZiGate's switch
+or button, the PiZiGate's GPIO):
+
+1. read and keep the whole flash first: it is the only way back to the
+   previous firmware;
+2. write the Hub NCP image, then reset the board into its run mode;
+3. check it: `zigbee-rs-hub --radio /dev/ttyUSB0 --backend zigate --probe`
+   prints the firmware version, `hub_abi` `1.0`, the RF module and the
+   IEEE address; a stock image is reported as such.
+
+A network the previous firmware formed stays in the JN5169's persistent
+memory. The hub reports it as the radio's network and keeps its own
+records closed until the operator adopts it or resets the network
+(`docs/linux.md`, Radios).
+
+## Configuration
+
+The ZiGate is never asked by `auto`: its stock firmware erases its network
+on `0x0012` without a confirmation, so the hub sends it nothing but
+ZiGate frames, and only when told to.
+
+```toml
+radio = "/dev/serial/by-id/usb-…-if00-port0"   # or tcp://HOST:PORT
+backend = "zigate"
+baud = 115200
+flow = "none"
+```
+
+- `baud`: the image's (115200 unless it was built with another `BAUD`).
+- `flow`: `none`; RTS/CTS of the ZiGate v1 is not verified.
+- `reset`: `none` only: the backend resets the radio with `0x0011`; DTR and
+  RTS stay as they are.
+- Over TCP the bridge's rate applies; after each new connection the backend
+  checks the radio's boot nonce and IEEE address (a restart while the
+  link was down is a new session).
+- `--radio sim --backend zigate` runs the simulated image with a network.
+
+## Session
+
+1. `HUB_INFO` (`0x0D30`): ABI 1.x with ZCL/ZDO passthrough, APS send,
+   broadcast classes and table pages. A radio that does not answer is
+   reset (`0x0011`) once. A stock image answers `UNHANDLED`: its version
+   (`0x0010`) is logged and the session is **incompatible**
+   (`hub/system` `radio.zigate.incompatible` says why).
+2. `HUB_SET_MODE` (`0x0D31`): ZCL and ZDO passthrough on. The firmware then
+   answers no ZCL itself (no Default Responses, no OTA server, no
+   deduplication of raw frames) and passes ZDO frames to the hub. Every
+   reset clears the modes; every session sets them again.
+3. `HUB_NET_STATE` (`0x0D33`): the stored network (waited for while it
+   starts), its PAN ID, extended PAN ID, channel, key sequence and live
+   NWK frame counter.
+4. With a network: the key export (`0x0D20`–`0x0D22`, the 30-second
+   unlock) reads the network key once, for the ownership's key ID.
+5. `Ownership`, `Up`, the network up; then the events that came meanwhile.
+
+A restart (`0x8006`/`0x8007`, or `0x8D3F` with a new boot nonce) or a
+serial failure ends the session: `Down`, every request on the radio ends
+`Unknown`, and a new session starts. The NCP health watchdog
+(`hub_coord::watchdog`) sends `HUB_NET_STATE` as its keepalive and resets
+a radio that stops answering with `0x0011`.
+
+## Requests
+
+| Request | ZiGate |
+|---|---|
+| APS unicast (NWK or IEEE), group, broadcast (`0xFFFF`, `0xFFFD`, `0xFFFC`), ZDO (source endpoint 0) | `HUB_APS_SEND` (`0x0D32`), NWK security; an IEEE destination the hub knows the address of is sent to the address |
+| group membership | `0x0D12` (the local APS group table) |
+| permit join | `0x0049` (`0xFFFC` or one router); the hub counts the time |
+| device removal | `HUB_LINK_KEY` remove (`0x0D36`); the engine sends Mgmt_Leave_req |
+| device inventory | `HUB_TABLE_PAGE` address map and MAC table, the neighbour pages (`0x0D14`) |
+| manufacturer code | `0x0D16` |
+| Green Power | refused: the firmware's own GP proxy stays |
+
+The APS counter of `0x8D32` correlates the outcome: an acknowledged unicast
+ends on `0x8011` (status 0 `Delivered`) or `0x8702`; anything else on
+`0x8012` (`Sent`) or `0x8702`; after 60 s (or the request's deadline)
+`Unknown(Timeout)`. At most three requests wait for their outcome (ZPS:
+three acknowledged APSDE requests at once); more wait in order. Other
+broadcast addresses are refused. ZLL frames go out with the Home
+Automation profile of the firmware's endpoint 1.
+
+Events: `0x8D35` (passthrough) → APS indications (LQI from the frame's
+trailer, RSSI unknown); `0x004D` → a device joined (association, or a
+rejoin by its flag); Device_annce reaches the engine as a ZDO indication;
+`0x8048` → a device left.
+
+## Administration
+
+- **Form**: `0x0021` channel mask, `0x0020` extended PAN ID, `0x0024`, then
+  `0x8024`. The ZiGate picks the PAN ID and the network key: a request that
+  names either is refused.
+- **Network reset**: `0x0012` erases the radio's persistent data; it
+  restarts without a network (no NWK leave is announced).
+- **Energy scan**: `0x004A` (Mgmt_NWK_Update_req to the coordinator itself,
+  duration 0–5) and its Mgmt_NWK_Update_notify.
+- **Tables**: the neighbour (`0x0D14`) and route (`0x0D15`) pages; children
+  are the end devices among the neighbours.
+- **ZDO requests** (network map, interview): `HUB_APS_SEND` from endpoint 0
+  and the response through ZDO passthrough.
+- **Diagnostics**: `HUB_NET_STATE` (state, permit join, the live NWK
+  counter, table use, APDU use) and the host link's counters.
+- **Backup export**: the network, the network key with the live NWK frame
+  counter, the TC link key with its APS counter, devices from the address
+  map, the MAC table and the neighbours (children marked), and the unique
+  link keys of the flash TCLK area (`0x0D34` table 2, `0x0D23`).
+
+## Capabilities
+
+`backend` `zigate`, `ownership` `NcpNv`, `max_in_flight` 3, `max_asdu` from
+`HUB_INFO` (the stack's unfragmented payload, at most the APDU),
+`fragmentation` off, `group_membership`, table sizes from `HUB_INFO`,
+`gp.proxy`, `radio.energy_scan`, `backup.export` and `export_keys`,
+`diagnostics`, `manufacturer_code`.
+
+## Limitations
+
+- **Not hardware-qualified**: everything above ran against the simulator.
+- **Stock firmware** (3.1e, 3.21 and the default image of this firmware) is
+  refused, not run in a degraded mode: it answers ZCL itself (Default
+  Responses, the OTA server), deduplicates raw frames by sequence number and
+  source (losing frames) and correlates no APS outcome to a request.
+- **Not in `auto`**, and `--probe` asks a ZiGate only with `--backend
+  zigate`.
+- **No restore** (the image's restore is experimental and unqualified), no
+  install codes, no channel change, no TX power setting, no NCP firmware
+  update, no active scan, no Wi-Fi coexistence.
+- **No RSSI, no last hop, no Route Records, no child poll events**: v2395's
+  indication has none; the passive map shows a device's LQI only.
+- **Fixed endpoints**: 1 (Home Automation) for the hub, 242 for the
+  firmware's GP proxy; other hub endpoints are refused by the radio.
+- **APS fragmentation** is not used; payloads above `max_asdu` are refused
+  when submitted.
+- **Flash TCLK keys** are exported without frame counters (v2395 has none
+  for them).
+- `network/info` `ncp.backend` is absent (API 1 names `zrhp`, `ezsp`,
+  `znp`); `hub/system` `radio.backend` is `zigate`.
+- **Linux builds with default features** only: not in the MIPS builds
+  (`--no-default-features`) nor in any ESP image.
+
+## HIL checklist
+
+On a ZiGate v1 (or a PiZiGate) with the Hub NCP image, a sniffer on the
+channel, and a Zigbee 3.0 router and end device:
+
+1. `--probe --backend zigate`: version, `hub_abi` 1.0, RF module, IEEE; the
+   stock image is named stock.
+2. Start on a factory-new radio: session up, ownership `no_network`; form
+   from the web UI: the channel asked, the extended PAN ID kept.
+3. Pair a router and a sleepy end device: joins, the interview (node,
+   simple descriptors), reports; the sniffer shows no Default Response or
+   attribute answer from the coordinator that the hub did not send.
+4. Commands: an acknowledged toggle `Delivered`; to a powered-off device
+   `NotDelivered` or `Unknown(Timeout)`; a group command and a `0xFFFC`
+   broadcast `Sent` (the sniffer shows the broadcast address).
+5. Permit join through a router; Device_annce of a device behind it.
+6. Unplug and plug the ZiGate: `Down`, the serial port opened again, a new
+   session, the network up, passthrough on again.
+7. Energy scan, network map, diagnostics (APDU use back to 0 at rest).
+8. Backup with keys: the export completes; restore is not offered.
+9. A night of traffic: no `0x8000` BUSY storms, no session restarts, the
+   watchdog's counters at 0.
+10. Over TCP (a ZiGate Ethernet or `ser2net`): a bridge outage without a
+    restart keeps the session; with a restart starts a new one.
+11. The stock firmware: refused with its version in `hub/system`.

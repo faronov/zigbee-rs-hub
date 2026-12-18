@@ -36,6 +36,7 @@ them).
 | zigbee-rs NCP on a native-USB nRF52840 board (nice!nano-compatible ProMicro, Nordic nRF52840 Dongle PCA10059) | nRF52840, ZRHP; run on a ProMicro with NCP 0.1.11 and hub 0.7.3 (2026-12-22); the PCA10059 on the ESP32-S31 hub's USB port | `/dev/serial/by-id/usb-Zigbee-RS_nRF52840-ProMicro-NCP_<serial>-if00` (ProMicro) | `zrhp` (or `auto`) | 115200 (USB CDC ignores the rate), `none`; port permissions: [Serial ports](#serial-ports) |
 | SONOFF ZBDongle-P (and other TI sticks) | TI CC2652P/P7, CC1352P, Z-Stack 3.x.0 coordinator (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (or `auto`) | 115200, `none`, `dtr-rts` recommended; **experimental** ([docs/znp-backend.md](znp-backend.md): run on one ZBDongle-P) |
 | SMLIGHT SLZB-06, -06P7, UZG-01, HamGeek HMG-01 Plus (TI radios behind a TCP bridge) | TI CC2652P/P7, Z-Stack 3.x.0 | `tcp://…:6638` | `znp` (or `auto`) | the bridge's own rate; **experimental** (host tests and a CC2652P stick behind a local bridge; not run on these boards yet) |
+| ZiGate v1, PiZiGate, ZiGate Ethernet (`ser2net`) | NXP JN5169, the **Hub NCP ABI image** of zigate-jn5169-firmware (not the stock 3.1e/3.21) | `/dev/ttyUSB0`, `/dev/ttyAMA0` or `tcp://…` | `zigate` only (never `auto`) | 115200, `none`, `reset` `none`; **experimental, not hardware-qualified** ([docs/zigate-backend.md](zigate-backend.md): flashing, limitations, HIL checklist) |
 
 `auto` asks the radio at every start: the EmberZNet probe (an ASH reset and
 the version), the zigbee-rs probe (a ZRHP link handshake), then the
@@ -372,7 +373,7 @@ the result, `--help` all options.
 |---|---|---|
 | `radio` | (required) | a serial device, `tcp://HOST[:PORT]` (port 6638 by default; IPv6 in brackets), or `sim` |
 | `serial_port` | | a serial device, used when `radio` is empty (the add-on's device list) |
-| `backend` | `auto` | `auto` (EmberZNet, zigbee-rs, then Z-Stack), `zrhp`, `ezsp`, `znp` (Z-Stack 3.x.0 on a serial port or over TCP; experimental) |
+| `backend` | `auto` | `auto` (EmberZNet, zigbee-rs, then Z-Stack), `zrhp`, `ezsp`, `znp` (Z-Stack 3.x.0 on a serial port or over TCP; experimental), `zigate` (a ZiGate with the Hub NCP ABI image; experimental, never chosen by `auto`, [docs/zigate-backend.md](zigate-backend.md)) |
 | `baud` | 115200 | serial rate; for a TCP radio the bridge's UART rate if known (ZRHP paces its link by it) |
 | `flow` | `none` | `none`, `rtscts`, `xonxoff` (EZSP only) |
 | `write_chunk` | `auto` | bytes of a frame written to a serial radio at once, one write each: `0` (whole frames) to 4096; `auto` writes 64 to a SEGGER J-Link VCOM (the nRF52840 DK's, Radios) and whole frames to any other port. A set value, `0` included, overrides `auto`; a TCP radio is not affected |
@@ -404,10 +405,11 @@ the result, `--help` all options.
 | `space_reserve_percent` | 5 | … or this share of it, whichever is larger (at most 64 MiB) ([Free space](#free-space)) |
 
 `--probe` (command line only) asks the radio and prints what answered
-(Radios); `--check-config` prints the configuration; both exit.
+(Radios); with `--backend zigate` it asks a ZiGate only (`HUB_INFO` and its
+version); `--check-config` prints the configuration; both exit.
 
-`--radio sim` runs a simulated radio (ZRHP, or `--backend ezsp`, or
-`--backend znp`) to try the hub without hardware; `--sim-devices` adds two plugs and a sensor,
+`--radio sim` runs a simulated radio (ZRHP, or `--backend ezsp`,
+`--backend znp` or `--backend zigate`) to try the hub without hardware; `--sim-devices` adds two plugs and a sensor,
 `--sim-z2m-devices` a sensor, a light, a plug and a remote (ZRHP).
 
 ## Data directory
