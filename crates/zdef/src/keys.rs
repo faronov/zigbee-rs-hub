@@ -105,8 +105,15 @@ pub const TOP_EXT: &[(u16, &str)] = &[
 /// Named optional extensions of a match clause.
 /// `x-white-label: true`: the clause only lists white-label manufacturer
 /// names (spec 8.4) and scores as if it had none (zhc: white labels rename
-/// a definition, they do not select it).
-pub const CLAUSE_EXT: &[(u16, &str)] = &[(64, "x-priority"), (65, "x-white-label")];
+/// a definition, they do not select it). `x-fingerprint: true`: the clause
+/// is a zhc fingerprint, whose model ID zhc compares as it is (a clause of
+/// model names only is otherwise `zigbeeModel`'s, case-insensitive:
+/// `matching::folds_model`).
+pub const CLAUSE_EXT: &[(u16, &str)] = &[
+    (64, "x-priority"),
+    (65, "x-white-label"),
+    (66, "x-fingerprint"),
+];
 
 /// Keys of a white-label entry in the extension range, what selects it:
 /// `64 model_id` (Basic ModelIdentifiers), `65 sw_build` (Basic

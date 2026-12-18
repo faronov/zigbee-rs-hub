@@ -24,6 +24,20 @@ install instructions and the list of merged pull requests. A pre-release
   no flash to spare; add it by address); a standalone Linux hub can be
   advertised by Avahi ([docs/linux.md](docs/linux.md#home-assistant-discovery-avahi)).
   No API change.
+- **A model ID in another case finds its definition, as in Zigbee2MQTT**:
+  a device that reports `TRADFRI Signal Repeater` gets the definition of
+  `TRADFRI signal repeater`, `Button` that of `button`, `ts011f` the
+  `TS011F` one. Like zigbee-herdsman-converters, only a definition's plain
+  model names (`zigbeeModel`) compare case-insensitively; fingerprints
+  (Tuya `_TZE200_…` names and the like) and manufacturer names stay exact
+  ([docs/device-support.md 6.2](docs/device-support.md#62-match-clauses)).
+  Names entirely in lowercase or uppercase are found with the catalogs
+  already installed; mixed-case ones (IKEA's `TRADFRI …` and the like)
+  need a catalog built with this release's `zdefc`, which adds their
+  lowercase index keys (about 6 KB more in the bank); such catalogs still
+  work on older hubs. A device without a definition may ask the on-demand
+  catalog for up to two more shards (its model's lowercase and uppercase
+  keys).
 - **Catalog banks can hold the Lumi and Tuya definitions the hub runs**
   ([docs/device-support.md 17.4](docs/device-support.md#174-vendor-templates-c-tier),
   "Catalog banks and older hubs"): `hub-devices` gets the example
@@ -42,6 +56,9 @@ install instructions and the list of merged pull requests. A pre-release
   Zigbee2MQTT's converters): the zdef unit table gains them at the end, so
   catalogs that use them still load on older hubs, which show those
   entities without a unit.
+- **Sleepy devices** can discover the hub's Poll Control client. The hub
+  answers Check-in before sending waiting requests and no longer stops
+  fast polling while the device is still answering them.
 - **Three boards are field-tested**: a tester's units run hub 0.7.x on
   the SONOFF Zigbee Bridge Pro gen 1 (ZBBridge-P, `zrh-zbbp`), the AVATTO
   GW90-TI (`zrh-gw90`, installed with 0.7.0 and updated online through

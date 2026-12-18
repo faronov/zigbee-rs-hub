@@ -397,7 +397,7 @@ Precedence rules:
   fingerprint-only clauses), each version range, `sw_build`, `date_code`,
   `power`, `logical_type`, and `endpoints` when names are present. One point
   less (a tie-break, below any extra constraint) for a model ID that equals
-  the clause only after name normalization (6.2), and for `endpoints` that
+  the clause only after name normalization (6.2; not for its case), and for `endpoints` that
   are not exactly the device's endpoint list: zigbee-herdsman-converters
   looks the raw model ID up first and compares endpoint lists as a whole. A
   clause marked `x-white-label` scores as if it had no manufacturer (it only
@@ -920,9 +920,10 @@ At configure (and when the configure hash changes), per endpoint:
    frame so responses fit without fragmentation.
 4. **Read** the initial value of every exposed attribute (≤ 5 per Read).
 5. **Poll Control** (0x0020): bind, write 0x0000 Check-in Interval if a
-   definition asks; answer Check-in (0x00) with Check-in Response
-   (start fast poll = true only while the pending queue is non-empty,
-   timeout 0x0028), then send the queue, then Fast Poll Stop (0x01).
+   definition asks. Endpoint 1 advertises the Poll Control client. Answer
+   Check-in before sending queued work. Request fast polling for up to 10 s
+   only with queued or outstanding work, then send Fast Poll Stop when
+   that work finishes while the device is awake.
 6. Definition `configure:` ops (6.8) after the generic ones.
 
 Xiaomi (`lumi.*`) devices report on their own and refuse most binds:
@@ -1131,7 +1132,7 @@ any clause matches (OR).
 | Field | Value | Compared with |
 |---|---|---|
 | `manufacturer` | string, `{any: [...]}`, `{prefix: "..."}` | Basic 0x0004, exact, case-sensitive, after normalization: cut at the first NUL that follows text, then trimmed (zhc `normalizeModelID`; a name that starts with a NUL only loses trailing NULs), clause and device strings alike, also for index keys |
-| `model` | same forms | Basic 0x0005 |
+| `model` | same forms | Basic 0x0005, normalized alike; ASCII case-insensitive in a clause of model names and nothing else (`{model: …}`, zhc `zigbeeModel`, which zhc looks up and compares lowercased), exact in any other clause (zhc fingerprints compare `modelID` as it is) |
 | `mfr_code` | int | Node descriptor manufacturer code |
 | `app_version`, `stack_version`, `hw_version` | `{min, max}` | Basic 0x0001 / 0x0002 / 0x0003 |
 | `sw_build` | string or `{prefix}` | Basic 0x4000 |
@@ -1147,6 +1148,34 @@ model)` for model-only and prefix clauses, `(manufacturer, *)` for
 manufacturer-only clauses, and `(mfr code, profile, device ID)` of the
 lowest fully specified endpoint for fingerprint-only clauses. Prefix and
 range constraints are re-checked after the index lookup.
+
+Model ID case (zigbee-herdsman-converters 26.143.0 `findDefinition`): zhc
+looks the device's model ID up lowercased (raw first, then normalized),
+returns the only candidate if it has a `zigbeeModel`, then tries
+fingerprints, whose `modelID` and `manufacturerName` it compares as they
+are, and last compares `zigbeeModel` lowercased. The hub does the same per
+clause: a clause of model names only matches the device's model ID in any
+ASCII case (a model ID differing only in case scores as the exact name),
+every other clause and every manufacturer name compares exactly. Index
+keys stay exact names (older hubs look these up); a model-only clause
+whose name has both upper- and lowercase letters also gets `(*,
+lowercase model)`, and a hub looks the device's model ID up as reported,
+in lowercase and in uppercase, so an all-lowercase or all-uppercase name
+is found in any case in catalogs built before as well. A zhc fingerprint
+of a model ID alone would be a model-only clause too: the generator marks
+it `x-fingerprint: true` (8.2), an extension, so it is not folded (hubs
+that do not know the key ignore it; they compare every name exactly).
+Measured with the vectors of zhc 26.143.0 plus each `zigbeeModel` and
+fingerprint model ID lowercased, uppercased and with swapped case (17,949
+vectors): 15,384 pick zhc's definition (before: 9,065; 6,326 stayed
+generic). Known differences: a fingerprint without a model ID (zhc reaches
+it with the definition's model IDs in any case; its clause has them exact:
+1 vector), and zhc's raw lookup shadowing the normalized one (a padded
+model ID in another case that is some fingerprint's raw model ID gives zhc
+only that definition, whose fingerprint then fails; the hub takes the
+`zigbeeModel` definition: 6 vectors, Paulmann `RGBW light `). Letters
+outside ASCII compare exactly (zhc lowercases them as well; no model ID of
+the catalog has one).
 
 ### 6.3 Entities
 
@@ -1615,8 +1644,10 @@ coordinator manufacturer code a device of the definition wants while it
 joins again) and `66 x-join-workarounds` (`[{match: IEEE prefix, code:
 u16}]`, at most 32, in the catalog's record `hub/join-workarounds`; both
 [`docs/coordinator-boundary.md` §2.8](coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)), match clause `64 x-priority` (zhc's
-definition priority) and `65 x-white-label` (`true`: the clause only lists
-white-label manufacturer names and scores as if it had none, 3.3). A
+definition priority), `65 x-white-label` (`true`: the clause only lists
+white-label manufacturer names and scores as if it had none, 3.3) and
+`66 x-fingerprint` (`true`: a zhc fingerprint of a model ID alone, compared
+case-sensitively, 6.2). A
 white-label entry's `model_id`, `sw_build`, `logical_type`, `hw_version`
 and `endpoints` are keys 64–68 of its map (`endpoints` in a clause's form),
 in the extension range, so hubs before them skip them (they select the
@@ -1790,8 +1821,9 @@ definitions enter the table, the largest saving first.
   (`esp_rom_miniz`, zero code size) into a 4 KiB PSRAM buffer with
   `TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF`, so no 32 KiB window is
   needed. One definition load = one block inflate (≤ 4 KiB, ~0.5 ms).
-- **Lookup**: hash the device's `(manufacturer, model)` (and `(*, model)`,
-  and the fingerprint key), binary-search the index (read in place from the
+- **Lookup**: hash the device's `(manufacturer, model)` (and `(*, model)`
+  with the model as reported, in lowercase and in uppercase, 6.2, and the
+  fingerprint key), binary-search the index (read in place from the
   memory-mapped bank), inflate the block, decode the definition, re-check
   the full clause (6.2), score (3.3).
 - **RAM without PSRAM** (format 2, measured on the host with a counting
