@@ -177,3 +177,103 @@ fn a_zone_that_left_is_enrolled_again_when_it_joins() {
     assert_eq!(first(&sim, cie_write), None);
     assert_eq!(first(&sim, enroll_rsp), None);
 }
+
+fn reporting(a: &ApsRequest) -> bool {
+    a.profile == 0x0104 && a.payload.get(2) == Some(&0x06) && a.payload[0] & 0x03 == 0x00
+}
+
+/// A frame of the sleepy zone: it is awake for a moment.
+fn wake(hub: &mut Hub<MockTransport>, sim: &mut Sim, t: u64) {
+    let i = sim
+        .dev(MOTION)
+        .ind(0, 0, 0x0006, vec![0x01, 0xFD, 0xFF, 0x04, 0x01, 0, 1, 0, 5]);
+    hub.on_aps_indication(i, t);
+    sim.run(hub, t);
+}
+
+/// The CIE address write the sleeping zone never got failed: retried, it
+/// goes before the binds and reporting still queued, not after them.
+#[test]
+fn a_cie_write_the_zone_missed_is_retried_before_binds_and_reporting() {
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    let mut d = motion();
+    d.silent_writes.insert((0x0500, 0x0010));
+    sim.devices.push(d);
+    sim.join(&mut hub, MOTION, T0);
+    let cie = crate::configure::ias_cie_key(1, HubConfig::default().coordinator_ieee);
+    let failed = |hub: &Hub<MockTransport>| {
+        hub.device(ID).unwrap().k().configure_done.get(cie.as_str()) == Some(&false)
+    };
+    let mut t = T0;
+    while !failed(&hub) {
+        t += 25_000;
+        assert!(t < T0 + 600_000, "the write never failed");
+        hub.tick(t);
+        sim.run(&mut hub, t);
+        wake(&mut hub, &mut sim, t + 1);
+    }
+    sim.dev(MOTION).silent_writes.clear();
+    while !enrolled(&mut sim) {
+        t += 25_000;
+        assert!(t < T0 + 1_200_000, "never enrolled");
+        hub.tick(t);
+        sim.run(&mut hub, t);
+        wake(&mut hub, &mut sim, t + 1);
+    }
+    let last_cie = sim
+        .log
+        .iter()
+        .rposition(|s| matches!(s, Sent::Aps(a) if cie_write(a)))
+        .unwrap();
+    let report = first(&sim, reporting);
+    assert!(
+        report.is_none_or(|r| r > last_cie),
+        "reporting at {report:?} before the CIE write at {last_cie}"
+    );
+}
+
+/// A zone that leaves while a configure request to it is in flight (it
+/// never answers that bind) and joins again under another address: its
+/// enrollment goes out at once, first, without waiting for the stale
+/// request.
+#[test]
+fn a_zone_that_left_during_its_configure_is_enrolled_at_once() {
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    let mut d = motion();
+    d.zdo_silent.insert(crate::zdo::cluster::BIND_REQ);
+    sim.devices.push(d);
+    sim.join(&mut hub, MOTION, T0);
+    assert!(enrolled(&mut sim));
+    assert_eq!(
+        hub.device(ID).unwrap().interview,
+        crate::device::InterviewStep::Configure,
+        "a bind in flight"
+    );
+    hub.on_device_left(MOTION, T0 + 5_000);
+    let s = sim.dev(MOTION);
+    s.attrs.remove(&(1, 0x0500, 0x0010, None));
+    s.attrs.insert(
+        (1, 0x0500, 0x0000, None),
+        TypedValue::uint(ZclType::ENUM8, 0),
+    );
+    s.zdo_silent.clear();
+    s.nwk = 0x71BF;
+    sim.log.clear();
+    let t = T0 + 6_000;
+    hub.on_device_joined(MOTION, 0x71BF, t);
+    sim.run(&mut hub, t);
+    assert!(enrolled(&mut sim), "enrolled at once");
+    let cie = first(&sim, cie_write).unwrap();
+    assert_eq!(
+        first(&sim, |a| a.dst == crate::transport::ApsDst::Nwk(0x71BF)),
+        Some(cie),
+        "the enrollment first, to the new address"
+    );
+    assert!(first(&sim, |a| a.dst == crate::transport::ApsDst::Nwk(0x71BE)).is_none());
+    assert_eq!(
+        hub.device(ID).unwrap().interview,
+        crate::device::InterviewStep::Done
+    );
+}

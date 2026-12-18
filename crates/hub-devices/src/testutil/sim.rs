@@ -51,6 +51,9 @@ pub struct SimDevice {
     /// Read Attributes asking any of these `(cluster, attr)` get no
     /// answer.
     pub silent_attrs: BTreeSet<(u16, u16)>,
+    /// Write Attributes of any of these `(cluster, attr)` never reach it
+    /// (no effect, no answer).
+    pub silent_writes: BTreeSet<(u16, u16)>,
     /// Answer Default Responses for cluster commands with this status.
     pub cmd_status: Status,
     /// Group table `(ep, group)` (Groups cluster).
@@ -99,6 +102,7 @@ impl SimDevice {
             zdo_silent: BTreeSet::new(),
             simple_desc_failing: BTreeSet::new(),
             silent_attrs: BTreeSet::new(),
+            silent_writes: BTreeSet::new(),
             cmd_status: Status::SUCCESS,
             groups: BTreeSet::new(),
             group_capacity: 8,
@@ -388,7 +392,14 @@ impl SimDevice {
                 ))
             }
             (FrameType::Global, global::WRITE_ATTRIBUTES) => {
-                for (a, v) in zf::parse_write_attributes(&f.payload).unwrap_or_default() {
+                let recs = zf::parse_write_attributes(&f.payload).unwrap_or_default();
+                if recs
+                    .iter()
+                    .any(|(a, _)| self.silent_writes.contains(&(req.cluster, *a)))
+                {
+                    return out;
+                }
+                for (a, v) in recs {
                     self.writes.push((ep, req.cluster, a, h.mfr, v.clone()));
                     self.attrs.insert((ep, req.cluster, a, h.mfr), v);
                 }

@@ -34,7 +34,7 @@ fn client_cluster(fp: &Fingerprint, ep: u8, cluster: u16) -> bool {
 }
 
 /// The configure key of the IAS_CIE_Address write of endpoint `ep`.
-fn ias_cie_key(ep: u8, coordinator: u64) -> String {
+pub(crate) fn ias_cie_key(ep: u8, coordinator: u64) -> String {
     format!("write:{ep}:0500:-:0010={coordinator:016x}")
 }
 
@@ -696,6 +696,21 @@ impl<T: ZigbeeTransport> Hub<T> {
                 continue;
             }
             d.configure.queue.push_back(op);
+        }
+        // IAS enrollment goes first, also when it is retried (a write the
+        // sleeping zone never got) or redone (a zone that left): behind the
+        // binds and reporting of a sleepy zone it would come minutes late,
+        // after the zone left the network again.
+        if let Some(c) = d.configure.if_set()
+            && c.queue
+                .iter()
+                .skip_while(|o| ias_enroll_key(&o.key))
+                .any(|o| ias_enroll_key(&o.key))
+        {
+            let (ias, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut c.queue)
+                .into_iter()
+                .partition(|o| ias_enroll_key(&o.key));
+            c.queue = ias.into_iter().chain(rest).collect();
         }
         configured(d);
         if let Some(t) = &d.resolution.tuya {
