@@ -472,9 +472,10 @@ fn mdns() {
     write(&d, "response", &m);
 }
 
-/// The hub's own DNS: the first byte picks the room and the port (even:
-/// mDNS's 5353), then a captive A query and mDNS queries for the host and
-/// the service.
+/// The hub's own DNS: the first byte picks the room, the port (even:
+/// mDNS's 5353) and whether the API is offered (bit 1 clear), then a
+/// captive A query and mDNS queries for the host, the services and with a
+/// known answer.
 fn hub_dns() {
     let d = out("hub_dns");
     let q = |id: [u8; 2], names: &[(&str, u16)]| {
@@ -491,6 +492,14 @@ fn hub_dns() {
     write(&d, "captive_a", &with(32, &q([0x12, 0x34], &[("connectivitycheck.gstatic.com", 1)])));
     write(&d, "mdns_host", &with(200, &q([0, 0], &[("zrh-avatto-gw90-ab0c.local", 1)])));
     write(&d, "mdns_service", &with(201, &q([0xAB, 0xCD], &[("_http._tcp.local", 12), ("zrh-avatto-gw90-ab0c._http._tcp.local", 33)])));
+    // Both services' PTRs, the web UI's known (RFC 6762 7.1), its names
+    // pointers to the second question's (at 43).
+    let mut m = q([0, 0], &[("_zigbee-rs-hub._tcp.local", 12), ("_http._tcp.local", 12)]);
+    m[7] = 1;
+    m.extend([0xC0, 43, 0, 12, 0, 1, 0, 0, 0x11, 0x94, 0, 23, 20]);
+    m.extend(b"zrh-avatto-gw90-ab0c");
+    m.extend([0xC0, 43]);
+    write(&d, "mdns_known_answer", &with(200, &m));
 }
 
 fn records() {

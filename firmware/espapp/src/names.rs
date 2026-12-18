@@ -14,19 +14,25 @@
 //! - while a LAN interface (Ethernet, the Wi-Fi station) has an address
 //!   ([`lan`]), the hub's **own name** by multicast DNS: `<host>.local`
 //!   ([`host`]: `zrh-<board id>-xxxx`, the setup access point's SSID in
-//!   lower case) and the web UI as `<host>._http._tcp.local`, port 5353,
-//!   the group joined on each LAN interface (never the access point's),
-//!   announced twice when the set of addresses changes; a record is
-//!   multicast at most once a second per interface (RFC 6762 6). The DHCP
-//!   clients send the same name (`set_hostname`), so routers list it.
+//!   lower case), the web UI as `<host>._http._tcp.local` and (feature
+//!   `api-mdns`), once the app's API runs ([`offer_api`]) and knows its
+//!   coordinator, the API as `<host>._zigbee-rs-hub._tcp.local` (Home
+//!   Assistant's discovery; TXT `id` the coordinator's IEEE address, the
+//!   integration's unique ID, `api`, `fw`, `board`, `path`:
+//!   `hub_core::dns::api_txt`), port 5353, the group joined on each
+//!   LAN interface (never the access point's), announced twice when the
+//!   set of addresses or the API's record changes; a record is multicast
+//!   at most once a second per interface (RFC 6762 6). The DHCP clients
+//!   send the same name (`set_hostname`), so routers list it.
 //!
 //! A flood cannot hold the network thread: each turn answers at most
 //! [`PER_TURN`] datagrams per socket (the rest wait in lwIP's mailbox,
 //! which drops what does not fit), and the thread goes on with the access
 //! point, the station and the button.
 //!
-//! RAM: two lwIP UDP sockets at most (about 200 bytes of heap each), and
-//! 912 bytes of buffers on the network thread's stack while it answers
+//! RAM: two lwIP UDP sockets at most (about 200 bytes of heap each), the
+//! API's TXT record (under 100 bytes of heap), and 912 bytes of buffers on
+//! the network thread's stack while it answers
 //! (`tools/check-gateway-stacks.sh` checks that thread's deepest path).
 
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -35,7 +41,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys;
-use hub_core::dns::{MDNS_GROUP, MDNS_PORT, Mdns, Recent, captive_reply, on_link};
+#[cfg(feature = "api-mdns")]
+use hub_app::App;
+use hub_core::dns::{ANNOUNCEMENTS, MDNS_GROUP, MDNS_PORT, Mdns, Recent, captive_reply, on_link};
 use log::{info, warn};
 
 /// A LAN interface: its address and prefix length.
@@ -47,6 +55,9 @@ struct Lan {
     ifaces: Vec<(Iface, Recent)>,
     /// The second announcement is due then.
     again: Option<Instant>,
+    /// The coordinator the API's TXT record names, and that record's data.
+    #[cfg(feature = "api-mdns")]
+    api: Option<(u64, Vec<u8>)>,
 }
 
 /// Datagrams each socket answers per turn (every 50 ms).
@@ -59,6 +70,9 @@ struct State {
     lan: Option<Lan>,
     /// The LAN interfaces as last given (also while the socket failed).
     ifaces: Vec<Iface>,
+    /// The app whose API is offered ([`offer_api`]).
+    #[cfg(feature = "api-mdns")]
+    app: Option<App>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -75,6 +89,36 @@ pub fn init(board_id: &str) {
     unsafe { sys::esp_read_mac(mac.as_mut_ptr(), sys::esp_mac_type_t_ESP_MAC_WIFI_SOFTAP) };
     let mut buf = [0u8; 63];
     let _ = HOST.set(hub_core::dns::host_label(board_id, mac, &mut buf).to_string());
+}
+
+/// The app's WebSocket API runs (`crate::http::api_server`): offered as
+/// `_zigbee-rs-hub._tcp` once it knows its coordinator (feature
+/// `api-mdns`).
+pub fn offer_api(_app: &hub_app::App) {
+    #[cfg(feature = "api-mdns")]
+    with(|st| st.app = Some(_app.clone()));
+}
+
+/// The API's record follows the app's coordinator, announced when it
+/// changes; on the network thread between its turns. Not inlined: the
+/// record's formatting is not in [`serve`]'s frame.
+#[cfg(feature = "api-mdns")]
+#[inline(never)]
+fn follow() {
+    let Some(host) = host() else { return };
+    with(|st| {
+        let id = st.app.as_ref().and_then(App::coordinator_ieee);
+        let Some(l) = st.lan.as_mut().filter(|l| id != l.api.as_ref().map(|(i, _)| *i)) else { return };
+        // `zrh-<board id>-xxxx`.
+        let board = host.get(4..host.len().saturating_sub(5)).unwrap_or("");
+        let mut buf = [0u8; 160];
+        l.api = id.and_then(|i| Some((i, hub_core::dns::api_txt(i, hub_devices::api::API_VERSION, crate::safeboot::app_version(), board, &mut buf)?.to_vec())));
+        if l.api.is_some() {
+            info!("mdns: the API as {host}._zigbee-rs-hub._tcp");
+        }
+        announce(l, host, &mut [0u8; OUT]);
+        l.again = Some(Instant::now() + Duration::from_secs(1));
+    });
 }
 
 /// The host label (`zrh-<board id>-xxxx`; `.local` on the LAN, the DHCP
@@ -130,7 +174,7 @@ pub fn lan(ifaces: &[Iface]) {
         match open_mdns(ifaces) {
             Ok(sock) => {
                 let with_recent = ifaces.iter().map(|i| (*i, Recent::default())).collect();
-                let mut l = Lan { sock, ifaces: with_recent, again: Some(Instant::now() + Duration::from_secs(1)) };
+                let mut l = Lan { sock, ifaces: with_recent, again: Some(Instant::now() + Duration::from_secs(1)), #[cfg(feature = "api-mdns")] api: None };
                 announce(&mut l, host, &mut [0u8; OUT]);
                 let list: Vec<String> = ifaces.iter().map(|(ip, _)| Ipv4Addr::from(*ip).to_string()).collect();
                 info!("mdns: {host}.local ({}), web UI as _http._tcp", list.join(", "));
@@ -193,7 +237,7 @@ fn via(sock: &UdpSocket, ip: [u8; 4]) {
     };
 }
 
-/// An answer's buffer: the announcement of every record takes under 400
+/// An answer's buffer: each message of an announcement takes under 400
 /// bytes with the longest host label a board id makes.
 const OUT: usize = 400;
 /// A query's: a captive DNS query's question takes at most 271 bytes; a
@@ -210,13 +254,26 @@ pub fn on_lan(peer: [u8; 4]) -> bool {
     with(|st| on_link(&st.ifaces, peer).is_some())
 }
 
+/// The hub's names on `$l` (a [`Lan`]), the API's with its record.
+macro_rules! names {
+    ($l:expr, $host:expr) => {{
+        #[cfg(feature = "api-mdns")]
+        let hub = $l.api.as_ref().map(|(_, t)| &t[..]);
+        #[cfg(not(feature = "api-mdns"))]
+        let hub = None;
+        Mdns { host: $host, port: 80, hub }
+    }};
+}
+
 fn announce(l: &mut Lan, host: &str, buf: &mut [u8]) {
-    let names = Mdns { host, port: 80 };
+    let names = names!(l, host);
     let now = now_ms();
     for ((ip, _), recent) in l.ifaces.iter_mut() {
-        if let Some(n) = names.announce(*ip, buf, recent, now) {
-            via(&l.sock, *ip);
-            let _ = l.sock.send_to(&buf[..n], SocketAddrV4::new(MDNS_GROUP.into(), MDNS_PORT));
+        via(&l.sock, *ip);
+        for part in 0..ANNOUNCEMENTS {
+            if let Some(n) = names.announce(part, *ip, buf, recent, now) {
+                let _ = l.sock.send_to(&buf[..n], SocketAddrV4::new(MDNS_GROUP.into(), MDNS_PORT));
+            }
         }
     }
 }
@@ -249,7 +306,7 @@ pub fn serve() {
         l.again = None;
         announce(l, host, &mut out);
     }
-    let names = Mdns { host, port: 80 };
+    let names = names!(l, host);
     for _ in 0..PER_TURN {
         let Ok((n, from)) = l.sock.recv_from(&mut buf) else { break };
         let std::net::SocketAddr::V4(from) = from else { continue };
@@ -271,6 +328,8 @@ pub fn serve() {
 pub fn wait(d: Duration) {
     let end = Instant::now() + d;
     loop {
+        #[cfg(feature = "api-mdns")]
+        follow();
         serve();
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {

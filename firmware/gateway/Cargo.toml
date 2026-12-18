@@ -49,7 +49,11 @@ log = "0.4"
 # The 16 MB gateways' image (Dongle-M, SLZB-06): EZSP and the MG24 tools,
 # data on a `files` region, A/B self-update, MQTT, the advanced console,
 # Zigbee OTA with its image store, the migration of JSON device records.
-default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-store", "json-migration", "health-extras", "catalog-full"]
+default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-store", "json-migration", "health-extras", "catalog-full", "api-mdns"]
+# The WebSocket API offered by mDNS as `_zigbee-rs-hub._tcp` (Home
+# Assistant's discovery; zrh-espapp `api-mdns`): in every image but
+# zrh-gw03 (`lite-ezsp` leaves it out: about 2 KB it has not got).
+api-mdns = ["zrh-espapp/api-mdns"]
 # Device records in the JSON of a release before 0.5.0 read and stored
 # compact (hub-app `json-migration`). Not in the lite images (no release
 # before 0.5.0 wrote their data).
@@ -134,7 +138,7 @@ gecko-stream = ["ezsp-backend", "hub-web/ti-update"]
 lite = ["hubdata", "ota", "safeboot", "health-extras", "cold-data", "minimal-link", "zrh-espapp/lite"]
 # The lite edition's ZNP image (`zrh-lite-znp`): ZNP alone, with its own
 # device limit (`Resources::LITE_ZNP`: no ZRHP host core in RAM).
-lite-znp = ["lite", "znp", "ti-bsl", "zrh-espapp/lite-znp"]
+lite-znp = ["lite", "znp", "ti-bsl", "api-mdns", "zrh-espapp/lite-znp"]
 # The lite edition's EZSP image (`zrh-gw03`, the eWeLink ZB-GW03's
 # EFR32MG21 with EmberZNet ≥ 7.4): the EZSP backend alone, without the
 # ZRHP host core, the MG24's tools or a `files` region, with its own device
