@@ -60,6 +60,16 @@ const LAYOUTS: &[(&str, u8, u16, u16, &[u16], &[u16])] = &[
         &[0x0000, 0x0003, 0xFFFF, 0x0019],
         &[0x0000, 0x0004, 0x0003, 0x0006, 0x0008, 0x0005, 0x0019],
     ),
+    // RTCGQ01LM motion sensor (motion.py): no Occupancy Sensing listed,
+    // though it reports 0x0406.
+    (
+        "lumi.sensor_motion",
+        1,
+        0x0104,
+        0x0104,
+        &[0x0000, 0xFFFF, 0x0019, 0x0003],
+        &[0x0000, 0x0019, 0x0003, 0x0004, 0x0006, 0x0008, 0x0005],
+    ),
 ];
 
 /// A Xiaomi device (zigbee-herdsman's `lumi.` model prefix).

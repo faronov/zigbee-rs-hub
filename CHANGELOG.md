@@ -10,6 +10,16 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **Xiaomi Mi motion sensor (RTCGQ01LM) shows motion without a
+  definition**: Xiaomi descriptors leave out measurement clusters the
+  devices report, so its Occupancy Sensing reports reached nothing and it
+  showed only an empty `action`. For a Xiaomi device a reported cluster
+  0x0400–0x0406 now counts as a server cluster (the first report makes the
+  entity and is its first value); its `occupancy` comes from the reports
+  only and goes off 90 s after the last one, as in Zigbee2MQTT; a Xiaomi
+  sensor gets no remote `action` from the client clusters its descriptor
+  lists. An RTCGQ01LM that answers no interview request completes from
+  zhaquirks' layout.
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,
