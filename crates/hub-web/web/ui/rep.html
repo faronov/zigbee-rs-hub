@@ -8,11 +8,16 @@
 // host names by their form or label. Shown first, to be checked; a link
 // over GitHub's length limit (some 8 KB) opens the form with a note, the
 // text copied to paste.
-const RQ=[[/\bBearer\s+\S+/gi,"Bearer <secret>"],
- [/\b(token|passw(?:or)?d|secret|psk|(?:api|network|link|tc)[_ -]?key|install[_ -]?code)("?\s*[:=]\s*"?)[^\s"',;}]+/gi,"$1$2<secret>"],
- [/\b(ssid|host(?:name)?)("?\s*[:=]\s*"?)[^"\n,;}]+/gi,"$1$2<name>"],
- [/\b(ext(?:ended)?[_ ]?pan(?:[_ ]?id)?|epid|pan(?:[_ ]?id)?|channel|ch|(?:nwk|short)[_ ]?addr(?:ess)?|nwk)("?\s*[:=]?\s*"?)(?:0x[0-9a-f]{1,16}|[0-9a-f]{16}|\d{1,5})\b(?![:-][0-9a-f])/gi,(m,a,b)=>a+b+(/pan|epid/i.test(a)?"<pan>":/^ch/i.test(a)?"<channel>":"<nwk>")],
- [/\b[0-9a-f]{20,}\b|\b[0-9a-f]{2}(?:[: -][0-9a-f]{2}){15}\b/gi,"<key>"],
+// The rules in order: a URL's user and password; tokens and 16-byte keys
+// before the `label: value` rule (a key's spaced bytes would end its
+// value); labels as a name's last part (api_token, wifi_password,
+// broker_host); then addresses and names by their form.
+const RQ=[[/\b([a-z][\w+.-]*:\/\/)[^\s\/@]+@/gi,"$1<secret>@"],
+ [/\bBearer\s+\S+/gi,"Bearer <secret>"],
+ [/\b(?:0x)?[0-9a-f]{20,}\b|\b[0-9a-f]{2}(?:[: -][0-9a-f]{2}){15}\b/gi,"<key>"],
+ [/\b([\w-]*?(?:token|passw(?:or)?d|pass|pwd|secret|psk|key|install[_ -]?code|user(?:name)?|login))("?\s*[:=]\s*"?)(?!<)[^\s"',;}]+/gi,(m,a,b)=>a+b+(/user|login/i.test(a)?"<user>":"<secret>")],
+ [/\b([\w-]*?(?:ssid|host(?:name)?|broker))("?\s*[:=]\s*"?)(?!<)[^"\n,;}]+/gi,"$1$2<name>"],
+ [/\b((?:[a-z0-9]+_)*(?:ext(?:ended)?[_ ]?pan(?:[_ ]?id)?|epid|pan(?:[_ ]?id)?|channel|ch|(?:nwk|short)[_ ]?addr(?:ess)?|nwk))("?\s*[:=]?\s*"?)(?:0x[0-9a-f]{1,16}|[0-9a-f]{16}|[0-9a-f]{4}|\d{1,5})\b(?![:-][0-9a-f])/gi,(m,a,b)=>a+b+(/pan|epid/i.test(a)?"<pan>":/(^|_)ch/i.test(a)?"<channel>":"<nwk>")],
  [/\b(?:0x)?[0-9a-f]{16}\b|\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){7}\b/gi,"<ieee>"],
  [/\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b/gi,"<mac>"],
  [/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b|\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?/gi,"<ip>"],
@@ -24,6 +29,11 @@ function rqSan(t,k=[]){t=String(t);
  for(const[v,p]of k)if((v||"").length>2)t=t.replace(new RegExp(v.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"gi"),p);
  for(const[r,p]of RQ)t=t.replace(r,p);
  return t}
+// The Hub card's crash line (hub/crash records, newest first; else
+// hub/system's counts): a panic's or abort's text sanitized on its own and
+// cut to 200 characters, as the Linux daemon redacts its records.
+function rqCr(r,c){const x=r[0];
+ return x?r.length+" kept, "+r.filter(y=>!y.acked).length+" new; the last: "+[x.reset,x.task,(x.firmware||{}).version,rqSan(x.panic||x.reason||"").slice(0,200)].filter(Boolean).join(" · "):c.records?c.records+" kept, "+c.unacked+" new":"none"}
 // [link, pasted]: f [[field id, label, value]], the last one the long text
 // (the field the note asks to paste into when the link would be too long).
 function rqUrl(tp,ti,f){const q=g=>"https://github.com/faronov/zigbee-rs-hub/issues/new?"+new URLSearchParams([["template",tp+".yml"],["title",ti],...g.filter(x=>x[2]).map(x=>[x[0],x[2]])]),u=q(f);
@@ -42,11 +52,11 @@ rqE=s=>s.ethernet||{};
 const rqK=s=>[[location.hostname,"<host>"],[(s.wifi||{}).ssid,"<ssid>"],[(s.wifi||{}).ip,"<ip>"],[rqE(s).ip,"<ip>"],[hub.coordinator_ieee,"<ieee>"],[net.ext_pan_id,"<pan>"],[net.pan_id!=null?hex(net.pan_id,4):"","<pan>"]],
  rqB=v=>v!=null?Math.round(v/1024)+" KiB":"?";
 // Diagnostics › Report a problem: the bug report form.
-function rqHub(){Promise.all([call("hub/system"),has("crash")&&call("hub/crash").catch(()=>0)]).then(([s,cr])=>{const h=s.heap||{},w=s.wifi||{},e=rqE(s),c=s.crash||{},r=cr&&cr.records||[],x=r[0];
+function rqHub(){Promise.all([call("hub/system"),has("crash")&&call("hub/crash").catch(()=>0)]).then(([s,cr])=>{const h=s.heap||{},w=s.wifi||{},e=rqE(s),c=s.crash||{},r=cr&&cr.records||[];
  rqShow("Report a problem","bug-report","[bug] … (hub "+s.version+")",[["hub-version","Hub version",s.version+" (API "+hub.api_version+")"],["board","Board",s.board||(s.firmware||{}).board],
   ["radio-firmware","Radio firmware",(s.ncp||{}).fw||hub.ncp_fw],["connection","Connection",/^zigbee-rs-hub/.test(s.version)?"Linux / Docker host network":e.ip&&w.ip?"Ethernet and Wi-Fi":e.ip?"Ethernet":w.ip?"Wi-Fi":""],
   ["hub-card","Hub card","Free heap: "+rqB(h.free)+" now, min "+rqB(h.min_free)+", largest block "+rqB(h.largest_block)+"\nUptime: "+(s.uptime_s!=null?dur(s.uptime_s):"?")+"\nReset reason: "+(c.reset||s.reset_reason||"?")+
-   "\nCrashes: "+(x?r.length+" kept, "+r.filter(y=>!y.acked).length+" new; the last: "+[x.reset,x.task,x.firmware.version,x.panic||x.reason].filter(Boolean).join(" · "):c.records?c.records+" kept, "+c.unacked+" new":"none")]],rqK(s))}).catch(e=>toast(e.message))}
+   "\nCrashes: "+rqCr(r,c)]],rqK(s))}).catch(e=>toast(e.message))}
 // A device page's Report device support: the device support form.
 function rqDev(id){const d=devs[id]||{};return Promise.all([call("hub/system"),call("devices/diagnostics",{device:id}).catch(()=>({}))]).then(([s,r])=>{const f=r.fingerprint||{},X=v=>v==null?"?":hex(v,4),L=a=>(a||[]).map(X).join(" ")||"–",mf=f.manufacturer_name||d.manufacturer||"?",mo=f.model_id||d.model_id||d.model||"?";
  rqShow("Report device support","device-support","[device] "+mf+" "+mo,[["manufacturer","Manufacturer",mf],["model","Model",mo],["support","Support",d.support],["gaps","Support gaps",gaps(d)],["hub-version","Hub version",s.version],

@@ -16,8 +16,9 @@ install instructions and the list of merged pull requests. A pre-release
   board, radio firmware, connection, free heap, uptime, reset reason,
   crashes; for a device its manufacturer, model, support and gaps,
   endpoints and clusters). The browser replaces IP and MAC addresses, IEEE
-  and NWK addresses, PAN IDs, the channel, keys, tokens, Wi-Fi and host
-  names with placeholders first and shows the text to check; a report too
+  and NWK addresses, PAN IDs, the channel, keys, tokens, users and
+  passwords (also in URLs), Wi-Fi, broker and host names with
+  placeholders first and shows the text to check; a report too
   long for a link is copied to paste into the form. The repository has
   issue forms for bug reports, device support and hardware reports. The
   web UI grows by about 2.8 KB compressed (a module loaded on click), so
