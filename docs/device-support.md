@@ -208,6 +208,11 @@ ZRHP adapter). On EZSP the interview starts at the join, as before.
 | 7 | If a server cluster is the zigbee-rs Device Schema cluster (12): read the schema hash, fetch the schema if not cached | self-description |
 | 8 | Final resolve, materialize entities (4), configure (5.3): binds, reporting, initial reads, IAS enrollment | resolved entity set, configure hash |
 
+In the opposite direction, a device can read the hub endpoint's Basic
+ZCLVersion (8), PowerSource (unknown) and Time attributes. The hub returns
+`UNSUPPORTED_ATTRIBUTE` for each attribute it does not serve, including
+manufacturer-specific reads, rather than leaving the device waiting.
+
 Sleepy end devices (Node descriptor RxOnWhenIdle = 0) are awake for a few
 seconds after joining; steps 1–8 run back to back with
 `APS_DATA_REQUEST.tx_options` bit5 (extended timeout). What does not finish
@@ -4844,8 +4849,10 @@ D24). The web page (`hub-web`, gzip as embedded) must stay within
 the tab modules it loads on demand (Catalog with the device definitions, the ZCL console,
 Updates, the migration wizard, diagnostics) within its
 `hub_web::MODULE_BUDGETS` entry, and the page with all of a variant's
-modules within `hub_web::TOTAL_BUDGET` (68 KiB; 74 KiB,
-`DEV_TOTAL_BUDGET`, in the developer edition, devtools); its tests build each variant
+modules within `hub_web::TOTAL_BUDGET` (73 KiB; 74 KiB,
+`DEV_TOTAL_BUDGET`, in the developer edition, devtools; 77 and 78 KiB,
+`REPORT_TOTAL_BUDGET` and `REPORT_DEV_TOTAL_BUDGET`, with the problem
+reports, feature `report`, not in the 4 MB images); its tests build each variant
 and fail above them. The budgets keep headroom above the largest variant
 (about 6 KiB on the page, 7 KiB in all, 1 KiB per module; the policy is
 in `crates/hub-web/src/lib.rs`): the image's slot is the hard limit.

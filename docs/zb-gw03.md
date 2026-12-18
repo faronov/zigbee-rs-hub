@@ -11,7 +11,7 @@ image (`zrh-gw03`) and its updater build in CI with size and stack gates,
 and the board profile is host-tested against Tasmota's template. The pins
 come from Tasmota's template and from a unit's Tasmota 9.5.0.8 settings
 (sources below). Keep the backup this page makes: it is the way back.
-Has yours run it? See [Report your board](../README.md#report-your-board).
+Has yours run it? See [Report a problem](../README.md#report-a-problem).
 
 The ZB-GW03 is also sold as the EACHEN eWeLink ZbBridge Pro (Ethernet) and
 the SmartWise Zigbee Bridge Pro; this page was written for board

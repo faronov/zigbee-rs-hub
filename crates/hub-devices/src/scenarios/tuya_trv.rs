@@ -254,18 +254,14 @@ fn tuya_trv_me167() {
         dst: Some((utc - 10, utc + 3600, 3600)),
         last_set: Some(utc - 60),
     };
-    hub.on_aps_indication(
-        s.zcl(
-            1,
-            0x000A,
-            crate::zcl::FrameType::Global,
-            None,
-            0x22,
-            0x00,
-            crate::zcl::frame::read_attributes(&[0x0000, 0x0001, 0x0002, 0x0007, 0x0042]),
-        ),
-        T0 + 7000,
+    let read = crate::zcl::ZclFrame::command(
+        crate::zcl::FrameType::Global,
+        0x22,
+        0x00,
+        None,
+        crate::zcl::frame::read_attributes(&[0x0000, 0x0001, 0x0002, 0x0007, 0x0042]),
     );
+    hub.on_aps_indication(s.ind(1, 0x0104, 0x000A, read.encode()), T0 + 7000);
     let a = hub
         .transport
         .aps()
@@ -278,7 +274,7 @@ fn tuya_trv_me167() {
     let recs = crate::zcl::frame::parse_read_attributes_rsp(&f.payload).unwrap();
     let v = |i: usize| recs[i].value.as_ref().map(|v| v.value.clone());
     assert_eq!(v(0), Some(crate::zcl::ZclValue::Uint(u64::from(utc))));
-    assert_eq!(v(1), Some(crate::zcl::ZclValue::Uint(0x07)));
+    assert_eq!(v(1), Some(crate::zcl::ZclValue::Uint(0x05)));
     assert_eq!(v(2), Some(crate::zcl::ZclValue::Int(7200)));
     // Local time: UTC + 2 h + 1 h of daylight saving.
     assert_eq!(

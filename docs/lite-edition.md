@@ -104,7 +104,7 @@ layout, safeboot) is the same in both.
 | Part | Lite | 16 MB gateways (Dongle Max, SLZB-06) |
 |---|---|---|
 | Coordinator backend | one: **ZRHP** (`zrh-lite`) or **ZNP** (`zrh-lite-znp`) | EZSP, ZRHP (detected at boot) |
-| Web UI, WebSocket API, Home Assistant integration | yes (the gateway's page without the ZCL console) | yes |
+| Web UI, WebSocket API, Home Assistant integration | yes (the gateway's page without the ZCL console and the Report a problem buttons) | yes |
 | Devices, groups, bindings, automations, Green Power, scenes | yes | yes |
 | Network backup, restore, Z2M/ZHA import, maps, energy scan | yes (jobs run on a thread of their own while they run) | yes |
 | Device definitions | generic support + definitions fetched by a client into `hubdata` (64 KiB) | + converter banks (576 KiB) and the web tools |

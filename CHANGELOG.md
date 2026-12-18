@@ -10,6 +10,20 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **Report a problem from the web UI**: Settings › Diagnostics › Report a
+  problem and a device page's Report device support open GitHub's bug
+  report or device support form filled in with what the hub knows (version,
+  board, radio firmware, connection, free heap, uptime, reset reason,
+  crashes; for a device its manufacturer, model, support and gaps,
+  endpoints and clusters). The browser replaces IP and MAC addresses, IEEE
+  and NWK addresses, PAN IDs, the channel, keys, tokens, Wi-Fi and host
+  names with placeholders first and shows the text to check; a report too
+  long for a link is copied to paste into the form. The repository has
+  issue forms for bug reports, device support and hardware reports. The
+  web UI grows by about 2.8 KB compressed (a module loaded on click), so
+  the 4 MB images (the lite edition, the 4 MB S3s) leave the buttons out
+  and keep the web UI's 73 KiB budget; only the images with the buttons
+  get 77 KiB.
 - **Home Assistant finds the hub on the LAN** (zeroconf): the ESP hubs
   offer their WebSocket API by mDNS as the DNS-SD service
   `<host>._zigbee-rs-hub._tcp.local` (port 80, next to the web UI's
@@ -71,6 +85,9 @@ install instructions and the list of merged pull requests. A pre-release
   suffix, and the console no longer prints the untested-profile warning.
   [docs/compatibility.md](docs/compatibility.md) lists them as 🟡
   field-reported (0.7.x).
+- **Devices reading the hub** get Basic and Time attributes or an explicit
+  unsupported status instead of a timeout. The Time server no longer claims
+  to be both master and follower or reports local time before UTC is known.
 - **Hardware reports**: a GitHub issue form,
   [Hardware report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml),
   asks for the board, the hub and radio firmware versions, how it was
@@ -78,6 +95,8 @@ install instructions and the list of merged pull requests. A pre-release
   board".
 - **Broadcast reports and commands** no longer elicit a ZCL Default
   Response from the hub. Unicast behavior is unchanged.
+  installed and what works; the README links it under "Report a
+  problem".
 - **A device without a definition says whether generic support covers
   it** (API 1.13): the device record's `support` is `definition`,
   `generic_complete` (a standard ZCL device whose clusters the generic

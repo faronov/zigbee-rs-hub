@@ -145,14 +145,26 @@ definition it uses. Details: [Device support](docs/device-support.md).
 - Recovery and the ways back, for every board:
   [Compatibility and recovery](docs/compatibility.md).
 
-## Report your board
+## Report a problem
 
-Did you run the hub on a board? Tell us, whether it works or not:
-[open a hardware report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml).
-It asks for the board, the hub and radio firmware versions, how you
-installed it and what works. Your reports move boards from ⚪ to 🟡.
-Remove IP and MAC addresses, PAN IDs and network keys from logs before
-you post them.
+The issue forms ask for what helps, and say what to leave out:
+
+- [Bug report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=bug-report.yml):
+  something in the hub does not work as it should. In the web UI,
+  **Settings › Diagnostics › Report a problem** fills it in for you.
+- [Device support](https://github.com/faronov/zigbee-rs-hub/issues/new?template=device-support.yml):
+  a device the hub does not support, or not fully. The device's page has
+  a **Report device support** button that fills it in.
+- [Hardware report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml):
+  you ran the hub on a board, whether it works or not. It asks for the
+  board, the hub and radio firmware versions, how you installed it and
+  what works. Your reports move boards from ⚪ to 🟡.
+
+The web UI's buttons (not in the 4 MB images) replace IP and MAC
+addresses, IEEE and NWK addresses, PAN IDs, the channel, keys, tokens,
+Wi-Fi and host names with placeholders and show you the text before
+anything is sent. Remove them from logs and other files you attach
+yourself.
 
 ## More documentation
 

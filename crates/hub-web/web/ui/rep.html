@@ -1,0 +1,59 @@
+<dialog id="rq" class="card" style="max-width:42em;color:var(--fg)"><h3 id="rqh"></h3><p class="mut">Filled in by the hub, with placeholders for addresses (IP, MAC, IEEE, NWK), PAN IDs, the channel, keys, tokens, Wi-Fi and host names. Check it before you send it, and what you attach too.</p><textarea id="rqt" rows="14" readonly></textarea><p id="rqn" class="mut"></p><div class="row acts"><button class="p" id="rqo">Open GitHub issue</button><button id="rqc">Copy</button><button id="rqx">Close</button></div></dialog>
+<script>
+// ---- Report a problem: Settings › Diagnostics, a device page ----
+// A GitHub issue form (.github/ISSUE_TEMPLATE/<template>.yml) prefilled by
+// its field ids with what the hub knows, sanitized here in the browser
+// (rqSan): the values the page knows (`k`: [value, placeholder]) wherever
+// they are, then addresses, network identifiers, keys, tokens, Wi-Fi and
+// host names by their form or label. Shown first, to be checked; a link
+// over GitHub's length limit (some 8 KB) opens the form with a note, the
+// text copied to paste.
+const RQ=[[/\bBearer\s+\S+/gi,"Bearer <secret>"],
+ [/\b(token|passw(?:or)?d|secret|psk|(?:api|network|link|tc)[_ -]?key|install[_ -]?code)("?\s*[:=]\s*"?)[^\s"',;}]+/gi,"$1$2<secret>"],
+ [/\b(ssid|host(?:name)?)("?\s*[:=]\s*"?)[^"\n,;}]+/gi,"$1$2<name>"],
+ [/\b(ext(?:ended)?[_ ]?pan(?:[_ ]?id)?|epid|pan(?:[_ ]?id)?|channel|ch|(?:nwk|short)[_ ]?addr(?:ess)?|nwk)("?\s*[:=]?\s*"?)(?:0x[0-9a-f]{1,16}|[0-9a-f]{16}|\d{1,5})\b(?![:-][0-9a-f])/gi,(m,a,b)=>a+b+(/pan|epid/i.test(a)?"<pan>":/^ch/i.test(a)?"<channel>":"<nwk>")],
+ [/\b[0-9a-f]{20,}\b|\b[0-9a-f]{2}(?:[: -][0-9a-f]{2}){15}\b/gi,"<key>"],
+ [/\b(?:0x)?[0-9a-f]{16}\b|\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){7}\b/gi,"<ieee>"],
+ [/\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b/gi,"<mac>"],
+ [/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b|\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?/gi,"<ip>"],
+ [/\b\d{1,3}(?:\.\d{1,3}){3}\b/g,m=>/\d\d/.test(m)?"<ip>":m],
+ [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g,"<email>"],
+ [/\b[\w-]+(?:\.[\w-]+)*\.(?:local|lan|home|internal|localdomain|arpa|box)\b/gi,"<host>"],
+ [/\b(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{40,}/gi,"<token>"]];
+function rqSan(t,k=[]){t=String(t);
+ for(const[v,p]of k)if((v||"").length>2)t=t.replace(new RegExp(v.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"gi"),p);
+ for(const[r,p]of RQ)t=t.replace(r,p);
+ return t}
+// [link, pasted]: f [[field id, label, value]], the last one the long text
+// (the field the note asks to paste into when the link would be too long).
+function rqUrl(tp,ti,f){const q=g=>"https://github.com/faronov/zigbee-rs-hub/issues/new?"+new URLSearchParams([["template",tp+".yml"],["title",ti],...g.filter(x=>x[2]).map(x=>[x[0],x[2]])]),u=q(f);
+ return u.length<8e3?[u,0]:[q([...f.slice(0,-1),[f[f.length-1][0],"","The hub's report is in the clipboard: paste it here."]]),1]}
+function rqShow(h,tp,ti,f,k){f=f.map(([i,l,v])=>[i,l,v?rqSan(v,k):""]);
+ const ta=$("#rqt"),[u,c]=rqUrl(tp,rqSan(ti,k),f),cp=()=>{ta.select();return document.execCommand("copy")};
+ $("#rqh").textContent=h;ta.value=f.filter(x=>x[2]).map(x=>"### "+x[1]+"\n\n"+x[2]).join("\n\n");$("#rqn").textContent=c?"Too long for a link: Open copies it to paste into the form.":"";
+ $("#rqo").onclick=()=>{if(c&&!cp())toast("Copy the text first");open(u,"_blank","noopener")};
+ $("#rqc").onclick=()=>toast(cp()?"Copied":"Select the text to copy it");
+ $("#rqx").onclick=()=>$("#rq").close();$("#rq").showModal()}
+// Ethernet: the gateway images'.
+let rqE=()=>({});
+// gateway:start
+rqE=s=>s.ethernet||{};
+// gateway:end
+const rqK=s=>[[location.hostname,"<host>"],[(s.wifi||{}).ssid,"<ssid>"],[(s.wifi||{}).ip,"<ip>"],[rqE(s).ip,"<ip>"],[hub.coordinator_ieee,"<ieee>"],[net.ext_pan_id,"<pan>"],[net.pan_id!=null?hex(net.pan_id,4):"","<pan>"]],
+ rqB=v=>v!=null?Math.round(v/1024)+" KiB":"?";
+// Diagnostics › Report a problem: the bug report form.
+function rqHub(){Promise.all([call("hub/system"),has("crash")&&call("hub/crash").catch(()=>0)]).then(([s,cr])=>{const h=s.heap||{},w=s.wifi||{},e=rqE(s),c=s.crash||{},r=cr&&cr.records||[],x=r[0];
+ rqShow("Report a problem","bug-report","[bug] … (hub "+s.version+")",[["hub-version","Hub version",s.version+" (API "+hub.api_version+")"],["board","Board",s.board||(s.firmware||{}).board],
+  ["radio-firmware","Radio firmware",(s.ncp||{}).fw||hub.ncp_fw],["connection","Connection",/^zigbee-rs-hub/.test(s.version)?"Linux / Docker host network":e.ip&&w.ip?"Ethernet and Wi-Fi":e.ip?"Ethernet":w.ip?"Wi-Fi":""],
+  ["hub-card","Hub card","Free heap: "+rqB(h.free)+" now, min "+rqB(h.min_free)+", largest block "+rqB(h.largest_block)+"\nUptime: "+(s.uptime_s!=null?dur(s.uptime_s):"?")+"\nReset reason: "+(c.reset||s.reset_reason||"?")+
+   "\nCrashes: "+(x?r.length+" kept, "+r.filter(y=>!y.acked).length+" new; the last: "+[x.reset,x.task,x.firmware.version,x.panic||x.reason].filter(Boolean).join(" · "):c.records?c.records+" kept, "+c.unacked+" new":"none")]],rqK(s))}).catch(e=>toast(e.message))}
+// A device page's Report device support: the device support form.
+function rqDev(id){const d=devs[id]||{};return Promise.all([call("hub/system"),call("devices/diagnostics",{device:id}).catch(()=>({}))]).then(([s,r])=>{const f=r.fingerprint||{},X=v=>v==null?"?":hex(v,4),L=a=>(a||[]).map(X).join(" ")||"–",mf=f.manufacturer_name||d.manufacturer||"?",mo=f.model_id||d.model_id||d.model||"?";
+ rqShow("Report device support","device-support","[device] "+mf+" "+mo,[["manufacturer","Manufacturer",mf],["model","Model",mo],["support","Support",d.support],["gaps","Support gaps",gaps(d)],["hub-version","Hub version",s.version],
+  ["summary","Device summary",["Definition: "+((r.layers||[]).map(x=>x.id+" ("+x.source+", rev "+x.revision+")").join(" + ")||"generic only")+(apx(d)?"; approx.: "+apx(d):""),
+   "Basic: "+[["app",f.app_version],["stack",f.stack_version],["hw",f.hw_version],["sw build",f.sw_build_id],["date",f.date_code],["ZCL",f.zcl_version]].filter(x=>x[1]!=null).map(x=>x.join(" ")).join(", "),
+   "Power: "+[d.power,f.power_source!=null&&"ZCL "+f.power_source,f.logical_type,f.rx_on_when_idle===false&&"sleepy"].filter(Boolean).join(", "),
+   ...(f.endpoints||[]).map(e=>"Endpoint "+e.ep+": profile "+X(e.profile)+", device "+X(e.device_id)+", in "+L(e.in_clusters)+", out "+L(e.out_clusters)),
+   "Unknown attributes: "+(r.unknown_attributes||[]).length+", Tuya data points: "+(r.tuya_dps||[]).length+(r.interview_partial?", interview partial":"")].join("\n")]],
+  [[d.ieee,"<ieee>"],[id,"<device>"],...rqK(s)])}).catch(e=>toast(e.message))}
+</script>
