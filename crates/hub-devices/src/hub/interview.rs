@@ -127,9 +127,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             // both go out again, first.
             let reenroll = d.left && d.ident().ep_with(Ep::IAS).is_some();
             if reenroll {
-                d.k_mut()
-                    .configure_done
-                    .retain(|k, _| !crate::configure::ias_enroll_key(k));
+                crate::configure::forget_enrollment(d);
             }
             self.renumber(&id, nwk);
             if back {

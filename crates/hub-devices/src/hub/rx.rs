@@ -489,38 +489,57 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Enroll Response): the one assigned before, else the lowest one
     /// (0x00–0xFE) no other zone of the hub has, kept with the device (its
     /// record; freed when it is removed). `None`: every ID is taken.
+    #[inline(never)]
     pub(crate) fn zone_id(&mut self, id: &str, ep: u8) -> Option<u8> {
-        let d = self.devices.get(id)?;
-        if let Some(&(_, z)) = d.cold.zones.iter().find(|z| z.0 == ep) {
-            return Some(z);
-        }
         let mut used = [false; 0xFF];
-        for z in self.devices.values().flat_map(|d| d.cold.zones.iter()) {
-            if let Some(u) = used.get_mut(usize::from(z.1)) {
-                *u = true;
+        for d in self.devices.values() {
+            for &(e, z) in &d.cold.zones {
+                if e == ep && d.id == id {
+                    return Some(z);
+                }
+                if let Some(u) = used.get_mut(usize::from(z)) {
+                    *u = true;
+                }
             }
         }
-        let z = u8::try_from(used.iter().position(|u| !u)?).ok()?;
+        let z = used.iter().position(|u| !u)? as u8;
         self.devices.get_mut(id)?.cold.zones.push((ep, z));
         self.updated(id);
         Some(z)
     }
 
-    /// Zone IDs for the IAS zone endpoints of every device that has none
-    /// yet (devices paired before IDs were kept): after the records are
-    /// loaded, so that an ID one of them holds is not handed out again.
+    /// After the records are loaded: a zone ID two zones have (records of
+    /// another hub) stays with the first, the other zone gets another one
+    /// and is enrolled again; zone endpoints without an ID (paired before
+    /// IDs were kept) get one, so that no stored ID is handed out again.
+    #[inline(never)]
     pub fn assign_zones(&mut self) {
-        let missing: Vec<(String, u8)> = self
-            .devices
-            .iter()
-            .flat_map(|(id, d)| {
-                d.ident()
-                    .eps()
-                    .filter(|e| e.has(Ep::IAS) && !d.cold.zones.iter().any(|z| z.0 == e.ep))
-                    .map(|e| (id.clone(), e.ep))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+        let mut used = [false; 0xFF];
+        let mut missing: Vec<(String, u8)> = Vec::new();
+        for d in self.devices.values_mut() {
+            if d.cold.zones.is_empty() && d.ident().ep_with(Ep::IAS).is_none() {
+                continue;
+            }
+            let mut i = 0;
+            while i < d.cold.zones.len() {
+                let z = d.cold.zones[i].1;
+                match used.get_mut(usize::from(z)) {
+                    Some(u) if !*u => {
+                        *u = true;
+                        i += 1;
+                    }
+                    _ => {
+                        d.cold.zones.remove(i);
+                        crate::configure::forget_enrollment(d);
+                    }
+                }
+            }
+            for e in d.ident().eps() {
+                if e.has(Ep::IAS) && !d.cold.zones.iter().any(|z| z.0 == e.ep) {
+                    missing.push((d.id.clone(), e.ep));
+                }
+            }
+        }
         for (id, ep) in missing {
             self.zone_id(&id, ep);
         }

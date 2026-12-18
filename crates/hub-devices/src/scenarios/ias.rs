@@ -447,18 +447,39 @@ fn zone_ids_survive_a_restart_and_records_without_them_get_one() {
             .any(|(k, _)| k == "zone:1=0")
     );
 
-    // Another zone of this hub holds the stored ID: another one, and the
-    // auto-enroll goes out again.
+    // Two records hold the same ID (another hub's): after the load one
+    // keeps it, the other gets another one and is enrolled again.
     let mut clash = super::hub_with(&[]);
     let mut other = sim_door_snapshot();
+    let door = other.id.clone();
     other.configure_done.insert(format!("zone:1={z}"), true);
+    other.configure_done.insert("enroll:1".into(), true);
     clash.restore_device(other, None, T0).unwrap();
     clash.restore_device(restored, None, T0 + 1000).unwrap();
-    let d = clash.device(ID).unwrap();
-    assert_ne!(d.cold.zones, vec![(1, z)]);
-    assert_eq!(d.k().configure_done.get("enroll:1"), None, "enrolled again");
     clash.assign_zones();
-    assert_eq!(clash.device(ID).unwrap().cold.zones.len(), 1);
+    let zones = |i: &str| clash.device(i).unwrap().cold.zones.clone();
+    let (a, b) = (zones(ID), zones(&door));
+    assert!(
+        a.len() == 1 && b.len() == 1 && a[0].1 != b[0].1,
+        "{a:?} {b:?}"
+    );
+    let enrolled_again: Vec<bool> = [ID, door.as_str()]
+        .iter()
+        .map(|i| {
+            clash
+                .device(i)
+                .unwrap()
+                .k()
+                .configure_done
+                .get("enroll:1")
+                .is_none()
+        })
+        .collect();
+    assert_eq!(
+        enrolled_again,
+        [a[0].1 != z, b[0].1 != z],
+        "the one that lost the ID is enrolled again"
+    );
 }
 
 /// An interviewed contact sensor's snapshot.

@@ -46,23 +46,10 @@ pub const NOT_SAVED: &str = "not_saved";
 /// by builds before (they keep them as results of ops they do not run).
 pub const ZONE_KEY: &str = "zone:";
 
-/// The zone IDs of `configure_done` (taken out of it).
-fn take_zones(done: &mut VecMap<String, bool>) -> Vec<(u8, u8)> {
-    let mut zones: Vec<(u8, u8)> = Vec::new();
-    done.retain(|k, _| {
-        let Some(z) = k.strip_prefix(ZONE_KEY) else {
-            return true;
-        };
-        if let Some((ep, id)) = z.split_once('=')
-            && let (Ok(ep), Ok(id)) = (ep.parse::<u8>(), id.parse::<u8>())
-            && id != 0xFF
-            && !zones.iter().any(|x| x.0 == ep || x.1 == id)
-        {
-            zones.push((ep, id));
-        }
-        false
-    });
-    zones
+/// The zone ID of configure key `k`: `(ep, zone ID)` of a [`ZONE_KEY`].
+pub(crate) fn zone_of_key(k: &str) -> Option<(u8, u8)> {
+    let (ep, id) = k.strip_prefix(ZONE_KEY)?.split_once('=')?;
+    Some((ep.parse().ok()?, id.parse().ok().filter(|z| *z != 0xFF)?))
 }
 
 /// Format version of [`DeviceSnapshot`].
@@ -335,17 +322,17 @@ impl DeviceSnapshot {
                 .collect(),
             configure_hash: k.configure_hash.as_deref().map(String::from),
             paired: k.paired,
-            configure_done: k
-                .configure_done
-                .iter()
-                .map(|(k, v)| (k.to_string(), *v))
-                .chain(
-                    d.cold
-                        .zones
-                        .iter()
-                        .map(|(ep, z)| (format!("{ZONE_KEY}{ep}={z}"), true)),
-                )
-                .collect(),
+            configure_done: {
+                let mut done: VecMap<String, bool> = k
+                    .configure_done
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), *v))
+                    .collect();
+                for (ep, z) in &d.cold.zones {
+                    done.insert(format!("{ZONE_KEY}{ep}={z}"), true);
+                }
+                done
+            },
             unreportable: d.configure.unreportable.clone(),
             warnings,
             gp: d.gp.as_ref().map(|g| GpSnap {
@@ -454,10 +441,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             ));
         }
         let mut d = Device::new(s.id.clone(), s.kind.clone(), now);
+        let mut zones_before = Vec::new();
         let old = self.devices.get_mut(&s.id);
         let replaced = old.is_some();
         if let Some(old) = old {
             d.kind = old.kind.clone();
+            // An import's snapshot has none: the zones keep their IDs.
+            zones_before = std::mem::take(&mut old.cold.zones);
             d.entities = std::mem::take(&mut old.entities);
             let stale: Vec<(bool, u8)> = self
                 .pending
@@ -471,26 +461,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         // Not heard from yet: a sleepy device's requests wait for it.
         d.awake_until = 0;
-        let mut zones = take_zones(&mut s.configure_done);
-        d.know.restore(&mut s);
-        // An ID another zone of the hub has (records of another hub): this
-        // zone gets another one and is enrolled again with it.
-        let taken = |z: u8| {
-            self.devices
-                .iter()
-                .any(|(i, o)| *i != s.id && o.cold.zones.iter().any(|x| x.1 == z))
-        };
-        let clash: Vec<u8> = zones
+        let mut zones: Vec<(u8, u8)> = s
+            .configure_done
             .iter()
-            .filter(|(_, z)| taken(*z))
-            .map(|(ep, _)| *ep)
+            .filter_map(|(k, _)| zone_of_key(k))
             .collect();
-        if !clash.is_empty() {
-            zones.retain(|(ep, _)| !clash.contains(ep));
-            let mut k = d.k_mut();
-            for ep in clash {
-                k.configure_done.remove(format!("enroll:{ep}").as_str());
-            }
+        d.know.restore(&mut s);
+        if zones.is_empty() {
+            zones = zones_before;
         }
         if !zones.is_empty() {
             d.cold.zones = zones;

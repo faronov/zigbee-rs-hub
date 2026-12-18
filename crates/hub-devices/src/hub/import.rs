@@ -290,11 +290,6 @@ impl<T: ZigbeeTransport> Hub<T> {
             s.options = mine.options;
             s.entities = mine.entities;
             s.reporting = mine.reporting;
-            for (k, v) in mine.configure_done.iter() {
-                if k.starts_with(crate::persist::ZONE_KEY) {
-                    s.configure_done.insert(k.clone(), *v);
-                }
-            }
         }
         self.restore_device(s, None, now)?;
         self.join_device_groups(&zigbee_id(d.ieee), now);

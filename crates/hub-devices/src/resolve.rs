@@ -869,15 +869,25 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
             && r.def.key != "tamper"
             && r.def.key != "battery_low"
     };
-    let zone_alarms: Vec<u8> = merged
-        .values()
-        .filter(|r| r.source != LayerSource::Generic && zone_status(r))
-        .map(|r| r.ep)
-        .collect();
+    let mut zone_alarms: Vec<u8> = Vec::new();
+    for k in &order {
+        if let Some(r) = merged.get(k)
+            && r.source != LayerSource::Generic
+            && zone_status(r)
+        {
+            zone_alarms.push(r.ep);
+        }
+    }
     if !zone_alarms.is_empty() {
-        merged.retain(|(ep, _), r| {
-            !(r.source == LayerSource::Generic && zone_alarms.contains(ep) && zone_status(r))
-        });
+        for k in &order {
+            if zone_alarms.contains(&k.0)
+                && merged
+                    .get(k)
+                    .is_some_and(|r| r.source == LayerSource::Generic && zone_status(r))
+            {
+                merged.remove(k);
+            }
+        }
     }
     let ep_names: BTreeMap<u8, String> =
         crate::vecmap::btree_map(layers.iter().flat_map(|(d, _)| d.endpoints.clone()));

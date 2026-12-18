@@ -44,6 +44,12 @@ pub(crate) fn ias_enroll_key(key: &str) -> bool {
     key.starts_with("enroll:") || (key.starts_with("write:") && key.contains(":0500:-:0010="))
 }
 
+/// Forgets the results of `d`'s IAS enrollment ops: they run again.
+#[inline(never)]
+pub(crate) fn forget_enrollment(d: &mut Device) {
+    d.k_mut().configure_done.retain(|k, _| !ias_enroll_key(k));
+}
+
 pub(crate) fn first_ep_with(fp: &Fingerprint, cluster: u16) -> u8 {
     let app = fp.endpoints.iter().filter(|e| e.profile != PROFILE_GP);
     app.clone()
@@ -685,6 +691,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             });
         }
         let queued: Vec<String> = d.configure.queue.iter().map(|o| o.key.clone()).collect();
+        // IAS enrollment goes first, also when it is retried (a write the
+        // sleeping zone never got) or redone (a zone that left): behind the
+        // binds and reporting of a sleepy zone it would come minutes late,
+        // after the zone left the network again.
+        let mut ias = Vec::new();
         for op in ops {
             let done = d.k().configure_done.get(op.key.as_str()).copied();
             if done == Some(true) || queued.contains(&op.key) {
@@ -695,22 +706,14 @@ impl<T: ZigbeeTransport> Hub<T> {
                 d.k_mut().configure_done.insert(Sym::from(op.key), true);
                 continue;
             }
-            d.configure.queue.push_back(op);
+            if ias_enroll_key(&op.key) {
+                ias.push(op);
+            } else {
+                d.configure.queue.push_back(op);
+            }
         }
-        // IAS enrollment goes first, also when it is retried (a write the
-        // sleeping zone never got) or redone (a zone that left): behind the
-        // binds and reporting of a sleepy zone it would come minutes late,
-        // after the zone left the network again.
-        if let Some(c) = d.configure.if_set()
-            && c.queue
-                .iter()
-                .skip_while(|o| ias_enroll_key(&o.key))
-                .any(|o| ias_enroll_key(&o.key))
-        {
-            let (ias, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut c.queue)
-                .into_iter()
-                .partition(|o| ias_enroll_key(&o.key));
-            c.queue = ias.into_iter().chain(rest).collect();
+        for op in ias.into_iter().rev() {
+            d.configure.queue.push_front(op);
         }
         configured(d);
         if let Some(t) = &d.resolution.tuya {
