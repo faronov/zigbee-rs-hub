@@ -1,6 +1,6 @@
 //! Indications: APS frames from devices, child polls, liveness, and the
 //! answers that complete outstanding requests; the hub endpoint's Time
-//! and Poll Control servers.
+//! server and Poll Control client.
 
 use super::*;
 
@@ -102,7 +102,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         if let Some(budget) = self.cfg.diag_frames_bytes {
             self.frames_budget(budget);
         }
-        self.flush_queue(&id, now);
+        // A Check-in Response has to precede the traffic that needs fast polling.
+        let poll_control = ind.profile != 0 && ind.cluster == cl::POLL_CONTROL;
+        if !poll_control {
+            self.flush_queue(&id, now);
+        }
         // Before the frame is handled: what it changes (a new SWBuildID)
         // finds the imported device verified.
         self.import_contact(&id, now);
@@ -110,6 +114,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.handle_zdo(&id, &ind, now);
         } else {
             self.handle_zcl(&id, &ind, now);
+            if poll_control {
+                self.flush_queue(&id, now);
+            }
         }
         self.pump_configure(&id, now);
         #[cfg(feature = "cold-data")]
@@ -245,7 +252,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         let h = frame.header;
         let ep = ind.src_ep;
         self.stub_endpoint(id, ep, ind.profile, ind.cluster);
-        let mut needs_default_rsp = !h.disable_default_response && ind.group.is_none();
+        let mut needs_default_rsp =
+            !h.disable_default_response && ind.group.is_none() && !ind.broadcast;
         match (h.frame_type, h.cmd) {
             (FrameType::Global, global::READ_ATTRIBUTES_RSP) => {
                 needs_default_rsp = false;
@@ -398,7 +406,10 @@ impl<T: ZigbeeTransport> Hub<T> {
                     device: id.to_string(),
                     ep,
                     cluster: ind.cluster,
-                    header: h,
+                    header: ZclHeader {
+                        disable_default_response: !needs_default_rsp,
+                        ..h
+                    },
                     payload: frame.payload,
                 });
                 return;
@@ -458,7 +469,15 @@ impl<T: ZigbeeTransport> Hub<T> {
                         needs_default_rsp = false;
                         true
                     }
-                    cl::POLL_CONTROL if cmd == 0x00 => {
+                    cl::POLL_CONTROL
+                        if cmd == 0x00
+                            && h.direction == Direction::ServerToClient
+                            && h.mfr.is_none()
+                            && frame.payload.is_empty()
+                            && ind.dst_ep == self.cfg.hub_endpoint
+                            && !ind.broadcast
+                            && ind.group.is_none() =>
+                    {
                         needs_default_rsp = false;
                         self.check_in(id, ep, h.tsn, now);
                         true
@@ -534,11 +553,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
+    fn poll_work(&self, id: &str, d: &Device) -> bool {
+        !d.wait.queue.is_empty()
+            || !d.configure.queue.is_empty()
+            || d.configure.in_flight
+            || self.pending.values().any(|p| p.device == id)
+            || self.app_sent.iter().any(|p| p.device == id)
+    }
+
     fn check_in(&mut self, id: &str, ep: u8, tsn: u8, now: Millis) {
-        let fast = self
-            .devices
-            .get(id)
-            .is_some_and(|d| !d.wait.queue.is_empty() || !d.configure.queue.is_empty());
+        const TIMEOUT_QS: u8 = 40;
+        let fast = self.devices.get(id).is_some_and(|d| self.poll_work(id, d));
         let f = ZclFrame {
             header: ZclHeader {
                 frame_type: FrameType::Cluster,
@@ -548,12 +573,32 @@ impl<T: ZigbeeTransport> Hub<T> {
                 tsn,
                 cmd: 0x00,
             },
-            payload: vec![u8::from(fast), 0x28, 0x00],
+            payload: vec![u8::from(fast), if fast { TIMEOUT_QS } else { 0 }, 0],
         };
         self.send_zcl(id, ep, cl::POLL_CONTROL, f, Purpose::None, now);
-        self.flush_queue(id, now);
-        self.pump_configure(id, now);
-        if fast {
+        if let Some(d) = self.devices.get_mut(id) {
+            if fast {
+                d.wait.fast_poll = Some((ep, now + Millis::from(TIMEOUT_QS) * 250));
+            } else if let Some(w) = d.wait.if_set() {
+                w.fast_poll = None;
+            }
+        }
+    }
+
+    pub(super) fn finish_fast_poll(&mut self, id: &str, now: Millis) {
+        let Some(d) = self.devices.get(id) else {
+            return;
+        };
+        let Some((ep, until)) = d.wait.fast_poll else {
+            return;
+        };
+        let active = d.available && now < until && now <= d.awake_until;
+        if active && self.poll_work(id, d) {
+            return;
+        }
+        // Never queue a stale Stop for a later wake. The device has its own timeout.
+        self.devices.get_mut(id).unwrap().wait.fast_poll = None;
+        if active {
             let tsn = self.next_zcl_tsn();
             let mut stop = ZclFrame::command(FrameType::Cluster, tsn, 0x01, None, Vec::new());
             stop.header.disable_default_response = true;

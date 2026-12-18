@@ -793,6 +793,47 @@ fn a_sleepy_remote_s_queue_goes_out_on_any_uplink() {
     assert_eq!(hub.bindings_list(Some(IDR))[0]["reading"], false);
 }
 
+#[test]
+fn check_in_precedes_queued_work_and_stop_waits_for_the_answer() {
+    let (mut hub, mut sim) = setup();
+    let t = T0 + 120_000;
+    bind_to_l1(&mut hub, t);
+    let check_in = sim.dev(REMOTE).zcl(
+        1,
+        0x0020,
+        crate::zcl::FrameType::Cluster,
+        None,
+        0x27,
+        0,
+        vec![],
+    );
+    hub.on_aps_indication(check_in.clone(), t + 1);
+    let sent = hub.transport.aps();
+    assert_eq!(sent[0].cluster, 0x0020);
+    assert_eq!(&sent[0].payload[1..], &[0x27, 0, 1, 40, 0]);
+    assert_eq!(sent[1].cluster, crate::zdo::cluster::BIND_REQ);
+    assert_eq!(sent.len(), 2, "no premature Fast Poll Stop");
+    sim.run(&mut hub, t + 2);
+    hub.tick(t + 3);
+    sim.run(&mut hub, t + 3);
+    let stops = |sim: &Sim| {
+        sim.aps()
+            .iter()
+            .filter(|a| a.cluster == 0x0020 && a.payload[2] == 1)
+            .count()
+    };
+    assert_eq!(stops(&sim), 1);
+
+    // A timed-out exchange must not queue a stale Stop for the next wake.
+    let t = t + 120_000;
+    hub.bindings_read(IDR, t).unwrap();
+    hub.on_aps_indication(check_in, t + 1);
+    sim.run(&mut hub, t + 11_000);
+    hub.tick(t + 11_001);
+    sim.run(&mut hub, t + 11_002);
+    assert_eq!(stops(&sim), 1);
+}
+
 /// A poll the NCP reports (ZRHP `EVT_CHILD_POLL`) wakes a sleepy remote
 /// as an uplink does: what waits for it goes out at once, to the short
 /// address it polled from. A poll of an unknown device changes nothing,

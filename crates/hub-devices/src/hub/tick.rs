@@ -154,6 +154,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let ids: Vec<String> = self.devices.keys().cloned().collect();
         for id in ids {
             self.tick_device(&id, now);
+            self.finish_fast_poll(&id, now);
         }
         // What the devices' rarely used parts no longer hold goes, and
         // (`cold-data`) the room their tables grew beyond what they hold

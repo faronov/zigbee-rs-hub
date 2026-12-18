@@ -970,12 +970,14 @@ pub struct Waiting {
     pub check: Option<(u8, Millis)>,
     /// Sleepy send queue.
     pub queue: VecDeque<Queued>,
+    /// Poll Control server endpoint and deadline of the fast poll we requested.
+    pub fast_poll: Option<(u8, Millis)>,
 }
 
 impl ColdData for Waiting {
     crate::cold_empty!(Waiting);
     fn is_empty(&self) -> bool {
-        self.check.is_none() && self.queue.is_empty()
+        self.check.is_none() && self.queue.is_empty() && self.fast_poll.is_none()
     }
 }
 

@@ -610,7 +610,7 @@ pub struct AppFrame {
     pub ep: u8,
     /// Cluster.
     pub cluster: u16,
-    /// ZCL header.
+    /// ZCL header with Default Response also disabled for groups and broadcasts.
     pub header: ZclHeader,
     /// Payload after the header.
     pub payload: Vec<u8>,

@@ -899,9 +899,10 @@ At configure (and when the configure hash changes), per endpoint:
    (0x00, code 0 success, zone ID allocated per device), and read
    0x0000 ZoneState / 0x0001 ZoneType.
 5. **Poll Control** (0x0020): bind, write 0x0000 Check-in Interval if a
-   definition asks; answer Check-in (0x00) with Check-in Response
-   (start fast poll = true only while the pending queue is non-empty,
-   timeout 0x0028), then send the queue, then Fast Poll Stop (0x01).
+   definition asks. Endpoint 1 advertises the Poll Control client. Answer
+   Check-in before sending queued work. Request fast polling for up to 10 s
+   only with queued or outstanding work, then send Fast Poll Stop when
+   that work finishes while the device is awake.
 6. Definition `configure:` ops (6.8) after the generic ones.
 
 Xiaomi (`lumi.*`) devices report on their own and refuse most binds:
@@ -2173,12 +2174,12 @@ type: 0 raw (n bytes), 1 bool (1), 2 value (4, signed i32), 3 string (n),
 
 | Flag | Values | Behaviour (herdsman equivalent) |
 |---|---|---|
-| `time_sync` | `off`, `1970`, `2000` | answer mcuSyncTime (0x24) with `[u32 utc, u32 local]` seconds since that epoch (`tuyaBase timeStart`) |
+| `time_sync` | `off`, `1970`, `2000` | once UTC is known, answer mcuSyncTime (0x24) on the requesting endpoint with `[u32 utc, u32 local]` seconds since that epoch (`tuyaBase timeStart`) |
 | `force_time_sync_s` | int | send time at most this often on any message (`forceTimeUpdates`, 3600) |
 | `magic_packet` | bool | at configure, read Basic 0x0004, 0x0000, 0x0001, 0x0005, 0x0007, 0xFFFE from the first endpoint (`configureMagicPacket`) |
 | `query` | list of `configure`, `announce`; or `{interval_s}` | send dataQuery then (`queryOnConfigure`, `queryOnDeviceAnnounce`, `queryIntervalSeconds`) |
 | `bind_basic` | bool | bind Basic at configure (`bindBasicOnConfigure`) |
-| `gateway_status` | bool, default true | answer 0x25 with "connected" (1) |
+| `gateway_status` | bool, default true | answer 0x25 with the request's two sequence bytes and "connected" (1) |
 | `send` | `dataRequest`, `sendData` | write command |
 | `mcu_version` | bool | read MCU version at configure (diagnostic sensor) |
 | `optimistic`, `dedup` | bool | 10.2 |
