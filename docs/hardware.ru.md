@@ -1,5 +1,5 @@
 [English](hardware.md) | **Русский**
-<!-- source: hardware.md sha256:c4cb5a5c8ed7 -->
+<!-- source: hardware.md sha256:7632598c8c7f -->
 
 # Поддерживаемое оборудование
 
