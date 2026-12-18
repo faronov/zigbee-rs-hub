@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "The hub's updater (safeboot): the factory image of the safeboot layout (the Thread BR board's ESP32-S3; the lite edition's classic ESP32, the HMG-01 Plus; the AVATTO GW90-TI; the SONOFF ZBBridge-PR2), which installs the hub into its one app slot over the network (an upload, or a signed release from GitHub) or the S3's USB console"
+description = "The hub's updater (safeboot): the factory image of the safeboot layout (the Thread BR board's ESP32-S3; the lite edition's classic ESP32, the HMG-01 Plus; the AVATTO GW90-TI; the LilyGO T-ETH-Lite; the SONOFF ZBBridge-PR2), which installs the hub into its one app slot over the network (an upload, or a signed release from GitHub) or the S3's USB console"
 publish = false
 
 [[bin]]
@@ -42,6 +42,10 @@ board-gw90 = []
 # src/board/lite.rs with that board's profile, its LAN8720 at address 1
 # powered by GPIO16, and image name).
 board-gw03 = []
+# The classic ESP32 build for the LilyGO T-ETH-Lite ESP32 (`zrh-teth`, 16 MB:
+# src/board/lite.rs with that board's profile, its RTL8201 at address 0
+# powered by GPIO12 with its clock into GPIO0, and image name).
+board-teth = []
 # The ESP32-S3 build for the SONOFF Zigbee Bridge Pro Gen2 (`zrh-pr2`, 16 MB,
 # octal PSRAM: src/board/s3.rs with that board's image family and board id;
 # tools/build-hub-firmware.sh --layout safeboot-pr2).

@@ -3,19 +3,24 @@
 //! no PSRAM; docs/lite-edition.md) and, with the feature `board-gw90`, the
 //! AVATTO GW90-TI (`zrh-gw90`; 16 MB flash, its PSRAM unused;
 //! docs/avatto-gw90.md), with the feature `board-gw03` the eWeLink ZB-GW03
-//! (`zrh-gw03`; 4 MB flash, no PSRAM; docs/zb-gw03.md), their pins from the
+//! (`zrh-gw03`; 4 MB flash, no PSRAM; docs/zb-gw03.md), with the feature
+//! `board-teth` the LilyGO T-ETH-Lite ESP32 (`zrh-teth`; 16 MB flash, its
+//! PSRAM unused here; docs/lilygo-t-eth-lite.md), their pins from the
 //! hub's own board profiles (`hub_core::profile::HMG01_PLUS`,
 //! `AVATTO_GW90`: the same wiring; `ZB_GW03`: the LAN8720 at address 1,
-//! powered by GPIO16, no reset line). An updater each: they take their own
-//! images only (name and flash size) and report their own board id.
+//! powered by GPIO16, no reset line; `T_ETH_LITE`: an RTL8201 at address 0
+//! powered by GPIO12, its oscillator's clock into GPIO0). An updater each:
+//! they take their own images only (name and flash size) and report their
+//! own board id.
 //!
-//! Its wired network is the LAN8720 on the internal EMAC (RMII; data pins
+//! Its wired network is the PHY on the internal EMAC (RMII; data pins
 //! fixed: TXD0 19, TX_EN 21, TXD1 22, RXD0 25, RXD1 26, CRS_DV 27) with the
-//! profile's MDC, MDIO, PHY address, PHY power (the ZB-GW03's GPIO16:
-//! switched off and on), PHY reset (GPIO5, the LAN8720's nRST: pulsed right
-//! before the EMAC starts, and again by ESP-IDF once the EMAC drives the
-//! clock) and 50 MHz reference clock (the ESP32's APLL out
-//! on GPIO17; the LAN8720A has no oscillator of its own), as the hub's
+//! profile's MDC, MDIO, PHY address, PHY power (the ZB-GW03's GPIO16, the
+//! T-ETH-Lite's GPIO12: switched off and on), PHY reset (GPIO5, the
+//! LAN8720's nRST: pulsed right before the EMAC starts, and again by
+//! ESP-IDF once the EMAC drives the clock) and 50 MHz reference clock (the
+//! ESP32's APLL out on GPIO17, the LAN8720A has no oscillator of its own;
+//! the T-ETH-Lite's oscillator into GPIO0), as the hub's
 //! `firmware/gateway` `eth.rs` sets it up. The UART switch
 //! (GPIO33) is driven as the hub drives it, so the updater's log reaches
 //! the USB bridge.
@@ -35,17 +40,20 @@ use hub_update::image::Rules;
 use log::{info, warn};
 
 /// The board.
-#[cfg(not(any(feature = "board-gw90", feature = "board-gw03")))]
+#[cfg(not(any(feature = "board-gw90", feature = "board-gw03", feature = "board-teth")))]
 const PROFILE: &BoardProfile = &hub_core::profile::HMG01_PLUS;
 #[cfg(feature = "board-gw90")]
 const PROFILE: &BoardProfile = &hub_core::profile::AVATTO_GW90;
 #[cfg(feature = "board-gw03")]
 const PROFILE: &BoardProfile = &hub_core::profile::ZB_GW03;
+#[cfg(feature = "board-teth")]
+const PROFILE: &BoardProfile = &hub_core::profile::T_ETH_LITE;
 
 /// The lite hub's settings in NVS (Wi-Fi, the API token).
 pub const SETTINGS_NS: &str = "zrh";
 
-/// The release manifest's board id (`zrh-lite`, `zrh-gw90`, `zrh-gw03`;
+/// The release manifest's board id (`zrh-lite`, `zrh-gw90`, `zrh-gw03`,
+/// `zrh-teth`;
 /// `hmg01-plus-znp` comes from the hub's request or last good release).
 pub const BOARD: &str = PROFILE.id;
 
@@ -75,14 +83,17 @@ pub fn board(known: Option<&str>) -> String {
 /// What a hub image for this board is: a classic ESP32 `zrh-lite` or
 /// `zrh-lite-znp` image for 4 MB flash (no PSRAM build marker: the lite
 /// edition has one build per backend); on the GW90-TI a `zrh-gw90` image
-/// for 16 MB (header code 4), on the ZB-GW03 a `zrh-gw03` image for 4 MB.
+/// for 16 MB (header code 4), on the ZB-GW03 a `zrh-gw03` image for 4 MB,
+/// on the T-ETH-Lite a `zrh-teth` image for 16 MB.
 pub fn rules() -> Rules {
-    #[cfg(not(any(feature = "board-gw90", feature = "board-gw03")))]
+    #[cfg(not(any(feature = "board-gw90", feature = "board-gw03", feature = "board-teth")))]
     let (image, flash_size) = ("zrh-lite-", 2);
     #[cfg(feature = "board-gw90")]
     let (image, flash_size) = ("zrh-gw90-", 4);
     #[cfg(feature = "board-gw03")]
     let (image, flash_size) = ("zrh-gw03-", 2);
+    #[cfg(feature = "board-teth")]
+    let (image, flash_size) = ("zrh-teth-", 4);
     Rules { image, chip: chip::ESP32, flash_size: Some(flash_size), needle: None }
 }
 

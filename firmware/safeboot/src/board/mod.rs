@@ -14,7 +14,10 @@
 //!   the feature `board-gw90` the same for the AVATTO GW90-TI (`zrh-gw90`
 //!   images, 16 MB; `hub_core::profile::AVATTO_GW90`, the same wiring);
 //!   with `board-gw03` for the eWeLink ZB-GW03 (`zrh-gw03` images, 4 MB;
-//!   `hub_core::profile::ZB_GW03`: its LAN8720's address and power line).
+//!   `hub_core::profile::ZB_GW03`: its LAN8720's address and power line);
+//!   with `board-teth` for the LilyGO T-ETH-Lite ESP32 (`zrh-teth` images,
+//!   16 MB; `hub_core::profile::T_ETH_LITE`: an RTL8201 powered by GPIO12,
+//!   clocked into GPIO0).
 //! - `zbbp` (feature `board-zbbp`): the SONOFF Zigbee Bridge Pro
 //!   (`zrh-zbbp`; 4 MB, 2 MB PSRAM): Wi-Fi only, the console on UART0, no
 //!   pin driven but the PSRAM's (deselected) and the buzzer's (silent). An
@@ -52,14 +55,20 @@ pub use zbbp::*;
 #[cfg(any(
     all(feature = "board-zbbp", feature = "board-gw90"),
     all(feature = "board-zbbp", feature = "board-gw03"),
-    all(feature = "board-gw90", feature = "board-gw03")
+    all(feature = "board-zbbp", feature = "board-teth"),
+    all(feature = "board-gw90", feature = "board-gw03"),
+    all(feature = "board-gw90", feature = "board-teth"),
+    all(feature = "board-gw03", feature = "board-teth")
 ))]
-compile_error!("one board per updater build: board-zbbp, board-gw90 or board-gw03");
-#[cfg(all(feature = "board-pr2", any(feature = "board-zbbp", feature = "board-gw90", feature = "board-gw03")))]
-compile_error!("board-pr2 is an ESP32-S3 board: no board-zbbp, board-gw90 or board-gw03 with it");
+compile_error!("one board per updater build: board-zbbp, board-gw90, board-gw03 or board-teth");
+#[cfg(all(feature = "board-pr2", any(feature = "board-zbbp", feature = "board-gw90", feature = "board-gw03", feature = "board-teth")))]
+compile_error!("board-pr2 is an ESP32-S3 board: no board-zbbp, board-gw90, board-gw03 or board-teth with it");
 #[cfg(all(feature = "board-pr2", esp32))]
 compile_error!("board-pr2 is an ESP32-S3 board: build it for xtensa-esp32s3-espidf");
-#[cfg(all(feature = "board-s3mg21", any(feature = "board-pr2", feature = "board-zbbp", feature = "board-gw90", feature = "board-gw03")))]
+#[cfg(all(
+    feature = "board-s3mg21",
+    any(feature = "board-pr2", feature = "board-zbbp", feature = "board-gw90", feature = "board-gw03", feature = "board-teth")
+))]
 compile_error!("board-s3mg21 is an ESP32-S3 board of its own: no other board feature with it");
 #[cfg(all(feature = "board-s3mg21", esp32))]
 compile_error!("board-s3mg21 is an ESP32-S3 board: build it for xtensa-esp32s3-espidf");

@@ -5265,6 +5265,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zrh-teth"
+version = "0.7.1"
+dependencies = [
+ "embuild",
+ "esp-idf-svc",
+ "hub-core",
+ "zrh-gateway",
+]
+
+[[package]]
 name = "zrh-zbbp"
 version = "0.7.1"
 dependencies = [
