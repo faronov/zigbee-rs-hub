@@ -20,8 +20,9 @@ hub-core = { workspace = true }
 # zrh-gw90's image (the lite edition's ZNP backend alone, no MQTT or TLS,
 # updates through the updater; the full catalog's bank slots and web tools,
 # the Zigbee OTA image store in the 16 MB table's 8 MiB hubdata) with the
-# built-in definition examples, loaded with PSRAM (as zrh-zbbp's).
-zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp", "catalog-full", "ota-store", "examples"] }
+# built-in definition examples, loaded with PSRAM (as zrh-zbbp's), and the
+# RTL8201's driver (`phy-rtl8201`).
+zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp", "catalog-full", "ota-store", "examples", "phy-rtl8201"] }
 
 [build-dependencies]
 embuild = "0.33"

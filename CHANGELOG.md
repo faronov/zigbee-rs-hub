@@ -32,8 +32,9 @@ install instructions and the list of merged pull requests. A pre-release
   image with PSRAM support on the 16 MB safeboot table for the ESP32
   model, built in CI and not released yet
   ([docs/lilygo-t-eth-lite.md](docs/lilygo-t-eth-lite.md)). The board
-  registry and the classic ESP32 images take the **RTL8201** Ethernet PHY
-  (`phy = "rtl8201"`); the other boards are unchanged.
+  registry takes the **RTL8201** Ethernet PHY (`phy = "rtl8201"`), driven
+  by `zrh-teth` and its updater only; the other boards and images are
+  unchanged.
 - **Home Assistant finds the hub on the LAN** (zeroconf): the ESP hubs
   offer their WebSocket API by mDNS as the DNS-SD service
   `<host>._zigbee-rs-hub._tcp.local` (port 80, next to the web UI's

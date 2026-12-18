@@ -116,6 +116,15 @@ fn eth(w: Wired, sys_loop: EspSystemEventLoop) -> Result<BlockingEth<EspEth<'sta
     let Ethernet::Rmii { phy, mdc, mdio, clock, power, reset, phy_addr } = PROFILE.ethernet else {
         return Err(sys::EspError::from_infallible::<{ sys::ESP_ERR_NOT_SUPPORTED }>());
     };
+    // The RTL8201's driver only in the T-ETH-Lite's updater.
+    let chipset = match phy {
+        Phy::Ip101 => RmiiEthChipset::IP101,
+        Phy::Lan8720 => RmiiEthChipset::LAN87XX,
+        #[cfg(feature = "board-teth")]
+        Phy::Rtl8201 => RmiiEthChipset::RTL8201,
+        #[cfg(not(feature = "board-teth"))]
+        Phy::Rtl8201 => return Err(sys::EspError::from_infallible::<{ sys::ESP_ERR_NOT_SUPPORTED }>()),
+    };
     // A power line off then on, a reset line asserted then released; the
     // reset line is also ESP-IDF's PHY reset, pulsed again with the clock
     // running (firmware/gateway eth.rs).
@@ -143,11 +152,7 @@ fn eth(w: Wired, sys_loop: EspSystemEventLoop) -> Result<BlockingEth<EspEth<'sta
             RmiiClock::OutGpio17 => RmiiClockConfig::OutputInvertedGpio17(w.gpio17),
         },
         reset.map(|r| unsafe { AnyOutputPin::steal(r.gpio) }),
-        match phy {
-            Phy::Ip101 => RmiiEthChipset::IP101,
-            Phy::Lan8720 => RmiiEthChipset::LAN87XX,
-            Phy::Rtl8201 => RmiiEthChipset::RTL8201,
-        },
+        chipset,
         Some(phy_addr.into()),
         &EthConfiguration::new(),
         sys_loop.clone(),

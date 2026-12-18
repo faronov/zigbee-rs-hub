@@ -159,9 +159,23 @@ fn toggle(o: &Output, first: bool) {
     std::thread::sleep(Duration::from_millis(20));
 }
 
+/// ESP-IDF's driver for the PHY. The RTL8201's only with the feature
+/// `phy-rtl8201` (`zrh-teth`): the other images do not link it.
+fn chipset(phy: Phy) -> Result<RmiiEthChipset, EspError> {
+    Ok(match phy {
+        Phy::Ip101 => RmiiEthChipset::IP101,
+        Phy::Lan8720 => RmiiEthChipset::LAN87XX,
+        #[cfg(feature = "phy-rtl8201")]
+        Phy::Rtl8201 => RmiiEthChipset::RTL8201,
+        #[cfg(not(feature = "phy-rtl8201"))]
+        Phy::Rtl8201 => return Err(EspError::from_infallible::<{ sys::ESP_ERR_NOT_SUPPORTED }>()),
+    })
+}
+
 /// Power the PHY, reset it and start the EMAC (and ESP-IDF resets the PHY
 /// again once the clock runs: module docs).
 pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, EspError> {
+    let chipset = chipset(parts.phy)?;
     if let Some(p) = &parts.power {
         toggle(p, false);
     }
@@ -185,11 +199,7 @@ pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, 
                 ClockPin::Out17(p) => RmiiClockConfig::OutputInvertedGpio17(p),
             },
             parts.reset.map(|r| unsafe { AnyOutputPin::steal(r.gpio) }),
-            match parts.phy {
-                Phy::Ip101 => RmiiEthChipset::IP101,
-                Phy::Lan8720 => RmiiEthChipset::LAN87XX,
-                Phy::Rtl8201 => RmiiEthChipset::RTL8201,
-            },
+            chipset,
             Some(parts.phy_addr.into()),
             &EthConfiguration::new(),
             sys_loop,
