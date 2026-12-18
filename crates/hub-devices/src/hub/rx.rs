@@ -26,12 +26,13 @@ pub fn time_attr(c: &Clock, now: Millis, attr: u16) -> zf::ReadRecord {
                 0xFFFF_FFFF
             },
         ),
-        // Master | Synchronized | MasterZoneDst once synced.
-        0x0001 => (ZclType(0x18), if c.synced { 0x07 } else { 0 }),
+        // Master | MasterZoneDst. Synchronized is for a non-master clock.
+        0x0001 => (ZclType(0x18), if c.synced { 0x05 } else { 0 }),
         0x0002 => (ZclType(0x2B), c.tz_s as u32 as u64),
         0x0003 => (ZclType(0x23), u64::from(c.dst.map_or(0, |d| d.0))),
         0x0004 => (ZclType(0x23), u64::from(c.dst.map_or(0, |d| d.1))),
         0x0005 => (ZclType(0x2B), shift as u32 as u64),
+        0x0006 | 0x0007 if !c.synced => (ZclType::U32, 0xFFFF_FFFF),
         0x0006 => (ZclType(0x23), u64::from(std)),
         0x0007 => (
             ZclType(0x23),
@@ -390,12 +391,16 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.complete_tsn(id, h.tsn, st, now);
                 }
             }
-            (FrameType::Global, global::READ_ATTRIBUTES)
-                if ind.cluster == cl::TIME && ind.dst_ep == self.cfg.hub_endpoint =>
-            {
+            (FrameType::Global, global::READ_ATTRIBUTES) => {
                 needs_default_rsp = false;
-                let attrs = zf::parse_read_attributes(&frame.payload).unwrap_or_default();
-                self.serve_time(id, ep, h.tsn, &attrs, now);
+                if ind.dst_ep == self.cfg.hub_endpoint
+                    && ind.group.is_none()
+                    && !ind.broadcast
+                    && !frame.payload.is_empty()
+                    && let Ok(attrs) = zf::parse_read_attributes(&frame.payload)
+                {
+                    self.serve_read(id, ind, h, &attrs, now);
+                }
             }
             (FrameType::Global, _) => needs_default_rsp = false,
             (FrameType::Cluster, _)
@@ -606,14 +611,34 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
-    /// Read Attributes on the hub's Time cluster server: thermostats,
-    /// clocks and other devices take the hub's time from it.
-    fn serve_time(&mut self, id: &str, ep: u8, tsn: u8, attrs: &[u16], now: Millis) {
+    fn serve_read(
+        &mut self,
+        id: &str,
+        ind: &ApsIndication,
+        h: ZclHeader,
+        attrs: &[u16],
+        now: Millis,
+    ) {
+        let standard_server = h.mfr.is_none() && h.direction == Direction::ClientToServer;
         let recs: Vec<_> = attrs
             .iter()
-            .map(|&a| zf::ReadRecord {
-                attr: a,
-                ..time_attr(&self.cfg.clock, now, a)
+            .map(|&attr| {
+                let value = match (standard_server, ind.cluster, attr) {
+                    (true, cl::TIME, _) => return time_attr(&self.cfg.clock, now, attr),
+                    (true, cl::BASIC, 0) => Some(TypedValue::uint(ZclType::U8, 8)),
+                    // PowerSource varies by host and board: Unknown.
+                    (true, cl::BASIC, 7) => Some(TypedValue::uint(ZclType::ENUM8, 0)),
+                    _ => None,
+                };
+                zf::ReadRecord {
+                    attr,
+                    status: if value.is_some() {
+                        Status::SUCCESS
+                    } else {
+                        Status::UNSUPPORTED_ATTRIBUTE
+                    },
+                    value,
+                }
             })
             .collect();
         let Ok(payload) = zf::read_attributes_rsp(&recs) else {
@@ -621,16 +646,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         let f = ZclFrame {
             header: ZclHeader {
-                frame_type: FrameType::Global,
-                mfr: None,
-                direction: Direction::ServerToClient,
+                direction: match h.direction {
+                    Direction::ClientToServer => Direction::ServerToClient,
+                    Direction::ServerToClient => Direction::ClientToServer,
+                },
                 disable_default_response: true,
-                tsn,
                 cmd: global::READ_ATTRIBUTES_RSP,
+                ..h
             },
             payload,
         };
-        self.send_zcl(id, ep, cl::TIME, f, Purpose::None, now);
+        self.send_zcl(id, ind.src_ep, ind.cluster, f, Purpose::None, now);
     }
 
     pub(crate) fn take_pending(&mut self, id: &str, tsn: u8) -> Option<Pending> {

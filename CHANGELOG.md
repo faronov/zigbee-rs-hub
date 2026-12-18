@@ -71,6 +71,9 @@ install instructions and the list of merged pull requests. A pre-release
   suffix, and the console no longer prints the untested-profile warning.
   [docs/compatibility.md](docs/compatibility.md) lists them as 🟡
   field-reported (0.7.x).
+- **Devices reading the hub** get Basic and Time attributes or an explicit
+  unsupported status instead of a timeout. The Time server no longer claims
+  to be both master and follower or reports local time before UTC is known.
 - **Hardware reports**: a GitHub issue form,
   [Hardware report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml),
   asks for the board, the hub and radio firmware versions, how it was

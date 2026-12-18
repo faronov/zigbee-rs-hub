@@ -208,6 +208,11 @@ ZRHP adapter). On EZSP the interview starts at the join, as before.
 | 7 | If a server cluster is the zigbee-rs Device Schema cluster (12): read the schema hash, fetch the schema if not cached | self-description |
 | 8 | Final resolve, materialize entities (4), configure (5.3): binds, reporting, initial reads, IAS enrollment | resolved entity set, configure hash |
 
+In the opposite direction, a device can read the hub endpoint's Basic
+ZCLVersion (8), PowerSource (unknown) and Time attributes. The hub returns
+`UNSUPPORTED_ATTRIBUTE` for each attribute it does not serve, including
+manufacturer-specific reads, rather than leaving the device waiting.
+
 Sleepy end devices (Node descriptor RxOnWhenIdle = 0) are awake for a few
 seconds after joining; steps 1–8 run back to back with
 `APS_DATA_REQUEST.tx_options` bit5 (extended timeout). What does not finish

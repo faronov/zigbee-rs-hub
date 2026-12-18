@@ -29,6 +29,65 @@ fn sensor() -> SimDevice {
         .attr(1, 0x0001, 0x0020, TypedValue::uint(ZclType::U8, 30))
 }
 
+#[test]
+fn device_reads_get_a_specific_answer_even_for_unknown_attributes() {
+    let mut sim = Sim::default();
+    sim.devices.push(sensor());
+    let mut hub = hub_with(&[]);
+    sim.join(&mut hub, SENSOR, T0);
+    let s = sim.dev(SENSOR);
+    // Basic ZCLVersion, an unsupported attribute, and PowerSource.
+    let read = s.ind(2, 0x0104, 0, vec![0, 0x45, 0, 0, 0, 0x34, 0x12, 7, 0]);
+    hub.on_aps_indication(read.clone(), T0 + 1);
+    let sent = hub.transport.aps();
+    assert_eq!(sent.len(), 1);
+    let a = sent[0];
+    assert_eq!((a.src_ep, a.dst_ep, a.cluster), (1, 2, 0));
+    assert_eq!(
+        a.payload,
+        [
+            0x18, 0x45, 1, 0, 0, 0, 0x20, 8, 0x34, 0x12, 0x86, 7, 0, 0, 0x30, 0
+        ]
+    );
+    hub.transport.take();
+
+    // A server reading the hub's client attributes; preserve the manufacturer code.
+    let vendor = s.ind(2, 0x0104, 0xFCC0, vec![0x1C, 0x5F, 0x11, 0x46, 0, 0, 0]);
+    hub.on_aps_indication(vendor, T0 + 2);
+    let sent = hub.transport.aps();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].cluster, 0xFCC0);
+    assert_eq!(sent[0].payload, [0x14, 0x5F, 0x11, 0x46, 1, 0, 0, 0x86]);
+    hub.transport.take();
+
+    let mut group = read.clone();
+    group.group = Some(1);
+    let mut broadcast = read.clone();
+    broadcast.broadcast = true;
+    let mut other = read.clone();
+    other.dst_ep = 2;
+    let mut truncated = read;
+    truncated.payload.pop();
+    for invalid in [group, broadcast, other, truncated] {
+        hub.on_aps_indication(invalid, T0 + 3);
+    }
+    assert!(hub.transport.aps().is_empty());
+
+    hub.cfg.clock.synced = false;
+    hub.cfg.clock.tz_s = -3600;
+    let time = s.ind(2, 0x0104, 0x000A, vec![0, 0x47, 0, 6, 0, 7, 0]);
+    hub.on_aps_indication(time, T0 + 4);
+    let sent = hub.transport.aps();
+    let times = crate::zcl::frame::parse_read_attributes_rsp(&sent[0].payload[3..]).unwrap();
+    assert_eq!(times.len(), 2);
+    for record in times {
+        assert_eq!(
+            record.value,
+            Some(TypedValue::uint(ZclType::U32, 0xFFFF_FFFF))
+        );
+    }
+}
+
 /// The hub's records adopted after the engine made the device again (an
 /// NCP import): the stored device replaces it in place, without a removal.
 #[test]
