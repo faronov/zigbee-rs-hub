@@ -52,6 +52,8 @@ install instructions and the list of merged pull requests. A pre-release
   (`--network host`; the add-on's `host_network`). `matter = false` leaves
   it out. Settings › Matter has "Turn off"/"Turn on" (the hub restarts),
   on the ESP image too ([docs/linux.md](docs/linux.md#matter-bridge)).
+  The add-on's discovery names the hub by the host name the Supervisor
+  gives the add-on (its DNS has it), also on the host's network.
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,

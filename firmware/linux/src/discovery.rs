@@ -4,7 +4,10 @@
 //! offers to set the integration up with them. Only when the Supervisor
 //! started the daemon (`SUPERVISOR_TOKEN`), and once the radio's session
 //! is up and the coordinator's IEEE address known (the integration's
-//! unique ID; at most [`READY_WAIT`] after the start, then anyway).
+//! unique ID; at most [`READY_WAIT`] after the start, then anyway). The
+//! host is the add-on's host name as the Supervisor knows it (its DNS
+//! has it, also for an add-on on the host's network, whose own host name
+//! is the host's), else the container's.
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -26,6 +29,34 @@ fn hostname() -> String {
     }
     let n = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
     String::from_utf8_lossy(&buf[..n]).into_owned()
+}
+
+/// GET `path` of the Supervisor's API; the response's body.
+fn get(supervisor_token: &str, path: &str) -> io::Result<String> {
+    let mut s = TcpStream::connect(("supervisor", 80))?;
+    s.set_read_timeout(Some(Duration::from_secs(10)))?;
+    // HTTP/1.0: the body is not chunked.
+    write!(
+        s,
+        "GET {path} HTTP/1.0\r\nHost: supervisor\r\nAuthorization: Bearer {supervisor_token}\r\n\r\n"
+    )?;
+    let mut resp = String::new();
+    s.read_to_string(&mut resp)?;
+    match resp.split_once("\r\n\r\n") {
+        Some((head, body)) if head.split_whitespace().nth(1) == Some("200") => Ok(body.to_string()),
+        _ => Err(io::Error::other(
+            resp.lines().next().unwrap_or("no response").to_string(),
+        )),
+    }
+}
+
+/// The add-on's host name in the Supervisor's `/addons/self/info`.
+pub fn addon_hostname(info: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(info).ok()?;
+    v["data"]["hostname"]
+        .as_str()
+        .filter(|h| !h.is_empty())
+        .map(String::from)
 }
 
 /// The request's body.
@@ -107,7 +138,10 @@ pub fn announce(port: u16, token: String, ready: Box<dyn Fn() -> bool + Send>) {
     let Ok(supervisor_token) = std::env::var("SUPERVISOR_TOKEN") else {
         return;
     };
-    let host = hostname();
+    let host = get(&supervisor_token, "/addons/self/info")
+        .ok()
+        .and_then(|b| addon_hostname(&b))
+        .unwrap_or_else(hostname);
     let body = body(&host, port, &token);
     let spawned = std::thread::Builder::new()
         .name("ha-discovery".into())
@@ -159,6 +193,17 @@ mod tests {
         assert_eq!(posted, Some(true), "not before the IEEE address");
         assert!(t0.elapsed() >= ms(400) && t0.elapsed() < Duration::from_secs(5));
         setter.join().unwrap();
+    }
+
+    #[test]
+    fn the_supervisors_host_name() {
+        let info = r#"{"result": "ok", "data": {"name": "zigbee-rs hub", "hostname": "a0d7b954-zigbee-rs-hub", "host_network": true}}"#;
+        assert_eq!(
+            addon_hostname(info).as_deref(),
+            Some("a0d7b954-zigbee-rs-hub")
+        );
+        assert_eq!(addon_hostname(r#"{"result": "ok", "data": {}}"#), None);
+        assert_eq!(addon_hostname("<html>"), None);
     }
 
     #[test]
