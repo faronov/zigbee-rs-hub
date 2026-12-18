@@ -21,7 +21,9 @@ install instructions and the list of merged pull requests. A pre-release
   long for a link is copied to paste into the form. The repository has
   issue forms for bug reports, device support and hardware reports. The
   web UI grows by about 2.8 KB compressed (a module loaded on click), so
-  the 4 MB images (the lite edition, the 4 MB S3s) leave the buttons out.
+  the 4 MB images (the lite edition, the 4 MB S3s) leave the buttons out
+  and keep the web UI's 73 KiB budget; only the images with the buttons
+  get 77 KiB.
 - **Definitions can use the units `g/m³`, `L/h`, `mm/s` and `rpm`**
   (absolute humidity, water flow rate, slide speed and motor speed in
   Zigbee2MQTT's converters): the zdef unit table gains them at the end, so

@@ -94,18 +94,38 @@ pub const MODULE_BUDGETS: [(&str, usize); 13] = [
 /// largest variant, 68 676 B, went to 69 973 B with the TI radio's
 /// streamed update in the gateway's, +1 297 B; from 72 KiB, where the
 /// largest variant, 73 548 B after the zigbee-rs radios' updates over their
-/// own link, went to 74 319 B with the join workarounds' card, +771 B; from
-/// 73 KiB, where the largest variant, 74 631 B, went to 77 466 B with the
-/// problem reports' module `rep` (feature `report`), +2 835 B, the
-/// restored headroom about 1.4 KiB).
-pub const TOTAL_BUDGET: usize = 77 * 1024;
+/// own link, went to 74 319 B with the join workarounds' card, +771 B).
+/// Variants without the problem reports (feature `report`: the lite
+/// edition, the 4 MB S3s, whose flash is tight) keep it; the others have
+/// [`REPORT_TOTAL_BUDGET`] ([`total_budget`]).
+pub const TOTAL_BUDGET: usize = 73 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
 /// room for its developer tools (raised from 64 and 68 KiB, lowered from
-/// 76 KiB, with [`TOTAL_BUDGET`]; raised from 74 KiB with it, where the
-/// largest, 74 533 B, went to 77 381 B with the problem reports' module).
-pub const DEV_TOTAL_BUDGET: usize = 78 * 1024;
+/// 76 KiB, with [`TOTAL_BUDGET`]); without `report`, as that.
+pub const DEV_TOTAL_BUDGET: usize = 74 * 1024;
+
+/// [`TOTAL_BUDGET`] of the variants with the problem reports (feature
+/// `report`: the full images, 8 MB and up): the largest variant, 74 631 B,
+/// went to 77 466 B with their module `rep`, +2 835 B; 4 KiB more keeps
+/// about 1.4 KiB of headroom.
+pub const REPORT_TOTAL_BUDGET: usize = 77 * 1024;
+
+/// [`DEV_TOTAL_BUDGET`] with the problem reports: the largest devtools
+/// variant, 74 533 B, went to 77 381 B with their module.
+pub const REPORT_DEV_TOTAL_BUDGET: usize = 78 * 1024;
+
+/// The budget of the page and all its modules of a variant: the developer
+/// edition's (`dev`) or not, with the problem reports (`report`) or not.
+pub const fn total_budget(dev: bool, report: bool) -> usize {
+    match (dev, report) {
+        (false, false) => TOTAL_BUDGET,
+        (true, false) => DEV_TOTAL_BUDGET,
+        (false, true) => REPORT_TOTAL_BUDGET,
+        (true, true) => REPORT_DEV_TOTAL_BUDGET,
+    }
+}
 
 /// Strong ETag of [`INDEX_HTML_GZ`], with its quotes.
 pub const ETAG: &str = include_str!(concat!(env!("OUT_DIR"), "/etag"));
@@ -320,7 +340,7 @@ mod tests {
             assert!(m.gz.len() <= budget, "module {} {} B compressed, budget {budget}", m.name, m.gz.len());
             total += m.gz.len();
         }
-        let limit = if BUILT.dev { DEV_TOTAL_BUDGET } else { TOTAL_BUDGET };
+        let limit = total_budget(BUILT.dev, BUILT.report);
         assert!(total <= limit, "{total} B compressed in all, budget {limit}");
     }
 
@@ -357,13 +377,31 @@ mod tests {
                 row.push_str(&format!(" + {name} {gz}"));
             }
             assert!(page <= PAGE_BUDGET, "{f:?}: page {page} B compressed");
-            let limit = if f.dev { DEV_TOTAL_BUDGET } else { TOTAL_BUDGET };
-            assert!(total <= limit, "{f:?}: {total} B compressed in all, budget {limit}");
+            assert_total(f, total);
             std::eprintln!("{f:?}: {row} = {total}");
             if f == BUILT {
                 assert_eq!(page, INDEX_HTML_GZ.len());
             }
         }
+    }
+
+    /// The problem reports' larger budget is only theirs: a variant
+    /// without `report` over 73 KiB (74 KiB devtools) fails, the same total
+    /// with `report` fits.
+    #[test]
+    fn only_report_variants_have_the_larger_total_budget() {
+        for f in Features::all() {
+            let over = if f.dev { 74 * 1024 } else { 73 * 1024 } + 1;
+            let fails = std::panic::catch_unwind(|| assert_total(f, over)).is_err();
+            assert_eq!(fails, !f.report, "{f:?}: {over} B");
+            assert!(std::panic::catch_unwind(|| assert_total(f, over - 1)).is_ok(), "{f:?}");
+        }
+    }
+
+    /// A variant's page and modules within its total budget.
+    fn assert_total(f: Features, total: usize) {
+        let limit = total_budget(f.dev, f.report);
+        assert!(total <= limit, "{f:?}: {total} B compressed in all, budget {limit}");
     }
 
     /// Every build has its own hash: the page's `UIB`, the path and the

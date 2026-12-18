@@ -4710,8 +4710,10 @@ D24). The web page (`hub-web`, gzip as embedded) must stay within
 the tab modules it loads on demand (Catalog with the device definitions, the ZCL console,
 Updates, the migration wizard, diagnostics) within its
 `hub_web::MODULE_BUDGETS` entry, and the page with all of a variant's
-modules within `hub_web::TOTAL_BUDGET` (77 KiB; 78 KiB,
-`DEV_TOTAL_BUDGET`, in the developer edition, devtools); its tests build each variant
+modules within `hub_web::TOTAL_BUDGET` (73 KiB; 74 KiB,
+`DEV_TOTAL_BUDGET`, in the developer edition, devtools; 77 and 78 KiB,
+`REPORT_TOTAL_BUDGET` and `REPORT_DEV_TOTAL_BUDGET`, with the problem
+reports, feature `report`, not in the 4 MB images); its tests build each variant
 and fail above them. The budgets keep headroom above the largest variant
 (about 6 KiB on the page, 7 KiB in all, 1 KiB per module; the policy is
 in `crates/hub-web/src/lib.rs`): the image's slot is the hard limit.
