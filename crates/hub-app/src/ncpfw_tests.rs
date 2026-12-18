@@ -398,6 +398,12 @@ fn the_hub_downloads_a_signed_release() {
     assert_eq!((d.tag.as_str(), d.version.as_str()), ("ncp-v0.1.10", "0.1.10"));
     let j = s.image_json();
     assert_eq!((j["authenticity"].as_str(), j["release"].as_str()), (Some("verified"), Some("ncp-v0.1.10")), "{j}");
+    // A 2 MB H2 needs the 2 MB build: a release without it installs nothing.
+    let mut s = Staging::new(&THREAD_BR);
+    s.set_ncp_flash(2 << 20);
+    let e = download_with(&Fake(files.clone()), base, &[*kp.pk], &mut s, None, Some("0.1.9"), 0xE_0000).unwrap_err();
+    assert!(e.contains("no board thread-br-h2-ncp-2mb"), "{e}");
+    assert!(s.fw_update().is_none());
     // Older than the running one on the newest-release path: refused.
     let mut s = Staging::new(&THREAD_BR);
     let e = download_with(&Fake(files.clone()), base, &[*kp.pk], &mut s, None, Some("0.1.11"), 0x1E_0000).unwrap_err();
@@ -412,4 +418,56 @@ fn the_hub_downloads_a_signed_release() {
     let mut s = Staging::new(&THREAD_BR);
     assert!(download_with(&Fake(files), base, &[*kp.pk], &mut s, None, None, 0x1E_0000).is_err());
     assert!(s.fw_update().is_none());
+}
+
+/// An 8 or 16 MB radio (SYS_GET_INFO reports the chip's flash) running the
+/// 4 MB release build: the next 4 MB build goes over FW_* as on a 4 MB one.
+#[test]
+fn a_larger_flash_radio_takes_the_4_mb_build_over_fw() {
+    for flash in [8u32 << 20, 16 << 20] {
+        let r = rig_with(Store::volatile(), |s| {
+            br_sim(s);
+            s.with(|s| s.flash_size = flash);
+        });
+        r.ncp.form(FormRequest::default()).unwrap();
+        let app = App::start(r.ncp.clone(), cfg());
+        assert!(app.wait(T, |s| s.endpoint_registered));
+        let net = app.network_admin();
+        assert_eq!(layout_facts(&*net), (flash, false));
+        let set = staged(&signed_file((0, 1, 1)));
+        assert!(matches!(choose(&*net, &set), Method::Zrhp(_)), "{} MB", flash >> 20);
+        let m = run(&app, &set, &Opts::default(), &job()).unwrap();
+        assert!(m.contains("confirmed"), "{m}");
+        assert_eq!(count(&r.sim, ids::FW_CONFIRM), 1);
+        end(app, r);
+    }
+}
+
+/// A 2 MB H2 running the 4 MB build (layout mismatch): the in-band file,
+/// even the 2 MB build's, does not go over FW_* (it would land in the
+/// running layout's slot); auto takes the recovery path, a job refuses.
+#[test]
+fn a_layout_mismatch_radio_takes_no_fw_update() {
+    let r = rig_with(Store::volatile(), |s| {
+        br_sim(s);
+        s.with(|s| s.layout_mismatch = true);
+    });
+    let app = App::start(r.ncp.clone(), cfg());
+    let net = app.network_admin();
+    let t0 = std::time::Instant::now();
+    while layout_facts(&*net) != (2 << 20, true) {
+        assert!(t0.elapsed() < T, "the fault");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mut image = esp_image("0.1.11", 40_000);
+    image[3] = 0x1F;
+    let set = staged(&envelope((0, 1, 11), &image));
+    match choose(&*net, &set) {
+        Method::Recovery(why) => assert!(why.contains("FW_*"), "{why}"),
+        m => panic!("{m:?}"),
+    }
+    let e = run(&app, &set, &Opts::default(), &job()).unwrap_err();
+    assert!(e.contains("does not fit its 2 MB"), "{e}");
+    assert_eq!(count(&r.sim, ids::FW_BEGIN), 0, "nothing sent");
+    end(app, r);
 }

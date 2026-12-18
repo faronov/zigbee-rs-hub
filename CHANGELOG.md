@@ -98,6 +98,28 @@ install instructions and the list of merged pull requests. A pre-release
   Response from the hub. Unicast behavior is unchanged.
   installed and what works; the README links it under "Report a
   problem".
+- **The radio firmware update picks the image for the radio's flash.**
+  `ncp/update/status` `release_board` is the zigbee-rs NCP release board
+  whose image fits the flash the NCP reports: on a Thread BR board whose
+  H2 has 2 MB, `thread-br-h2-ncp-2mb` (built from zigbee-rs NCP 0.1.11
+  on; null with `release_board_why` when no image is known for the
+  flash). The hub's own download and *Install from GitHub* use it; an
+  image whose header names more flash than the radio has, or a partition
+  table ending beyond it, is refused before anything is written. When the
+  running image does not fit (layout mismatch), *Install from GitHub*
+  flashes the whole set with the partition table through the ROM loader
+  (where the release mirror has the app, bootloader and partition table;
+  the hub writes a blank otadata, which the mirror does not publish), else points to the web
+  flasher or a `…-merged.bin` upload. On the hub's side a layout change
+  (the radio's firmware does not fit its flash) is refused over `FW_*`
+  and as an app alone through the ROM loader: `ncp/update/start` and
+  `ncp/update/online` answer `ncp_layout_mismatch` unless the bootloader
+  and the partition table are staged with the app; an image or table for
+  more flash than the radio reports is refused, and a staged table must
+  match the app's layout. The radio reports its chip's flash, so the
+  4 MB release image on an 8 or 16 MB H2 or C6 still updates over `FW_*`
+  ([docs/ncp-update.md](docs/ncp-update.md)).
+
 - **Permit join says why it cannot open, and what to do** (API 1.15). A
   hub whose network is not up no longer answers *Permit join* with the
   radio's raw status ("network/permit_join: ZRHP status 0x05"): the error

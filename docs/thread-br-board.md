@@ -75,8 +75,15 @@ an 8 MB S3 was seen with 2 MB. The size does not follow the S3's.
 
 **How to see yours:** the web UI's Settings › Network, row *NCP* ("…
 2048 KiB flash" or "4096 KiB flash"), or the console's `info` (`ncp: …
-flash 2048 KiB`). The hub reads it from the NCP (`SYS_GET_INFO`) and
-offers the NCP image for that size. The 4 MB image on a 2 MB H2 starts,
+flash 2048 KiB`). The hub reads it from the NCP (`SYS_GET_INFO`): Settings ›
+Zigbee radio firmware offers the NCP image for that size (`ncp/update/status`
+`release_board`), and an image or partition table built for more flash
+than the H2 has is refused before anything is written. When the running
+image does not fit, *Install from GitHub* flashes the whole set (with the
+partition table) through the H2's ROM loader where the release mirror has
+its app, bootloader and partition table (the hub writes a blank otadata);
+otherwise use the web flasher or upload the release's
+`…-merged.bin` on that card. The 4 MB image on a 2 MB H2 starts,
 answers the hub and reports its size, but keeps its Zigbee stack off: see
 *layout mismatch* below.
 
