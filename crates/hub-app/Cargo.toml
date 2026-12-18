@@ -34,7 +34,7 @@ sha2 = "0.10"
 base64 = "0.22"
 
 [features]
-default = ["ota-store", "zrhp", "remote-radio", "json-migration", "catalog-full", "catalog-fetch", "health-extras", "examples"]
+default = ["ota-store", "zrhp", "remote-radio", "json-migration", "catalog-full", "catalog-fetch", "health-extras", "examples", "host-storage"]
 # The ZRHP backend (`hub-ncp`): `Backend::zrhp`, `App::start`, `App::start_with`.
 zrhp = ["dep:hub-ncp", "hub-link?/zrhp"]
 # The EZSP backend (`hub-ezsp`, EmberZNet NCPs): `Backend::ezsp`.
@@ -85,6 +85,14 @@ catalog-fetch = ["catalog-full"]
 # Without it (the 4 MB S3 image, about 14 KB less) the page has the devices'
 # links, rejoins, routes and deliveries and the score from those.
 health-extras = []
+# A host's storage policy (the Linux hub, firmware/linux): the platform is
+# asked for room before a catalog file or an OTA image is written
+# (`Platform::storage_room`, error `insufficient_space`), automatic catalog
+# updates can be held off by the host's configuration
+# (`CatalogSetup::automatic`) and the previous bank's slot is erased after
+# an activation (`CatalogSetup::prune`). Not in the ESP images (about 2 KB),
+# whose stores are fixed flash regions.
+host-storage = []
 # The built-in definition examples (`builtin_catalog`, the stand-ins on a
 # hub without a catalog bank; `AppConfig::builtin_catalog`): their CBOR,
 # ~5.7 KB of an image, ~90 KB decoded. In the images with PSRAM, the Linux

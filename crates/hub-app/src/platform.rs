@@ -175,16 +175,20 @@ pub trait Platform: Send + Sync {
     /// available), and the request or download is refused with
     /// [`INSUFFICIENT_SPACE`] before anything is written. Platforms whose
     /// storage is fixed flash regions have nothing to check (the default);
-    /// the Linux hub checks its data directory's file system.
+    /// the Linux hub checks its data directory's file system (feature
+    /// `host-storage`).
+    #[cfg(feature = "host-storage")]
     fn storage_room(&self, _what: &str, _bytes: u64) -> Result<(), String> {
         Ok(())
     }
 }
 
 /// The error code of a refusal by [`Platform::storage_room`].
+#[cfg(feature = "host-storage")]
 pub const INSUFFICIENT_SPACE: &str = "insufficient_space";
 
 /// [`Platform::storage_room`] of `platform` (none: room) as an API error.
+#[cfg(feature = "host-storage")]
 pub fn storage_room(
     platform: Option<&std::sync::Arc<dyn Platform>>,
     what: &str,

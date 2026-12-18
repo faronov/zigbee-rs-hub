@@ -540,6 +540,7 @@ fn step<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &mut
         }
         if r.manifest && !r.manifest_done {
             let max = svc.store.map.manifest.size;
+            #[cfg(feature = "host-storage")]
             if let Err(e) = svc.room("manifest.cose", max.into()) {
                 run_mut(sync).error(e.message);
                 break;
@@ -593,6 +594,7 @@ fn step<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &mut
         let Some(sha) = svc.store.manifest_shard(n) else { continue };
         let max = svc.store.map.scratch.size;
         let name = format!("shard-{n:02x}.cbor");
+        #[cfg(feature = "host-storage")]
         if let Err(e) = svc.room(&name, max.into()) {
             run_mut(sync).error(e.message);
             break;
@@ -626,6 +628,7 @@ fn start_file(sync: &mut Sync, svc: &mut CatalogService) -> Option<Result<(Cmd, 
     if !r.web_tried {
         r.web_tried = true;
         if let Some(t) = svc.wanted_web() {
+            #[cfg(feature = "host-storage")]
             if let Err(e) = svc.room(&t.name, t.size) {
                 return Some(Err(e.message));
             }
@@ -658,6 +661,7 @@ fn start_bank(
         return Err(format!("{}: a client is installing a bank", a.name));
     }
     let size = a.size as u32;
+    #[cfg(feature = "host-storage")]
     svc.room(&a.name, a.size).map_err(|e| e.message)?;
     let mut ins = svc.store.begin_install(Some(size), Some(a.sha256))?;
     if let Some(r) = svc.state.resume

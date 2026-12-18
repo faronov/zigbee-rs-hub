@@ -1167,7 +1167,7 @@ fn an_upload_into_a_held_area_is_busy() {
 /// The Linux hub's settings: automatic updates off for good, the platform
 /// asked for room before an upload is written, the previous bank's slot
 /// erased once a new bank is active.
-#[cfg(feature = "catalog-full")]
+#[cfg(all(feature = "catalog-full", feature = "host-storage"))]
 #[test]
 fn automatic_off_room_and_the_previous_bank_pruned() {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1228,7 +1228,7 @@ fn automatic_off_room_and_the_previous_bank_pruned() {
     app.shutdown();
 }
 
-#[cfg(feature = "catalog-full")]
+#[cfg(all(feature = "catalog-full", feature = "host-storage"))]
 fn st_slot(app: &App, sid: u64, rx: &Rx, id: u64) -> u8 {
     let st = call(app, sid, rx, id, json!({"type": "catalog/status"}));
     match st["result"]["active_slot"].as_str() {

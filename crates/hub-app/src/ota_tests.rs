@@ -377,7 +377,7 @@ fn a_streamed_image_reaches_the_device_through_the_ncp() {
 /// A platform short of room on its storage (the Linux hub's data
 /// directory) refuses an upload at its start, before the store takes any of
 /// it; one that fits goes on.
-#[cfg(feature = "ota-store")]
+#[cfg(all(feature = "ota-store", feature = "host-storage"))]
 #[test]
 fn an_upload_without_room_is_refused_before_anything_is_written() {
     use crate::OtaFlash;
