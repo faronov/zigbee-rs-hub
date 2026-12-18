@@ -604,7 +604,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 /// instead of a "0 %, low" battery.
 fn unreported_empty_battery(e: &crate::device::Entity, part: Option<usize>, raw: &Value) -> bool {
     part.is_none()
-        && e.state.value == Value::Null
+        && e.state.value_is(&Value::Null)
         && matches!(&e.r.def.value.binding, Binding::Zcl(z) if z.cluster == cl::POWER_CONFIG && z.attr == 0x0021)
         && raw.as_f64() == Some(0.0)
 }
