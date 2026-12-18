@@ -205,6 +205,23 @@ install instructions and the list of merged pull requests. A pre-release
   squeezed to one character per line. The title now keeps its width, the
   badges move below it when they do not fit beside it, and "Press a button
   on the device to wake it" is a line of its own under the title.
+- **A network the radio refused to form is no longer stored.** The hub
+  stores a new network (and tags its records with it) just before it asks
+  a zigbee-rs NCP to form it. When the NCP refused (`network/form`,
+  `network/reset` or the console's `hub form`; for example an H2 whose
+  NCP image is built for a larger flash, which keeps its Zigbee stack off),
+  the record stayed: from the next session on the hub reported `ownership`
+  `lost` ("the NCP has no network but the store has one: restore needed")
+  for a network that never existed. A refusal now puts the store and the
+  ownership tag back as they were. A hub that already stored such a
+  network (never confirmed by an NCP, its channel still 0) drops it at the
+  next NCP session when the NCP has no network and nothing used it (no
+  device, frame counter or network record): `ownership` becomes
+  `no_network` again and a network can be formed, no restore needed
+  ([Troubleshooting](docs/thread-br-board.md#troubleshooting)). A stored
+  network the NCP reports up later (a formation whose confirmation came
+  late) gets its channel and becomes the hub's, as a formed one; one that
+  may have run is never dropped.
 
 - **ESP32-S31 hub (development only): a removed device no longer stays a
   child of the in-process NCP.** `devices/remove` asks the NCP to remove

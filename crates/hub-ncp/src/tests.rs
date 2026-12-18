@@ -745,18 +745,153 @@ fn ownership_tag_follows_the_owned_network() {
 }
 
 #[test]
-fn an_interrupted_formation_keeps_the_records_owned() {
+fn a_refused_formation_leaves_the_store_and_the_records_as_they_were() {
     use hub_coord::RegistryState;
+    use hub_store::OWNER_KEY;
     let (hub, sim) = formed(15);
     hub.with_store(|s| s.kv_put("dev/zb:1", b"{}")).unwrap();
     hub.leave_reset(false).unwrap();
-    // The new network is stored, then NWK_FORM fails.
-    sim.with(|s| s.unsupported.push(ids::NWK_FORM));
-    assert!(hub.form(FormRequest { channel_mask: 1 << 20, ..FormRequest::default() }).is_err());
-    assert!(hub.store_state().network.is_some());
+    let tag = hub.with_store(|s| s.kv_get(OWNER_KEY));
+    // The NCP refuses NWK_FORM (a layout-mismatch NCP: INVALID_STATE).
+    sim.with(|s| s.form_refusal = Some(Status::InvalidState));
+    let e = hub.form(FormRequest { channel_mask: 1 << 20, ..FormRequest::default() }).unwrap_err();
+    assert_eq!(e, Error::Status(Status::InvalidState));
+    assert_eq!(hub.store_state().network, None, "no network the NCP never had");
+    assert_eq!(hub.with_store(|s| s.kv_get(OWNER_KEY)), tag, "the tag as before");
     assert_eq!(hub.registry(), RegistryState::Owned);
-    // The next start finds the records the stored network's.
     assert_eq!(hub.with_store(|s| crate::coord::owner::open(s, true)), RegistryState::Owned);
+    // The next session finds nothing to restore.
+    let resumes = hub.status().resumes;
+    reboot(&hub, &sim);
+    assert!(hub.wait_status(T, |s| s.resumes > resumes));
+    assert_eq!(hub.status().ownership, Ownership::NoNetwork);
+    // Once the NCP takes it, the formation goes through.
+    sim.with(|s| s.form_refusal = None);
+    hub.form(FormRequest { channel_mask: 1 << 20, ..FormRequest::default() }).unwrap();
+    assert_eq!(hub.store_state().network.map(|n| n.channel), Some(20));
+    assert_eq!(hub.status().ownership, Ownership::Owned);
+    hub.shutdown();
+    sim.stop();
+}
+
+#[test]
+fn a_refused_first_formation_leaves_the_hub_untagged() {
+    use hub_coord::RegistryState;
+    use hub_store::OWNER_KEY;
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    sim.with(|s| s.form_refusal = Some(Status::InvalidState));
+    assert!(hub.form(FormRequest::default()).is_err());
+    assert_eq!(hub.store_state().network, None);
+    assert_eq!(hub.with_store(|s| s.kv_get(OWNER_KEY)), None);
+    assert_eq!(hub.registry(), RegistryState::Untagged);
+    assert_eq!(hub.status().ownership, Ownership::NoNetwork);
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A store a hub without the fix left behind: the network of a refused
+/// formation, never confirmed (channel 0), on an NCP without a network.
+#[test]
+fn an_unconfirmed_stored_network_is_dropped_when_the_ncp_has_none() {
+    use crate::store::{Change, NetworkRecord};
+    let mut store = Store::volatile();
+    let n = NetworkRecord {
+        pan_id: 0x1A2B,
+        ext_pan_id: [8, 7, 6, 5, 4, 3, 2, 1],
+        channel: 0,
+        channel_mask: 1 << 13,
+        network_key: [0x11; 16],
+        key_seq: 0,
+        nwk_update_id: 0,
+        tx_power: 0,
+        nwk_manager: 0,
+    };
+    store.commit(Change::Network(n)).unwrap();
+    let (hub, sim) = start(store);
+    assert!(hub.wait_status(T, |s| s.ownership != Ownership::Unknown));
+    assert_eq!(hub.status().ownership, Ownership::NoNetwork, "not lost: nothing to restore");
+    assert_eq!(hub.store_state().network, None);
+    hub.form(FormRequest { channel_mask: 1 << 13, ..FormRequest::default() }).unwrap();
+    assert_eq!(hub.status().ownership, Ownership::Owned);
+    hub.shutdown();
+    sim.stop();
+
+    // A confirmed network (its channel known) the NCP lost still needs a
+    // restore.
+    let mut store = Store::volatile();
+    store.commit(Change::Network(NetworkRecord { channel: 13, ..n })).unwrap();
+    let (hub, sim) = start(store);
+    assert!(hub.wait_status(T, |s| s.ownership != Ownership::Unknown));
+    assert_eq!(hub.status().ownership, Ownership::Lost);
+    assert!(hub.store_state().network.is_some());
+    hub.shutdown();
+    sim.stop();
+}
+
+fn unconfirmed_record() -> crate::store::NetworkRecord {
+    crate::store::NetworkRecord {
+        pan_id: 0x1A2B,
+        ext_pan_id: [8, 7, 6, 5, 4, 3, 2, 1],
+        channel: 0,
+        channel_mask: 1 << 13,
+        network_key: [0x11; 16],
+        key_seq: 0,
+        nwk_update_id: 0,
+        tx_power: 0,
+        nwk_manager: 0,
+    }
+}
+
+/// A stored network whose formation's outcome was never confirmed (its
+/// channel still 0) but that devices or frame counters used, or that an
+/// NCP confirmed, is kept when the NCP has no network: a restore needs its
+/// key.
+#[test]
+fn a_stored_network_that_may_have_run_is_kept() {
+    use crate::lifecycle::CONFIRMED_KEY;
+    use crate::store::{Change, DeviceRecord, FcRecord};
+    let n = unconfirmed_record();
+    let used: [&dyn Fn(&mut Store); 4] = [
+        &|s| s.commit(Change::Device(DeviceRecord { ieee: [1, 2, 3, 4, 5, 6, 7, 8], nwk: 0x1234, capability: 0x8E, flags: 0, last_seen: 0 })).unwrap(),
+        &|s| s.commit(Change::Fc(1, FcRecord { key_seq: 0, limit: 0x400, generation: 1 })).unwrap(),
+        &|s| s.kv_put("dev/zb:0102030405060708", b"{}").unwrap(),
+        &|s| s.kv_put(CONFIRMED_KEY, &n.ext_pan_id).unwrap(),
+    ];
+    for (i, use_it) in used.iter().enumerate() {
+        let mut store = Store::volatile();
+        store.commit(Change::Network(n)).unwrap();
+        use_it(&mut store);
+        let (hub, sim) = start(store);
+        assert!(hub.wait_status(T, |s| s.ownership != Ownership::Unknown));
+        assert_eq!(hub.status().ownership, Ownership::Lost, "case {i}");
+        assert_eq!(hub.store_state().network, Some(n), "case {i}: kept");
+        hub.shutdown();
+        sim.stop();
+    }
+}
+
+/// The NCP reports the stored network up after a formation whose outcome
+/// was unknown: the hub fills in its channel and confirms it.
+#[test]
+fn a_late_confirmation_makes_the_stored_network_the_hubs() {
+    use crate::lifecycle::CONFIRMED_KEY;
+    use crate::store::{Change, FcRecord};
+    use zigbee_zrhp::msg::network::EvtNetworkState;
+    let n = unconfirmed_record();
+    let mut store = Store::volatile();
+    store.commit(Change::Network(n)).unwrap();
+    store.commit(Change::Fc(1, FcRecord { key_seq: 0, limit: 0x400, generation: 1 })).unwrap();
+    let (hub, sim) = start(store);
+    assert!(hub.wait_status(T, |s| s.ownership != Ownership::Unknown));
+    assert_eq!(hub.status().ownership, Ownership::Lost);
+    // The NCP finished forming it after all.
+    sim.with(|s| (s.network_state, s.pan_id, s.ext_pan_id, s.channel, s.key) = (2, n.pan_id, n.ext_pan_id, 13, n.network_key));
+    let ev = crate::driver::encode_body(&EvtNetworkState { state: 2, reason: 0, zb_status: 0, req_tid: 0 }).unwrap();
+    sim.inject_event(ids::EVT_NETWORK_STATE, ev);
+    until("confirmed", || hub.store_state().network.is_some_and(|r| r.channel == 13));
+    assert_eq!(hub.status().ownership, Ownership::Owned);
+    assert_eq!(hub.with_store(|s| s.kv_get(CONFIRMED_KEY)), Some(n.ext_pan_id.to_vec()));
     hub.shutdown();
     sim.stop();
 }
