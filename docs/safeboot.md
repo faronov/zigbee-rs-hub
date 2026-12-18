@@ -335,14 +335,18 @@ rewrites itself; the hub does, from its own confirmed slot.
    whether or not it reads; the newest only once that went).
 7. **Power-loss tolerant:** `otadata`, the bootloader (0x1000) and the
    partition table are never written: the bootloader keeps booting the hub
-   (`ota_0`, confirmed) whatever happens to `factory`. At boot a record
-   left over is checked: the updater reads back whole, the install is done
-   and the record goes; otherwise the updater is **broken**
-   (`firmware/status` `updater.state`). A key that does not read, or holds
-   something other than a record, leaves it broken too when no whole
-   record verifies it: `factory`'s head alone never passes then. Records
-   of unreleased development builds (under `sb/upd`, `sb/upd2`) are
-   ignored and erased.
+   (`ota_0`, confirmed) whatever happens to `factory`. At every boot the
+   whole updater image is verified as the bootloader would (its segments,
+   checksum and appended SHA-256, well under a second): whole, it is
+   healthy and any record left goes; otherwise it is **broken**
+   (`firmware/status` `updater.state`), its head alone never passes. The
+   records only say which install did not finish and give a repair's
+   floor; when they cannot be read at boot they are read again before a
+   repair, and while they still cannot be read no repair starts (nothing
+   is erased). A key that stays unreadable is not repaired online: restart
+   the hub first; if it persists, recovery needs USB (erase NVS, or flash
+   the board with the web flasher). Records of unreleased development
+   builds (under `sb/upd`, `sb/upd2`) are ignored and erased.
 8. **While broken or being written nothing starts the updater:**
    `firmware/safeboot` (the hub's app updates) answers `updater_broken`,
    and the quick resets restart the hub instead of booting it (and are not

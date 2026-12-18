@@ -458,7 +458,7 @@ fn a_dropped_updater_install_frees_the_lock_for_the_next_taker() {
     })
     .to_string();
     let check = BootCheck { health: Health::Ok, message: None, clear: false };
-    let mut u = Updater::new(&check, None, 0x5EED);
+    let mut u = Updater::new(&check, &factory::Loaded::default(), 0x5EED);
     let ctx = factory::Context {
         board: Some("avatto-gw90"),
         chip: chip::ESP32,
@@ -473,7 +473,16 @@ fn a_dropped_updater_install_frees_the_lock_for_the_next_taker() {
     LOCK2.take(INSTALL).unwrap();
     *UPD.lock().unwrap() = Some(u);
     assert_eq!(LOCK2.take(NCP_UPDATE), Err(INSTALL));
-    UPD.lock().unwrap().as_mut().unwrap().begin(&ctx, 0x1F_0000, &s.text(), sig.as_bytes(), s.size, None, 0).unwrap();
+    struct NoRecords;
+    impl factory::Journal for NoRecords {
+        fn store(&mut self, _: Option<&factory::Record>) -> Result<(), String> {
+            Ok(())
+        }
+        fn load(&mut self) -> factory::Loaded {
+            factory::Loaded::default()
+        }
+    }
+    UPD.lock().unwrap().as_mut().unwrap().begin(&ctx, &mut NoRecords, 0x1F_0000, &s.text(), sig.as_bytes(), s.size, None, 0).unwrap();
 
     // Within its idle time the install keeps the lock.
     NOW.store(factory::IDLE_MS - 1, Ordering::Relaxed);

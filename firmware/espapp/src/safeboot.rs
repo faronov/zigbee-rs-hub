@@ -175,9 +175,12 @@ impl factory::Kv for NvsKv {
     }
 }
 
-/// The install's records.
-fn journal() -> factory::Records<NvsKv> {
-    factory::Records(NvsKv)
+/// The install's records: one for the whole run, so clearing them uses
+/// the key last read whole or written (`factory::Records`).
+static JOURNAL: Mutex<factory::Records<NvsKv>> = Mutex::new(factory::Records::new(NvsKv));
+
+fn journal() -> MutexGuard<'static, factory::Records<NvsKv>> {
+    JOURNAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The updater's state ([`Updater`]), from its boot check (the first use
@@ -203,14 +206,16 @@ fn updater() -> MutexGuard<'static, Option<Box<Updater>>> {
             error!("firmware: the updater is broken ({why}): nothing starts it until it is installed again");
         }
         if check.clear {
-            let _ = factory::Journal::store(&mut journal(), None);
+            if let Err(e) = factory::Journal::store(&mut *journal(), None) {
+                warn!("firmware: the updater install's records: {e}");
+            }
         }
         // Records of unreleased development builds: ignored, erased (no write when absent).
         for k in factory::LEGACY_KEYS {
             let _ = factory::Kv::remove(&mut NvsKv, k);
         }
         // Install ids start from a random number of this boot.
-        *g = Some(Box::new(Updater::new(&check, loaded.record.as_ref(), unsafe { sys::esp_random() })));
+        *g = Some(Box::new(Updater::new(&check, &loaded, unsafe { sys::esp_random() })));
         // Every taker of the update lock (the NCP updaters, the app's tick)
         // expires an idle install first.
         hub_app::selfupdate::LOCK.set_reclaim(reclaim_lock);
@@ -682,7 +687,7 @@ fn updater_begin(req: &J) -> Result<J, ApiError> {
         trial: ota::trial(true),
         current: current.as_deref(),
     };
-    match u.begin(&ctx, factory::Flash::size(&part), statement, signature.as_bytes(), size, sha256, now_ms()) {
+    match u.begin(&ctx, &mut *journal(), factory::Flash::size(&part), statement, signature.as_bytes(), size, sha256, now_ms()) {
         Ok(b) => {
             warn!("firmware: installing the updater from {} (key {}), {size} B; installed now: {}", b.tag, hub_update::hex(&b.key_id), b.current.as_deref().unwrap_or("none"));
             Ok(json!({"install": b.install, "chunk": factory::CHUNK_MAX, "pass": "verify", "release": b.tag, "key_id": hub_update::hex(&b.key_id), "current": b.current}))
@@ -714,7 +719,7 @@ fn updater_chunk(req: &J) -> Result<J, ApiError> {
         .ok_or_else(|| api("invalid_format", "data: base64"))?;
     let mut g = updater();
     let Some(u) = g.as_mut() else { return Err(api("invalid_value", "no updater install begun")) };
-    let r = u.chunk(install, &mut FactoryPart(factory()), &mut journal(), offset, &data, now_ms());
+    let r = u.chunk(install, &mut FactoryPart(factory()), &mut *journal(), offset, &data, now_ms());
     let pass = u.progress().map(|p| p.pass.as_str());
     settle(u);
     match r {
@@ -733,7 +738,7 @@ fn updater_end(req: &J) -> Result<J, ApiError> {
     let install = install_id(req)?;
     let mut g = updater();
     let Some(u) = g.as_mut() else { return Err(api("invalid_value", "no updater install begun")) };
-    let r = u.end(install, &mut FactoryPart(factory()), &mut journal(), now_ms());
+    let r = u.end(install, &mut FactoryPart(factory()), &mut *journal(), now_ms());
     settle(u);
     match r {
         Ok(End::Verified { version }) => {

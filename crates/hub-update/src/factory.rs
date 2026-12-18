@@ -89,6 +89,8 @@ pub trait Flash {
 pub trait Journal {
     /// Stores `r`, or removes the record (`None`).
     fn store(&mut self, r: Option<&Record>) -> Result<(), String>;
+    /// Reads the records again ([`Records::load`]).
+    fn load(&mut self) -> Loaded;
 }
 
 /// The key-value store the install's record is kept in (NVS namespace
@@ -155,12 +157,24 @@ fn newer_gen(a: u32, b: u32) -> bool {
 /// one before (a repair's floor is never lost); the newest whole one
 /// counts, and a key that cannot be read or holds no record puts the
 /// whole journal in doubt ([`Loaded::doubt`]). Removed older first, each
-/// key whether or not it reads: a cut in between leaves the newest.
-pub struct Records<K>(pub K);
+/// key whether or not it reads, the newest as last read or written (a
+/// cut in between leaves it); not at all while that is not known.
+pub struct Records<K> {
+    /// The store.
+    pub kv: K,
+    /// The newest record's key as last read whole or written: cleared
+    /// after (older key first) without reading the keys again.
+    newest: Option<usize>,
+}
 
 impl<K: Kv> Records<K> {
+    /// The records in `kv`.
+    pub const fn new(kv: K) -> Self {
+        Records { kv, newest: None }
+    }
+
     fn slots(&self) -> [Slot; 2] {
-        RECORD_KEYS.map(|k| match self.0.get(k) {
+        RECORD_KEYS.map(|k| match self.kv.get(k) {
             Err(e) => Slot::Unread(format!("{k}: {e}")),
             Ok(None) => Slot::Absent,
             Ok(Some(s)) => {
@@ -188,7 +202,7 @@ impl<K: Kv> Records<K> {
     }
 
     /// The newest whole record, and any doubt.
-    pub fn load(&self) -> Loaded {
+    pub fn load(&mut self) -> Loaded {
         let slots = self.slots();
         let newest = Self::newest(&slots);
         let mut out = Loaded::default();
@@ -199,6 +213,7 @@ impl<K: Kv> Records<K> {
                 _ => {}
             }
         }
+        self.newest = if out.doubt.is_some() { None } else { newest };
         out
     }
 }
@@ -230,18 +245,40 @@ impl<K: Kv> Journal for Records<K> {
                         1,
                     ),
                 };
-                self.0.set(
+                self.newest = None;
+                self.kv.set(
                     RECORD_KEYS[at],
                     &format!("{};gen={generation}", r.encode()?),
-                )
+                )?;
+                self.newest = Some(at);
+                Ok(())
             }
             None => {
+                // The newest as last read whole or written, never guessed from a read now.
+                let last = match self.newest {
+                    Some(n) => n,
+                    None => {
+                        let l = self.load();
+                        if let Some(d) = l.doubt {
+                            return Err(format!("the records are kept for now ({d})"));
+                        }
+                        match self.newest {
+                            Some(n) => n,
+                            None => return Ok(()),
+                        }
+                    }
+                };
                 // The older key first, whatever it reads as; the newest only once that went.
-                let last = newest.unwrap_or(1);
-                self.0.remove(RECORD_KEYS[1 - last])?;
-                self.0.remove(RECORD_KEYS[last])
+                self.kv.remove(RECORD_KEYS[1 - last])?;
+                self.kv.remove(RECORD_KEYS[last])?;
+                self.newest = None;
+                Ok(())
             }
         }
+    }
+
+    fn load(&mut self) -> Loaded {
+        Records::load(self)
     }
 }
 
@@ -304,11 +341,34 @@ impl Record {
 /// What `factory` holds, as far as the hub knows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Health {
-    /// An updater image (its head reads as one, or an install read back).
+    /// A whole updater image ([`verify`]).
     Ok,
     /// No usable updater: an install that did not finish, or no updater
     /// image at all. The text says why.
     Broken(String),
+}
+
+/// The oldest updater a repair of a broken one may install.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Floor {
+    /// None: nothing readable was there before the install that broke it,
+    /// or no install's record at all.
+    Absent,
+    /// The version the unfinished install replaced.
+    Version(String),
+    /// The records could not be read: read again before a repair.
+    Unknown,
+}
+
+impl Floor {
+    /// From the install's records.
+    pub fn of(loaded: &Loaded) -> Floor {
+        match (&loaded.record, &loaded.doubt) {
+            (_, Some(_)) => Floor::Unknown,
+            (Some(r), None) if !r.from.is_empty() => Floor::Version(r.from.clone()),
+            _ => Floor::Absent,
+        }
+    }
 }
 
 /// [`boot_check`]'s verdict.
@@ -319,8 +379,64 @@ pub struct BootCheck {
     /// What happened to an install found under way, for the log and
     /// `firmware/status`.
     pub message: Option<String>,
-    /// The record is done with (the install finished): remove it.
+    /// The records are done with (the updater is whole): remove them.
     pub clear: bool,
+}
+
+/// Reads `buf.len()` bytes at `at`, all within `flash`.
+fn read_in(flash: &dyn Flash, at: u32, buf: &mut [u8]) -> Result<(), String> {
+    match at.checked_add(buf.len() as u32) {
+        Some(end) if end <= flash.size() => flash.read(at, buf),
+        _ => Err("beyond the partition".into()),
+    }
+}
+
+/// `factory` holds a whole ESP app image: its segments, its checksum and
+/// its appended SHA-256 (as the bootloader checks it); its length. An
+/// updater cut short anywhere, or torn, fails it: the one test of a
+/// healthy updater, whatever the install's records say.
+pub fn verify(flash: &dyn Flash) -> Result<u32, String> {
+    let mut head = [0u8; 24];
+    read_in(flash, 0, &mut head)?;
+    if head[0] != espimage::MAGIC || head[1] == 0 || head[1] > 16 {
+        return Err("no app image".into());
+    }
+    if head[23] != 1 {
+        return Err("no SHA-256 appended".into());
+    }
+    let mut sha = Sha256::new();
+    sha.update(head);
+    let (mut at, mut sum) = (24u32, 0xEFu8);
+    let mut buf = vec![0u8; SECTOR as usize];
+    for _ in 0..head[1] {
+        let mut seg = [0u8; 8];
+        read_in(flash, at, &mut seg)?;
+        sha.update(seg);
+        at += 8;
+        let mut left = u32::from_le_bytes([seg[4], seg[5], seg[6], seg[7]]);
+        while left > 0 {
+            let n = left.min(SECTOR) as usize;
+            read_in(flash, at, &mut buf[..n])?;
+            sha.update(&buf[..n]);
+            sum = buf[..n].iter().fold(sum, |s, b| s ^ b);
+            at += n as u32;
+            left -= n as u32;
+        }
+    }
+    // The checksum ends the image's last 16-byte block; the SHA-256 follows.
+    let tail = (16 - at % 16) as usize;
+    read_in(flash, at, &mut buf[..tail])?;
+    sha.update(&buf[..tail]);
+    if buf[tail - 1] != sum {
+        return Err("checksum mismatch".into());
+    }
+    at += tail as u32;
+    let mut digest = [0u8; 32];
+    read_in(flash, at, &mut digest)?;
+    if <[u8; 32]>::from(sha.finalize()) != digest {
+        return Err("SHA-256 mismatch".into());
+    }
+    Ok(at + 32)
 }
 
 /// SHA-256 of the first `size` bytes of `flash`.
@@ -347,55 +463,37 @@ pub fn installed(flash: &dyn Flash) -> Option<String> {
         .then(|| v.as_str().to_string())
 }
 
-/// At boot: the install's records ([`Records::load`]: an install found
-/// under way, or none) checked against `factory`. Read back whole with the
-/// record's SHA-256: the install finished (the records go); otherwise the
-/// updater is broken. Without a record, `factory` must start with an
-/// updater image, and the records must be certain: a key that cannot be
-/// read or holds no record leaves the updater broken.
+/// At boot: `factory` verified whole ([`verify`], an updater's head): the
+/// updater is healthy, whatever the install's records say (they go). Not
+/// whole: broken; the records say which install did not finish and give
+/// its floor ([`Floor::of`]).
 pub fn boot_check(flash: &dyn Flash, loaded: &Loaded) -> BootCheck {
-    let Some(r) = &loaded.record else {
-        if let Some(d) = &loaded.doubt {
-            // No header-only pass: the record may be the one of an install cut short.
-            let why = format!(
-                "the record of an updater install cannot be read ({d}): install the updater again"
-            );
-            return BootCheck {
-                health: Health::Broken(why.clone()),
-                message: Some(why),
-                clear: false,
-            };
-        }
-        let health = match installed(flash) {
-            Some(_) => Health::Ok,
-            None => Health::Broken(
-                "factory holds no updater image: install the updater of this board's release again"
-                    .into(),
-            ),
-        };
+    let now = verify(flash).ok().and_then(|_| installed(flash));
+    if let Some(v) = now {
+        let done = loaded.record.as_ref().filter(|r| r.version == v);
         return BootCheck {
-            health,
-            message: None,
-            clear: false,
-        };
-    };
-    let whole = r.size <= flash.size() && hash(flash, r.size).is_ok_and(|h| h == r.sha256);
-    if whole && installed(flash).as_deref() == Some(r.version.as_str()) {
-        BootCheck {
             health: Health::Ok,
-            message: Some(format!("updater {} ({}) installed", r.version, r.tag)),
-            clear: true,
-        }
-    } else {
-        let why = format!(
+            message: done.map(|r| format!("updater {} ({}) installed", r.version, r.tag)),
+            clear: loaded.record.is_some() || loaded.doubt.is_some(),
+        };
+    }
+    let why = match (&loaded.record, &loaded.doubt) {
+        (Some(r), _) => format!(
             "the install of updater {} ({}) did not finish (a reset or power cut while writing): install it again",
             r.version, r.tag
-        );
-        BootCheck {
-            health: Health::Broken(why.clone()),
-            message: Some(why),
-            clear: false,
+        ),
+        (None, Some(d)) => format!(
+            "factory holds no whole updater image, and the install's record cannot be read ({d})"
+        ),
+        (None, None) => {
+            "factory holds no whole updater image: install the updater of this board's release again"
+                .into()
         }
+    };
+    BootCheck {
+        health: Health::Broken(why.clone()),
+        message: Some(why),
+        clear: false,
     }
 }
 
@@ -750,9 +848,8 @@ pub struct Updater {
     health: Health,
     install: Option<Install>,
     message: Option<String>,
-    /// A broken updater's floor: the version the unfinished install
-    /// replaced (no downgrade through a power cut).
-    floor: Option<String>,
+    /// A broken updater's floor (no downgrade through a power cut).
+    floor: Floor,
     /// The last install's id: starts from a per-boot nonce, so a client's
     /// id from before a restart names no install after it.
     last_id: u32,
@@ -764,12 +861,12 @@ pub struct Updater {
 }
 
 impl Updater {
-    /// From [`boot_check`] of `record` at boot; `nonce`: a random number
+    /// From [`boot_check`] of `loaded` at boot; `nonce`: a random number
     /// of this boot, the first install id after it.
-    pub fn new(check: &BootCheck, record: Option<&Record>, nonce: u32) -> Self {
+    pub fn new(check: &BootCheck, loaded: &Loaded, nonce: u32) -> Self {
         let floor = match check.health {
-            Health::Broken(_) => record.and_then(|r| (!r.from.is_empty()).then(|| r.from.clone())),
-            Health::Ok => None,
+            Health::Broken(_) => Floor::of(loaded),
+            Health::Ok => Floor::Absent,
         };
         Updater {
             health: check.health.clone(),
@@ -874,9 +971,7 @@ impl Updater {
             );
             self.health = Health::Broken(m.clone());
             self.message = Some(m);
-            if self.floor.is_none() {
-                self.floor = i.floor;
-            }
+            self.floor = i.floor.map_or(Floor::Absent, Floor::Version);
         }
     }
 
@@ -915,6 +1010,7 @@ impl Updater {
     pub fn begin(
         &mut self,
         ctx: &Context<'_>,
+        journal: &mut dyn Journal,
         factory_size: u32,
         statement: &str,
         signature: &[u8],
@@ -992,14 +1088,25 @@ impl Updater {
             ));
         }
         // A broken updater's floor is the one its unfinished install replaced
-        // (no downgrade by a power cut; none when nothing was readable
-        // before it), never the version a torn head shows.
-        let floor = match self.health {
-            Health::Broken(_) => self.floor.clone(),
-            Health::Ok => ctx
-                .current
-                .map(str::to_string)
-                .or_else(|| self.floor.clone()),
+        // (no downgrade by a power cut; none when nothing readable was there
+        // before it), never the version a torn head shows. Records not read
+        // at boot are read again now; still unreadable, no repair.
+        if matches!(self.health, Health::Broken(_)) && self.floor == Floor::Unknown {
+            let l = journal.load();
+            if let Some(d) = &l.doubt {
+                return Err(refused(
+                    "failed",
+                    format!(
+                        "the record of the updater's last install cannot be read ({d}): restart the hub; a key that stays unreadable needs USB (docs/safeboot.md)"
+                    ),
+                ));
+            }
+            self.floor = Floor::of(&l);
+        }
+        let floor = match (&self.health, &self.floor) {
+            (Health::Broken(_), Floor::Version(v)) => Some(v.clone()),
+            (Health::Broken(_), _) => None,
+            (Health::Ok, _) => ctx.current.map(str::to_string),
         };
         self.last_id = self.last_id.wrapping_add(1).max(1);
         let id = self.last_id;
@@ -1085,7 +1192,7 @@ impl Updater {
                 // The record stays when it cannot go: the boot check then finds the updater whole.
                 let _ = journal.store(None);
                 self.health = Health::Ok;
-                self.floor = None;
+                self.floor = Floor::Absent;
                 self.message = Some(format!(
                     "updater {} ({}) installed",
                     i.version.unwrap_or_default(),

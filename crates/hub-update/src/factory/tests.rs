@@ -197,12 +197,12 @@ impl Kv for Nvs {
 }
 
 impl Records<Nvs> {
-    fn record(&self) -> Option<Record> {
+    fn record(&mut self) -> Option<Record> {
         self.load().record
     }
 
     fn empty(&self) -> bool {
-        self.0.keys.is_empty()
+        self.kv.keys.is_empty()
     }
 }
 
@@ -212,13 +212,17 @@ fn kp(seed: u8) -> KeyPair {
 
 /// An updater image of `len` bytes.
 fn image(version: &str, keys: [Option<[u8; 32]>; 2], chip_id: u16, len: usize) -> Vec<u8> {
+    // One segment, its checksum ending a 16-byte block, the SHA-256 appended.
+    assert!(len.is_multiple_of(16) && len > 1024);
     let mut b: Vec<u8> = (0..len).map(|i| (i * 31 + i / 251) as u8).collect();
-    b[..24].fill(0);
+    b[..32].fill(0);
     b[0] = espimage::MAGIC;
-    b[1] = 4;
+    b[1] = 1;
     b[3] = 0x40;
     b[12..14].copy_from_slice(&chip_id.to_le_bytes());
     b[23] = 1;
+    b[24..28].copy_from_slice(&0x3F40_0020u32.to_le_bytes());
+    b[28..32].copy_from_slice(&((len - 80) as u32).to_le_bytes());
     b[32..36].copy_from_slice(&espimage::APP_DESC_MAGIC.to_le_bytes());
     b[48..80].fill(0);
     b[48..48 + version.len()].copy_from_slice(version.as_bytes());
@@ -226,7 +230,17 @@ fn image(version: &str, keys: [Option<[u8; 32]>; 2], chip_id: u16, len: usize) -
     b[80..80 + 12].copy_from_slice(b"zrh-safeboot");
     let t = TRUST_OFFSET as usize;
     b[t..t + TRUST_LEN].copy_from_slice(&trust_marker(keys));
+    seal(&mut b);
     b
+}
+
+/// The checksum and the appended SHA-256 of an [`image`] after a change.
+fn seal(b: &mut [u8]) {
+    let len = b.len();
+    b[len - 48..len - 33].fill(0);
+    b[len - 33] = b[32..len - 48].iter().fold(0xEF, |s, x| s ^ x);
+    let h: [u8; 32] = Sha256::digest(&b[..len - 32]).into();
+    b[len - 32..].copy_from_slice(&h);
 }
 
 fn keyed(version: &str) -> Vec<u8> {
@@ -301,8 +315,12 @@ impl Rig {
         let budget: Budget = Rc::new(Cell::new(None));
         let old = keyed(OLD);
         let chip = Chip::new(&budget, &old);
-        let nvs = Records(Nvs::new(&budget));
-        let up = Updater::new(&boot_check(&chip, &Loaded::default()), None, 1);
+        let nvs = Records::new(Nvs::new(&budget));
+        let up = Updater::new(
+            &boot_check(&chip, &Loaded::default()),
+            &Loaded::default(),
+            1,
+        );
         Rig {
             budget,
             chip,
@@ -319,6 +337,7 @@ impl Rig {
         let cur = installed(&self.chip);
         let b = self.up.begin(
             &ctx(&k, cur.as_deref()),
+            &mut self.nvs,
             FACTORY_SIZE,
             &s.text(),
             sig,
@@ -359,13 +378,12 @@ impl Rig {
     fn reboot(&mut self) -> BootCheck {
         self.budget.set(None);
         let loaded = self.nvs.load();
-        let rec = loaded.record.clone();
         let check = boot_check(&self.chip, &loaded);
         if check.clear {
-            self.nvs.store(None).unwrap();
+            let _ = self.nvs.store(None);
         }
         self.boots += 1;
-        self.up = Updater::new(&check, rec.as_ref(), self.boots.wrapping_mul(0x9E37_79B9));
+        self.up = Updater::new(&check, &loaded, self.boots.wrapping_mul(0x9E37_79B9));
         check
     }
 }
@@ -475,7 +493,7 @@ fn a_power_cut_at_every_step_leaves_a_booting_hub_and_a_known_updater() {
 fn a_cut_after_the_read_back_but_before_the_record_goes_is_finished_at_boot() {
     let mut r = Rig::new();
     let img = keyed(NEW);
-    r.nvs.0.fail = false;
+    r.nvs.kv.fail = false;
     let s = statement_for(&img, "zrh-safeboot-0.2.2-gw90.bin", BOARD, ROLE);
     r.begin(&s, &sign(&s, &kp(1))).unwrap();
     r.pass(&img).unwrap();
@@ -483,12 +501,12 @@ fn a_cut_after_the_read_back_but_before_the_record_goes_is_finished_at_boot() {
         r.up.chunk(r.id, &mut r.chip, &mut r.nvs, (i * CHUNK_MAX) as u32, c, 1)
             .unwrap();
     }
-    r.nvs.0.fail = true;
+    r.nvs.kv.fail = true;
     assert!(matches!(
         r.up.end(r.id, &mut r.chip, &mut r.nvs, 1),
         Ok(End::Installed { .. })
     ));
-    r.nvs.0.fail = false;
+    r.nvs.kv.fail = false;
     assert!(!r.nvs.empty());
     let c = r.reboot();
     assert_eq!(c.health, Health::Ok);
@@ -577,13 +595,23 @@ fn only_a_confirmed_hub_with_release_keys_installs() {
         (ctx(&[], Some(OLD)), "unsupported"),
     ] {
         let e =
-            r.up.begin(&c, FACTORY_SIZE, &s.text(), &sig, s.size, None, 0)
-                .unwrap_err();
+            r.up.begin(
+                &c,
+                &mut r.nvs,
+                FACTORY_SIZE,
+                &s.text(),
+                &sig,
+                s.size,
+                None,
+                0,
+            )
+            .unwrap_err();
         refused_untouched(&r, &e, code, "");
     }
     let e =
         r.up.begin(
             &ctx(&k, Some(OLD)),
+            &mut r.nvs,
             40_000,
             &s.text(),
             &sig,
@@ -821,7 +849,11 @@ fn a_factory_without_an_updater_is_broken_at_boot() {
     let chip = Chip::new(&budget, &[0xFF; 64]);
     let c = boot_check(&chip, &Loaded::default());
     assert!(matches!(c.health, Health::Broken(_)));
-    assert!(Updater::new(&c, None, 1).app_update_blocked().is_some());
+    assert!(
+        Updater::new(&c, &Loaded::default(), 1)
+            .app_update_blocked()
+            .is_some()
+    );
 }
 
 #[test]
@@ -858,8 +890,17 @@ fn the_released_gw90_updater_and_its_statement_pass_the_checks() {
     let c = ctx(&keys, Some(OLD));
     let s = Statement::parse(statement).unwrap();
     let b =
-        r.up.begin(&c, 0x1F_0000, statement, sig, s.size, Some(s.sha256), 0)
-            .unwrap();
+        r.up.begin(
+            &c,
+            &mut r.nvs,
+            0x1F_0000,
+            statement,
+            sig,
+            s.size,
+            Some(s.sha256),
+            0,
+        )
+        .unwrap();
     r.id = b.install;
     assert_eq!(
         (b.tag.as_str(), hex(&b.key_id).as_str()),
@@ -877,8 +918,10 @@ fn the_released_gw90_updater_and_its_statement_pass_the_checks() {
         ..c
     };
     assert!(
-        r.up.begin(&other, 0x1F_0000, statement, sig, s.size, None, 0)
-            .is_err()
+        r.up.begin(
+            &other, &mut r.nvs, 0x1F_0000, statement, sig, s.size, None, 0
+        )
+        .is_err()
     );
 }
 
@@ -1102,7 +1145,7 @@ fn a_cut_while_a_repair_replaces_the_record_keeps_the_one_before() {
 #[test]
 fn records_alternate_and_the_newest_counts() {
     let budget: Budget = Rc::new(Cell::new(None));
-    let mut n = Records(Nvs::new(&budget));
+    let mut n = Records::new(Nvs::new(&budget));
     let rec = |v: &str| Record {
         version: v.into(),
         tag: "hub-v0.8.0".into(),
@@ -1112,7 +1155,7 @@ fn records_alternate_and_the_newest_counts() {
     };
     n.store(Some(&rec(NEW))).unwrap();
     n.store(Some(&rec("zrh-safeboot-0.2.3"))).unwrap();
-    assert_eq!(n.0.keys.len(), 2);
+    assert_eq!(n.kv.keys.len(), 2);
     assert_eq!(n.load().record.unwrap().version, "zrh-safeboot-0.2.3");
     n.store(Some(&rec("zrh-safeboot-0.2.4"))).unwrap();
     assert_eq!(n.load().record.unwrap().version, "zrh-safeboot-0.2.4");
@@ -1133,7 +1176,7 @@ fn a_broken_updater_without_a_floor_takes_any_signed_version() {
     let mut r = torn_head(&img).expect("a torn first sector");
     let mut rec = r.nvs.record().unwrap();
     rec.from.clear();
-    r.nvs.0.keys.clear();
+    r.nvs.kv.keys.clear();
     r.nvs.store(Some(&rec)).unwrap();
     assert!(matches!(r.reboot().health, Health::Broken(_)));
     assert_eq!(installed(&r.chip).as_deref(), Some(NEW));
@@ -1174,79 +1217,98 @@ fn rec(v: &str) -> Record {
 }
 
 #[test]
-fn a_journal_in_doubt_never_passes_on_the_head_alone() {
-    // factory holds a whole-looking head (the old updater); the records are unreadable or no records.
+fn a_whole_updater_is_healthy_whatever_the_records_say() {
+    // The old updater whole in factory; the records unreadable or no records.
     for (key, bad) in [
         (RECORD_KEYS[0], None),
         (RECORD_KEYS[1], Some("v1;version=zrh-safeboot-0.2.2")),
-        (
-            RECORD_KEYS[0],
-            Some("v1;version=zrh-safeboot-0.2.2;size=4096;sha256=00;gen=3"),
-        ),
         (RECORD_KEYS[1], Some("garbage")),
     ] {
         let mut r = Rig::new();
         match bad {
             None => {
-                r.nvs.0.unreadable.insert(key.into());
+                r.nvs.kv.unreadable.insert(key.into());
             }
             Some(v) => {
-                r.nvs.0.keys.insert(key.into(), v.into());
+                r.nvs.kv.keys.insert(key.into(), v.into());
             }
         }
-        let loaded = r.nvs.load();
-        assert!(
-            loaded.record.is_none() && loaded.doubt.is_some(),
-            "{key} {bad:?}"
-        );
         let c = r.reboot();
-        assert!(
-            matches!(c.health, Health::Broken(_)),
-            "{key} {bad:?}: {c:?}"
-        );
-        assert!(r.up.app_update_blocked().is_some());
-        // Reinstalling ends it, once the keys read again.
-        r.nvs.0.unreadable.clear();
-        r.install(&r.old.clone(), OLD).unwrap();
-        assert_eq!(r.reboot().health, Health::Ok, "{key} {bad:?}");
-        assert!(r.nvs.empty());
+        assert_eq!(c.health, Health::Ok, "{key} {bad:?}");
+        assert!(r.up.app_update_blocked().is_none());
+        // Not cleared while in doubt.
+        assert!(!r.nvs.empty() || bad.is_none(), "{key} {bad:?}");
     }
 }
 
 #[test]
-fn a_whole_record_beside_a_doubtful_key_still_verifies() {
-    let mut r = Rig::new();
+fn a_readable_head_alone_never_passes() {
+    // A torn first sector whose head reads as the new updater, its records gone
+    // (NVS drops an entry whose CRC does not match: no doubt left).
     let img = keyed(NEW);
-    r.install(&img, NEW).unwrap();
-    // The finished install's record, and a key that holds no record.
-    let s = statement_for(&img, "zrh-safeboot-0.2.2-gw90.bin", BOARD, ROLE);
-    r.nvs
-        .store(Some(&Record {
-            version: NEW.into(),
-            tag: s.tag.clone(),
-            from: OLD.into(),
-            size: img.len() as u32,
-            sha256: s.sha256,
-        }))
-        .unwrap();
-    r.nvs.0.keys.insert(RECORD_KEYS[1].into(), "garbage".into());
-    let c = r.reboot();
-    assert_eq!(c.health, Health::Ok);
-    assert!(c.clear && r.nvs.empty());
+    let mut r = torn_head(&img).expect("a torn first sector");
+    r.nvs.kv.keys.clear();
+    assert_eq!(installed(&r.chip).as_deref(), Some(NEW));
+    assert!(matches!(r.reboot().health, Health::Broken(_)));
+    assert!(r.up.app_update_blocked().is_some());
+    assert_eq!(r.up.version(&r.chip), None);
+}
+
+#[test]
+fn records_unread_at_boot_are_read_again_before_a_repair() {
+    let img = keyed(NEW);
+    let mut r = torn_head(&img).expect("a torn first sector");
+    // A read error at boot: broken, its floor unknown.
+    r.nvs.kv.unreadable.insert(RECORD_KEYS[0].into());
+    r.nvs.kv.unreadable.insert(RECORD_KEYS[1].into());
+    assert!(matches!(r.reboot().health, Health::Broken(_)));
+    // Still unreadable: no repair, nothing erased.
+    let e = r.install(&r.old.clone(), OLD).unwrap_err();
+    assert!(e.message.contains("cannot be read"), "{e}");
+    // The keys read again: the recovered floor (0.2.0) refuses an older updater.
+    r.nvs.kv.unreadable.clear();
+    let older = keyed("zrh-safeboot-0.1.2");
+    let e = r.install(&older, "zrh-safeboot-0.1.2").unwrap_err();
+    assert!(e.message.contains("never downgraded"), "{e}");
+    r.install(&r.old.clone(), OLD).unwrap();
+    assert_eq!(r.reboot().health, Health::Ok);
+}
+
+#[test]
+fn records_are_cleared_by_the_key_last_written_not_by_a_new_read() {
+    let budget: Budget = Rc::new(Cell::new(None));
+    let mut n = Records::new(Nvs::new(&budget));
+    n.store(Some(&rec(NEW))).unwrap();
+    n.store(Some(&rec("zrh-safeboot-0.2.3"))).unwrap();
+    // The newest key does not read now; a cut after the first removal.
+    n.kv.unreadable.insert(RECORD_KEYS[1].into());
+    budget.set(Some(1));
+    assert!(n.store(None).is_err());
+    n.kv.unreadable.clear();
+    budget.set(None);
+    // The older went, the newest stays.
+    assert!(!n.kv.keys.contains_key(RECORD_KEYS[0]));
+    assert_eq!(n.load().record.unwrap().version, "zrh-safeboot-0.2.3");
+    // Without a record read whole or written, a doubtful key defers the clearing.
+    let mut fresh = Records::new(Nvs::new(&budget));
+    fresh.kv = std::mem::replace(&mut n.kv, Nvs::new(&budget));
+    fresh.kv.unreadable.insert(RECORD_KEYS[0].into());
+    assert!(fresh.store(None).is_err());
+    assert_eq!(fresh.kv.keys.len(), 1);
 }
 
 #[test]
 fn records_go_older_first_whatever_reads() {
     let budget: Budget = Rc::new(Cell::new(None));
-    let mut n = Records(Nvs::new(&budget));
+    let mut n = Records::new(Nvs::new(&budget));
     n.store(Some(&rec(NEW))).unwrap();
     n.store(Some(&rec("zrh-safeboot-0.2.3"))).unwrap();
     // The older key does not read: it goes anyway, before the newest.
-    n.0.unreadable.insert(RECORD_KEYS[0].into());
+    n.kv.unreadable.insert(RECORD_KEYS[0].into());
     budget.set(Some(1));
     assert!(n.store(None).is_err());
-    n.0.unreadable.clear();
-    assert!(!n.0.keys.contains_key(RECORD_KEYS[0]));
+    n.kv.unreadable.clear();
+    assert!(!n.kv.keys.contains_key(RECORD_KEYS[0]));
     assert_eq!(n.load().record.unwrap().version, "zrh-safeboot-0.2.3");
     budget.set(None);
     n.store(None).unwrap();
@@ -1254,23 +1316,23 @@ fn records_go_older_first_whatever_reads() {
     // A failed removal of the older key leaves the newest.
     n.store(Some(&rec(NEW))).unwrap();
     n.store(Some(&rec("zrh-safeboot-0.2.3"))).unwrap();
-    n.0.fail = true;
+    n.kv.fail = true;
     assert!(n.store(None).is_err());
-    assert_eq!(n.0.keys.len(), 2);
+    assert_eq!(n.kv.keys.len(), 2);
 }
 
 #[test]
 fn nothing_is_recorded_while_a_key_does_not_read() {
     let budget: Budget = Rc::new(Cell::new(None));
-    let mut n = Records(Nvs::new(&budget));
+    let mut n = Records::new(Nvs::new(&budget));
     n.store(Some(&rec(NEW))).unwrap();
-    n.0.unreadable.insert(RECORD_KEYS[1].into());
+    n.kv.unreadable.insert(RECORD_KEYS[1].into());
     assert!(n.store(Some(&rec("zrh-safeboot-0.2.3"))).is_err());
-    n.0.unreadable.clear();
+    n.kv.unreadable.clear();
     assert_eq!(n.load().record.unwrap().version, NEW);
     // An install stops before anything of factory is erased.
     let mut r = Rig::new();
-    r.nvs.0.unreadable.insert(RECORD_KEYS[0].into());
+    r.nvs.kv.unreadable.insert(RECORD_KEYS[0].into());
     let img = keyed(NEW);
     assert!(r.install(&img, NEW).is_err());
     assert_eq!(r.chip.factory(r.old.len()), &r.old[..]);
@@ -1279,9 +1341,9 @@ fn nothing_is_recorded_while_a_key_does_not_read() {
 #[test]
 fn generations_wrap_from_u32_max_to_zero() {
     let budget: Budget = Rc::new(Cell::new(None));
-    let mut n = Records(Nvs::new(&budget));
+    let mut n = Records::new(Nvs::new(&budget));
     let put = |n: &mut Records<Nvs>, key: &str, v: &str, g: u32| {
-        n.0.keys
+        n.kv.keys
             .insert(key.into(), format!("{};gen={g}", rec(v).encode().unwrap()));
     };
     put(&mut n, RECORD_KEYS[0], NEW, u32::MAX);
@@ -1289,7 +1351,7 @@ fn generations_wrap_from_u32_max_to_zero() {
     assert_eq!(n.load().record.unwrap().version, "zrh-safeboot-0.2.3");
     // The next goes over the older (u32::MAX) with generation 1, and counts.
     n.store(Some(&rec("zrh-safeboot-0.2.4"))).unwrap();
-    assert!(n.0.keys[RECORD_KEYS[0]].ends_with(";gen=1"));
+    assert!(n.kv.keys[RECORD_KEYS[0]].ends_with(";gen=1"));
     assert_eq!(n.load().record.unwrap().version, "zrh-safeboot-0.2.4");
     // A tie: the first key, every time.
     put(&mut n, RECORD_KEYS[1], "zrh-safeboot-0.2.5", 1);
@@ -1302,10 +1364,62 @@ fn records_of_development_builds_are_ignored() {
     for k in LEGACY_KEYS {
         assert!(!RECORD_KEYS.contains(&k));
         r.nvs
-            .0
+            .kv
             .keys
             .insert(k.into(), format!("{};gen=9", rec(NEW).encode().unwrap()));
     }
     assert_eq!(r.nvs.load(), Loaded::default());
     assert_eq!(r.reboot().health, Health::Ok);
+}
+
+/// A flash holding `bytes` (and erased after).
+struct Mem(Vec<u8>);
+
+impl Flash for Mem {
+    fn size(&self) -> u32 {
+        self.0.len() as u32 + SECTOR
+    }
+    fn erase(&mut self, _: u32, _: u32) -> Result<(), String> {
+        unreachable!()
+    }
+    fn write(&mut self, _: u32, _: &[u8]) -> Result<(), String> {
+        unreachable!()
+    }
+    fn hub_selected(&self) -> bool {
+        true
+    }
+    fn read(&self, offset: u32, buf: &mut [u8]) -> Result<(), String> {
+        for (i, b) in buf.iter_mut().enumerate() {
+            *b = *self.0.get(offset as usize + i).unwrap_or(&0xFF);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn verify_takes_a_whole_image_and_nothing_less() {
+    let img = keyed(NEW);
+    assert_eq!(verify(&Mem(img.clone())), Ok(img.len() as u32));
+    for at in [0, 1, 23, 30, 40, 4000, img.len() - 33, img.len() - 1] {
+        let mut b = img.clone();
+        b[at] ^= 1;
+        assert!(verify(&Mem(b)).is_err(), "byte {at}");
+    }
+    assert!(verify(&Mem(img[..img.len() - 1].to_vec())).is_err());
+    assert!(verify(&Mem(vec![0xFF; 4096])).is_err());
+}
+
+/// Release updater files pass [`verify`] as the bootloader's checks would
+/// (`ZRH_UPDATER_IMAGES`: paths separated by `:`).
+#[test]
+#[ignore = "needs release files: ZRH_UPDATER_IMAGES=a.bin:b.bin cargo test -p hub-update -- --ignored release_updater"]
+fn release_updater_files_verify() {
+    let paths = std::env::var("ZRH_UPDATER_IMAGES").expect("ZRH_UPDATER_IMAGES");
+    for p in paths.split(':') {
+        let b = std::fs::read(p).unwrap();
+        assert_eq!(verify(&Mem(b.clone())), Ok(b.len() as u32), "{p}");
+        let mut torn = b.clone();
+        torn[b.len() / 2] ^= 0x80;
+        assert!(verify(&Mem(torn)).is_err(), "{p}");
+    }
 }
