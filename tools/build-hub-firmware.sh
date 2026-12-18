@@ -82,6 +82,16 @@ stash() {  # target dir to copy the ELF into
   mkdir -p "$1/$(dirname "$elf")"
   cp "$target/$elf" "$1/$elf"
 }
+# ZRH_SAVE_OWNERS=1 (CI's size records): the symbol owners of the ESP-IDF build just
+# done (tools/size-report.py --save-owners) as STASH/owners.json, next to the stashed
+# ELF: the 4 MB build below rebuilds ESP-IDF in the same target dir.
+save_owners() {  # stash dir
+  [ "${ZRH_SAVE_OWNERS:-}" = 1 ] || return 0
+  local build nm
+  build="$(ls -td "$target"/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build | head -1)"
+  nm="$(find "$root/.embuild/espressif/tools" -name xtensa-esp32s3-elf-nm -type f | head -1)"
+  PATH="$(dirname "$nm"):$PATH" python3 "$root/tools/size-report.py" --save-owners "$1/owners.json" "$build"
+}
 # The effective sdkconfig of the build just done, as target/sdkconfig/NAME.sdkconfig
 # (tools/firmware-artifact-diff.py compares them between CI runs).
 save_sdkconfig() {  # target dir, app-version prefix, name
@@ -104,6 +114,7 @@ for psram in quad octal; do
   if [ "$layout" = all ] || [ "$layout" = 8mb ]; then
     CARGO_TARGET_DIR="$target" cargo build --release --features mqtt,advanced,ota-store,json-migration,catalog-fetch ${cargo_args[@]+"${cargo_args[@]}"}
     stash "$stash"
+    save_owners "$stash"
     save_sdkconfig "$target" tbr-hub "tbr-hub-8mb$suffix"
   fi
   if [ "$devtools" = true ] && { [ "$layout" = all ] || [ "$layout" = devtools ]; }; then

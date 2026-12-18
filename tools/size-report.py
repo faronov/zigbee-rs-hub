@@ -4,6 +4,7 @@
     tools/size-report.py [--top N] [--sym N] <elf> [<esp-idf build dir>]
         [--record OUT.json --image NAME --app-bin APP.bin --slot BYTES [--reserve BYTES]]
     tools/size-report.py --compare BASE_DIR HEAD_DIR [--owners N] [--base-label TEXT]
+    tools/size-report.py --save-owners OUT.json <esp-idf build dir>
 
 Attributes every sized symbol of the image (flash code, flash rodata,
 IRAM, DRAM data/bss) to an owner:
@@ -19,6 +20,14 @@ IDF_TARGET (else the `nm`'s name) gives the chip whose prebuilt and
 toolchain libraries are read. Needs the Xtensa binutils (`NM`, default
 `xtensa-esp32s3-elf-nm`; `xtensa-esp32-elf-nm` for the classic ESP32) on
 PATH, e.g. from `.embuild`.
+
+`--save-owners` writes the build dir's symbol owners (the archives'
+`nm`, with the chip) to a JSON file, which stands in for the build dir
+later (`<elf> OUT.json`): the 8 MB S3 images' ESP-IDF build is rebuilt
+with the 4 MB images' sdkconfig in the same target dir
+(tools/build-hub-firmware.sh, `ZRH_SAVE_OWNERS`), whose archives would
+leave the 8 MB images' own components (esp-mqtt, the core dump writer,
+...) without an owner.
 
 `--record` writes the image's size record (JSON): the app image's bytes
 (`--app-bin`, the ESP app image), its slot and the reserve CI keeps free
@@ -153,6 +162,28 @@ def rust_crate(demangled):
     return m.group(1) if m else "?"
 
 
+def build_owners(build_dir):
+    """The chip and the symbol owners of an ESP-IDF build dir (empty without one)."""
+    if not build_dir:
+        return chip_of(""), {}
+    idf_dir = None
+    cache_text = ""
+    cache = os.path.join(build_dir, "CMakeCache.txt")
+    if os.path.exists(cache):
+        cache_text = open(cache).read()
+        m = re.search(r"^esp-idf_SOURCE_DIR:\w+=(.*)$", cache_text, re.M)
+        idf_dir = m.group(1) if m else None
+    chip = chip_of(cache_text)
+    return chip, archives(build_dir, idf_dir, chip)
+
+
+def load_owners(path):
+    """A `--save-owners` file: (chip, owners)."""
+    with open(path) as f:
+        saved = json.load(f)
+    return saved["chip"], saved["owners"]
+
+
 def record(image, app, slot, reserve, owners, chip):
     """An image's size record (`--record`)."""
     return {"image": image, "chip": chip, "app": app, "slot": slot, "reserve": reserve,
@@ -227,9 +258,18 @@ def main():
     ap.add_argument("--compare", nargs=2, metavar=("BASE_DIR", "HEAD_DIR"), help="compare two directories of records")
     ap.add_argument("--owners", type=int, default=8, help="owners listed per image with --compare")
     ap.add_argument("--base-label", default="the base", help="what the base is (--compare)")
+    ap.add_argument("--save-owners", nargs=2, metavar=("OUT_JSON", "BUILD_DIR"),
+                    help="write a build dir's symbol owners, for use instead of the build dir")
     a = ap.parse_args()
     if a.compare:
         print(compare(load_records(a.compare[0]), load_records(a.compare[1]), a.owners, a.base_label))
+        return 0
+    if a.save_owners:
+        chip, owner = build_owners(a.save_owners[1])
+        if not owner:
+            ap.error(f"no symbols in the archives of {a.save_owners[1]}")
+        with open(a.save_owners[0], "w") as f:
+            json.dump({"chip": chip, "owners": owner}, f, separators=(",", ":"))
         return 0
     if not a.elf:
         ap.error("an ELF or --compare")
@@ -239,17 +279,11 @@ def main():
     if not build_dir:
         cands = glob.glob(os.path.join(os.path.dirname(a.elf), "build", "esp-idf-sys-*", "out", "build"))
         build_dir = max(cands, key=os.path.getmtime) if cands else None
-    idf_dir = None
-    cache_text = ""
-    if build_dir:
-        cache = os.path.join(build_dir, "CMakeCache.txt")
-        if os.path.exists(cache):
-            cache_text = open(cache).read()
-            m = re.search(r"^esp-idf_SOURCE_DIR:\w+=(.*)$", cache_text, re.M)
-            idf_dir = m.group(1) if m else None
-    chip = chip_of(cache_text)
+    if build_dir and build_dir.endswith(".json") and os.path.isfile(build_dir):
+        chip, owner = load_owners(build_dir)
+    else:
+        chip, owner = build_owners(build_dir)
     secs = sections(a.elf)
-    owner = archives(build_dir, idf_dir, chip) if build_dir else {}
 
     syms = []
     for line in run(NM, "-S", "--size-sort", a.elf).splitlines():
