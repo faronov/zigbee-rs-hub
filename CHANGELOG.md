@@ -13,8 +13,9 @@ install instructions and the list of merged pull requests. A pre-release
 - **A definition's expressions keep only its constants**: an entity
   definition with an expression kept the whole decoded definition alive
   (its match clauses and white labels: hundreds for some Tuya plugs) for as
-  long as a device used it. 2 KB less per such model on the ESP32 in the
-  lite benchmark, more for definitions with long white-label lists.
+  long as a device used it. 2.4 KB less per model on the ESP32 in the lite
+  benchmark (5.6 → 3.2 KB), more for definitions with long white-label
+  lists.
 - **An entity's own value takes 8 bytes in RAM instead of 16**: a float,
   an integer of up to 48 bits, a boolean or nothing is packed into the
   entity's state; text, bytes and larger integers are kept apart as
