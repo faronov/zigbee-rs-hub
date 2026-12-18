@@ -28,7 +28,9 @@
 //! GPIO0 is also the ESP32's download-mode strap. The PHY power line is
 //! driven high only here, after boot, as in SONOFF's ESPHome configuration.
 //! The T-ETH-Lite's power line GPIO12 is the MTDI (flash-voltage) strap:
-//! high only after boot, it never selects the flash voltage.
+//! high only after boot, so it never selects the flash voltage; its pad
+//! keeps the pull-down and never gets a pull-up (`lines::configure_phy_line`,
+//! and `lines::init` pulls it down first at every boot).
 //!
 //! The Ethernet interface gets a higher route priority than the Wi-Fi
 //! station, so it is the default route whenever it has an address.
@@ -145,14 +147,10 @@ impl EthParts {
 /// the oscillator to start and the PHY to leave reset (IP101: 10 ms). The
 /// output starts at the idle level (`!first`, latched before the pin
 /// drives), so its only edges are the two written through
-/// `lines::set_level`.
+/// `lines::set_level`. The pad is configured by `lines::configure_phy_line`
+/// (no `gpio_reset_pin`: its pull-up would outlive a reset on MTDI).
 fn toggle(o: &Output, first: bool) {
-    unsafe {
-        let g = i32::from(o.gpio);
-        sys::gpio_reset_pin(g);
-        sys::gpio_set_level(g, o.level(!first).into());
-        sys::gpio_set_direction(g, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
-    }
+    let _ = crate::lines::configure_phy_line(o.gpio, o.level(!first));
     crate::lines::set_level(o.gpio, o.level(first));
     std::thread::sleep(Duration::from_millis(10));
     crate::lines::set_level(o.gpio, o.level(!first));

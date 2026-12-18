@@ -57,18 +57,53 @@ pub const SETTINGS_NS: &str = "zrh";
 /// `hmg01-plus-znp` comes from the hub's request or last good release).
 pub const BOARD: &str = PROFILE.id;
 
+/// The classic ESP32's MTDI, the flash-voltage strap (low at reset: 3.3 V).
+const MTDI: u8 = 12;
+
+/// `o` as a push-pull output at its `asserted` level: the level first, then
+/// the pad, pull-up off, and on MTDI the pull-down on (as the hub's
+/// `lines::configure_phy_line`). No `gpio_reset_pin`: it enables the
+/// pull-up, which on the ESP32's RTC pads (GPIO12 among them) outlives a
+/// core-level reset and would hold the T-ETH-Lite's PHY on and MTDI high
+/// against the board's pull-down at the next boot.
 fn drive(o: &Output, asserted: bool) {
     let g = i32::from(o.gpio);
+    let level = o.level(asserted).into();
     unsafe {
-        sys::gpio_reset_pin(g);
-        sys::gpio_set_direction(g, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
-        sys::gpio_set_level(g, o.level(asserted).into());
+        sys::gpio_set_level(g, level);
+        let mut cfg: sys::gpio_config_t = core::mem::zeroed();
+        cfg.pin_bit_mask = 1u64 << o.gpio;
+        cfg.mode = sys::gpio_mode_t_GPIO_MODE_OUTPUT;
+        cfg.pull_up_en = sys::gpio_pullup_t_GPIO_PULLUP_DISABLE;
+        cfg.pull_down_en = if o.gpio == MTDI {
+            sys::gpio_pulldown_t_GPIO_PULLDOWN_ENABLE
+        } else {
+            sys::gpio_pulldown_t_GPIO_PULLDOWN_DISABLE
+        };
+        cfg.intr_type = sys::gpio_int_type_t_GPIO_INTR_DISABLE;
+        sys::gpio_config(&cfg);
+        sys::gpio_set_level(g, level);
+    }
+}
+
+/// A PHY line on MTDI (the T-ETH-Lite's power) back to its reset state at
+/// the updater's start: pull-up off, pull-down on (RTC IO register).
+fn release_mtdi() {
+    if let Ethernet::Rmii { power, reset, .. } = PROFILE.ethernet
+        && [power, reset].into_iter().flatten().any(|o| o.gpio == MTDI)
+    {
+        unsafe {
+            sys::gpio_pullup_dis(MTDI.into());
+            sys::gpio_pulldown_en(MTDI.into());
+        }
     }
 }
 
 /// No USB of its own (the CH340C on UART0 is the console): the UART
-/// switch towards the ESP32, as the hub has it.
+/// switch towards the ESP32, as the hub has it. First, a PHY line on MTDI
+/// pulled down again.
 pub fn start_usb() -> bool {
+    release_mtdi();
     if let Some(m) = &PROFILE.uart_mux {
         drive(m, true);
     }

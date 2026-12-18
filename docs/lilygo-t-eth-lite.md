@@ -187,8 +187,12 @@ for the flash and PSRAM, and the WROVER-E's flash and PSRAM are 3.3 V
 parts. The board keeps GPIO12 low at reset (its pull-down; the
 oscillator, and with it GPIO0's clock, stays off, so the ESP32 boots
 normally), and the hub drives it high only when Ethernet starts, after
-boot. A software restart keeps the strap as it was latched at power-on;
-a power-on or a chip reset releases GPIO12 to its pull-down first.
+boot. GPIO12 is one of the ESP32's RTC pads: its pull-up and pull-down
+are RTC IO register bits that survive the watchdog resets and a software
+restart. So the hub and its updater never give it a pull-up (they
+configure it as an output with the pull-up off and the pull-down on) and
+pull it down again first thing at every boot: after any reset the PHY
+stays off and MTDI reads low until Ethernet starts.
 
 The boot report says which case holds: "no eFuse override" (the strap
 decides; it must stay low at every reset) or "VDD_SDIO fixed by eFuse".
