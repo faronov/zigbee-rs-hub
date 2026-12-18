@@ -208,10 +208,20 @@ impl NetStack for Net {
         ipv4_interface: Ipv4Addr,
         ipv6_interface: u32,
     ) -> Result<Udp, Error> {
-        let s = bind(addr).map_err(|e| {
-            error!("matter: UDP {addr}: {e}");
-            e
-        })?;
+        let (s, addr) = match bind(addr) {
+            Ok(s) => (s, addr),
+            // A host without IPv6 (`ipv6.disable=1`): IPv4 only, which
+            // some controllers reach (Matter itself wants IPv6).
+            Err(e) if addr.is_ipv6() && addr.ip().is_unspecified() => {
+                let v4 = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), addr.port());
+                warn!("matter: UDP {addr}: {e}; IPv4 only");
+                (bind(v4)?, v4)
+            }
+            Err(e) => {
+                error!("matter: UDP {addr}: {e}");
+                return Err(e.into());
+            }
+        };
         Ok(Udp {
             s: Async::new_nonblocking(s)?,
             v6: addr.is_ipv6(),
