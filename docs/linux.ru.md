@@ -1,5 +1,5 @@
 [English](linux.md) | **Русский**
-<!-- source: linux.md sha256:ce222879cb92 -->
+<!-- source: linux.md sha256:835d52f2acf7 -->
 
 # zigbee-rs-hub в Linux
 
@@ -190,8 +190,9 @@ ModemManager`) или исключите адаптер (`ENV{ID_MM_DEVICE_IGNOR
 (не position-independent), как и userland OpenWrt (MIPS32r2: `ath79`,
 `ramips`; CI запускает их под QEMU, на роутере ещё нет). С несколькими
 устройствами демон занимает около 12 MB RAM, так что нужен роутер с 64 MB и
-больше; бинарник — около 4,6 MB, каталог данных — 1,2 MB плюс хранилище OTA
-(`ota_store_mb = 0` его отключает). В сборках MIPS нет `--radio sim`. Держите
+больше; бинарник — около 7 MB (из них 2 MB — мост Matter), каталог данных — 1,2 MB плюс хранилище OTA
+(`ota_store_mb = 0` его отключает). В сборках MIPS нет `--radio sim`, и они
+сами не загружают каталог ([#364](https://github.com/faronov/zigbee-rs-hub/issues/364)). Держите
 каталог данных на постоянном хранилище (`/etc/zigbee-rs-hub` или USB-флешка,
 не `/tmp`) и используйте USB-адаптер последовательного порта, для которого у
 ядра есть драйвер (`kmod-usb-serial-cp210x`, `kmod-usb-serial-ch341`,
