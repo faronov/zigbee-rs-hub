@@ -10,6 +10,15 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **Dongle Max: the `files` claim takes SONOFF's staged MG24 update.**
+  SONOFF's ESP32 firmware 2.x keeps the MG24 image it installed
+  (`/mg24_ota_file`, ~60 blocks), so the first boot's claim was refused
+  ("SONOFF's file system has 65 blocks in use, the copy holds 29") and the
+  hub ran with its data in RAM. Blocks beyond `stock_copy`'s 29 now go into
+  up to 128 free blocks at the end of `ota_store` (the Zigbee OTA image
+  store is that much smaller while claimed); the return to stock writes
+  them back as well (`docs/dongle-max.md`, "The claim"). A unit whose
+  first boot refused for this reason claims at its next boot.
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,
