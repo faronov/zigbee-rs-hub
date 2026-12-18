@@ -1,5 +1,5 @@
 [English](building.md) | **Русский**
-<!-- source: building.md sha256:fe5533c987c1 -->
+<!-- source: building.md sha256:ebf03b974df2 -->
 
 # Сборка и выпуск релизов
 
@@ -99,8 +99,9 @@ esptool. Обе разметки содержат MQTT; образы 8 МБ та
 консоль и хранилище образов Zigbee OTA (`features` у каждой платы в
 манифесте; `tools/build-hub-firmware.sh`). Суффикс (`hub-v0.2.0-rc.1`)
 делает пре-релиз. Переменная репозитория `HUB_RELEASE_DONGLEM=false`
-исключает файлы Dongle Max. Pull request, затрагивающий файлы релиза, или
-`gh workflow run hub-release.yml --ref <ветка>` запускают тот же workflow
+исключает файлы Dongle Max. Каждый push в `main`, pull request,
+затрагивающий файлы релиза или с меткой `release-dry-run` (читается при
+каждом push; [CI](ci.ru.md)), или `gh workflow run hub-release.yml --ref <ветка>` запускают тот же workflow
 вхолостую (ничего не публикуется; `dist/` и описание — артефакт
 `hub-release`). Прошивальщик подхватывает релиз в течение шести часов, или
 сразу, если в этом репозитории есть секрет `FLASHER_DISPATCH_TOKEN`

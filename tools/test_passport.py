@@ -283,6 +283,24 @@ class FuzzStatus(unittest.TestCase):
         self.assertEqual(fuzz_status.overall(["clean", "did not run"]), "partial")
         self.assertEqual(fuzz_status.overall(["clean", "crash", "did not run"]), "crashed")
         self.assertEqual(fuzz_status.overall(["clean"]), "clean")
+        self.assertEqual(fuzz_status.overall(["clean", "not selected"]), "clean")
+        self.assertEqual(fuzz_status.overall(["not selected", "not selected"]), "not needed")
+
+    def test_a_pull_request_expects_only_its_selected_targets(self):
+        with tempfile.TemporaryDirectory() as d:
+            class A:
+                job, target, targets, setup, build, run, seconds = "smoke", None, "ws_api", "success", "success", "success", 20
+                results = f"{d}/results.txt"
+            Path(A.results).write_text("ws_api clean\n")
+            smoke = Path(d) / "smoke.json"
+            smoke.write_text(json.dumps(fuzz_status.record(A)))
+            status = fuzz_status.merge([str(smoke)], ["ws_api"])
+            self.assertEqual(status["overall"], "clean")
+            self.assertEqual(status["targets"]["zcl_frame"]["state"], "not selected")
+            self.assertEqual(status["counts"]["not selected"], len(fuzz_status.targets()) - 1)
+            # Without the selection (a nightly) every target is expected.
+            self.assertEqual(fuzz_status.merge([str(smoke)])["overall"], "partial")
+            self.assertEqual(fuzz_status.merge([], [])["overall"], "not needed")
 
     def test_a_job_whose_setup_failed_ran_nothing(self):
         class A:
