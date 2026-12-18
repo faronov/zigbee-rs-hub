@@ -316,6 +316,7 @@ pub fn schema() -> Node {
             ("logical_type", enum_all!(zdef::enums::LogicalType)),
             ("x-priority", ty("integer")),
             ("x-white-label", ty("boolean")),
+            ("x-fingerprint", ty("boolean")),
             ("endpoints", endpoints.clone()),
             (
                 "gp",

@@ -105,6 +105,9 @@
           "x-white-label": {
             "type": "boolean"
           },
+          "x-fingerprint": {
+            "type": "boolean"
+          },
           "endpoints": {
             "type": "object",
             "minProperties": 1,
