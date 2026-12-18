@@ -728,8 +728,10 @@ after a completed flash; when that application is the stored ZRHP image
 
 ### Online install of SONOFF's EmberZNet
 
-**Untested on hardware**: the download and the pinned check. The flash
-after it is the one above, which ran on the lab unit with the same file.
+**On hardware** (2026-12-18, lab unit): SONOFF's 9.1.0 uploaded with
+`online` (the pinned check) and flashed, the hub on EZSP 19 with the kept
+network restored; the browser's download from SONOFF's server is not part
+of that run (the host answers pages with `access-control-allow-origin: *`).
 
 Settings › **Zigbee radio firmware** shows the firmware the MG24 runs
 (`Running`) and, while it runs another EmberZNet or does not answer,
