@@ -77,8 +77,11 @@ export CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1"
 
 ## CI
 
-`.github/workflows/fuzz.yml`: on pull requests that touch a parser, every
-target for 30 s in one job; nightly (cron) and on demand, every target for
+`.github/workflows/fuzz.yml`: on pull requests that touch a parser, the
+targets that reach the changed code (`tools/ci-changes.py fuzz`: the crates
+a target names and every crate those link; `docs/ci.md`) for 20 s each in
+one job, a new push cancelling the run in progress; nightly (cron) and on
+demand, every target for
 10 minutes in a job of its own, with the corpus kept between runs. One
 build cache: the nightly runs on main save it, pull requests restore it
 and save none. A crash fails the job and uploads `artifacts/`; a
@@ -91,7 +94,9 @@ cargo-fuzz install, the build, a cancelled run; `status.py record`), and
 the *Fuzz status* job merges them (`status.py merge`) into the
 `fuzz-status` artifact, its summary and a check of its own, *Fuzz
 result*: success when every target ran clean, failure on a crash,
-neutral when a target did not run. A hub release reports the last
+neutral when a target did not run. On a pull request the targets its
+changes do not reach are `not selected`, not `did not run`; none reached
+is `not needed` (the check is skipped). A hub release reports the last
 nightly's status, its age, or that none is known
 (`tools/release-gates.py`, in the release notes and the compatibility
 passport).

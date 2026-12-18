@@ -10,6 +10,7 @@
 //! | [`cpanic`] | the crash recorder: the last ESP-IDF panic (with the firmware, the crashed boot, a backtrace) and the last Rust panic message in RTC memory, failed allocations, the reset's kind; (feature `app`) the crash report |
 //! | `coredump` | (feature `app`) the core dump in flash (S3 images): summary, ELF reads, erase |
 //! | [`cpu`] | CPU use per task, thread names (`hub_coord::thread`'s namer), atomics check between the cores |
+//! | [`errname`] | `esp_err_to_name` wrapped: a code ESP-IDF has no name for (every code without its name table, the 4 MB images) as hex |
 //! | [`flash`] | a window of a data partition as `hub_store::Flash` (journal, OTA image store, `files` region) |
 //! | [`resources`] | the buffer limits of this boot (`hub_core::resources`) |
 //! | `catalog` | (feature `app`) a window of a data partition, mapped, as the catalog's `DataFlash` |
@@ -30,6 +31,7 @@ pub mod catalog;
 pub mod coredump;
 pub mod cpanic;
 pub mod cpu;
+pub mod errname;
 pub mod flash;
 #[cfg(feature = "app")]
 pub mod http;

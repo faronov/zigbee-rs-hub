@@ -200,7 +200,15 @@ pub fn structural_gaps(
     } else {
         for epd in &fp.endpoints {
             if epd.ep != 0 && epd.profile != PROFILE_GP {
-                clusters.extend(epd.in_clusters.iter().map(|&c| (epd.ep, c)));
+                // A battery button's On/Off server: its presses are the
+                // `action` event's (`generic::remote_action`).
+                let button = crate::generic::sends_on_off(epd, battery);
+                clusters.extend(
+                    epd.in_clusters
+                        .iter()
+                        .filter(|&&c| !(button && c == cl::ON_OFF))
+                        .map(|&c| (epd.ep, c)),
+                );
             }
         }
     }

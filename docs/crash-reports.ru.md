@@ -1,5 +1,5 @@
 [English](crash-reports.md) | **Русский**
-<!-- source: crash-reports.md sha256:97f2943b0bf3 -->
+<!-- source: crash-reports.md sha256:70cde240c132 -->
 
 # Отчёты о сбоях
 
@@ -124,6 +124,29 @@ flash и 4,8 KiB внутренней RAM (2,6 KiB IRAM и 2,3 KiB DRAM: соо�
 работающего с выключенным кешем), измерено с
 `CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE`; на классических шлюзах
 ESP32 — около 5 KB их и без того скудной внутренней RAM.
+
+**Без мест паник в образах с малым запасом.** `zrh-lite`, `zrh-lite-znp`,
+`zrh-zbbp`, `zrh-gw90`, `zrh-gw03`, `zrh-s3-mg21` и все образы `tbr-hub`
+(4 MB, 8 MB, `zrh-pr2`) собираются с `-Zlocation-detail=none` (их
+`firmware/*/.cargo/config.toml`): образ не хранит имена исходных файлов и
+номера строк для паник Rust, это от 52 до 63 KB flash. Тогда поле `panic`
+в отчёте выглядит как `thread 'hub-app' panicked at <redacted>:0:0:` и
+сообщение. Найти место паники всё равно можно по сообщению, `backtrace` и
+ELF релиза: `addr2line` по PC из backtrace (после десятка кадров механизма
+паники) называет функцию, файл и строку по отладочной информации ELF, как
+описано выше. `zrh-donglem`, `zrh-slzb06` и `zrh-s31hub` места паник
+сохраняют.
+
+**Ошибки ESP-IDF в hex в образах 4 MB.** Образы 4 MB (`zrh-lite`,
+`zrh-lite-znp`, `zrh-zbbp`, `zrh-gw03`, `zrh-s3-mg21` и образы `tbr-hub`
+4 MB) собираются без таблицы имён ошибок ESP-IDF
+(`CONFIG_ESP_ERR_TO_NAME_LOOKUP=n`, около 7 KB). Все образы оборачивают
+`esp_err_to_name` (`firmware/espapp/src/errname.rs`): код, для которого у
+ESP-IDF нет имени, показывается в hex — и в строках лога ESP-IDF, и в
+текстах ошибок хаба, например `0x105` для `ESP_ERR_NOT_FOUND`, `-0x1` для
+`ESP_FAIL` и `0x3001` для `ESP_ERR_WIFI_NOT_INIT`. Имя кода дают
+`esp_err.h` из ESP-IDF и заголовки его компонентов (`ESP_ERR_WIFI_BASE`
+0x3000, …).
 
 ## Имена потоков
 

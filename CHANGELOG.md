@@ -118,7 +118,35 @@ install instructions and the list of merged pull requests. A pre-release
   The rest is the stack's per-pass work with 2 ms receive slices (see
   docs/esp32-s31.md). The console's `radio` shows the radio's wake-ups. No
   change to the API.
+- **More flash headroom in the constrained images: no panic locations, no
+  ESP-IDF error names.** `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`,
+  `zrh-gw90` and every `tbr-hub` image (4 MB, 8 MB, `zrh-pr2`) are built
+  without Rust panic locations (`-Zlocation-detail=none`, as `zrh-gw03` and
+  `zrh-s3-mg21`), about 52 to 63 KB less per image. A crash report's
+  `panic` then reads `panicked at <redacted>:0:0` with its message: the
+  message, the backtrace and the release's ELF archive still locate it
+  ([docs/crash-reports.md](docs/crash-reports.md)). The 4 MB images
+  (`zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw03`, `zrh-s3-mg21`, the
+  4 MB `tbr-hub` images) also leave out ESP-IDF's table of error names
+  (about 7 KB): ESP-IDF errors show as hex codes in logs and error texts
+  (`0x105` instead of `ESP_ERR_NOT_FOUND`, `-0x1` for `ESP_FAIL`), not as
+  `UNKNOWN ERROR`. The 8 MB and 16 MB images keep the names. No change to
+  the API.
 ### Fixes
+
+- **A battery scene switch is buttons, not switches.** A Tuya TS0044
+  (and its kin) announces On/Off as an input cluster on each button's
+  endpoint and sends command 0xFD from it: generic support showed four
+  `switch` entities that could not control anything, while the device
+  was being interviewed and also under its catalog definition. A battery
+  (or sleepy) device's controller endpoint (On/Off Switch, Remote
+  Control, light switches, the ZLL controllers) with an On/Off server now
+  gets no switch; its commands are `action` events, and Tuya's 0xFD
+  press is `single`, `double` or `hold` with the button's `endpoint`
+  (`1_single`, `2_double`, … under the catalog definition). Its battery no
+  longer shows "0 %, low" before the device reports one: a 0 read at the
+  interview (Tuya remotes answer 0 until they have measured) stays
+  unknown until a report.
 
 - **ZNP hubs (HMG-01 Plus, GW90-TI, ZBBridge Pro): a network backup no
   longer takes the heap's last 20 KB.** The backup (Home Assistant takes
@@ -130,6 +158,12 @@ install instructions and the list of merged pull requests. A pre-release
   address manager whole too. Both now read an entry at a time and keep
   only the devices' entries (31 → 8 KB for the backup, measured on the
   host; `docs/lite-edition.md`, "Peaks of the ZNP image").
+- **Web UI: a sleepy device's card keeps its title readable while it is
+  interviewed.** A model id without spaces (`lumi.vibration.aq1`,
+  `TS0044`) next to the "interviewing" badge and its wake-up hint was
+  squeezed to one character per line. The title now keeps its width, the
+  badges move below it when they do not fit beside it, and "Press a button
+  on the device to wake it" is a line of its own under the title.
 
 - **ESP32-S31 hub (development only): a removed device no longer stays a
   child of the in-process NCP.** `devices/remove` asks the NCP to remove

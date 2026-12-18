@@ -6,6 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A new push to a pull request cancels its run in progress; every other run
+# (main, stage2, workflow_dispatch) is a group of its own, never cancelled
+# nor replaced while pending (docs/ci.md).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   # QEMU's binfmt handlers (docker/setup-qemu-action): tonistiigi/binfmt
@@ -14,8 +21,39 @@ env:
   BINFMT_IMAGE: mirror.gcr.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
 jobs:
+  # Which jobs a pull request needs (tools/ci-changes.py, docs/ci.md): the
+  # files it changes select the host Rust jobs (`rust`) and each ESP image's
+  # job; a skipped job passes. Any other event (a push to main) runs every
+  # job; a path no rule names runs every job too.
+  changes:
+    name: Changed paths (the jobs this run needs)
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.select.outputs.rust }}
+      tbr: ${{ steps.select.outputs.tbr }}
+      pr2: ${{ steps.select.outputs.pr2 }}
+      donglem: ${{ steps.select.outputs.donglem }}
+      slzb06: ${{ steps.select.outputs.slzb06 }}
+      lite: ${{ steps.select.outputs.lite }}
+      zbbp: ${{ steps.select.outputs.zbbp }}
+      gw90: ${{ steps.select.outputs.gw90 }}
+      gw03: ${{ steps.select.outputs.gw03 }}
+      s3mg21: ${{ steps.select.outputs.s3mg21 }}
+      s31hub: ${{ steps.select.outputs.s31hub }}
+    steps:
+      # The pull request's merge commit and its base (HEAD^1).
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: select
+        env:
+          EVENT: ${{ github.event_name }}
+        run: python3 tools/ci-changes.py ci --event "$EVENT" | tee -a "$GITHUB_OUTPUT"
+
   host:
     name: hub-core, hub-ncp, hub-ota, hub-mqtt, hubctl (host tests)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,21 +64,8 @@ jobs:
       # The host core with zrh-lite's link (feature minimal-link: the minimal
       # host's window of 4, spec 3.3).
       - run: cargo test -p hub-ncp --features minimal-link
-      # The board registry (boards/, tools/boardc, RFC 0001): the compiler's
-      # tests, the registry valid (errors fail, warnings are listed), its
-      # JSON Schemas and hub-core's profile constants the generated ones.
-      - name: Board registry (boards/) and its compiler (tools/boardc)
-        run: |
-          cargo test -p hub-boardc
-          cargo fmt -p hub-boardc -- --check
-          cargo clippy -p hub-boardc --all-targets -- -D warnings
-          cargo run -q --bin boardc -- validate
-          cargo run -q --bin boardc -- schema --check
-          cargo run -q --bin boardc -- gen --check
       - name: hub-store links no ZRHP code
         run: "! cargo tree -p hub-store -e normal | grep -q zigbee-zrhp"
-      - name: The setup access point's DHCP names the access point as its DNS (the hub firmwares build Wi-Fi with zrh_espapp::setup::wifi; EspWifi::new's router netif offers 8.8.8.8 and the captive DNS is never asked)
-        run: "! grep -rn 'EspWifi::new(' firmware/gateway firmware/hub firmware/espapp --include=*.rs"
       - name: hub-coord stays backend-neutral (no hub-store, hub-ncp or zigbee-zrhp)
         run: |
           deps=$(cargo tree -p hub-coord -e normal --prefix none)
@@ -114,34 +139,62 @@ jobs:
       - run: cargo fmt -p hub-ota -- --check
       - run: cargo clippy -p hub-ota --all-targets -- -D warnings
       - run: cargo clippy -p hub-ota --no-default-features --all-targets -- -D warnings
-      - name: S3 flashing helpers (partition offsets from the device's table)
-        run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
-      - name: Firmware build selection, release image checks, size accounting, download retries, toolchain checksums, release manifest signing
-        # The signing round trips (tools/test_sign_manifest.py) must run here, never be skipped.
-        env:
-          ZRH_REQUIRE_ED25519: "1"
-        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_ci_retry_registry.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_check_s31_placement.py tools/test_firmware_artifact_diff.py tools/test_manifest_golden.py
-      - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
-        run: python3 -m unittest tools/test_passport.py
-      # The schema's inventory and recorded session are compared by hub-app's
-      # tests above (tests_api_schema, with hubctl's features).
-      - name: WebSocket API schema (up to date with the code, the goldens valid, no breaking change since the last release; docs/api.md)
-        run: |
-          python3 -m unittest tools/test_api_schema.py
-          python3 tools/api_schema.py check
 
+  # Every run (no firmware or workspace build): the docs, the API schema
+  # and compatibility passport (they read the code and the docs), the board
+  # registry's compiler and its tests (they read the workflows, the build
+  # scripts and every image's crate: no path rule could follow them), the
+  # Python tools' tests and the firmware sources' text rules.
   docs:
-    name: Documentation (English/Russian pairs, links)
+    name: Documentation, API schema, board registry, Python tools and source rules
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - run: python3 -m unittest tools/test_docs_i18n_check.py
       # Errors fail (a missing pair, header lines, broken links); a stale
       # translation is a warning annotation (docs/TRANSLATING.md).
       - run: python3 tools/docs_i18n_check.py
+      # The board registry (boards/, tools/boardc, RFC 0001): the compiler's
+      # tests, the registry valid (errors fail, warnings are listed), its
+      # JSON Schemas and hub-core's profile constants the generated ones.
+      - name: Board registry (boards/) and its compiler (tools/boardc)
+        run: |
+          cargo test -p hub-boardc
+          cargo fmt -p hub-boardc -- --check
+          cargo clippy -p hub-boardc --all-targets -- -D warnings
+          cargo run -q --bin boardc -- validate
+          cargo run -q --bin boardc -- schema --check
+          cargo run -q --bin boardc -- gen --check
+      - name: S3 flashing helpers (partition offsets from the device's table)
+        run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
+      - name: CI job selection, firmware build selection, release image checks, size accounting, download retries, toolchain checksums, release manifest signing
+        # The signing round trips (tools/test_sign_manifest.py) must run here, never be skipped.
+        env:
+          ZRH_REQUIRE_ED25519: "1"
+        run: python3 -m unittest tools/test_ci_changes.py tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_ci_retry_registry.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_check_s31_placement.py tools/test_firmware_artifact_diff.py tools/test_manifest_golden.py
+      - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
+        run: python3 -m unittest tools/test_passport.py
+      # The schema's inventory and recorded session are compared by hub-app's
+      # tests in the host job (tests_api_schema, with hubctl's features).
+      - name: WebSocket API schema (up to date with the code, the goldens valid, no breaking change since the last release; docs/api.md)
+        run: |
+          python3 -m unittest tools/test_api_schema.py
+          python3 tools/api_schema.py check
+      - name: The setup access point's DHCP names the access point as its DNS (the hub firmwares build Wi-Fi with zrh_espapp::setup::wifi; EspWifi::new's router netif offers 8.8.8.8 and the captive DNS is never asked)
+        run: "! grep -rn 'EspWifi::new(' firmware/gateway firmware/hub firmware/espapp --include=*.rs"
+      # One JSON deserializer per type in the images (tools/firmware-clippy,
+      # hub-devices' job): the ESP-only crates (no host build, no tests) by their text.
+      - name: The ESP-only crates read JSON with serde_json::from_slice only (no second reader)
+        run: |
+          if grep -rnE 'serde_json::(\{[^}]*)?\b(from_str|from_reader)\b' firmware/espapp/src firmware/hub/src firmware/gateway/src firmware/donglem/src firmware/slzb06/src; then exit 1; fi
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -161,8 +214,6 @@ jobs:
       - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader)
         run: |
           CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods
-          # The ESP-only crates (no host build, no tests): the same rule by their text.
-          if grep -rnE 'serde_json::(\{[^}]*)?\b(from_str|from_reader)\b' firmware/espapp/src firmware/hub/src firmware/gateway/src firmware/donglem/src firmware/slzb06/src; then exit 1; fi
       - run: cargo test -p hub-vecmap --all-features
       - run: cargo test -p hub-devices
       - run: cargo test -p hub-devices --features advanced
@@ -203,6 +254,8 @@ jobs:
 
   miri:
     name: Miri (hubdata views, leases and the held bytes they hand out)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -223,6 +276,8 @@ jobs:
 
   hub-app-ezsp:
     name: hub-app on the EZSP backend (NcpNv ownership, the suite on both backends)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -246,6 +301,8 @@ jobs:
 
   hub-app-znp:
     name: hub-app on the ZNP backend (Z-Stack 3.x.0, the suite on every backend)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -266,11 +323,42 @@ jobs:
           grep -q '^hub-znp ' <<<"$deps"
           if grep -E '^(hub-ncp|zigbee-zrhp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
 
+  # docs/lite-edition.md "Retained RAM per device": the lite images' heap
+  # per device on a 32-bit target (the classic ESP32's layouts), 30 devices
+  # of five catalog models on each backend's simulator, gated against
+  # tests/lite_retained.rs BASELINE. wasmtime 36 (LTS), the last release
+  # with WASI threads (`-S threads`).
+  lite-retained:
+    name: Lite retained heap per device (32-bit, wasm32 under wasmtime)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      WASMTIME_VERSION: v36.0.24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1-threads
+      - name: wasmtime
+        run: |
+          curl -sSfL "https://github.com/bytecodealliance/wasmtime/releases/download/$WASMTIME_VERSION/wasmtime-$WASMTIME_VERSION-x86_64-linux.tar.xz" | tar xJ
+          echo "$PWD/wasmtime-$WASMTIME_VERSION-x86_64-linux" >>"$GITHUB_PATH"
+      - name: Retained heap per device, each backend in a process of its own
+        env:
+          CARGO_TARGET_WASM32_WASIP1_THREADS_RUNNER: wasmtime run -W threads=y -S threads=y --
+        run: |
+          for b in znp ezsp zrhp; do
+            cargo test -p hub-app --no-default-features --features zrhp,znp,ezsp,ota,health-extras,cold-data,mem-bench \
+              --test lite_retained --target wasm32-wasip1-threads -- --exact "$b" --nocapture
+          done
+
   # tools/zrhp-skew/README.md: this commit's ZRHP host against the zigbee-rs
   # NCP of every pin (the previous release, the current candidate), each a
   # process of the NCP's own code. A scenario that did not run fails the job.
   zrhp-skew:
     name: ZRHP version skew (host vs pinned zigbee-rs NCPs)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -315,6 +403,8 @@ jobs:
 
   linux:
     name: zigbee-rs-hub for Linux (static x86_64 binary, smoke test, container image)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -353,6 +443,8 @@ jobs:
 
   linux-cross:
     name: zigbee-rs-hub for Linux ${{ matrix.arch }} (static binary, run under QEMU)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     # Pinned: the ubuntu-26.04 image (ubuntu-latest's rollout) has no
     # Ubuntu archive in its apt sources, so `qemu-user` (MIPS smoke) is missing.
     runs-on: ubuntu-24.04
@@ -401,6 +493,8 @@ jobs:
 
   zdef:
     name: zdef + zdefc (host tests, clippy, fmt)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -417,6 +511,8 @@ jobs:
 
   zdef-nostd:
     name: zdef no_std (thumbv7em proxy, xtensa-esp32s3) + code size
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -448,6 +544,8 @@ jobs:
 
   zdefc-wasm:
     name: zdefc WebAssembly build
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -472,6 +570,8 @@ jobs:
 
   firmware:
     name: tbr-bridge + tbr-hub firmware (ESP32-S3, esp-idf-svc)
+    needs: changes
+    if: needs.changes.outputs.tbr == 'true'
     runs-on: ubuntu-latest
     env:
       # ESP-IDF's C sources through ccache (installed below): each target dir
@@ -590,9 +690,39 @@ jobs:
           TARGET_DIR=target-safeboot FLASH_SIZE=4MB MAX_APP_BYTES=851968 tools/make-app-image.sh release target/zrh-safeboot-4mb.bin zrh-safeboot
           # What the remote radio (feature remote-radio) would add to the 4 MB image.
           TARGET_DIR=target-4mb-rr FLASH_SIZE=4MB tools/make-app-image.sh release target/tbr-hub-4mb-rr.bin tbr-hub
+          # No ESP-IDF error name table in the 4 MB images (firmware/hub/sdkconfig.4mb), the names in the 8 MB ones;
+          # every image wraps esp_err_to_name (zrh-espapp errname: a code without a name as hex).
+          for c in tbr-hub-4mb tbr-hub-4mb-opi; do grep -qx '# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set' "target/sdkconfig/$c.sdkconfig"; done
+          for c in tbr-hub-8mb tbr-hub-8mb-opi; do grep -qx 'CONFIG_ESP_ERR_TO_NAME_LOOKUP=y' "target/sdkconfig/$c.sdkconfig"; done
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
+          for d in target target-opi target-8mb target-8mb-opi; do
+            "$nm" "$d/xtensa-esp32s3-espidf/release/tbr-hub" | grep -q ' T __wrap_esp_err_to_name$' || { echo "$d: esp_err_to_name not wrapped"; exit 1; }
+          done
           on=$(stat -c %s target/tbr-hub-4mb-rr.bin) off=$(stat -c %s target/tbr-hub-4mb-app.bin) sb=$(stat -c %s target/zrh-safeboot-4mb.bin)
           echo "tbr-hub 4 MB image: $off bytes of 3014656 ($((3014656 - off)) free), $on with the remote radio (+$((on - off)) bytes)"
           echo "zrh-safeboot: $sb bytes of 851968 ($((851968 - sb)) free)"
+      # The 8 MB ELFs' ESP-IDF archives: target/'s build (the 4 MB images' configuration; the symbols' components
+      # are the same).
+      - name: Size records of the 4 MB and 8 MB tbr-hub images (tools/size-report.py; the size summary against the base, job size-summary)
+        run: |
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
+          mkdir -p target/size
+          rec() {
+            local image=$1 dir=$2 slot=$3 build
+            build="$(ls -td "$4"/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build | head -1)"
+            echo "::group::$image"
+            PATH="$(dirname "$nm"):$PATH" python3 tools/size-report.py --top 60 "$dir/xtensa-esp32s3-espidf/release/tbr-hub" "$build" \
+              --record "target/size/$image.json" --image "$image" --app-bin "target/$image-app.bin" --slot "$slot"
+            echo "::endgroup::"
+          }
+          rec tbr-hub-4mb target 3014656 target
+          rec tbr-hub-4mb-opi target-opi 3014656 target-opi
+          rec tbr-hub-8mb target-8mb 4194304 target
+          rec tbr-hub-8mb-opi target-8mb-opi 4194304 target-opi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-firmware
+          path: target/size/
       - name: Partition tables (the 8 MB and 4 MB safeboot layouts)
         run: |
           tools/make-partition-table.sh firmware/hub/partitions-8mb.csv target/partitions-8mb.bin 8MB
@@ -635,46 +765,10 @@ jobs:
             echo "$octal"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # zrh-s31hub only when something it is built from changed (its own crate,
-  # the hub crates it links, the scripts and actions it runs): a skipped job
-  # passes. Every push to main builds it when its inputs changed since the
-  # previous push (an unknown range builds it).
-  s31hub-changes:
-    name: zrh-s31hub inputs changed?
-    runs-on: ubuntu-latest
-    outputs:
-      build: ${{ steps.diff.outputs.build }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: diff
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          # `cargo metadata` of firmware/s31hub: the path crates it links.
-          paths=(firmware/s31hub firmware/espapp firmware/espupdate
-                 crates/hub-app crates/hub-coord crates/hub-core crates/hub-devices crates/hub-ezsp crates/hub-ncp crates/hub-store
-                 crates/hub-update crates/hub-vecmap crates/hub-web crates/zdef
-                 Cargo.toml tools/make-app-image.sh tools/make-partition-table.sh tools/ci-retry-download.sh
-                 tools/check-s31-placement.py .github/workflows/ci.yml .github/actions)
-          case "$EVENT" in
-            pull_request) range="$BASE...HEAD" ;;
-            push) range="$BEFORE..HEAD" ;;
-            *) range="" ;;
-          esac
-          if [ -z "$range" ] || ! changed=$(git diff --name-only "$range" -- "${paths[@]}" 2>/dev/null); then
-            echo "build=true" >>"$GITHUB_OUTPUT"; echo "no diff range ($EVENT): build"; exit 0
-          fi
-          echo "$changed"
-          if [ -n "$changed" ]; then echo "build=true" >>"$GITHUB_OUTPUT"; else echo "build=false" >>"$GITHUB_OUTPUT"; fi
-
   s31hub:
     name: zrh-s31hub firmware (ESP32-S31, ESP-IDF v6.1.1, in-process zigbee-rs NCP; docs/esp32-s31.md)
-    needs: s31hub-changes
-    if: needs.s31hub-changes.outputs.build == 'true'
+    needs: changes
+    if: needs.changes.outputs.s31hub == 'true'
     runs-on: ubuntu-latest
     env:
       # Bindings with espup's libclang (~/.espup/esp-clang, restored with the
@@ -776,6 +870,8 @@ jobs:
 
   donglem:
     name: zrh-donglem firmware (SONOFF Dongle Max, classic ESP32, hub on EZSP)
+    needs: changes
+    if: needs.changes.outputs.donglem == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -855,6 +951,17 @@ jobs:
           esptool --chip esp32 image-info target/zrh-donglem-app.bin | grep -q "App version: zrh-donglem-"
           # The built-in examples: loaded with its PSRAM (hub-app examples).
           (cd firmware/donglem && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'
+      - name: Size record of zrh-donglem (tools/size-report.py; the size summary against the base, job size-summary)
+        run: |
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
+          mkdir -p target/size
+          PATH="$(dirname "$nm"):$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
+            python3 tools/size-report.py --top 60 target/xtensa-esp32-espidf/release/zrh-donglem \
+              --record target/size/zrh-donglem.json --image zrh-donglem --app-bin target/zrh-donglem-app.bin --slot 6291456
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-donglem
+          path: target/size/
       - name: Partition table identical to SONOFF's stock one, otadata sector selecting ota_1
         run: |
           tools/make-partition-table.sh firmware/donglem/partitions.csv target/partitions-donglem.bin 16MB
@@ -897,6 +1004,8 @@ jobs:
 
   slzb06:
     name: zrh-slzb06 firmware (SMLIGHT SLZB-06, classic ESP32 without PSRAM; untested board profile)
+    needs: changes
+    if: needs.changes.outputs.slzb06 == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -951,6 +1060,17 @@ jobs:
           # Blank otadata: the bootloader starts ota_0.
           esptool --chip esp32 merge-bin -o target/zrh-slzb06-full.bin --flash-mode dio --flash-freq 40m --flash-size 16MB \
             0x1000 target/bootloader-slzb06.bin 0x8000 target/partitions-slzb06.bin 0x20000 target/zrh-slzb06-app.bin
+      - name: Size record of zrh-slzb06 (tools/size-report.py; the size summary against the base, job size-summary)
+        run: |
+          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
+          mkdir -p target/size
+          PATH="$(dirname "$nm"):$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
+            python3 tools/size-report.py --top 60 target/xtensa-esp32-espidf/release/zrh-slzb06 \
+              --record target/size/zrh-slzb06.json --image zrh-slzb06 --app-bin target/zrh-slzb06-app.bin --slot 6291456
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-slzb06
+          path: target/size/
       - name: Static RAM (internal DRAM/IRAM)
         run: |
           size="$(find .embuild/espressif/tools -name xtensa-esp32-elf-size -type f | head -1)"
@@ -979,6 +1099,8 @@ jobs:
 
   lite:
     name: zrh-lite, zrh-lite-znp and their updater (lite edition, 4 MB classic ESP32 without PSRAM; HMG-01 Plus, untested board profile)
+    needs: changes
+    if: needs.changes.outputs.lite == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1076,10 +1198,13 @@ jobs:
               if grep -q "$s" <<<"$syms"; then echo "$s linked into $v"; exit 1; fi
             done
             grep -q "$own" <<<"$syms" || { echo "$v has no $own"; exit 1; }
+            grep -q ' T __wrap_esp_err_to_name$' <<<"$syms" || { echo "$v: esp_err_to_name not wrapped"; exit 1; }
             CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=2949120 tools/make-app-image.sh release "target/$v-app.bin" "$v"
             esptool --chip esp32 image-info "target/$v-app.bin" | grep -q "App version: $v-[0-9]"
+            mkdir -p target/size
             PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-              python3 tools/size-report.py --top 60 "$elf" > "target/$v-size.txt"
+              python3 tools/size-report.py --top 60 "$elf" \
+                --record "target/size/$v.json" --image "$v" --app-bin "target/$v-app.bin" --slot 2949120 > "target/$v-size.txt"
             "$tools/xtensa-esp32-elf-size" -A "$elf" > "target/$v-sections.txt"
             cp "$elf" "target/$v.elf"
             echo "::endgroup::"
@@ -1125,6 +1250,10 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
+          name: size-lite
+          path: target/size/
+      - uses: actions/upload-artifact@v4
+        with:
           name: lite-firmware
           path: |
             target/sdkconfig/
@@ -1150,6 +1279,8 @@ jobs:
 
   zbbp:
     name: zrh-zbbp and its updater (lite edition with PSRAM support, 4 MB classic ESP32 + 2 MB PSRAM; SONOFF Zigbee Bridge Pro, field-tested board profile)
+    needs: changes
+    if: needs.changes.outputs.zbbp == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1213,8 +1344,10 @@ jobs:
           esptool --chip esp32 image-info target/zrh-zbbp-app.bin | grep -q "App version: zrh-zbbp-[0-9]"
           TARGET_DIR=target-safeboot-zbbp CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-zbbp.bin zrh-safeboot
           tools/check-safeboot-ram.sh target-safeboot-zbbp/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-zbbp
+          mkdir -p target/size
           PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" > target/zrh-zbbp-size.txt
+            python3 tools/size-report.py --top 60 "$elf" \
+              --record target/size/zrh-zbbp.json --image zrh-zbbp --app-bin target/zrh-zbbp-app.bin --slot 2949120 > target/zrh-zbbp-size.txt
           "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-zbbp-sections.txt
           cp "$elf" target/zrh-zbbp.elf
           sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-zbbp-sections.txt; }
@@ -1245,6 +1378,10 @@ jobs:
           jq -e '.boards[0] | .id == "zbbridge-pro" and .web_install == false and (has("usb_erase") | not)' target/release-dryrun-zbbp/release-manifest-full.json
       - uses: actions/upload-artifact@v4
         with:
+          name: size-zbbp
+          path: target/size/
+      - uses: actions/upload-artifact@v4
+        with:
           name: zbbp-firmware
           path: |
             target/sdkconfig/
@@ -1266,6 +1403,8 @@ jobs:
 
   gw90:
     name: zrh-gw90 and its updater (the lite edition's ZNP image on the 16 MB safeboot table, classic ESP32 without PSRAM; AVATTO GW90-TI, field-tested board profile)
+    needs: changes
+    if: needs.changes.outputs.gw90 == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1336,8 +1475,10 @@ jobs:
           esptool --chip esp32 image-info target/zrh-gw90-app.bin | grep -q "App version: zrh-gw90-[0-9]"
           TARGET_DIR=target-safeboot-gw90 CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=2031616 tools/make-app-image.sh release target/zrh-safeboot-gw90.bin zrh-safeboot
           tools/check-safeboot-ram.sh target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-gw90
+          mkdir -p target/size
           PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" > target/zrh-gw90-size.txt
+            python3 tools/size-report.py --top 60 "$elf" \
+              --record target/size/zrh-gw90.json --image zrh-gw90 --app-bin target/zrh-gw90-app.bin --slot 6291456 > target/zrh-gw90-size.txt
           "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-gw90-sections.txt
           cp "$elf" target/zrh-gw90.elf
           sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-gw90-sections.txt; }
@@ -1369,6 +1510,10 @@ jobs:
           jq -e '.boards[0] | .id == "avatto-gw90" and .web_install == true and .usb_erase == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb"' target/release-dryrun-gw90/release-manifest-full.json
       - uses: actions/upload-artifact@v4
         with:
+          name: size-gw90
+          path: target/size/
+      - uses: actions/upload-artifact@v4
+        with:
           name: gw90-firmware
           path: |
             target/sdkconfig/
@@ -1378,6 +1523,8 @@ jobs:
 
   gw03:
     name: zrh-gw03 and its updater (the lite edition's EZSP image, 4 MB classic ESP32 without PSRAM; eWeLink ZB-GW03, field-tested board profile)
+    needs: changes
+    if: needs.changes.outputs.gw03 == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1450,8 +1597,10 @@ jobs:
           if [ $((2949120 - app)) -lt 131072 ]; then echo "zrh-gw03: $app B leaves less than 128 KiB of the 2 880 KiB slot"; exit 1; fi
           TARGET_DIR=target-safeboot-gw03 CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-gw03.bin zrh-safeboot
           tools/check-safeboot-ram.sh target-safeboot-gw03/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-gw03
+          mkdir -p target/size
           PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" > target/zrh-gw03-size.txt
+            python3 tools/size-report.py --top 60 "$elf" \
+              --record target/size/zrh-gw03.json --image zrh-gw03 --app-bin target/zrh-gw03-app.bin --slot 2949120 --reserve 131072 > target/zrh-gw03-size.txt
           "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-gw03-sections.txt
           cp "$elf" target/zrh-gw03.elf
           sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-gw03-sections.txt; }
@@ -1484,6 +1633,10 @@ jobs:
           jq -e '.boards[0] | .id == "eachen-zb-gw03" and .web_install == false and .experimental == true and .hardware_tested == true and .flash == ["full"] and .files.full.size == 4194304 and .layout == "safeboot-lite-4mb"' target/release-dryrun-gw03/release-manifest-full.json
       - uses: actions/upload-artifact@v4
         with:
+          name: size-gw03
+          path: target/size/
+      - uses: actions/upload-artifact@v4
+        with:
           name: gw03-firmware
           path: |
             target/sdkconfig/
@@ -1493,6 +1646,8 @@ jobs:
 
   s3mg21:
     name: zrh-s3-mg21 and its updater (the gateway firmware on EZSP for the Egony S3-MG21's ESP32-S3, 4 MB + 2 MB quad PSRAM; untested board profile)
+    needs: changes
+    if: needs.changes.outputs.s3mg21 == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1568,8 +1723,10 @@ jobs:
           app=$(stat -c %s target/zrh-s3-mg21-app.bin)
           if [ $((3014656 - app)) -lt 65536 ]; then echo "zrh-s3-mg21: $app B leaves less than 64 KiB of the 2 944 KiB slot"; exit 1; fi
           TARGET_DIR=target-safeboot-s3mg21 FLASH_SIZE=4MB MAX_APP_BYTES=851968 tools/make-app-image.sh release target/zrh-safeboot-s3mg21.bin zrh-safeboot
+          mkdir -p target/size
           PATH="$tools:$PATH" NM=xtensa-esp32s3-elf-nm CPPFILT=xtensa-esp32s3-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" > target/zrh-s3-mg21-size.txt
+            python3 tools/size-report.py --top 60 "$elf" \
+              --record target/size/zrh-s3-mg21.json --image zrh-s3-mg21 --app-bin target/zrh-s3-mg21-app.bin --slot 3014656 --reserve 65536 > target/zrh-s3-mg21-size.txt
           "$tools/xtensa-esp32s3-elf-size" -A "$elf" > target/zrh-s3-mg21-sections.txt
           cp "$elf" target/zrh-s3-mg21.elf
           sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-s3-mg21-sections.txt; }
@@ -1605,6 +1762,10 @@ jobs:
           ls target/release-dryrun-s3mg21/zrh-safeboot-*-s3mg21.bin
       - uses: actions/upload-artifact@v4
         with:
+          name: size-s3mg21
+          path: target/size/
+      - uses: actions/upload-artifact@v4
+        with:
           name: s3mg21-firmware
           path: |
             target/sdkconfig/
@@ -1614,6 +1775,8 @@ jobs:
 
   pr2:
     name: zrh-pr2 and its updater (tbr-hub for the SONOFF ZBBridge-PR2's ESP32-S3, 16 MB, octal PSRAM, on the 16 MB safeboot table)
+    needs: changes
+    if: needs.changes.outputs.pr2 == 'true'
     runs-on: ubuntu-latest
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
@@ -1689,8 +1852,10 @@ jobs:
           TARGET_DIR=target-pr2 FLASH_SIZE=16MB MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-pr2-app.bin tbr-hub
           esptool --chip esp32s3 image-info target/zrh-pr2-app.bin | grep -q "App version: zrh-pr2-[0-9]"
           TARGET_DIR=target-safeboot-pr2 FLASH_SIZE=16MB MAX_APP_BYTES=2031616 tools/make-app-image.sh release target/zrh-safeboot-pr2.bin zrh-safeboot
+          mkdir -p target/size
           PATH="$tools:$PATH" NM=xtensa-esp32s3-elf-nm CPPFILT=xtensa-esp32s3-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" > target/zrh-pr2-size.txt
+            python3 tools/size-report.py --top 60 "$elf" \
+              --record target/size/zrh-pr2.json --image zrh-pr2 --app-bin target/zrh-pr2-app.bin --slot 6291456 > target/zrh-pr2-size.txt
           "$tools/xtensa-esp32s3-elf-size" -A "$elf" > target/zrh-pr2-sections.txt
           cp "$elf" target/zrh-pr2.elf
           sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-pr2-sections.txt; }
@@ -1742,9 +1907,111 @@ jobs:
           jq -e --arg v "$version" '.boards[0] as $p | .boards[1] | .id == "sonoff-zbbridge-pr2-matter" and .firmware == "zrh-pr2-matter" and .edition == "matter" and .experimental == true and .app_version == "zrh-pr2-matter-" + $v and (.features | index("matter-bridge")) and .files.full.size == 16777216 and .files.app.name != $p.files.app.name and ([.files.bootloader, .files.partition_table, .files.otadata, .files.safeboot] | map(.sha256)) == ([$p.files.bootloader, $p.files.partition_table, $p.files.otadata, $p.files.safeboot] | map(.sha256))' "$m"
       - uses: actions/upload-artifact@v4
         with:
+          name: size-pr2
+          path: target/size/
+      - uses: actions/upload-artifact@v4
+        with:
           name: pr2-firmware
           path: |
             target/sdkconfig/
             target/release-dryrun-pr2/
             target/zrh-pr2-size.txt
             target/zrh-pr2.elf
+
+  # Main runs every job (docs/ci.md): a failure there opens or updates the
+  # issue "main is failing: CI"; the next green run closes it.
+  main-report:
+    name: Report main's result (an issue while it fails)
+    needs: [changes, host, docs, hub-devices, miri, hub-app-ezsp, hub-app-znp, zrhp-skew, linux, linux-cross, zdef, zdef-nostd, zdefc-wasm, firmware, s31hub, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, pr2]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/ci-main-report.sh
+          sparse-checkout-cone-mode: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: tools/ci-main-report.sh
+
+  # Every image's app bytes, headroom and the owners that changed most against the base: the base commit's
+  # run on main (a pull request's base, a push's previous main), else the newest main run with size records
+  # (the size-* artifacts of the firmware jobs, tools/size-report.py --record). In the job summary; on a pull
+  # request from this repository also one comment, updated on each run.
+  size-summary:
+    name: Firmware size against the base (job summary, pull request comment)
+    needs: [changes, firmware, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, pr2]
+    # When this run builds an image (a skipped image job leaves its image out).
+    if: >-
+      ${{ !cancelled() && (
+      needs.changes.outputs.tbr == 'true' ||
+      needs.changes.outputs.pr2 == 'true' ||
+      needs.changes.outputs.donglem == 'true' ||
+      needs.changes.outputs.slzb06 == 'true' ||
+      needs.changes.outputs.lite == 'true' ||
+      needs.changes.outputs.zbbp == 'true' ||
+      needs.changes.outputs.gw90 == 'true' ||
+      needs.changes.outputs.gw03 == 'true' ||
+      needs.changes.outputs.s3mg21 == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      # A failed firmware job leaves its images out of the summary.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: size-*
+          path: target/size-head
+          merge-multiple: true
+      - name: The base's size records
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mkdir -p target/size-base
+          runs() { gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b main -e push -L 20 ${1:+--commit "$1"} --json databaseId,headSha -q '.[] | "\(.databaseId) \(.headSha)"'; }
+          fetch() { rm -rf target/size-dl && gh run download "$1" -R "$GITHUB_REPOSITORY" -p 'size-*' -D target/size-dl >/dev/null 2>&1; }
+          label=
+          if [ -n "${BASE_SHA//0/}" ]; then
+            while read -r id sha; do
+              if fetch "$id"; then label="main at ${sha:0:10} (the base)"; break; fi
+            done < <(runs "$BASE_SHA")
+          fi
+          if [ -z "$label" ]; then
+            while read -r id sha; do
+              [ "$id" = "$GITHUB_RUN_ID" ] && continue
+              if fetch "$id"; then label="main at ${sha:0:10} (the newest run with size records, not the base)"; break; fi
+            done < <(runs "")
+          fi
+          if [ -n "$label" ]; then find target/size-dl -name '*.json' -exec cp {} target/size-base/ \;; fi
+          echo "BASE_LABEL=${label:-the base}" >> "$GITHUB_ENV"
+      - name: Summary
+        run: |
+          # No image built (a pull request whose changes reach no firmware job, docs/ci.md): no summary.
+          ls target/size-head/*.json >/dev/null 2>&1 || exit 0
+          python3 tools/size-report.py --compare target/size-base target/size-head --owners 8 --base-label "$BASE_LABEL" > target/size-summary.md
+          cat target/size-summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat target/size-summary.md
+      - name: Pull request comment (one, updated on each run)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('target/size-summary.md') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          marker='<!-- zrh-size-summary -->'
+          body="$(printf '%s\n%s\n\n_CI run %s, commit %s._' "$marker" "$(cat target/size-summary.md)" "$GITHUB_RUN_ID" "${{ github.event.pull_request.head.sha }}")"
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -q ".[] | select(.body | startswith(\"$marker\")) | .id" | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+          fi
