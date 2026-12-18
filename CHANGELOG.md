@@ -108,7 +108,8 @@ install instructions and the list of merged pull requests. A pre-release
   table ending beyond it, is refused before anything is written. When the
   running image does not fit (layout mismatch), *Install from GitHub*
   flashes the whole set with the partition table through the ROM loader
-  (where the release mirror has every part), else points to the web
+  (where the release mirror has the app, bootloader and partition table;
+  the hub writes a blank otadata, which the mirror does not publish), else points to the web
   flasher or a `…-merged.bin` upload. On the hub's side a layout change
   (the radio's firmware does not fit its flash, or an image built for
   another flash) is refused over `FW_*` and as an app alone through the

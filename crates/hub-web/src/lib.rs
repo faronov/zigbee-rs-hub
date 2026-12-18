@@ -572,6 +572,37 @@ eq([pick(null,null),pick(true,false),pick(false,true),pick(false,false),gnPick([
         assert!(node(&js, ""), "merged images and the NCP firmware line");
     }
 
+    /// The whole H2 image set from the release mirror (run in Node when it
+    /// is installed): app, bootloader and partition table each need their
+    /// site file (and keep their signed statements); otadata, which the
+    /// mirror does not publish, is left out (the hub writes a blank one).
+    #[test]
+    fn the_h2_set_from_the_mirror_needs_no_otadata() {
+        let page = include_str!("../web/index.html");
+        let a = page.find("function relParts(d,board){").expect("relParts()");
+        let parts = &page[a..a + page[a..].find("\nasync function gnSet").expect("its end")];
+        let js = format!(
+            "const REL=\"https://m/\";\n{parts}\n{}",
+            r#"
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+const f=(role,site)=>({role,name:role+".bin",sha256:"00",site,statement:"st-"+role,statement_signature:"sig-"+role});
+const rel=(files,pre)=>({tag:"ncp-v0.1.11",prerelease:!!pre,boards:[{id:"thread-br-h2-ncp-2mb",files}]});
+const d=rs=>({products:[{product:"zrhp-ncp",releases:rs}]}),B="thread-br-h2-ncp-2mb";
+const set=[f("app","a/app.bin"),f("bootloader","a/bl.bin"),f("partition_table","a/pt.bin")];
+let ps=relParts(d([rel([...set,f("otadata")])]),B);
+eq(ps.map(p=>[p.role,p.url,p.release]),[["app","https://m/a/app.bin",{statement:"st-app",signature:"sig-app"}],
+ ["bootloader","https://m/a/bl.bin",{statement:"st-bootloader",signature:"sig-bootloader"}],
+ ["partition_table","https://m/a/pt.bin",{statement:"st-partition_table",signature:"sig-partition_table"}]]);
+eq(relParts(d([rel(set)]),B).length,3);
+eq(relParts(d([rel([...set,f("otadata","a/od.bin")])]),B).map(p=>p.role),["app","bootloader","partition_table","otadata"]);
+for(const gone of["app","bootloader","partition_table"])eq(relParts(d([rel(set.map(x=>x.role==gone?f(gone):x))]),B),null);
+eq(relParts(d([rel(set,true)]),B),null);
+eq(relParts(d([rel(set)]),"thread-br-h2-ncp"),null);
+"#
+        );
+        assert!(node(&js, ""), "the H2 set from the mirror");
+    }
+
     /// The TI radio's image as the page streams it (run in Node when it is
     /// installed): an Intel HEX file's records (extended linear and segment
     /// addresses) at their addresses, 0xFF between them, up to the last

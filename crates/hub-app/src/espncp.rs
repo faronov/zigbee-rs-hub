@@ -1172,6 +1172,9 @@ mod tests {
         }
         assert!(whole.layout_check(MB2, true, false).unwrap_err().message.contains("FW_*"));
         assert_eq!(whole.layout_check(MB2, true, true), Ok(()));
+        // No otadata in the set (the release mirror publishes none): the hub writes a blank one.
+        static BLANK: [u8; 0x2000] = [0xFF; 0x2000];
+        assert!(whole.regions(&BLANK).iter().any(|(p, off, d, _)| *p == Part::Otadata && *off == 0x9000 && d.len() == 0x2000));
         // A 4 MB H2 running the 4 MB layout: the 2 MB build changes it.
         assert!(app_only.layout_check(MB4, false, true).unwrap_err().message.contains("the bootloader and the partition table"));
         assert_eq!(whole.layout_check(MB4, false, true), Ok(()));

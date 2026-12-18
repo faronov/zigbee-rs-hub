@@ -89,7 +89,7 @@ progress{width:12em}
 </div>
 <nav id="tabs"></nav><div id="mnx"></div>
 <main id="app" class="hide">
-<p id="full" class="card hide"><b class="warn">The hub keeps closing this page's connection.</b> Too many hub tabs or clients? It serves a few at once, Home Assistant included, and drops the least recently used one for a new one. Or a weak link. Close the tabs you do not need; retrying every minute. <button id="rc">Reconnect</button></p>
+<p id="full" class="card hide"><b class="warn">The hub keeps closing this page's connection.</b> Too many tabs or clients (Home Assistant included: the least recently used is dropped for a new one), or a weak link. Close unneeded tabs; retrying every minute. <button id="rc">Reconnect</button></p>
 <!-- gateway:start -->
 <p id="gsban" class="card hide" style="color:var(--bad)"></p>
 <!-- gateway:end -->
@@ -114,7 +114,7 @@ progress{width:12em}
 </div>
 <div data-tab="groups" data-title="Groups" class="tab">
 <section class="card"><h2>Groups</h2><form id="gcf" class="row"><input id="gcn" placeholder="name" required><input id="gci" class="num" placeholder="ID: auto"><button class="p">Create</button></form>
-<p class="mut">Members join with ZCL Add Group; a group with lights or switches gets its own device and entity, one groupcast per command. A sleepy device is asked when it next wakes: press one of its buttons.</p></section>
+<p class="mut">Members join with ZCL Add Group; a group of lights or switches gets its own device and entity, one groupcast per command. Sleepy members are asked when they wake: press a button.</p></section>
 <section class="devs" id="grps"></section>
 </div>
 <div data-tab="gp" data-title="Green Power" data-feat="green_power" class="tab">
@@ -774,7 +774,7 @@ $("#chb").onclick=e=>{const c=+$("#ch").value;if(c==net.channel)return toast("Al
 // TX power: antenna-referred; the NCP clamps and rounds down to its steps.
 const TXR={1:[-24,20,"ESP32-H2"],2:[-15,20,"ESP32-C6"]};
 function txHint(){const n=net,m=n.tx_power_max!=null,r=m?[n.tx_power_min,n.tx_power_max,"This NCP"]:TXR[(n.ncp||{}).chip],i=$("#txp");if(r){i.min=r[0];i.max=r[1]}
- $("#txh").textContent=(r?r[2]+": "+r[0]+"…+"+r[1]+(m?" dBm":" dBm in 3 dB steps")+", rounded down. ":"")+"Antenna-referred, re-applied after NCP restarts. Mind your country's limit (EU: about +10 dBm EIRP with a gain antenna). More power helps the hub send, not hear."}
+ $("#txh").textContent=(r?r[2]+": "+r[0]+"…+"+r[1]+(m?" dBm":" dBm in 3 dB steps")+", rounded down. ":"")+"Antenna-referred, re-applied after NCP restarts. Mind your country's limit (EU: about +10 dBm EIRP with a gain antenna); more power helps sending, not hearing."}
 $("#txb").onclick=e=>{if(!$("#txp").value)return toast("Enter dBm");const d=+$("#txp").value;busy(e.target,act("network/set_tx_power",{dbm:d}).then(r=>{$("#txi").textContent="requested "+r.requested_dbm+" dBm → applied "+r.applied_dbm+" dBm";net.tx_power=r.applied_dbm;net.tx_power_requested=d;renderSNet()})).catch(()=>{})};
 // Energy scan: the hub averages the passes and keeps the peak; the
 // recommendation mirrors its scoring (4 × energy, +1000 under Wi-Fi, +120
@@ -1011,9 +1011,9 @@ $("#gfi").onclick=e=>{const h=rel.hub;if(h&&confirm("Install "+h.tag+"? "+(gfw.m
 // does where the mirror has it; through the ROM loader with the app file otherwise.
 // hub:start
 // A firmware that does not fit the radio's flash (network/info fault): its partition table changes too, so the whole
-// set goes through the ROM loader, from the mirror where it has every part.
+// set goes through the ROM loader, from the mirror where it has the app, bootloader and table (otadata: the hub's blank one).
 function relParts(d,board){const p=d&&d.products.find(p=>p.product=="zrhp-ncp");for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board);if(!b)continue;
- const ps=["app","bootloader","partition_table","otadata"].map(role=>{const f=b.files.find(f=>f.role==role);return f&&f.site&&{role,f,url:REL+f.site,release:f.statement&&{statement:f.statement,signature:f.statement_signature}}});return ps.every(Boolean)?ps:null}return null}
+ const ps=["app","bootloader","partition_table","otadata"].map(role=>{const f=b.files.find(f=>f.role==role);return f&&f.site&&{role,f,url:REL+f.site,release:f.statement&&{statement:f.statement,signature:f.statement_signature}}});return ps.slice(0,3).every(Boolean)?ps.filter(Boolean):null}return null}
 async function gnSet(ps){for(const p of ps){const u=await relBytes(p);await gnUp(u,p.f.sha256,p.role,p.release)}return act("ncp/update/start",{confirm:true,method:"rom"})}
 // hub:end
 $("#gni").onclick=e=>{const n=rel.ncp,w=rel.fw,z=gnc.zrhp&&gnc.zrhp.supported,dl=z&&gnc.online,up=z&&!dl&&w&&w.url&&w.release;if(!n)return;
