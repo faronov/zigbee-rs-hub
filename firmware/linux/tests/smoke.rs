@@ -2,7 +2,8 @@
 //! web UI and the WebSocket API with the token from its data directory,
 //! answers what only the ESP hubs have `unsupported`, keeps its data over
 //! a restart, reports the previous run's panic (`hub/crash`), and stops on
-//! SIGTERM; the same on the simulated Z-Stack NCP (`--backend znp`).
+//! SIGTERM; the same on the simulated Z-Stack NCP (`--backend znp`); the
+//! Matter bridge bridges the devices of every backend, and turns off.
 //! `ZRH_SMOKE_BIN` runs another build of it (CI: the static musl binary).
 
 use std::net::{TcpListener, TcpStream};
@@ -20,6 +21,16 @@ fn binary() -> PathBuf {
         || PathBuf::from(env!("CARGO_BIN_EXE_zigbee-rs-hub")),
         PathBuf::from,
     )
+}
+
+/// A UDP port for the Matter bridge (each daemon its own: the tests run
+/// at once).
+fn free_udp_port() -> u16 {
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 fn free_port() -> u16 {
@@ -43,6 +54,7 @@ impl Hub {
     fn start_with(data: &std::path::Path, port: u16, extra: &[&str]) -> Hub {
         let child = Command::new(binary())
             .args(extra)
+            .args(["--matter-port", &free_udp_port().to_string()])
             .args(["--radio", "sim", "--sim-devices", "--listen"])
             .arg(format!("127.0.0.1:{port}"))
             .arg("--data-dir")
@@ -283,4 +295,94 @@ fn runs_on_the_simulated_z_stack_radio() {
     drop(ws);
     assert!(hub.stop().success());
     let _ = std::fs::remove_dir_all(&data);
+}
+
+fn maintenance(ws: &mut Ws, id: u64) -> Vec<String> {
+    let info = call(ws, id, json!({"type": "hub/info"}));
+    info["result"]["maintenance"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect()
+}
+
+/// `matter/status` once the bridge has the three devices on endpoints.
+fn bridged(ws: &mut Ws) -> J {
+    let until = Instant::now() + Duration::from_secs(20);
+    for id in 200.. {
+        let st = call(ws, id, json!({"type": "matter/status"}));
+        let r = &st["result"];
+        if r["devices"] == 3 && r["endpoints"].as_u64().unwrap_or(0) >= 3 {
+            return st;
+        }
+        assert!(Instant::now() < until, "{st}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    unreachable!()
+}
+
+#[test]
+fn matter_bridge_on_every_backend_and_off() {
+    for backend in ["zrhp", "ezsp", "znp"] {
+        let data = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("smoke-matter-{backend}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let port = free_port();
+        let hub = Hub::start_with(&data, port, &["--backend", backend]);
+        let token = token(&data);
+        let mut ws = hub.connect(token.trim());
+        three_devices(&mut ws);
+        assert!(maintenance(&mut ws, 1).contains(&"matter".to_string()));
+        let st = bridged(&mut ws);
+        assert_eq!(st["result"]["enabled"], true, "{backend}: {st}");
+        assert_eq!(st["result"]["fabrics"], 0, "{backend}: {st}");
+        let p = call(&mut ws, 2, json!({"type": "matter/pairing"}));
+        let code = p["result"]["manual_code"].as_str().unwrap().to_string();
+        assert_eq!(code.len(), 13, "{p}");
+        assert!(p["result"]["qr_code"].as_str().unwrap().starts_with("MT:"));
+        assert!(p["result"]["qr_svg"].as_str().unwrap().starts_with("<svg"));
+        // Its state in the data directory: the same code after a restart.
+        assert!(data.join("matter/code").exists() && data.join("matter/kv").is_dir());
+        if backend != "zrhp" {
+            drop(ws);
+            assert!(hub.stop().success());
+            let _ = std::fs::remove_dir_all(&data);
+            continue;
+        }
+        let r = call(&mut ws, 3, json!({"type": "matter/reset"}));
+        assert_eq!(r["error"]["code"], "invalid_value", "{r}");
+        let r = call(
+            &mut ws,
+            4,
+            json!({"type": "matter/config/set", "enabled": false}),
+        );
+        assert_eq!(r["result"]["restart_required"], true, "{r}");
+        drop(ws);
+        assert!(hub.stop().success());
+        // Off: the requests answer, no Matter thread, no pairing.
+        let hub = Hub::start(&data, port);
+        let mut ws = hub.connect(token.trim());
+        let st = call(&mut ws, 5, json!({"type": "matter/status"}));
+        assert_eq!(
+            (&st["result"]["enabled"], &st["result"]["state"]),
+            (&json!(false), &json!("disabled")),
+            "{st}"
+        );
+        let p = call(&mut ws, 6, json!({"type": "matter/pairing"}));
+        assert_eq!(p["result"]["manual_code"], code.as_str(), "{p}");
+        let r = call(&mut ws, 7, json!({"type": "matter/commissioning/open"}));
+        assert_eq!(r["error"]["code"], "unavailable", "{r}");
+        drop(ws);
+        assert!(hub.stop().success());
+        // `matter = false`: no bridge at all.
+        let hub = Hub::start_with(&data, port, &["--matter", "false"]);
+        let mut ws = hub.connect(token.trim());
+        assert!(!maintenance(&mut ws, 8).contains(&"matter".to_string()));
+        let r = call(&mut ws, 9, json!({"type": "matter/status"}));
+        assert_eq!(r["error"]["code"], "unsupported", "{r}");
+        drop(ws);
+        assert!(hub.stop().success());
+        let _ = std::fs::remove_dir_all(&data);
+    }
 }

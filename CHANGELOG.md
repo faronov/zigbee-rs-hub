@@ -39,6 +39,19 @@ install instructions and the list of merged pull requests. A pre-release
   store is that much smaller while claimed); the return to stock writes
   them back as well (`docs/dongle-max.md`, "The claim"). A unit whose
   first boot refused for this reason claims at its next boot.
+- **Matter bridge on Linux** (experimental, test attestation): the Linux
+  hub (`zigbee-rs-hub`: the binaries, the container image, the Home
+  Assistant add-on) has the Matter bridge of the `zrh-pr2-matter` image,
+  on by default and with every radio (ZRHP, EZSP, ZNP): the hub's Zigbee
+  devices as bridged devices in Home Assistant's Matter integration, Apple
+  Home or Google Home, commissioned on the network with the pairing code
+  or QR code of Settings › Matter. It runs on the host's LAN interface
+  (UDP 5540, `matter_port`; `matter_interface`) with its own mDNS
+  responder beside the host's on 5353, keeps its fabrics in `matter/` of
+  the data directory, and needs the host's network in a container
+  (`--network host`; the add-on's `host_network`). `matter = false` leaves
+  it out. Settings › Matter has "Turn off"/"Turn on" (the hub restarts),
+  on the ESP image too ([docs/linux.md](docs/linux.md#matter-bridge)).
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,

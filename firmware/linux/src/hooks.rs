@@ -11,6 +11,8 @@
 //!   instead: `ncp/update/*` over its own link (`FW_*`).
 //! - `storage/*` (the SONOFF Dongle Max's flash claim): the data directory
 //!   needs none.
+//! - `matter/*` when the Matter bridge is off in the configuration
+//!   (`matter = false`) or not in the build (`crate::matter` otherwise).
 
 use std::sync::Arc;
 

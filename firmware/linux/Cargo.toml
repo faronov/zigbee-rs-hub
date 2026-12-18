@@ -32,6 +32,16 @@ libc = "0.2"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 # The running binary's SHA-256 (crash reports name the build that crashed).
 sha2 = "0.10"
+# `matter`: the Matter bridge (crates/hub-matter) on rs-matter's std
+# support (`os`: the host's interfaces, UDP on async-io).
+hub-matter = { path = "../../crates/hub-matter", optional = true }
+rs-matter = { version = "=0.5.1", default-features = false, features = ["std", "log", "rustcrypto", "os"], optional = true }
+async-io = { version = "2", optional = true }
+socket2 = { version = "0.6", features = ["all"], optional = true }
+embassy-time = { version = "0.5", features = ["std"], optional = true }
+embassy-time-queue-utils = { version = "0.3", features = ["generic-queue-64"], optional = true }
+critical-section = { version = "1", features = ["std"], optional = true }
+rand = { version = "0.10", optional = true }
 
 [dev-dependencies]
 tungstenite = "0.29"
@@ -42,7 +52,20 @@ name = "tcp_radio"
 required-features = ["sim"]
 
 [features]
-default = ["sim", "https"]
+default = ["sim", "https", "matter"]
+# The Matter bridge (docs/matter-bridge.md): the hub's devices as bridged
+# endpoints of a Matter Aggregator, on the host's network (UDP 5540, mDNS
+# on 5353 beside the host's responder). On unless `matter = false`.
+matter = [
+    "dep:hub-matter",
+    "dep:rs-matter",
+    "dep:async-io",
+    "dep:socket2",
+    "dep:embassy-time",
+    "dep:embassy-time-queue-utils",
+    "dep:critical-section",
+    "dep:rand",
+]
 # The hub's own catalog download (HTTPS: ureq with rustls and the pinned
 # roots). Not in the MIPS builds (`--no-default-features`, tools/build-linux.sh):
 # clients (the web UI, Home Assistant) fetch the catalog for those.

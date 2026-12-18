@@ -4,7 +4,8 @@
 
 `zigbee-rs-hub` is the hub application of the ESP hubs as a Linux daemon:
 the same device engine, web UI, WebSocket API (the Home Assistant
-integration's), MQTT bridge, automations, catalog and backups, with the
+integration's), MQTT bridge, Matter bridge ([below](#matter-bridge)),
+automations, catalog and backups, with the
 radio on a local serial port or behind a serial-over-TCP bridge on the
 LAN. It is one static binary (`firmware/linux`), a container image and a
 Home Assistant add-on, available from hub 0.5.0 (the first release with
@@ -223,7 +224,10 @@ docker logs zigbee-rs-hub 2>&1 | grep "API token"
 
 A TCP radio needs no device: `--radio tcp://192.168.1.30:6638`. Options
 also go in as environment variables (`-e ZRH_RADIO=…`). The data are in the
-volume (`/data`).
+volume (`/data`). The Matter bridge needs the host's network instead of
+`-p` (`--network host`: its mDNS multicast does not cross Docker's bridge
+network; [Matter bridge](#matter-bridge)); without it, turn it off
+(`-e ZRH_MATTER=false`).
 
 **User and device permissions.** Without `--user` the container runs as
 root (as the Home Assistant add-on does); `--user 1000:1000` runs the hub
@@ -258,11 +262,53 @@ anew.
   confirmation.
 - **Integration** ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)):
   host, port 8080 and the token, as for the ESP hubs.
+- **Matter:** the add-on runs on the host's network, so its Matter bridge
+  can be added to Home Assistant's Matter integration (Settings › Matter
+  in the hub's web UI: the pairing code) as to Apple Home or Google Home.
+  Home Assistant's Matter Server needs its test-net DCL option first (the
+  bridge's test attestation, [Matter bridge](#matter-bridge)). The add-on's
+  `matter: false` turns the bridge off.
+
+## Matter bridge
+
+The hub's Zigbee devices as bridged devices of a Matter node
+([matter-bridge.md](matter-bridge.md): the device types, commissioning,
+limitations), as on the ESP32-S3 image `zrh-pr2-matter`. On by default in
+every build (the MIPS builds too); `matter = false` leaves it out (then
+`matter/*` answers `unsupported`), Settings › Matter › Turn off (or
+`matter/config/set`) turns it off and on (the daemon restarts). It works
+with every backend (ZRHP, EZSP, ZNP): the bridge is a client of the hub's
+own API. **Experimental, test attestation** (vendor 0xFFF1): controllers
+warn, Home Assistant's Matter Server needs its `enable_test_net_dcl` option
+(Settings › Apps › Matter Server › Configuration).
+
+- **Commissioning:** on the network with the setup code (no Bluetooth):
+  Settings › Matter shows the pairing code and the QR code (`matter/pairing`;
+  the log has them at the start). An uncommissioned bridge is open for
+  pairing; "Open pairing" opens it again for another controller for 15
+  minutes. "Reset Matter…" (`matter/reset`) removes every controller and
+  the endpoint map; Zigbee stays as it is.
+- **Network:** UDP `matter_port` (5540) on IPv6 and IPv4 of one interface,
+  the host's best LAN interface by default (up, with IPv4 and an IPv6
+  link-local address; not loopback, container bridges, veths or VPN
+  tunnels) or `matter_interface`. Matter needs IPv6 on the LAN (link-local
+  is enough). A firewall lets in UDP `matter_port` and 5353.
+- **mDNS:** rs-matter's own responder answers for the bridge's Matter
+  services (`_matterc._udp`, `_matter._tcp`) on UDP 5353, beside the host's
+  Avahi, systemd-resolved or Home Assistant's zeroconf (the port is shared
+  with `SO_REUSEADDR`, each multicast reaches every responder); its host
+  name is made of the interface's MAC address, never the host's.
+- **Another Matter node on the host** (a second bridge, a Matter controller
+  that listens on 5540): `matter_port = 5541`; the port is advertised by
+  mDNS.
+- **State:** `matter/` in the data directory (below): back it up with the
+  rest, or the controllers lose the bridge.
+
 
 ### Home Assistant discovery (Avahi)
 
-The daemon does not answer mDNS itself (the host's Avahi, when there is
-one, owns UDP 5353). On a host with Avahi a service file has it offer a
+The daemon does not offer its API by mDNS itself (only its Matter
+bridge answers on UDP 5353, for its Matter services). On a host with Avahi a service file has it offer a
 standalone hub's API as the ESP hubs do (`_zigbee-rs-hub._tcp`,
 [device-support 15](device-support.md#15-boundary-to-a-home-assistant-integration)),
 and Home Assistant offers to add it; Avahi reads the file when it changes.
@@ -321,6 +367,9 @@ the result, `--help` all options.
 | `trusted_proxy` | | Home Assistant's ingress proxy (`172.30.32.2`): its WebSocket connections with `X-Ingress-Path` need no token |
 | `ha_discovery` | `true` | announce the hub to Home Assistant through the Supervisor (only when it runs the daemon) |
 | `catalog_key` | | an extra trusted catalog signing key (Ed25519, 64 hex digits; testing) |
+| `matter` | `true` | the Matter bridge ([Matter bridge](#matter-bridge)); `false`: none (`matter/*` answers `unsupported`) |
+| `matter_port` | 5540 | the Matter bridge's UDP port |
+| `matter_interface` | | the interface the Matter bridge runs on (`eth0`); by default the host's best LAN interface |
 
 `--probe` (command line only) asks the radio and prints what answered
 (Radios); `--check-config` prints the configuration; both exit.
@@ -340,6 +389,7 @@ the result, `--help` all options.
 | `token` | the API token (0600) | NVS |
 | `ncp.json` | the backend that answered last | NVS |
 | `crash.json` | the last panic, until the next start has kept it in the journal (`hub/crash`) | the RTC panic record |
+| `matter/` | the Matter bridge: `code` (the setup code), `epmap` (endpoint IDs), `enabled`, `serial`; `kv/` the stack's fabrics, ACLs and sessions (one file per key, replaced atomically) | NVS `matter`, `matter_stack` |
 
 The journal and the OTA store are flash images in files (every write
 synced), so the journal keeps its power-cut safety; small files are
@@ -410,7 +460,30 @@ directory. Back up the network from the web UI or Home Assistant
   boards').
 - **mDNS:** the hub does not announce itself, as on the ESP hubs: the
   integration is set up by address (or by the add-on's discovery). It
-  only asks for a TCP radio's `….local` name (Radios).
+  only asks for a TCP radio's `….local` name (Radios), and its Matter
+  bridge answers for its own Matter services ([Matter bridge](#matter-bridge)).
+
+## Compared with the ESP hubs
+
+The Linux hub has no flash or RAM limits, so its builds have every feature
+of the application that does not depend on an ESP board:
+
+| Feature | ESP hubs | Linux |
+|---|---|---|
+| Device engine, registry, automations, groups, web UI, WebSocket API (Home Assistant integration) | every image | yes |
+| MQTT bridge (Zigbee2MQTT-compatible topics, Home Assistant MQTT discovery; plain TCP) | every image with `mqtt` | yes |
+| Matter bridge | `zrh-pr2-matter` only (experimental) | yes, on by default ([Matter bridge](#matter-bridge)) |
+| Zigbee device OTA server and image store | server everywhere, store on 8 MB+ | yes (`ota_store_mb`) |
+| Network backup and restore, migration from Zigbee2MQTT/ZHA | yes | yes |
+| Full catalog bank, its own download, web tools (`/zdefc/`) | 8 MB+ images | yes (the MIPS builds: no own download, [#364](https://github.com/faronov/zigbee-rs-hub/issues/364)) |
+| Network health with its extras, topology map, Green Power (ZRHP), device pictures, Report a problem, ZCL/Tuya console (developer mode) | 8 MB+ images | yes |
+| Radios | the board's own, remote over TCP | ZRHP, EZSP, ZNP on a serial port or over TCP |
+| Radio firmware update | ZRHP; TI and EFR32 radios on the gateways | ZRHP only ([#362](https://github.com/faronov/zigbee-rs-hub/issues/362)) |
+| Green Power sink on EZSP and ZNP radios | no | no ([#346](https://github.com/faronov/zigbee-rs-hub/issues/346)) |
+| API advertised by mDNS (`_zigbee-rs-hub._tcp`) | every image but `zrh-gw03` | no: the add-on's Supervisor discovery, an Avahi service file (above) ([#361](https://github.com/faronov/zigbee-rs-hub/issues/361)) |
+| Crash reports | panic records and core dumps | panic records (no core dumps) |
+| The hub's own firmware update (safeboot, signed online update) | yes | not applicable: the package, image or add-on updates it |
+| Wi-Fi, boot modes, bridge mode, GPIO resets, PTA coexistence, serial console | per board | not applicable |
 
 ## Build
 
@@ -420,7 +493,7 @@ cargo run -p zigbee-rs-hub -- --radio sim --sim-devices --data-dir target/hub-da
 # Release binaries: static musl through cargo-zigbuild (pip install ziglang cargo-zigbuild)
 cargo zigbuild -p zigbee-rs-hub --profile linux --locked --target aarch64-unknown-linux-musl
 # MIPS (tier 3): nightly, the standard library built, no simulator
-cargo +nightly zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-features \
+cargo +nightly zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-features --features matter \
   --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort
 ```
 

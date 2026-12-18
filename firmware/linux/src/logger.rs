@@ -73,9 +73,14 @@ fn now_ms() -> u64 {
 
 impl log::Log for Logger {
     fn enabled(&self, m: &log::Metadata<'_>) -> bool {
-        // The WebSocket library's own debug output is noise here.
+        // The WebSocket library's own debug output is noise here, and so
+        // is the Matter stack's progress (its arena, every session) below
+        // `debug`: its warnings and errors stay.
         m.level() <= self.level
             && !(m.level() > log::Level::Info && m.target().starts_with("tungstenite"))
+            && !(m.level() > log::Level::Warn
+                && self.level < log::LevelFilter::Debug
+                && m.target().starts_with("rs_matter"))
     }
 
     fn log(&self, r: &log::Record<'_>) {

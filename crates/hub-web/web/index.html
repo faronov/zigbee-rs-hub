@@ -233,7 +233,7 @@ progress{width:12em}
 <section class="card f-matter" id="mtcard"><h2>Matter</h2>
 <p class="mut">The hub's devices in Matter controllers (Home Assistant, Apple Home, Google Home) as a bridge. Add it on its network with the pairing code or the QR code. Experimental: test certificates, not certified (the controller warns; Home Assistant: turn on the Matter Server app's test-net DCL option first, Settings › Apps › Matter Server › Configuration, <code>enable_test_net_dcl</code>).</p>
 <dl class="kv" id="mts"></dl><div id="mtq" style="max-width:180px"></div>
-<div class="row acts"><button id="mto">Open pairing (15 min)</button><button id="mtr">Reset Matter…</button></div></section>
+<div class="row acts"><button id="mto">Open pairing (15 min)</button><button id="mte">Turn off</button><button id="mtr">Reset Matter…</button></div></section>
 <section class="card"><h2>Diagnostics</h2><div class="row acts"><button id="dgb">Refresh</button><button id="dgr">Reset counters</button><button id="lgb" class="f-logs">Logs</button><button id="crb" class="f-crash">Crashes</button>
 <!-- report:start -->
 <button id="rqb">Report a problem</button>
@@ -893,7 +893,8 @@ function loadMqtt(){if(has("mqtt"))Promise.all([call("mqtt/config/get"),call("mq
 $("#mqsv").onclick=e=>{const p={};for(const k in mqF){const f=mqF[k],v=$("#"+k).value.trim(),n=["port","keepalive_s","qos"].includes(f);if(!(n&&v===""))p[f]=n?+v:v}for(const k in mqB)p[mqB[k]]=$("#"+k).checked;if($("#mqw").value)p.password=$("#mqw").value;
  busy(e.target,act("mqtt/config/set",p).then(()=>{toast("MQTT settings saved");setTimeout(loadMqtt,1500)})).catch(()=>{})};
 // Matter bridge (matter-bridge images): its state, pairing code and QR code.
-function loadMatter(){if(has("matter"))Promise.all([call("matter/status"),call("matter/pairing")]).then(([s,p])=>{kv($("#mts"),[["State",s.state],["Controllers",s.fabrics],["Devices",s.devices+" on "+s.endpoints+" endpoints"],["Pairing code",p.manual_code],["QR",p.qr_code]]);$("#mtq").innerHTML=p.qr_svg||""}).catch(()=>{})}
+function loadMatter(){if(has("matter"))Promise.all([call("matter/status"),call("matter/pairing")]).then(([s,p])=>{mtOn=s.enabled;$("#mte").textContent=mtOn?"Turn off":"Turn on";kv($("#mts"),[["State",s.state],["Controllers",s.fabrics],["Devices",s.devices+" on "+s.endpoints+" endpoints"],["Pairing code",p.manual_code],["QR",p.qr_code]]);$("#mtq").innerHTML=p.qr_svg||""}).catch(()=>{})}
+let mtOn=true;$("#mte").onclick=()=>{if(confirm((mtOn?"Turn the Matter bridge off":"Turn the Matter bridge on")+"? The hub restarts to apply it."))act("matter/config/set",{enabled:!mtOn}).then(r=>r.restart_required?act("hub/reboot").then(()=>toast("Restarting…")):loadMatter()).catch(()=>{})};
 $("#mto").onclick=e=>busy(e.target,act("matter/commissioning/open").then(r=>toast("Pairing open for "+r.window_s/60+" min: "+r.manual_code))).catch(()=>{});
 $("#mtr").onclick=()=>{if(confirm("Reset Matter? Every controller loses the hub's devices; Zigbee stays as it is."))act("matter/reset",{confirm:true}).then(()=>{toast("Matter reset");setTimeout(loadMatter,3000)}).catch(()=>{})};
 $("#pics").checked=picOn();$("#pics").onchange=e=>{localStorage.setItem("zrhPics",e.target.checked?"1":"0");for(const id in devs)devSet(devs[id]);renderAll();if(mapData)drawMap(mapData)};

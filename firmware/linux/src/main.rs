@@ -2,7 +2,8 @@
 //!
 //! The same application as the ESP hubs (`hub-app`: device engine,
 //! registry, automations, catalog, backups, Zigbee device OTA; the web UI
-//! and the WebSocket JSON API of `hub-web`; the MQTT bridge of `hub-mqtt`)
+//! and the WebSocket JSON API of `hub-web`; the MQTT bridge of `hub-mqtt`;
+//! the Matter bridge of `hub-matter`, [`matter`])
 //! as a daemon: its radio on a serial port or behind a serial-over-TCP
 //! bridge ([`radio`]), its data in a directory ([`data`]), configured by
 //! file, environment and command line ([`config`]), logging to stderr and
@@ -11,12 +12,17 @@
 //! (the configuration is read again). A panic leaves a crash record for the
 //! next start ([`crash`]).
 
+// rs-matter's data model types (the Matter bridge) nest deeply.
+#![recursion_limit = "256"]
+
 mod config;
 mod crash;
 mod data;
 mod discovery;
 mod hooks;
 mod logger;
+#[cfg(feature = "matter")]
+mod matter;
 mod platform;
 mod radio;
 
@@ -269,6 +275,31 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         transport,
         hub_mqtt::ServiceConfig::default(),
     );
+    #[cfg(feature = "matter")]
+    let matter_on = cfg.matter
+        && matter::start(
+            &app,
+            data.path(),
+            matter::Settings {
+                port: cfg.matter_port,
+                interface: cfg.matter_interface.clone(),
+            },
+            rng.clone(),
+        )
+        .map_err(|e| log::error!("matter: {e}"))
+        .is_ok();
+    #[cfg(not(feature = "matter"))]
+    let matter_on = false;
+    if !matter_on {
+        app.add_hook(Box::new(hooks::Unsupported {
+            prefix: "matter/",
+            why: if cfg!(feature = "matter") {
+                "the Matter bridge is off in the configuration (matter = false)"
+            } else {
+                "this build has no Matter bridge"
+            },
+        }));
+    }
 
     let opts = ServerOptions {
         trusted_proxy: cfg.trusted_proxy,

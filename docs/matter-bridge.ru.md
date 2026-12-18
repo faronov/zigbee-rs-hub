@@ -1,5 +1,5 @@
 [English](matter-bridge.md) | **Русский**
-<!-- source: matter-bridge.md sha256:ddeb9572f6ae -->
+<!-- source: matter-bridge.md sha256:0909ea0086de -->
 
 # Мост Matter (экспериментально)
 
@@ -22,16 +22,21 @@ product 0x8001, отладочный DAC из Matter SDK): **не сертифи
 Сертифицированному продукту понадобились бы собственный vendor ID, цепочка
 DAC от PAA, декларация сертификации и сертификация CSA.
 
+**В Linux** мост входит в демон `zigbee-rs-hub` (статические бинарники,
+образ контейнера, дополнение Home Assistant), **включён по умолчанию** и
+работает с любым бэкендом (ZRHP, EZSP, ZNP): [в Linux](#в-linux) и
+[linux.md](linux.ru.md#мост-matter).
+
 | | |
 |---|---|
-| Плата | SONOFF ZBBridge-PR2 (ESP32-S3, 16 MB flash, 8 MB octal PSRAM) |
+| Плата | SONOFF ZBBridge-PR2 (ESP32-S3, 16 MB flash, 8 MB octal PSRAM); демон для Linux (x86_64, aarch64, armv7, mips, mipsel) |
 | Образ | `zrh-pr2-matter` (версия приложения `zrh-pr2-matter-<version>`, id релизной платы `sonoff-zbbridge-pr2-matter`): `tools/build-hub-firmware.sh --layout pr2-matter` → `target-pr2-matter/` (feature `matter-bridge`, `firmware/hub/sdkconfig.matter`) |
 | Стек | [rs-matter](https://github.com/project-chip/rs-matter) 0.5.1 (его стек, rs-matter-stack 0.5.1, как `rs_matter::stack`) + rs-matter-espidf 0.2.0 (хранилище NVS) (Rust, Apache-2.0), ревизии модели данных Matter 1.6 |
-| Крейт | `crates/hub-matter` (проверяется на хосте), связка с прошивкой `firmware/hub/src/matter.rs` |
+| Крейт | `crates/hub-matter` (проверяется на хосте), связка с прошивкой `firmware/hub/src/matter.rs`, связка с Linux `firmware/linux/src/matter.rs` (feature `matter`) |
 | Ввод в сеть | по сети (mDNS `_matterc._udp`), код настройки + QR; BLE в прототипе нет (ниже) |
 | API | `matter/status`, `matter/pairing`, `matter/commissioning/open`, `matter/reset`, `matter/config/set` ([device-support.md 14.13](device-support.ru.md#1413-мост-matter-в-разработке)) |
 | Консоль | `matter` (состояние, ручной код, данные QR), `matter open` |
-| Веб-интерфейс | **Settings › Matter**: состояние, контроллеры, код сопряжения, QR-код, «Open pairing», «Reset Matter» |
+| Веб-интерфейс | **Settings › Matter**: состояние, контроллеры, код сопряжения, QR-код, «Open pairing», «Turn off»/«Turn on» (хаб перезапускается), «Reset Matter» |
 
 ## Установка zrh-pr2-matter
 
@@ -79,6 +84,39 @@ Firmware**, `firmware/status`) и сущность обновления Home Ass
 updater PR2 принимает оба образа (образы `zrh-pr2-`). Мост Matter есть только
 в образе zrh-pr2-matter: `tools/release-images.py` отклоняет релиз, если он
 есть в других ELF или его нет в ELF zrh-pr2-matter.
+
+## В Linux
+
+Тот же мост (`crates/hub-matter`) в демоне для Linux
+([linux.md](linux.ru.md#мост-matter)), feature `matter` (во всех релизных
+бинарниках, и в MIPS), запускается, если в конфигурации не задано
+`matter = false`; `matter/config/set` и кнопки «Turn off»/«Turn on»
+веб-интерфейса переключают его при следующем старте (веб-интерфейс
+перезапускает демон).
+
+- **Сеть:** поддержка std в rs-matter (`os`): стек как узел «pre-existing
+  Ethernet» на интерфейсах хоста (`UnixNetifs` из rs-matter, без loopback,
+  мостов контейнеров, veth и VPN-туннелей, или только `matter_interface`),
+  UDP-сокеты на async-io: `[::]:matter_port` (5540) с двойным стеком для
+  IPv6 и IPv4 и встроенный mDNS-ответчик rs-matter на `[::]:5353` с
+  `SO_REUSEADDR` (и `SO_REUSEPORT` в macOS) рядом с Avahi хоста,
+  systemd-resolved или zeroconf Home Assistant. Встроенный ответчик, а не
+  Avahi через D-Bus: ему ничего не нужно от хоста (статический бинарник
+  musl, контейнер в сети хоста, OpenWrt без Avahi), а его записи называют
+  мост (имя хоста составлено из MAC-адреса интерфейса), поэтому никогда не
+  конфликтуют с записями хоста.
+- **Контейнеры:** сеть хоста (`docker run --network host`, `host_network`
+  дополнения): mDNS — многоадресный и не проходит через мостовую сеть
+  Docker.
+- **Состояние:** `<каталог данных>/matter/`: `code`, `epmap`, `enabled`,
+  `serial` (серийный номер Basic Information моста, случайный) и
+  `kv/k_<key>` (блобы стека, как их раскладывает `DirKvBlobStore` из
+  rs-matter); каждый файл заменяется атомарно.
+- **Журнал:** ход работы rs-matter (сессии, его арена) — на уровне `debug`;
+  его предупреждения и ошибки — всегда.
+- **macOS** (сборка для разработки): mDNS только по IPv6 (там нет IPv4
+  multicast из IPv6-сокета), а брандмауэр приложений блокирует входящий UDP
+  неподписанных бинарников: для ввода в сеть его нужно разрешить.
 
 ## Контроллеры
 
@@ -467,7 +505,8 @@ IAS зоопарка не регистрировались (zigbee-rs #69: ро�
   устройства не ждётся.
 - Мост пропускает все устройства; выбор («в Matter» для каждого устройства) —
   на потом.
-- `matter/config/set` применяется при следующем старте.
+- `matter/config/set` применяется при следующем старте (веб-интерфейс
+  перезапускает хаб).
 
 ## План HIL
 

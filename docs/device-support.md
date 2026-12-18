@@ -4214,10 +4214,12 @@ same path `releases/<tag>/<name>` of a web-installed board's copy).
 ### 14.13 Matter bridge (development)
 
 The hub's devices as bridged endpoints of a Matter Aggregator over its
-Wi-Fi ([matter-bridge.md](matter-bridge.md)). Firmware feature
+Wi-Fi or the Linux host's network ([matter-bridge.md](matter-bridge.md)). Firmware feature
 `matter-bridge`, in the ZBBridge-PR2's development image only
-(`tools/build-hub-firmware.sh --layout pr2-matter`); a build without it
-answers `matter/*` with `unsupported`. Test attestation (VID 0xFFF1, PID
+(`tools/build-hub-firmware.sh --layout pr2-matter`), and the Linux
+daemon's feature `matter` (on unless `matter = false`,
+[linux.md](linux.md#matter-bridge)); a build without it, or a Linux hub
+with `matter = false`, answers `matter/*` with `unsupported`. Test attestation (VID 0xFFF1, PID
 0x8001): controllers warn about an uncertified device.
 
 Requests (authenticated sessions; `hub/info` `maintenance` lists `matter`;
@@ -4230,7 +4232,7 @@ either changes):
 | `matter/pairing` | — | `manual_code` (`1234-567-8901`), `qr_code`, `qr_svg` (the QR code as an SVG image), `discriminator`, `passcode` |
 | `matter/commissioning/open` | — | opens the basic commissioning window with the setup code for 15 min (another controller; the first one again after `matter/reset`): `window_s`, `manual_code`. `unavailable` when the bridge is off |
 | `matter/reset` | `confirm: true` | the Matter side's factory reset: fabrics, ACLs and the endpoint map are erased, the commissioning window opens again; Zigbee, devices and the hub's settings stay. Without `confirm`: `invalid_value` |
-| `matter/config/set` | `enabled` (bool) | stored (NVS `matter/enabled`); `restart_required` when it differs from the running state |
+| `matter/config/set` | `enabled` (bool) | stored (NVS `matter/enabled`; Linux: `matter/enabled` in the data directory); `restart_required` when it differs from the running state |
 
 ## 15. Boundary to a Home Assistant integration
 

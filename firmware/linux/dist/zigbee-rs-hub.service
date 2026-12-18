@@ -6,7 +6,7 @@
 #   systemctl daemon-reload && systemctl enable --now zigbee-rs-hub
 #   journalctl -u zigbee-rs-hub -f
 [Unit]
-Description=zigbee-rs hub (Zigbee coordinator, web UI, WebSocket API, MQTT bridge)
+Description=zigbee-rs hub (Zigbee coordinator, web UI, WebSocket API, MQTT and Matter bridges)
 Documentation=https://github.com/faronov/zigbee-rs-hub/blob/main/docs/linux.md
 Wants=network-online.target
 After=network-online.target
@@ -39,7 +39,7 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 # AF_NETLINK: the interfaces' addresses (getifaddrs) for the mDNS query of a
-# `.local` radio host.
+# `.local` radio host and for the Matter bridge's interface.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictNamespaces=yes
 LockPersonality=yes
