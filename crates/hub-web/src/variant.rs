@@ -14,8 +14,9 @@ use std::vec::Vec;
 /// `tiup` (the TI radio's streamed update: the loader of its module);
 /// `report` (the problem reports' buttons and their module's loader);
 /// `hub` (not `gateway`: the S3 hub, ZBBridge-PR2 and Linux images, whose
-/// zigbee-rs ESP radio can need the whole image set for its flash).
-pub const SECTIONS: [&str; 11] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode", "hx", "tiup", "report", "hub"];
+/// zigbee-rs ESP radio can need the whole image set for its flash);
+/// `matter` (Settings › Matter: the Matter bridge's card).
+pub const SECTIONS: [&str; 12] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode", "hx", "tiup", "report", "hub", "matter"];
 
 /// The page features of a build (the crate's cargo features).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,19 +35,25 @@ pub struct Features {
     pub ti_update: bool,
     /// The problem reports (module `rep`): the images with room for them.
     pub report: bool,
+    /// The Matter bridge's card (the builds with `hub-matter`: the Linux
+    /// hub, zrh-pr2-matter; both have `report`).
+    pub matter: bool,
 }
 
 impl Features {
     /// Every distinct combination: `ota_store` implies `ota`, `dev`
-    /// implies `advanced`, `ti_update` implies `gateway`.
+    /// implies `advanced`, `ti_update` implies `gateway`; `matter` only
+    /// with `report` (the builds with the bridge have room for both).
     #[allow(dead_code)]
     pub fn all() -> Vec<Features> {
         let mut v = Vec::new();
-        for (report, health_extras) in [(false, false), (false, true), (true, false), (true, true)] {
+        for (report, health_extras, matter) in
+            [(false, false, false), (false, true, false), (true, false, false), (true, true, false), (true, false, true), (true, true, true)]
+        {
             for (gateway, ti_update) in [(false, false), (true, false), (true, true)] {
                 for (advanced, dev) in [(false, false), (true, false), (true, true)] {
                     for (ota, ota_store) in [(false, false), (true, false), (true, true)] {
-                        v.push(Features { advanced, ota, ota_store, gateway, dev, health_extras, ti_update, report });
+                        v.push(Features { advanced, ota, ota_store, gateway, dev, health_extras, ti_update, report, matter });
                     }
                 }
             }
@@ -55,7 +62,7 @@ impl Features {
     }
 
     /// The sections a build includes.
-    pub fn sections(self) -> [(&'static str, bool); 11] {
+    pub fn sections(self) -> [(&'static str, bool); 12] {
         let ota = self.ota || self.ota_store;
         let advanced = self.advanced || self.dev;
         [
@@ -70,6 +77,7 @@ impl Features {
             ("tiup", self.ti_update),
             ("report", self.report),
             ("hub", !self.gateway),
+            ("matter", self.matter),
         ]
     }
 }

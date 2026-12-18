@@ -65,6 +65,7 @@ matter = [
     "dep:embassy-time-queue-utils",
     "dep:critical-section",
     "dep:rand",
+    "hub-web/matter",
 ]
 # The hub's own catalog download (HTTPS: ureq with rustls and the pinned
 # roots). Not in the MIPS builds (`--no-default-features`, tools/build-linux.sh):

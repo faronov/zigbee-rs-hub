@@ -39,6 +39,10 @@ health-extras = []
 # browser (module `rep`, some 2.8 KB compressed). In the images with room
 # for it: not in the 4 MB ones (the lite edition, the 4 MB S3s).
 report = []
+# Settings › Matter (the Matter bridge's card: state, pairing code and QR
+# code, Open pairing, Turn off/on, Reset): the builds with hub-matter (the
+# Linux hub's `matter`, the zrh-pr2-matter image).
+matter = []
 
 # Zopfli compresses the page and modules (`src/bundle.rs`) at build time;
 # without its default features (`std`): its own `log2`, the same bytes on

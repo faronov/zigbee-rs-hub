@@ -154,6 +154,7 @@ matter-bridge = [
     "dep:embassy-time-queue-utils",
     "dep:rand",
     "esp-idf-svc/critical-section",
+    "hub-web/matter",
 ]
 # Rust log lines up to Warn only: Info compiled out as well as debug and
 # trace (log's `release_max_level_warn`), about 21 KB less image, for the

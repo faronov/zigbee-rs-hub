@@ -53,7 +53,9 @@ install instructions and the list of merged pull requests. A pre-release
   it out. Settings › Matter has "Turn off"/"Turn on" (the hub restarts),
   on the ESP image too ([docs/linux.md](docs/linux.md#matter-bridge)).
   The add-on's discovery names the hub by the host name the Supervisor
-  gives the add-on (its DNS has it), also on the host's network.
+  gives the add-on (its DNS has it), also on the host's network. The web
+  UI's Matter card is only in the builds with the bridge (hub-web feature
+  `matter`): the other images' web UI is about 0.5 KB smaller.
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,
