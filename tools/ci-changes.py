@@ -69,8 +69,10 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     # One image's own crate (its sdkconfig, sources, build script).
     (("firmware/donglem/**",), frozenset({"donglem"})),
     (("firmware/slzb06/**",), frozenset({"slzb06"})),
-    # zrh-gw03's job builds with firmware/lite's files too.
+    # zrh-gw03's job builds with firmware/lite's files too; the lite job also
+    # builds zrh-tipoe.
     (("firmware/lite/**", "firmware/lite-znp/**"), frozenset({"lite", "gw03"})),
+    (("firmware/tipoe/**",), frozenset({"lite"})),
     (("firmware/zbbp/**",), frozenset({"zbbp"})),
     # zrh-teth's job uses zrh-gw90's partition table.
     (("firmware/gw90/**",), frozenset({"gw90", "teth"})),

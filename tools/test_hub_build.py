@@ -160,6 +160,7 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
             ("safeboot-gw90", "zrh-safeboot-gw90", "zrh-safeboot-0.0.0"),
             ("safeboot-gw03", "zrh-safeboot-gw03", "zrh-safeboot-0.0.0"),
             ("safeboot-teth", "zrh-safeboot-teth", "zrh-safeboot-0.0.0"),
+            ("safeboot-tipoe", "zrh-safeboot-tipoe", "zrh-safeboot-0.0.0"),
             ("safeboot-s3mg21", "zrh-safeboot-s3mg21", "zrh-safeboot-0.0.0"),
         ):
             with self.subTest(layout=layout):
@@ -259,7 +260,7 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
                          ("target-safeboot", ["build", "--release", "--target", "xtensa-esp32-espidf"], "esp32", None))
 
     def test_safeboot_board_layouts_build_their_updater_and_keep_its_elf(self):
-        for board in ("gw90", "gw03", "teth"):
+        for board in ("gw90", "gw03", "teth", "tipoe"):
             with self.subTest(board=board):
                 if self.log.exists():
                     self.log.unlink()

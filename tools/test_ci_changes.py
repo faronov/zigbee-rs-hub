@@ -94,6 +94,7 @@ class CiSelection(unittest.TestCase):
         self.assertEqual(selected(["firmware/donglem/src/main.rs"]), {"donglem"})
         self.assertEqual(selected(["firmware/gw90/sdkconfig.defaults"]), {"gw90", "teth"})
         self.assertEqual(selected(["firmware/teth/src/main.rs", "firmware/teth/sdkconfig.defaults"]), {"teth"})
+        self.assertEqual(selected(["firmware/tipoe/src/main.rs"]), {"lite"})
         self.assertEqual(selected(["firmware/lite/sdkconfig.defaults"]), {"lite", "gw03"})
         self.assertEqual(selected(["firmware/s31hub/src/main.rs", "firmware/s31hub/Cargo.toml",
                                    "firmware/s31hub/partitions.csv"]), {"s31hub"})
