@@ -20,7 +20,8 @@
 //!   opens and closes, the button press that guards its page, the phones'
 //!   connectivity checks it answers with its page (captive portal).
 //! - [`dns`]: the setup access point's captive DNS and the hub's own name
-//!   on the LAN by multicast DNS (`<host>.local`, `_http._tcp`), as bytes.
+//!   on the LAN by multicast DNS (`<host>.local`, `_http._tcp`,
+//!   `_zigbee-rs-hub._tcp`), as bytes.
 //! - [`link`]: the link button: a LAN client without the API token gets it
 //!   when someone at the hub holds its button (`hub/link/start`).
 //! - [`gecko`]: the Silicon Labs Gecko bootloader's UART XMODEM path to an
@@ -32,6 +33,8 @@
 //! - [`tibsl`]: the TI CC13xx/CC26xx ROM serial bootloader: packets, a
 //!   session, the radio's flash written from a stream with its CCFG
 //!   checked first and written last (the lite edition's CC2652 radios).
+//! - [`errtext`]: ESP-IDF error codes as hex text, for the images built
+//!   without ESP-IDF's error name table.
 //! - [`rgmii`]: the ESP32-S31's RGMII TX clock against its PSRAM speed
 //!   (both on the MPLL): the check firmware/s31hub's build runs.
 //! - `zrhp` (feature `zrhp`): re-export of the `zigbee-zrhp` protocol crate.
@@ -47,6 +50,7 @@ pub use zigbee_zrhp as zrhp;
 pub mod board;
 pub mod dns;
 pub mod entropy;
+pub mod errtext;
 pub mod espimage;
 pub mod esprom;
 pub mod gecko;

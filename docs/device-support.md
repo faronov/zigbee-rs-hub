@@ -730,7 +730,7 @@ successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 | Cluster | Condition | Entities (key: platform, device class, unit; ZCL attribute) | Notes |
 |---|---|---|---|
 | 0x0006 On/Off | endpoint device ID is a light (HA profile 0x0100, 0x0101, 0x0102, 0x010C, 0x010D; ZLL profile 0xC05E 0x0000, 0x0100, 0x0200, 0x0210, 0x0220) or 0x0300 is present | `light`: light (part on_off 0x0000) | merged with 0x0008/0x0300 into one light |
-| 0x0006 On/Off | otherwise | `switch`: switch (device class `outlet` for device IDs 0x0009 mains power outlet, 0x0051 smart plug, 0x010A on/off plug-in unit; ZLL 0x0010) | |
+| 0x0006 On/Off | otherwise | `switch`: switch (device class `outlet` for device IDs 0x0009 mains power outlet, 0x0051 smart plug, 0x010A on/off plug-in unit; ZLL 0x0010) | none on a battery (or sleepy) device's controller endpoint (device ID 0x0000 On/Off Switch, 0x0001, 0x0006 Remote Control, 0x0103–0x0105, the ZLL controllers 0x0800–0x0830): a button that sends commands from its On/Off server (Tuya TS004x), whose presses are events (5.4) |
 | 0x0006 | attribute 0x4003 StartUpOnOff readable | `power_on_behavior`: select config {0 off, 1 on, 2 toggle, 255 previous} | |
 | 0x0008 Level | with a light | light part brightness (0x0000 CurrentLevel, commands Move to Level with On/Off 0x04) | |
 | 0x0008 | 0x0011 OnLevel, 0x0010 OnOffTransitionTime readable | `on_level`, `transition`: number config | disabled by default |
@@ -743,7 +743,7 @@ successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 | 0x040D CO2 (and 0x040C–0x042F concentration clusters) | | `co2`: sensor carbon_dioxide ppm; 0x0000 single × 10^6 | the other concentration clusters map to their HA device class (pm25, pm10, volatile_organic_compounds_parts, carbon_monoxide …) where HA has one, else a sensor with the unit only; gases in ppm (× 10^6), TVOC (`voc`) and formaldehyde in ppb (× 10^9: their readings are fractions of a ppm), particles in µg/m³ |
 | 0x042A PM2.5 | | `pm25`: sensor pm25 µg/m³; 0x0000 single | |
 | 0x0408 Soil moisture | | `soil_moisture`: sensor moisture %; 0x0000 / 100 | |
-| 0x0001 Power Configuration | battery powered (Node descriptor / Basic 0x0007), or a sleepy end device whatever Basic 0x0007 says (e.g. DC source 0x04: `power` stays `mains`) | `battery`: sensor battery %, 0x0021 / 2 (0.5 %), invalid 0xFF; `battery_voltage`: sensor voltage V, diagnostic, disabled, 0x0020 / 10 | definitions may derive % from voltage (`device.battery`) |
+| 0x0001 Power Configuration | battery powered (Node descriptor / Basic 0x0007), or a sleepy end device whatever Basic 0x0007 says (e.g. DC source 0x04: `power` stays `mains`) | `battery`: sensor battery %, 0x0021 / 2 (0.5 %), invalid 0xFF; a 0 read (not reported) while it has no value stays unknown until a report (Tuya remotes answer 0 until they have measured); `battery_voltage`: sensor voltage V, diagnostic, disabled, 0x0020 / 10 | definitions may derive % from voltage (`device.battery`) |
 | 0x0002 Device Temperature | | `device_temperature`: sensor temperature °C, diagnostic, disabled; 0x0000 int16 | |
 | 0x0500 IAS Zone | | binary sensors from ZoneType 0x0001: 0x000D motion → `motion`; 0x0015 contact → `contact` (door); 0x0028 fire → `smoke`; 0x002A water → `water_leak` (moisture); 0x002B CO → `carbon_monoxide`; 0x002D vibration → `vibration`; 0x0225/others → `alarm` (safety). Plus `tamper` (bit 2, diagnostic), `battery_low` (bit 3, battery, diagnostic) | state from ZoneStatus 0x0002 and Zone Status Change Notification (command 0x00), bit 0 Alarm1; enrollment 5.3 |
 | 0x0502 IAS WD | | `siren`: siren (Start Warning 0x00, Squawk 0x01) | |
@@ -975,6 +975,14 @@ hub, received cluster commands become one `action` event entity per device
 | 0x0005: 0x05 Recall scene | `recall_<scene id>` for the scene IDs listed by the definition, else `recall_scene` with attribute `scene` |
 | 0x0300: 0x4B Move color temp, 0x4C Step color temp, 0x0A Move to color temp | `color_temperature_move_up`/`_down`/`_stop`, `color_temperature_step_up`/`_down`, `color_temperature_move` |
 | 0x0102: 0x00, 0x01, 0x02 | `open`, `close`, `stop` |
+| 0x0006 of a Tuya device (`_TZ…`, `_TYZB…`): 0xFD, payload 0 / 1 / 2 | `single`, `double`, `hold` (the button: the event's `endpoint`; zhc's `tuya.fz.on_off_action`, whose definitions name them `<button>_single`, …) |
+
+A battery (or sleepy) device's controller endpoint (5.1: device ID
+0x0000, 0x0001, 0x0006, 0x0103–0x0105, 0x0800–0x0830) with an On/Off
+*server* cluster counts as one with the client: its On/Off commands are
+`action` events too, and it gets no `switch`. Tuya's TS0044 and its kin
+announce On/Off as an input cluster on each button's endpoint and send
+0xFD from it.
 
 Xiaomi buttons (WXKG01LM, also the MCCGQ01LM's contact) ignore the
 direction: they send Report Attributes of their On/Off *client* cluster's
@@ -2196,12 +2204,12 @@ type: 0 raw (n bytes), 1 bool (1), 2 value (4, signed i32), 3 string (n),
 
 | Flag | Values | Behaviour (herdsman equivalent) |
 |---|---|---|
-| `time_sync` | `off`, `1970`, `2000` | answer mcuSyncTime (0x24) with `[u32 utc, u32 local]` seconds since that epoch (`tuyaBase timeStart`) |
+| `time_sync` | `off`, `1970`, `2000` | once UTC is known, answer mcuSyncTime (0x24) on the requesting endpoint with `[u32 utc, u32 local]` seconds since that epoch (`tuyaBase timeStart`) |
 | `force_time_sync_s` | int | send time at most this often on any message (`forceTimeUpdates`, 3600) |
 | `magic_packet` | bool | at configure, read Basic 0x0004, 0x0000, 0x0001, 0x0005, 0x0007, 0xFFFE from the first endpoint (`configureMagicPacket`) |
 | `query` | list of `configure`, `announce`; or `{interval_s}` | send dataQuery then (`queryOnConfigure`, `queryOnDeviceAnnounce`, `queryIntervalSeconds`) |
 | `bind_basic` | bool | bind Basic at configure (`bindBasicOnConfigure`) |
-| `gateway_status` | bool, default true | answer 0x25 with "connected" (1) |
+| `gateway_status` | bool, default true | answer 0x25 with the request's two sequence bytes and "connected" (1) |
 | `send` | `dataRequest`, `sendData` | write command |
 | `mcu_version` | bool | read MCU version at configure (diagnostic sensor) |
 | `optimistic`, `dedup` | bool | 10.2 |
@@ -4199,7 +4207,7 @@ contract between the two:
 
 | HA concept | Comes from | Integration does |
 |---|---|---|
-| Config entry | hub address, token (or the link button, `hub/link/start`, 14.6); the ESP hubs answer mDNS as `<host>.local` and `<host>._http._tcp.local` (hub-core `dns`) | connect, `auth`, `subscribe` |
+| Config entry | hub address, token (or the link button, `hub/link/start`, 14.6); the ESP hubs answer mDNS as `<host>.local` and `<host>._http._tcp.local`, and offer the API as `<host>._zigbee-rs-hub._tcp.local` (hub-core `dns`; discovery below) | discovered by zeroconf or added by address; connect, `auth`, `subscribe` |
 | Hub device | `auth_ok` + `hub/info` | one device, parent of all others (`via_device`) |
 | Device registry | device records (4.1) | `identifiers`, `connections`, manufacturer, model, `model_id`, versions, name |
 | Entities | entity records (4.2, 4.3): `uid` → `unique_id`, platform, device class, unit, state class, entity category, `enabled_default`, `translation_key`/`name`, capabilities | instantiate one generic entity class per platform; no per-device code |
@@ -4220,6 +4228,31 @@ complete capabilities in the entity record (HA needs `options`,
 `event_types`, color modes, hvac modes … at entity creation); snapshot + `seq`
 on subscribe; HA service and parameter names for commands; a minor-versioned
 API.
+
+**Discovery (zeroconf).** The ESP hubs offer the WebSocket API by DNS-SD
+(RFC 6763) as `<host>._zigbee-rs-hub._tcp.local`, next to the web UI's
+`<host>._http._tcp.local`: the same port (80), its SRV naming
+`<host>.local`, once the API runs and the coordinator's IEEE address is
+known (announced then, and again when it changes). Its TXT record:
+
+| Key | Value |
+|---|---|
+| `id` | the coordinator's IEEE address, 16 lower-case hex digits: `hub/info` `coordinator_ieee`, the Home Assistant config entry's unique ID (a discovered hub and one added by address are the same entry) |
+| `api` | the API version (`hub/info` `api_version`) |
+| `fw` | the firmware image and version (`zrh-gw90-0.7.1`) |
+| `board` | the board id (`setup` page, `hub/info` platform) |
+| `path` | `/api` |
+
+The coordinator's IEEE address is in the clear on the LAN (any host there
+may read it, as every device of the Zigbee network does); the API token is
+never in it. A hub moved to another address updates its entry; the token
+comes from the link button (14.6) or is typed in. The responder leaves out
+the answers a query lists as known (RFC 6762 7.1) and announces in three
+messages of at most 400 bytes. zrh-gw03 does not offer the service (its
+128 KiB of free app slot; hub-core feature `mdns-api`, espapp `api-mdns`):
+it is added by address. The Linux hub and its add-on do not advertise
+(the add-on uses the Supervisor's discovery; a standalone Linux hub can
+have Avahi advertise it: [docs/linux.md](linux.md#home-assistant-discovery-avahi)).
 
 ## 16. Storage and RAM budgets
 

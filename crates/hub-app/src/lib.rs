@@ -70,6 +70,8 @@ pub mod transport;
 #[cfg(any(test, feature = "examples"))]
 pub use app::builtin_catalog;
 pub use app::{App, AppConfig, AppStatus, CatalogSetup, Pieces, RequestHook, SessionSink};
+#[cfg(feature = "mem-bench")]
+pub use app::{Breakdown, Growth, Part};
 pub use backend::{Backend, NcpNvRecords, Records};
 pub use inbound::{InboundLimits, InboundStats, Reservation};
 pub use link::LinkButton;

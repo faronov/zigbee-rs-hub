@@ -50,4 +50,8 @@ CONFIG_MBEDTLS_X509_CRL_PARSE_C=n
 CONFIG_MBEDTLS_X509_CSR_PARSE_C=n
 CONFIG_LWIP_IP_FORWARD=n
 
+# No ESP-IDF error name table (about 7 KB of flash), as the 4 MB images:
+# esp_err_t codes as hex (firmware/espapp/src/errname.rs).
+CONFIG_ESP_ERR_TO_NAME_LOOKUP=n
+
 CONFIG_APP_PROJECT_VER="zrh-s3-mg21-0.7.1"

@@ -245,7 +245,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         let h = frame.header;
         let ep = ind.src_ep;
         self.stub_endpoint(id, ep, ind.profile, ind.cluster);
-        let mut needs_default_rsp = !h.disable_default_response && ind.group.is_none();
+        let mut needs_default_rsp =
+            !h.disable_default_response && ind.group.is_none() && !ind.broadcast;
         match (h.frame_type, h.cmd) {
             (FrameType::Global, global::READ_ATTRIBUTES_RSP) => {
                 needs_default_rsp = false;
@@ -398,7 +399,10 @@ impl<T: ZigbeeTransport> Hub<T> {
                     device: id.to_string(),
                     ep,
                     cluster: ind.cluster,
-                    header: h,
+                    header: ZclHeader {
+                        disable_default_response: !needs_default_rsp,
+                        ..h
+                    },
                     payload: frame.payload,
                 });
                 return;

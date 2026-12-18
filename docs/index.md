@@ -52,6 +52,7 @@ Start with the [README](../README.md). This page lists everything else.
 ## For developers
 
 - [Building and releasing](building.md)
+- [Continuous integration: what a pull request runs](ci.md)
 - [Architecture and development notes](architecture.md)
 - [WebSocket API](api.md)
 - [Device support specification](device-support.md)

@@ -1,5 +1,5 @@
 [English](index.md) | **Русский**
-<!-- source: index.md sha256:cc4738b204bb -->
+<!-- source: index.md sha256:c074e0d3f1b7 -->
 
 # Документация
 
@@ -54,6 +54,7 @@
 ## Для разработчиков
 
 - [Сборка и выпуск релизов](building.ru.md)
+- [Непрерывная интеграция: что запускает pull request](ci.ru.md)
 - [Архитектура и заметки разработчика](architecture.ru.md)
 - [WebSocket API](api.ru.md)
 - [Спецификация поддержки устройств](device-support.ru.md)

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Firmware size breakdown of a tbr-hub / tbr-bridge ELF.
+"""Firmware size breakdown of a zigbee-rs-hub ELF, and image sizes against a base.
 
-    tools/size-report.py [--top N] [--sym] <elf> [<esp-idf build dir>]
+    tools/size-report.py [--top N] [--sym N] <elf> [<esp-idf build dir>]
+        [--record OUT.json --image NAME --app-bin APP.bin --slot BYTES [--reserve BYTES]]
+    tools/size-report.py --compare BASE_DIR HEAD_DIR [--owners N] [--base-label TEXT]
+    tools/size-report.py --save-owners OUT.json <esp-idf build dir>
 
 Attributes every sized symbol of the image (flash code, flash rodata,
 IRAM, DRAM data/bss) to an owner:
@@ -12,12 +15,32 @@ IRAM, DRAM data/bss) to an owner:
   counts for T's crate).
 Bytes no symbol covers (alignment, literal pools without a symbol,
 string tables) are shown as "(unattributed)". The build dir defaults to
-the newest `esp-idf-sys-*/out/build` next to the ELF. Needs the Xtensa
-binutils (`xtensa-esp32s3-elf-nm`) on PATH, e.g. from `.embuild`.
+the newest `esp-idf-sys-*/out/build` next to the ELF; its CMakeCache's
+IDF_TARGET (else the `nm`'s name) gives the chip whose prebuilt and
+toolchain libraries are read. Needs the Xtensa binutils (`NM`, default
+`xtensa-esp32s3-elf-nm`; `xtensa-esp32-elf-nm` for the classic ESP32) on
+PATH, e.g. from `.embuild`.
+
+`--save-owners` writes the build dir's symbol owners (the archives'
+`nm`, with the chip) to a JSON file, which stands in for the build dir
+later (`<elf> OUT.json`): the 8 MB S3 images' ESP-IDF build is rebuilt
+with the 4 MB images' sdkconfig in the same target dir
+(tools/build-hub-firmware.sh, `ZRH_SAVE_OWNERS`), whose archives would
+leave the 8 MB images' own components (esp-mqtt, the core dump writer,
+...) without an owner.
+
+`--record` writes the image's size record (JSON): the app image's bytes
+(`--app-bin`, the ESP app image), its slot and the reserve CI keeps free
+in it, and the image bytes of every owner. `--compare` reads the records
+of two directories (a base build's and this one's, `<image>.json`) and
+prints a Markdown summary: per image the app bytes, their change, the
+headroom (slot left, and left above the reserve) and the owners that
+changed most (CI's size summary on pull requests).
 """
 
 import argparse
 import glob
+import json
 import os
 import re
 import subprocess
@@ -95,13 +118,23 @@ def archive_owner(path):
     return "toolchain " + base
 
 
-def archives(build_dir, idf_dir):
+def chip_of(cmake_cache, nm=NM):
+    """The ESP-IDF target: the build's CMakeCache IDF_TARGET, else the `nm`'s
+    name (`xtensa-esp32-elf-nm`: esp32), else esp32s3."""
+    m = re.search(r"^IDF_TARGET:\w+=(\S+)$", cmake_cache or "", re.M)
+    if m:
+        return m.group(1)
+    m = re.match(r"(?:xtensa|riscv32)-(esp32\w*)-elf-nm$", os.path.basename(nm))
+    return m.group(1) if m else "esp32s3"
+
+
+def archives(build_dir, idf_dir, chip):
     paths = [p for p in glob.glob(os.path.join(build_dir, "**", "*.a"), recursive=True) if "/bootloader/" not in p]
     if idf_dir:
-        paths += glob.glob(os.path.join(idf_dir, "components", "**", "esp32s3", "*.a"), recursive=True)
+        paths += glob.glob(os.path.join(idf_dir, "components", "**", chip, "*.a"), recursive=True)
     tc = os.path.dirname(os.path.dirname(subprocess.run(["which", NM], capture_output=True, text=True).stdout.strip()))
     for lib in ("libc.a", "libm.a", "libgcc.a", "libstdc++.a", "libnosys.a"):
-        paths += [p for p in glob.glob(os.path.join(tc, "**", "esp32s3", "**", lib), recursive=True) if "no-rtti" not in p and "picolibc" not in p][:1]
+        paths += [p for p in glob.glob(os.path.join(tc, "**", chip, "**", lib), recursive=True) if "no-rtti" not in p and "picolibc" not in p][:1]
     owner = {}
     for p in paths:
         try:
@@ -129,26 +162,128 @@ def rust_crate(demangled):
     return m.group(1) if m else "?"
 
 
+def build_owners(build_dir):
+    """The chip and the symbol owners of an ESP-IDF build dir (empty without one)."""
+    if not build_dir:
+        return chip_of(""), {}
+    idf_dir = None
+    cache_text = ""
+    cache = os.path.join(build_dir, "CMakeCache.txt")
+    if os.path.exists(cache):
+        cache_text = open(cache).read()
+        m = re.search(r"^esp-idf_SOURCE_DIR:\w+=(.*)$", cache_text, re.M)
+        idf_dir = m.group(1) if m else None
+    chip = chip_of(cache_text)
+    return chip, archives(build_dir, idf_dir, chip)
+
+
+def load_owners(path):
+    """A `--save-owners` file: (chip, owners)."""
+    with open(path) as f:
+        saved = json.load(f)
+    return saved["chip"], saved["owners"]
+
+
+def record(image, app, slot, reserve, owners, chip):
+    """An image's size record (`--record`)."""
+    return {"image": image, "chip": chip, "app": app, "slot": slot, "reserve": reserve,
+            "owners": {who: n for who, n in sorted(owners.items()) if n}}
+
+
+def load_records(directory):
+    out = {}
+    for path in sorted(glob.glob(os.path.join(directory, "*.json"))) if directory else []:
+        try:
+            with open(path) as f:
+                r = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(r, dict) and isinstance(r.get("image"), str) and isinstance(r.get("app"), int):
+            out[r["image"]] = r
+    return out
+
+
+def signed(n):
+    return f"{n:+,}" if n else "0"
+
+
+def compare(base, head, owners=8, base_label="base"):
+    """Markdown: per image the app bytes against the base, the headroom in its slot, and the owners
+    whose bytes changed most."""
+    lines = [f"### Firmware size against {base_label}", ""]
+    if not head:
+        return "\n".join(lines + ["No size records in this build.", ""])
+    lines += ["| Image | Base | Head | Change | Slot | Reserve | Left in the slot | Left above the reserve |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    details = []
+    for name in sorted(set(base) | set(head)):
+        b, h = base.get(name), head.get(name)
+        if h is None:
+            lines.append(f"| {name} | {b['app']:,} | (not built) | | {b['slot']:,} | {b.get('reserve', 0):,} | | |")
+            continue
+        slot, reserve = h["slot"], h.get("reserve", 0)
+        left = slot - h["app"]
+        above = f"{left - reserve:,}" if left >= reserve else f"**{left - reserve:,}**"
+        was, change = (f"{b['app']:,}", signed(h["app"] - b["app"])) if b else ("—", "")
+        lines.append(f"| {name} | {was} | {h['app']:,} | {change} | {slot:,} | {reserve:,} | {left:,} | {above} |")
+        if not b:
+            continue
+        bo, ho = b.get("owners", {}), h.get("owners", {})
+        moved = sorted(((ho.get(w, 0) - bo.get(w, 0), w) for w in set(bo) | set(ho)), key=lambda d: (-abs(d[0]), d[1]))
+        moved = [(d, w) for d, w in moved if d][:owners]
+        if moved:
+            details += [f"<details><summary>{name}: owners that changed most</summary>", "",
+                        "| Owner | Base | Head | Change |", "|---|---:|---:|---:|"]
+            details += [f"| {w} | {bo.get(w, 0):,} | {ho.get(w, 0):,} | {signed(d)} |" for d, w in moved]
+            details += ["", "</details>", ""]
+    if not base:
+        lines += ["", f"No size records of {base_label}: head only."]
+    lines += ["", "Bytes of the ESP app image; owners: image bytes (flash code and rodata, IRAM, DRAM data) by "
+              "ESP-IDF component or Rust crate (tools/size-report.py).", ""]
+    return "\n".join(lines + details)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("elf")
+    ap.add_argument("elf", nargs="?")
     ap.add_argument("build_dir", nargs="?")
     ap.add_argument("--top", type=int, default=40)
     ap.add_argument("--sym", type=int, default=0, help="also list the N largest symbols")
     ap.add_argument("--prefix", default="", help="only symbols of owners starting with this")
+    ap.add_argument("--record", help="write the image's size record (JSON) here")
+    ap.add_argument("--image", help="the record's image name")
+    ap.add_argument("--app-bin", help="the ESP app image (its bytes)")
+    ap.add_argument("--slot", type=int, help="the app slot's bytes")
+    ap.add_argument("--reserve", type=int, default=0, help="bytes CI keeps free in the slot")
+    ap.add_argument("--compare", nargs=2, metavar=("BASE_DIR", "HEAD_DIR"), help="compare two directories of records")
+    ap.add_argument("--owners", type=int, default=8, help="owners listed per image with --compare")
+    ap.add_argument("--base-label", default="the base", help="what the base is (--compare)")
+    ap.add_argument("--save-owners", nargs=2, metavar=("OUT_JSON", "BUILD_DIR"),
+                    help="write a build dir's symbol owners, for use instead of the build dir")
     a = ap.parse_args()
+    if a.compare:
+        print(compare(load_records(a.compare[0]), load_records(a.compare[1]), a.owners, a.base_label))
+        return 0
+    if a.save_owners:
+        chip, owner = build_owners(a.save_owners[1])
+        if not owner:
+            ap.error(f"no symbols in the archives of {a.save_owners[1]}")
+        with open(a.save_owners[0], "w") as f:
+            json.dump({"chip": chip, "owners": owner}, f, separators=(",", ":"))
+        return 0
+    if not a.elf:
+        ap.error("an ELF or --compare")
+    if a.record and not (a.image and a.app_bin and a.slot):
+        ap.error("--record needs --image, --app-bin and --slot")
     build_dir = a.build_dir
     if not build_dir:
         cands = glob.glob(os.path.join(os.path.dirname(a.elf), "build", "esp-idf-sys-*", "out", "build"))
         build_dir = max(cands, key=os.path.getmtime) if cands else None
-    idf_dir = None
-    if build_dir:
-        cache = os.path.join(build_dir, "CMakeCache.txt")
-        if os.path.exists(cache):
-            m = re.search(r"^esp-idf_SOURCE_DIR:\w+=(.*)$", open(cache).read(), re.M)
-            idf_dir = m.group(1) if m else None
+    if build_dir and build_dir.endswith(".json") and os.path.isfile(build_dir):
+        chip, owner = load_owners(build_dir)
+    else:
+        chip, owner = build_owners(build_dir)
     secs = sections(a.elf)
-    owner = archives(build_dir, idf_dir) if build_dir else {}
 
     syms = []
     for line in run(NM, "-S", "--size-sort", a.elf).splitlines():
@@ -214,6 +349,9 @@ def main():
         print(f"{f'({len(rest)} more)':<44}" + "".join(f"{v[r]:>13}" for r in regions) + f"{100 * img / image:>8.1f}%")
     print(f"{'total':<44}" + "".join(f"{totals[r]:>13}" for r in regions))
     print(f"ELF loadable payload: {image} B (ESP image headers/alignment are additional)")
+    if a.record:
+        with open(a.record, "w") as f:
+            json.dump(record(a.image, os.path.getsize(a.app_bin), a.slot, a.reserve, owner_image, chip), f, indent=1)
     if a.sym:
         print()
         for size, who, region, name in sorted((p for p in per_sym if p[1].startswith(a.prefix)), reverse=True)[: a.sym]:

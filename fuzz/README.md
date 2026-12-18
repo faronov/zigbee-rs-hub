@@ -41,7 +41,7 @@ Where the input is untrusted:
 | `zdef_bank` | Catalog banks (layout, signature, strings, blocks, definitions), the manifest, shards, the web tools bundle, single definitions as uploaded | uploads |
 | `ws_api` | The WebSocket JSON API of a running hub on the simulated NCP with simulated devices (two plugs, a sensor), unauthenticated and authenticated sessions | network |
 | `mdns` | Multicast DNS answers to the remote radio's resolver (`hub-host`) | network (LAN) |
-| `hub_dns` | The hub's own DNS answers (`hub-core` `dns`): the setup access point's captive DNS and the hub's mDNS responder (`<host>.local`, `_http._tcp`), any datagram, answer buffer and source port; the once-a-second multicast limit | setup access point (open), network (LAN) |
+| `hub_dns` | The hub's own DNS answers (`hub-core` `dns`): the setup access point's captive DNS and the hub's mDNS responder (`<host>.local`, `_http._tcp`, `_zigbee-rs-hub._tcp`), any datagram, answer buffer, source port and with or without the API's service; whole records only, the once-a-second multicast limit | setup access point (open), network (LAN) |
 | `install_code` | Install codes as pasted or scanned (`hub-coord` `install_code`): hex, `<ieee>,<code>` pairs, the CSA, Aqara, Hue and Bosch QR texts, IEEE addresses and link keys; the CRC check and the AES-MMO hash of every code and of any message under 8 KiB | the user, a QR code (API, MQTT) |
 | `device_record` | Device snapshots (JSON and compact records, the latter round-tripped), last values, reporting defaults, OTA settings, owner tag, watchdog memory, as read from the store at start | flash |
 
@@ -77,8 +77,11 @@ export CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1"
 
 ## CI
 
-`.github/workflows/fuzz.yml`: on pull requests that touch a parser, every
-target for 30 s in one job; nightly (cron) and on demand, every target for
+`.github/workflows/fuzz.yml`: on pull requests that touch a parser, the
+targets that reach the changed code (`tools/ci-changes.py fuzz`: the crates
+a target names and every crate those link; `docs/ci.md`) for 20 s each in
+one job, a new push cancelling the run in progress; nightly (cron) and on
+demand, every target for
 10 minutes in a job of its own, with the corpus kept between runs. One
 build cache: the nightly runs on main save it, pull requests restore it
 and save none. A crash fails the job and uploads `artifacts/`; a
@@ -91,7 +94,9 @@ cargo-fuzz install, the build, a cancelled run; `status.py record`), and
 the *Fuzz status* job merges them (`status.py merge`) into the
 `fuzz-status` artifact, its summary and a check of its own, *Fuzz
 result*: success when every target ran clean, failure on a crash,
-neutral when a target did not run. A hub release reports the last
+neutral when a target did not run. On a pull request the targets its
+changes do not reach are `not selected`, not `did not run`; none reached
+is `not needed` (the check is skipped). A hub release reports the last
 nightly's status, its age, or that none is known
 (`tools/release-gates.py`, in the release notes and the compatibility
 passport).

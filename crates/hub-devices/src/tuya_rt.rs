@@ -71,7 +71,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.send_zcl(id, ep, cl::TUYA, f, Purpose::None, now);
     }
 
-    fn tuya_time(&mut self, id: &str, now: Millis) {
+    fn tuya_time(&mut self, id: &str, ep: u8, now: Millis) {
+        if !self.cfg.clock.synced {
+            return;
+        }
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
@@ -88,7 +91,6 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         d.cold.tuya_time_at = Some(now);
-        let ep = self.tuya_ep(id);
         let f = self.tuya_frame(cmd::MCU_SYNC_TIME, p);
         self.send_zcl(id, ep, cl::TUYA, f, Purpose::None, now);
     }
@@ -197,15 +199,15 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         let flags = d.resolution.tuya.clone().unwrap_or_default();
-        // Forced time pushes on any message.
-        if let Some(s) = flags.force_time_sync_s {
-            if d.cold
+        // An explicit request already sends the time on the requesting endpoint.
+        if h.cmd != cmd::MCU_SYNC_TIME
+            && let Some(s) = flags.force_time_sync_s
+            && flags.time_sync != TimeSync::Off
+            && d.cold
                 .tuya_time_at
                 .is_none_or(|t| now.saturating_sub(t) >= u64::from(s) * 1000)
-                && flags.time_sync != TimeSync::Off
-            {
-                self.tuya_time(id, now);
-            }
+        {
+            self.tuya_time(id, self.tuya_ep(id), now);
         }
         match h.cmd {
             c if tuya::is_data_command(c) => {
@@ -222,12 +224,12 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.tuya_dp(id, ep, seq, &r, flags.dedup, push, now);
                 }
             }
-            cmd::MCU_SYNC_TIME => self.tuya_time(id, now),
+            cmd::MCU_SYNC_TIME => self.tuya_time(id, ep, now),
             cmd::MCU_GATEWAY_CONNECTION_STATUS if flags.gateway_status => {
-                let f = self.tuya_frame(
-                    cmd::MCU_GATEWAY_CONNECTION_STATUS,
-                    tuya::gateway_status_payload(),
-                );
+                let Some(reply) = tuya::gateway_status_payload(payload) else {
+                    return;
+                };
+                let f = self.tuya_frame(cmd::MCU_GATEWAY_CONNECTION_STATUS, reply);
                 self.send_zcl(id, ep, cl::TUYA, f, Purpose::None, now);
             }
             cmd::MCU_VERSION_RESPONSE if payload.len() >= 3 => {

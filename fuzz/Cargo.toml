@@ -15,7 +15,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
 serde_json = "1"
-hub-core = { path = "../crates/hub-core" }
+hub-core = { path = "../crates/hub-core", features = ["mdns-api"] }
 hub-coord = { path = "../crates/hub-coord" }
 hub-store = { path = "../crates/hub-store" }
 hub-ezsp = { path = "../crates/hub-ezsp" }

@@ -340,7 +340,7 @@ image, local builds on main 227471a):
 | Insertion sorts (`hub_vecmap::sort`) for six short slices instead of core's driftsort/ipnsort | −20,720 |
 | mbedTLS as a TLS client only, no Wi-Fi Enterprise | −7,360 |
 
-Measured and left out: `-Zlocation-detail=none` (−73,472 B: panic
+Measured and left out then: `-Zlocation-detail=none` (−73,472 B: panic
 messages, also the crash record's, would lose their file and line),
 `CONFIG_ESP_ERR_TO_NAME_LOOKUP=n` (−7,744 B: ESP-IDF errors would lose
 their names), std's `optimize_for_size` (stack, see
@@ -383,6 +383,21 @@ are equally near: zmij takes the even last digit, core may take the other
 common only among large values with few fraction bits, e.g. from about
 1e9); `{:.N}` is core's for `|v| < 1e12` and `N <= 3` (the hub writes
 `{:.1}`; a debug assertion beyond).
+
+After 0.7.1 the constrained images take the two cuts left out above.
+`zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90`, `zrh-gw03`,
+`zrh-s3-mg21` and every `tbr-hub` image (4 MB, 8 MB, `zrh-pr2`; they share
+`firmware/hub/.cargo/config.toml`) are built without panic locations
+(`-Zlocation-detail=none`, about 52 to 63 KB per image). The 4 MB images
+are also built without ESP-IDF's error names
+(`CONFIG_ESP_ERR_TO_NAME_LOOKUP=n`, about 7 KB; `zrh_espapp::errname`
+shows a code without a name as hex). A crash report's panic then names no
+file and line; its message, backtrace and the release's ELF still locate
+it ([crash-reports.md](crash-reports.md)). On every pull request the CI
+job `size-summary` (`tools/size-report.py --compare` of the jobs' size
+records) shows each image's app bytes, slot headroom and the owners that
+changed most against the base, in the job summary and in one pull request
+comment.
 
 Every image detects PSRAM at boot. An image built for PSRAM that finds
 none does not start the application (hardware run on the N4R8 lab board
