@@ -1365,6 +1365,7 @@ fn version_policy() {
     assert!(
         v(13).is_hardware_verified()
             && v(9).is_hardware_verified()
+            && v(19).is_hardware_verified()
             && !v(8).is_hardware_verified()
             && !v(12).is_hardware_verified()
     );

@@ -21,7 +21,8 @@ or import onto another radio or IEEE is host-tested only. EZSP 8–12
 EZSP 9 is verified on hardware as well: a Home Assistant ZBT-1 on
 EmberZNet 7.1.1, on macOS and on the ESP32-S31's USB host, ran the stored
 network's hold, backup and restore, scans, a sleepy end device's join and
-its polls ("Stored networks", "Sleepy devices", "Versions"). The ZB-GW03 image
+its polls ("Stored networks", "Sleepy devices", "Versions"); so is EZSP 19:
+SONOFF's EmberZNet 9.1.0 on the Dongle Max ("Versions"). The ZB-GW03 image
 (`zrh-gw03`) runs this backend alone and has not run on hardware yet.
 
 Contents: [Target](#target) · [Versions](#versions) ·
@@ -113,7 +114,7 @@ yet this backend) confirmed:
 | Simplicity SDK 2024.6.3, 2024.12.x | 8.0.3, 8.1.x | 16 | supported | no |
 | Simplicity SDK 2025.6.0–.1 | 8.2.0–8.2.1 | 17 | supported | no |
 | Simplicity SDK 2025.6.2–.3, 2025.12.x | 8.2.2–8.2.3, 9.0.x | 18 | supported | no |
-| Simplicity SDK 2026.6.x | 9.1.x | 19 | supported | no: SONOFF's Dongle Max image 9.1.0 (`donglem_mg24_zigbee_stable_9.1.0_*.gbl`) |
+| Simplicity SDK 2026.6.x | 9.1.x | 19 | supported | **yes**: Dongle Max with SONOFF's 9.1.0 (`donglem_mg24_zigbee_stable_9.1.0_*.gbl`, 2026-12-18: installed through the hub's updater from the zigbee-rs NCP with the network carried over, session start 1.4 s, a sleepy end device reporting; the 921 600 Bd build too) |
 
 "Supported": the frames were compared in the SDK sources of that version
 (EZSP 8: Gecko SDK 4.0.2; 9: 4.1.0 and 4.1.3; 10: 4.2.1; 11: 4.2.4; 12:
