@@ -833,27 +833,30 @@ impl Staging {
     /// Whether this staged set may go onto an NCP with `flash` bytes of
     /// flash (0: unknown) whose running firmware does not fit it
     /// (`fault`: the layout mismatch of [`hub_coord::NcpFault`]), over
-    /// `FW_*` (`rom` false) or through the ROM loader. A layout change
-    /// (the fault, or an image built for another flash than the NCP's)
-    /// needs the bootloader and the partition table with the app: `FW_*`
-    /// writes into the running layout's slot and an app alone keeps the
-    /// old table, under which the new app's layout and later updates would
-    /// disagree. A staged table must be the app's layout.
+    /// `FW_*` (`rom` false) or through the ROM loader. An image or table
+    /// laid out for more flash than the NCP reports never goes. The fault
+    /// is a layout change: it needs the bootloader and the partition table
+    /// with the app (`FW_*` writes into the running layout's slot, and an
+    /// app alone keeps the old table). The reported size is the chip's
+    /// (JEDEC), not the running layout's, which the NCP does not report:
+    /// a 4 MB image on an 8 or 16 MB chip runs as it does on a 4 MB one,
+    /// so a smaller image than the chip is no layout change. A staged
+    /// table must be the app's layout.
     pub fn layout_check(&self, flash: u32, fault: bool, rom: bool) -> Result<(), StageError> {
         let image = self.app().and_then(|a| a.flash);
         let mb = |b: u32| b / MB;
-        let change = match (fault, image) {
-            (true, _) => Some(format!("the radio's running firmware does not fit its {} MB of flash", mb(flash))),
-            (false, Some(f)) if flash != 0 && f != flash => {
-                Some(format!("the image is built for {} MB of flash, the radio has {} MB", mb(f), mb(flash)))
-            }
-            _ => None,
-        };
         if let (Some(t), Some(f)) = (self.table_flash(), image)
             && t != f
         {
             return Err(refuse("ncp_layout_mismatch", format!("the partition table is laid out for {} MB, the app for {} MB", mb(t), mb(f))));
         }
+        if let Some(f) = image.or(self.table_flash())
+            && flash != 0
+            && f > flash
+        {
+            return Err(refuse("ncp_layout_mismatch", format!("the image is built for {} MB of flash, the radio has {} MB", mb(f), mb(flash))));
+        }
+        let change = fault.then(|| format!("the radio's running firmware does not fit its {} MB of flash", mb(flash)));
         let Some(why) = change else { return Ok(()) };
         if !rom {
             return Err(refuse(
@@ -1153,10 +1156,29 @@ mod tests {
         }
     }
 
-    /// A layout change (the radio's firmware does not fit its flash, or an
-    /// image for another flash) goes only through the ROM loader with the
-    /// bootloader and the partition table; never over FW_* and never as an
-    /// app under the old table.
+    /// The NCP reports its chip's flash (JEDEC), not the running layout's:
+    /// the 4 MB release image on an 8 or 16 MB H2 or C6 is no layout
+    /// change and goes over FW_* (and as an app alone); on a 2 MB one it
+    /// does not fit and goes nowhere.
+    #[test]
+    fn an_image_for_less_flash_than_the_chip_is_no_layout_change() {
+        let mut four = Staging::default();
+        upload(&mut four, Part::App, &br_ncp(20_000)).unwrap();
+        for flash in [4 << 20, 8 << 20, 16 << 20] {
+            for rom in [false, true] {
+                assert_eq!(four.layout_check(flash, false, rom), Ok(()), "{} MB, rom {rom}", flash >> 20);
+            }
+        }
+        for rom in [false, true] {
+            let e = four.layout_check(2 << 20, false, rom).unwrap_err();
+            assert_eq!(e.code, "ncp_layout_mismatch");
+            assert!(e.message.contains("built for 4 MB of flash, the radio has 2 MB"), "{}", e.message);
+        }
+    }
+
+    /// A layout change (the radio's firmware does not fit its flash) goes
+    /// only through the ROM loader with the bootloader and the partition
+    /// table; never over FW_* and never as an app under the old table.
     #[test]
     fn a_layout_change_needs_the_whole_set_through_the_rom_loader() {
         const MB2: u32 = 2 << 20;
@@ -1175,8 +1197,8 @@ mod tests {
         // No otadata in the set (the release mirror publishes none): the hub writes a blank one.
         static BLANK: [u8; 0x2000] = [0xFF; 0x2000];
         assert!(whole.regions(&BLANK).iter().any(|(p, off, d, _)| *p == Part::Otadata && *off == 0x9000 && d.len() == 0x2000));
-        // A 4 MB H2 running the 4 MB layout: the 2 MB build changes it.
-        assert!(app_only.layout_check(MB4, false, true).unwrap_err().message.contains("the bootloader and the partition table"));
+        // A 4 MB H2: the 2 MB build fits it (its running layout is not reported, only the chip's size).
+        assert_eq!(app_only.layout_check(MB4, false, false), Ok(()));
         assert_eq!(whole.layout_check(MB4, false, true), Ok(()));
         // The same layout: the app alone, over either path.
         assert_eq!(app_only.layout_check(MB2, false, true), Ok(()));

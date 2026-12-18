@@ -111,11 +111,13 @@ install instructions and the list of merged pull requests. A pre-release
   (where the release mirror has the app, bootloader and partition table;
   the hub writes a blank otadata, which the mirror does not publish), else points to the web
   flasher or a `…-merged.bin` upload. On the hub's side a layout change
-  (the radio's firmware does not fit its flash, or an image built for
-  another flash) is refused over `FW_*` and as an app alone through the
-  ROM loader: `ncp/update/start` and `ncp/update/online` answer
-  `ncp_layout_mismatch` unless the bootloader and the partition table are
-  staged with the app, and a staged table must match the app's layout
+  (the radio's firmware does not fit its flash) is refused over `FW_*`
+  and as an app alone through the ROM loader: `ncp/update/start` and
+  `ncp/update/online` answer `ncp_layout_mismatch` unless the bootloader
+  and the partition table are staged with the app; an image or table for
+  more flash than the radio reports is refused, and a staged table must
+  match the app's layout. The radio reports its chip's flash, so the
+  4 MB release image on an 8 or 16 MB H2 or C6 still updates over `FW_*`
   ([docs/ncp-update.md](docs/ncp-update.md)).
 
 - **Permit join says why it cannot open, and what to do** (API 1.15). A

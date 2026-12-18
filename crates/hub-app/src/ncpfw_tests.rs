@@ -420,6 +420,29 @@ fn the_hub_downloads_a_signed_release() {
     assert!(s.fw_update().is_none());
 }
 
+/// An 8 or 16 MB radio (SYS_GET_INFO reports the chip's flash) running the
+/// 4 MB release build: the next 4 MB build goes over FW_* as on a 4 MB one.
+#[test]
+fn a_larger_flash_radio_takes_the_4_mb_build_over_fw() {
+    for flash in [8u32 << 20, 16 << 20] {
+        let r = rig_with(Store::volatile(), |s| {
+            br_sim(s);
+            s.with(|s| s.flash_size = flash);
+        });
+        r.ncp.form(FormRequest::default()).unwrap();
+        let app = App::start(r.ncp.clone(), cfg());
+        assert!(app.wait(T, |s| s.endpoint_registered));
+        let net = app.network_admin();
+        assert_eq!(layout_facts(&*net), (flash, false));
+        let set = staged(&signed_file((0, 1, 1)));
+        assert!(matches!(choose(&*net, &set), Method::Zrhp(_)), "{} MB", flash >> 20);
+        let m = run(&app, &set, &Opts::default(), &job()).unwrap();
+        assert!(m.contains("confirmed"), "{m}");
+        assert_eq!(count(&r.sim, ids::FW_CONFIRM), 1);
+        end(app, r);
+    }
+}
+
 /// A 2 MB H2 running the 4 MB build (layout mismatch): the in-band file,
 /// even the 2 MB build's, does not go over FW_* (it would land in the
 /// running layout's slot); auto takes the recovery path, a job refuses.

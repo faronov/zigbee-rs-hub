@@ -21,8 +21,11 @@ on the S3 boards, the H2's ROM loader
 - the staged file is the app, not the in-band update file;
 - the radio has not answered the hub for 30 seconds;
 - the layout changes: the radio's running firmware does not fit its flash
-  (`network/info` `fault` `ncp_layout_mismatch`), or the image is built for
-  another flash than the radio reports.
+  (`network/info` `fault` `ncp_layout_mismatch`);
+- the image or its partition table is laid out for more flash than the
+  radio reports (refused on any path). The radio reports its chip's flash,
+  not its running layout's: the 4 MB release image on an 8 or 16 MB H2 or
+  C6 is no layout change and goes over `FW_*` as on a 4 MB one.
 
 A layout change never goes over `FW_*` (it would write into the running
 layout's slot), and through the ROM loader only with the bootloader and the
@@ -30,9 +33,8 @@ partition table staged with the app (the release's merged image, or all its
 parts): an app alone would run under the old partition table and later
 updates would not agree with it. `ncp/update/start` and `ncp/update/online`
 answer `ncp_layout_mismatch` otherwise; a staged partition table must be laid
-out for the app's flash too. The radio's running layout is taken from its
-reported flash and its fault (the hub does not read the radio's partition
-table before flashing).
+out for the app's flash too. The radio's running layout is known only by its
+fault (the hub does not read the radio's partition table before flashing).
 
 A session that is only resynchronising or resuming, or a radio that is
 restarting, is waited for (up to 30 seconds). The web UI asks for `zrhp`

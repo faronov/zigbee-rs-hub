@@ -157,6 +157,9 @@ pub struct SimState {
     /// reported, `EVT_FATAL` kind 1 after `EVT_NCP_READY`, `NWK_INIT` and
     /// `NWK_FORM` refused `INVALID_STATE`.
     pub layout_mismatch: bool,
+    /// The flash size `SYS_GET_INFO` reports (0: 4 MB; 2 MB with
+    /// `layout_mismatch`).
+    pub flash_size: u32,
     /// Swallow requests with this ID (no response) while set.
     pub stall: Option<u16>,
     /// Requests with this ID wait, unanswered, while set; cleared, the NCP
@@ -508,6 +511,7 @@ impl SimNcp {
             form_refusal: None,
             refusals: Vec::new(),
             layout_mismatch: false,
+            flash_size: 0,
             stall: None,
             hold: None,
             stuck: false,
@@ -1094,7 +1098,13 @@ impl SimNcp {
                 ieee_active: Ieee([0x5A, 0x51, 0, 0, 0, 0, 0x01, 0x02]),
                 ieee_source: 0,
                 chip_rev: 1,
-                flash_size: if s.layout_mismatch { 2 << 20 } else { 4 << 20 },
+                flash_size: if s.layout_mismatch {
+                    2 << 20
+                } else if s.flash_size != 0 {
+                    s.flash_size
+                } else {
+                    4 << 20
+                },
                 transport: 2,
                 uart_baud: s.line.ncp.load(Ordering::SeqCst),
                 uart_flow: s.uart_flow,
