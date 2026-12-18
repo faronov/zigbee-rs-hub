@@ -750,7 +750,7 @@ successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 | 0x0408 Soil moisture | | `soil_moisture`: sensor moisture %; 0x0000 / 100 | |
 | 0x0001 Power Configuration | battery powered (Node descriptor / Basic 0x0007), or a sleepy end device whatever Basic 0x0007 says (e.g. DC source 0x04: `power` stays `mains`) | `battery`: sensor battery %, 0x0021 / 2 (0.5 %), invalid 0xFF; a 0 read (not reported) while it has no value stays unknown until a report (Tuya remotes answer 0 until they have measured); `battery_voltage`: sensor voltage V, diagnostic, disabled, 0x0020 / 10 | definitions may derive % from voltage (`device.battery`) |
 | 0x0002 Device Temperature | | `device_temperature`: sensor temperature °C, diagnostic, disabled; 0x0000 int16 | |
-| 0x0500 IAS Zone | | binary sensors from ZoneType 0x0001: 0x000D motion → `motion`; 0x0015 contact → `contact` (door); 0x0028 fire → `smoke`; 0x002A water → `water_leak` (moisture); 0x002B CO → `carbon_monoxide`; 0x002D vibration → `vibration`; 0x0225/others → `alarm` (safety). Plus `tamper` (bit 2, diagnostic), `battery_low` (bit 3, battery, diagnostic) | state from ZoneStatus 0x0002 and Zone Status Change Notification (command 0x00), bit 0 Alarm1; enrollment 5.3 |
+| 0x0500 IAS Zone | | binary sensors from ZoneType 0x0001: 0x000D motion → `motion`; 0x0015 contact → `contact` (door); 0x0028 fire → `smoke`; 0x002A water → `water_leak` (moisture); 0x002B CO → `carbon_monoxide`; 0x002D vibration → `vibration`; 0x0225/others → `alarm` (safety). Plus `tamper` (bit 2, diagnostic), `battery_low` (bit 3, battery, diagnostic) | state from ZoneStatus 0x0002 and Zone Status Change Notification (command 0x00), bit 0 Alarm1; enrollment 5.3. Not on an endpoint where a definition maps ZoneStatus 0x0002 (an entity other than `tamper`/`battery_low`: its `occupancy`, `contact` …) |
 | 0x0502 IAS WD | | `siren`: siren (Start Warning 0x00, Squawk 0x01) | |
 | 0x0201 Thermostat | | `thermostat`: climate; parts current_temperature 0x0000, target_temperature 0x0012 (heat) / 0x0011 (cool), hvac_mode 0x001C SystemMode, hvac_action from 0x0029 RunningState, min/max from 0x0015/0x0016; `local_temperature_calibration`: number config 0x0010 int8 / 10 °C; `pi_heating_demand`: sensor % 0x0008 | hvac modes from ControlSequenceOfOperation 0x001B |
 | 0x0204 Thermostat UI | | `keypad_lockout`: select config 0x0001; `temperature_display_mode`: select config 0x0000 | |
@@ -887,7 +887,32 @@ builds load without it).
 
 At configure (and when the configure hash changes), per endpoint:
 
-1. **Bind** every server cluster that has a reported attribute, and every
+1. **IAS Zone enrollment** first (zigbee-herdsman enrolls during the
+   interview, and many zones leave the network when they are not enrolled
+   soon after joining): write 0x0500/0x0010 IAS_CIE_Address = coordinator
+   IEEE, then, once that write succeeded, send a Zone Enroll Response
+   (0x00, code 0 success, the zone's ID) without waiting for a request:
+   the auto-enroll-response method, for zones that send no Zone Enroll
+   Request (`devices/diagnostics` `configure` `enroll:<ep>`). A Zone
+   Enroll Request (command 0x01) is answered with a Zone Enroll Response
+   too, and 0x0000 ZoneState / 0x0001 ZoneType are read. Zone IDs: each
+   zone endpoint gets the lowest ID (0x00–0xFE) no other zone of the hub
+   has, kept in the device's record (as `zone:<ep>=<id>` among its
+   configure results, which earlier builds keep unread) and freed when
+   the device is removed; zones of records without one get theirs when the
+   records are loaded. With every ID taken the answer is Too Many Zones
+   (0x03) with the ID 0xFF. The enrollment stays first when it is retried
+   (a write the sleeping zone missed) or redone. A zone
+   finds its CIE with a Match_Desc_req for an IAS Zone client: the
+   coordinator's stack (Z-Stack, EmberZNet, the zigbee-rs NCP) answers it
+   from the hub endpoint 1, which lists IAS Zone 0x0500 as a client
+   cluster; a lookup for a cluster the hub endpoint does not list (a
+   manufacturer's) gets no answer, as with zigbee-herdsman. A zone that
+   left the network and joins again is enrolled again at once (the write
+   and the Zone Enroll Response go out again, a configure request still
+   waiting for its previous address is dropped; its binds and reporting
+   stay).
+2. **Bind** every server cluster that has a reported attribute, and every
    client cluster whose commands become events (5.4), to the hub's endpoint
    1 (`Bind_req`, destination = the coordinator IEEE, endpoint 1). The
    client-cluster binds (a remote's, a button's) are listed in the
@@ -896,13 +921,9 @@ At configure (and when the configure hash changes), per endpoint:
    endpoint to the group (`NWK_GROUP_MEMBERSHIP`; EZSP: a multicast table
    entry) when a definition asks for it (`configure: - group: …`), and
    for IKEA remotes that bind to a group only (below).
-2. **Configure Reporting** (ZCL 0x06) per attribute, at most 3 records per
+3. **Configure Reporting** (ZCL 0x06) per attribute, at most 3 records per
    frame so responses fit without fragmentation.
-3. **Read** the initial value of every exposed attribute (≤ 5 per Read).
-4. **IAS Zone enrollment:** write 0x0500/0x0010 IAS_CIE_Address = coordinator
-   IEEE, answer Zone Enroll Request (command 0x01) with Zone Enroll Response
-   (0x00, code 0 success, zone ID allocated per device), and read
-   0x0000 ZoneState / 0x0001 ZoneType.
+4. **Read** the initial value of every exposed attribute (≤ 5 per Read).
 5. **Poll Control** (0x0020): bind, write 0x0000 Check-in Interval if a
    definition asks. Endpoint 1 advertises the Poll Control client. Answer
    Check-in before sending queued work. Request fast polling for up to 10 s
