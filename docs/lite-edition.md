@@ -682,8 +682,8 @@ kind of memory at a time, each cut's freed bytes counted:
 
 | Kind, bytes (32-bit) | ZNP | EZSP | ZRHP | Per device | |
 |---|---:|---:|---:|---:|---|
-| App started (no device) | 16 836 | 17 842 | 25 022 | | fixed |
-| **30 devices, all of it** | 101 185 | 100 854 | 99 428 | **3 314–3 372** | gated |
+| App started (no device) | 16 868 | 17 874 | 25 054 | | fixed |
+| **30 devices, all of it** | 100 069 | 101 048 | 98 558 | **3 285–3 368** | gated |
 | Interview knowledge cache (2 devices) | 1 186 | 1 186 | 1 236 | | budget |
 | Diagnostics frames (1 KiB budget) | 1 005 | 1 005 | 1 005 | | budget |
 | Configure results | 1 920 | 1 920 | 1 920 | 64 | |
@@ -695,14 +695,14 @@ kind of memory at a time, each cut's freed bytes counted:
 | Other device fields | 240 | 240 | 240 | 8 | |
 | Link history (3 h) | 3 328 | 3 328 | 3 328 | 110 | |
 | Passive routes | 1 280 | 1 280 | 1 280 | 42 | |
-| Host store index (`dev/`, `st/`) | 3 195 | 3 195 | 3 127 | 104–106 | |
+| Host store index (`dev/`, `st/`) | 2 325 | 2 325 | 2 257 | 75–77 | the keys as IEEEs |
 | Device shell (`Device`, id, maps, notes) | 14 978 | 14 978 | 14 978 | 499 | |
 | Shared resolutions, dispatch tables | 2 056 | 2 056 | 2 056 | | per model |
 | Shared entity definitions | 31 790 | 31 790 | 31 790 | | per model |
-| Backend, not reached by the cuts | 9 567 | 8 996 | 7 828 | 260–318 | |
+| Backend, not reached by the cuts | 9 321 | 10 060 | 7 828 | 260–335 | |
 
 So per device: **~2.1–2.2 KB** without the budgets and the definitions,
-41–42 heap blocks; the six models' definitions take **~5.6 KB each**
+39–40 heap blocks; the six models' definitions take **~5.6 KB each**
 (33.8 KB), 1.13 KB per device of this mix. A definition fetched on
 demand is decoded again for every device it resolves; its entity
 definitions are still kept once per model: expressions made separately
