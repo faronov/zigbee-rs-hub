@@ -504,9 +504,11 @@ fn the_rtl8201_phy_lowers_and_other_phys_are_refused() {
 
 #[test]
 fn the_t_eth_lites_tf_card_shares_no_driven_line() {
-    // Its MOSI (GPIO13) and SCLK (GPIO14) are the radio's BSL and reset.
+    // XZG's earlier wiring put the radio's reset and BSL on the TF card's
+    // SCLK (GPIO14) and MOSI (GPIO13).
     let d = with_board("lilygo/t-eth-lite.toml", |t| {
-        t.replace("pins = [5, 34]", "pins = [5, 34, 13, 14]")
+        t.replace("reset = { gpio = 33,", "reset = { gpio = 14,")
+            .replace("boot = { gpio = 32,", "boot = { gpio = 13,")
     });
     let errors = errors_of(&d, "t-eth-lite");
     assert!(has(
@@ -516,6 +518,42 @@ fn the_t_eth_lites_tf_card_shares_no_driven_line() {
     assert!(has(
         &errors,
         "GPIO14 of the tf-card (present, not driven) is also a driven line"
+    ));
+    assert!(errors_of(&defs(), "t-eth-lite").is_empty());
+}
+
+#[test]
+fn a_w5500_without_its_reset_line_and_a_clock_out_of_gpio0_lower() {
+    let d = defs();
+    let elite = d.lower(&d.boards["t-eth-elite"]).unwrap();
+    assert_eq!(
+        elite.ethernet,
+        hp::Ethernet::W5500NoReset {
+            pins: [48, 21, 47, 45, 14]
+        }
+    );
+    let lite_s3 = d.lower(&d.boards["t-eth-lite-s3"]).unwrap();
+    assert_eq!(
+        lite_s3.ethernet,
+        hp::Ethernet::W5500 {
+            pins: [10, 12, 11, 9, 13, 14]
+        }
+    );
+    let pro = d.lower(&d.boards["t-poe-pro"]).unwrap();
+    assert!(matches!(
+        pro.ethernet,
+        hp::Ethernet::Rmii {
+            clock: hp::RmiiClock::OutGpio0,
+            ..
+        }
+    ));
+    // The clock out of GPIO0 is a driven line: nothing else may take GPIO0.
+    let d = with_board("lilygo/t-poe-pro.toml", |t| {
+        t.replace("host = { tx = 4,", "host = { tx = 0,")
+    });
+    assert!(has(
+        &errors_of(&d, "t-poe-pro"),
+        "BoardProfile::check: GPIO0 is used twice"
     ));
 }
 

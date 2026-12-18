@@ -1,4 +1,4 @@
-//! zigbee-rs-hub for the LilyGO T-ETH-Lite ESP32 (`docs/lilygo-t-eth-lite.md`):
+//! zigbee-rs-hub for the LilyGO T-ETH-Lite ESP32 (`docs/lilygo-t-eth.md`):
 //! the gateway firmware (`firmware/gateway`, feature `lite-znp`: the ZNP
 //! backend, `hubdata`, the updater; with `catalog-full`, `ota-store` and
 //! `examples`) on the 16 MB safeboot table (`firmware/gw90/partitions.csv`),

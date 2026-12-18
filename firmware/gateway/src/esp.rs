@@ -50,7 +50,7 @@ pub fn strapping_report(board: &BoardProfile) -> Vec<String> {
         .map(|s| match s {
             Strap::FlashVoltage(g) if sdio == SdioVoltage::Strap && phy_power == Some(g) => format!(
                 "GPIO{g} (MTDI) selects the flash/PSRAM voltage at reset (no eFuse override): the Ethernet PHY's \
-                 power, high from the Ethernet start on; it must be low at every reset (docs/lilygo-t-eth-lite.md)"
+                 power, high from the Ethernet start on; it must be low at every reset (docs/lilygo-t-eth.md)"
             ),
             Strap::FlashVoltage(g) if sdio == SdioVoltage::Strap => format!(
                 "GPIO{g} (MTDI) selects the flash/PSRAM voltage at reset (no eFuse override): driven low from \

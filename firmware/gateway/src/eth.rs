@@ -60,6 +60,7 @@ pub type RmiiPins = (Gpio19<'static>, Gpio21<'static>, Gpio22<'static>, Gpio25<'
 enum ClockPin {
     In0(Gpio0<'static>),
     Out17(Gpio17<'static>),
+    Out0(Gpio0<'static>),
 }
 
 /// The running driver: the EMAC driver and its interface, joined by
@@ -134,6 +135,7 @@ impl EthParts {
                 let clk = match clock {
                     RmiiClock::InGpio0 => ClockPin::In0(gpio0),
                     RmiiClock::OutGpio17 => ClockPin::Out17(gpio17),
+                    RmiiClock::OutGpio0 => ClockPin::Out0(gpio0),
                 };
                 Some(Self { mac, pins, clk, mdc, mdio, phy_addr, power, reset, phy })
             }
@@ -195,6 +197,7 @@ pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, 
             match parts.clk {
                 ClockPin::In0(p) => RmiiClockConfig::Input(p),
                 ClockPin::Out17(p) => RmiiClockConfig::OutputInvertedGpio17(p),
+                ClockPin::Out0(p) => RmiiClockConfig::OutputGpio0(p),
             },
             parts.reset.map(|r| unsafe { AnyOutputPin::steal(r.gpio) }),
             chipset,

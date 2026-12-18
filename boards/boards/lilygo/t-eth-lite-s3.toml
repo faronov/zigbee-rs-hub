@@ -2,11 +2,11 @@
 # LilyGO T-ETH-Lite (the ESP32-S3 model): ESP32-S3-WROOM-1 (16 MB flash,
 # 8 MB octal PSRAM), a W5500 on SPI, TF card slot, optional PoE shield,
 # BOOT and RESET buttons. It has no Zigbee radio: an external CC2652 module
-# (Z-Stack ZNP coordinator) goes on its headers. The radio's pins below are
-# a SUGGESTED wiring (no documented one exists): UART1 on GPIO17/18, the
-# pins LilyGO's pinout labels U1 TXD / U1 RXD, reset and BSL on the
-# neighbouring GPIO16/GPIO15 of the same header. No image is built for it:
-# the hub's gateway firmware drives no W5500 yet (docs/lilygo-t-eth-lite.md).
+# (Z-Stack ZNP coordinator) goes on its headers, on the hub's recommended
+# wiring (no other documented one exists): UART1 on GPIO17/18, the pins
+# LilyGO's pinout labels U1 TXD / U1 RXD, reset and BSL on the neighbouring
+# GPIO16/GPIO15 of the same header. No image is built for it: the hub's
+# gateway firmware drives no W5500 yet (docs/lilygo-t-eth.md).
 # hub_core::profile::T_ETH_LITE_S3.
 schema = 1
 id = "t-eth-lite-s3"
@@ -19,7 +19,8 @@ sources = [
   "Xinyuan-LilyGO/LilyGO-T-ETH-Series esphome/lilygo-eth-lite-esp32s3.yaml (060292e3): W5500, clk GPIO10, mosi GPIO12, miso GPIO11, cs GPIO9, interrupt GPIO13",
   "Xinyuan-LilyGO/LilyGO-T-ETH-Series README.md (060292e3): ESP32-S3-WROOM-1, 16 MB flash, 8 MB OPI PSRAM, W5500, optional PoE, no onboard USB-UART",
   "Xinyuan-LilyGO/documentation public/products/t-eth-series/t-eth-lite-s3/index/image/t-eth-lite-s3-pin-en.jpg (1f254ccc): header pins GPIO0-8, 15-21, 38-41, 46, UART0 TXD 43 / RXD 44, U1 TXD 17 / U1 RXD 18 labels, BOOT (IO0) and RESET (EN) buttons",
-  "the radio's wiring is a suggestion (no LilyGO or XZG wiring for this board: xyzroe/XZG dd742192 src/const/hw.cpp, the ESP-IDF docs' board list at 99b36308): ESP32-S3 TX GPIO17 -> module RX, RX GPIO18 <- module TX, reset GPIO16, BSL GPIO15 (DIO_15 active low, Koenkk's builds)",
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series schematic/T-ETH-Lite-ESP32S3.pdf (499e2918, V1.0): W5500 on IO9-IO14; TF card SD_CS IO42 and SPI IO5/IO6/IO7; header P2: IO4, IO5, IO6, IO7, IO15, IO16, IO17, IO18, IO8, IO19, IO20, IO3; header P3 and P4: TXD, RXD, RST, IO0, IO1, IO2, IO41, IO40, IO39, IO38, IO21, IO46, IO48, IO45, IO47; USB on IO19/IO20",
+  "the radio's wiring is the hub's recommendation (no LilyGO or XZG wiring for this board: xyzroe/XZG dd742192 src/const/hw.cpp, the ESP-IDF docs' board list at 99b36308; header pins free of the W5500, PSRAM, the TF card and the buttons, off the strapping pins 0/3/45/46): ESP32-S3 TX GPIO17 -> module RX, RX GPIO18 <- module TX, reset GPIO16, BSL GPIO15 (DIO_15 active low, Koenkk's builds); GPIO15/16 float at reset: 10 kOhm pull-ups to 3V3 on nRESET and DIO_15",
 ]
 
 [host]
@@ -34,13 +35,13 @@ layout = "safeboot-16mb"
 [ncp]
 chip = "cc2652"
 part = "external CC2652 module (CC2652P, CC2652P7, CC2652R, CC2652RB) with a Z-Stack 3.x.0 ZNP coordinator"
-# Suggested wiring (see the sources).
+# The recommended wiring (see the sources).
 reset = { gpio = 16, active = "low", pulse_ms = 100 }
 loader = { kind = "ti-rom", boot = { gpio = 15, active = "low" }, dio = 15, hold_ms = 200 }
 
 [link]
 host_uart = 1
-# Suggested wiring: the pinout's U1 TXD / U1 RXD.
+# The pinout's U1 TXD / U1 RXD.
 host = { tx = 17, rx = 18 }
 protocol = "znp"
 line = { baud = 115200, flow = false }

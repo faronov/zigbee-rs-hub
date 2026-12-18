@@ -46,6 +46,10 @@ board-gw03 = []
 # src/board/lite.rs with that board's profile, its RTL8201 at address 0
 # powered by GPIO12 with its clock into GPIO0, and image name).
 board-teth = []
+# The classic ESP32 build for the LilyGO T-Internet-POE (`zrh-tipoe`, 4 MB:
+# src/board/lite.rs with that board's profile, the HMG-01 Plus's Ethernet
+# wiring, and image name).
+board-tipoe = []
 # The ESP32-S3 build for the SONOFF Zigbee Bridge Pro Gen2 (`zrh-pr2`, 16 MB,
 # octal PSRAM: src/board/s3.rs with that board's image family and board id;
 # tools/build-hub-firmware.sh --layout safeboot-pr2).

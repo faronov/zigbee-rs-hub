@@ -5,11 +5,13 @@
 //! docs/avatto-gw90.md), with the feature `board-gw03` the eWeLink ZB-GW03
 //! (`zrh-gw03`; 4 MB flash, no PSRAM; docs/zb-gw03.md), with the feature
 //! `board-teth` the LilyGO T-ETH-Lite ESP32 (`zrh-teth`; 16 MB flash, its
-//! PSRAM unused here; docs/lilygo-t-eth-lite.md), their pins from the
+//! PSRAM unused here; docs/lilygo-t-eth.md), with `board-tipoe` the LilyGO
+//! T-Internet-POE (`zrh-tipoe`; 4 MB flash, no PSRAM), their pins from the
 //! hub's own board profiles (`hub_core::profile::HMG01_PLUS`,
 //! `AVATTO_GW90`: the same wiring; `ZB_GW03`: the LAN8720 at address 1,
 //! powered by GPIO16, no reset line; `T_ETH_LITE`: an RTL8201 at address 0
-//! powered by GPIO12, its oscillator's clock into GPIO0). An updater each:
+//! powered by GPIO12, its oscillator's clock into GPIO0; `T_INTERNET_POE`:
+//! the HMG-01 Plus's Ethernet wiring). An updater each:
 //! they take their own images only (name and flash size) and report their
 //! own board id.
 //!
@@ -40,7 +42,7 @@ use hub_update::image::Rules;
 use log::{info, warn};
 
 /// The board.
-#[cfg(not(any(feature = "board-gw90", feature = "board-gw03", feature = "board-teth")))]
+#[cfg(not(any(feature = "board-gw90", feature = "board-gw03", feature = "board-teth", feature = "board-tipoe")))]
 const PROFILE: &BoardProfile = &hub_core::profile::HMG01_PLUS;
 #[cfg(feature = "board-gw90")]
 const PROFILE: &BoardProfile = &hub_core::profile::AVATTO_GW90;
@@ -48,12 +50,14 @@ const PROFILE: &BoardProfile = &hub_core::profile::AVATTO_GW90;
 const PROFILE: &BoardProfile = &hub_core::profile::ZB_GW03;
 #[cfg(feature = "board-teth")]
 const PROFILE: &BoardProfile = &hub_core::profile::T_ETH_LITE;
+#[cfg(feature = "board-tipoe")]
+const PROFILE: &BoardProfile = &hub_core::profile::T_INTERNET_POE;
 
 /// The lite hub's settings in NVS (Wi-Fi, the API token).
 pub const SETTINGS_NS: &str = "zrh";
 
 /// The release manifest's board id (`zrh-lite`, `zrh-gw90`, `zrh-gw03`,
-/// `zrh-teth`;
+/// `zrh-teth`, `zrh-tipoe`;
 /// `hmg01-plus-znp` comes from the hub's request or last good release).
 pub const BOARD: &str = PROFILE.id;
 
@@ -119,9 +123,10 @@ pub fn board(known: Option<&str>) -> String {
 /// `zrh-lite-znp` image for 4 MB flash (no PSRAM build marker: the lite
 /// edition has one build per backend); on the GW90-TI a `zrh-gw90` image
 /// for 16 MB (header code 4), on the ZB-GW03 a `zrh-gw03` image for 4 MB,
-/// on the T-ETH-Lite a `zrh-teth` image for 16 MB.
+/// on the T-ETH-Lite a `zrh-teth` image for 16 MB, on the T-Internet-POE a
+/// `zrh-tipoe` image for 4 MB.
 pub fn rules() -> Rules {
-    #[cfg(not(any(feature = "board-gw90", feature = "board-gw03", feature = "board-teth")))]
+    #[cfg(not(any(feature = "board-gw90", feature = "board-gw03", feature = "board-teth", feature = "board-tipoe")))]
     let (image, flash_size) = ("zrh-lite-", 2);
     #[cfg(feature = "board-gw90")]
     let (image, flash_size) = ("zrh-gw90-", 4);
@@ -129,6 +134,8 @@ pub fn rules() -> Rules {
     let (image, flash_size) = ("zrh-gw03-", 2);
     #[cfg(feature = "board-teth")]
     let (image, flash_size) = ("zrh-teth-", 4);
+    #[cfg(feature = "board-tipoe")]
+    let (image, flash_size) = ("zrh-tipoe-", 2);
     Rules { image, chip: chip::ESP32, flash_size: Some(flash_size), needle: None }
 }
 
@@ -185,6 +192,7 @@ fn eth(w: Wired, sys_loop: EspSystemEventLoop) -> Result<BlockingEth<EspEth<'sta
         match clock {
             RmiiClock::InGpio0 => RmiiClockConfig::Input(w.gpio0),
             RmiiClock::OutGpio17 => RmiiClockConfig::OutputInvertedGpio17(w.gpio17),
+            RmiiClock::OutGpio0 => RmiiClockConfig::OutputGpio0(w.gpio0),
         },
         reset.map(|r| unsafe { AnyOutputPin::steal(r.gpio) }),
         chipset,

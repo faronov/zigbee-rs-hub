@@ -314,7 +314,7 @@ fn command(words: &[&str]) -> String {
         ["board", "set", kv @ ..] => {
             let text = kv.join(" ");
             // Checked against the shipped profile, as the next boot applies it.
-            let mut b = hub_core::profile::by_id(board().id).copied().unwrap_or(*board());
+            let mut b = crate::SHIPPED.get().map_or(*board(), |p| **p);
             match b.apply(&text) {
                 Ok(()) => stored(settings::set("board", Some(&text)), "stored; applied at the next boot (`restart`)"),
                 Err(e) => format!("error: {e}\r\n"),

@@ -419,7 +419,9 @@ pub enum Ethernet {
         miso: u8,
         cs: u8,
         int: u8,
-        reset: u8,
+        /// RSTn, where the host drives it.
+        #[serde(default)]
+        reset: Option<u8>,
     },
 }
 
@@ -438,6 +440,8 @@ pub enum RmiiClock {
     InGpio0,
     /// From the ESP32's APLL out on GPIO17.
     OutGpio17,
+    /// From the ESP32's APLL out on GPIO0.
+    OutGpio0,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
