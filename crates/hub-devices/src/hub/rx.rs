@@ -440,18 +440,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                     }
                     cl::IAS_ZONE if h.direction == Direction::ServerToClient && cmd == 0x01 => {
                         needs_default_rsp = false;
-                        let zone_id = self.zone_id(id);
-                        let f = ZclFrame {
-                            header: ZclHeader {
-                                frame_type: FrameType::Cluster,
-                                mfr: None,
-                                direction: Direction::ClientToServer,
-                                disable_default_response: true,
-                                tsn: h.tsn,
-                                cmd: 0x00,
-                            },
-                            payload: vec![0x00, zone_id],
-                        };
+                        let zone = self.zone_id(id, ep);
+                        let f = Self::enroll_rsp(h.tsn, zone);
                         self.send_zcl(id, ep, cl::IAS_ZONE, f, Purpose::None, now);
                         true
                     }
@@ -495,11 +485,64 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
-    pub(crate) fn zone_id(&self, id: &str) -> u8 {
-        self.devices
-            .keys()
-            .position(|k| k == id)
-            .map_or(0, |p| (p % 254) as u8)
+    /// The IAS zone ID of zone endpoint `ep` of `id` (ZCL 8.2, Zone
+    /// Enroll Response): the one assigned before, else the lowest one
+    /// (0x00–0xFE) no other zone of the hub has, kept with the device (its
+    /// record; freed when it is removed). `None`: every ID is taken.
+    pub(crate) fn zone_id(&mut self, id: &str, ep: u8) -> Option<u8> {
+        let d = self.devices.get(id)?;
+        if let Some(&(_, z)) = d.cold.zones.iter().find(|z| z.0 == ep) {
+            return Some(z);
+        }
+        let mut used = [false; 0xFF];
+        for z in self.devices.values().flat_map(|d| d.cold.zones.iter()) {
+            if let Some(u) = used.get_mut(usize::from(z.1)) {
+                *u = true;
+            }
+        }
+        let z = u8::try_from(used.iter().position(|u| !u)?).ok()?;
+        self.devices.get_mut(id)?.cold.zones.push((ep, z));
+        self.updated(id);
+        Some(z)
+    }
+
+    /// Zone IDs for the IAS zone endpoints of every device that has none
+    /// yet (devices paired before IDs were kept): after the records are
+    /// loaded, so that an ID one of them holds is not handed out again.
+    pub fn assign_zones(&mut self) {
+        let missing: Vec<(String, u8)> = self
+            .devices
+            .iter()
+            .flat_map(|(id, d)| {
+                d.ident()
+                    .eps()
+                    .filter(|e| e.has(Ep::IAS) && !d.cold.zones.iter().any(|z| z.0 == e.ep))
+                    .map(|e| (id.clone(), e.ep))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for (id, ep) in missing {
+            self.zone_id(&id, ep);
+        }
+    }
+
+    /// Zone Enroll Response (client → server, no Default Response): `zone`
+    /// with success, or Too Many Zones (0x03) with the invalid ID 0xFF.
+    pub(crate) fn enroll_rsp(tsn: u8, zone: Option<u8>) -> ZclFrame {
+        ZclFrame {
+            header: ZclHeader {
+                frame_type: FrameType::Cluster,
+                mfr: None,
+                direction: Direction::ClientToServer,
+                disable_default_response: true,
+                tsn,
+                cmd: 0x00,
+            },
+            payload: match zone {
+                Some(z) => vec![0x00, z],
+                None => vec![0x03, 0xFF],
+            },
+        }
     }
 
     /// A frame from an endpoint of a device whose endpoint list the

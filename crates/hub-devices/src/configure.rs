@@ -834,19 +834,17 @@ impl<T: ZigbeeTransport> Hub<T> {
                         self.configure_result(id, &key, false, "NO_CIE_ADDRESS".into(), now);
                         continue;
                     }
-                    let f = ZclFrame {
-                        header: zf::ZclHeader {
-                            frame_type: FrameType::Cluster,
-                            mfr: None,
-                            direction: zf::Direction::ClientToServer,
-                            disable_default_response: true,
-                            tsn: self.next_zcl_tsn(),
-                            cmd: 0x00,
-                        },
-                        payload: vec![0x00, self.zone_id(id)],
-                    };
+                    let zone = self.zone_id(id, ep);
+                    let f = Self::enroll_rsp(self.next_zcl_tsn(), zone);
                     self.send_zcl(id, ep, cl::IAS_ZONE, f, Purpose::None, now);
-                    self.configure_result(id, &key, true, "SENT".into(), now);
+                    // Too Many Zones is not tried again before the zone
+                    // joins again after a leave or a reconfigure.
+                    let status = if zone.is_some() {
+                        "SENT"
+                    } else {
+                        "TOO_MANY_ZONES"
+                    };
+                    self.configure_result(id, &key, true, status.into(), now);
                     continue;
                 }
                 OpKind::Group { .. } if self.group_table_full => {

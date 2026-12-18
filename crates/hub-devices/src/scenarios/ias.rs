@@ -129,7 +129,12 @@ fn a_zone_that_waits_for_its_enrollment_is_enrolled_first() {
         assert!(s.binds.contains(&(1, c)), "bind {c:04x}");
     }
     let uid = format!("{ID}:1:occupancy");
-    assert!(keys(&hub, ID).contains(&"1:occupancy".to_string()));
+    let k = keys(&hub, ID);
+    assert!(k.contains(&"1:occupancy".to_string()), "{k:?}");
+    // The definition's occupancy is the zone's alarm: no generic `motion`
+    // beside it; tamper and battery low stay.
+    assert!(!k.contains(&"1:motion".to_string()), "{k:?}");
+    assert!(k.contains(&"1:tamper".to_string()) && k.contains(&"1:battery_low".to_string()));
     // Zone Status Change Notification: Alarm2.
     let n = sim.dev(MOTION).zcl(
         1,
@@ -276,4 +281,194 @@ fn a_zone_that_left_during_its_configure_is_enrolled_at_once() {
         hub.device(ID).unwrap().interview,
         crate::device::InterviewStep::Done
     );
+}
+
+/// A contact sensor: one IAS zone that asks to be enrolled.
+fn door(ieee: u64, nwk: u16) -> SimDevice {
+    SimDevice::new(ieee, nwk, LogicalType::EndDevice, false, 0x1234)
+        .endpoint(1, 0x0104, 0x0402, &[0x0000, 0x0001, 0x0500], &[])
+        .basic("ACME", "Door-1", 0x03)
+        .attr(1, 0x0500, 0x0000, TypedValue::uint(ZclType::ENUM8, 0))
+        .attr(1, 0x0500, 0x0001, TypedValue::uint(ZclType::ENUM16, 0x0015))
+        .attr(1, 0x0500, 0x0002, TypedValue::uint(ZclType::MAP16, 0))
+}
+
+/// What the hub answers a Zone Enroll Request of `ieee`'s endpoint `ep`:
+/// `(status, zone ID)`.
+fn enroll_request(
+    hub: &mut Hub<MockTransport>,
+    sim: &mut Sim,
+    ieee: u64,
+    ep: u8,
+    t: u64,
+) -> (u8, u8) {
+    hub.transport.take();
+    let req = sim.dev(ieee).zcl(
+        ep,
+        0x0500,
+        crate::zcl::FrameType::Cluster,
+        None,
+        0x30,
+        0x01,
+        vec![0x15, 0x00, 0x34, 0x12],
+    );
+    hub.on_aps_indication(req, t);
+    let a = hub
+        .transport
+        .aps()
+        .into_iter()
+        .find(|a| a.cluster == 0x0500 && a.dst_ep == ep && enroll_rsp(a))
+        .cloned()
+        .expect("Zone Enroll Response");
+    (a.payload[3], a.payload[4])
+}
+
+fn zone_of(sim: &mut Sim, ieee: u64, ep: u8) -> u8 {
+    match sim.dev(ieee).attrs.get(&(ep, 0x0500, 0x0011, None)) {
+        Some(TypedValue {
+            value: crate::zcl::ZclValue::Uint(z),
+            ..
+        }) => *z as u8,
+        v => panic!("zone ID {v:?}"),
+    }
+}
+
+/// Issue #345: every zone endpoint has its own zone ID, unique among the
+/// hub's zones and stable: the auto-enroll and a Zone Enroll Request give
+/// the same one, other devices joining or being removed do not move it,
+/// a removed zone's ID is free again, and every ID taken answers Too Many
+/// Zones with the invalid ID.
+#[test]
+fn zone_ids_are_unique_and_stable() {
+    const A: u64 = 0x0015_8d00_0000_0a01;
+    const B: u64 = 0x0015_8d00_0000_0b01;
+    const C: u64 = 0x0015_8d00_0000_0c01;
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    // Two zone endpoints on one device, and two other zones.
+    let two = motion().endpoint(3, 0x0104, 0x0402, &[0x0000, 0x0500], &[]);
+    sim.devices.extend([two, door(A, 0x0A01), door(B, 0x0B01)]);
+    for (i, ieee) in [MOTION, A, B].into_iter().enumerate() {
+        sim.join(&mut hub, ieee, T0 + i as u64 * 1000);
+    }
+    let ids = [
+        zone_of(&mut sim, MOTION, 1),
+        zone_of(&mut sim, MOTION, 3),
+        zone_of(&mut sim, A, 1),
+        zone_of(&mut sim, B, 1),
+    ];
+    let mut u = ids.to_vec();
+    u.sort_unstable();
+    u.dedup();
+    assert_eq!(u.len(), 4, "{ids:?}");
+    let b = ids[3];
+    assert_eq!(
+        enroll_request(&mut hub, &mut sim, B, 1, T0 + 10_000),
+        (0x00, b)
+    );
+    // A removed zone frees its ID; nothing else moves.
+    hub.forget_device("zb:00158d0000000a01");
+    let mut sim2 = Sim::default();
+    sim2.devices.push(door(C, 0x0C01));
+    sim2.join(&mut hub, C, T0 + 20_000);
+    assert_eq!(zone_of(&mut sim2, C, 1), ids[2], "A's ID again");
+    assert_eq!(
+        enroll_request(&mut hub, &mut sim, B, 1, T0 + 30_000),
+        (0x00, b)
+    );
+    assert_eq!(
+        enroll_request(&mut hub, &mut sim, MOTION, 3, T0 + 30_000),
+        (0x00, ids[1])
+    );
+    // Every ID taken (C holds all those the two-zone device does not).
+    hub.device_mut(&format!("zb:{B:016x}"))
+        .unwrap()
+        .cold
+        .zones
+        .clear();
+    hub.device_mut("zb:00158d0000000c01").unwrap().cold.zones = (0..=0xFEu8)
+        .filter(|z| ![ids[0], ids[1]].contains(z))
+        .map(|z| (z, z))
+        .collect();
+    assert_eq!(
+        enroll_request(&mut hub, &mut sim, B, 1, T0 + 40_000),
+        (0x03, 0xFF)
+    );
+}
+
+/// The zone IDs are kept with the device: in its compact record (as
+/// configure results a build before keeps), restored with it; a record
+/// without them (a build before) gets one when the records are loaded,
+/// and one whose ID another zone holds gets another and is enrolled
+/// again.
+#[test]
+fn zone_ids_survive_a_restart_and_records_without_them_get_one() {
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    sim.devices.push(motion());
+    sim.join(&mut hub, MOTION, T0);
+    let z = zone_of(&mut sim, MOTION, 1);
+    let snap = hub.snapshot_device(ID).unwrap();
+    assert!(
+        snap.configure_done
+            .iter()
+            .any(|(k, v)| k == &format!("zone:1={z}") && *v)
+    );
+    let rec = crate::record::encode(&snap);
+    let restored = crate::record::decode(&rec).unwrap();
+    assert_eq!(restored, snap, "lossless");
+
+    // Restarted: the same ID, also when asked.
+    let mut again = super::hub_with(&[]);
+    again
+        .restore_device(restored.clone(), None, T0 + 1000)
+        .unwrap();
+    again.assign_zones();
+    assert_eq!(again.device(ID).unwrap().cold.zones, vec![(1, z)]);
+    assert_eq!(
+        enroll_request(&mut again, &mut sim, MOTION, 1, T0 + 2000),
+        (0x00, z)
+    );
+
+    // A build before kept none: one on load, kept in the next record.
+    let mut old = restored.clone();
+    old.configure_done.retain(|k, _| !k.starts_with("zone:"));
+    let mut fresh = super::hub_with(&[]);
+    fresh.restore_device(old, None, T0 + 1000).unwrap();
+    assert!(fresh.device(ID).unwrap().cold.zones.is_empty());
+    fresh.assign_zones();
+    assert_eq!(fresh.device(ID).unwrap().cold.zones, vec![(1, 0)]);
+    assert!(
+        fresh
+            .snapshot_device(ID)
+            .unwrap()
+            .configure_done
+            .iter()
+            .any(|(k, _)| k == "zone:1=0")
+    );
+
+    // Another zone of this hub holds the stored ID: another one, and the
+    // auto-enroll goes out again.
+    let mut clash = super::hub_with(&[]);
+    let mut other = sim_door_snapshot();
+    other.configure_done.insert(format!("zone:1={z}"), true);
+    clash.restore_device(other, None, T0).unwrap();
+    clash.restore_device(restored, None, T0 + 1000).unwrap();
+    let d = clash.device(ID).unwrap();
+    assert_ne!(d.cold.zones, vec![(1, z)]);
+    assert_eq!(d.k().configure_done.get("enroll:1"), None, "enrolled again");
+    clash.assign_zones();
+    assert_eq!(clash.device(ID).unwrap().cold.zones.len(), 1);
+}
+
+/// An interviewed contact sensor's snapshot.
+fn sim_door_snapshot() -> crate::persist::DeviceSnapshot {
+    const DOOR: u64 = 0x0015_8d00_0000_0d01;
+    let mut hub = super::hub_with(&[]);
+    let mut sim = Sim::default();
+    sim.devices.push(door(DOOR, 0x0D01));
+    sim.join(&mut hub, DOOR, T0);
+    let mut s = hub.snapshot_device(&format!("zb:{DOOR:016x}")).unwrap();
+    s.configure_done.retain(|k, _| !k.starts_with("zone:"));
+    s
 }

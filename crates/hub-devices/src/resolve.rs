@@ -861,6 +861,24 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
             }
         }
     }
+    // A definition's entity of an IAS zone's ZoneStatus (its occupancy,
+    // contact, alarm …; not tamper or battery low) is the zone's alarm:
+    // the generic one the ZoneType names (`motion` …) would show it twice.
+    let zone_status = |r: &ResolvedEntity| {
+        matches!(&r.def.value.binding, Binding::Zcl(z) if z.cluster == 0x0500 && z.attr == 0x0002)
+            && r.def.key != "tamper"
+            && r.def.key != "battery_low"
+    };
+    let zone_alarms: Vec<u8> = merged
+        .values()
+        .filter(|r| r.source != LayerSource::Generic && zone_status(r))
+        .map(|r| r.ep)
+        .collect();
+    if !zone_alarms.is_empty() {
+        merged.retain(|(ep, _), r| {
+            !(r.source == LayerSource::Generic && zone_alarms.contains(ep) && zone_status(r))
+        });
+    }
     let ep_names: BTreeMap<u8, String> =
         crate::vecmap::btree_map(layers.iter().flat_map(|(d, _)| d.endpoints.clone()));
     let mut entities: Vec<ResolvedEntity> = order

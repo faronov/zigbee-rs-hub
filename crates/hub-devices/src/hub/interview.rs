@@ -125,12 +125,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             // An IAS zone that left the network forgot its CIE address and
             // its enrollment (and leaves again when it is not enrolled):
             // both go out again, first.
-            let reenroll = d.left
-                && d.k()
-                    .fp
-                    .endpoints
-                    .iter()
-                    .any(|e| e.in_clusters.contains(&cl::IAS_ZONE));
+            let reenroll = d.left && d.ident().ep_with(Ep::IAS).is_some();
             if reenroll {
                 d.k_mut()
                     .configure_done

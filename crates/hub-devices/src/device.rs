@@ -1145,6 +1145,10 @@ pub struct DeviceCold {
     pub import_probe_at: Option<Millis>,
     /// Probes sent to it this run (at most `IMPORT_PROBE_TRIES`).
     pub import_probes: u8,
+    /// The IAS zone IDs the hub assigned its zone endpoints, `(ep, zone
+    /// ID)`: unique among the hub's zones, kept with the device
+    /// ([`crate::persist::ZONE_KEY`]).
+    pub zones: Vec<(u8, u8)>,
 }
 
 impl SchemaState {
@@ -1239,6 +1243,7 @@ impl ColdData for DeviceCold {
             && !self.import_contacted
             && self.import_probe_at.is_none()
             && self.import_probes == 0
+            && self.zones.is_empty()
     }
 }
 
