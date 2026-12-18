@@ -195,6 +195,18 @@ c2dc445, хаб 0.5.0: 2 647 952 и 2 606 416 B). Знания устройст�
 `.dram0.data` 15 944 B, `.dram0.bss` 16 656 B, код IRAM 95 147 B
 (`zrh-slzb06`: 16 680 / 17 376 / 95 307).
 
+После 0.7.1 образы lite (`zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`,
+`zrh-gw03`, `zrh-gw90`) собираются без мест паник Rust
+(`-Zlocation-detail=none` в `.cargo/config.toml` каждого крейта, от 52 до
+63 KB на образ) и, кроме `zrh-gw90` (16 MB), без имён ошибок ESP-IDF
+(`CONFIG_ESP_ERR_TO_NAME_LOOKUP=n` в `firmware/lite/sdkconfig.defaults`,
+около 7 KB). Тогда паника в отчёте о сбое не называет файл и строку, а
+ошибки ESP-IDF выводятся кодами в hex
+([crash-reports.md](crash-reports.ru.md)). Задание CI `size-summary`
+показывает для каждого образа байты приложения, запас и владельцев,
+изменившихся сильнее всего относительно базы, — в сводке задания и в
+pull request.
+
 ZRHP против ZNP (байты образа по владельцам, `tools/size-report.py`): образ
 ZNP **на 42 128 B меньше**.
 

@@ -754,7 +754,8 @@ insertion sort, same order) instead of 8 copies of std's sort (−25 KB). Not us
 4 KiB stack buffer: the app thread needed 13 KB more stack, and two
 start-ups crashed on the hardware), `panic_immediate_abort` (~250 KB, no panic
 messages) and `-Zlocation-detail=none` (−57 KB, panics without file and
-line). ESP-IDF's C `assert` is silent
+line; used after 0.7.1 in every `tbr-hub` image and the lite edition's,
+[crash-reports.md](crash-reports.md)). ESP-IDF's C `assert` is silent
 (`CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT`: −49 KB flash, −5 KB
 internal RAM): a failed one aborts at its PC without the expression and
 file; the UART0 backtrace and the core dump still locate it with the ELF.

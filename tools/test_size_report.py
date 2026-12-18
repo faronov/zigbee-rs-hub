@@ -1,5 +1,7 @@
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
 
 
@@ -40,6 +42,48 @@ class SizeReportTests(unittest.TestCase):
         counted = list(report.accounted_symbols(symbols))
         self.assertEqual(sum(row[0] for row in counted), 17)
         self.assertEqual(next(row[0] for row in counted if row[1] == "c"), 2)
+
+    def test_the_chip_comes_from_the_build_then_the_nm(self):
+        self.assertEqual(report.chip_of("IDF_TARGET:STRING=esp32\nOTHER:BOOL=ON\n", "xtensa-esp32s3-elf-nm"), "esp32")
+        self.assertEqual(report.chip_of("", "/x/bin/xtensa-esp32-elf-nm"), "esp32")
+        self.assertEqual(report.chip_of("", "riscv32-esp32s31-elf-nm"), "esp32s31")
+        self.assertEqual(report.chip_of("", "nm"), "esp32s3")
+
+    def test_compare_lists_bytes_headroom_and_the_owners_that_moved(self):
+        base = {"zrh-lite": report.record("zrh-lite", 2_800_000, 2_949_120, 0,
+                                          {"rust hub_app": 900_000, "rust core": 120_000, "esp_common": 7_800}, "esp32"),
+                "tbr-hub-4mb": report.record("tbr-hub-4mb", 3_000_000, 3_014_656, 65_536, {"rust std": 10}, "esp32s3")}
+        head = {"zrh-lite": report.record("zrh-lite", 2_740_000, 2_949_120, 0,
+                                          {"rust hub_app": 880_000, "rust core": 120_000, "esp_common": 100,
+                                           "rust hub_core": 300}, "esp32"),
+                "tbr-hub-4mb": report.record("tbr-hub-4mb", 2_960_000, 3_014_656, 65_536, {"rust std": 10}, "esp32s3"),
+                "zrh-new": report.record("zrh-new", 1_000, 6_291_456, 0, {}, "esp32")}
+        md = report.compare(base, head, owners=2, base_label="main")
+        self.assertIn("| zrh-lite | 2,800,000 | 2,740,000 | -60,000 | 2,949,120 | 0 | 209,120 | 209,120 |", md)
+        # Below its reserve: the margin in bold.
+        self.assertIn("| tbr-hub-4mb | 3,000,000 | 2,960,000 | -40,000 | 3,014,656 | 65,536 | 54,656 | **-10,880** |", md)
+        self.assertIn("| zrh-new | — | 1,000 |  | 6,291,456 | 0 | 6,290,456 | 6,290,456 |", md)
+        # The two largest owner changes, unchanged owners left out.
+        self.assertIn("| rust hub_app | 900,000 | 880,000 | -20,000 |", md)
+        self.assertIn("| esp_common | 7,800 | 100 | -7,700 |", md)
+        self.assertNotIn("rust hub_core", md)
+        self.assertNotIn("tbr-hub-4mb: owners", md)
+
+    def test_compare_without_a_base_or_a_head_image(self):
+        r = report.record("zrh-gw90", 2_000_000, 6_291_456, 0, {"rust hub_app": 1}, "esp32")
+        md = report.compare({}, {"zrh-gw90": r}, base_label="main")
+        self.assertIn("| zrh-gw90 | — | 2,000,000 |", md)
+        self.assertIn("No size records of main", md)
+        self.assertIn("| zrh-gw90 | 2,000,000 | (not built) |", report.compare({"zrh-gw90": r}, {"zrh-lite": r | {"image": "zrh-lite"}}))
+
+    def test_records_round_trip_through_a_directory(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as d:
+            r = report.record("zrh-lite", 5, 10, 0, {"a": 1, "b": 0}, "esp32")
+            self.assertEqual(r["owners"], {"a": 1})
+            (Path(d) / "zrh-lite.json").write_text(json.dumps(r))
+            (Path(d) / "junk.json").write_text("not json")
+            self.assertEqual(report.load_records(d), {"zrh-lite": r})
+            self.assertEqual(report.load_records(None), {})
 
 
 if __name__ == "__main__":

@@ -32,6 +32,8 @@
 //! - [`tibsl`]: the TI CC13xx/CC26xx ROM serial bootloader: packets, a
 //!   session, the radio's flash written from a stream with its CCFG
 //!   checked first and written last (the lite edition's CC2652 radios).
+//! - [`errtext`]: ESP-IDF error codes as hex text, for the images built
+//!   without ESP-IDF's error name table.
 //! - [`rgmii`]: the ESP32-S31's RGMII TX clock against its PSRAM speed
 //!   (both on the MPLL): the check firmware/s31hub's build runs.
 //! - `zrhp` (feature `zrhp`): re-export of the `zigbee-zrhp` protocol crate.
@@ -47,6 +49,7 @@ pub use zigbee_zrhp as zrhp;
 pub mod board;
 pub mod dns;
 pub mod entropy;
+pub mod errtext;
 pub mod espimage;
 pub mod esprom;
 pub mod gecko;

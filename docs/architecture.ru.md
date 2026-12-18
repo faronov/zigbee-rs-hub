@@ -1,5 +1,5 @@
 [English](architecture.md) | **Русский**
-<!-- source: architecture.md sha256:0ac2cf1b2f18 -->
+<!-- source: architecture.md sha256:3078d4f6c1ad -->
 
 # Архитектура и заметки разработчика
 
@@ -782,7 +782,9 @@ httpd с парсером 22 КБ, TinyUSB 13 КБ) и 0,43 МБ констан�
 стабильная сортировка встраивается в каждый вызывающий код с буфером 4 КиБ на
 стеке: потоку приложения понадобилось на 13 КБ больше стека, и на железе два
 старта завершились сбоем), `panic_immediate_abort` (~250 КБ, нет сообщений
-паники) и `-Zlocation-detail=none` (−57 КБ, паника без файла и строки).
+паники) и `-Zlocation-detail=none` (−57 КБ, паника без файла и строки;
+после 0.7.1 используется во всех образах `tbr-hub` и в образах lite,
+[crash-reports.md](crash-reports.ru.md)).
 C-`assert` ESP-IDF «тихий» (`CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT`:
 −49 КБ флеша, −5 КБ внутренней ОЗУ): сработавший вызывает abort на своём PC
 без выражения и файла; бэктрейс на UART0 и core dump по-прежнему находят

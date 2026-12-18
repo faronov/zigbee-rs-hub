@@ -273,11 +273,14 @@ class LiteImageTests(unittest.TestCase):
                 release_images.check_lite_app(image, firmware, "0.5.0")
 
     def test_sdkconfig_without_psram_with_tls_off_4_mb_and_rollback(self):
-        good = 'CONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE="4MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n'
+        good = ('CONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE="4MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n'
+                "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set\n")
         release_images.check_lite_sdkconfig(good)
         for bad in (good + "CONFIG_SPIRAM=y\n", good.replace("4MB", "16MB"), good.replace("TLS_DISABLED=y", "TLS_DISABLED=n"),
                     # The gateway's default: an update's trial never ends in the updater.
-                    good.replace("ROLLBACK_ENABLE=y", "ROLLBACK_ENABLE=n")):
+                    good.replace("ROLLBACK_ENABLE=y", "ROLLBACK_ENABLE=n"),
+                    # ESP-IDF's error name table (about 7 KB).
+                    good.replace("# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set", "CONFIG_ESP_ERR_TO_NAME_LOOKUP=y")):
             with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
                 release_images.check_lite_sdkconfig(bad)
 
@@ -326,7 +329,7 @@ class LiteImageTests(unittest.TestCase):
 class ZbbpImageTests(unittest.TestCase):
     GOOD = ("CONFIG_SPIRAM=y\nCONFIG_SPIRAM_IGNORE_NOTFOUND=y\nCONFIG_D0WD_PSRAM_CS_IO=18\nCONFIG_D0WD_PSRAM_CLK_IO=5\n"
             "CONFIG_ESP32_REV_MIN_FULL=300\nCONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE=\"4MB\"\n"
-            "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n")
+            "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set\n")
 
     def test_sdkconfig_with_psram_on_the_boards_pins_and_revision_3(self):
         release_images.check_zbbp_sdkconfig(self.GOOD)
@@ -335,7 +338,8 @@ class ZbbpImageTests(unittest.TestCase):
                     self.GOOD.replace("CS_IO=18", "CS_IO=16"), self.GOOD.replace("CLK_IO=5", "CLK_IO=17"),
                     # Older chips: the PSRAM cache workaround would be built in.
                     self.GOOD.replace("REV_MIN_FULL=300", "REV_MIN_FULL=0"),
-                    self.GOOD.replace("ROLLBACK_ENABLE=y", "ROLLBACK_ENABLE=n"), self.GOOD.replace("4MB", "16MB")):
+                    self.GOOD.replace("ROLLBACK_ENABLE=y", "ROLLBACK_ENABLE=n"), self.GOOD.replace("4MB", "16MB"),
+                    self.GOOD.replace("# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set", "CONFIG_ESP_ERR_TO_NAME_LOOKUP=y")):
             with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
                 release_images.check_zbbp_sdkconfig(bad)
 
@@ -385,14 +389,16 @@ class ZbbpImageTests(unittest.TestCase):
 
 class Gw90ImageTests(unittest.TestCase):
     GOOD = ('CONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE="16MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n'
-            "CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y\n# CONFIG_SPIRAM is not set\n")
+            "CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y\n# CONFIG_SPIRAM is not set\nCONFIG_ESP_ERR_TO_NAME_LOOKUP=y\n")
 
     def test_sdkconfig_without_psram_16_mb_with_rollback_and_the_setup_access_point(self):
         release_images.check_gw90_sdkconfig(self.GOOD)
         for bad in (self.GOOD + "CONFIG_SPIRAM=y\n", self.GOOD.replace("16MB", "4MB"),
                     self.GOOD.replace("TLS_DISABLED=y", "TLS_DISABLED=n"),
                     self.GOOD.replace("ROLLBACK_ENABLE=y", "ROLLBACK_ENABLE=n"),
-                    self.GOOD.replace("SOFTAP_SUPPORT=y", "SOFTAP_SUPPORT=n")):
+                    self.GOOD.replace("SOFTAP_SUPPORT=y", "SOFTAP_SUPPORT=n"),
+                    # The 16 MB image keeps ESP-IDF's error names (the lite defaults leave them out).
+                    self.GOOD.replace("CONFIG_ESP_ERR_TO_NAME_LOOKUP=y", "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set")):
             with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
                 release_images.check_gw90_sdkconfig(bad)
 
@@ -811,7 +817,8 @@ class Gw03ImageTests(unittest.TestCase):
 
 class S3Mg21ImageTests(unittest.TestCase):
     GOOD = ('CONFIG_SPIRAM=y\nCONFIG_SPIRAM_MODE_QUAD=y\nCONFIG_SPIRAM_IGNORE_NOTFOUND=y\nCONFIG_MBEDTLS_TLS_DISABLED=y\n'
-            'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\nCONFIG_ESP_CONSOLE_UART_DEFAULT=y\n')
+            'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\nCONFIG_ESP_CONSOLE_UART_DEFAULT=y\n'
+            '# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set\n')
 
     def test_entry_is_installed_with_an_erase_and_gated_as_untested(self):
         parts = release_images.partitions(release_images.ROOT / release_images.S3MG21_CSV)

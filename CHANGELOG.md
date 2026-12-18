@@ -104,6 +104,20 @@ install instructions and the list of merged pull requests. A pre-release
   The rest is the stack's per-pass work with 2 ms receive slices (see
   docs/esp32-s31.md). The console's `radio` shows the radio's wake-ups. No
   change to the API.
+- **More flash headroom in the constrained images: no panic locations, no
+  ESP-IDF error names.** `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`,
+  `zrh-gw90` and every `tbr-hub` image (4 MB, 8 MB, `zrh-pr2`) are built
+  without Rust panic locations (`-Zlocation-detail=none`, as `zrh-gw03` and
+  `zrh-s3-mg21`), about 52 to 63 KB less per image. A crash report's
+  `panic` then reads `panicked at <redacted>:0:0` with its message: the
+  message, the backtrace and the release's ELF archive still locate it
+  ([docs/crash-reports.md](docs/crash-reports.md)). The 4 MB images
+  (`zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw03`, `zrh-s3-mg21`, the
+  4 MB `tbr-hub` images) also leave out ESP-IDF's table of error names
+  (about 7 KB): ESP-IDF errors show as hex codes in logs and error texts
+  (`0x105` instead of `ESP_ERR_NOT_FOUND`, `-0x1` for `ESP_FAIL`), not as
+  `UNKNOWN ERROR`. The 8 MB and 16 MB images keep the names. No change to
+  the API.
 ### Fixes
 
 - **A battery scene switch is buttons, not switches.** A Tuya TS0044

@@ -889,12 +889,12 @@ def dongle_entry(version: str, parts: dict[str, tuple[int, int]], app: dict, ota
 
 def check_lite_sdkconfig(text: str) -> None:
     """The lite ESP-IDF build: no PSRAM, no TLS, 4 MB flash, a bootloader with app rollback (the
-    updater's trial; as ci.yml checks)."""
+    updater's trial; as ci.yml checks), no ESP-IDF error name table (codes as hex)."""
     lines = set(text.splitlines())
     if "CONFIG_SPIRAM=y" in lines:
         raise ReleaseError("PSRAM support in the lite build")
     for want in ("CONFIG_MBEDTLS_TLS_DISABLED=y", 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"',
-                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y"):
+                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set"):
         if want not in lines:
             raise ReleaseError(f"the lite build's sdkconfig lacks {want}")
 
@@ -1082,12 +1082,12 @@ def build_lite(version: str, out: Path, target: str | None = None) -> tuple[list
 
 def check_zbbp_sdkconfig(text: str) -> None:
     """The Zigbee Bridge Pro's ESP-IDF build: PSRAM support (found or not) on its pins, chip revision 3,
-    no TLS, 4 MB flash, a bootloader with app rollback."""
+    no TLS, 4 MB flash, a bootloader with app rollback, no ESP-IDF error name table."""
     lines = set(text.splitlines())
     for want in ("CONFIG_SPIRAM=y", "CONFIG_SPIRAM_IGNORE_NOTFOUND=y", "CONFIG_D0WD_PSRAM_CS_IO=18",
                  "CONFIG_D0WD_PSRAM_CLK_IO=5", f"CONFIG_ESP32_REV_MIN_FULL={ZBBP_MIN_REV_FULL}",
                  "CONFIG_MBEDTLS_TLS_DISABLED=y", 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"',
-                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y"):
+                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set"):
         if want not in lines:
             raise ReleaseError(f"the zrh-zbbp build's sdkconfig lacks {want}")
 
@@ -1242,12 +1242,14 @@ def build_zbbp(version: str, out: Path, target: str | None = None) -> tuple[dict
 
 def check_gw90_sdkconfig(text: str) -> None:
     """The GW90-TI's ESP-IDF build: no PSRAM (its in-package PSRAM's chip select is the radio's reset), no
-    TLS, 16 MB flash, a bootloader with app rollback, the setup access point's soft-AP."""
+    TLS, 16 MB flash, a bootloader with app rollback, the setup access point's soft-AP, ESP-IDF's error
+    names (the 4 MB lite images leave them out)."""
     lines = set(text.splitlines())
     if "CONFIG_SPIRAM=y" in lines:
         raise ReleaseError("PSRAM support in the zrh-gw90 build (GPIO16, the PSRAM's chip select, is the radio's reset)")
     for want in ("CONFIG_MBEDTLS_TLS_DISABLED=y", 'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"',
-                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y"):
+                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y",
+                 "CONFIG_ESP_ERR_TO_NAME_LOOKUP=y"):
         if want not in lines:
             raise ReleaseError(f"the zrh-gw90 build's sdkconfig lacks {want}")
 
@@ -1546,11 +1548,13 @@ def build_gw03(version: str, out: Path, target: str | None = None) -> tuple[dict
 
 def check_s3mg21_sdkconfig(text: str) -> None:
     """The Egony S3-MG21's ESP-IDF build: quad PSRAM support (found or not), no TLS, 4 MB flash, a bootloader
-    with app rollback (the updater's trial), the console on UART0 (the V5LAN's CH340C)."""
+    with app rollback (the updater's trial), the console on UART0 (the V5LAN's CH340C), no ESP-IDF error
+    name table."""
     lines = set(text.splitlines())
     for want in ("CONFIG_SPIRAM=y", "CONFIG_SPIRAM_MODE_QUAD=y", "CONFIG_SPIRAM_IGNORE_NOTFOUND=y",
                  "CONFIG_MBEDTLS_TLS_DISABLED=y", 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"',
-                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_ESP_CONSOLE_UART_DEFAULT=y"):
+                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_ESP_CONSOLE_UART_DEFAULT=y",
+                 "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set"):
         if want not in lines:
             raise ReleaseError(f"the zrh-s3-mg21 build's sdkconfig lacks {want}")
 

@@ -51,9 +51,11 @@ fn free_data_mapping() -> Option<usize> {
     (err == sys::ESP_OK).then_some(len)
 }
 
+/// `ESP_ERR_NO_MEM (0x101)`; the code alone without ESP-IDF's name table
+/// (`errname`: `0x101`).
 fn err_name(err: sys::esp_err_t) -> String {
-    let name = unsafe { CStr::from_ptr(sys::esp_err_to_name(err)) };
-    format!("{} (0x{err:X})", name.to_string_lossy())
+    let name = unsafe { CStr::from_ptr(sys::esp_err_to_name(err)) }.to_string_lossy();
+    if name.contains("0x") { name.into_owned() } else { format!("{name} (0x{err:X})") }
 }
 
 impl HubData {

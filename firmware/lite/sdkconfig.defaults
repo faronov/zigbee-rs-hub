@@ -66,4 +66,11 @@ CONFIG_LWIP_IP_FORWARD=n
 # esp_timer's task: high water under 1 KB on the proxy (default 3.5 KiB).
 CONFIG_ESP_TIMER_TASK_STACK_SIZE=2560
 
+# No ESP-IDF error name table (about 7 KB of flash): every esp_err_t is
+# printed as hex (`0x105`, `-0x1`), by zrh-espapp's esp_err_to_name wrapper
+# (firmware/espapp/src/errname.rs) for ESP-IDF's, esp-idf-svc's and the
+# hub's logs alike (docs/crash-reports.md). zrh-gw90's 16 MB image keeps
+# the names (firmware/gw90/sdkconfig.defaults).
+CONFIG_ESP_ERR_TO_NAME_LOOKUP=n
+
 CONFIG_APP_PROJECT_VER="zrh-lite-0.7.1"

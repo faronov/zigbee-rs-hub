@@ -2,6 +2,8 @@ fn main() {
     embuild::espidf::sysenv::output();
     // cpanic.rs records the last ESP-IDF panic before ESP-IDF handles it.
     println!("cargo:rustc-link-arg=-Wl,--wrap=esp_panic_handler");
+    // zrh-espapp's errname: an ESP-IDF error code without a name as hex.
+    println!("cargo:rustc-link-arg=-Wl,--wrap=esp_err_to_name");
     println!("cargo::rustc-check-cfg=cfg(esp_idf_spiram_mode_oct)");
     println!("cargo::rustc-check-cfg=cfg(esp_idf_esp_coredump_enable_to_flash)");
     // The image's features for `resources::BUILD` (default, app, the
