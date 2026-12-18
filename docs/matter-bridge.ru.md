@@ -1,5 +1,5 @@
 [English](matter-bridge.md) | **Русский**
-<!-- source: matter-bridge.md sha256:0909ea0086de -->
+<!-- source: matter-bridge.md sha256:71375b627334 -->
 
 # Мост Matter (экспериментально)
 
@@ -96,8 +96,10 @@ updater PR2 принимает оба образа (образы `zrh-pr2-`). М
 
 - **Сеть:** поддержка std в rs-matter (`os`): стек как узел «pre-existing
   Ethernet» на интерфейсах хоста (`UnixNetifs` из rs-matter, без loopback,
-  мостов контейнеров, veth и VPN-туннелей, или только `matter_interface`),
-  UDP-сокеты на async-io: `[::]:matter_port` (5540) с двойным стеком для
+  мостов Docker, veth, VPN-туннелей и интерфейсов с именами WAN, первым —
+  интерфейс маршрута по умолчанию, в OpenWrt — `br-lan`; или только
+  `matter_interface`), UDP-сокеты на async-io, чьи многоадресные пакеты
+  уходят через этот интерфейс (`IP_MULTICAST_IF`, `IPV6_MULTICAST_IF`): `[::]:matter_port` (5540) с двойным стеком для
   IPv6 и IPv4 и встроенный mDNS-ответчик rs-matter на `[::]:5353` с
   `SO_REUSEADDR` (и `SO_REUSEPORT` в macOS) рядом с Avahi хоста,
   systemd-resolved или zeroconf Home Assistant. Встроенный ответчик, а не

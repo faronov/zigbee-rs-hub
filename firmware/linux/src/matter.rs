@@ -12,10 +12,11 @@
 //!   hostname is made of the interface's MAC address), never the host, so
 //!   they do not conflict with the host's own. A container needs the
 //!   host's network (`--network host`, the add-on's `host_network`).
-//! - **Interface:** the one rs-matter ranks best (IPv4 and an IPv6
-//!   link-local address, up) among the host's real ones: loopback,
-//!   container bridges, veths and VPN tunnels are skipped, or the one
-//!   `matter_interface` names.
+//! - **Interface:** the one `matter_interface` names, else the one
+//!   rs-matter ranks best (IPv4 and an IPv6 link-local address, up) among
+//!   the host's LAN ones, the default route's first (OpenWrt: `br-lan`):
+//!   loopback, Docker's bridges, veths, VPN tunnels and WAN-named
+//!   interfaces are skipped. Multicast leaves through it.
 //! - **State:** `<data dir>/matter/`: the bridge's settings (`code`: the
 //!   setup code, `epmap`: endpoint IDs, `enabled`, `serial`) and the
 //!   stack's blobs in `kv/` (fabrics, ACLs, …), each file replaced
@@ -86,6 +87,43 @@ impl Store for Files {
         }
         .map_err(|e| format!("{}: {e}", p.display()))
     }
+
+    /// `kv/` renamed away in one step (a power cut leaves the old state or
+    /// none), an empty one made, the old one removed.
+    fn erase_stack(&self) -> Result<(), String> {
+        let kv = self.0.join("kv");
+        let old = self.0.join(ERASED_KV);
+        let e = |e: io::Error| format!("{}: {e}", kv.display());
+        let _ = std::fs::remove_dir_all(&old);
+        match std::fs::rename(&kv, &old) {
+            Err(x) if x.kind() != io::ErrorKind::NotFound => return Err(e(x)),
+            _ => {}
+        }
+        make_dir(&kv).map_err(e)?;
+        std::fs::File::open(&self.0)
+            .and_then(|d| d.sync_all())
+            .map_err(e)?;
+        std::fs::remove_dir_all(&old).or_else(|x| {
+            if x.kind() == io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(e(x))
+            }
+        })
+    }
+}
+
+/// Where [`Files::erase_stack`] moves `kv/` before removing it (removed
+/// at the next start if a power cut came first).
+const ERASED_KV: &str = ".kv.erased";
+
+/// A directory of the daemon's (mode 0700), with its parents.
+fn make_dir(p: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(p)
 }
 
 /// The stack's blobs, `matter/kv/k_<key>` (rs-matter's `DirKvBlobStore`
@@ -124,6 +162,13 @@ impl KvBlobStore for Kv {
     }
 }
 
+/// Docker's bridges of user-defined networks: `br-` and 12 hex digits
+/// (not OpenWrt's `br-lan`, `br-guest`).
+fn docker_bridge(name: &str) -> bool {
+    name.strip_prefix("br-")
+        .is_some_and(|h| h.len() == 12 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Interfaces that are not the LAN: loopback, container and VM bridges,
 /// veths, VPN tunnels, Apple's peer-to-peer links.
 pub fn virtual_interface(name: &str) -> bool {
@@ -131,7 +176,6 @@ pub fn virtual_interface(name: &str) -> bool {
         "lo",
         "docker",
         "veth",
-        "br-",
         "virbr",
         "hassio",
         "cni",
@@ -158,30 +202,101 @@ pub fn virtual_interface(name: &str) -> bool {
         "stf",
         "bridge",
     ];
+    docker_bridge(name) || PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+/// A router's WAN side by its usual names (OpenWrt's `wan`/`wan6`, PPPoE
+/// sessions, mobile modems): the bridge never runs there unless
+/// `matter_interface` names it.
+pub fn wan_interface(name: &str) -> bool {
+    const PREFIXES: &[&str] = &["wan", "pppoe-", "wwan", "wwp", "rmnet", "lte"];
     PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-/// The host's interfaces, as rs-matter's `UnixNetifs` reads them, without
-/// the virtual ones (or only `only`).
+/// OpenWrt's LAN bridge, the bridge's interface on an OpenWrt router (its
+/// default route is the WAN's).
+pub const OPENWRT_LAN: &str = "br-lan";
+
+/// The interface of the IPv4 default route with the lowest metric in
+/// `/proc/net/route`'s text.
+pub fn default_route(table: &str) -> Option<String> {
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            // Iface Destination Gateway Flags RefCnt Use Metric Mask …
+            let flags = u16::from_str_radix(f.get(3)?, 16).ok()?;
+            // RTF_UP, destination and mask 0.0.0.0.
+            let default = *f.get(1)? == "00000000" && *f.get(7)? == "00000000" && flags & 1 != 0;
+            default.then_some(())?;
+            Some((f.get(6)?.parse::<u32>().ok()?, f[0].to_string()))
+        })
+        .min()
+        .map(|(_, name)| name)
+}
+
+/// The host's interfaces, as rs-matter's `UnixNetifs` reads them: only
+/// `only` when configured, else those that are neither virtual nor a
+/// WAN, the preferred one first (rs-matter takes the first of the best
+/// ranked).
 struct Netifs {
     only: Option<String>,
+    /// An OpenWrt router: `br-lan` preferred, not the default route's.
+    openwrt: bool,
 }
 
 impl Netifs {
-    fn usable(&self, name: &str) -> bool {
-        match &self.only {
-            Some(n) => name == n,
-            None => !virtual_interface(name),
+    fn new(only: Option<String>) -> Self {
+        Self {
+            only,
+            openwrt: Path::new("/etc/openwrt_release").exists(),
         }
     }
+
+    /// The interface to put first: OpenWrt's LAN bridge, or the default
+    /// route's.
+    fn preferred(&self) -> Option<String> {
+        if self.openwrt {
+            return Some(OPENWRT_LAN.into());
+        }
+        default_route(&std::fs::read_to_string("/proc/net/route").ok()?)
+    }
+}
+
+/// `names` the bridge may run on, in the order it should look at them.
+pub fn arrange<T>(
+    items: Vec<T>,
+    name: impl Fn(&T) -> &str,
+    only: Option<&str>,
+    preferred: Option<&str>,
+) -> Vec<T> {
+    let mut v: Vec<T> = items
+        .into_iter()
+        .filter(|i| match only {
+            Some(o) => name(i) == o,
+            None => !virtual_interface(name(i)) && !wan_interface(name(i)),
+        })
+        .collect();
+    v.sort_by_key(|i| Some(name(i)) != preferred);
+    v
 }
 
 impl NetifDiag for Netifs {
     fn netifs(&self, f: &mut dyn FnMut(&NetifInfo) -> Result<(), Error>) -> Result<(), Error> {
-        for n in UnixNetifs.get()? {
-            if self.usable(&n.name) {
-                f(&n.to_netif_info())?;
-            }
+        let preferred = if self.only.is_none() {
+            self.preferred()
+        } else {
+            None
+        };
+        let all = arrange(
+            UnixNetifs.get()?,
+            |n| n.name.as_str(),
+            self.only.as_deref(),
+            preferred.as_deref(),
+        );
+        for n in &all {
+            f(&n.to_netif_info())?;
         }
         Ok(())
     }
@@ -208,14 +323,14 @@ impl NetStack for Net {
         ipv4_interface: Ipv4Addr,
         ipv6_interface: u32,
     ) -> Result<Udp, Error> {
-        let (s, addr) = match bind(addr) {
+        let (s, addr) = match bind(addr, ipv4_interface, ipv6_interface) {
             Ok(s) => (s, addr),
             // A host without IPv6 (`ipv6.disable=1`): IPv4 only, which
             // some controllers reach (Matter itself wants IPv6).
             Err(e) if addr.is_ipv6() && addr.ip().is_unspecified() => {
                 let v4 = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), addr.port());
                 warn!("matter: UDP {addr}: {e}; IPv4 only");
-                (bind(v4)?, v4)
+                (bind(v4, ipv4_interface, 0)?, v4)
             }
             Err(e) => {
                 error!("matter: UDP {addr}: {e}");
@@ -232,9 +347,24 @@ impl NetStack for Net {
 }
 
 /// A UDP socket bound to `addr`; the mDNS port shared with the host's
-/// responders.
-pub fn bind(addr: SocketAddr) -> io::Result<UdpSocket> {
+/// responders. Its multicast leaves through the bridge's interface
+/// (`v4_if`, `v6_if`; unspecified, 0: the routing table's choice), not
+/// the default route's: mDNS announcements stay on the LAN the bridge is
+/// on.
+pub fn bind(addr: SocketAddr, v4_if: Ipv4Addr, v6_if: u32) -> io::Result<UdpSocket> {
     let s = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
+    if !v4_if.is_unspecified() {
+        match s.set_multicast_if_v4(&v4_if) {
+            // macOS: no IPv4 multicast from an IPv6 socket at all (`send_to`).
+            Err(e) if addr.is_ipv6() && !cfg!(target_os = "linux") => {
+                log::debug!("matter: IPv4 multicast interface of {addr}: {e}")
+            }
+            r => r?,
+        }
+    }
+    if addr.is_ipv6() && v6_if != 0 {
+        s.set_multicast_if_v6(v6_if)?;
+    }
     if addr.port() == MDNS_PORT {
         s.set_reuse_address(true)?;
         // Linux shares the port through SO_REUSEADDR alone; SO_REUSEPORT
@@ -387,14 +517,8 @@ pub fn start(
 ) -> Result<Service, String> {
     let dir = data_dir.join("matter");
     let kv_dir = dir.join("kv");
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&kv_dir)
-            .map_err(|e| format!("{}: {e}", kv_dir.display()))?;
-    }
+    make_dir(&kv_dir).map_err(|e| format!("{}: {e}", kv_dir.display()))?;
+    let _ = std::fs::remove_dir_all(dir.join(ERASED_KV));
     let files = Files(dir.clone());
     // The bridge's serial number (Basic Information): random, kept.
     let serial = match files.get("serial").map(|s| s.trim().to_string()) {
@@ -441,9 +565,13 @@ pub fn start(
     let comm = svc.code().comm_data();
     let link = svc.link.clone();
     let hub = svc.hub_side(app.clone());
-    let netifs = Netifs {
-        only: settings.interface.clone(),
-    };
+    let netifs = Netifs::new(settings.interface.clone());
+    if settings.interface.is_none() {
+        info!(
+            "matter: interface auto, preferring {}",
+            netifs.preferred().as_deref().unwrap_or("none")
+        );
+    }
     let port = settings.port;
     let spawned = std::thread::Builder::new()
         .name("matter".into())
@@ -506,7 +634,7 @@ mod tests {
             "lo",
             "docker0",
             "veth12ab",
-            "br-1a2b",
+            "br-1a2b3c4d5e6f",
             "hassio",
             "tailscale0",
             "wg0",
@@ -515,15 +643,88 @@ mod tests {
         ] {
             assert!(virtual_interface(n), "{n}");
         }
-        for n in ["eth0", "enp3s0", "wlan0", "wlp2s0", "end0", "en0", "eno1"] {
+        // OpenWrt's bridges are the LAN, not Docker's.
+        for n in [
+            "eth0", "enp3s0", "wlan0", "wlp2s0", "end0", "en0", "eno1", "br-lan", "br-guest", "br0",
+        ] {
             assert!(!virtual_interface(n), "{n}");
         }
-        let auto = Netifs { only: None };
-        assert!(auto.usable("eth0") && !auto.usable("docker0"));
-        let only = Netifs {
-            only: Some("br0".into()),
-        };
-        assert!(only.usable("br0") && !only.usable("eth0"));
+        for n in [
+            "wan",
+            "wan6",
+            "pppoe-wan",
+            "wwan0",
+            "wwp0s20u4",
+            "rmnet_data0",
+        ] {
+            assert!(wan_interface(n), "{n}");
+        }
+        for n in ["br-lan", "eth0", "wlan0", "lan1"] {
+            assert!(!wan_interface(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn the_lan_interface_first_never_the_wan_unless_named() {
+        let names = |v: Vec<&'static str>| v;
+        // An OpenWrt router: its LAN bridge first, the WAN and Docker's out.
+        let router = vec![
+            "lo",
+            "eth0",
+            "wan",
+            "pppoe-wan",
+            "br-guest",
+            "br-lan",
+            "br-0123456789ab",
+        ];
+        assert_eq!(
+            names(arrange(router.clone(), |n| n, None, Some(OPENWRT_LAN))),
+            ["br-lan", "eth0", "br-guest"]
+        );
+        // A PC: the default route's interface first.
+        let pc = vec!["lo", "wlan0", "eth0", "docker0"];
+        assert_eq!(arrange(pc, |n| n, None, Some("eth0")), ["eth0", "wlan0"]);
+        // Named: that one only, even the WAN.
+        assert_eq!(
+            arrange(router, |n| n, Some("wan"), Some(OPENWRT_LAN)),
+            ["wan"]
+        );
+    }
+
+    #[test]
+    fn the_default_routes_interface() {
+        let table = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+                     wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
+                     eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n\
+                     eth0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n\
+                     tun0\t00000000\t00000000\t0000\t0\t0\t1\t00000000\t0\t0\t0\n";
+        assert_eq!(default_route(table).as_deref(), Some("eth0"));
+        assert_eq!(default_route("Iface\tDestination\n"), None);
+    }
+
+    #[test]
+    fn multicast_leaves_through_the_bridges_interface() {
+        let lo = ["lo", "lo0"]
+            .iter()
+            .map(|n| {
+                let c = std::ffi::CString::new(*n).unwrap();
+                // SAFETY: a NUL-terminated name.
+                unsafe { libc::if_nametoindex(c.as_ptr()) }
+            })
+            .find(|i| *i != 0)
+            .expect("a loopback interface");
+        let v4 = Socket::from(bind("0.0.0.0:0".parse().unwrap(), Ipv4Addr::LOCALHOST, 0).unwrap());
+        assert_eq!(v4.multicast_if_v4().unwrap(), Ipv4Addr::LOCALHOST);
+        let v6 = Socket::from(bind("[::]:0".parse().unwrap(), Ipv4Addr::UNSPECIFIED, lo).unwrap());
+        assert_eq!(v6.multicast_if_v6().unwrap(), lo);
+        // Linux: the dual-stack socket's IPv4 multicast too (mDNS's).
+        #[cfg(target_os = "linux")]
+        {
+            let both =
+                Socket::from(bind("[::]:0".parse().unwrap(), Ipv4Addr::LOCALHOST, lo).unwrap());
+            assert_eq!(both.multicast_if_v4().unwrap(), Ipv4Addr::LOCALHOST);
+            assert_eq!(both.multicast_if_v6().unwrap(), lo);
+        }
     }
 
     #[test]
@@ -554,7 +755,7 @@ mod tests {
         // Two responders on the same port (the host's and the bridge's):
         // both bind (the test's port stands for 5353, which may be taken
         // by a responder without SO_REUSEADDR on a CI runner).
-        let a = bind("[::]:0".parse().unwrap()).unwrap();
+        let a = bind("[::]:0".parse().unwrap(), Ipv4Addr::UNSPECIFIED, 0).unwrap();
         let port = a.local_addr().unwrap().port();
         drop(a);
         let shared = |p: u16| {
@@ -593,6 +794,14 @@ mod tests {
         files.set("enabled", None).unwrap();
         files.set("enabled", None).unwrap();
         assert_eq!(files.get("enabled"), None);
+        // The stack's state erased without its thread: kv/ empty, kept.
+        kv.store(7, b"acl", &mut []).unwrap();
+        files.erase_stack().unwrap();
+        assert_eq!(kv.load(7, &mut buf).unwrap(), None);
+        assert!(dir.join("kv").is_dir() && !dir.join(ERASED_KV).exists());
+        std::fs::remove_dir_all(dir.join("kv")).unwrap();
+        files.erase_stack().unwrap();
+        assert!(dir.join("kv").is_dir());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

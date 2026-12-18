@@ -91,8 +91,11 @@ on" switch it at the next start (the web UI restarts the daemon).
 
 - **Network:** rs-matter's std support (`os`): the stack as a
   "pre-existing Ethernet" node on the host's interfaces (rs-matter's
-  `UnixNetifs`, without loopback, container bridges, veths and VPN
-  tunnels, or only `matter_interface`), UDP sockets on async-io:
+  `UnixNetifs`, without loopback, Docker's bridges, veths, VPN tunnels
+  and WAN-named interfaces, the default route's first, OpenWrt's
+  `br-lan` there; or only `matter_interface`), UDP sockets on async-io
+  whose multicast leaves through that interface (`IP_MULTICAST_IF`,
+  `IPV6_MULTICAST_IF`):
   `[::]:matter_port` (5540) dual-stack for IPv6 and IPv4, and rs-matter's
   built-in mDNS responder on `[::]:5353` with `SO_REUSEADDR` (and
   `SO_REUSEPORT` on macOS), beside the host's Avahi, systemd-resolved or

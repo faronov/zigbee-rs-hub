@@ -373,6 +373,19 @@ fn matter_bridge_on_every_backend_and_off() {
         assert_eq!(p["result"]["manual_code"], code.as_str(), "{p}");
         let r = call(&mut ws, 7, json!({"type": "matter/commissioning/open"}));
         assert_eq!(r["error"]["code"], "unavailable", "{r}");
+        // Reset while off: no Matter thread, the stored state is erased here
+        // (a fabric's blob, the endpoint map).
+        assert!(data.join("matter/epmap").exists());
+        std::fs::write(data.join("matter/kv/k_0001"), b"fabric").unwrap();
+        let r = call(
+            &mut ws,
+            10,
+            json!({"type": "matter/reset", "confirm": true}),
+        );
+        assert_eq!(r["result"]["reset"], true, "{r}");
+        assert!(!data.join("matter/kv/k_0001").exists());
+        assert!(data.join("matter/kv").is_dir());
+        assert!(!data.join("matter/epmap").exists());
         drop(ws);
         assert!(hub.stop().success());
         // `matter = false`: no bridge at all.

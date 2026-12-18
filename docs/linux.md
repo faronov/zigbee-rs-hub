@@ -191,7 +191,8 @@ linked with musl (not position-independent), as OpenWrt's userland is (MIPS32r2:
 CI runs them under QEMU, not yet on a router). The daemon takes about
 12 MB of RAM with a few devices, so a router with 64 MB or more; the binary
 is about 7 MB (2 MB of it the Matter bridge), the data directory 1.2 MB plus the OTA store
-(`ota_store_mb = 0` leaves it out). The MIPS builds have no `--radio sim`
+(`ota_store_mb = 0` leaves it out). The Matter bridge runs on `br-lan`
+(`matter_interface` for another LAN bridge), never on the WAN. The MIPS builds have no `--radio sim`
 and do not download the catalog themselves ([#364](https://github.com/faronov/zigbee-rs-hub/issues/364)).
 Keep the data directory on persistent storage (`/etc/zigbee-rs-hub` or a USB
 stick, not `/tmp`), and use a USB serial adapter the kernel has a driver
@@ -268,7 +269,11 @@ anew.
   in the hub's web UI: the pairing code) as to Apple Home or Google Home.
   Home Assistant's Matter Server needs its test-net DCL option first (the
   bridge's test attestation, [Matter bridge](#matter-bridge)). The add-on's
-  `matter: false` turns the bridge off.
+  `matter: false` turns the bridge off. On the host's network the web UI
+  and the API for the network's clients are on the add-on's `port` option
+  (8080); the Supervisor's ingress proxy connects to a port the
+  Supervisor assigns (`/addons/self/info` `ingress_port`), on which the
+  daemon listens too.
 
 ## Matter bridge
 
@@ -289,11 +294,17 @@ warn, Home Assistant's Matter Server needs its `enable_test_net_dcl` option
   pairing; "Open pairing" opens it again for another controller for 15
   minutes. "Reset Matter…" (`matter/reset`) removes every controller and
   the endpoint map; Zigbee stays as it is.
-- **Network:** UDP `matter_port` (5540) on IPv6 and IPv4 of one interface,
-  the host's best LAN interface by default (up, with IPv4 and an IPv6
-  link-local address; not loopback, container bridges, veths or VPN
-  tunnels) or `matter_interface`. Matter needs IPv6 on the LAN (link-local
-  is enough). A firewall lets in UDP `matter_port` and 5353.
+- **Network:** UDP `matter_port` (5540) on IPv6 and IPv4 of one interface:
+  `matter_interface`, else the host's LAN interface: the default route's
+  first (on OpenWrt `br-lan`, whose default route is the WAN), else the
+  best of the others (up, with IPv4 and an IPv6 link-local address).
+  Never loopback, Docker's bridges (`docker0`, `br-` and 12 hex digits),
+  veths, VPN tunnels, or a WAN by its usual name (`wan`, `wan6`,
+  `pppoe-*`, `wwan*`, `wwp*`, `rmnet*`, `lte*`) unless `matter_interface`
+  names it. On a router whose LAN is not `br-lan`, set `matter_interface`
+  to the LAN's interface. Its multicast (mDNS) leaves through that
+  interface only. Matter needs IPv6 on the LAN (link-local is enough). A
+  firewall lets in UDP `matter_port` and 5353.
 - **mDNS:** rs-matter's own responder answers for the bridge's Matter
   services (`_matterc._udp`, `_matter._tcp`) on UDP 5353, beside the host's
   Avahi, systemd-resolved or Home Assistant's zeroconf (the port is shared
@@ -370,7 +381,7 @@ the result, `--help` all options.
 | `catalog_key` | | an extra trusted catalog signing key (Ed25519, 64 hex digits; testing) |
 | `matter` | `true` | the Matter bridge ([Matter bridge](#matter-bridge)); `false`: none (`matter/*` answers `unsupported`) |
 | `matter_port` | 5540 | the Matter bridge's UDP port |
-| `matter_interface` | | the interface the Matter bridge runs on (`eth0`); by default the host's best LAN interface |
+| `matter_interface` | | the interface the Matter bridge runs on (`eth0`, `br-lan`); by default the host's LAN interface (the default route's; OpenWrt: `br-lan`; never a WAN) |
 
 `--probe` (command line only) asks the radio and prints what answered
 (Radios); `--check-config` prints the configuration; both exit.

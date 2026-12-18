@@ -714,10 +714,15 @@ impl Config {
 
     /// The HTTP bind address.
     pub fn bind_addr(&self) -> String {
+        self.bind_addr_on(self.port)
+    }
+
+    /// The bind address `listen` with `port`.
+    pub fn bind_addr_on(&self, port: u16) -> String {
         if self.listen.contains(':') {
-            format!("[{}]:{}", self.listen, self.port)
+            format!("[{}]:{port}", self.listen)
         } else {
-            format!("{}:{}", self.listen, self.port)
+            format!("{}:{port}", self.listen)
         }
     }
 

@@ -50,13 +50,43 @@ fn get(supervisor_token: &str, path: &str) -> io::Result<String> {
     }
 }
 
-/// The add-on's host name in the Supervisor's `/addons/self/info`.
-pub fn addon_hostname(info: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(info).ok()?;
-    v["data"]["hostname"]
+/// The add-on's own information (`/addons/self/info`'s `data`), when the
+/// Supervisor started the daemon (`SUPERVISOR_TOKEN`) and answers.
+pub fn addon_info() -> Option<serde_json::Value> {
+    let token = std::env::var("SUPERVISOR_TOKEN").ok()?;
+    match get(&token, "/addons/self/info") {
+        Ok(body) => parse_info(&body),
+        Err(e) => {
+            log::warn!("Supervisor: /addons/self/info: {e}");
+            None
+        }
+    }
+}
+
+/// `data` of an `/addons/self/info` response.
+pub fn parse_info(body: &str) -> Option<serde_json::Value> {
+    let mut v: serde_json::Value = serde_json::from_str(body).ok()?;
+    Some(v.get_mut("data")?.take()).filter(|d| d.is_object())
+}
+
+/// The add-on's host name (the Supervisor's DNS has it).
+pub fn addon_hostname(info: &serde_json::Value) -> Option<String> {
+    info["hostname"]
         .as_str()
         .filter(|h| !h.is_empty())
         .map(String::from)
+}
+
+/// The port the Supervisor's ingress proxy connects to (`ingress_port`,
+/// assigned by the Supervisor when the add-on's is 0), when ingress is on.
+pub fn ingress_port(info: &serde_json::Value) -> Option<u16> {
+    if info["ingress"] != serde_json::Value::Bool(true) {
+        return None;
+    }
+    info["ingress_port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p != 0)
 }
 
 /// The request's body.
@@ -133,15 +163,18 @@ fn announce_when(
 
 /// Announces the hub on `port` with `token` in the background, once
 /// `ready` (the coordinator's IEEE address is known) or after
-/// [`READY_WAIT`]; retried while the Supervisor is not reachable.
-pub fn announce(port: u16, token: String, ready: Box<dyn Fn() -> bool + Send>) {
+/// [`READY_WAIT`]; retried while the Supervisor is not reachable. `info`:
+/// [`addon_info`].
+pub fn announce(
+    port: u16,
+    token: String,
+    ready: Box<dyn Fn() -> bool + Send>,
+    info: Option<&serde_json::Value>,
+) {
     let Ok(supervisor_token) = std::env::var("SUPERVISOR_TOKEN") else {
         return;
     };
-    let host = get(&supervisor_token, "/addons/self/info")
-        .ok()
-        .and_then(|b| addon_hostname(&b))
-        .unwrap_or_else(hostname);
+    let host = info.and_then(addon_hostname).unwrap_or_else(hostname);
     let body = body(&host, port, &token);
     let spawned = std::thread::Builder::new()
         .name("ha-discovery".into())
@@ -196,14 +229,23 @@ mod tests {
     }
 
     #[test]
-    fn the_supervisors_host_name() {
-        let info = r#"{"result": "ok", "data": {"name": "zigbee-rs hub", "hostname": "a0d7b954-zigbee-rs-hub", "host_network": true}}"#;
+    fn the_supervisors_host_name_and_ingress_port() {
+        let info = parse_info(
+            r#"{"result": "ok", "data": {"name": "zigbee-rs hub", "hostname": "a0d7b954-zigbee-rs-hub",
+                "host_network": true, "ingress": true, "ingress_port": 63210}}"#,
+        )
+        .unwrap();
         assert_eq!(
-            addon_hostname(info).as_deref(),
+            addon_hostname(&info).as_deref(),
             Some("a0d7b954-zigbee-rs-hub")
         );
-        assert_eq!(addon_hostname(r#"{"result": "ok", "data": {}}"#), None);
-        assert_eq!(addon_hostname("<html>"), None);
+        assert_eq!(ingress_port(&info), Some(63210));
+        let none =
+            parse_info(r#"{"result": "ok", "data": {"ingress": false, "ingress_port": 8080}}"#)
+                .unwrap();
+        assert_eq!((addon_hostname(&none), ingress_port(&none)), (None, None));
+        assert!(parse_info("<html>").is_none());
+        assert!(parse_info(r#"{"result": "error"}"#).is_none());
     }
 
     #[test]

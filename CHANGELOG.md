@@ -46,14 +46,16 @@ install instructions and the list of merged pull requests. A pre-release
   devices as bridged devices in Home Assistant's Matter integration, Apple
   Home or Google Home, commissioned on the network with the pairing code
   or QR code of Settings › Matter. It runs on the host's LAN interface
-  (UDP 5540, `matter_port`; `matter_interface`) with its own mDNS
+  (UDP 5540, `matter_port`; `matter_interface`; on OpenWrt `br-lan`,
+  never an interface named as a WAN unless configured) with its own mDNS
   responder beside the host's on 5353, keeps its fabrics in `matter/` of
   the data directory, and needs the host's network in a container
   (`--network host`; the add-on's `host_network`). `matter = false` leaves
   it out. Settings › Matter has "Turn off"/"Turn on" (the hub restarts),
   on the ESP image too ([docs/linux.md](docs/linux.md#matter-bridge)).
   The add-on's discovery names the hub by the host name the Supervisor
-  gives the add-on (its DNS has it), also on the host's network. The web
+  gives the add-on (its DNS has it), also on the host's network, and the
+  daemon also listens on the ingress port the Supervisor assigns. The web
   UI's Matter card is only in the builds with the bridge (hub-web feature
   `matter`): the other images' web UI is about 0.5 KB smaller.
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
