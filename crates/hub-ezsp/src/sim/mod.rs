@@ -2116,9 +2116,17 @@ struct World {
     to_host: Pipe,
     out: Vec<u8>,
     rx: Vec<u8>,
+    /// UART rates of the host's port and of the NCP's image (0: the same):
+    /// bytes between different rates are lost.
+    host_baud: u32,
+    ncp_baud: u32,
 }
 
 impl World {
+    fn rates_differ(&self) -> bool {
+        self.host_baud != self.ncp_baud
+    }
+
     fn now(&self) -> u64 {
         self.now.load(Ordering::SeqCst)
     }
@@ -2210,6 +2218,8 @@ impl Sim {
             }),
             out: Vec::new(),
             rx: Vec::new(),
+            host_baud: 0,
+            ncp_baud: 0,
         };
         let world = Arc::new(Mutex::new(world));
         (
@@ -2224,6 +2234,18 @@ impl Sim {
     /// Runs `f` on the NCP model.
     pub fn ncp<R>(&self, f: impl FnOnce(&mut SimNcp) -> R) -> R {
         f(&mut lock(&self.world).ncp)
+    }
+
+    /// The NCP image's UART rate (0, the default: the host's, whatever it
+    /// is). While it differs from the host port's ([`Sim::set_host_baud`]),
+    /// nothing crosses the line.
+    pub fn set_ncp_baud(&self, baud: u32) {
+        lock(&self.world).ncp_baud = baud;
+    }
+
+    /// The host port's UART rate.
+    pub fn set_host_baud(&self, baud: u32) {
+        lock(&self.world).host_baud = baud;
     }
 
     /// Replaces the faults of both directions.
@@ -2316,6 +2338,9 @@ impl Sim {
 impl Transport for SimTransport {
     fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
         let mut w = lock(&self.world);
+        if w.rates_differ() {
+            return Ok(());
+        }
         let now = w.now();
         w.to_ncp.push(data, now);
         Ok(())
@@ -2330,7 +2355,7 @@ impl Transport for SimTransport {
             w.step();
             let now = w.now();
             let n = w.to_host.read(now, buf);
-            if n > 0 {
+            if n > 0 && !w.rates_differ() {
                 return Ok(n);
             }
             if now >= deadline {

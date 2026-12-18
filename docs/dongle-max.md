@@ -781,6 +781,16 @@ bootloader probe is a newline. `ncp/update/status` `backend` and `hub` on
 the console show the setting, what answered, every probe and why this
 backend.
 
+**EmberZNet at another rate.** SONOFF's firmware 2.x installs its MG24
+NCP at 115 200, 460 800 or 921 600 Bd. The EZSP probe starts at the rate
+an EmberZNet NCP last answered at (NVS `zrh/ezsp_baud`, else 115 200) and,
+when nothing answers there, sends one short reset at each other rate
+(115 200, 230 400, 460 800, 921 600; ~5 s); the rate that answers is kept
+and the EZSP backend runs at it (it tries the others too when its NCP
+stops answering: `docs/ezsp-backend.md`, "Line rate"). Settings shows it
+("NCP link"). There is no RTS/CTS on this board: SONOFF's 115 200 Bd build
+is the one to use (the hub's online install pins it).
+
 **Reset at boot.** As SONOFF's firmware, the hub resets the MG24 into its
 application before the probes (which also leaves a bootloader entered
 before a host restart), except for a zigbee-rs NCP that runs and answers:

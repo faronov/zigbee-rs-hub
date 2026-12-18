@@ -383,6 +383,24 @@ is `None`.
   handles software flow control itself, the ASH layer only sees what passes
   through.
 
+## Line rate
+
+EmberZNet NCP images are built for one UART rate (SONOFF's Dongle Max
+9.1.0 comes at 115 200, 460 800 and 921 600 Bd; Nerivec's builds at
+115 200 and 460 800). When the NCP gives no RSTACK at the rate the session
+starts at, the backend tries the others once each before its next retry
+(`EzspOptions::rates`, `hub_ezsp::coord::candidate_rates`: the rate kept
+last, the board's, then 115 200, 230 400, 460 800, 921 600), each with one
+RST and a 1.6 s wait for RSTACK (`RATE_PROBE_RSTACK_MS`: EmberZNet answers
+after its reboot, ~1.1 s), about 5 s in all; a rate that answers stays and
+is kept (`LineRate::found`), else the port goes back to its rate. Nothing
+changes while the NCP answers: a board with a fixed rate pays nothing.
+`network/info` `ncp.baud` (Settings, "NCP link") shows the rate in use.
+On the gateways (`firmware/gateway`) the rate is kept in NVS (`zrh`
+`ezsp_baud`) and the boot's backend detection probes EZSP the same way
+(the kept rate first, then one short reset at each other); the Linux
+daemon keeps its configured `baud`.
+
 ## Capabilities
 
 `backend: Ezsp`, `ownership: NcpNv`, `max_in_flight` =
