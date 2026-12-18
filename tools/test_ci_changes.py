@@ -95,7 +95,8 @@ class CiSelection(unittest.TestCase):
         self.assertEqual(selected(["firmware/gw90/sdkconfig.defaults"]), {"gw90", "teth"})
         self.assertEqual(selected(["firmware/teth/src/main.rs", "firmware/teth/sdkconfig.defaults"]), {"teth"})
         self.assertEqual(selected(["firmware/tipoe/src/main.rs"]), {"lite"})
-        self.assertEqual(selected(["firmware/lite/sdkconfig.defaults"]), {"lite", "gw03"})
+        self.assertEqual(selected(["firmware/lite/sdkconfig.defaults"]), {"lite", "gw03", "gw90", "teth", "zbbp"})
+        self.assertEqual(selected(["firmware/lite/src/main.rs"]), {"lite", "gw03"})
         self.assertEqual(selected(["firmware/s31hub/src/main.rs", "firmware/s31hub/Cargo.toml",
                                    "firmware/s31hub/partitions.csv"]), {"s31hub"})
 
@@ -116,6 +117,29 @@ class CiSelection(unittest.TestCase):
         self.assertEqual(selected([".github/workflows/fuzz.yml", ".github/workflows/hub-release.yml",
                                    "fuzz/fuzz_targets/mdns.rs"]), set())
         self.assertEqual(selected([".github/workflows/ci.yml"]), {"rust", "s31hub", *IMAGES})
+
+    def test_every_images_sdkconfig_inputs_select_its_job(self):
+        # Each crate a job builds (`working-directory: firmware/<crate>`) reads the sdkconfig files its
+        # Cargo.toml lists (esp_idf_sdkconfig_defaults): a change to any of them must select that job.
+        checked = 0
+        for job, text in jobs("ci.yml").items():
+            gate = re.search(r"if: needs\.changes\.outputs\.([a-z0-9]+) == 'true'", text)
+            if not gate:
+                continue
+            for crate in sorted(set(re.findall(r"working-directory: (firmware/[a-z0-9-]+)", text))):
+                manifest = (ROOT / crate / "Cargo.toml").read_text()
+                listed = re.search(r"^esp_idf_sdkconfig_defaults = \[(.*)\]$", manifest, re.M)
+                if not listed:
+                    continue
+                for path in re.findall(r'"([^"]+)"', listed.group(1)):
+                    # Relative to the workspace root: the repository's, or a crate's own (firmware/s31hub).
+                    if not (ROOT / path).is_file():
+                        path = f"{crate}/{path}"
+                    self.assertTrue((ROOT / path).is_file(), path)
+                    checked += 1
+                    with self.subTest(job=job, path=path):
+                        self.assertIn(gate.group(1), ci_changes.ci_keys(path), f"{job} builds {crate} from {path}")
+        self.assertGreater(checked, 20)
 
     def test_every_job_gate_is_a_key_and_every_path_it_names_selects_it(self):
         gates = {}
