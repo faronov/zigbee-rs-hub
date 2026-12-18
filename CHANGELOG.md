@@ -56,6 +56,8 @@ install instructions and the list of merged pull requests. A pre-release
   asks for the board, the hub and radio firmware versions, how it was
   installed and what works; the README links it under "Report your
   board".
+- **Broadcast reports and commands** no longer elicit a ZCL Default
+  Response from the hub. Unicast behavior is unchanged.
 - **A device without a definition says whether generic support covers
   it** (API 1.13): the device record's `support` is `definition`,
   `generic_complete` (a standard ZCL device whose clusters the generic
