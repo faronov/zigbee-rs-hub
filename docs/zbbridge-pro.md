@@ -6,7 +6,7 @@
 (`zrh-zbbp` 0.7.x); there is no full checklist yet, so the release still
 lists the image as experimental. Its 0.6.0 updater showed the PSRAM
 problem described under [Known issues](#known-issues) (fixed in #201).
-Has yours run it? See [Report your board](../README.md#report-your-board). The image
+Has yours run it? See [Report a problem](../README.md#report-a-problem). The image
 (`zrh-zbbp`) and its updater build in CI with size gates, and the board
 profile is host-tested against Tasmota's template. The pins come from
 Tasmota's template, Tasmota's radio flasher and Tasmota discussion #14419

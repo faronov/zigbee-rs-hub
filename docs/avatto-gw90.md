@@ -10,7 +10,7 @@ board profile is host-tested against the vendor's pin definitions, and
 its wiring is the one the HamGeek HMG-01 Plus runs with
 ([hmg01-plus.md](hmg01-plus.md), the same UZG-01 design). Keep the backup
 this page makes, it is the way back. Has yours run it? See
-[Report your board](../README.md#report-your-board).
+[Report a problem](../README.md#report-a-problem).
 
 The GW90-TI is a PoE gateway: an **ESP32-D0WDR2-V3** with **16 MB** of
 flash, a **LAN8720** Ethernet PHY, a USB-serial bridge on the ESP32's

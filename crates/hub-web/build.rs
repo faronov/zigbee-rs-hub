@@ -31,6 +31,7 @@ fn main() {
         dev: cfg!(feature = "dev"),
         health_extras: cfg!(feature = "health-extras"),
         ti_update: cfg!(feature = "ti-update"),
+        report: cfg!(feature = "report"),
     };
     let read = |name: &str| fs::read_to_string(Path::new("web").join(name)).unwrap_or_else(|e| panic!("web/{name}: {e}"));
     let b = bundle::bundle(f, &read).unwrap_or_else(|e| panic!("web/{e}"));

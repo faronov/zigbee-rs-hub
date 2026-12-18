@@ -65,8 +65,8 @@ pub const PAGE_BUDGET: usize = 46 * 1024;
 /// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB),
 /// the Zigbee radio card, the install codes (Network), the Health tab, the
 /// TI radio's streamed update (feature `ti-update`), the join workarounds
-/// (Settings).
-pub const MODULE_BUDGETS: [(&str, usize); 12] = [
+/// (Settings), the problem reports (`rep`: Diagnostics, a device page).
+pub const MODULE_BUDGETS: [(&str, usize); 13] = [
     ("defs", 4 * 1024),
     ("catalog", 5 * 1024),
     ("zcl", 5 * 1024),
@@ -79,6 +79,7 @@ pub const MODULE_BUDGETS: [(&str, usize); 12] = [
     ("tiup", 2 * 1024),
     ("held", 1024),
     ("mfr", 1024),
+    ("rep", 4 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -94,13 +95,37 @@ pub const MODULE_BUDGETS: [(&str, usize); 12] = [
 /// streamed update in the gateway's, +1 297 B; from 72 KiB, where the
 /// largest variant, 73 548 B after the zigbee-rs radios' updates over their
 /// own link, went to 74 319 B with the join workarounds' card, +771 B).
+/// Variants without the problem reports (feature `report`: the lite
+/// edition, the 4 MB S3s, whose flash is tight) keep it; the others have
+/// [`REPORT_TOTAL_BUDGET`] ([`total_budget`]).
 pub const TOTAL_BUDGET: usize = 73 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
 /// room for its developer tools (raised from 64 and 68 KiB, lowered from
-/// 76 KiB, with [`TOTAL_BUDGET`]).
+/// 76 KiB, with [`TOTAL_BUDGET`]); without `report`, as that.
 pub const DEV_TOTAL_BUDGET: usize = 74 * 1024;
+
+/// [`TOTAL_BUDGET`] of the variants with the problem reports (feature
+/// `report`: the full images, 8 MB and up): the largest variant, 74 631 B,
+/// went to 77 466 B with their module `rep`, +2 835 B; 4 KiB more keeps
+/// about 1.4 KiB of headroom.
+pub const REPORT_TOTAL_BUDGET: usize = 77 * 1024;
+
+/// [`DEV_TOTAL_BUDGET`] with the problem reports: the largest devtools
+/// variant, 74 533 B, went to 77 381 B with their module.
+pub const REPORT_DEV_TOTAL_BUDGET: usize = 78 * 1024;
+
+/// The budget of the page and all its modules of a variant: the developer
+/// edition's (`dev`) or not, with the problem reports (`report`) or not.
+pub const fn total_budget(dev: bool, report: bool) -> usize {
+    match (dev, report) {
+        (false, false) => TOTAL_BUDGET,
+        (true, false) => DEV_TOTAL_BUDGET,
+        (false, true) => REPORT_TOTAL_BUDGET,
+        (true, true) => REPORT_DEV_TOTAL_BUDGET,
+    }
+}
 
 /// Strong ETag of [`INDEX_HTML_GZ`], with its quotes.
 pub const ETAG: &str = include_str!(concat!(env!("OUT_DIR"), "/etag"));
@@ -212,6 +237,7 @@ mod tests {
             "ui/tiup.html" => include_str!("../web/ui/tiup.html"),
             "ui/held.html" => include_str!("../web/ui/held.html"),
             "ui/mfr.html" => include_str!("../web/ui/mfr.html"),
+            "ui/rep.html" => include_str!("../web/ui/rep.html"),
             _ => panic!("no web/{name}"),
         }
         .to_string()
@@ -239,10 +265,11 @@ mod tests {
         dev: cfg!(feature = "dev"),
         health_extras: cfg!(feature = "health-extras"),
         ti_update: cfg!(feature = "ti-update"),
+        report: cfg!(feature = "report"),
     };
 
     const PLAIN: Features =
-        Features { advanced: false, ota: false, ota_store: false, gateway: false, dev: false, health_extras: false, ti_update: false };
+        Features { advanced: false, ota: false, ota_store: false, gateway: false, dev: false, health_extras: false, ti_update: false, report: false };
 
     fn gunzip(gz: &[u8]) -> String {
         assert_eq!(&gz[..4], &[0x1f, 0x8b, 8, 0], "gzip, deflate, no optional fields");
@@ -313,7 +340,7 @@ mod tests {
             assert!(m.gz.len() <= budget, "module {} {} B compressed, budget {budget}", m.name, m.gz.len());
             total += m.gz.len();
         }
-        let limit = if BUILT.dev { DEV_TOTAL_BUDGET } else { TOTAL_BUDGET };
+        let limit = total_budget(BUILT.dev, BUILT.report);
         assert!(total <= limit, "{total} B compressed in all, budget {limit}");
     }
 
@@ -324,7 +351,7 @@ mod tests {
     /// sizes. The same for every feature selection: CI runs it once
     /// (`cargo test -p hub-web -- --ignored`), not in each selection's run.
     #[test]
-    #[ignore = "all 36 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
+    #[ignore = "all 108 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
     fn every_variant_fits_its_budgets() {
         let sizes: Vec<(Features, usize, Vec<(&str, usize)>)> = std::thread::scope(|s| {
             let jobs: Vec<_> = Features::all()
@@ -350,13 +377,31 @@ mod tests {
                 row.push_str(&format!(" + {name} {gz}"));
             }
             assert!(page <= PAGE_BUDGET, "{f:?}: page {page} B compressed");
-            let limit = if f.dev { DEV_TOTAL_BUDGET } else { TOTAL_BUDGET };
-            assert!(total <= limit, "{f:?}: {total} B compressed in all, budget {limit}");
+            assert_total(f, total);
             std::eprintln!("{f:?}: {row} = {total}");
             if f == BUILT {
                 assert_eq!(page, INDEX_HTML_GZ.len());
             }
         }
+    }
+
+    /// The problem reports' larger budget is only theirs: a variant
+    /// without `report` over 73 KiB (74 KiB devtools) fails, the same total
+    /// with `report` fits.
+    #[test]
+    fn only_report_variants_have_the_larger_total_budget() {
+        for f in Features::all() {
+            let over = if f.dev { 74 * 1024 } else { 73 * 1024 } + 1;
+            let fails = std::panic::catch_unwind(|| assert_total(f, over)).is_err();
+            assert_eq!(fails, !f.report, "{f:?}: {over} B");
+            assert!(std::panic::catch_unwind(|| assert_total(f, over - 1)).is_ok(), "{f:?}");
+        }
+    }
+
+    /// A variant's page and modules within its total budget.
+    fn assert_total(f: Features, total: usize) {
+        let limit = total_budget(f.dev, f.report);
+        assert!(total <= limit, "{f:?}: {total} B compressed in all, budget {limit}");
     }
 
     /// Every build has its own hash: the page's `UIB`, the path and the
@@ -769,6 +814,7 @@ for(const order of [S.modules,S.modules.slice().reverse()]){
                     "tiup" => "tiUp",
                     "held" => "hdShow",
                     "mfr" => "mfLoad",
+                    "rep" => "rqHub",
                     _ => "otEv",
                 });
             }
@@ -1069,6 +1115,40 @@ eq(gaps({support_gaps:[{kind:"mfr_cluster",endpoint:1,cluster:64704},{kind:"mfr_
 "#
         );
         assert!(node(&js, ""), "support gaps text");
+    }
+
+    /// A problem report's sanitizer and link (`rqSan`, `rqUrl`, module
+    /// `rep`), run in Node when it is installed: addresses, network
+    /// identifiers, keys, tokens, Wi-Fi and host names become
+    /// placeholders, in text and in JSON, and the values the page knows
+    /// wherever they are; versions, models and cluster lists stay. A link
+    /// over GitHub's limit keeps the short fields and asks for a paste.
+    #[test]
+    fn problem_reports_are_sanitized_in_the_browser() {
+        let src = include_str!("../web/ui/rep.html");
+        let (a, b) = (src.find("const RQ=").unwrap(), src.find("function rqShow(").unwrap());
+        let checks = r#"
+const has=(t,w)=>{if(!t.includes(w))throw new Error(JSON.stringify(w)+" not in:\n"+t)},not=(t,w)=>{if(t.includes(w))throw new Error(JSON.stringify(w)+" in:\n"+t)};
+const raw=["Hub at 192.168.1.23:80 and fd00::1a2b:3c4d, fe80::1, 10.0.4.7","Ethernet MAC 24:0A:C4:12:34:56, Wi-Fi a4-cf-12-ab-cd-ef",
+ "device 0x00124b0012345678 (00:12:4b:00:12:34:56:78) NWK 0x1a2b, nwk_addr: 4711","PAN ID 0x1A2B, pan_id: 6699, ext PAN 0xdddddddddddddddd, \"ext_pan_id\":\"00:11:22:33:44:55:66:77\", channel 15, \"channel\":25",
+ "network key 01:03:05:07:09:0b:0d:0f:00:02:04:06:08:0a:0c:0d","key=000102030405060708090a0b0c0d0e0f token: 0123456789abcdef01234567 Authorization: Bearer eyJhbGciOi.x.y",
+ "{\"ssid\":\"Anna's Wi-Fi\",\"password\":\"hunter22\",\"hostname\":\"zrh-gw\"} SSID: Home 5G","mqtt broker.lan, hub zrh-1234.local, mail me@example.org, HA abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123456789",
+ "known MyHomeNet and zrh-lab-7"].join("\n");
+const t=rqSan(raw,[["MyHomeNet","<ssid>"],["zrh-lab-7","<host>"],[null,"<x>"],["ab","<short>"]]);
+for(const w of ["192.168","1a2b:3c4d","fe80::1","10.0.4.7","24:0A","a4-cf","00124b","00:12:4b","0x1a2b","4711","0x1A2B","6699","dddd","00:11:22","01:03:05","0001020304","0123456789abcdef","eyJ","Anna","hunter22","zrh-gw","Home 5G","broker.lan","zrh-1234","me@example","abcdefghijklmnop","MyHomeNet","zrh-lab-7","channel 15","\"channel\":25"])not(t,w);
+for(const w of ["<ip>:80","<mac>","<ieee> (<ieee>)","NWK <nwk>","nwk_addr: <nwk>","PAN ID <pan>","pan_id: <pan>","ext PAN <pan>","\"ext_pan_id\":\"<ieee>\"","channel <channel>","\"channel\":<channel>",
+ "network key <key>","key=<key>","token: <secret>","Bearer <secret>","\"ssid\":\"<name>\"","\"password\":\"<secret>\"","\"hostname\":\"<name>\"","SSID: <name>","<host>","<email>","HA <token>","known <ssid> and <host>"])has(t,w);
+// What a report is for stays.
+const keep="zrh-gw90-0.7.1 (API 1.13) · EmberZNet 7.4.5.0 · Z-Stack 20240710 · TRADFRI bulb E27 WS opal 980lm · _TZE200_bjawzodf · lumi.sensor_magnet.aq2 · profile 0x0104, device 0x0302, in 0x0000 0x0001 0xEF00, out 0x0019 · Free heap: 120 KiB now · Uptime: 3.2 d · Reset reason: panic · src/app.rs:1:1 · hub_app::crash::run";
+const k=rqSan(keep);if(k!==keep)throw new Error("changed:\n"+keep+"\n"+k);
+// The link: the template, title and fields by id; too long, the long field asks for a paste.
+let[u,c]=rqUrl("bug-report","[bug] x",[["hub-version","Hub version","zrh-gw90-0.7.1"],["board","Board",""],["hub-card","Hub card","Free heap: 1 KiB"]]);
+if(c)throw new Error("short link pasted");const q=new URL(u);
+if(q.origin+q.pathname!="https://github.com/faronov/zigbee-rs-hub/issues/new"||q.searchParams.get("template")!="bug-report.yml"||q.searchParams.get("title")!="[bug] x"||q.searchParams.get("hub-version")!="zrh-gw90-0.7.1"||q.searchParams.get("hub-card")!="Free heap: 1 KiB"||q.searchParams.has("board"))throw new Error(u);
+[u,c]=rqUrl("device-support","t",[["model","Model","TS0601"],["summary","Device summary","x".repeat(9000)]]);const p=new URL(u).searchParams;
+if(!c||u.length>=8e3||p.get("model")!="TS0601"||!p.get("summary").includes("clipboard"))throw new Error(u.slice(0,300));
+"#;
+        assert!(node(&format!("{}\n{checks}", &src[a..b]), ""), "problem report checks failed");
     }
 
     /// Routes and links (the page's own `route`, `tabOf`, `hr`, `dA` and
@@ -1891,6 +1971,20 @@ const NONE={definitions:3,user_definitions:0,features:["tuya"],unavailable:why};
         }
     }
 
+    /// The problem reports (module `rep`, its buttons and loaders) only in
+    /// the images with `report`: not in the 4 MB ones.
+    #[test]
+    fn problem_reports_only_with_their_feature() {
+        for f in Features::all() {
+            let has = bundle::modules(f).iter().any(|(name, _)| *name == "rep");
+            assert_eq!(has, f.report, "{f:?}");
+            let page = select(&src("index.html"), &f.sections()).unwrap();
+            for item in [r#"ui("rep")"#, r#"data-mod="rep""#, r#"id="rqb""#, "Report device support"] {
+                assert_eq!(page.contains(item), f.report, "{item}: {f:?}");
+            }
+        }
+    }
+
     /// The Updates tab offers the image source the firmware has: the store
     /// (upload) or this browser tab (streaming).
     #[test]
@@ -1936,9 +2030,16 @@ const NONE={definitions:3,user_definitions:0,features:["tuya"],unavailable:why};
                 .replacen("\"https://www.zigbee2mqtt.io/images/devices/\"", "", 1)
                 .replacen("REL=\"https://faronov.github.io/zigbee-rs/flasher/\"", "", 1)
                 .replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
+            // A problem report opens GitHub's new issue form (a link, on a
+            // click) and replaces the page's own host name in its text.
             let mut all = page.clone();
             for m in &b.modules {
-                all.push_str(&m.js.replacen(" of https://github.com/faronov/zigbee-rs-hub/releases/tag/hub-v\"", "", 1));
+                all.push_str(
+                    &m.js
+                        .replacen(" of https://github.com/faronov/zigbee-rs-hub/releases/tag/hub-v\"", "", 1)
+                        .replacen("\"https://github.com/faronov/zigbee-rs-hub/issues/new?\"", "", 1)
+                        .replacen("[location.hostname,\"<host>\"]", "", 1),
+                );
             }
             for external in ["http://", "https://", "src=\"//", "<link", "<script src"] {
                 assert!(!all.contains(external), "{f:?}: external reference {external:?}");

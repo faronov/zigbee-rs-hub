@@ -1,0 +1,98 @@
+name: Bug report
+description: Something in the hub does not work as it should.
+title: "[bug] <short summary>"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The web UI fills in most of this form: **Settings › Diagnostics › Report a problem**
+        (hub newer than 0.7.1, not in the 4 MB images). A short report is fine: fill in what you know.
+        You may write in English or Russian (можно писать по-русски).
+
+        **Privacy:** before you paste anything, remove IP and MAC addresses, IEEE and NWK
+        addresses, PAN IDs and extended PAN IDs, the channel, network keys, Wi-Fi names and
+        passwords, API tokens and host names. The web UI's report does this for its own text;
+        check the logs you attach too.
+  - type: input
+    id: hub-version
+    attributes:
+      label: Hub version
+      description: Settings › Hub › Version (it names the image), or the console's first line.
+      placeholder: zrh-gw90-0.7.1
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: Board
+      description: The board or gateway (Settings › Hub › Board on gateways), with its revision if you know it.
+      placeholder: AVATTO GW90-TI
+  - type: input
+    id: radio-firmware
+    attributes:
+      label: Radio firmware and version
+      description: What runs on the Zigbee radio (Settings › Hub › NCP, or the Zigbee radio card).
+      placeholder: EmberZNet 7.4.5 (EZSP 13)
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      description: How the hub is connected to your network.
+      options:
+        - Ethernet
+        - Wi-Fi
+        - Ethernet and Wi-Fi
+        - Linux / Docker host network
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and when it started (after an update, a new device, a restart…).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If you can make it happen again, how.
+      placeholder: |
+        1. Open …
+        2. Click …
+  - type: textarea
+    id: hub-card
+    attributes:
+      label: Hub card
+      description: |
+        Settings › Hub: free heap now / min / largest block, uptime, reset reason and crashes
+        (the web UI's report fills this in). Свободная куча, время работы, причина сброса, сбои.
+      placeholder: |
+        Free heap: 120 KiB now, min 80 KiB, largest block 60 KiB
+        Uptime: 3.2 d
+        Reset reason: power_on
+        Crashes: none
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and crash reports
+      description: |
+        Settings › Diagnostics › Logs (`hub/logs`), and for each crash Diagnostics › Crashes ›
+        Copy report. Remove the identifiers listed above first.
+      render: text
+  - type: textarea
+    id: devices
+    attributes:
+      label: Devices involved
+      description: If the problem is about some devices, their manufacturer and model (the device page), and how many devices are on the network.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I removed IPs, MACs, PAN IDs, network keys, tokens (and the other identifiers above) from what I pasted.
+          required: true
