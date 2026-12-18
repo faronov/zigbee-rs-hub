@@ -211,6 +211,9 @@ fn a_changed_hub_endpoint_is_registered_again_and_replayed() {
         r.sim.with(|s| s.trace.iter().flatten().filter(|(id, _)| *id == ids::NWK_ADD_ENDPOINT).map(|(_, p)| p.clone()).collect())
     };
     let (with_ota, without) = (crate::app::hub_endpoint(true), crate::app::hub_endpoint(false));
+    for endpoint in [&with_ota, &without] {
+        assert!(endpoint.out_clusters.contains(&0x0020), "sleepy servers can discover our Poll Control client");
+    }
     assert!(with_ota.in_clusters.contains(&0x0019) && !without.in_clusters.contains(&0x0019));
     let r = rig(Store::volatile());
     r.ncp.form(hub_ncp::FormRequest::default()).unwrap();
