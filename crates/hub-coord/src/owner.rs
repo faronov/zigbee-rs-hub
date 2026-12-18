@@ -204,10 +204,16 @@ impl RegistryState {
         };
         let tagged = field(t, "backend").unwrap_or("");
         if tagged != backend.as_str() {
-            let other = [BackendKind::Zrhp, BackendKind::Ezsp, BackendKind::Znp]
-                .into_iter()
-                .map(BackendKind::as_str)
-                .find(|b| *b == tagged);
+            let other = [
+                BackendKind::Zrhp,
+                BackendKind::Ezsp,
+                BackendKind::Znp,
+                #[cfg(feature = "zigate")]
+                BackendKind::Zigate,
+            ]
+            .into_iter()
+            .map(BackendKind::as_str)
+            .find(|b| *b == tagged);
             return foreign(other.unwrap_or("unknown"), "another coordinator backend");
         }
         let backend = backend.as_str();

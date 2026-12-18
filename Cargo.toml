@@ -19,6 +19,7 @@ members = [
     "crates/hub-update",
     "crates/hub-vecmap",
     "crates/hub-web",
+    "crates/hub-zigate",
     "crates/hub-znp",
     "crates/zdef",
     "crates/zdefc",
@@ -67,6 +68,7 @@ default-members = [
     "crates/hub-update",
     "crates/hub-vecmap",
     "crates/hub-web",
+    "crates/hub-zigate",
     "crates/hub-znp",
     "crates/zdef",
     "crates/zdefc",
@@ -91,6 +93,7 @@ hub-coord = { path = "crates/hub-coord" }
 hub-ncp = { path = "crates/hub-ncp" }
 hub-ezsp = { path = "crates/hub-ezsp" }
 hub-znp = { path = "crates/hub-znp" }
+hub-zigate = { path = "crates/hub-zigate" }
 hub-link = { path = "crates/hub-link" }
 hub-devices = { path = "crates/hub-devices", default-features = false }
 hub-ota = { path = "crates/hub-ota", default-features = false }

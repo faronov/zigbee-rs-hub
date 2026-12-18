@@ -1,0 +1,154 @@
+//! The coordinator contract suite (`hub_coord::testkit`) on the ZiGate
+//! backend and its simulated Hub NCP image, one request in flight.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use hub_coord::testkit::{
+    BusyRefusal, ChildPolls, Harness, HeldNetwork, NetworkSetup, Oversize, Profile, SLEEPY_IEEE,
+    SLEEPY_NWK, Setup,
+};
+use hub_coord::{
+    BackendConfig, BackendKind, Coordinator, EVENT_SLOTS, EventQueue, OwnershipModel, Request,
+};
+
+use super::super::{COMMAND_CAP, ZigateCoordinator, ZigateOptions, traffic_closed};
+use super::{hub_endpoint, opts};
+use crate::msg::ty;
+use crate::sim::{Sim, SimConfig, SimDevice, SimNetwork};
+
+struct Zigate {
+    sim: Sim,
+    coord: Option<ZigateCoordinator>,
+    q: Arc<EventQueue>,
+    traffic: Option<Arc<AtomicU32>>,
+}
+
+impl Harness for Zigate {
+    const PROFILE: Profile = Profile {
+        backend: BackendKind::Zigate,
+        ownership: OwnershipModel::NcpNv,
+        command_cap: COMMAND_CAP,
+        busy: BusyRefusal::Reported,
+        child_polls: ChildPolls::NotReported,
+        traffic_gate: true,
+        held_network: HeldNetwork::UpTrafficGated,
+        oversize: Oversize::AtSubmit,
+    };
+
+    fn start(setup: Setup) -> Self {
+        let mut cfg = SimConfig::default();
+        if setup.network == NetworkSetup::Held {
+            // Another host's network.
+            cfg.network = Some(SimNetwork {
+                ext_pan_id: 0xABAB_ABAB_ABAB_ABAB,
+                ..SimNetwork::default()
+            });
+        }
+        if setup.sleepy_child {
+            cfg.devices.push(SimDevice {
+                ieee: SLEEPY_IEEE,
+                nwk: SLEEPY_NWK,
+                sleepy: true,
+            });
+        }
+        let traffic = setup.traffic_gate.then(|| Arc::new(AtomicU32::new(0)));
+        let o = ZigateOptions {
+            // A second slot for others while the child's frame waits.
+            max_in_flight: if setup.sleepy_child { 2 } else { 1 },
+            traffic: traffic.clone(),
+            ..opts()
+        };
+        let (sim, transport, clock) = Sim::new(cfg);
+        let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
+        let backend = BackendConfig {
+            endpoints: vec![hub_endpoint()],
+        };
+        let (coord, _) = ZigateCoordinator::start(transport, clock, o, backend, q.clone()).unwrap();
+        Zigate {
+            sim,
+            coord: Some(coord),
+            q,
+            traffic,
+        }
+    }
+
+    fn coordinator(&mut self) -> &mut dyn Coordinator {
+        self.coord.as_mut().unwrap()
+    }
+
+    fn events(&self) -> &Arc<EventQueue> {
+        &self.q
+    }
+
+    fn aps_taken(&self) -> usize {
+        self.sim.ncp(|n| n.sent().len())
+    }
+
+    fn hold_confirms(&mut self, on: bool) {
+        self.sim.ncp(|n| n.hold_confirms(on));
+    }
+
+    fn release_confirms(&mut self) {
+        self.sim.ncp(|n| n.release_confirms());
+    }
+
+    fn busy(&mut self, n: u32) {
+        self.sim.ncp(|s| s.busy_sends(n));
+    }
+
+    fn unreachable(&mut self, nwk: u16) {
+        self.sim.ncp(|n| n.set_unreachable(nwk, true));
+    }
+
+    fn indicate(&mut self, nwk: u16) {
+        let report = [0x18, 0x01, 0x0A, 0x00, 0x00, 0x10, 0x01];
+        self.sim
+            .ncp(|n| n.incoming(nwk, 1, 1, 0x0104, 6, &report, 200));
+    }
+
+    fn stall_control(&mut self) -> Request {
+        self.sim.ncp(|n| n.stall(Some(ty::GROUP_OP)));
+        Request::Group {
+            endpoint: 1,
+            group: 0x1001,
+            add: true,
+        }
+    }
+
+    fn unstall(&mut self) {
+        self.sim.ncp(|n| n.stall(None));
+    }
+
+    fn restart_ncp(&mut self) {
+        self.sim.ncp(|n| n.spontaneous_reset());
+    }
+
+    /// The ZiGate reports no polls: the frames held for the child go out.
+    fn child_polls(&mut self, nwk: u16) {
+        self.sim.ncp(|n| n.child_poll(nwk));
+    }
+
+    fn open_traffic(&mut self, epoch: u32) -> bool {
+        let closed = traffic_closed(epoch);
+        self.traffic
+            .as_ref()
+            .unwrap()
+            .compare_exchange(closed, closed | 1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    fn traffic_closed(&self, epoch: u32) -> bool {
+        self.traffic.as_ref().unwrap().load(Ordering::SeqCst) == traffic_closed(epoch)
+    }
+
+    fn network_brought_up(&self) -> bool {
+        self.sim.ncp(|n| n.running())
+    }
+
+    fn shutdown(mut self) {
+        self.coord.take().unwrap().shutdown();
+    }
+}
+
+hub_coord::contract_suite!(Zigate);

@@ -1,0 +1,26 @@
+[package]
+name = "hub-zigate"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Host-side ZiGate (NXP JN5169) serial protocol core for the Hub NCP ABI image of faronov/zigate-jn5169-firmware (std, framing, blocking host, simulated NCP) and the ZiGate coordinator backend (hub-coord)"
+publish = false
+
+[dependencies]
+hub-coord = { workspace = true, optional = true, features = ["zigate"] }
+log = { version = "0.4", optional = true }
+
+[features]
+default = ["coord"]
+# The ZiGate coordinator backend (`coord`): hub-coord's Coordinator and
+# NetworkAdmin over the host. Without it the crate is the std-only core.
+coord = ["dep:hub-coord", "dep:log"]
+# In-process simulated Hub NCP ABI firmware over an in-memory byte pipe
+# (tests, `zigbee-rs-hub --radio sim --backend zigate`).
+sim = []
+
+[dev-dependencies]
+# The coordinator contract suite (`coord/tests/conformance.rs`).
+hub-coord = { workspace = true, features = ["testkit", "zigate"] }

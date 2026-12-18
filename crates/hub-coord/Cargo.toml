@@ -16,6 +16,10 @@ sha2 = { version = "0.10", default-features = false }
 # The coordinator contract suite (`testkit`) the backends' tests run
 # against their simulated NCPs. Tests only.
 testkit = []
+# The ZiGate backend's kind (`BackendKind::Zigate`, crate hub-zigate): only
+# in the builds that carry that backend (the Linux daemon), so the ESP
+# images' matches and strings stay as they are.
+zigate = []
 
 [lints.rust]
 # `cfg(fuzzing)`: the fuzz targets' builds (`fuzz/`).

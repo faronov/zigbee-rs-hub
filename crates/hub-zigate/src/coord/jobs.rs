@@ -1,0 +1,594 @@
+//! Admin jobs on the worker: forming, the network reset, the energy scan,
+//! the coordinator's tables, ZDO requests, diagnostics and the backup
+//! export.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use hub_coord::{
+    ApsDst, ApsRequest, BackupChild, BackupDevice, BackupItem, BackupLinkKey, Child, CoordError,
+    DiagCounter, Diagnostics, EnergyChannel, FormParams, FrameCounters, NcpStatus, Neighbor,
+    NetState, NetworkParams, Route, TablesRead, TxOptions,
+};
+use log::{info, warn};
+
+use super::admin::{Answer, Job, Op, Slot};
+use super::convert::{energy_to_rssi, host_error, is_link_error};
+use super::worker::{Inflight, LocalWait, Owner, Worker, ZDO_NWK_UPDATE_NOTIFY, ZdoWait};
+use crate::host::{Clock, Expect, HostError, Key, Transport};
+use crate::msg::{self, *};
+
+/// How long the radio takes to boot after `0x0012`.
+const ERASE_BOOT: Duration = Duration::from_secs(5);
+/// The NWK frame counter is persisted every 2¹⁰ frames
+/// (`NwkFcSaveCountBitShift`): after a power loss it resumes up to this
+/// much higher.
+const NWK_FC_STRIDE: u32 = 1024;
+
+fn invalid_state(why: &'static str) -> CoordError {
+    CoordError::described(
+        CoordError::Backend {
+            code: hub_coord::Code {
+                backend: hub_coord::BackendKind::Zigate,
+                value: 0,
+                text: None,
+            },
+            kind: hub_coord::Kind::InvalidState,
+        },
+        why,
+    )
+}
+
+fn err(e: HostError) -> CoordError {
+    host_error(&e)
+}
+
+impl<T: Transport, C: Clock> Worker<T, C> {
+    pub(super) fn run_job(&mut self, job: Job) {
+        let Job { op, slot } = job;
+        match op {
+            Op::Form(p) => {
+                self.wd_hold = Some("form");
+                let r = self.form(p);
+                slot.answer(Answer::Form(r));
+            }
+            Op::LeaveReset => {
+                self.wd_hold = Some("network reset");
+                let r = self.leave_reset();
+                slot.answer(Answer::Unit(r));
+            }
+            Op::EnergyScan { mask, exp } => {
+                self.wd_hold = Some("energy scan");
+                let r = self.energy_scan(mask, exp);
+                slot.answer(Answer::Energy(r));
+            }
+            Op::Tables { routes } => {
+                let t = self.tables(routes);
+                slot.answer(Answer::Tables(t));
+            }
+            Op::Zdo {
+                nwk,
+                cluster,
+                zdp,
+                t,
+            } => self.zdo_job(nwk, cluster, zdp, t, slot),
+            Op::Diagnostics => {
+                let d = self.diagnostics();
+                slot.answer(Answer::Diagnostics(d));
+            }
+            Op::Backup { keys } => {
+                self.wd_hold = Some("backup");
+                let r = self.backup(keys);
+                slot.answer(Answer::Backup(r));
+            }
+        }
+    }
+
+    fn status_call(&mut self, t: u16, data: &[u8]) -> Result<(), CoordError> {
+        match self.host.call(t, data, None) {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                self.link_error(&e);
+                Err(err(e))
+            }
+        }
+    }
+
+    fn form(&mut self, p: FormParams) -> Result<NetworkParams, CoordError> {
+        if self.net != NetState::None {
+            return Err(invalid_state(
+                "the radio has a network: reset it first (network/reset)",
+            ));
+        }
+        if p.pan_id.is_some() || p.network_key.is_some() {
+            return Err(CoordError::described(
+                CoordError::Unsupported,
+                "the ZiGate picks the PAN ID and the network key itself",
+            ));
+        }
+        self.status_call(ty::SET_CHANNEL_MASK, &p.channel_mask.to_be_bytes())?;
+        if let Some(e) = p.ext_pan_id {
+            self.status_call(ty::SET_EXT_PANID, &u64::from_le_bytes(e).to_be_bytes())?;
+        }
+        self.status_call(ty::START_NETWORK, &[])?;
+        let deadline = self.now() + self.opts.formation_timeout.as_millis() as u64;
+        if !self.wait(deadline, |w| w.net == NetState::Up) {
+            return Err(CoordError::described(
+                CoordError::Timeout,
+                "the network did not come up",
+            ));
+        }
+        info!("zigate: network formed");
+        self.network.ok_or(CoordError::Timeout)
+    }
+
+    fn leave_reset(&mut self) -> Result<(), CoordError> {
+        match self.host.call(ty::ERASE_PERSISTENT_DATA, &[], None) {
+            Ok(_) | Err(HostError::NcpReset | HostError::Timeout { .. }) => {}
+            Err(e) => {
+                self.link_error(&e);
+                return Err(err(e));
+            }
+        }
+        let booted = self.host.wait_for(ERASE_BOOT, |f| f.ty == ty::HUB_READY);
+        if let Err(e) = booted {
+            self.link_error(&e);
+            return Err(err(e));
+        }
+        self.end_session();
+        self.start_session();
+        if !self.up {
+            self.lost = true;
+            return Err(CoordError::described(
+                CoordError::LinkDown,
+                "no session with the radio after its reset",
+            ));
+        }
+        if self.net != NetState::None {
+            return Err(invalid_state("the radio kept its network"));
+        }
+        info!("zigate: network erased");
+        Ok(())
+    }
+
+    fn energy_scan(&mut self, mask: u32, exp: u8) -> Result<Vec<EnergyChannel>, CoordError> {
+        if self.net != NetState::Up {
+            return Err(invalid_state("no network: the ZiGate scans through it"));
+        }
+        let mask = mask & 0x07FF_F800;
+        if mask == 0 {
+            return Err(CoordError::Other("no channel to scan".into()));
+        }
+        // Mgmt_NWK_Update_req allows durations 0–5.
+        let exp = exp.min(5);
+        self.local = Some(LocalWait {
+            cluster: ZDO_NWK_UPDATE_NOTIFY,
+            got: None,
+        });
+        let r = self.status_call(
+            ty::MGMT_NWK_UPDATE,
+            &msg::mgmt_nwk_update_request(0x0000, mask, exp, 1),
+        );
+        if let Err(e) = r {
+            self.local = None;
+            return Err(e);
+        }
+        let per = 15.36 * f64::from((1u32 << exp) + 1);
+        let ms = (f64::from(mask.count_ones()) * per) as u64 + 5_000;
+        let deadline = self.now() + ms;
+        let got = self.wait(deadline, |w| {
+            w.local.as_ref().is_some_and(|l| l.got.is_some())
+        });
+        let p = self.local.take().and_then(|l| l.got);
+        let Some(p) = p.filter(|_| got) else {
+            return Err(CoordError::described(
+                CoordError::Timeout,
+                "no Mgmt_NWK_Update_notify from the coordinator",
+            ));
+        };
+        parse_notify(&p)
+    }
+
+    fn tables(&mut self, routes: bool) -> TablesRead {
+        let ns = self.neighbours();
+        let (neighbors, children) = match ns {
+            Ok(ns) => {
+                let neighbors = ns
+                    .iter()
+                    .map(|n| Neighbor {
+                        ieee: n.ieee.to_le_bytes(),
+                        nwk: n.nwk,
+                        device_type: if n.ffd { 1 } else { 2 },
+                        rx_on: n.rx_on,
+                        relationship: n.relationship,
+                        lqi: n.lqi,
+                        outgoing_cost: n.outgoing_cost,
+                        age: n.age,
+                    })
+                    .collect();
+                let children = ns
+                    .iter()
+                    .filter(|n| n.relationship == 1 && !n.ffd)
+                    .map(|n| Child {
+                        ieee: n.ieee.to_le_bytes(),
+                        nwk: n.nwk,
+                        capability: if n.rx_on { 0x88 } else { 0x80 },
+                        timeout_exp: n.zed_timeout,
+                        last_poll_ms: 0,
+                    })
+                    .collect();
+                (Ok(neighbors), Ok(children))
+            }
+            Err(e) => {
+                self.link_error(&e);
+                (Err(err(e)), Err(CoordError::Unsupported))
+            }
+        };
+        let routes = routes.then(|| self.routes());
+        TablesRead {
+            neighbors,
+            children,
+            routes,
+        }
+    }
+
+    fn routes(&mut self) -> Result<Vec<Route>, CoordError> {
+        let mut out = Vec::new();
+        let mut start = 0u8;
+        for _ in 0..32 {
+            let a = self.host.call(
+                ty::ROUTES,
+                &msg::page_request(start, ROUTES_MAX),
+                Some(Expect {
+                    ty: ty::ROUTES_RSP,
+                    key: Key::None,
+                }),
+            );
+            let a = match a {
+                Ok(a) => a,
+                Err(e) => {
+                    self.link_error(&e);
+                    return Err(err(e));
+                }
+            };
+            let p = RouteRow::decode_page(&a.rsp.map(|f| f.data).unwrap_or_default())
+                .map_err(|e| CoordError::Other(e.to_string().into()))?;
+            if p.status != 0 {
+                break;
+            }
+            out.extend(p.rows.iter().map(|r| Route {
+                dst: r.dst,
+                next_hop: r.next_hop,
+                status: r.status,
+                flags: r.flags,
+            }));
+            if p.next >= p.total || p.next <= start {
+                break;
+            }
+            start = p.next;
+        }
+        Ok(out)
+    }
+
+    fn zdo_job(&mut self, nwk: u16, cluster: u16, zdp: Vec<u8>, t: Duration, slot: Arc<Slot>) {
+        if !self.up {
+            return slot.answer(Answer::Zdo(Err(CoordError::LinkDown)));
+        }
+        let req = ApsRequest {
+            dst: ApsDst::Nwk(nwk),
+            dst_ep: 0,
+            src_ep: 0,
+            profile: 0,
+            cluster,
+            payload: zdp,
+            options: TxOptions::default(),
+        };
+        let a = match self.aps_send(&req) {
+            Ok(a) => a,
+            Err(e) => return slot.answer(Answer::Zdo(Err(e))),
+        };
+        let tsn = req.payload[0];
+        match self.send(&a) {
+            Ok(Ok(counter)) => {
+                let now = self.now();
+                let ms = t.as_millis() as u64;
+                self.inflight.push(Inflight {
+                    counter: Some(counter),
+                    owner: Owner::Zdo,
+                    deadline: now + ms,
+                    acked: false,
+                });
+                self.zdo.push(ZdoWait {
+                    nwk,
+                    cluster: cluster | 0x8000,
+                    tsn,
+                    counter: Some(counter),
+                    deadline: now + 2 * ms,
+                    slot,
+                });
+            }
+            Ok(Err(e)) => slot.answer(Answer::Zdo(Err(e))),
+            Err(e) => {
+                self.link_error(&e);
+                slot.answer(Answer::Zdo(Err(err(e))));
+            }
+        }
+    }
+
+    fn diagnostics(&mut self) -> Diagnostics {
+        let mut d = Diagnostics {
+            watchdog: self.shared.watchdog.lock().unwrap().clone(),
+            unsupported: vec!["counters", "ncp_log", "tx_power"],
+            ..Diagnostics::default()
+        };
+        match self.net_state() {
+            Ok(ns) => {
+                d.status = Some(NcpStatus {
+                    network_state: ns.node_state,
+                    uptime_s: 0,
+                    free_aps_slots: 6u16.saturating_sub(u16::from(ns.apdu_use)),
+                    host_absent_queue: 0,
+                    dirty_writebacks: 0,
+                    restore_in_progress: false,
+                    key_export_locked: false,
+                    paging_active: false,
+                    pta_coex: false,
+                    gp_commissioning: false,
+                    permit_join: ns.permit_join,
+                });
+                d.frame_counters = Some(FrameCounters {
+                    nwk: ns.nwk_frame_counter,
+                    nwk_limit: 0,
+                    aps: 0,
+                    aps_limit: 0,
+                    stride: NWK_FC_STRIDE,
+                });
+                let c = |id, name, value: u8| DiagCounter {
+                    id,
+                    group: "ncp",
+                    name: Some(name),
+                    value: u32::from(value),
+                };
+                d.counters = vec![
+                    c(1, "neighbours", ns.neighbours),
+                    c(2, "children", ns.children),
+                    c(3, "address_map", ns.address_map),
+                    c(4, "flash_tclk", ns.flash_tclk),
+                    c(5, "npdu_use", ns.npdu_use),
+                    c(6, "apdu_use", ns.apdu_use),
+                ];
+            }
+            Err(e) => {
+                self.link_error(&e);
+                d.errors.push(format!("HUB_NET_STATE: {e}"));
+            }
+        }
+        let h = self.host.counters();
+        let c = |id, name, value| DiagCounter {
+            id,
+            group: "host",
+            name: Some(name),
+            value,
+        };
+        d.host_link = vec![
+            c(1, "tx_frames", h.tx_frames),
+            c(2, "rx_frames", h.rx_frames),
+            c(3, "rx_bad_checksum", h.rx_bad_checksum),
+            c(4, "rx_bad_length", h.rx_bad_length),
+            c(5, "rx_malformed", h.rx_malformed),
+            c(6, "rx_skipped_bytes", h.rx_skipped_bytes),
+            c(7, "commands", h.commands),
+            c(8, "timeouts", h.timeouts),
+            c(9, "stray", h.stray),
+            c(10, "dropped_events", h.dropped_events),
+            c(11, "restarts", h.restarts),
+            c(12, "late_outcomes", self.stats.late_outcomes),
+            c(13, "uart_overruns", h.line.overruns),
+            c(14, "uart_errors", h.line.errors),
+        ];
+        d
+    }
+
+    /// One flash TCLK slot's key (key export).
+    fn flash_link_key(&mut self, txn: u32, index: u8) -> Result<Option<OcbLinkKey>, HostError> {
+        let a = self.host.call(
+            ty::OCB_LINK_KEY,
+            &msg::ocb_link_key_request(txn, ocb_kind::FLASH_TCLK, index),
+            Some(Expect {
+                ty: ty::OCB_LINK_KEY_RSP,
+                key: Key::Txn(txn),
+            }),
+        )?;
+        let k = OcbLinkKey::decode(&a.rsp.map(|f| f.data).unwrap_or_default()).map_err(|e| {
+            HostError::Malformed {
+                ty: ty::OCB_LINK_KEY,
+                why: e.to_string(),
+            }
+        })?;
+        Ok((k.status == ocb_status::OK && k.available & ocb_avail::TC_LINK_KEY != 0).then_some(k))
+    }
+
+    fn backup(&mut self, keys: bool) -> Result<Vec<BackupItem>, CoordError> {
+        let r = self.backup_items(keys);
+        if let Err(e) = &r {
+            self.link_error(e);
+        }
+        r.map_err(|e| match e {
+            HostError::Malformed { why, .. } if why == "locked" => CoordError::described(
+                CoordError::Unsupported,
+                "the radio refused the key export (an image without it, or locked)",
+            ),
+            HostError::Malformed { why, .. } if why == "no network" => {
+                invalid_state("the radio has no network")
+            }
+            e => err(e),
+        })
+    }
+
+    fn backup_items(&mut self, keys: bool) -> Result<Vec<BackupItem>, HostError> {
+        let refuse = |why: &str| HostError::Malformed {
+            ty: ty::HUB_NET_STATE,
+            why: why.into(),
+        };
+        let ns = self.net_state()?;
+        if ns.node_state == node_state::NO_NETWORK {
+            return Err(refuse("no network"));
+        }
+        let ieee = ns.ieee.to_le_bytes();
+        let mut items = vec![
+            BackupItem::Node {
+                ieee,
+                ieee_override: false,
+            },
+            BackupItem::Network {
+                pan_id: ns.pan_id,
+                ext_pan_id: ns.ext_pan_id_wire(),
+                channel: ns.channel,
+                channel_mask: 1 << ns.channel,
+                nwk_update_id: ns.nwk_update_id,
+                nwk_manager: 0x0000,
+                security_level: 5,
+                tx_power: None,
+            },
+        ];
+        let mut links: Vec<(u64, [u8; 16])> = Vec::new();
+        if keys {
+            let txn = self.unlock()?.ok_or_else(|| refuse("locked"))?;
+            let a = self.host.call(
+                ty::OCB_SECRET_CORE,
+                &msg::ocb_request(txn),
+                Some(Expect {
+                    ty: ty::OCB_SECRET_CORE_RSP,
+                    key: Key::Txn(txn),
+                }),
+            )?;
+            let c =
+                SecretCore::decode(&a.rsp.map(|f| f.data).unwrap_or_default()).map_err(|e| {
+                    HostError::Malformed {
+                        ty: ty::OCB_SECRET_CORE,
+                        why: e.to_string(),
+                    }
+                })?;
+            if c.status != ocb_status::OK || c.available & ocb_avail::NWK_KEY == 0 {
+                return Err(refuse("locked"));
+            }
+            // The live counter can be ahead of the export's snapshot.
+            let nwk_out = c.nwk_out.max(ns.nwk_frame_counter);
+            items.push(BackupItem::NetworkKey {
+                key: c.nwk_key,
+                seq: c.nwk_seq,
+                tx_counter: nwk_out,
+                active: true,
+            });
+            if c.available & ocb_avail::TC_LINK_KEY != 0 {
+                items.push(BackupItem::TcLinkKey {
+                    key: c.tc_key,
+                    tc_ieee: ieee,
+                    tx_counter: c.tc_out,
+                    hashed: false,
+                });
+            }
+            for row in self.table(table::FLASH_TCLK)? {
+                match self.flash_link_key(txn, row.index)? {
+                    Some(k) => links.push((row.ieee.unwrap_or(k.eui64), k.key)),
+                    None => warn!(
+                        "zigate: backup: no key in flash TCLK slot {} ({:?})",
+                        row.index, row.ieee
+                    ),
+                }
+            }
+        }
+        let mut devices: Vec<BackupDevice> = Vec::new();
+        let mut add = |ieee: u64, nwk: Option<u16>| {
+            if ieee == 0 || ieee == u64::MAX || ieee == ns.ieee {
+                return;
+            }
+            let b = ieee.to_le_bytes();
+            match devices.iter_mut().find(|d| d.ieee == b) {
+                Some(d) => d.nwk = d.nwk.or(nwk),
+                None => devices.push(BackupDevice {
+                    ieee: b,
+                    nwk,
+                    is_child: false,
+                    child: None,
+                    link: None,
+                }),
+            }
+        };
+        for row in self.table(table::ADDRESS_MAP)? {
+            if let Some(i) = row.ieee {
+                add(i, row.nwk);
+            }
+        }
+        for row in self.table(table::MAC)? {
+            if let Some(i) = row.ieee {
+                add(i, row.nwk);
+            }
+        }
+        let neighbours = match self.neighbours() {
+            Ok(n) => n,
+            Err(e) if is_link_error(&e) => return Err(e),
+            Err(e) => {
+                warn!("zigate: backup: neighbour table: {e}");
+                Vec::new()
+            }
+        };
+        for n in &neighbours {
+            add(n.ieee, Some(n.nwk));
+        }
+        for (i, _) in &links {
+            add(*i, None);
+        }
+        for d in &mut devices {
+            let ieee = u64::from_le_bytes(d.ieee);
+            if let Some(n) = neighbours
+                .iter()
+                .find(|n| n.ieee == ieee && n.relationship == 1 && !n.ffd)
+            {
+                d.is_child = true;
+                d.child = Some(BackupChild {
+                    capability: if n.rx_on { 0x88 } else { 0x80 },
+                    timeout_exp: n.zed_timeout,
+                });
+            }
+            if let Some((_, key)) = links.iter().find(|(i, _)| *i == ieee) {
+                d.link = Some(BackupLinkKey {
+                    key: *key,
+                    key_seq: 0,
+                    attrs: 2,
+                    origin: 2,
+                    // Not exposed by v2395 for flash TCLK keys.
+                    tx_counter: 0,
+                    rx_floor: 0,
+                });
+            }
+        }
+        items.extend(devices.into_iter().map(BackupItem::Device));
+        Ok(items)
+    }
+}
+
+/// A Mgmt_NWK_Update_notify's ZDP payload (after the sequence number):
+/// status, scanned channels, transmissions, failures, then one energy per
+/// scanned channel.
+fn parse_notify(p: &[u8]) -> Result<Vec<EnergyChannel>, CoordError> {
+    let bad = || CoordError::Other("malformed Mgmt_NWK_Update_notify".into());
+    if p.len() < 10 {
+        return Err(bad());
+    }
+    if p[0] != 0 {
+        return Err(super::convert::zps_error(p[0]));
+    }
+    let mask = u32::from_le_bytes(p[1..5].try_into().unwrap());
+    let n = usize::from(p[9]);
+    let energies = p.get(10..10 + n).ok_or_else(bad)?;
+    Ok((11..=26u8)
+        .filter(|c| mask & (1 << c) != 0)
+        .zip(energies)
+        .map(|(channel, &energy)| EnergyChannel {
+            channel,
+            max_rssi_dbm: energy_to_rssi(energy),
+            energy,
+        })
+        .collect())
+}

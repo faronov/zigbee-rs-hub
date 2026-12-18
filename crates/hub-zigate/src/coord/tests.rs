@@ -1,0 +1,607 @@
+//! The ZiGate backend against the simulated Hub NCP image (the worker on
+//! its own thread, real time): the session, the stock firmware's refusal,
+//! addressing, events, control requests and administration. The contract
+//! suite runs in [`conformance`].
+
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+mod conformance;
+
+use hub_coord::{
+    ApsDst, ApsRequest, BackendConfig, BackupItem, BackupSink, CoordError, CoordEvent, Coordinator,
+    EVENT_SLOTS, EndpointConfig, EventQueue, FormParams, JoinKind, NetChange, NetState,
+    NetworkAdmin, NetworkIdentity, NetworkOwnership, Reply, Request, RequestId, SessionEvent,
+    SessionState, Terminal, TxOptions,
+};
+
+use super::*;
+use crate::msg::{dst_mode, ty};
+use crate::sim::{Sim, SimConfig, SimDevice, SimNetwork};
+
+/// Real-time limit of every wait.
+const T: Duration = Duration::from_secs(20);
+const DEVICE: u16 = 0x1234;
+const DEVICE_IEEE: u64 = 0x0015_8D00_0012_3401;
+
+fn opts() -> ZigateOptions {
+    ZigateOptions {
+        confirm_timeout: Duration::from_secs(10),
+        network_up_timeout: Duration::from_secs(2),
+        formation_timeout: Duration::from_secs(5),
+        retry_min: Duration::from_millis(100),
+        retry_max: Duration::from_millis(500),
+        watchdog: None,
+        ..ZigateOptions::default()
+    }
+}
+
+fn hub_endpoint() -> EndpointConfig {
+    EndpointConfig {
+        ep: 1,
+        profile: 0x0104,
+        device_id: 0x0005,
+        version: 0,
+        in_clusters: vec![0x0000, 0x0003, 0x000A],
+        out_clusters: vec![0x0003, 0x0006],
+    }
+}
+
+fn aps(dst: ApsDst, ack: bool) -> ApsRequest {
+    ApsRequest {
+        dst,
+        dst_ep: 1,
+        src_ep: 1,
+        profile: 0x0104,
+        cluster: 6,
+        payload: vec![0x01, 0x07, 0x02],
+        options: TxOptions {
+            ack,
+            extended_timeout: false,
+        },
+    }
+}
+
+struct Rig {
+    sim: Sim,
+    coord: Option<ZigateCoordinator>,
+    admin: ZigateAdmin,
+    q: Arc<EventQueue>,
+    log: Vec<CoordEvent>,
+    link: Arc<Mutex<LinkReport>>,
+}
+
+impl Rig {
+    fn start(cfg: SimConfig) -> Self {
+        let (sim, transport, clock) = Sim::new(cfg);
+        let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
+        let link = Arc::new(Mutex::new(LinkReport::default()));
+        let o = ZigateOptions {
+            link: Some(link.clone()),
+            ..opts()
+        };
+        let backend = BackendConfig {
+            endpoints: vec![hub_endpoint()],
+        };
+        let (coord, admin) =
+            ZigateCoordinator::start(transport, clock, o, backend, q.clone()).unwrap();
+        Rig {
+            sim,
+            coord: Some(coord),
+            admin,
+            q,
+            log: Vec::new(),
+            link,
+        }
+    }
+
+    fn coord(&mut self) -> &mut ZigateCoordinator {
+        self.coord.as_mut().unwrap()
+    }
+
+    fn drain(&mut self) {
+        let log = &mut self.log;
+        self.q.drain(usize::MAX, |e| log.push(e));
+    }
+
+    fn until(&mut self, what: &str, stop: impl Fn(&[CoordEvent]) -> bool) {
+        let t = Instant::now();
+        loop {
+            self.drain();
+            if stop(&self.log) {
+                return;
+            }
+            assert!(t.elapsed() < T, "{what}: {:#?}", self.log);
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn up(&mut self) {
+        self.until("session up", |l| {
+            l.iter().any(
+                |e| matches!(e, CoordEvent::Session(s) if matches!(**s, SessionEvent::Up { .. })),
+            )
+        });
+    }
+
+    fn submit(&mut self, r: Request) -> RequestId {
+        self.coord().submit(r, None).expect("submit")
+    }
+
+    fn outcome(&mut self, id: RequestId) -> Terminal {
+        self.until("terminal", |l| {
+            l.iter()
+                .any(|e| matches!(e, CoordEvent::Done { id: i, .. } if *i == id))
+        });
+        self.log
+            .iter()
+            .find_map(|e| match e {
+                CoordEvent::Done { id: i, t } if *i == id => Some(t.clone()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn finish(mut self) {
+        self.coord.take().unwrap().shutdown();
+    }
+}
+
+#[test]
+fn a_stock_firmware_is_refused_as_incompatible() {
+    let mut rig = Rig::start(SimConfig {
+        stock: Some(0x0003_031E),
+        ..SimConfig::default()
+    });
+    rig.until("incompatible", |l| {
+        l.iter()
+            .any(|e| matches!(e, CoordEvent::Session(s) if **s == SessionEvent::Incompatible))
+    });
+    assert_eq!(rig.coord().status().session, SessionState::Incompatible);
+    let why = rig.link.lock().unwrap().incompatible.clone().unwrap();
+    assert!(why.contains("3.1e") && why.contains("HUB_NCP"), "{why}");
+    // Nothing but probes reached the radio: no mode, no raw-mode PDM write.
+    let cmds = rig.sim.ncp(|n| n.commands().to_vec());
+    assert!(
+        cmds.iter()
+            .all(|c| matches!(*c, ty::HUB_INFO | ty::GET_VERSION)),
+        "{cmds:04X?}"
+    );
+    // Data requests are refused while no session will come.
+    let r = rig
+        .coord()
+        .submit(Request::Aps(aps(ApsDst::Nwk(DEVICE), true)), None);
+    assert!(r.is_err(), "{r:?}");
+    rig.finish();
+}
+
+#[test]
+fn the_session_turns_passthrough_on_and_reports_the_network() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    let n = SimNetwork::default();
+    assert_eq!(rig.sim.ncp(|n| n.mode()), crate::msg::mode::ALL);
+    let st = rig.coord().status();
+    assert_eq!(st.network_state, NetState::Up);
+    let NetworkOwnership::Observed(id) = st.ownership else {
+        panic!("{:?}", st.ownership)
+    };
+    assert_eq!(id.ext_pan_id, n.ext_pan_id.to_le_bytes());
+    assert_eq!(id.key_id, Some(NetworkIdentity::key_id_for(&n.key)));
+    assert_eq!((id.pan_id, id.channel), (n.pan_id, n.channel));
+    let ncp = st.ncp.unwrap();
+    assert_eq!(ncp.ieee, Some(rig.sim.ncp(|n| n.ieee()).to_le_bytes()));
+    assert!(ncp.fw.starts_with("3.23 hub ABI 1.0"), "{}", ncp.fw);
+    let caps = st.caps.unwrap();
+    assert_eq!((caps.max_asdu, caps.max_in_flight), (82, 3));
+    assert!(caps.backup.export_keys && !caps.backup.restore);
+    // Ownership, then Up, then the network.
+    let at = |f: &dyn Fn(&CoordEvent) -> bool| rig.log.iter().position(f).unwrap();
+    let o = at(&|e| matches!(e, CoordEvent::Ownership(_)));
+    let u = at(&|e| matches!(e, CoordEvent::Session(_)));
+    let n = at(&|e| *e == CoordEvent::NetworkState(NetChange::Up));
+    assert!(o < u && u < n, "{:#?}", rig.log);
+    rig.finish();
+}
+
+#[test]
+fn a_silent_radio_is_reset_once_then_asked_again() {
+    let (sim, transport, clock) = Sim::new(SimConfig::default());
+    sim.ncp(|n| n.stall(Some(ty::HUB_INFO)));
+    let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
+    let o = ZigateOptions {
+        host: crate::host::HostConfig {
+            command_timeout: Duration::from_millis(200),
+            ..Default::default()
+        },
+        ..opts()
+    };
+    let (coord, _) =
+        ZigateCoordinator::start(transport, clock, o, BackendConfig::default(), q.clone()).unwrap();
+    let t = Instant::now();
+    while sim.ncp(|n| n.resets()) == 0 {
+        assert!(t.elapsed() < T);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(sim.ncp(|n| n.commands().contains(&ty::RESET)));
+    sim.ncp(|n| n.stall(None));
+    while coord.status().session != SessionState::Ready {
+        assert!(t.elapsed() < T, "{:?}", coord.status());
+        thread::sleep(Duration::from_millis(5));
+    }
+    coord.shutdown();
+}
+
+#[test]
+fn joins_leaves_and_indications_reach_the_engine() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    let ieee = 0x0015_8D00_00AB_CD01;
+    rig.sim.ncp(|n| n.join(ieee, 0x4321, 0x80, false));
+    rig.until("joined and announced", |l| {
+        l.iter()
+            .any(|e| matches!(e, CoordEvent::DeviceJoined { .. }))
+            && l.iter()
+                .any(|e| matches!(e, CoordEvent::Indication(i) if i.cluster == 0x0013))
+    });
+    assert!(rig.log.contains(&CoordEvent::DeviceJoined {
+        ieee,
+        nwk: 0x4321,
+        kind: JoinKind::Association,
+    }));
+    let annce = rig
+        .log
+        .iter()
+        .find_map(|e| match e {
+            CoordEvent::Indication(i) if i.cluster == 0x0013 => Some(i.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(annce.broadcast && annce.src_ep == 0 && annce.profile == 0);
+    // A report from it: its IEEE is known now, the LQI is the trailer.
+    rig.sim
+        .ncp(|n| n.incoming(0x4321, 1, 1, 0x0104, 0x0402, &[0x18, 1, 0x0A], 77));
+    rig.until("report", |l| {
+        l.iter()
+            .any(|e| matches!(e, CoordEvent::Indication(i) if i.cluster == 0x0402))
+    });
+    let rep = rig
+        .log
+        .iter()
+        .find_map(|e| match e {
+            CoordEvent::Indication(i) if i.cluster == 0x0402 => Some(i.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((rep.src_ieee, rep.lqi, rep.rssi()), (Some(ieee), 77, None));
+    rig.sim.ncp(|n| n.leave(ieee, true));
+    rig.until("left", |l| {
+        l.iter().any(|e| matches!(e, CoordEvent::DeviceLeft { .. }))
+    });
+    assert!(rig.log.contains(&CoordEvent::DeviceLeft {
+        ieee,
+        nwk: 0x4321,
+        rejoin: Some(true),
+        aged_out: false,
+    }));
+    rig.finish();
+}
+
+#[test]
+fn aps_requests_are_addressed_as_the_abi_wants() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    let mut reqs = vec![
+        aps(ApsDst::Nwk(0xFFFC), false),
+        aps(ApsDst::Group(0x1001), false),
+        aps(ApsDst::Ieee(0x0011_2233_4455_6677), true),
+    ];
+    let mut zll = aps(ApsDst::Nwk(DEVICE), true);
+    zll.profile = 0xC05E;
+    reqs.push(zll);
+    let zdo = ApsRequest {
+        dst_ep: 0,
+        src_ep: 0,
+        profile: 0,
+        cluster: 0x0005,
+        payload: vec![0x21, 0x34, 0x12],
+        ..aps(ApsDst::Nwk(DEVICE), false)
+    };
+    reqs.push(zdo);
+    for r in reqs {
+        let id = rig.submit(Request::Aps(r));
+        let t = rig.outcome(id);
+        assert!(matches!(t, Terminal::Sent | Terminal::Delivered), "{t:?}");
+    }
+    let sent = rig.sim.ncp(|n| n.sent().to_vec());
+    let s: Vec<_> = sent
+        .iter()
+        .map(|a| (a.mode, a.dst, a.dst_ep, a.profile, a.flags & 1))
+        .collect();
+    assert_eq!(
+        s,
+        [
+            (dst_mode::BROADCAST, 0xFFFC, 1, 0x0104, 0),
+            (dst_mode::GROUP, 0x1001, 0xFF, 0x0104, 0),
+            (dst_mode::IEEE, 0x0011_2233_4455_6677, 1, 0x0104, 1),
+            (dst_mode::NWK, u64::from(DEVICE), 1, 0x0104, 1),
+            (dst_mode::NWK, u64::from(DEVICE), 0, 0, 0),
+        ]
+    );
+    // The device's ZDO answer reached the engine.
+    rig.until("ZDO answer", |l| {
+        l.iter()
+            .any(|e| matches!(e, CoordEvent::Indication(i) if i.cluster == 0x8005))
+    });
+    // A broadcast address the ABI has no class for: refused, never sent.
+    let id = rig.submit(Request::Aps(aps(ApsDst::Nwk(0xFFF9), false)));
+    let t = rig.outcome(id);
+    assert!(
+        matches!(&t, Terminal::Refused(e) if matches!(e.meaning(), CoordError::Backend { .. })),
+        "{t:?}"
+    );
+    assert_eq!(rig.sim.ncp(|n| n.sent().len()), 5);
+    // Green Power stays the firmware's.
+    let mut gp = aps(ApsDst::Nwk(DEVICE), false);
+    gp.src_ep = 242;
+    assert!(rig.coord().submit(Request::Aps(gp), None).is_err());
+    rig.finish();
+}
+
+#[test]
+fn control_requests_reach_the_radio() {
+    let mut rig = Rig::start(SimConfig {
+        link_keys: vec![(DEVICE_IEEE, [7; 16])],
+        ..SimConfig::default()
+    });
+    rig.up();
+    let id = rig.submit(Request::PermitJoin {
+        duration_s: 60,
+        target: None,
+        install_codes_only: false,
+    });
+    assert_eq!(rig.outcome(id), Terminal::Done(Reply::None));
+    assert_eq!(rig.sim.ncp(|n| n.permit()), 60);
+    assert!(
+        rig.log
+            .contains(&CoordEvent::PermitJoin { remaining_s: 60 })
+    );
+    assert!((59..=60).contains(&rig.coord().permit_join_s()));
+    let only = Request::PermitJoin {
+        duration_s: 60,
+        target: None,
+        install_codes_only: true,
+    };
+    assert!(matches!(
+        rig.coord()
+            .submit(only, None)
+            .map_err(|e| e.meaning().clone()),
+        Err(CoordError::Unsupported)
+    ));
+
+    let id = rig.submit(Request::Group {
+        endpoint: 1,
+        group: 0x2002,
+        add: true,
+    });
+    assert_eq!(rig.outcome(id), Terminal::Done(Reply::None));
+    assert_eq!(rig.sim.ncp(|n| n.groups().to_vec()), [(1, 0x2002)]);
+
+    let id = rig.submit(Request::ManufacturerCode { code: 0x115F });
+    assert_eq!(rig.outcome(id), Terminal::Done(Reply::None));
+    assert_eq!(rig.sim.ncp(|n| n.manufacturer_code()), 0x115F);
+
+    let id = rig.submit(Request::DeviceInventory);
+    let Terminal::Done(Reply::Inventory(inv)) = rig.outcome(id) else {
+        panic!("{:#?}", rig.log)
+    };
+    assert_eq!(inv.devices.len(), 1, "{inv:?}");
+    let d = inv.devices[0];
+    assert_eq!(
+        (d.ieee, d.nwk, d.device_type),
+        (DEVICE_IEEE, Some(DEVICE), Some(1))
+    );
+
+    let id = rig.submit(Request::RemoveDevice {
+        ieee: DEVICE_IEEE,
+        nwk: Some(DEVICE),
+    });
+    assert_eq!(rig.outcome(id), Terminal::Done(Reply::None));
+    assert!(rig.sim.ncp(|n| n.link_keys().is_empty()));
+    rig.finish();
+}
+
+#[test]
+fn a_network_is_formed_and_erased() {
+    let mut rig = Rig::start(SimConfig {
+        network: None,
+        devices: Vec::new(),
+        ..SimConfig::default()
+    });
+    rig.up();
+    assert_eq!(rig.coord().status().ownership, NetworkOwnership::NoNetwork);
+    let p = FormParams {
+        pan_id: Some(0x1234),
+        ..FormParams::default()
+    };
+    let e = rig.admin.form(p).unwrap_err();
+    assert_eq!(*e.meaning(), CoordError::Unsupported, "{e}");
+    let epid = [1, 2, 3, 4, 5, 6, 7, 8];
+    let p = FormParams {
+        channel_mask: 1 << 20,
+        ext_pan_id: Some(epid),
+        ..FormParams::default()
+    };
+    let n = rig.admin.form(p).unwrap();
+    assert_eq!((n.channel, n.ext_pan_id), (20, epid));
+    rig.until("network up", |l| {
+        l.contains(&CoordEvent::NetworkState(NetChange::Up))
+    });
+    let owned = rig.log.iter().rev().find_map(|e| match e {
+        CoordEvent::Ownership(o) => Some((**o).clone()),
+        _ => None,
+    });
+    assert!(
+        matches!(owned, Some(NetworkOwnership::Observed(i)) if i.ext_pan_id == epid && i.key_id.is_some())
+    );
+    assert!(rig.admin.form(FormParams::default()).is_err(), "has one");
+
+    let from = rig.log.len();
+    rig.admin.leave_reset(false).unwrap();
+    assert!(!rig.sim.ncp(|n| n.running()));
+    assert_eq!(rig.coord().status().ownership, NetworkOwnership::NoNetwork);
+    assert_eq!(rig.coord().status().session, SessionState::Ready);
+    rig.drain();
+    let downs = rig.log[from..]
+        .iter()
+        .filter(|e| matches!(e, CoordEvent::Session(s) if **s == SessionEvent::Down))
+        .count();
+    assert_eq!(downs, 1, "{:#?}", rig.log);
+    rig.finish();
+}
+
+#[test]
+fn energy_scan_tables_and_zdo_requests() {
+    let mut rig = Rig::start(SimConfig {
+        devices: vec![
+            SimDevice {
+                ieee: DEVICE_IEEE,
+                nwk: DEVICE,
+                sleepy: false,
+            },
+            SimDevice {
+                ieee: 0x0015_8D00_0000_2222,
+                nwk: 0x2222,
+                sleepy: true,
+            },
+        ],
+        ..SimConfig::default()
+    });
+    rig.up();
+    let mask = (1 << 11) | (1 << 15) | (1 << 25);
+    let e = rig.admin.energy_scan(mask, 2).unwrap();
+    let got: Vec<_> = e.iter().map(|c| (c.channel, c.energy)).collect();
+    assert_eq!(got, [(11, 77), (15, 105), (25, 175)]);
+
+    let t = rig.admin.coordinator_tables(true);
+    let n = t.neighbors.unwrap();
+    assert_eq!(n.len(), 2);
+    let c = t.children.unwrap();
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].nwk, 0x2222);
+    assert_eq!(t.routes.unwrap().unwrap()[0].dst, DEVICE);
+
+    let r = rig
+        .admin
+        .zdo_request(DEVICE, 0x0005, &[0x42, 0x34, 0x12], Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(r, [0x00, 0x34, 0x12, 1, 1]);
+    // Answered to the admin, not passed to the engine as well.
+    rig.drain();
+    assert!(
+        !rig.log
+            .iter()
+            .any(|e| matches!(e, CoordEvent::Indication(i) if i.cluster == 0x8005))
+    );
+    rig.sim.ncp(|n| n.set_unreachable(DEVICE, true));
+    let e = rig
+        .admin
+        .zdo_request(DEVICE, 0x0005, &[0x43, 0x34, 0x12], Duration::from_secs(2))
+        .unwrap_err();
+    assert!(matches!(e.meaning(), CoordError::NoAck(_)), "{e:?}");
+    let d = rig.admin.diagnostics(0, false);
+    assert!(d.errors.is_empty(), "{:?}", d.errors);
+    assert_eq!(d.status.unwrap().network_state, 2);
+    assert!(d.frame_counters.unwrap().nwk >= SimNetwork::default().nwk_frame_counter);
+    rig.finish();
+}
+
+struct Items(Vec<BackupItem>);
+
+impl BackupSink for Items {
+    fn item(&mut self, item: &BackupItem) -> Result<(), CoordError> {
+        self.0.push(*item);
+        Ok(())
+    }
+}
+
+#[test]
+fn the_backup_exports_keys_counters_and_devices() {
+    let key = [0x77; 16];
+    let mut rig = Rig::start(SimConfig {
+        link_keys: vec![(DEVICE_IEEE, key)],
+        ..SimConfig::default()
+    });
+    rig.up();
+    let id = rig.submit(Request::Aps(aps(ApsDst::Nwk(DEVICE), true)));
+    assert_eq!(rig.outcome(id), Terminal::Delivered);
+    let n = SimNetwork::default();
+    let mut items = Items(Vec::new());
+    rig.admin.backup_export(true, &mut items).unwrap();
+    let nk = items.0.iter().find_map(|i| match i {
+        BackupItem::NetworkKey {
+            key, tx_counter, ..
+        } => Some((*key, *tx_counter)),
+        _ => None,
+    });
+    assert_eq!(
+        nk,
+        Some((n.key, n.nwk_frame_counter + 1)),
+        "the live counter"
+    );
+    assert!(
+        items
+            .0
+            .iter()
+            .any(|i| matches!(i, BackupItem::TcLinkKey { key, .. } if key == b"ZigBeeAlliance09"))
+    );
+    assert!(items.0.iter().any(|i| matches!(i,
+        BackupItem::Network { ext_pan_id, .. } if *ext_pan_id == n.ext_pan_id.to_le_bytes())));
+    let dev = items.0.iter().find_map(|i| match i {
+        BackupItem::Device(d) => Some(*d),
+        _ => None,
+    });
+    let dev = dev.unwrap();
+    assert_eq!(dev.ieee, DEVICE_IEEE.to_le_bytes());
+    assert_eq!(dev.nwk, Some(DEVICE));
+    assert_eq!(dev.link.map(|l| l.key), Some(key));
+
+    let mut items = Items(Vec::new());
+    rig.admin.backup_export(false, &mut items).unwrap();
+    assert!(!items.0.iter().any(|i| matches!(
+        i,
+        BackupItem::NetworkKey { .. } | BackupItem::TcLinkKey { .. }
+    )));
+    assert!(
+        items
+            .0
+            .iter()
+            .any(|i| matches!(i, BackupItem::Device(d) if d.link.is_none()))
+    );
+    rig.finish();
+}
+
+#[test]
+fn noise_on_the_line_does_not_end_the_session() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    rig.sim.ncp(|n| {
+        n.raw(&[0x55, 0xAA, 0x01, 0x80, 0x00, 0x03, 0x01, 0x02]);
+        n.raw(&[0x01, 0x80, 0x12, 0x00, 0x05, 0xFF, 0x00, 0x03]);
+    });
+    let id = rig.submit(Request::Aps(aps(ApsDst::Nwk(DEVICE), true)));
+    assert_eq!(rig.outcome(id), Terminal::Delivered);
+    // The link report is refreshed once a second.
+    let t = Instant::now();
+    loop {
+        let c = rig.link.lock().unwrap().counters;
+        if c.rx_skipped_bytes + c.rx_bad_checksum + c.rx_bad_length + c.rx_malformed > 0 {
+            break;
+        }
+        assert!(t.elapsed() < T, "{c:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(rig.coord().status().session, SessionState::Ready);
+    rig.finish();
+}
