@@ -1096,6 +1096,10 @@ pub struct Device {
     /// [`IMPORT_VERIFY`]: crate::hub::import::IMPORT_VERIFY
     /// [`IMPORT_RECONFIGURE`]: crate::hub::import::IMPORT_RECONFIGURE
     pub imported: u8,
+    /// The IAS zone ID the hub assigned its first zone endpoint, `ep << 8 |
+    /// zone ID` (0: none; endpoints are 1–240); a device's further zones
+    /// are in [`DeviceCold::zones`] ([`Device::zones`]).
+    pub zone: u16,
 }
 
 /// The rarely used part of a [`Device`] ([`Device::cold`]).
@@ -1147,6 +1151,9 @@ pub struct DeviceCold {
     pub import_probe_at: Option<Millis>,
     /// Probes sent to it this run (at most `IMPORT_PROBE_TRIES`).
     pub import_probes: u8,
+    /// The IAS zone IDs of the zone endpoints after the first
+    /// ([`Device::zone`]), `(ep, zone ID)`.
+    pub zones: Vec<(u8, u8)>,
 }
 
 impl SchemaState {
@@ -1241,10 +1248,31 @@ impl ColdData for DeviceCold {
             && !self.import_contacted
             && self.import_probe_at.is_none()
             && self.import_probes == 0
+            && self.zones.is_empty()
     }
 }
 
 impl Device {
+    /// The IAS zone IDs the hub assigned the device's zone endpoints, `(ep,
+    /// zone ID)`: unique among the hub's zones, kept with the device
+    /// ([`crate::persist::ZONE_KEY`]).
+    pub fn zones(&self) -> impl Iterator<Item = (u8, u8)> + '_ {
+        let first = (self.zone != 0).then_some(((self.zone >> 8) as u8, self.zone as u8));
+        first.into_iter().chain(self.cold.zones.iter().copied())
+    }
+
+    /// Replaces the device's zone IDs ([`Self::zones`]): the first in
+    /// [`Self::zone`], the rest (a device with several zones) cold.
+    pub fn set_zones(&mut self, zones: &[(u8, u8)]) {
+        self.zone = zones
+            .first()
+            .map_or(0, |&(ep, z)| u16::from(ep) << 8 | u16::from(z));
+        let rest = zones.get(1..).unwrap_or_default();
+        if !rest.is_empty() || !self.cold.zones.is_empty() {
+            self.cold.zones = rest.to_vec();
+        }
+    }
+
     /// A new device.
     pub fn new(id: String, kind: DeviceKind, now: Millis) -> Self {
         Self {
@@ -1279,6 +1307,7 @@ impl Device {
             fp_hash: None,
             identity_read_at: Stamp::NONE,
             imported: 0,
+            zone: 0,
         }
     }
 

@@ -12,6 +12,7 @@ mod console;
 mod gp;
 mod groups;
 mod heap;
+mod ias;
 mod import;
 mod lumi;
 mod memory;

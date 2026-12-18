@@ -148,6 +148,7 @@ impl Knowledge {
             configure_done: s
                 .configure_done
                 .iter()
+                .filter(|(k, _)| !k.starts_with(crate::persist::ZONE_KEY))
                 .map(|(k, v)| (Sym::new(k), *v))
                 .collect(),
             paired: s.paired,
@@ -945,6 +946,7 @@ impl Know {
         k.configure_done = s
             .configure_done
             .iter()
+            .filter(|(k, _)| !k.starts_with(crate::persist::ZONE_KEY))
             .map(|(k, v)| (Sym::new(k), *v))
             .collect();
         k.paired = s.paired;

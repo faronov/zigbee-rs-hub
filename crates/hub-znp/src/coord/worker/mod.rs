@@ -948,6 +948,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 NetworkOwnership::Unknown
             },
             permit_join_s,
+            fault: None,
         };
     }
 

@@ -67,6 +67,9 @@ use crate::host::{Clock, Transport};
 
 pub use pipe::{Fault, Faults, Pipe, PipeStats, Rng};
 
+/// ZDO `Match_Desc_req`.
+const MATCH_DESC_REQ: u16 = 0x0006;
+
 /// A link fault the NCP raises right after its next response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkFault {
@@ -333,6 +336,8 @@ pub struct SimNcp {
     overflow_pending: bool,
     commands: Vec<u16>,
     sent: Vec<SentMessage>,
+    /// What the stack's ZDO server answered devices on its own.
+    zdo_answers: Vec<SentMessage>,
     dropped_callbacks: u32,
     booting: Option<(u64, ResetCode)>,
     fault_after_response: Option<LinkFault>,
@@ -427,6 +432,7 @@ impl SimNcp {
             overflow_pending: false,
             commands: Vec::new(),
             sent: Vec::new(),
+            zdo_answers: Vec::new(),
             dropped_callbacks: 0,
             booting: None,
             fault_after_response: None,
@@ -575,6 +581,88 @@ impl SimNcp {
 
     pub fn endpoints(&self) -> &[Endpoint] {
         &self.endpoints
+    }
+
+    /// The ZDO responses the stack sent devices on its own since the last
+    /// call (`Match_Desc_rsp`), as unicasts from endpoint 0.
+    pub fn take_zdo_answers(&mut self) -> Vec<SentMessage> {
+        std::mem::take(&mut self.zdo_answers)
+    }
+
+    /// A frame reaches the NCP: the stack's ZDO server answers a
+    /// `Match_Desc_req` from the endpoints `addEndpoint` added (the
+    /// profile, or any for the wildcard 0xFFFF, and an input cluster among
+    /// the input clusters asked for or an output cluster among the output
+    /// ones; nothing when none matches or it is about another node: only
+    /// broadcast requests are modelled), then `incomingMessageHandler`
+    /// (`APP_RECEIVES_SUPPORTED_ZDO_REQUESTS`) hands it to the host.
+    pub fn receive(&mut self, cb: Callback) {
+        if let Callback::IncomingMessage {
+            aps, info, message, ..
+        } = &cb
+            && aps.profile_id == 0
+            && aps.cluster_id == MATCH_DESC_REQ
+            && let Some(rsp) = self.match_desc(message)
+        {
+            let aps = ApsFrame {
+                profile_id: 0,
+                cluster_id: MATCH_DESC_REQ | 0x8000,
+                source_endpoint: 0,
+                destination_endpoint: 0,
+                options: ApsOptions::NONE,
+                group_id: 0,
+                sequence: self.aps_sequence,
+            };
+            self.aps_sequence = self.aps_sequence.wrapping_add(1);
+            self.zdo_answers.push(SentMessage {
+                command: Command::SendUnicast {
+                    kind: OutgoingMessageType::DIRECT,
+                    index_or_destination: info.sender,
+                    aps,
+                    tag: 0,
+                    message: rsp,
+                },
+                aps_sequence: aps.sequence,
+            });
+        }
+        self.callback(cb);
+    }
+
+    fn match_desc(&self, p: &[u8]) -> Option<Vec<u8>> {
+        let list = |at: usize| -> Option<(Vec<u16>, usize)> {
+            let n = usize::from(*p.get(at)?);
+            let b = p.get(at + 1..at + 1 + 2 * n)?;
+            Some((
+                b.chunks(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect(),
+                at + 1 + 2 * n,
+            ))
+        };
+        let tsn = *p.first()?;
+        let aoi = u16::from_le_bytes([*p.get(1)?, *p.get(2)?]);
+        let profile = u16::from_le_bytes([*p.get(3)?, *p.get(4)?]);
+        let (ins, at) = list(5)?;
+        let (outs, _) = list(at)?;
+        if aoi != 0x0000 && aoi < 0xFFFC {
+            return None;
+        }
+        let eps: Vec<u8> = self
+            .endpoints
+            .iter()
+            .filter(|e| {
+                (e.profile_id == profile || profile == 0xFFFF)
+                    && (ins.iter().any(|c| e.input_clusters.contains(c))
+                        || outs.iter().any(|c| e.output_clusters.contains(c)))
+            })
+            .map(|e| e.endpoint)
+            .collect();
+        if eps.is_empty() {
+            return None;
+        }
+        let mut rsp = vec![tsn, 0x00, 0x00, 0x00, eps.len() as u8];
+        rsp.extend_from_slice(&eps);
+        Some(rsp)
     }
 
     pub fn network_up(&self) -> bool {

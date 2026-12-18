@@ -227,13 +227,33 @@ pub struct Ncp {
     /// Module or exact part (`RF-BM-2652P4I`, `EFR32MG24A420F1536IM48`).
     #[serde(default)]
     pub part: Option<String>,
+    /// The radio's flash when every board has the same (else
+    /// `flash_variants`).
     #[serde(default)]
     pub flash_mb: Option<u32>,
+    /// Radio modules of this board that differ in flash: each size with the
+    /// zigbee-rs NCP release built for it. The hub picks the image by the
+    /// size the NCP reports (`SYS_GET_INFO.flash_size`).
+    #[serde(default)]
+    pub flash_variants: Vec<NcpFlashVariant>,
     /// zigbee-rs NCP release board ids that fit this radio as wired.
     #[serde(default)]
     pub firmware_targets: Vec<String>,
     pub reset: Reset,
     pub loader: Loader,
+}
+
+/// One flash size of a board's radio module ([`Ncp::flash_variants`]).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NcpFlashVariant {
+    pub flash_mb: u32,
+    /// The zigbee-rs NCP release board id built for this flash (one of
+    /// `firmware_targets`).
+    pub firmware_target: String,
+    /// Where this size is found.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// The NCP reset line (asserted = in reset).

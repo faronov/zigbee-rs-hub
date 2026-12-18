@@ -659,10 +659,11 @@ host core on an ESP32 (its 7.66 KB from the host's measurement and the
 `crates/hub-app/tests/lite_retained.rs` measures what the app keeps per
 device on a 32-bit target (`wasm32-wasip1-threads` under wasmtime: the
 classic ESP32's pointer and `usize` sizes and `u64` alignment), gated in
-CI (job `lite-retained`). A fixed mix of 30 devices, six of each — a
+CI (job `lite-retained`). A fixed mix of 30 devices, five of each — a
 temperature/humidity sensor with a battery (SONOFF SNZB-02), a metering
 plug (Innr SP 120), a colour light (Gledopto GL-C-008), a LUMI switch
-(Aqara WXKG11LM) and a Tuya EF00 radiator valve (AVATTO ME167) — joins the
+(Aqara WXKG11LM), a Tuya EF00 radiator valve (AVATTO ME167) and an IAS
+contact zone (SONOFF SNZB-04, enrolled with its zone ID) — joins the
 app on each backend's simulator (ZNP: `zrh-lite-znp`, `zrh-gw90`; EZSP:
 `zrh-gw03`; ZRHP: `zrh-lite`) with the image's `Resources::LITE*` limits.
 Their definitions are the current catalog's
@@ -682,32 +683,35 @@ kind of memory at a time, each cut's freed bytes counted:
 | Kind, bytes (32-bit) | ZNP | EZSP | ZRHP | Per device | |
 |---|---:|---:|---:|---:|---|
 | App started (no device) | 16 834 | 17 840 | 24 994 | | fixed |
-| **30 devices, all of it** | 159 120 | 159 896 | 157 421 | **5 247–5 329** | gated |
-| Interview knowledge cache (2 devices) | 1 186 | 1 186 | 1 308 | | budget |
-| Diagnostics frames (1 KiB budget) | 1 003 | 1 003 | 1 003 | | budget |
+| **30 devices, all of it** | 169 638 | 170 656 | 168 354 | **5 611–5 688** | gated |
+| Interview knowledge cache (2 devices) | 1 186 | 1 196 | 1 266 | | budget |
+| Diagnostics frames (1 KiB budget) | 1 005 | 1 005 | 1 005 | | budget |
 | Configure results | 1 920 | 1 920 | 1 920 | 64 | |
-| Diagnostics counters | 4 928 | 5 160 | 4 920 | 164–172 | |
-| Attribute cache | 6 816 | 6 816 | 6 816 | 227 | |
-| Entity states | 5 280 | 5 280 | 5 280 | 176 | |
-| Entities | 14 112 | 14 112 | 14 112 | 470 | |
-| Identity, endpoints | 288 | 288 | 288 | 9 | names interned |
+| Diagnostics counters | 5 320 | 5 560 | 5 320 | 177–185 | |
+| Attribute cache | 6 720 | 6 720 | 6 720 | 224 | |
+| Entity states | 4 400 | 4 400 | 4 400 | 146 | |
+| Entities | 13 920 | 13 920 | 13 920 | 464 | |
+| Identity, endpoints | 280 | 280 | 280 | 9 | names interned |
 | Other device fields | 240 | 240 | 240 | 8 | |
 | Link history (3 h) | 3 328 | 3 328 | 3 328 | 110 | |
 | Passive routes | 1 280 | 1 280 | 1 280 | 42 | |
 | Host store index (`dev/`, `st/`) | 3 195 | 3 195 | 3 195 | 106 | |
 | Device shell (`Device`, id, maps, notes) | 14 978 | 14 978 | 14 978 | 499 | |
-| Shared resolutions, dispatch tables | 1 752 | 1 752 | 1 752 | | per model |
-| Shared entity definitions | 89 834 | 89 834 | 89 834 | | per model |
-| Backend, not reached by the cuts | 8 980 | 9 524 | 7 167 | 238–317 | |
+| Shared resolutions, dispatch tables | 2 056 | 2 056 | 2 056 | | per model |
+| Shared entity definitions | 100 686 | 100 686 | 100 686 | | per model |
+| Backend, not reached by the cuts | 9 124 | 9 892 | 7 760 | 258–329 | |
 
 So per device: **~2.1 KB** without the budgets and the definitions,
-61 heap blocks; the five models' definitions take **~18 KB each**
-(91.6 KB), 3.05 KB per device of this mix. Most of that is not shared at
+68 heap blocks; the six models' definitions take **~17 KB each**
+(102.7 KB), 3.42 KB per device of this mix. Most of that is not shared at
 all: a definition fetched on demand is decoded again for every device it
 resolves, so the entity definitions with an expression (the LUMI switch's
 `action`, `battery`, `power_outage_count`, the valve's `battery_low`)
-compare unequal and are kept once per device (6 copies each), not once
-per model. The figures and the gate: `BASELINE` in the test (1 % and
+compare unequal and are kept once per device (5 copies each), not once
+per model. A zone's IAS zone ID is a `u16` in the device shell, in
+bytes its padding had free (the shell is as large as without it): a
+zone keeps no cold part for it (kept there, it cost 296 B per zone,
+1 480 B for the five). The figures and the gate: `BASELINE` in the test (1 % and
 24 B per device over it fail, 1 % and 512 B at the start).
 
 Run it (wasmtime 36, the last release with WASI threads; one backend a

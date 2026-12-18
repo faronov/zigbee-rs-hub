@@ -116,6 +116,61 @@ install instructions and the list of merged pull requests. A pre-release
   Response from the hub. Unicast behavior is unchanged.
   installed and what works; the README links it under "Report a
   problem".
+- **The radio firmware update picks the image for the radio's flash.**
+  `ncp/update/status` `release_board` is the zigbee-rs NCP release board
+  whose image fits the flash the NCP reports: on a Thread BR board whose
+  H2 has 2 MB, `thread-br-h2-ncp-2mb` (built from zigbee-rs NCP 0.1.11
+  on; null with `release_board_why` when no image is known for the
+  flash). The hub's own download and *Install from GitHub* use it; an
+  image whose header names more flash than the radio has, or a partition
+  table ending beyond it, is refused before anything is written. When the
+  running image does not fit (layout mismatch), *Install from GitHub*
+  flashes the whole set with the partition table through the ROM loader
+  (where the release mirror has the app, bootloader and partition table;
+  the hub writes a blank otadata, which the mirror does not publish), else points to the web
+  flasher or a `…-merged.bin` upload. On the hub's side a layout change
+  (the radio's firmware does not fit its flash) is refused over `FW_*`
+  and as an app alone through the ROM loader: `ncp/update/start` and
+  `ncp/update/online` answer `ncp_layout_mismatch` unless the bootloader
+  and the partition table are staged with the app; an image or table for
+  more flash than the radio reports is refused, and a staged table must
+  match the app's layout. The radio reports its chip's flash, so the
+  4 MB release image on an 8 or 16 MB H2 or C6 still updates over `FW_*`
+  ([docs/ncp-update.md](docs/ncp-update.md)).
+
+- **Permit join says why it cannot open, and what to do** (API 1.15). A
+  hub whose network is not up no longer answers *Permit join* with the
+  radio's raw status ("network/permit_join: ZRHP status 0x05"): the error
+  is `network_not_up` with a `reason` (`no_network`, `lost`, `mismatch`,
+  `held`, `starting`, `not_up`) and a `hint` (create a network, restore,
+  adopt, wait), and nothing is sent to the radio. Errors may carry
+  `reason` and `hint` from now on; the radio's statuses in messages are in
+  words with their number ("the radio refused: the network is not up
+  (ZRHP status 0x05)"). The web UI shows the hint with every error.
+  Shorter texts on the TX power and radio firmware cards keep the page
+  within its budget.
+- **A fresh hub offers to create its network.** The Network card (Devices
+  page) shows "No Zigbee network yet" with **Create network** (on the
+  channel the last energy scan recommends, else the quietest).
+- **A radio that cannot run Zigbee is reported as such** (API 1.15
+  `network/info` `fault`). A zigbee-rs NCP image built for a larger flash
+  than the radio has (the 4 MB `thread-br-h2-ncp` image on a Thread BR
+  board whose H2 has 2 MB) keeps its Zigbee stack off. The hub showed only
+  "NCP error: NCP fatal kind 1 … layout mismatch" on the Hub card, said
+  `no_network` and "up to date" for the radio firmware. Now the Network
+  card says "the radio's firmware is built for a 4 MB chip but this radio
+  has 2 MB of flash: its Zigbee stack does not start" with what to
+  install, the radio firmware card never says "up to date" then, and
+  *Permit join*, `network/form`, `network/reset`, `network/adopt`,
+  `network/restore` and `network/import` answer `ncp_layout_mismatch` with
+  that hint without changing anything
+  ([docs/thread-br-board.md](docs/thread-br-board.md#troubleshooting)).
+- **The Thread BR board's H2 comes with 2 MB or 4 MB of flash**: the board
+  registry lists both (`[[ncp.flash_variants]]`, a new optional field of
+  the board schema) with the zigbee-rs NCP release built for each, and the
+  docs say how to see yours and which image it needs
+  ([docs/thread-br-board.md](docs/thread-br-board.md#the-h2s-flash-2-mb-or-4-mb)).
+
 - **A device without a definition says whether generic support covers
   it** (API 1.13): the device record's `support` is `definition`,
   `generic_complete` (a standard ZCL device whose clusters the generic
@@ -224,6 +279,11 @@ install instructions and the list of merged pull requests. A pre-release
   squeezed to one character per line. The title now keeps its width, the
   badges move below it when they do not fit beside it, and "Press a button
   on the device to wake it" is a line of its own under the title.
+- **TX power: *Apply* with an empty field no longer sets 0 dBm.** With
+  no network the field is empty; *Apply* sent 0 dBm, which the hub then
+  kept and re-applied after every restart and used when forming. It now
+  asks for a value.
+
 - **A network the radio refused to form is no longer stored.** The hub
   stores a new network (and tags its records with it) just before it asks
   a zigbee-rs NCP to form it. When the NCP refused (`network/form`,
@@ -241,6 +301,39 @@ install instructions and the list of merged pull requests. A pre-release
   network the NCP reports up later (a formation whose confirmation came
   late) gets its channel and becomes the hub's, as a formed one; one that
   may have run is never dropped.
+- **IAS zones that wait to be enrolled stay on the network** (an OSRAM
+  SMART+ Motion Sensor, a CentraLite design, never finished its interview:
+  it left and joined again every few minutes). Such a zone sends no Zone
+  Enroll Request: it waits for an unsolicited Zone Enroll Response and
+  leaves the network when none comes soon after it joined. The hub now
+  enrolls IAS zones first in their configure, before binds and reporting:
+  the IAS_CIE_Address write, then, once that succeeded, a Zone Enroll
+  Response (success, the zone's ID), as zigbee-herdsman does (a Zone
+  Enroll Request is still answered too). The enrollment stays first when
+  the write is retried (a sleeping zone missed it) and when a zone that
+  left the network joins again: it is enrolled again at once, a request
+  still waiting for its previous address dropped (its binds and reporting
+  stay). The
+  zone's lookup for its CIE (Match_Desc_req for an IAS Zone client) was
+  already answered on every backend by the radio's stack from the hub
+  endpoint, which lists IAS Zone as a client cluster; the simulated
+  Z-Stack, EmberZNet and zigbee-rs NCPs now answer it too, and a suite run
+  on every backend covers the lookup, the enrollment and the zone's
+  alarm.
+- **IAS zone IDs are stable and unique** (#345). A zone's ID came from the
+  device's position among all devices: pairing or removing any device
+  could move it, and the endpoints of a device with two zones had the
+  same one. Each zone endpoint now gets the lowest ID no other zone of the
+  hub has, kept in the device's record (also readable by earlier builds)
+  and used for every Zone Enroll Response; a removed device frees its
+  IDs. Zones paired before get theirs when the records are loaded and are
+  enrolled with it at their next configure (the auto-enroll above). With
+  all 255 IDs taken a zone is answered Too Many Zones.
+- **A definition's IAS zone alarm is not shown twice.** Under a definition
+  that maps an IAS zone's ZoneStatus (the OSRAM SMART+ Motion Sensor's
+  `occupancy`, a door sensor's `contact`), the generic entity the zone
+  type names on that endpoint (`motion` …) is no longer added beside it;
+  the generic `tamper` and `battery_low` stay.
 
 - **ESP32-S31 hub (development only): a removed device no longer stays a
   child of the in-process NCP.** `devices/remove` asks the NCP to remove
