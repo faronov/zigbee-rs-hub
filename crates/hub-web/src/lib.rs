@@ -1117,12 +1117,15 @@ eq(gaps({support_gaps:[{kind:"mfr_cluster",endpoint:1,cluster:64704},{kind:"mfr_
         assert!(node(&js, ""), "support gaps text");
     }
 
-    /// A problem report's sanitizer and link (`rqSan`, `rqUrl`, module
-    /// `rep`), run in Node when it is installed: addresses, network
-    /// identifiers, keys, tokens, Wi-Fi and host names become
-    /// placeholders, in text and in JSON, and the values the page knows
-    /// wherever they are; versions, models and cluster lists stay. A link
-    /// over GitHub's limit keeps the short fields and asks for a paste.
+    /// A problem report's sanitizer, crash line and link (`rqSan`, `rqCr`,
+    /// `rqUrl`, module `rep`), run in Node when it is installed:
+    /// addresses, network identifiers, keys, tokens, users, passwords
+    /// (also in a URL), Wi-Fi, broker and host names become placeholders,
+    /// in text and in JSON, with labels as a name's last part
+    /// (`wifi_password`), and the values the page knows wherever they are;
+    /// versions, models and cluster lists stay. A crash's panic text is
+    /// sanitized and cut. A link over GitHub's limit keeps the short
+    /// fields and asks for a paste.
     #[test]
     fn problem_reports_are_sanitized_in_the_browser() {
         let src = include_str!("../web/ui/rep.html");
@@ -1137,10 +1140,23 @@ const raw=["Hub at 192.168.1.23:80 and fd00::1a2b:3c4d, fe80::1, 10.0.4.7","Ethe
 const t=rqSan(raw,[["MyHomeNet","<ssid>"],["zrh-lab-7","<host>"],[null,"<x>"],["ab","<short>"]]);
 for(const w of ["192.168","1a2b:3c4d","fe80::1","10.0.4.7","24:0A","a4-cf","00124b","00:12:4b","0x1a2b","4711","0x1A2B","6699","dddd","00:11:22","01:03:05","0001020304","0123456789abcdef","eyJ","Anna","hunter22","zrh-gw","Home 5G","broker.lan","zrh-1234","me@example","abcdefghijklmnop","MyHomeNet","zrh-lab-7","channel 15","\"channel\":25"])not(t,w);
 for(const w of ["<ip>:80","<mac>","<ieee> (<ieee>)","NWK <nwk>","nwk_addr: <nwk>","PAN ID <pan>","pan_id: <pan>","ext PAN <pan>","\"ext_pan_id\":\"<ieee>\"","channel <channel>","\"channel\":<channel>",
- "network key <key>","key=<key>","token: <secret>","Bearer <secret>","\"ssid\":\"<name>\"","\"password\":\"<secret>\"","\"hostname\":\"<name>\"","SSID: <name>","<host>","<email>","HA <token>","known <ssid> and <host>"])has(t,w);
+ "network key <key>","key=<key>","token: <key>","Bearer <secret>","\"ssid\":\"<name>\"","\"password\":\"<secret>\"","\"hostname\":\"<name>\"","SSID: <name>","<host>","<email>","HA <token>","known <ssid> and <host>"])has(t,w);
 // What a report is for stays.
 const keep="zrh-gw90-0.7.1 (API 1.13) · EmberZNet 7.4.5.0 · Z-Stack 20240710 · TRADFRI bulb E27 WS opal 980lm · _TZE200_bjawzodf · lumi.sensor_magnet.aq2 · profile 0x0104, device 0x0302, in 0x0000 0x0001 0xEF00, out 0x0019 · Free heap: 120 KiB now · Uptime: 3.2 d · Reset reason: panic · src/app.rs:1:1 · hub_app::crash::run";
 const k=rqSan(keep);if(k!==keep)throw new Error("changed:\n"+keep+"\n"+k);
+// Labels as a name's last part, user and broker labels, a URL's user and
+// password, a 0x key, a spaced key after a label, a PAN without 0x.
+const h=rqSan(["api_token=abc123def wifi_password: \"s3cret!\" mqtt_password=hunter2 \"wifi_ssid\":\"Flat 12\" broker_host: mqtt.example.org",
+ "user: alice, username=bob, mqtt_user=carol, broker: 10.1.2.3","mqtt://hubuser:hubpass@broker.example.org:1883/zigbee https://tok@ex.org/x",
+ "tc_key 0x5a6967426565416c6c69616e63653039 network_key: 01 03 05 07 09 0b 0d 0f 00 02 04 06 08 0a 0c 0d","PAN 1A2B, pan_id=1a2b, pan: beef"].join("\n"));
+for(const w of ["abc123def","s3cret","hunter2","Flat 12","mqtt.example.org","alice","bob","carol","10.1.2.3","hubuser","hubpass","tok@","5a6967","0a 0c 0d","1A2B","1a2b","beef"])not(h,w);
+for(const w of ["api_token=<secret>","wifi_password: \"<secret>\"","mqtt_password=<secret>","\"wifi_ssid\":\"<name>\"","broker_host: <name>","user: <user>","username=<user>","mqtt_user=<user>","broker: <name>",
+ "mqtt://<secret>@","https://<secret>@","tc_key <key>","network_key: <key>","PAN <pan>","pan_id=<pan>","pan: <pan>"])has(h,w);
+// The Hub card's crash line: the panic's text sanitized and cut; counts without records.
+const cr=rqCr([{reset:"panic",task:"hub-app",firmware:{version:"zrh-pr2-0.7.2"},panic:"connect to 192.168.1.9 failed, token=0123456789abcdef0123 "+"x".repeat(300),acked:false},{acked:true}],{});
+for(const w of ["2 kept, 1 new","panic · hub-app · zrh-pr2-0.7.2 · connect to <ip> failed, token=<key>"])has(cr,w);
+for(const w of ["192.168","0123456789abcdef"])not(cr,w);if(cr.length>320)throw new Error("panic text not cut: "+cr.length);
+if(rqCr([],{records:3,unacked:1})!="3 kept, 1 new"||rqCr([],{})!="none"||!rqCr([{reset:"sw",reason:"abort() was called"}],{}).endsWith("sw · abort() was called"))throw new Error("crash line");
 // The link: the template, title and fields by id; too long, the long field asks for a paste.
 let[u,c]=rqUrl("bug-report","[bug] x",[["hub-version","Hub version","zrh-gw90-0.7.1"],["board","Board",""],["hub-card","Hub card","Free heap: 1 KiB"]]);
 if(c)throw new Error("short link pasted");const q=new URL(u);

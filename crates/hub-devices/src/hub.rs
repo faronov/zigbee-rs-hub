@@ -469,6 +469,12 @@ pub enum OpKind {
         /// Group.
         group: u16,
     },
+    /// IAS Zone auto-enroll: an unsolicited Zone Enroll Response (success,
+    /// the device's zone ID) once the IAS_CIE_Address write succeeded.
+    Enroll {
+        /// The IAS Zone endpoint.
+        ep: u8,
+    },
 }
 
 #[derive(Debug, Clone)]

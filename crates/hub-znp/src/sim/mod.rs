@@ -169,6 +169,8 @@ pub struct SimZnp {
     running: bool,
     dev_state: u8,
     endpoints: Vec<(u8, u16)>,
+    /// The AF endpoints' input and output clusters (`Match_Desc_req`).
+    clusters: BTreeMap<u8, (Vec<u16>, Vec<u16>)>,
     msg_cb: bool,
     bdb_primary: u32,
     permit_until: u64,
@@ -182,6 +184,8 @@ pub struct SimZnp {
     join_uses_ic: bool,
     // Test control.
     sent: Vec<SentData>,
+    /// What the stack's ZDO server answered devices on its own.
+    zdo_answers: Vec<SentData>,
     requests: Vec<(u8, u8)>,
     unreachable: BTreeSet<u16>,
     busy: u32,
@@ -211,6 +215,43 @@ pub struct SimZnp {
 
 const NOT_USED_ASSOC: u8 = node_relation::NOT_USED;
 
+/// ZDO `Match_Desc_req`.
+const MATCH_DESC_REQ: u16 = 0x0006;
+
+/// A `Match_Desc_req` with its sequence number.
+struct MatchDescReq {
+    tsn: u8,
+    /// NWKAddrOfInterest.
+    aoi: u16,
+    profile: u16,
+    ins: Vec<u16>,
+    outs: Vec<u16>,
+}
+
+impl MatchDescReq {
+    fn parse(p: &[u8]) -> Option<MatchDescReq> {
+        let list = |p: &[u8], at: usize| -> Option<(Vec<u16>, usize)> {
+            let n = usize::from(*p.get(at)?);
+            let b = p.get(at + 1..at + 1 + 2 * n)?;
+            Some((
+                b.chunks(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect(),
+                at + 1 + 2 * n,
+            ))
+        };
+        let (ins, at) = list(p, 5)?;
+        let (outs, _) = list(p, at)?;
+        Some(MatchDescReq {
+            tsn: *p.first()?,
+            aoi: u16::from_le_bytes([*p.get(1)?, *p.get(2)?]),
+            profile: u16::from_le_bytes([*p.get(3)?, *p.get(4)?]),
+            ins,
+            outs,
+        })
+    }
+}
+
 impl SimZnp {
     pub fn new(cfg: SimConfig) -> SimZnp {
         let mut s = SimZnp {
@@ -219,6 +260,7 @@ impl SimZnp {
             running: false,
             dev_state: dev_state::HOLD,
             endpoints: Vec::new(),
+            clusters: BTreeMap::new(),
             msg_cb: false,
             bdb_primary: 0,
             permit_until: 0,
@@ -227,6 +269,7 @@ impl SimZnp {
             ic_keys: Vec::new(),
             join_uses_ic: false,
             sent: Vec::new(),
+            zdo_answers: Vec::new(),
             requests: Vec::new(),
             unreachable: BTreeSet::new(),
             busy: 0,
@@ -446,6 +489,12 @@ impl SimZnp {
     /// Data requests accepted so far.
     pub fn sent(&self) -> &[SentData] {
         &self.sent
+    }
+
+    /// The ZDO responses the stack sent devices on its own since the last
+    /// call (`Match_Desc_rsp`), as data requests from endpoint 0.
+    pub fn take_zdo_answers(&mut self) -> Vec<SentData> {
+        std::mem::take(&mut self.zdo_answers)
     }
 
     /// `(subsystem, id)` of every request the NCP got.
@@ -778,6 +827,9 @@ impl SimZnp {
         lqi: u8,
     ) {
         if profile == 0 {
+            if cluster == MATCH_DESC_REQ {
+                self.match_desc(src, payload);
+            }
             if !self.msg_cb || payload.is_empty() {
                 return;
             }
@@ -855,6 +907,57 @@ impl SimZnp {
         self.msg_cb = true;
     }
 
+    /// `Match_Desc_req` (ZDO `tsn | NWKAddrOfInterest | profile | in | out`)
+    /// as Z-Stack's `ZDO_ProcessMatchDescReq` answers it: the AF endpoints
+    /// with the profile (or any, for the wildcard 0xFFFF) and an input
+    /// cluster among the input clusters asked for or an output cluster
+    /// among the output ones. A request for another device, or one that
+    /// matches nothing, is not answered (only broadcast ones are modelled).
+    fn match_desc(&mut self, src: u16, payload: &[u8]) {
+        let Some(req) = MatchDescReq::parse(payload) else {
+            return;
+        };
+        let MatchDescReq {
+            tsn,
+            aoi,
+            profile,
+            ins,
+            outs,
+        } = req;
+        if aoi != 0x0000 && aoi < 0xFFFC {
+            return;
+        }
+        let eps: Vec<u8> = self
+            .endpoints
+            .iter()
+            .filter(|(e, p)| {
+                let (i, o) = self
+                    .clusters
+                    .get(e)
+                    .map_or((&[][..], &[][..]), |(i, o)| (&i[..], &o[..]));
+                (*p == profile || profile == 0xFFFF)
+                    && (ins.iter().any(|c| i.contains(c)) || outs.iter().any(|c| o.contains(c)))
+            })
+            .map(|(e, _)| *e)
+            .collect();
+        if eps.is_empty() {
+            return;
+        }
+        let mut data = vec![tsn, 0x00, 0x00, 0x00, eps.len() as u8];
+        data.extend_from_slice(&eps);
+        self.zdo_answers.push(SentData {
+            mode: addr_mode::NWK,
+            nwk: src,
+            ieee: None,
+            dst_ep: 0,
+            src_ep: 0,
+            cluster: MATCH_DESC_REQ | 0x8000,
+            tsn,
+            options: 0,
+            data,
+        });
+    }
+
     /// The NCP restarts by itself (watchdog, brown-out).
     pub fn spontaneous_reset(&mut self) {
         self.reboot(0x02);
@@ -868,6 +971,7 @@ impl SimZnp {
         self.running = false;
         self.dev_state = dev_state::HOLD;
         self.endpoints.clear();
+        self.clusters.clear();
         self.msg_cb = false;
         self.bdb_primary = 0;
         self.permit_until = 0;
@@ -1215,11 +1319,18 @@ impl SimZnp {
                     st(Status::NV_ITEM_UNINIT)
                 }
             }
-            Request::AfRegister { ep, profile, .. } => {
+            Request::AfRegister {
+                ep,
+                profile,
+                in_clusters,
+                out_clusters,
+                ..
+            } => {
                 if self.endpoints.iter().any(|(e, _)| *e == ep) {
                     st(Status::APS_DUPLICATE_ENTRY)
                 } else {
                     self.endpoints.push((ep, profile));
+                    self.clusters.insert(ep, (in_clusters, out_clusters));
                     ok
                 }
             }

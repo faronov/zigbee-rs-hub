@@ -51,6 +51,9 @@ pub struct SimDevice {
     /// Read Attributes asking any of these `(cluster, attr)` get no
     /// answer.
     pub silent_attrs: BTreeSet<(u16, u16)>,
+    /// Write Attributes of any of these `(cluster, attr)` never reach it
+    /// (no effect, no answer).
+    pub silent_writes: BTreeSet<(u16, u16)>,
     /// Answer Default Responses for cluster commands with this status.
     pub cmd_status: Status,
     /// Group table `(ep, group)` (Groups cluster).
@@ -99,6 +102,7 @@ impl SimDevice {
             zdo_silent: BTreeSet::new(),
             simple_desc_failing: BTreeSet::new(),
             silent_attrs: BTreeSet::new(),
+            silent_writes: BTreeSet::new(),
             cmd_status: Status::SUCCESS,
             groups: BTreeSet::new(),
             group_capacity: 8,
@@ -388,7 +392,14 @@ impl SimDevice {
                 ))
             }
             (FrameType::Global, global::WRITE_ATTRIBUTES) => {
-                for (a, v) in zf::parse_write_attributes(&f.payload).unwrap_or_default() {
+                let recs = zf::parse_write_attributes(&f.payload).unwrap_or_default();
+                if recs
+                    .iter()
+                    .any(|(a, _)| self.silent_writes.contains(&(req.cluster, *a)))
+                {
+                    return out;
+                }
+                for (a, v) in recs {
                     self.writes.push((ep, req.cluster, a, h.mfr, v.clone()));
                     self.attrs.insert((ep, req.cluster, a, h.mfr), v);
                 }
@@ -491,6 +502,21 @@ impl SimDevice {
                     let mut r = rsp(FrameType::Cluster, cmd, p);
                     r.header.disable_default_response = true;
                     Some(r)
+                } else if req.cluster == 0x0500 && cmd == 0x00 {
+                    // Zone Enroll Response: success enrolls a zone that has
+                    // its CIE address (ZoneState 1, ZoneID).
+                    let cie = self.attrs.contains_key(&(ep, 0x0500, 0x0010, None));
+                    if cie && f.payload.len() >= 2 && f.payload[0] == 0 {
+                        self.attrs.insert(
+                            (ep, 0x0500, 0x0000, None),
+                            TypedValue::uint(ZclType::ENUM8, 1),
+                        );
+                        self.attrs.insert(
+                            (ep, 0x0500, 0x0011, None),
+                            TypedValue::uint(ZclType::U8, u64::from(f.payload[1])),
+                        );
+                    }
+                    None
                 } else if req.cluster == 0x0101 && cmd <= 0x03 {
                     // Lock, Unlock, Toggle, Unlock with Timeout: a lock
                     // answers with their response (its status), no Default
