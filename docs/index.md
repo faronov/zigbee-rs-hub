@@ -26,7 +26,7 @@ Start with the [README](../README.md). This page lists everything else.
 - [AVATTO GW90-TI](avatto-gw90.md)
 - [eWeLink ZB-GW03](zb-gw03.md)
 - [Egony S3-MG21](egony-s3-mg21.md)
-- [LilyGO T-ETH-Lite](lilygo-t-eth-lite.md)
+- [LilyGO T-ETH series](lilygo-t-eth.md)
 - [ESP32-S31](esp32-s31.md)
 - [Linux, Docker and the Home Assistant add-on](linux.md)
 - [Lite edition](lite-edition.md): 4 MB ESP32 gateways without PSRAM.
