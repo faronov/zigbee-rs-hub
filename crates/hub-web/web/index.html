@@ -200,6 +200,9 @@ progress{width:12em}
 <!-- gateway:end -->
 <button class="p" id="gfb">Update</button><span id="gfp" class="mut"></span></div>
 <div class="row acts"><button id="gfc">Check for update</button><span id="gfo" class="mut"></span><button class="p hide" id="gfi">Install</button></div></section>
+<!-- linux:start -->
+<section class="card f-updates"><h2>Updates and downloads</h2><div data-mod="upd"></div></section>
+<!-- linux:end -->
 <section class="card f-ncp_update"><h2 id="gnt">Zigbee radio firmware</h2><dl class="kv" id="gnc"></dl>
 <p class="mut">The network is backed up first. A zigbee-rs radio takes its …-fw-signed.bin over its own link; other files go through its bootloader (the hub restarts).</p>
 <!-- tiup:start -->
@@ -1038,6 +1041,10 @@ $("#gni").onclick=e=>{const n=rel.ncp,w=rel.fw,z=gnc.zrhp&&gnc.zrhp.supported,dl
  const go=dl?act("ncp/update/online",{confirm:true,tag:n.tag,method:"zrhp"}):up?relBytes(w).then(u=>gnUp(u,w.f.sha256,"fw_update",w.release)).then(gnStart):relBytes(n).then(u=>gnUp(u,n.f.sha256,void 0,n.release)).then(()=>act("ncp/update/start",{confirm:true,method:"rom"}));
  busy(e.target,go.then(()=>{toast(z?"Updating…":"Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
 const fwOn=onTab.settings;onTab.settings=()=>{fwOn();if(authed){loadFw();loadNcp()}};
+// linux:start
+// The Linux hub (maintenance feature `updates`): its update settings and its own binary's card (module upd).
+const fwEsp=loadFw;loadFw=()=>has("updates")?ui("upd",1).then(()=>{upLoad();return lxLoad()}).catch(()=>{}):fwEsp();
+// linux:end
 // gateway:start
 // Gateway (Dongle-M): the files partition claim; SONOFF's application in the other slot.
 gfB=n=>({size:n,replace_stock:$("#gfs").checked});

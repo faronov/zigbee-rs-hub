@@ -78,6 +78,15 @@ pub struct CatalogSetup {
     /// The hub's own download (images with TLS; needs the feature
     /// `catalog-fetch`).
     pub fetch: Option<crate::catalog::FetchSetup>,
+    /// Automatic updates allowed (default): `false` keeps `auto_update` and
+    /// `auto_fetch` off whatever the stored settings say, and
+    /// `catalog/config` refuses to turn them on (the Linux hub's
+    /// `catalog_updates`); updates by hand stay possible.
+    pub automatic: bool,
+    /// Erase the inactive bank slot once a new bank is active (the Linux
+    /// hub: on a file system that compresses, the old bank's bytes would
+    /// keep their space).
+    pub prune: bool,
     /// Tests: this hub's clock is never set (the process's clock state is
     /// shared with the other tests' hubs, which set it).
     #[cfg(test)]
@@ -93,6 +102,8 @@ impl CatalogSetup {
             extra_keys: Vec::new(),
             full_default: true,
             fetch: None,
+            automatic: true,
+            prune: false,
             #[cfg(test)]
             unsynced: false,
         }
@@ -140,8 +151,13 @@ pub(super) fn open_catalog(kv: &dyn KvStore, setup: CatalogSetup, web: SharedWeb
     };
     #[cfg(test)]
     let unsynced = setup.unsynced;
-    #[allow(unused_mut)]
+    let (automatic, prune) = (setup.automatic, setup.prune);
     let mut svc = CatalogService::new(setup.flash, store, cfg, web, profile, state, setup.fetch);
+    if !automatic {
+        info!("catalog: automatic updates off (the hub's configuration)");
+        svc.turn_off_automatic();
+    }
+    svc.prune = prune;
     #[cfg(test)]
     {
         svc.unsynced = unsynced;

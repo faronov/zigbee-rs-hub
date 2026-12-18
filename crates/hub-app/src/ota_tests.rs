@@ -373,3 +373,53 @@ fn a_streamed_image_reaches_the_device_through_the_ncp() {
     ncp.shutdown();
     sim.stop();
 }
+
+/// A platform short of room on its storage (the Linux hub's data
+/// directory) refuses an upload at its start, before the store takes any of
+/// it; one that fits goes on.
+#[cfg(feature = "ota-store")]
+#[test]
+fn an_upload_without_room_is_refused_before_anything_is_written() {
+    use crate::OtaFlash;
+    struct Room(u64);
+    impl crate::Platform for Room {
+        fn random(&self, buf: &mut [u8]) {
+            buf.fill(3);
+        }
+        fn storage_room(&self, what: &str, bytes: u64) -> Result<(), String> {
+            match bytes > self.0 {
+                true => Err(format!("{what}: {bytes} B needed, {} B available", self.0)),
+                false => Ok(()),
+            }
+        }
+    }
+    let (host, ncp_end) = pipe::pair();
+    let sim = SimNcp::start(ncp_end);
+    let (rx_, tx_) = host.split();
+    let mut hc = HubConfig::default();
+    hc.driver.lines = vec![Line::BR_DEFAULT];
+    let ncp = Ncp::start(hc, rx_, tx_, None, Store::volatile(), rng());
+    assert!(ncp.wait_ready(T));
+    let area = Shared(Arc::new(Mutex::new(MemFlash::new(16, 4096))));
+    let app = App::start(
+        ncp.clone(),
+        AppConfig {
+            api_token: "secret".into(),
+            platform: Some(Arc::new(Room(5000))),
+            ota_flash: OtaFlash::new(Box::new(area)),
+            ..AppConfig::default()
+        },
+    );
+    let (sid, rx) = session(&app);
+    let mut ev = Vec::new();
+    let b = call(&app, sid, &rx, &mut ev, 1, json!({"type": "ota/upload/begin", "size": 6000, "name": "big.ota"}));
+    assert_eq!(b["error"]["code"], "insufficient_space", "{b}");
+    assert!(b["error"]["message"].as_str().unwrap().contains("6000 B needed, 5000 B available"), "{b}");
+    let list = call(&app, sid, &rx, &mut ev, 2, json!({"type": "ota/images/list"}));
+    assert_eq!(list["result"].as_array().map(Vec::len), Some(0), "{list}");
+    let b = call(&app, sid, &rx, &mut ev, 3, json!({"type": "ota/upload/begin", "size": 4000, "name": "small.ota"}));
+    assert_eq!(b["success"], true, "{b}");
+    app.shutdown();
+    ncp.shutdown();
+    sim.stop();
+}

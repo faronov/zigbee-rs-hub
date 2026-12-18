@@ -189,7 +189,14 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
         .filter_map(J::as_str)
         .collect();
     // A ZRHP radio is updated over its own link (`ncp_update`).
-    for f in ["logs", "reboot", "token_rotate", "backup", "ncp_update"] {
+    for f in [
+        "logs",
+        "reboot",
+        "token_rotate",
+        "backup",
+        "ncp_update",
+        "updates",
+    ] {
         assert!(maint.contains(&f), "{f} in {maint:?}");
     }
     for f in ["firmware", "wifi", "mode"] {
@@ -202,10 +209,36 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
     let sys = call(&mut ws, 2, json!({"type": "hub/system"}));
     assert_eq!(sys["result"]["mode"], "linux", "{sys}");
     assert_eq!(sys["result"]["radio"]["backend"], "zrhp", "{sys}");
-    for (id, ty) in [(3, "firmware/status"), (5, "storage/status")] {
+    // The data directory's file system, the update settings in effect.
+    assert!(
+        sys["result"]["disk"]["available_kib"].as_u64() > Some(0),
+        "{sys}"
+    );
+    assert_eq!(sys["result"]["updates"]["ota"], "store", "{sys}");
+    // The hub's own update is off unless configured: its status says why.
+    let r = call(&mut ws, 3, json!({"type": "firmware/status"}));
+    assert_eq!(
+        (
+            r["result"]["method"].as_str(),
+            r["result"]["allowed"].as_bool()
+        ),
+        (Some("linux"), Some(false)),
+        "{r}"
+    );
+    assert!(
+        r["result"]["why_not"]
+            .as_str()
+            .unwrap()
+            .contains("self_update"),
+        "{r}"
+    );
+    for (id, ty) in [(8, "firmware/update"), (5, "storage/status")] {
         let r = call(&mut ws, id, json!({"type": ty}));
         assert_eq!(r["error"]["code"], "unsupported", "{ty}: {r}");
     }
+    let r = call(&mut ws, 9, json!({"type": "updates/set", "ota": "stream"}));
+    assert_eq!(r["result"]["restart_required"], true, "{r}");
+    assert_eq!(r["result"]["next"]["ota"], "stream", "{r}");
     // The simulated NCP is no zigbee-rs NCP of a known board: no FW_*.
     let r = call(&mut ws, 4, json!({"type": "ncp/update/status"}));
     assert_eq!(r["result"]["zrhp"]["supported"], false, "{r}");
@@ -240,6 +273,9 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
     three_devices(&mut ws);
     let sys = call(&mut ws, 7, json!({"type": "hub/system"}));
     assert_eq!(sys["result"]["crash"]["crashed"], true, "{sys}");
+    // The update settings stored before: no image store, its file gone.
+    assert_eq!(sys["result"]["updates"]["ota"], "stream", "{sys}");
+    assert!(!data.join("ota.bin").exists());
     assert_eq!(sys["result"]["crash"]["unacked"], 1, "{sys}");
     let info = call(&mut ws, 8, json!({"type": "hub/info"}));
     assert!(

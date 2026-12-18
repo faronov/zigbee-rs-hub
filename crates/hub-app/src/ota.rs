@@ -143,8 +143,8 @@ pub struct Ota {
     writable: bool,
     snapshot_dirty: bool,
     last_sweep: Millis,
-    /// Free heap probe (`None`: the desktop).
-    platform: Option<std::sync::Arc<dyn crate::platform::Platform>>,
+    /// Free heap probe and the storage's room (`None`: the desktop).
+    pub(crate) platform: Option<std::sync::Arc<dyn crate::platform::Platform>>,
     /// The server's frames in flight.
     tx: Vec<RequestId>,
     /// Outcomes of the server's frames.

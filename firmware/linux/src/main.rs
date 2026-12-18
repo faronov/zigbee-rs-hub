@@ -25,6 +25,9 @@ mod logger;
 mod matter;
 mod platform;
 mod radio;
+mod selfupdate;
+mod space;
+mod updates;
 
 use std::ffi::OsString;
 use std::net::TcpListener;
@@ -206,6 +209,16 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     let ncp_status: Arc<dyn Fn() -> serde_json::Value + Send + Sync> =
         Arc::new(move || info.ncp_status());
 
+    let space = space::Space::new(cfg.space_reserve);
+    let policy = updates::effective(&cfg.updates, data.read(updates::FILE).as_deref());
+    log::info!(
+        "updates: automatic catalog updates {}, device OTA images {}, radio firmware {}, the hub's own {}",
+        if policy.catalog { "on" } else { "off" },
+        policy.ota.as_str(),
+        policy.ncp.as_str(),
+        if cfg.self_update.enabled { "on" } else { "off" }
+    );
+
     let catalog_file = data.file("catalog.bin");
     let flash: Box<dyn DataFlash> = Box::new(
         MemData::file(&catalog_file, CATALOG_BYTES)
@@ -223,21 +236,50 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     });
     #[cfg(not(feature = "https"))]
     let ncp_fetch: Option<hub_app::catalog::FetchSetup> = None;
+    // The hub's own update downloads with it too.
+    #[cfg(feature = "https")]
+    let self_fetch = Some(fetch.fetch.clone());
+    #[cfg(not(feature = "https"))]
+    let self_fetch = None;
     let catalog = CatalogSetup {
         extra_keys: cfg.catalog_key.into_iter().collect(),
         #[cfg(feature = "https")]
         fetch: Some(fetch),
+        automatic: policy.catalog,
+        prune: true,
         ..CatalogSetup::new(Arc::new(Mutex::new(flash)))
     };
-    let ota_flash = if cfg.ota_store_mb > 0 {
-        let f = data.file("ota.bin");
-        let sectors = cfg.ota_store_mb * (1 << 20) / SECTOR;
-        OtaFlash::new(Box::new(
-            FileFlash::open(&f, sectors, SECTOR).map_err(|e| format!("{}: {e}", f.display()))?,
-        ))
-    } else {
-        OtaFlash::default()
-    };
+    let ota_flash = ota_store(cfg, &data, &space, policy.ota)?;
+    let exe = selfupdate::exe().map(Path::to_path_buf);
+    let owner = exe
+        .as_deref()
+        .filter(|_| cfg.self_update.enabled)
+        .and_then(selfupdate::package_owner);
+    let refused = selfupdate::refusal(&cfg.self_update, platform::runtime(), exe.as_deref(), owner);
+    if let Some(e) = &exe {
+        selfupdate::clean_up(
+            e,
+            &cfg.self_update.stage_dir,
+            e.starts_with(&cfg.self_update.stage_dir),
+        );
+    }
+    match &refused {
+        None => log::info!(
+            "self-update: on for {}",
+            exe.as_deref()
+                .map_or("?".into(), |e| e.display().to_string())
+        ),
+        Some(why) if cfg.self_update.enabled => log::warn!("self-update: {why}"),
+        Some(_) => {}
+    }
+    let self_update = selfupdate::SelfUpdate::new(
+        cfg.self_update.clone(),
+        refused.clone(),
+        exe,
+        space.clone(),
+        self_fetch,
+        control.clone(),
+    );
     let platform = Linux {
         started: started_at,
         rng: rng.clone(),
@@ -250,6 +292,14 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         crashed: previous_crash.is_some(),
         crash_boot: previous_crash.as_ref().and_then(|c| c.boot_id.clone()),
         crash: Mutex::new(previous_crash),
+        space: space.clone(),
+        updates: serde_json::json!({
+            "catalog": policy.catalog,
+            "ota": policy.ota.as_str(),
+            "ncp": policy.ncp.as_str(),
+            "self_update": cfg.self_update.enabled,
+        }),
+        firmware: Some(self_update.clone()),
     };
     let app_cfg = AppConfig {
         hub_name: cfg
@@ -259,23 +309,49 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         api_token: token.clone(),
         platform: Some(Arc::new(platform)),
         ota_flash,
+        // No device OTA at all: no image is served, not even a streamed one.
+        ota_streams: if policy.ota == updates::Ota::Off {
+            0
+        } else {
+            AppConfig::default().ota_streams
+        },
         ..Default::default()
     };
     let app = App::start_backend(started.backend, app_cfg, Some(catalog));
     for h in hooks::unsupported() {
         app.add_hook(Box::new(h));
     }
+    let self_update_json = serde_json::json!({
+        "enabled": cfg.self_update.enabled,
+        "allowed": refused.is_none(),
+        "why_not": refused,
+        "unsigned": cfg.self_update.unsigned,
+    });
+    app.add_hook(Box::new(selfupdate::Hook(self_update)));
+    let disk = {
+        let (space, dir) = (space.clone(), data.path().to_path_buf());
+        Box::new(move || space.json(&dir))
+    };
+    app.add_hook(Box::new(updates::Hook {
+        file: data.file(updates::FILE),
+        configured: cfg.updates,
+        running: policy,
+        self_update: self_update_json,
+        disk,
+    }));
     // A ZRHP radio (a zigbee-rs NCP on USB) is updated over its own link
-    // (`FW_*`); the other backends' radios are not updated here.
-    if zrhp_radio {
-        app.add_hook(Box::new(hub_app::ncpfw::Hook::new(
+    // (`FW_*`), the release downloaded by the hub itself unless
+    // `ncp_updates` is `manual`; the other backends' radios are not updated
+    // here.
+    match policy.ncp {
+        updates::Ncp::Off => app.add_hook(Box::new(hooks::Ncp(ncp_status, hooks::NCP_OFF))),
+        _ if !zrhp_radio => app.add_hook(Box::new(hooks::Ncp(ncp_status, hooks::NCP_NOT_ZRHP))),
+        ncp => app.add_hook(Box::new(hub_app::ncpfw::Hook::new(
             &app,
             None,
-            ncp_fetch,
+            ncp_fetch.filter(|_| ncp == updates::Ncp::Online),
             Some(ncp_status),
-        )));
-    } else {
-        app.add_hook(Box::new(hooks::Ncp(ncp_status)));
+        ))),
     }
     #[cfg(feature = "sim")]
     if let Some(h) = hub_host::simdev::SimHook::new() {
@@ -409,27 +485,135 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     Ok(control.restart.load(Ordering::SeqCst))
 }
 
+/// The Zigbee device OTA image store (`ota.bin`): with `ota_images` `store`
+/// and `ota_store_mb` above 0 (the file created or grown only with room on
+/// the data directory's file system: else no store, as with `stream`);
+/// otherwise none, and a file left from before deleted (its space back).
+fn ota_store(
+    cfg: &Config,
+    data: &DataDir,
+    space: &space::Space,
+    mode: updates::Ota,
+) -> Result<OtaFlash, String> {
+    let f = data.file("ota.bin");
+    let have = std::fs::metadata(&f).map_or(0, |m| m.len());
+    let want = u64::from(cfg.ota_store_mb) << 20;
+    if mode != updates::Ota::Store || want == 0 {
+        if have > 0 && std::fs::remove_file(&f).is_ok() {
+            log::info!(
+                "ota: {} removed ({} KiB): images are not stored (ota_images {}, ota_store_mb {})",
+                f.display(),
+                have / 1024,
+                mode.as_str(),
+                cfg.ota_store_mb
+            );
+        }
+        return Ok(OtaFlash::default());
+    }
+    if have > want {
+        // A smaller store than before: the images go, the space comes back.
+        log::warn!(
+            "ota: {} is {} MiB, ota_store_mb {}: the store starts empty",
+            f.display(),
+            have >> 20,
+            cfg.ota_store_mb
+        );
+        std::fs::remove_file(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+    } else if want > have
+        && let Err(e) = space.check(
+            data.path(),
+            "the OTA image store (ota_store_mb)",
+            want - have,
+        )
+    {
+        log::warn!(
+            "ota: no image store: {e}; images are streamed (ota_images stream, or a smaller ota_store_mb)"
+        );
+        return Ok(OtaFlash::default());
+    }
+    let sectors = cfg.ota_store_mb * (1 << 20) / SECTOR;
+    Ok(OtaFlash::new(Box::new(
+        FileFlash::open(&f, sectors, SECTOR).map_err(|e| format!("{}: {e}", f.display()))?,
+    )))
+}
+
 /// Replaces the process with a new start of the daemon (same arguments
-/// and environment).
+/// and environment): the binary started (replaced by a self-update), or a
+/// new binary staged for the restart, which installs itself first
+/// ([`selfupdate::SELF_INSTALL`]).
 fn restart(argv: &[OsString]) -> ExitCode {
     use std::os::unix::process::CommandExt;
-    let exe = argv
-        .first()
-        .filter(|a| Path::new(a).components().count() > 1)
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::current_exe().ok());
-    let Some(exe) = exe else {
-        log::error!("restart: the executable is unknown");
-        return ExitCode::FAILURE;
+    let mut cmd = match selfupdate::staged_install() {
+        Some((staged, target)) => {
+            log::info!(
+                "restarting: {} installs itself as {}",
+                staged.display(),
+                target.display()
+            );
+            let mut c = std::process::Command::new(staged);
+            c.arg(selfupdate::SELF_INSTALL).arg(target);
+            c
+        }
+        None => {
+            let exe = argv
+                .first()
+                .filter(|a| Path::new(a).components().count() > 1)
+                .map(std::path::PathBuf::from)
+                .or_else(|| selfupdate::exe().map(Path::to_path_buf));
+            let Some(exe) = exe else {
+                log::error!("restart: the executable is unknown");
+                return ExitCode::FAILURE;
+            };
+            log::info!("restarting");
+            std::process::Command::new(exe)
+        }
     };
-    log::info!("restarting");
-    let e = std::process::Command::new(&exe).args(&argv[1..]).exec();
-    log::error!("restart: {}: {e}", exe.display());
+    let e = cmd.args(&argv[1..]).exec();
+    log::error!("restart: {:?}: {e}", cmd.get_program());
     ExitCode::FAILURE
 }
 
+/// `--self-install TARGET ARGS…` (a staged new binary at the restart):
+/// installs this binary as `TARGET` and starts it with `ARGS`; if that
+/// fails, the hub goes on from here with `ARGS`. The arguments to go on
+/// with.
+fn self_install(argv: Vec<OsString>) -> Vec<OsString> {
+    use std::os::unix::process::CommandExt;
+    if argv.get(1).is_none_or(|a| a != selfupdate::SELF_INSTALL) || argv.len() < 3 {
+        return argv;
+    }
+    let target = std::path::PathBuf::from(&argv[2]);
+    let rest: Vec<OsString> = std::iter::once(target.clone().into_os_string())
+        .chain(argv[3..].iter().cloned())
+        .collect();
+    let me = match selfupdate::exe() {
+        Some(me) => me.to_path_buf(),
+        None => return rest,
+    };
+    match selfupdate::install_staged(&me, &target) {
+        Ok(()) => {
+            eprintln!("zigbee-rs-hub: installed as {}", target.display());
+            let e = std::process::Command::new(&target).args(&rest[1..]).exec();
+            eprintln!("zigbee-rs-hub: {}: {e}", target.display());
+            rest
+        }
+        Err(e) => {
+            eprintln!(
+                "zigbee-rs-hub: installing {} as {} failed: {e}; running from {} (until the host restarts: \
+                 reinstall the hub)",
+                me.display(),
+                target.display(),
+                me.display()
+            );
+            rest
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let argv: Vec<OsString> = std::env::args_os().collect();
+    // The binary's path before anything can replace it.
+    let _ = selfupdate::exe();
+    let argv = self_install(std::env::args_os().collect());
     let signals = block_signals();
     // The journal holds the network key: files of the daemon are its own.
     // SAFETY: umask only sets the process's file mode mask.

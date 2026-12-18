@@ -193,11 +193,15 @@ CI runs them under QEMU, not yet on a router). The daemon takes about
 is about 7 MB (2 MB of it the Matter bridge), the data directory 1.2 MB plus the OTA store
 (`ota_store_mb = 0` leaves it out). The Matter bridge runs on `br-lan`
 (`matter_interface` for another LAN bridge), never on the WAN. The MIPS builds have no `--radio sim`
-and do not download the catalog themselves ([#364](https://github.com/faronov/zigbee-rs-hub/issues/364)).
-Keep the data directory on persistent storage (`/etc/zigbee-rs-hub` or a USB
-stick, not `/tmp`), and use a USB serial adapter the kernel has a driver
-for (`kmod-usb-serial-cp210x`, `kmod-usb-serial-ch341`, `kmod-usb-acm`) or a
-TCP radio. A procd init script:
+and no HTTPS client: they download nothing themselves, the catalog included
+([#364](https://github.com/faronov/zigbee-rs-hub/issues/364); the web UI or
+Home Assistant fetch it). Keep the data directory on persistent storage
+(`/etc/zigbee-rs-hub` or a USB stick, not `/tmp`), and use a USB serial
+adapter the kernel has a driver for (`kmod-usb-serial-cp210x`,
+`kmod-usb-serial-ch341`, `kmod-usb-acm`) or a TCP radio. A router with a
+few megabytes of flash: [OpenWrt with little flash](#openwrt-with-little-flash).
+A procd init script (`/etc/init.d/zigbee-rs-hub`, then
+`/etc/init.d/zigbee-rs-hub enable && /etc/init.d/zigbee-rs-hub start`):
 
 ```sh
 #!/bin/sh /etc/rc.common
@@ -206,7 +210,8 @@ USE_PROCD=1
 start_service() {
     procd_open_instance
     procd_set_param command /usr/bin/zigbee-rs-hub --config /etc/zigbee-rs-hub/config.toml --data-dir /etc/zigbee-rs-hub/data
-    procd_set_param respawn
+    # Started again when it exits (a lost radio, a failed restart).
+    procd_set_param respawn 3600 5 0
     procd_set_param stderr 1
     procd_close_instance
 }
@@ -382,6 +387,15 @@ the result, `--help` all options.
 | `matter` | `true` | the Matter bridge ([Matter bridge](#matter-bridge)); `false`: none (`matter/*` answers `unsupported`) |
 | `matter_port` | 5540 | the Matter bridge's UDP port |
 | `matter_interface` | | the interface the Matter bridge runs on (`eth0`, `br-lan`); by default the host's LAN interface (the default route's; OpenWrt: `br-lan`; never a WAN) |
+| `updates_preset` | `default` | `small-flash`: every automatic download off (`catalog_updates false`, `ota_images stream`, `ncp_updates manual`); the keys below override it ([Updates and downloads](#updates-and-downloads)) |
+| `catalog_updates` | `true` | automatic catalog updates; `false`: by hand only (Catalog › Update) |
+| `ota_images` | `store` | Zigbee device OTA images: `store` (kept in `ota.bin`), `stream` (none kept: Home Assistant serves the image while a device downloads it), `off` (no device OTA) |
+| `ncp_updates` | `online` | the radio's firmware (a zigbee-rs NCP): `online` (uploads and the hub's own download), `manual` (uploads only), `off` |
+| `self_update` | `false` | the hub replaces its own binary ([Self-update](#self-update)); never in a container or for a packaged binary |
+| `self_update_unsigned` | `false` | also take an uploaded binary without its signed release statement |
+| `self_update_stage_dir` | `/tmp` | where a new binary waits for the restart when the binary's file system has no room for two |
+| `space_reserve_kib` | 1024 | free space kept on the data directory's and the binary's file system, KiB … |
+| `space_reserve_percent` | 5 | … or this share of it, whichever is larger (at most 64 MiB) ([Free space](#free-space)) |
 
 `--probe` (command line only) asks the radio and prints what answered
 (Radios); `--check-config` prints the configuration; both exit.
@@ -402,6 +416,7 @@ the result, `--help` all options.
 | `ncp.json` | the backend that answered last | NVS |
 | `crash.json` | the last panic, until the next start has kept it in the journal (`hub/crash`) | the RTC panic record |
 | `matter/` | the Matter bridge: `code` (the setup code), `epmap` (endpoint IDs), `enabled`, `serial`; `kv/` the stack's fabrics, ACLs and sessions (one file per key, replaced atomically) | NVS `matter`, `matter_stack` |
+| `updates.json` | the update settings of the web UI (`updates/set`), for the next start | |
 
 The journal and the OTA store are flash images in files (every write
 synced), so the journal keeps its power-cut safety; small files are
@@ -409,6 +424,115 @@ replaced atomically. Files are created 0600 in a 0700 directory: the
 journal holds the network key. A lock keeps a second daemon off the
 directory. Back up the network from the web UI or Home Assistant
 (`network/backup`), not by copying files of a running hub.
+
+## Updates and downloads
+
+What the hub downloads and writes on its own, each switch in the
+configuration (then fixed: the web UI shows it greyed out), else in
+Settings › Updates and downloads (`updates/set`, stored in `updates.json`,
+in effect from the next start), else its default:
+
+| Switch | Default | Off |
+|---|---|---|
+| `catalog_updates` | the catalog is checked daily and a newer one installed (by the hub itself, or by the web UI or Home Assistant on the MIPS builds); definitions of new devices fetched | nothing automatic: `catalog/config` refuses to turn `auto_update` and `auto_fetch` on; Catalog › Update still works |
+| `ota_images` | `store`: an image Home Assistant or the web UI uploads stays in `ota.bin` (`ota_store_mb`) for every device that needs it | `stream`: no `ota.bin` (one left from before is deleted at the start): Home Assistant serves the image while the device downloads it, nothing is written to the data directory; `off`: no device OTA through the hub |
+| `ncp_updates` | `online`: a zigbee-rs NCP is updated by upload or by the hub's own download of a signed release (`ncp/update/online`) | `manual`: uploads only (kept in RAM); `off`: `ncp/update/*` refused |
+| `self_update` | off | on: [Self-update](#self-update) |
+
+`updates_preset = "small-flash"` sets the first three to `false`,
+`stream` and `manual`: the hub downloads nothing and keeps no images; the
+catalog stays the one installed until it is updated by hand. Settings ›
+Updates and downloads has the same preset. `hub/system` has the settings in
+effect (`updates`) and the data directory's file system (`disk`:
+`total_kib`, `available_kib`, `reserve_kib`, `used_by_hub_kib`);
+`hub/info` `maintenance` lists `updates`.
+
+### Free space
+
+Before a download or an upload is written (a catalog bank, its web tools,
+manifest or shards, a Zigbee device OTA image, the hub's own binary) the
+hub checks the file system it goes to (`statvfs`): it needs the file's size
+(from the signed manifest, the upload's announced size or the release
+statement) plus a reserve, `space_reserve_kib` (1 MiB) or
+`space_reserve_percent` (5 %) of the file system, whichever is larger, at
+most 64 MiB. Otherwise the request is refused with `insufficient_space`
+before anything is written, the message saying what is needed and what is
+available (also in the log and, for the hub's own catalog download, in
+`catalog/status` `sync.last_error`). The OTA store's file is only created or
+grown with room for it; without, the hub streams images.
+
+`catalog.bin` and `ota.bin` are regions of fixed size written in place: on
+ext4 that takes no new space, but on a file system that compresses
+(OpenWrt's JFFS2 and UBIFS overlays) their erased bytes take almost
+nothing and written ones their size, so every byte to be written counts.
+Nothing accumulates: a new catalog bank replaces the previous one in its
+region, and the previous bank's slot is erased once the new one is active;
+a smaller `ota_store_mb` (or `ota_images` `stream`/`off`) shrinks or
+deletes `ota.bin` at the next start; downloads go to a temporary file that
+is deleted when they fail; small files are replaced atomically.
+
+### Self-update
+
+With `self_update = true` a standalone install updates itself: Settings ›
+Firmware checks the newest release (`firmware/check`) and installs it
+(`firmware/update`). It is refused (`firmware/status` `allowed: false`,
+`why_not`) in a container or the Home Assistant add-on (update the image),
+when the binary belongs to a package (opkg, apk, dpkg: update the package)
+and when its directory is not writable by the hub's user.
+
+1. The hub (builds with HTTPS) reads the release's `release-manifest.json`
+   and checks its signature with the release keys compiled into the
+   running binary ([release-signing.md](release-signing.md)); a release
+   without a signature (a development build) is not installed. It must be
+   newer than the running one (the same only with `reinstall`, an older
+   one only with `downgrade`).
+2. The binary for this architecture (`zigbee-rs-hub-<version>-linux-<arch>`)
+   is checked against its signed statement in `image-signatures.json`
+   (repository, tag, name, size, SHA-256) while it downloads, and must be
+   an ELF executable for this machine.
+3. With room for the new binary and the reserve next to the old one, it
+   goes to a temporary file there, synced, then renamed over the binary;
+   the old binary stays as `<binary>.bak` (a hard link) when there is room
+   for both. Without room for two but with room once the old one is gone
+   (an OpenWrt overlay), it is staged in `self_update_stage_dir` (`/tmp`,
+   RAM) and installed at the restart: the new binary, started from there,
+   removes the old one, copies itself into its place and starts it. A
+   power cut during that copy (about a second) leaves no binary: keep the
+   release's file at hand on such a router.
+4. The hub restarts: it `exec`s itself, keeping its PID, so systemd and
+   procd see no restart; if that fails it exits, and the service manager
+   (`Restart=on-failure`, procd's `respawn`) starts the new binary.
+
+An upload (`firmware/begin`, `chunk`, `end`, then `hub/reboot`; the MIPS
+builds, which download nothing) needs the binary's release statement
+(`release`, as on the ESP hubs: copy it from `image-signatures.json`);
+without it only with `self_update_unsigned = true` (`unauthenticated`).
+Home Assistant's update entity needs a version of the integration that
+knows the Linux hub (`firmware/status` `method: linux`); until then update
+from the web UI. A package, the container image or the add-on is updated
+as before.
+
+### OpenWrt with little flash
+
+The binary (about 7 MB with the Matter bridge) usually fits a router with 16 MB of flash, but the
+overlay's free space is small and shared with the system. Suggested:
+
+```toml
+# /etc/zigbee-rs-hub/config.toml
+radio = "/dev/ttyUSB0"
+updates_preset = "small-flash"   # catalog by hand, device images streamed, radio firmware by upload
+ota_store_mb = 0
+space_reserve_kib = 1024         # what stays free on the overlay
+# self_update = true             # only for a binary you installed yourself (not an opkg/apk package)
+```
+
+- Keep the data directory on the overlay (`/etc/zigbee-rs-hub/data`) or a
+  USB stick; `/tmp` is RAM and lost at every reboot.
+- `df -h /overlay` and Settings › Updates and downloads (`disk`) show what
+  is left; the hub refuses what does not fit rather than filling it.
+- With `self_update`, a new binary that does not fit next to the old one
+  is staged in `/tmp` (the router needs RAM for a second binary, about 7 MB)
+  and installed at the restart.
 
 ## Behaviour
 
@@ -460,13 +584,14 @@ directory. Back up the network from the web UI or Home Assistant
   (`Resources::HOST`, [device-support.md](device-support.md) 14.1 "Flow
   control").
 - **`hub/info` `maintenance`:** `logs`, `reboot`, `crash`, `token_rotate`
-  (unless the token is configured), the backend's features and `mqtt`. Not on Linux:
-  `firmware` (the package, image or add-on updates the hub: `firmware/*`
-  answers `unsupported`, Home Assistant shows no update entity), `ncp_update`
+  (unless the token is configured), `updates`, the backend's features and
+  `mqtt`; `firmware` only with [Self-update](#self-update) allowed (otherwise
+  the package, image or add-on updates the hub: `firmware/status` says why,
+  the other `firmware/*` answer `unsupported`). Not on Linux: `ncp_update`
   for a radio that is not a zigbee-rs NCP (`ncp/status` reports the radio,
   the backend and a remote radio's `link`; update the radio with the
-  vendor's flasher; a zigbee-rs NCP on USB is updated over its own link:
-  [ncp-update.md](ncp-update.md)), `radio` (the
+  vendor's flasher; a zigbee-rs NCP on USB is updated over its own link,
+  unless `ncp_updates = "off"`: [ncp-update.md](ncp-update.md)), `radio` (the
   radio is the configuration's), `wifi`, `mode` (no boot modes, bridge
   mode, ROM loader, GPIO resets or PTA coexistence: those are the ESP
   boards').

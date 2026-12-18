@@ -196,6 +196,16 @@ pub struct CatalogService {
     /// The hub's own download (images with TLS).
     #[cfg(feature = "catalog-fetch")]
     pub(crate) sync: Option<super::sync::Sync>,
+    /// The platform asked for room before a bank, web tools, a manifest or
+    /// a shard is written ([`crate::Platform::storage_room`]).
+    pub(crate) room: Option<std::sync::Arc<dyn crate::Platform>>,
+    /// Automatic updates are off by the hub's configuration
+    /// ([`crate::CatalogSetup::automatic`]): `auto_update` and `auto_fetch`
+    /// stay off, `catalog/config` refuses to turn them on.
+    pub(crate) automatic_off: bool,
+    /// Erase the inactive bank slot after a bank is activated
+    /// ([`crate::CatalogSetup::prune`]).
+    pub(crate) prune: bool,
 }
 
 fn err(code: &str, m: impl Into<String>) -> ApiError {
@@ -381,7 +391,23 @@ impl CatalogService {
             now: 0,
             #[cfg(feature = "catalog-fetch")]
             sync,
+            room: None,
+            automatic_off: false,
+            prune: false,
         }
+    }
+
+    /// Automatic updates off ([`Self::automatic_off`]) for this run; the
+    /// stored settings are not rewritten for it.
+    pub(crate) fn turn_off_automatic(&mut self) {
+        self.automatic_off = true;
+        self.cfg.auto_update = false;
+        self.cfg.auto_fetch = false;
+    }
+
+    /// Room for `bytes` of `what` ([`crate::Platform::storage_room`]).
+    pub(crate) fn room(&self, what: &str, bytes: u64) -> Result<(), ApiError> {
+        crate::platform::storage_room(self.room.as_ref(), what, bytes)
     }
 
     /// The mode in effect.
@@ -521,6 +547,9 @@ impl CatalogService {
         s["last_update"] = (self.state.last_update > 0).then_some(self.state.last_update).into();
         s["last_update_age_s"] = state::age(self.updated_at, self.state.last_update, self.now).into();
         s["sync"] = self.sync_json();
+        if self.automatic_off {
+            s["automatic_off"] = true.into();
+        }
         s
     }
 
@@ -609,6 +638,7 @@ impl CatalogService {
     fn begin(&mut self, target: &str, size: Option<u32>, sha: Option<[u8; 32]>) -> Result<(), ApiError> {
         #[cfg(not(feature = "catalog-full"))]
         let _ = sha;
+        self.room(&format!("the catalog's {target}"), size.unwrap_or(0).into())?;
         self.abort();
         let map = self.store.map;
         self.upload = Some(match target {
@@ -798,6 +828,15 @@ impl CatalogService {
             "catalog: bank generation {generation} active ({definitions} definitions), {} devices re-resolved",
             devices.len()
         );
+        if self.prune {
+            // The previous bank's bytes go (a file system that compresses
+            // keeps only the erased slot's few bytes); a slot something
+            // still holds stays.
+            let area = self.store.map.bank(self.store.inactive_slot());
+            if let Err(e) = self.flash.lock().unwrap().erase(area.offset, area.size) {
+                log::debug!("catalog: the previous bank stays: {e}");
+            }
+        }
         let r = obj!({"sha256": sha, "generation": generation, "definitions": definitions, "devices": devices});
         self.event("catalog_updated", r.clone());
         Ok(r)
@@ -1262,6 +1301,11 @@ impl<T: ZigbeeTransport> ApiExtension<T> for CatalogService {
     fn request(&mut self, hub: &mut Hub<T>, kind: &str, req: &J, now: Millis) -> Option<Result<J, ApiError>> {
         Some(match kind {
             "catalog/status" => Ok(self.status(hub)),
+            "catalog/config" if self.automatic_off && (req["auto_update"] == true || req["auto_fetch"] == true) => Err(err(
+                "invalid_value",
+                "automatic catalog updates are off in the hub's configuration (catalog_updates): update by hand \
+                 (catalog/update) or turn them on there",
+            )),
             "catalog/config" => {
                 let before = self.cfg.clone();
                 self.cfg.apply(req).map_err(|e| err("invalid_value", e)).map(|_| {

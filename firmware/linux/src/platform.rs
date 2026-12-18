@@ -1,11 +1,13 @@
 //! The Linux host as the hub application's [`Platform`](hub_app::Platform):
 //! `hub/system` facts of the process and the host, the API token in the
 //! data directory, `hub/reboot` as a restart of the daemon, the log tail,
-//! the previous run's panic ([`crate::crash`]). No Wi-Fi settings, boot
-//! modes, self-update or core dumps: the host and its package manager own
-//! those (`hub/info` `maintenance` lists `logs`, `reboot`, `crash` and,
-//! with a generated token, `token_rotate`). The radio is the
-//! configuration's: no `radio` (`hub/radio/set` is refused).
+//! the previous run's panic ([`crate::crash`]), the room on the data
+//! directory's file system ([`crate::space`]: `disk`, checked before a
+//! download or an upload is written). No Wi-Fi settings, boot modes or core
+//! dumps: the host owns those (`hub/info` `maintenance` lists `logs`,
+//! `reboot`, `crash` and, with a generated token, `token_rotate`); the
+//! hub's own update is [`crate::selfupdate`]'s, off unless configured. The
+//! radio is the configuration's: no `radio` (`hub/radio/set` is refused).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,6 +51,13 @@ pub struct Linux {
     pub crash_boot: Option<String>,
     /// The previous run ended in a panic.
     pub crashed: bool,
+    /// Free space on the data directory's file system.
+    pub space: crate::space::Space,
+    /// What the hub downloads and updates on its own (`hub/system`
+    /// `updates`).
+    pub updates: J,
+    /// The hub's own update (`hub/system` `firmware`).
+    pub firmware: Option<crate::selfupdate::SelfUpdate>,
 }
 
 /// `uname`: kernel release and host name.
@@ -81,7 +90,7 @@ fn rss_kib() -> Option<u64> {
 
 /// How the daemon was started: the Home Assistant add-on, a container, a
 /// systemd service.
-fn runtime() -> &'static str {
+pub fn runtime() -> &'static str {
     if std::env::var_os("SUPERVISOR_TOKEN").is_some() {
         "home-assistant-add-on"
     } else if std::path::Path::new("/.dockerenv").exists()
@@ -113,7 +122,13 @@ impl hub_app::Platform for Linux {
             "data_dir": self.data_dir.display().to_string(),
             "radio": (self.radio)(),
             "crash": {"crashed": self.crashed},
+            "disk": self.space.json(&self.data_dir),
+            "updates": self.updates,
+            "firmware": self.firmware.as_ref().map(|f| f.status()),
         })
+    }
+    fn storage_room(&self, what: &str, bytes: u64) -> Result<(), String> {
+        self.space.check(&self.data_dir, what, bytes)
     }
     fn wifi_channel(&self) -> Option<u8> {
         self.wifi_channel
