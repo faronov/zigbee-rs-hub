@@ -12,3 +12,4 @@ kv_put dev/zb:5a52530000000001 0/1 126 B b7018710010000000053525a015a018e3412525
 kv_put hub/owner 0/1 150 B {"v":1,"backend":"zrhp","epid":"00124b0001020304","key_id":"1b6ccd7b892ca0af","pan_id":6699,"channel":15,"key_seq":0,"coordinator":"020100000000515a"}
 kv_put st/gp:00f40002 0/1 17 B b8010900020df27d1100000df27f100000 = {"e":{"242:frame_counter":{"c":0,"r":0,"v":1},"242:security_level":{"c":0,"r":0,"v":0}},"seen":0}
 kv_put st/zb:5a52530000000001 0/1 27 B b8010f00d80d36030d0003d800000d00050d3600000d0171020000 = {"e":{"0:linkquality":{"c":0,"r":0,"v":200},"0:rssi":{"c":0,"r":0,"v":-55},"1:switch":{"c":0,"r":0,"v":false}},"lqi":200,"rssi":-55,"seen":0}
+kv_put zrhp/net_confirmed 0/1 8 B ddccbbaa004b1200

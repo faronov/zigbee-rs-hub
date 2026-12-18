@@ -149,6 +149,8 @@ pub struct SimState {
     /// `FW_FINISH` refuses the image with this status (a bad signature:
     /// `SECURITY_ERROR`, a downgrade: `ACCESS_DENIED`).
     pub finish_refusal: Option<Status>,
+    /// `NWK_FORM` refused with this status, nothing formed.
+    pub form_refusal: Option<Status>,
     /// Swallow requests with this ID (no response) while set.
     pub stall: Option<u16>,
     /// Requests with this ID wait, unanswered, while set; cleared, the NCP
@@ -497,6 +499,7 @@ impl SimNcp {
             product: b"sim-ncp".to_vec(),
             fc_back: 0,
             finish_refusal: None,
+            form_refusal: None,
             stall: None,
             hold: None,
             stuck: false,
@@ -1112,7 +1115,9 @@ impl SimNcp {
                 }
             }
             ids::NWK_FORM => {
-                if s.network_state != 0 {
+                if let Some(refusal) = s.form_refusal {
+                    status(refusal)
+                } else if s.network_state != 0 {
                     status(Status::InvalidState)
                 } else {
                     s.drop_install_keys();
