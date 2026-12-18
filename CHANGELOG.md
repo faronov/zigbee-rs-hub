@@ -34,6 +34,9 @@ install instructions and the list of merged pull requests. A pre-release
   definition. No format change: hubs before 0.4.3 skip these definitions
   by `requires` and keep generic support, as before; 0.4.3 to 0.7.1 run
   them from the bank without fetching shards.
+- **Tuya gateway and clock replies**: the hub echoes the gateway query's
+  sequence so devices can stop retrying. A time request gets one reply on
+  its own endpoint once the hub knows UTC, never the hub's uptime.
 - **Definitions can use the units `g/m³`, `L/h`, `mm/s` and `rpm`**
   (absolute humidity, water flow rate, slide speed and motor speed in
   Zigbee2MQTT's converters): the zdef unit table gains them at the end, so

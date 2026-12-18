@@ -2173,12 +2173,12 @@ type: 0 raw (n bytes), 1 bool (1), 2 value (4, signed i32), 3 string (n),
 
 | Flag | Values | Behaviour (herdsman equivalent) |
 |---|---|---|
-| `time_sync` | `off`, `1970`, `2000` | answer mcuSyncTime (0x24) with `[u32 utc, u32 local]` seconds since that epoch (`tuyaBase timeStart`) |
+| `time_sync` | `off`, `1970`, `2000` | once UTC is known, answer mcuSyncTime (0x24) on the requesting endpoint with `[u32 utc, u32 local]` seconds since that epoch (`tuyaBase timeStart`) |
 | `force_time_sync_s` | int | send time at most this often on any message (`forceTimeUpdates`, 3600) |
 | `magic_packet` | bool | at configure, read Basic 0x0004, 0x0000, 0x0001, 0x0005, 0x0007, 0xFFFE from the first endpoint (`configureMagicPacket`) |
 | `query` | list of `configure`, `announce`; or `{interval_s}` | send dataQuery then (`queryOnConfigure`, `queryOnDeviceAnnounce`, `queryIntervalSeconds`) |
 | `bind_basic` | bool | bind Basic at configure (`bindBasicOnConfigure`) |
-| `gateway_status` | bool, default true | answer 0x25 with "connected" (1) |
+| `gateway_status` | bool, default true | answer 0x25 with the request's two sequence bytes and "connected" (1) |
 | `send` | `dataRequest`, `sendData` | write command |
 | `mcu_version` | bool | read MCU version at configure (diagnostic sensor) |
 | `optimistic`, `dedup` | bool | 10.2 |
