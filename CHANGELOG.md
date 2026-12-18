@@ -14,10 +14,10 @@ install instructions and the list of merged pull requests. A pre-release
   expressions** (LUMI devices' `action`, `battery`, Tuya datapoints with a
   `from:`): a definition fetched on demand is decoded again for each
   device, and its expressions now compare equal when they are the same
-  code over the same constants, so the engine keeps one copy per model
-  instead of one per device. The lite benchmark's 30 devices of five
-  models take ~2.1 KB less each on the ESP32 (5.3 → 3.2 KB per device,
-  docs/lite-edition.md "Retained RAM per device").
+  code of the same definition (its content hash), so the engine keeps one
+  copy per model instead of one per device. The lite benchmark's 30
+  devices of six models take ~2.3 KB less each on the ESP32 (5.7 → 3.4 KB
+  per device, docs/lite-edition.md "Retained RAM per device").
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,

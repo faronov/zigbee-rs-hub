@@ -682,9 +682,9 @@ kind of memory at a time, each cut's freed bytes counted:
 
 | Kind, bytes (32-bit) | ZNP | EZSP | ZRHP | Per device | |
 |---|---:|---:|---:|---:|---|
-| App started (no device) | 16 834 | 17 840 | 24 994 | | fixed |
-| **30 devices, all of it** | 169 638 | 170 656 | 168 354 | **5 611–5 688** | gated |
-| Interview knowledge cache (2 devices) | 1 186 | 1 196 | 1 266 | | budget |
+| App started (no device) | 16 836 | 17 842 | 25 022 | | fixed |
+| **30 devices, all of it** | 101 185 | 100 854 | 99 428 | **3 314–3 372** | gated |
+| Interview knowledge cache (2 devices) | 1 186 | 1 186 | 1 236 | | budget |
 | Diagnostics frames (1 KiB budget) | 1 005 | 1 005 | 1 005 | | budget |
 | Configure results | 1 920 | 1 920 | 1 920 | 64 | |
 | Diagnostics counters | 5 320 | 5 560 | 5 320 | 177–185 | |
@@ -695,20 +695,23 @@ kind of memory at a time, each cut's freed bytes counted:
 | Other device fields | 240 | 240 | 240 | 8 | |
 | Link history (3 h) | 3 328 | 3 328 | 3 328 | 110 | |
 | Passive routes | 1 280 | 1 280 | 1 280 | 42 | |
-| Host store index (`dev/`, `st/`) | 3 195 | 3 195 | 3 195 | 106 | |
+| Host store index (`dev/`, `st/`) | 3 195 | 3 195 | 3 127 | 104–106 | |
 | Device shell (`Device`, id, maps, notes) | 14 978 | 14 978 | 14 978 | 499 | |
 | Shared resolutions, dispatch tables | 2 056 | 2 056 | 2 056 | | per model |
-| Shared entity definitions | 100 686 | 100 686 | 100 686 | | per model |
-| Backend, not reached by the cuts | 9 124 | 9 892 | 7 760 | 258–329 | |
+| Shared entity definitions | 31 790 | 31 790 | 31 790 | | per model |
+| Backend, not reached by the cuts | 9 567 | 8 996 | 7 828 | 260–318 | |
 
-So per device: **~2.1 KB** without the budgets and the definitions,
-68 heap blocks; the six models' definitions take **~17 KB each**
-(102.7 KB), 3.42 KB per device of this mix. Most of that is not shared at
-all: a definition fetched on demand is decoded again for every device it
-resolves, so the entity definitions with an expression (the LUMI switch's
-`action`, `battery`, `power_outage_count`, the valve's `battery_low`)
-compare unequal and are kept once per device (5 copies each), not once
-per model. A zone's IAS zone ID is a `u16` in the device shell, in
+So per device: **~2.1–2.2 KB** without the budgets and the definitions,
+41–42 heap blocks; the six models' definitions take **~5.6 KB each**
+(33.8 KB), 1.13 KB per device of this mix. A definition fetched on
+demand is decoded again for every device it resolves; its entity
+definitions are still kept once per model: expressions made separately
+compare equal when they are the same code of the same definition
+(`Expression::same`, by its content hash). Before that the entity
+definitions with an expression (the LUMI switch's `action`, `battery`,
+`power_outage_count`, the valve's `battery_low`) were kept once per
+device (5 copies each): 102.7 KB for the six models, 5.61–5.69 KB per
+device. A zone's IAS zone ID is a `u16` in the device shell, in
 bytes its padding had free (the shell is as large as without it): a
 zone keeps no cold part for it (kept there, it cost 296 B per zone,
 1 480 B for the five). The figures and the gate: `BASELINE` in the test (1 % and
