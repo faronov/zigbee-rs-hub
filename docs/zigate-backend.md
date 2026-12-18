@@ -106,7 +106,8 @@ A restart (`0x8006`/`0x8007`, or `0x8D3F` with a new boot nonce) or a
 serial failure ends the session: `Down`, every request on the radio ends
 `Unknown`, and a new session starts. The NCP health watchdog
 (`hub_coord::watchdog`) sends `HUB_NET_STATE` as its keepalive and resets
-a radio that stops answering with `0x0011`.
+a radio that stops answering with `0x0011`; a keepalive that finds
+passthrough off (a restart whose frames were lost) ends the session too.
 
 ## Requests
 
