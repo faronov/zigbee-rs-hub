@@ -156,6 +156,12 @@ reads the token on the USB console (`token`) or in the web UI.
 ## Next steps
 
 - Connect Home Assistant: [home-assistant.md](home-assistant.md).
+- Create the Zigbee network: a fresh hub has none. Click **Create
+  network** on the Network card (Devices page) or use Settings › New
+  network; until then *Permit join* answers "there is no Zigbee network
+  yet". If the card says the radio's firmware does not fit it ("…its Zigbee stack does not start"), the
+  radio needs other firmware: the message says which (for the Thread BR
+  board: [its troubleshooting](thread-br-board.md#troubleshooting)).
 - Pair your devices: click **Permit join** in the web UI, or press the
   hub's button briefly. Then put the device into pairing mode.
 - Moving from Zigbee2MQTT or ZHA? You can keep your devices without

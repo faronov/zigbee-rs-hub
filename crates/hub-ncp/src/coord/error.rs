@@ -81,14 +81,44 @@ pub fn coord_error(e: Error) -> CoordError {
     }
 }
 
-/// A host core error as the engine has always shown it ("ZRHP status
-/// 0x..", "NCP link down"), classified as [`coord_error`] does.
+/// An NCP status in words people read (the API's messages).
+fn status_words(s: Status) -> &'static str {
+    match s {
+        Status::InvalidState | Status::NotFormed => "the network is not up",
+        Status::Success => "success",
+        Status::Failure => "failure",
+        Status::Busy => "busy",
+        Status::InvalidParameter => "invalid parameter",
+        Status::UnsupportedCommand => "not supported by this NCP firmware",
+        Status::NotFound => "not found",
+        Status::NoSpace => "no space left",
+        Status::Timeout => "timeout",
+        Status::LinkReset => "link reset",
+        Status::AccessDenied => "access denied",
+        Status::AlreadyExists => "already exists",
+        Status::StorageError => "storage error",
+        Status::SecurityError => "security error",
+        Status::VersionMismatch => "version mismatch",
+        Status::InProgress => "in progress",
+        Status::TooLarge => "too large",
+        Status::WrongEndpoint => "wrong endpoint",
+        Status::Conflict => "conflict",
+        Status::Aborted => "aborted",
+        Status::LinkRejected => "link rejected",
+        Status::Other(_) => "unknown status",
+    }
+}
+
+/// A host core error as the engine shows it ("the radio refused: the
+/// network is not up (ZRHP status 0x05)", "NCP link down"), classified as
+/// [`coord_error`] does.
 pub fn engine_error(e: Error) -> CoordError {
     match e {
         Error::Status(Status::Busy) => CoordError::Busy,
-        Error::Status(s) => {
-            CoordError::described(coord_error(e), format!("ZRHP status 0x{:02X}", s.to_u8()))
-        }
+        Error::Status(s) => CoordError::described(
+            coord_error(e),
+            format!("the radio refused: {} (ZRHP status 0x{:02X})", status_words(s), s.to_u8()),
+        ),
         e => CoordError::described(coord_error(e), "NCP link down"),
     }
 }

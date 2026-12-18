@@ -21,7 +21,9 @@ hardware checklist. The 8 MB images have not run on an 8 MB board yet
 3. Flash the S3 through the **USB2** port with the entry *Thread Border
    Router board, S3*. For the first install, tick **Erase**.
 4. Flash the H2 through the **USB1** port with the entry *Thread Border
-   Router board, H2* (the zigbee-rs NCP).
+   Router board, H2* (the zigbee-rs NCP). The H2 module has **2 MB or 4 MB**
+   of flash, and each needs its own NCP image: see
+   [The H2's flash: 2 MB or 4 MB](#the-h2s-flash-2-mb-or-4-mb).
 5. After the install, the S3 starts as a USB bridge, not as a hub. Open the
    browser console <https://faronov.github.io/zigbee-rs/flasher/console/>
    and use **Set up Wi-Fi**. It stores your Wi-Fi, switches the board to
@@ -60,8 +62,45 @@ documentation: board facts, the USB bridge and its measurements.
 - The 8 MB images have not run on an 8 MB board yet (only the 4 MB sample
   so far).
 
+## The H2's flash: 2 MB or 4 MB
+
+The board's ESP32-H2-MINI-1 module comes with 2 MB or 4 MB of flash. The
+hwlab board (an early sample with a 4 MB S3) has 4 MB; a retail board with
+an 8 MB S3 was seen with 2 MB. The size does not follow the S3's.
+
+| H2 flash | zigbee-rs NCP image (release board) |
+|---|---|
+| 4 MB | `thread-br-h2-ncp` (`zrhp-ncp-h2-br-…`): every NCP release so far |
+| 2 MB | `thread-br-h2-ncp-2mb`: from zigbee-rs NCP 0.1.11 on |
+
+**How to see yours:** the web UI's Settings › Network, row *NCP* ("…
+2048 KiB flash" or "4096 KiB flash"), or the console's `info` (`ncp: …
+flash 2048 KiB`). The hub reads it from the NCP (`SYS_GET_INFO`) and
+offers the NCP image for that size. The 4 MB image on a 2 MB H2 starts,
+answers the hub and reports its size, but keeps its Zigbee stack off: see
+*layout mismatch* below.
+
+The board registry (`boards/boards/espressif/thread-br.toml`) lists both
+sizes (`[[ncp.flash_variants]]`).
+
 ## Troubleshooting
 
+- **"the radio's firmware is built
+  for a 4 MB chip but this radio has 2 MB of flash"** (`network/info`
+  `fault` `ncp_layout_mismatch`; hub 0.7.1 and earlier showed only the Hub card's
+  "NCP error: NCP fatal kind 1 code 0x00200000: layout mismatch", while
+  *Permit join* answered "ZRHP status 0x05"). The H2 has 2 MB of flash and
+  runs the NCP image built for 4 MB ([above](#the-h2s-flash-2-mb-or-4-mb)):
+  it refuses to start its Zigbee stack, so no network can be formed and
+  nothing can join. The hub refuses `network/form`, `network/reset`,
+  `network/restore` and *Permit join* with that message. Install the 2 MB
+  NCP image (zigbee-rs NCP 0.1.11 or later): Settings › Zigbee radio
+  firmware, or the web flasher's H2 entry on **USB1**. Nothing on the S3
+  has to change, and no network was lost: there never was one.
+- **"Permit join: there is no Zigbee network yet"** (`network_not_up`,
+  `reason` `no_network`). A fresh install has no network until the hub
+  forms one: click **Create network** on the Network card (Devices page),
+  or Settings › New network, then *Permit join*.
 - **`ownership` `lost`, "the NCP has no network but the store has one:
   restore needed", right after forming a network.** Hub releases up to
   0.7.1 stored a new network before the radio formed it and kept it when
@@ -99,9 +138,11 @@ Measured on the hwlab board (early sample):
   to hub 0.1.3 were quad-PSRAM only, so it ran without PSRAM. Other boards
   carry N4R2 (2 MB quad, seen at a user) and, at retail, N8R2/N8R8; the
   module marking or `esptool chip-id` ("Embedded PSRAM 8MB"/"2MB") tells.
-- H2: ESP32-H2 **rev v0.1**, flash **4 MB** (GigaDevice c84016). This answers
-  the spec's open 2 MB/4 MB question for this board; the NCP still detects
-  the size at runtime (spec decision N4).
+- H2: ESP32-H2 **rev v0.1**, flash **4 MB** (GigaDevice c84016) on this
+  board. Other boards carry a 2 MB H2 (a retail board with an 8 MB S3), so
+  the size is not fixed for the board: the NCP detects it at runtime (spec
+  decision N4) and the hub picks the NCP image for it
+  ([The H2's flash](#the-h2s-flash-2-mb-or-4-mb)).
 - R18, R19 and R20 are fitted (2026-11-19, `tools/flow/reserved_lines.py`):
   each S3 pin driven low/high was read on the H2 (ROM loader, `GPIO_IN`),
   and each H2 pin driven high/low was read on the S3.

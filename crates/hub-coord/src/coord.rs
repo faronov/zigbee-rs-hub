@@ -250,6 +250,19 @@ pub struct NetworkParams {
     pub tx_power: Option<i8>,
 }
 
+/// Why the NCP runs no Zigbee stack at all, whatever is asked of it: only
+/// other firmware fixes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NcpFault {
+    /// The firmware's partition layout ends beyond the radio's flash (a
+    /// 4 MB image on a 2 MB ESP32-H2): the zigbee-rs NCP keeps its stack
+    /// off and refuses `NWK_INIT` and `NWK_FORM` (ZRHP `EVT_FATAL` kind 1).
+    LayoutMismatch {
+        /// The radio's flash in bytes (0: unknown).
+        flash_size: u32,
+    },
+}
+
 /// Snapshot of the coordinator, taken without I/O.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoordStatus {
@@ -269,6 +282,8 @@ pub struct CoordStatus {
     pub ownership: NetworkOwnership,
     /// Permit-join seconds left.
     pub permit_join_s: u32,
+    /// The NCP of this session runs no Zigbee stack.
+    pub fault: Option<NcpFault>,
 }
 
 /// The coordinator as the application thread uses it.

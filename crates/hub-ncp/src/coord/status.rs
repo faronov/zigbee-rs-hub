@@ -204,5 +204,8 @@ pub(crate) fn status(hub: &Hub, facts: &Facts) -> CoordStatus {
         network: st.network.as_ref().map(network_params),
         ownership: ownership(&st, ieee),
         permit_join_s: hub.permit_join_remaining(),
+        fault: hub.fatal().filter(|f| f.kind == crate::lifecycle::FATAL_LAYOUT_MISMATCH).map(|f| hub_coord::NcpFault::LayoutMismatch {
+            flash_size: f.code,
+        }),
     }
 }

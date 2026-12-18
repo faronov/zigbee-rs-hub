@@ -56,6 +56,7 @@ mod tickets;
 mod tx;
 pub mod zgroups;
 
+pub use control::{network_not_up, why};
 use dispatch::is_structural;
 pub use dispatch::{Dispatch, Hit};
 pub(crate) use dispatch::{eval_trigger, set_value, value_of};
@@ -147,16 +148,48 @@ impl Default for HubConfig {
     }
 }
 
-/// An API error (14.1).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// An API error (14.1). Serialized by hand: an error the engine names a
+/// reason for ([`why::of`]) carries `reason` and `hint` next to `code`
+/// (API 1.15), without another field to build, move and drop everywhere.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct ApiError {
     /// `not_found`, `invalid_value`, `unsupported`, `timeout`, `zcl_status` …
     pub code: String,
     /// Human-readable message.
     pub message: String,
     /// ZCL status name for `zcl_status`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub zcl_status: Option<String>,
+}
+
+impl serde::Serialize for ApiError {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let why = why::of(&self.code, &self.message);
+        let n = 2 + usize::from(self.zcl_status.is_some()) + 2 * usize::from(why.is_some());
+        let mut st = s.serialize_struct("ApiError", n)?;
+        st.serialize_field("code", &self.code)?;
+        st.serialize_field("message", &self.message)?;
+        if let Some(z) = &self.zcl_status {
+            st.serialize_field("zcl_status", z)?;
+        }
+        if let Some(w) = why {
+            st.serialize_field("reason", w.reason)?;
+            st.serialize_field("hint", w.hint)?;
+        }
+        st.end()
+    }
+}
+
+/// Why an [`ApiError`] happened and what to do about it (API 1.15): the
+/// statics of [`why`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct ErrorWhy {
+    /// Why, as a word (`network_not_up`: `no_network`, `lost`, `mismatch`,
+    /// `held`, `starting`, `not_up`).
+    pub reason: &'static str,
+    /// What the operator can do about it, for people.
+    pub hint: &'static str,
 }
 
 impl ApiError {
@@ -167,6 +200,14 @@ impl ApiError {
             message: message.into(),
             zcl_status: None,
         }
+    }
+    /// Its reason (API 1.15).
+    pub fn reason(&self) -> Option<&'static str> {
+        why::of(&self.code, &self.message).map(|w| w.reason)
+    }
+    /// Its hint (API 1.15).
+    pub fn hint(&self) -> Option<&'static str> {
+        why::of(&self.code, &self.message).map(|w| w.hint)
     }
     /// `no_space`: the hub's heap has no block for a result.
     pub fn out_of_memory() -> Self {

@@ -2352,11 +2352,16 @@ fn requests_refused_at_once_answer_after_the_input() {
         n.spontaneous_reset(hub_ezsp::ResetCode::WATCHDOG);
     });
     wait("no network", || info(&rig.app, sid, &rx)["ownership"] == "no_network");
+    // Joining is refused before the transport: there is no network (API 1.15).
     let permit_join = json!({"type": "network/permit_join", "duration_s": 30});
-    let r = call(&rig.app, sid, &rx, 1, permit_join.clone());
+    let r = call(&rig.app, sid, &rx, 1, permit_join);
+    assert_eq!((&r["error"]["code"], &r["error"]["reason"]), (&json!("network_not_up"), &json!("no_network")), "{r}");
+    // Closing goes to the transport, which refuses it at once.
+    let command = json!({"type": "network/permit_join", "duration_s": 0});
+    let r = call(&rig.app, sid, &rx, 5, command.clone());
     assert_eq!(r["error"]["code"], "busy", "{r}");
     assert!(r["error"]["message"].as_str().unwrap().contains("not verified"), "{r}");
-    let action = json!({"type": "request", "request": permit_join});
+    let action = json!({"type": "request", "request": command});
     let rule = json!({"id": "pj", "actions": [action, action]});
     ok(&call(&rig.app, sid, &rx, 2, json!({"type": "automations/create", "rule": rule})));
     let c = call(&rig.app, sid, &rx, 3, json!({"type": "automations/run", "automation": "pj"}));

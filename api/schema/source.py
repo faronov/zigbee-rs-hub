@@ -94,9 +94,15 @@ DEFS: dict[str, Any] = {
                 "Error code. Known: invalid_format, invalid_value, not_found, unsupported, busy, failed, "
                 "no_space, timeout, unauthorized, verification_failed, registry_read_only, remove_failed, "
                 "device_unavailable, network_required, invalid_state, not_delivered, zcl_status, cancelled, "
-                "internal_error; a minor version may add codes",
+                "internal_error, network_not_up (1.15), ncp_layout_mismatch (1.15); a minor version may add codes",
             ),
             "message": S,
+            "reason": desc(
+                S,
+                "API 1.15: why, as a word (`network_not_up`: no_network, lost, mismatch, held, starting, not_up; "
+                "`ncp_layout_mismatch`: the code)",
+            ),
+            "hint": desc(S, "API 1.15: what the operator can do about it, for people"),
         },
         ("code", "message"),
     ),
@@ -237,6 +243,14 @@ DEFS: dict[str, Any] = {
                 "session": S,
                 "ownership": S,
                 "registry": O,
+                "fault": desc(
+                    obj(
+                        {"code": enum("ncp_layout_mismatch"), "message": S, "hint": S, "flash_kib": U},
+                        ("code", "message", "hint"),
+                    ),
+                    "API 1.15: the radio runs no Zigbee stack (a firmware built for a larger flash than the radio's); "
+                    "absent otherwise. Requests that need the network answer an error with this code",
+                ),
                 "time": N,
                 "time_utc": ANY,
                 "time_synced": B,

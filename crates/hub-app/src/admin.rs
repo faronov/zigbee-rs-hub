@@ -645,6 +645,7 @@ mod tests {
                     network: Some(network),
                     ownership: NetworkOwnership::Unknown,
                     permit_join_s: 0,
+                    fault: None,
                 })
             }
             fn energy_scan(&self, mask: u32, exp: u8) -> Result<Vec<EnergyChannel>, CoordError> {

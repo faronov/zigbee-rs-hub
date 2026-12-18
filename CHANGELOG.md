@@ -98,6 +98,39 @@ install instructions and the list of merged pull requests. A pre-release
   Response from the hub. Unicast behavior is unchanged.
   installed and what works; the README links it under "Report a
   problem".
+- **Permit join says why it cannot open, and what to do** (API 1.15). A
+  hub whose network is not up no longer answers *Permit join* with the
+  radio's raw status ("network/permit_join: ZRHP status 0x05"): the error
+  is `network_not_up` with a `reason` (`no_network`, `lost`, `mismatch`,
+  `held`, `starting`, `not_up`) and a `hint` (create a network, restore,
+  adopt, wait), and nothing is sent to the radio. Errors may carry
+  `reason` and `hint` from now on; the radio's statuses in messages are in
+  words with their number ("the radio refused: the network is not up
+  (ZRHP status 0x05)"). The web UI shows the hint with every error.
+  Shorter texts on the TX power and radio firmware cards keep the page
+  within its budget.
+- **A fresh hub offers to create its network.** The Network card (Devices
+  page) shows "No Zigbee network yet" with **Create network** (on the
+  channel the last energy scan recommends, else the quietest).
+- **A radio that cannot run Zigbee is reported as such** (API 1.15
+  `network/info` `fault`). A zigbee-rs NCP image built for a larger flash
+  than the radio has (the 4 MB `thread-br-h2-ncp` image on a Thread BR
+  board whose H2 has 2 MB) keeps its Zigbee stack off. The hub showed only
+  "NCP error: NCP fatal kind 1 … layout mismatch" on the Hub card, said
+  `no_network` and "up to date" for the radio firmware. Now the Network
+  card says "the radio's firmware is built for a 4 MB chip but this radio
+  has 2 MB of flash: its Zigbee stack does not start" with what to
+  install, the radio firmware card never says "up to date" then, and
+  *Permit join*, `network/form`, `network/reset`, `network/adopt`,
+  `network/restore` and `network/import` answer `ncp_layout_mismatch` with
+  that hint without changing anything
+  ([docs/thread-br-board.md](docs/thread-br-board.md#troubleshooting)).
+- **The Thread BR board's H2 comes with 2 MB or 4 MB of flash**: the board
+  registry lists both (`[[ncp.flash_variants]]`, a new optional field of
+  the board schema) with the zigbee-rs NCP release built for each, and the
+  docs say how to see yours and which image it needs
+  ([docs/thread-br-board.md](docs/thread-br-board.md#the-h2s-flash-2-mb-or-4-mb)).
+
 - **A device without a definition says whether generic support covers
   it** (API 1.13): the device record's `support` is `definition`,
   `generic_complete` (a standard ZCL device whose clusters the generic
@@ -206,6 +239,11 @@ install instructions and the list of merged pull requests. A pre-release
   squeezed to one character per line. The title now keeps its width, the
   badges move below it when they do not fit beside it, and "Press a button
   on the device to wake it" is a line of its own under the title.
+- **TX power: *Apply* with an empty field no longer sets 0 dBm.** With
+  no network the field is empty; *Apply* sent 0 dBm, which the hub then
+  kept and re-applied after every restart and used when forming. It now
+  asks for a value.
+
 - **A network the radio refused to form is no longer stored.** The hub
   stores a new network (and tags its records with it) just before it asks
   a zigbee-rs NCP to form it. When the NCP refused (`network/form`,
