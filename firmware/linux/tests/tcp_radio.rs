@@ -10,6 +10,9 @@
 //!   at once): the link backs off and `hub/info` `radio` warns.
 //! - A remote radio with another network: the hub's records stay as they
 //!   are, read-only, until the operator decides.
+//! - A ZiGate with the Hub NCP ABI image (`--backend zigate`, feature
+//!   `zigate`): it runs, `--probe --backend zigate` names it, and a stock
+//!   ZiGate firmware is refused.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -46,6 +49,19 @@ impl Ncp for Znp {
     }
     fn read(&mut self, buf: &mut [u8]) -> usize {
         hub_znp::Transport::read(&mut self.0, buf, Duration::from_millis(10)).unwrap_or(0)
+    }
+}
+
+#[cfg(feature = "zigate")]
+struct Zigate(hub_zigate::sim::SimTransport);
+
+#[cfg(feature = "zigate")]
+impl Ncp for Zigate {
+    fn write(&mut self, data: &[u8]) {
+        hub_zigate::Transport::write_all(&mut self.0, data).unwrap();
+    }
+    fn read(&mut self, buf: &mut [u8]) -> usize {
+        hub_zigate::Transport::read(&mut self.0, buf, Duration::from_millis(10)).unwrap_or(0)
     }
 }
 
@@ -489,4 +505,94 @@ fn foreign(backend: &str, sim: &dyn Fn(u8) -> Box<dyn Ncp>) {
     drop(c);
     d.stop();
     let _ = std::fs::remove_dir_all(&data);
+}
+
+/// The simulated ZiGate (Hub NCP ABI image, or a stock firmware) behind a
+/// bridge.
+#[cfg(feature = "zigate")]
+fn zigate_bridge(stock: Option<u32>) -> (hub_zigate::sim::Sim, u16) {
+    let (sim, transport, _clock) = hub_zigate::sim::Sim::new(hub_zigate::sim::SimConfig {
+        stock,
+        ..Default::default()
+    });
+    (sim, bridge(Zigate(transport)))
+}
+
+#[cfg(feature = "zigate")]
+#[test]
+fn a_zigate_over_tcp_runs_on_backend_zigate() {
+    let (sim, radio) = zigate_bridge(None);
+    let data = data_dir("tcp-zigate");
+    let d = Daemon::start(radio, &data, &["--backend", "zigate"]);
+    let mut c = d.client();
+    let ieee = "00158d0000516901";
+    c.until("hub/info", "coordinator", |i| i["coordinator_ieee"] == ieee);
+    let sys = c.result("hub/system");
+    let r = &sys["radio"];
+    assert_eq!(
+        (&r["backend"], &r["setting"]),
+        (&json!("zigate"), &json!("zigate")),
+        "{sys}"
+    );
+    assert_eq!(r["zigate"]["sessions"], 1, "{sys}");
+    assert_eq!(r["state"], "connected", "{sys}");
+    let net = c.result("network/info");
+    // API 1 has no `ncp.backend` value for it: absent (`hub/system` says it).
+    assert!(net["ncp"].get("backend").is_none(), "{net}");
+    assert!(
+        net["ncp"]["fw"]
+            .as_str()
+            .is_some_and(|f| f.starts_with("3.23 hub ABI 1.0")),
+        "{net}"
+    );
+    assert!(
+        net["ncp"]["board"]
+            .as_str()
+            .is_some_and(|b| b.starts_with("JN5169")),
+        "{net}"
+    );
+    // Passthrough on: the radio leaves ZCL and ZDO to the hub.
+    assert_eq!(sim.ncp(|n| n.mode()), 3);
+    drop(c);
+    d.stop();
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[cfg(feature = "zigate")]
+#[test]
+fn probe_with_backend_zigate_names_the_image() {
+    let probe = |radio: u16| {
+        let out = Command::new(env!("CARGO_BIN_EXE_zigbee-rs-hub"))
+            .arg("--radio")
+            .arg(format!("tcp://127.0.0.1:{radio}"))
+            .args(["--backend", "zigate", "--probe"])
+            .env_remove("ZRH_CONFIG")
+            .stderr(Stdio::null())
+            .output()
+            .unwrap();
+        let v: J = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.success(), v)
+    };
+    let (sim, radio) = zigate_bridge(None);
+    let (ok, v) = probe(radio);
+    assert!(ok, "{v}");
+    assert_eq!(
+        (&v["backend"], &v["firmware"], &v["hub_abi"], &v["ieee"]),
+        (
+            &json!("zigate"),
+            &json!("3.23"),
+            &json!("1.0"),
+            &json!("00158d0000516901")
+        ),
+        "{v}"
+    );
+    // Only the ZiGate's own reads: no mode, no other protocol's probes.
+    assert_eq!(sim.ncp(|n| n.mode()), 0);
+    let (_sim, radio) = zigate_bridge(Some(0x0003_031E));
+    let (_, v) = probe(radio);
+    assert_eq!(v["firmware"], "3.1e", "{v}");
+    assert!(
+        v["found"].as_str().is_some_and(|f| f.contains("stock")),
+        "{v}"
+    );
 }

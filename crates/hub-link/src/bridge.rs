@@ -66,6 +66,20 @@ impl<T: hub_znp::Transport + Send + 'static> SimRadio for ZnpSim<T> {
     }
 }
 
+/// `hub-zigate`'s simulated Hub NCP image: its host-side transport.
+#[cfg(feature = "zigate")]
+pub struct ZigateSim<T>(pub T);
+
+#[cfg(feature = "zigate")]
+impl<T: hub_zigate::Transport + Send + 'static> SimRadio for ZigateSim<T> {
+    fn put(&mut self, data: &[u8]) {
+        let _ = hub_zigate::Transport::write_all(&mut self.0, data);
+    }
+    fn take(&mut self, buf: &mut [u8]) -> usize {
+        hub_zigate::Transport::read(&mut self.0, buf, Duration::from_millis(2)).unwrap_or(0)
+    }
+}
+
 #[derive(Default)]
 struct Control {
     /// Close the client's connection; refuse new ones until then.

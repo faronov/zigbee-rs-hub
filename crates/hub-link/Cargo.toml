@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "The NCP byte stream of a remote radio: a TCP client to a serial-over-TCP bridge (ESPHome stream_server, XZG/ZigStar, Tasmota), with reconnects, keepalive and a status; backend-agnostic, with the ZRHP (hub-ncp), EZSP (hub-ezsp) and ZNP (hub-znp) port traits behind features"
+description = "The NCP byte stream of a remote radio: a TCP client to a serial-over-TCP bridge (ESPHome stream_server, XZG/ZigStar, Tasmota), with reconnects, keepalive and a status; backend-agnostic, with the ZRHP (hub-ncp), EZSP (hub-ezsp), ZNP (hub-znp) and ZiGate (hub-zigate) port traits behind features"
 publish = false
 
 [dependencies]
@@ -17,11 +17,13 @@ hub-coord = { workspace = true }
 hub-ncp = { workspace = true, optional = true }
 hub-ezsp = { workspace = true, optional = true }
 hub-znp = { workspace = true, optional = true }
+hub-zigate = { workspace = true, optional = true }
 
 [dev-dependencies]
 hub-ncp = { workspace = true, features = ["sim"] }
 hub-ezsp = { workspace = true, features = ["sim"] }
 hub-znp = { workspace = true, features = ["sim"] }
+hub-zigate = { workspace = true, features = ["sim"] }
 
 [features]
 default = []
@@ -31,9 +33,12 @@ zrhp = ["dep:hub-ncp"]
 ezsp = ["dep:hub-ezsp"]
 # Transport of the ZNP host (hub-znp, TI Z-Stack).
 znp = ["dep:hub-znp"]
+# Transport of the ZiGate host (hub-zigate, the JN5169 Hub NCP image; the
+# Linux daemon only).
+zigate = ["dep:hub-zigate"]
 # A loopback bridge to a simulated NCP (tests, desktop tools).
 bridge = []
 
 [[test]]
 name = "loopback"
-required-features = ["zrhp", "ezsp", "znp", "bridge"]
+required-features = ["zrhp", "ezsp", "znp", "zigate", "bridge"]

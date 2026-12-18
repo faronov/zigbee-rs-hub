@@ -575,6 +575,11 @@ macro_rules! serialized {
 /// them), by the JSON pointer of their enumeration in the schema.
 fn enums() -> J {
     let executor = serialized!(ExecutorChoice: Auto, Device, Hub);
+    // The backends API 1 names (not the Linux daemon's ZiGate).
+    let backends: Vec<&str> = [BackendKind::Zrhp, BackendKind::Ezsp, BackendKind::Znp]
+        .into_iter()
+        .filter_map(crate::transport::api_backend)
+        .collect();
     json!({
         "/$defs/device/properties/logical_type":
             serialized!(LogicalType: Coordinator, Router, EndDevice, Unknown),
@@ -582,9 +587,7 @@ fn enums() -> J {
         "/$defs/definition_layer/properties/source":
             serialized!(LayerSource: Generic, Catalog, Fetched, SelfDescription, User),
         "/$defs/entity/properties/category": serialized!(Category: Config, Diagnostic),
-        "/$defs/network/properties/ncp/properties/backend": variants!(BackendKind: Zrhp, Ezsp, Znp)
-            .map(BackendKind::as_str)
-            .to_vec(),
+        "/$defs/network/properties/ncp/properties/backend": backends,
         "/$defs/requests/gp~1bindings~1create/properties/executor": executor,
         "/$defs/requests/gp~1bindings~1update/properties/executor": executor,
     })
