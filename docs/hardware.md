@@ -21,6 +21,8 @@ What has run on which image, and the ways back to the stock firmware, is on
 | HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | classic ESP32 (4 or 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) or the zigbee-rs NCP (ZRHP, HMG-01 Plus) | the lite edition: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: the web flasher (an erase install) for the HMG-01 Plus and the GW90-TI; esptool over a UART adapter for the Bridge Pro | experimental: an HMG-01 Plus ran `zrh-lite-znp`; field-reported (0.7.x): a tester's Bridge Pro and GW90-TI run the hub, no full checklist (the Bridge Pro's 0.6.0 PSRAM failure after a software reset was fixed in #201) ([docs/lite-edition.md](lite-edition.md)) |
 | eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x) or 7.4.x (V1.4, 1.9.x) | `zrh-gw03` (the lite edition with the EZSP backend) | USB (debug pads) | field-reported (0.7.x): a tester's unit runs the hub, no full checklist ([docs/zb-gw03.md](zb-gw03.md)) |
 | Egony S3-MG21 coordinator (V5LAN with an ESP32-S3FH4R2 Super Mini) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | EFR32MG21 (Ebyte E104): an EmberZNet NCP (EZSP 8–18) with RTS/CTS at 115 200 Bd | `zrh-s3-mg21` (EZSP backend, MQTT, Zigbee OTA for streamed images, the radio's firmware through its Gecko bootloader) | USB (the carrier's CH340C): web flasher or esptool, BOOT held for the ROM loader | untested on hardware ([docs/egony-s3-mg21.md](egony-s3-mg21.md)) |
+| LilyGO T-ETH-Lite ESP32 | ESP32-WROVER-E, 16 MB flash, 8 MB quad PSRAM, RTL8201 Ethernet (optional PoE shield) + Wi-Fi | an external CC2652 module: Z-Stack 3.x.0 (ZNP) at 115 200 Bd | `zrh-teth` (the lite edition's ZNP image with PSRAM support on the 16 MB safeboot table; built in CI, not released) | a USB-UART adapter on the header (no USB bridge), esptool | untested on hardware ([docs/lilygo-t-eth-lite.md](lilygo-t-eth-lite.md)) |
+| LilyGO T-ETH-Lite ESP32-S3 | ESP32-S3-WROOM-1, 16 MB flash, 8 MB octal PSRAM, W5500 Ethernet | an external CC2652 module (suggested wiring) | none (no W5500 driver yet; board file only) | | untested ([docs/lilygo-t-eth-lite.md](lilygo-t-eth-lite.md#the-esp32-s3-model)) |
 
 **EmberZNet radios (EZSP).** Every EZSP host (Linux, the Dongle Max, the
 ZB-GW03, the S31's USB port, `hubctl`) takes EmberZNet 6.7 or newer, EZSP
@@ -123,7 +125,10 @@ with the EZSP backend alone (`docs/zb-gw03.md`). The Egony S3-MG21 coordinator (
 ESP32-S3FH4R2 Super Mini with 4 MB flash and 2 MB quad PSRAM on Egony's V5LAN carrier,
 Wi-Fi only, an EFR32MG21 with an EmberZNet NCP; untested) gets `zrh-s3-mg21`, the
 gateway firmware with the EZSP backend alone on the S3's 4 MB safeboot table, with MQTT
-and Zigbee OTA (`docs/egony-s3-mg21.md`). The SONOFF Zigbee Bridge Pro Gen2
+and Zigbee OTA (`docs/egony-s3-mg21.md`). The LilyGO T-ETH-Lite ESP32 (an
+ESP32-WROVER-E with 16 MB flash and 8 MB PSRAM, RTL8201 Ethernet, an external CC2652
+module on its headers; untested) gets `zrh-teth`, `zrh-gw90`'s ZNP image built with PSRAM
+support, from CI only until it is released (`docs/lilygo-t-eth-lite.md`). The SONOFF Zigbee Bridge Pro Gen2
 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, an ESP32-H2,
 Wi-Fi only; experimental) gets `tbr-hub` built for its pins, `zrh-pr2`, on
 the same 16 MB table, with the zigbee-rs NCP on its H2

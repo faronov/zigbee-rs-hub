@@ -1,5 +1,5 @@
 [English](index.md) | **Русский**
-<!-- source: index.md sha256:c074e0d3f1b7 -->
+<!-- source: index.md sha256:efaf717b99aa -->
 
 # Документация
 
@@ -28,6 +28,7 @@
 - [AVATTO GW90-TI](avatto-gw90.ru.md)
 - [eWeLink ZB-GW03](zb-gw03.ru.md)
 - [Egony S3-MG21](egony-s3-mg21.ru.md)
+- [LilyGO T-ETH-Lite](lilygo-t-eth-lite.ru.md)
 - [ESP32-S31](esp32-s31.ru.md)
 - [Linux, Docker и дополнение Home Assistant](linux.ru.md)
 - [Lite-редакция](lite-edition.ru.md): шлюзы на ESP32 с 4 МБ без PSRAM.

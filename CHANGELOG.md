@@ -25,6 +25,15 @@ install instructions and the list of merged pull requests. A pre-release
   the 4 MB images (the lite edition, the 4 MB S3s) leave the buttons out
   and keep the web UI's 73 KiB budget; only the images with the buttons
   get 77 KiB.
+- **LilyGO T-ETH-Lite (untested):** board files for both models
+  (`t-eth-lite`: ESP32-WROVER-E with RTL8201 Ethernet; `t-eth-lite-s3`:
+  ESP32-S3 with a W5500, no image yet) with an external CC2652 module
+  (Z-Stack ZNP) on their headers, and `zrh-teth`, the lite edition's ZNP
+  image with PSRAM support on the 16 MB safeboot table for the ESP32
+  model, built in CI and not released yet
+  ([docs/lilygo-t-eth-lite.md](docs/lilygo-t-eth-lite.md)). The board
+  registry and the classic ESP32 images take the **RTL8201** Ethernet PHY
+  (`phy = "rtl8201"`); the other boards are unchanged.
 - **Home Assistant finds the hub on the LAN** (zeroconf): the ESP hubs
   offer their WebSocket API by mDNS as the DNS-SD service
   `<host>._zigbee-rs-hub._tcp.local` (port 80, next to the web UI's
