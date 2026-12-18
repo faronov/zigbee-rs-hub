@@ -1,5 +1,5 @@
 [English](znp-backend.md) | **Русский**
-<!-- source: znp-backend.md sha256:011604c42d9e -->
+<!-- source: znp-backend.md sha256:8ded7ea7ac26 -->
 
 # Бэкенд координатора ZNP
 
@@ -377,7 +377,11 @@ PAN ID, extended PAN ID, канал, список каналов, update ID, у�
 IEEE) и нехешированными (`APS_LINK_KEY_TABLE` + `APS_KEY_DATA_TABLE`) с их
 счётчиками; признак ребёнка — из `UTIL_ASSOC_GET_WITH_ADDRESS`. Экспорт
 OCB пишет `metadata.internal.znpVersion` 1 (значение zigbee-herdsman для
-3.x.0).
+3.x.0). Таблицы читаются по одной записи, и хранятся только записи
+устройств (`ZnpHost::nv_scan_table`), как и для перечня устройств: в
+сборке Koenkk 285 записей менеджера адресов и около 200 слотов в каждой
+таблице ключей, а прочитанные целиком они занимали ~20 КБ кучи на хабе
+без PSRAM (23 КБ на хосте; `crates/hub-app/tests/lite_znp_heap.rs`).
 
 **Восстановление** (`write_network_info` из zigpy-znp): сначала проверка
 (счётчик кадров сети начинается выше счётчика из бэкапа и всех счётчиков,

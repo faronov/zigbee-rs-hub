@@ -201,16 +201,24 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
         Ok(true)
     }
 
-    /// Every entry of table `item` (sub-items 0, 1, … up to the first
-    /// absent one), at most `max`.
-    pub fn nv_read_table(&mut self, item: u16, max: u16) -> Result<Vec<Vec<u8>>, HostError> {
-        let mut out: Vec<Vec<u8>> = Vec::new();
+    /// Each entry of table `item` (sub-items 0, 1, … up to the first
+    /// absent one, at most `max`) handed to `f` with its sub-item, one at a
+    /// time: the caller keeps what it needs, not the table (a Koenkk build
+    /// has 285 address manager entries and hundreds of key slots: some
+    /// 20 KB as a table of vectors, on a hub without PSRAM). Returns how
+    /// many entries the table has.
+    pub fn nv_scan_table(
+        &mut self,
+        item: u16,
+        max: u16,
+        mut f: impl FnMut(u16, &[u8]),
+    ) -> Result<u16, HostError> {
+        // The entries of a table have one size: after the first, one read
+        // each (a failed read asks the length, which ends the table when
+        // the entry is absent). Z-Stack 3.x.0 builds keep hundreds of
+        // address manager entries.
+        let mut len = 0;
         for sub in 0..max {
-            // The entries of a table have one size: after the first, one
-            // read each (a failed read asks the length, which ends the
-            // table when the entry is absent). Z-Stack 3.x.0 builds keep
-            // hundreds of address manager entries.
-            let len = out.first().map_or(0, Vec::len);
             if (1..=NV_CHUNK).contains(&len) {
                 let req = Request::NvRead {
                     sys: exnv::ZSTACK_SYS_ID,
@@ -221,7 +229,7 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
                 };
                 match self.call_ok(&req) {
                     Ok(Response::NvRead { data, .. }) if data.len() == len => {
-                        out.push(data);
+                        f(sub, &data);
                         continue;
                     }
                     Ok(_) | Err(HostError::Status { .. }) => {}
@@ -229,11 +237,16 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
                 }
             }
             match self.nv_read(item, sub)? {
-                Some(v) => out.push(v),
-                None => break,
+                Some(v) => {
+                    if sub == 0 {
+                        len = v.len();
+                    }
+                    f(sub, &v);
+                }
+                None => return Ok(sub),
             }
         }
-        Ok(out)
+        Ok(max)
     }
 
     /// Overwrites the existing entries of table `item` with `values`, the

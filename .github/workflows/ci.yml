@@ -6,6 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A new push to a pull request cancels its run in progress; every other run
+# (main, stage2, workflow_dispatch) is a group of its own, never cancelled
+# nor replaced while pending (docs/ci.md).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   # QEMU's binfmt handlers (docker/setup-qemu-action): tonistiigi/binfmt
@@ -14,8 +21,39 @@ env:
   BINFMT_IMAGE: mirror.gcr.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
 jobs:
+  # Which jobs a pull request needs (tools/ci-changes.py, docs/ci.md): the
+  # files it changes select the host Rust jobs (`rust`) and each ESP image's
+  # job; a skipped job passes. Any other event (a push to main) runs every
+  # job; a path no rule names runs every job too.
+  changes:
+    name: Changed paths (the jobs this run needs)
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.select.outputs.rust }}
+      tbr: ${{ steps.select.outputs.tbr }}
+      pr2: ${{ steps.select.outputs.pr2 }}
+      donglem: ${{ steps.select.outputs.donglem }}
+      slzb06: ${{ steps.select.outputs.slzb06 }}
+      lite: ${{ steps.select.outputs.lite }}
+      zbbp: ${{ steps.select.outputs.zbbp }}
+      gw90: ${{ steps.select.outputs.gw90 }}
+      gw03: ${{ steps.select.outputs.gw03 }}
+      s3mg21: ${{ steps.select.outputs.s3mg21 }}
+      s31hub: ${{ steps.select.outputs.s31hub }}
+    steps:
+      # The pull request's merge commit and its base (HEAD^1).
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: select
+        env:
+          EVENT: ${{ github.event_name }}
+        run: python3 tools/ci-changes.py ci --event "$EVENT" | tee -a "$GITHUB_OUTPUT"
+
   host:
     name: hub-core, hub-ncp, hub-ota, hub-mqtt, hubctl (host tests)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,21 +64,8 @@ jobs:
       # The host core with zrh-lite's link (feature minimal-link: the minimal
       # host's window of 4, spec 3.3).
       - run: cargo test -p hub-ncp --features minimal-link
-      # The board registry (boards/, tools/boardc, RFC 0001): the compiler's
-      # tests, the registry valid (errors fail, warnings are listed), its
-      # JSON Schemas and hub-core's profile constants the generated ones.
-      - name: Board registry (boards/) and its compiler (tools/boardc)
-        run: |
-          cargo test -p hub-boardc
-          cargo fmt -p hub-boardc -- --check
-          cargo clippy -p hub-boardc --all-targets -- -D warnings
-          cargo run -q --bin boardc -- validate
-          cargo run -q --bin boardc -- schema --check
-          cargo run -q --bin boardc -- gen --check
       - name: hub-store links no ZRHP code
         run: "! cargo tree -p hub-store -e normal | grep -q zigbee-zrhp"
-      - name: The setup access point's DHCP names the access point as its DNS (the hub firmwares build Wi-Fi with zrh_espapp::setup::wifi; EspWifi::new's router netif offers 8.8.8.8 and the captive DNS is never asked)
-        run: "! grep -rn 'EspWifi::new(' firmware/gateway firmware/hub firmware/espapp --include=*.rs"
       - name: hub-coord stays backend-neutral (no hub-store, hub-ncp or zigbee-zrhp)
         run: |
           deps=$(cargo tree -p hub-coord -e normal --prefix none)
@@ -114,34 +139,62 @@ jobs:
       - run: cargo fmt -p hub-ota -- --check
       - run: cargo clippy -p hub-ota --all-targets -- -D warnings
       - run: cargo clippy -p hub-ota --no-default-features --all-targets -- -D warnings
-      - name: S3 flashing helpers (partition offsets from the device's table)
-        run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
-      - name: Firmware build selection, release image checks, size accounting, download retries, toolchain checksums, release manifest signing
-        # The signing round trips (tools/test_sign_manifest.py) must run here, never be skipped.
-        env:
-          ZRH_REQUIRE_ED25519: "1"
-        run: python3 -m unittest tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_ci_retry_registry.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_check_s31_placement.py tools/test_firmware_artifact_diff.py tools/test_manifest_golden.py
-      - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
-        run: python3 -m unittest tools/test_passport.py
-      # The schema's inventory and recorded session are compared by hub-app's
-      # tests above (tests_api_schema, with hubctl's features).
-      - name: WebSocket API schema (up to date with the code, the goldens valid, no breaking change since the last release; docs/api.md)
-        run: |
-          python3 -m unittest tools/test_api_schema.py
-          python3 tools/api_schema.py check
 
+  # Every run (no firmware or workspace build): the docs, the API schema
+  # and compatibility passport (they read the code and the docs), the board
+  # registry's compiler and its tests (they read the workflows, the build
+  # scripts and every image's crate: no path rule could follow them), the
+  # Python tools' tests and the firmware sources' text rules.
   docs:
-    name: Documentation (English/Russian pairs, links)
+    name: Documentation, API schema, board registry, Python tools and source rules
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - run: python3 -m unittest tools/test_docs_i18n_check.py
       # Errors fail (a missing pair, header lines, broken links); a stale
       # translation is a warning annotation (docs/TRANSLATING.md).
       - run: python3 tools/docs_i18n_check.py
+      # The board registry (boards/, tools/boardc, RFC 0001): the compiler's
+      # tests, the registry valid (errors fail, warnings are listed), its
+      # JSON Schemas and hub-core's profile constants the generated ones.
+      - name: Board registry (boards/) and its compiler (tools/boardc)
+        run: |
+          cargo test -p hub-boardc
+          cargo fmt -p hub-boardc -- --check
+          cargo clippy -p hub-boardc --all-targets -- -D warnings
+          cargo run -q --bin boardc -- validate
+          cargo run -q --bin boardc -- schema --check
+          cargo run -q --bin boardc -- gen --check
+      - name: S3 flashing helpers (partition offsets from the device's table)
+        run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
+      - name: CI job selection, firmware build selection, release image checks, size accounting, download retries, toolchain checksums, release manifest signing
+        # The signing round trips (tools/test_sign_manifest.py) must run here, never be skipped.
+        env:
+          ZRH_REQUIRE_ED25519: "1"
+        run: python3 -m unittest tools/test_ci_changes.py tools/test_hub_build.py tools/test_release_images.py tools/test_release_notes.py tools/test_size_report.py tools/test_make_otadata.py tools/test_ci_retry_download.py tools/test_ci_retry_registry.py tools/test_xtensa_install.py tools/test_sign_manifest.py tools/test_stack_check.py tools/test_check_iram_fn.py tools/test_check_s31_placement.py tools/test_firmware_artifact_diff.py tools/test_manifest_golden.py
+      - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
+        run: python3 -m unittest tools/test_passport.py
+      # The schema's inventory and recorded session are compared by hub-app's
+      # tests in the host job (tests_api_schema, with hubctl's features).
+      - name: WebSocket API schema (up to date with the code, the goldens valid, no breaking change since the last release; docs/api.md)
+        run: |
+          python3 -m unittest tools/test_api_schema.py
+          python3 tools/api_schema.py check
+      - name: The setup access point's DHCP names the access point as its DNS (the hub firmwares build Wi-Fi with zrh_espapp::setup::wifi; EspWifi::new's router netif offers 8.8.8.8 and the captive DNS is never asked)
+        run: "! grep -rn 'EspWifi::new(' firmware/gateway firmware/hub firmware/espapp --include=*.rs"
+      # One JSON deserializer per type in the images (tools/firmware-clippy,
+      # hub-devices' job): the ESP-only crates (no host build, no tests) by their text.
+      - name: The ESP-only crates read JSON with serde_json::from_slice only (no second reader)
+        run: |
+          if grep -rnE 'serde_json::(\{[^}]*)?\b(from_str|from_reader)\b' firmware/espapp/src firmware/hub/src firmware/gateway/src firmware/donglem/src firmware/slzb06/src; then exit 1; fi
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -161,8 +214,6 @@ jobs:
       - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader)
         run: |
           CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods
-          # The ESP-only crates (no host build, no tests): the same rule by their text.
-          if grep -rnE 'serde_json::(\{[^}]*)?\b(from_str|from_reader)\b' firmware/espapp/src firmware/hub/src firmware/gateway/src firmware/donglem/src firmware/slzb06/src; then exit 1; fi
       - run: cargo test -p hub-vecmap --all-features
       - run: cargo test -p hub-devices
       - run: cargo test -p hub-devices --features advanced
@@ -203,6 +254,8 @@ jobs:
 
   miri:
     name: Miri (hubdata views, leases and the held bytes they hand out)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -223,6 +276,8 @@ jobs:
 
   hub-app-ezsp:
     name: hub-app on the EZSP backend (NcpNv ownership, the suite on both backends)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -246,6 +301,8 @@ jobs:
 
   hub-app-znp:
     name: hub-app on the ZNP backend (Z-Stack 3.x.0, the suite on every backend)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -266,11 +323,42 @@ jobs:
           grep -q '^hub-znp ' <<<"$deps"
           if grep -E '^(hub-ncp|zigbee-zrhp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
 
+  # docs/lite-edition.md "Retained RAM per device": the lite images' heap
+  # per device on a 32-bit target (the classic ESP32's layouts), 30 devices
+  # of five catalog models on each backend's simulator, gated against
+  # tests/lite_retained.rs BASELINE. wasmtime 36 (LTS), the last release
+  # with WASI threads (`-S threads`).
+  lite-retained:
+    name: Lite retained heap per device (32-bit, wasm32 under wasmtime)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      WASMTIME_VERSION: v36.0.24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1-threads
+      - name: wasmtime
+        run: |
+          curl -sSfL "https://github.com/bytecodealliance/wasmtime/releases/download/$WASMTIME_VERSION/wasmtime-$WASMTIME_VERSION-x86_64-linux.tar.xz" | tar xJ
+          echo "$PWD/wasmtime-$WASMTIME_VERSION-x86_64-linux" >>"$GITHUB_PATH"
+      - name: Retained heap per device, each backend in a process of its own
+        env:
+          CARGO_TARGET_WASM32_WASIP1_THREADS_RUNNER: wasmtime run -W threads=y -S threads=y --
+        run: |
+          for b in znp ezsp zrhp; do
+            cargo test -p hub-app --no-default-features --features zrhp,znp,ezsp,ota,health-extras,cold-data,mem-bench \
+              --test lite_retained --target wasm32-wasip1-threads -- --exact "$b" --nocapture
+          done
+
   # tools/zrhp-skew/README.md: this commit's ZRHP host against the zigbee-rs
   # NCP of every pin (the previous release, the current candidate), each a
   # process of the NCP's own code. A scenario that did not run fails the job.
   zrhp-skew:
     name: ZRHP version skew (host vs pinned zigbee-rs NCPs)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -315,6 +403,8 @@ jobs:
 
   linux:
     name: zigbee-rs-hub for Linux (static x86_64 binary, smoke test, container image)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -353,6 +443,8 @@ jobs:
 
   linux-cross:
     name: zigbee-rs-hub for Linux ${{ matrix.arch }} (static binary, run under QEMU)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     # Pinned: the ubuntu-26.04 image (ubuntu-latest's rollout) has no
     # Ubuntu archive in its apt sources, so `qemu-user` (MIPS smoke) is missing.
     runs-on: ubuntu-24.04
@@ -401,6 +493,8 @@ jobs:
 
   zdef:
     name: zdef + zdefc (host tests, clippy, fmt)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -417,6 +511,8 @@ jobs:
 
   zdef-nostd:
     name: zdef no_std (thumbv7em proxy, xtensa-esp32s3) + code size
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -448,6 +544,8 @@ jobs:
 
   zdefc-wasm:
     name: zdefc WebAssembly build
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -472,6 +570,8 @@ jobs:
 
   firmware:
     name: tbr-bridge + tbr-hub firmware (ESP32-S3, esp-idf-svc)
+    needs: changes
+    if: needs.changes.outputs.tbr == 'true'
     runs-on: ubuntu-latest
     env:
       # ESP-IDF's C sources through ccache (installed below): each target dir
@@ -635,46 +735,10 @@ jobs:
             echo "$octal"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # zrh-s31hub only when something it is built from changed (its own crate,
-  # the hub crates it links, the scripts and actions it runs): a skipped job
-  # passes. Every push to main builds it when its inputs changed since the
-  # previous push (an unknown range builds it).
-  s31hub-changes:
-    name: zrh-s31hub inputs changed?
-    runs-on: ubuntu-latest
-    outputs:
-      build: ${{ steps.diff.outputs.build }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: diff
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          # `cargo metadata` of firmware/s31hub: the path crates it links.
-          paths=(firmware/s31hub firmware/espapp firmware/espupdate
-                 crates/hub-app crates/hub-coord crates/hub-core crates/hub-devices crates/hub-ezsp crates/hub-ncp crates/hub-store
-                 crates/hub-update crates/hub-vecmap crates/hub-web crates/zdef
-                 Cargo.toml tools/make-app-image.sh tools/make-partition-table.sh tools/ci-retry-download.sh
-                 tools/check-s31-placement.py .github/workflows/ci.yml .github/actions)
-          case "$EVENT" in
-            pull_request) range="$BASE...HEAD" ;;
-            push) range="$BEFORE..HEAD" ;;
-            *) range="" ;;
-          esac
-          if [ -z "$range" ] || ! changed=$(git diff --name-only "$range" -- "${paths[@]}" 2>/dev/null); then
-            echo "build=true" >>"$GITHUB_OUTPUT"; echo "no diff range ($EVENT): build"; exit 0
-          fi
-          echo "$changed"
-          if [ -n "$changed" ]; then echo "build=true" >>"$GITHUB_OUTPUT"; else echo "build=false" >>"$GITHUB_OUTPUT"; fi
-
   s31hub:
     name: zrh-s31hub firmware (ESP32-S31, ESP-IDF v6.1.1, in-process zigbee-rs NCP; docs/esp32-s31.md)
-    needs: s31hub-changes
-    if: needs.s31hub-changes.outputs.build == 'true'
+    needs: changes
+    if: needs.changes.outputs.s31hub == 'true'
     runs-on: ubuntu-latest
     env:
       # Bindings with espup's libclang (~/.espup/esp-clang, restored with the
@@ -776,6 +840,8 @@ jobs:
 
   donglem:
     name: zrh-donglem firmware (SONOFF Dongle Max, classic ESP32, hub on EZSP)
+    needs: changes
+    if: needs.changes.outputs.donglem == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -897,6 +963,8 @@ jobs:
 
   slzb06:
     name: zrh-slzb06 firmware (SMLIGHT SLZB-06, classic ESP32 without PSRAM; untested board profile)
+    needs: changes
+    if: needs.changes.outputs.slzb06 == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -979,6 +1047,8 @@ jobs:
 
   lite:
     name: zrh-lite, zrh-lite-znp and their updater (lite edition, 4 MB classic ESP32 without PSRAM; HMG-01 Plus, untested board profile)
+    needs: changes
+    if: needs.changes.outputs.lite == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1150,6 +1220,8 @@ jobs:
 
   zbbp:
     name: zrh-zbbp and its updater (lite edition with PSRAM support, 4 MB classic ESP32 + 2 MB PSRAM; SONOFF Zigbee Bridge Pro, field-tested board profile)
+    needs: changes
+    if: needs.changes.outputs.zbbp == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1266,6 +1338,8 @@ jobs:
 
   gw90:
     name: zrh-gw90 and its updater (the lite edition's ZNP image on the 16 MB safeboot table, classic ESP32 without PSRAM; AVATTO GW90-TI, field-tested board profile)
+    needs: changes
+    if: needs.changes.outputs.gw90 == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1378,6 +1452,8 @@ jobs:
 
   gw03:
     name: zrh-gw03 and its updater (the lite edition's EZSP image, 4 MB classic ESP32 without PSRAM; eWeLink ZB-GW03, field-tested board profile)
+    needs: changes
+    if: needs.changes.outputs.gw03 == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1493,6 +1569,8 @@ jobs:
 
   s3mg21:
     name: zrh-s3-mg21 and its updater (the gateway firmware on EZSP for the Egony S3-MG21's ESP32-S3, 4 MB + 2 MB quad PSRAM; untested board profile)
+    needs: changes
+    if: needs.changes.outputs.s3mg21 == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1614,6 +1692,8 @@ jobs:
 
   pr2:
     name: zrh-pr2 and its updater (tbr-hub for the SONOFF ZBBridge-PR2's ESP32-S3, 16 MB, octal PSRAM, on the 16 MB safeboot table)
+    needs: changes
+    if: needs.changes.outputs.pr2 == 'true'
     runs-on: ubuntu-latest
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
@@ -1748,3 +1828,23 @@ jobs:
             target/release-dryrun-pr2/
             target/zrh-pr2-size.txt
             target/zrh-pr2.elf
+
+  # Main runs every job (docs/ci.md): a failure there opens or updates the
+  # issue "main is failing: CI"; the next green run closes it.
+  main-report:
+    name: Report main's result (an issue while it fails)
+    needs: [changes, host, docs, hub-devices, miri, hub-app-ezsp, hub-app-znp, zrhp-skew, linux, linux-cross, zdef, zdef-nostd, zdefc-wasm, firmware, s31hub, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, pr2]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/ci-main-report.sh
+          sparse-checkout-cone-mode: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: tools/ci-main-report.sh

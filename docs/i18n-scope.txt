@@ -45,4 +45,5 @@ docs/api.md
 
 # Developer documentation
 docs/building.md
+docs/ci.md
 docs/architecture.md

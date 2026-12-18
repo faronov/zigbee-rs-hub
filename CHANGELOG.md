@@ -24,6 +24,16 @@ install instructions and the list of merged pull requests. A pre-release
   the 4 MB images (the lite edition, the 4 MB S3s) leave the buttons out
   and keep the web UI's 73 KiB budget; only the images with the buttons
   get 77 KiB.
+- **Catalog banks can hold the Lumi and Tuya definitions the hub runs**
+  ([docs/device-support.md 17.4](docs/device-support.md#174-vendor-templates-c-tier),
+  "Catalog banks and older hubs"): `hub-devices` gets the example
+  `template_check`, which the definitions catalog build runs to put a
+  vendor-template definition into its banks only if this firmware runs it
+  (helpers, their arguments and exposes), and the test `bank_compat`, which
+  loads every definition of a published bank and resolves each template
+  definition. No format change: hubs before 0.4.3 skip these definitions
+  by `requires` and keep generic support, as before; 0.4.3 to 0.7.1 run
+  them from the bank without fetching shards.
 - **Definitions can use the units `g/m³`, `L/h`, `mm/s` and `rpm`**
   (absolute humidity, water flow rate, slide speed and motor speed in
   Zigbee2MQTT's converters): the zdef unit table gains them at the end, so
@@ -109,6 +119,37 @@ install instructions and the list of merged pull requests. A pre-release
   docs/esp32-s31.md). The console's `radio` shows the radio's wake-ups. No
   change to the API.
 ### Fixes
+
+- **A battery scene switch is buttons, not switches.** A Tuya TS0044
+  (and its kin) announces On/Off as an input cluster on each button's
+  endpoint and sends command 0xFD from it: generic support showed four
+  `switch` entities that could not control anything, while the device
+  was being interviewed and also under its catalog definition. A battery
+  (or sleepy) device's controller endpoint (On/Off Switch, Remote
+  Control, light switches, the ZLL controllers) with an On/Off server now
+  gets no switch; its commands are `action` events, and Tuya's 0xFD
+  press is `single`, `double` or `hold` with the button's `endpoint`
+  (`1_single`, `2_double`, … under the catalog definition). Its battery no
+  longer shows "0 %, low" before the device reports one: a 0 read at the
+  interview (Tuya remotes answer 0 until they have measured) stays
+  unknown until a report.
+
+- **ZNP hubs (HMG-01 Plus, GW90-TI, ZBBridge Pro): a network backup no
+  longer takes the heap's last 20 KB.** The backup (Home Assistant takes
+  one 2 minutes after devices joined) read the Z-Stack address manager,
+  TCLK and APS key tables whole into RAM: 285 + 200 + 200 entries on
+  Koenkk's builds, about 20 KB on the ESP32 next to the job's 12 KiB
+  stack, while the devices were still being interviewed (a lite hub with
+  five devices pairing reported 3 KiB free at its lowest). The import of the NCP's devices at every session start read the
+  address manager whole too. Both now read an entry at a time and keep
+  only the devices' entries (31 → 8 KB for the backup, measured on the
+  host; `docs/lite-edition.md`, "Peaks of the ZNP image").
+- **Web UI: a sleepy device's card keeps its title readable while it is
+  interviewed.** A model id without spaces (`lumi.vibration.aq1`,
+  `TS0044`) next to the "interviewing" badge and its wake-up hint was
+  squeezed to one character per line. The title now keeps its width, the
+  badges move below it when they do not fit beside it, and "Press a button
+  on the device to wake it" is a line of its own under the title.
 
 - **ESP32-S31 hub (development only): a removed device no longer stays a
   child of the in-process NCP.** `devices/remove` asks the NCP to remove

@@ -67,7 +67,11 @@ mod route;
 mod setup;
 mod tick;
 mod world;
+#[cfg(feature = "mem-bench")]
+mod bench;
 
+#[cfg(feature = "mem-bench")]
+pub use bench::{Breakdown, Growth, Live, Part};
 pub use joins::CONFIRM_UNSAVED;
 pub use setup::CatalogSetup;
 #[cfg(any(test, feature = "examples"))]
@@ -412,6 +416,9 @@ enum Input {
     Text(Reservation, String),
     Disconnect(SessionId),
     Admin(JobOut),
+    /// The retained-heap benchmark's breakdown (it takes the app apart).
+    #[cfg(feature = "mem-bench")]
+    Bench(bench::Op, Sender<Option<Breakdown>>),
     Shutdown,
 }
 
@@ -657,6 +664,25 @@ impl App {
             thread::sleep(Duration::from_millis(10));
         }
         false
+    }
+
+    /// The retained-heap benchmark (tests): what the app holds, kind by
+    /// kind, counted with `live` (the caller's allocator). The app is
+    /// taken apart doing so: only [`Self::shutdown`] is of use afterwards.
+    #[cfg(feature = "mem-bench")]
+    pub fn retained_breakdown(&self, live: Live, timeout: Duration) -> Option<Breakdown> {
+        let (tx, rx) = mpsc::channel();
+        self.tx.send(Input::Bench(bench::Op::Breakdown(live), tx)).ok()?;
+        rx.recv_timeout(timeout).ok().flatten()
+    }
+
+    /// The retained-heap benchmark (tests): what a running hub writes
+    /// within its first hours, written now (the registry's and the last
+    /// values' records, as on a stop); whether done within `timeout`.
+    #[cfg(feature = "mem-bench")]
+    pub fn retained_flush(&self, timeout: Duration) -> bool {
+        let (tx, rx) = mpsc::channel();
+        self.tx.send(Input::Bench(bench::Op::Flush, tx)).is_ok() && rx.recv_timeout(timeout).is_ok()
     }
 
     /// Persist and stop; whether the app thread stopped within 5 s (it
@@ -1095,6 +1121,17 @@ impl Runner {
                 JobOut::Replacing => self.replaced_imports = self.unstored_imports(),
                 JobOut::Import(b) => self.apply_import(*b, now),
             },
+            #[cfg(feature = "mem-bench")]
+            Input::Bench(op, tx) => {
+                let _ = tx.send(match op {
+                    bench::Op::Flush => {
+                        self.registry.flush(&*self.records, &mut self.engine, now, true);
+                        self.last.flush(&*self.records, &self.engine, now, true);
+                        None
+                    }
+                    bench::Op::Breakdown(live) => Some(bench::breakdown(self, live)),
+                });
+            }
             Input::Shutdown => {}
         }
     }

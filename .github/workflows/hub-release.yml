@@ -113,9 +113,11 @@ name: Hub release
 # since 0.6.0). Tag only once the live revision includes
 # faronov/zigbee-rs#15, #56 and #60.
 #
-# Dry run (no tag, nothing published): pull requests that touch the release
-# files, and workflow_dispatch on any branch (`gh workflow run hub-release.yml
-# --ref <branch>`). It runs every step up to the release notes with the
+# Dry run (no tag, nothing published): every push to main, pull requests
+# that touch the release files or carry the label `release-dry-run` (read on
+# each push; docs/ci.md), and workflow_dispatch on any branch (`gh workflow run
+# hub-release.yml --ref <branch>`). A failed dry run on main opens the issue
+# "main is failing: Hub release" (tools/ci-main-report.sh). It runs every step up to the release notes with the
 # version from firmware/hub/Cargo.toml; dist/ and notes.md are the run's
 # artifact `hub-release` (a tagged run publishes that artifact in its
 # second job, the only one with write access).
@@ -134,39 +136,19 @@ name: Hub release
 # release up.
 
 on:
+    # main: a dry run after every merge (pull requests run it only when the
+    # release files change, below); a hub-v* tag: the release.
     push:
+        branches: [main]
         tags: ['hub-v*']
+    # The dry run on a pull request that touches the release tooling, the
+    # manifest, the board registry or the firmware build scripts
+    # (tools/ci-changes.py RELEASE_INPUTS, docs/ci.md), or that carries the
+    # label release-dry-run (read on each push; to start one right after
+    # adding it: `gh workflow run hub-release.yml --ref <branch>`). No
+    # `labeled` trigger: a run started by an unrelated label would skip every
+    # job and replace a failed dry run's checks on the same commit.
     pull_request:
-        paths:
-            - .github/workflows/hub-release.yml
-            - CHANGELOG.md
-            - tools/release-images.py
-            - boards/generated/images.json
-            - tools/release-notes.py
-            - tools/release-gates.py
-            - tools/passport.py
-            - tools/passport-evidence.json
-            - tools/test_release_*.py
-            - tools/build-hub-firmware.sh
-            - tools/make-app-image.sh
-            - tools/make-otadata.py
-            - tools/sign-manifest.py
-            - tools/test_sign_manifest.py
-            - keys/**
-            - tools/make-partition-table.sh
-            - firmware/*/Cargo.toml
-            - firmware/linux/Dockerfile
-            - tools/build-linux.sh
-            - firmware/*/.cargo/config.toml
-            - firmware/*/sdkconfig.*
-            - boards/generated/sdkconfig/**
-            - firmware/*/partitions*.csv
-            - firmware/safeboot/**
-            - tools/check-s32c1i.sh
-            - tools/s32c1i-control/**
-            - tools/ci-retry-download.sh
-            - tools/ci-retry-registry.sh
-            - .github/actions/**
     workflow_dispatch:
         inputs:
             donglem:
@@ -177,8 +159,10 @@ on:
 permissions:
     contents: read
 
+# A new push to a pull request cancels its dry run in progress; main, tags
+# and workflow_dispatch: a group per run, never cancelled.
 concurrency:
-    group: hub-release-${{ github.ref }}
+    group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -187,7 +171,7 @@ env:
     ESPTOOL_VERSION: "5.1.0"
     # Release builds (firmware/espapp/build.rs): their crash reports name the
     # release's ELF archive. Not for dry runs, whose ELFs are not published.
-    ZRH_RELEASE: ${{ github.event_name == 'push' && '1' || '0' }}
+    ZRH_RELEASE: ${{ github.event_name == 'push' && github.ref_type == 'tag' && '1' || '0' }}
     # The container jobs' helper images from Google's mirror of Docker Hub,
     # pinned by digest (not Docker Hub's anonymous limits): QEMU's binfmt
     # handlers, tonistiigi/binfmt qemu-v10.2.3 (ci.yml has the same pin), and
@@ -197,8 +181,28 @@ env:
     BUILDKIT_IMAGE: mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
 jobs:
+    # Whether this run builds (tools/ci-changes.py release): a pull request
+    # only with release files changed or the label release-dry-run; main,
+    # tags and workflow_dispatch always. Skipped jobs pass.
+    changes:
+        name: Changed paths (dry run needed?)
+        runs-on: ubuntu-latest
+        outputs:
+            release: ${{ steps.select.outputs.release }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 2
+            - id: select
+              env:
+                  EVENT: ${{ github.event_name }}
+                  LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+              run: python3 tools/ci-changes.py release --event "$EVENT" --labels "$LABELS" | tee -a "$GITHUB_OUTPUT"
+
     build:
-        name: Build${{ github.event_name != 'push' && ' (dry run)' || '' }}
+        name: Build${{ (github.event_name != 'push' || github.ref_type != 'tag') && ' (dry run)' || '' }}
+        needs: changes
+        if: needs.changes.outputs.release == 'true'
         runs-on: ubuntu-latest
         # checks and actions: the release gates read the commit's CI checks
         # and the last nightly fuzz run's status (tools/release-gates.py).
@@ -226,7 +230,7 @@ jobs:
               run: |
                   set -euo pipefail
                   cargo_version() { sed -n 's/^version = "\(.*\)"$/\1/p' "$1" | head -1; }
-                  if [ "$GITHUB_EVENT_NAME" = push ]; then
+                  if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
                     tag="$GITHUB_REF_NAME" dry_run=false
                     version="${tag#hub-v}"
                     donglem=$([ "${DONGLEM_VAR:-true}" = false ] && echo false || echo true)
@@ -557,6 +561,8 @@ jobs:
 
     linux:
         name: Linux binary ${{ matrix.arch }}
+        needs: changes
+        if: needs.changes.outputs.release == 'true'
         runs-on: ubuntu-latest
         strategy:
             matrix:
@@ -581,6 +587,8 @@ jobs:
     # leaves the release without that binary, nothing else.
     linux-mips:
         name: Linux binary ${{ matrix.arch }} (best effort)
+        needs: changes
+        if: needs.changes.outputs.release == 'true'
         runs-on: ubuntu-latest
         continue-on-error: true
         strategy:
@@ -606,7 +614,7 @@ jobs:
     # The container image, built and run on each platform; never pushed here
     # (docker-push, after the signature).
     docker:
-        name: Container image (built and run${{ github.event_name != 'push' && ', dry run' || '' }})
+        name: Container image (built and run${{ (github.event_name != 'push' || github.ref_type != 'tag') && ', dry run' || '' }})
         needs: [build, linux]
         runs-on: ubuntu-latest
         steps:
@@ -662,7 +670,7 @@ jobs:
         name: Container image push
         needs: [build, assemble, sign, docker]
         if: >-
-            ${{ !cancelled() && github.event_name == 'push' && needs.build.outputs.dry_run == 'false'
+            ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.build.outputs.dry_run == 'false'
             && needs.assemble.result == 'success' && needs.docker.result == 'success'
             && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && needs.build.outputs.channel == 'dev')) }}
         runs-on: ubuntu-latest
@@ -754,7 +762,7 @@ jobs:
     # dry run rehearses the signing on a copy with a throwaway key made in
     # this job (never the release key, never published).
     assemble:
-        name: Release set${{ github.event_name != 'push' && ' (dry run, signing rehearsal)' || '' }}
+        name: Release set${{ (github.event_name != 'push' || github.ref_type != 'tag') && ' (dry run, signing rehearsal)' || '' }}
         needs: [build, linux, linux-mips]
         if: ${{ !cancelled() && needs.build.result == 'success' && needs.linux.result == 'success' }}
         runs-on: ubuntu-latest
@@ -886,7 +894,7 @@ jobs:
         # signature; a development build has none.
         needs: [build, assemble, sign, docker-push]
         if: >-
-            ${{ !cancelled() && github.event_name == 'push' && needs.build.result == 'success'
+            ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.build.result == 'success'
             && needs.assemble.result == 'success' && needs['docker-push'].result == 'success'
             && needs.build.outputs.dry_run == 'false'
             && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && needs.build.outputs.channel == 'dev')) }}
@@ -949,3 +957,23 @@ jobs:
                   GH_TOKEN="$TOKEN" gh api repos/faronov/zigbee-rs/dispatches -f event_type=flasher-release \
                     -F "client_payload[tag]=$GITHUB_REF_NAME" \
                     || echo "::warning::repository_dispatch to faronov/zigbee-rs failed; the scheduled refresh will pick the release up"
+
+    # A dry run on main that fails opens or updates the issue "main is
+    # failing: Hub release"; the next green one closes it (docs/ci.md).
+    main-report:
+        name: Report main's result (an issue while it fails)
+        needs: [changes, build, linux, docker, assemble]
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            issues: write
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  sparse-checkout: tools/ci-main-report.sh
+                  sparse-checkout-cone-mode: false
+            - env:
+                  GH_TOKEN: ${{ github.token }}
+                  NEEDS: ${{ toJSON(needs) }}
+              run: tools/ci-main-report.sh
