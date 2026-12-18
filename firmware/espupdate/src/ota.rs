@@ -5,14 +5,14 @@
 //! `esp_ota_set_boot_partition`; the running image's trial state with a
 //! rollback bootloader, and its confirmation.
 
-use std::ffi::CStr;
-
 use esp_idf_svc::sys;
 use hub_update::otadata::{self, Entry, SlotState};
 use hub_update::slot::{OtaSlot, Target, Trial};
 
+/// A C string field of an ESP-IDF struct, bounded by its size: an app
+/// description read from a torn image may have no NUL.
 fn text(b: &[core::ffi::c_char]) -> String {
-    unsafe { CStr::from_ptr(b.as_ptr()) }.to_string_lossy().into_owned()
+    hub_update::c_field(b)
 }
 
 fn label(p: *const sys::esp_partition_t) -> String {

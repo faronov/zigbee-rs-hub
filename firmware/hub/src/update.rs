@@ -18,6 +18,7 @@
 use zrh_espapp::safeboot::Host;
 pub use zrh_espapp::safeboot::{
     FirmwareHook, add_failed_run, app_answers, at_boot, confirm_when_healthy, hand_over, safeboot_present, spawn, status, to_safeboot,
+    updater_unavailable,
 };
 
 /// This image's release manifest board id.

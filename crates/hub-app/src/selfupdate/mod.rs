@@ -60,8 +60,14 @@ use serde_json::{Value as J, json};
 pub const CHUNK_MAX: usize = 4096;
 
 /// The update under way: the hub's own, or its NCP's (one at a time).
+///
+/// A holder whose client may vanish (the safeboot layout's install of the
+/// updater, `zrh_espapp::safeboot`) registers a reclaim ([`Lock::set_reclaim`]):
+/// every [`Lock::take`] and [`Lock::holder`] that finds the lock held runs
+/// it first, so a stale install frees the lock without anyone polling its
+/// status (the app's tick asks [`Lock::holder`] too).
 #[derive(Debug, Default)]
-pub struct Lock(Mutex<Option<&'static str>>);
+pub struct Lock(Mutex<Option<&'static str>>, std::sync::OnceLock<fn()>);
 
 /// The hub's update lock.
 pub static LOCK: Lock = Lock::new();
@@ -69,12 +75,28 @@ pub static LOCK: Lock = Lock::new();
 impl Lock {
     /// A free lock.
     pub const fn new() -> Self {
-        Lock(Mutex::new(None))
+        Lock(Mutex::new(None), std::sync::OnceLock::new())
+    }
+
+    /// `f` frees the lock when its holder's work is stale (it calls
+    /// [`Lock::give`]); run, outside the lock, whenever the lock is found
+    /// held. Set once.
+    pub fn set_reclaim(&self, f: fn()) {
+        let _ = self.1.set(f);
+    }
+
+    /// Runs the reclaim if the lock is held.
+    fn reclaim(&self) {
+        let held = self.0.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        if held && let Some(f) = self.1.get() {
+            f();
+        }
     }
 
     /// Takes the lock for `who` (again, if `who` has it); otherwise who has
-    /// it.
+    /// it. A stale holder is reclaimed first ([`Lock::set_reclaim`]).
     pub fn take(&self, who: &'static str) -> Result<(), &'static str> {
+        self.reclaim();
         let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         match *g {
             Some(h) if h != who => Err(h),
@@ -85,6 +107,26 @@ impl Lock {
         }
     }
 
+    /// Runs `f` (a hand-over to the updater) holding the lock as `who`,
+    /// taken only if nobody has it, `who` included: a second hand-over
+    /// neither runs nor, when it fails, frees the first's lock. Kept when
+    /// `f` succeeds (until the restart), given back when it fails.
+    pub fn hand_over(&self, who: &'static str, f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        self.reclaim();
+        {
+            let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(h) = *g {
+                return Err(format!("{h} is running: try again once it is done"));
+            }
+            *g = Some(who);
+        }
+        let r = f();
+        if r.is_err() {
+            self.give(who);
+        }
+        r
+    }
+
     /// Gives the lock back if `who` has it.
     pub fn give(&self, who: &'static str) {
         let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -93,8 +135,9 @@ impl Lock {
         }
     }
 
-    /// Who has it.
+    /// Who has it (a stale holder reclaimed first).
     pub fn holder(&self) -> Option<&'static str> {
+        self.reclaim();
         *self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 }

@@ -632,9 +632,9 @@ eq(tiCrc(new TextEncoder().encode("123456789")),0xCBF43926);
     }
 
     /// The Firmware card's note on a hub without `firmware/*` (run in Node
-    /// when it is installed): the lite edition's 0.5.0 interim table says
-    /// how one USB install moves it to the updater and what the reserved
-    /// region is for; a Linux hub its package; any other the web flasher.
+    /// when it is installed): the hub's own (`firmware.note`: the lite
+    /// edition's 0.5.0 interim table, `hub_core::layout::lite::INTERIM_NOTE`);
+    /// else a Linux hub its package; any other the web flasher.
     #[test]
     fn firmware_note_explains_how_to_update() {
         let page = include_str!("../web/index.html");
@@ -643,13 +643,40 @@ eq(tiCrc(new TextEncoder().encode("123456789")),0xCBF43926);
             "{line}\n{}",
             r#"
 const has=(t,w)=>{if(!t.includes(w))throw new Error(JSON.stringify(w)+" not in: "+t)};
-let t=gfNote({method:"usb",layout:"lite-interim",reserved_kib:896,board:"hmg01-plus-znp"},{});
-for(const w of["0.5.0 layout","One USB install of 0.6.0 or later","back up first","without USB","896 KiB","updater"])has(t,w);
+has(gfNote({method:"usb",layout:"lite-interim",reserved_kib:896,note:"One USB install"},{}),"One USB install");
 has(gfNote({},{mode:"linux"}),"package or container");
 has(gfNote({method:"usb"},{}),"web flasher");
 "#
         );
         assert!(node(&js, ""), "firmware note");
+    }
+
+    /// The firmware upload (`gfUp`, run in Node when it is installed): an
+    /// app goes up once and the hub reboots; the updater's own install
+    /// (`firmware/updater/`) twice, each chunk and `end` naming begin's
+    /// install, until `end` no longer asks for a `pass`, and no reboot.
+    #[test]
+    fn the_updater_goes_up_twice_under_its_install() {
+        let page = include_str!("../web/index.html");
+        let from = page.find("async function gfUp(").expect("gfUp");
+        let to = from + page[from..].find("\n$(\"#gfb\")").expect("after gfUp");
+        let js = format!(
+            "{}\n{}",
+            r#"
+let log=[];const el={textContent:""},$=()=>el,gfB=n=>({size:n}),b64=u=>u.length,loadFw=()=>log.push("loadFw"),toast=()=>{},
+ act=t=>log.push(t),call=async(t,p={})=>{log.push(t+" "+(p.install||"")+" "+(p.data||""));
+  return t.endsWith("begin")?{install:t.includes("updater")?7:void 0}:t.endsWith("end")&&t.includes("updater")&&log.filter(l=>l.includes("end")).length==1?{pass:"write"}:{version:"v"}};
+"#,
+            &page[from..to]
+        ) + r#"
+const eq=(a,b)=>{if(JSON.stringify(a)!=JSON.stringify(b))throw new Error(JSON.stringify(a))};
+(async()=>{const u=new Uint8Array(5000);
+ await gfUp(u);eq(log,["firmware/begin  ","firmware/chunk  4096","firmware/chunk  904","firmware/end  ","hub/reboot"]);log=[];
+ await gfUp(u,"00","r","firmware/updater/");
+ eq(log,["firmware/updater/begin  ","firmware/updater/chunk 7 4096","firmware/updater/chunk 7 904","firmware/updater/end 7 ","firmware/updater/chunk 7 4096","firmware/updater/chunk 7 904","firmware/updater/end 7 ","loadFw"]);
+})().catch(e=>{console.error(e);process.exit(1)});
+"#;
+        assert!(node(&js, ""), "gfUp");
     }
 
     /// The setup access point's page: within its budget, its script parses,
@@ -1991,7 +2018,8 @@ const NONE={definitions:3,user_definitions:0,features:["tuya"],unavailable:why};
     #[test]
     fn gateway_cards_only_in_the_gateway_page() {
         let items = ["\"storage/claim\"", "replace_stock", "s.ethernet", "id=\"gsb\"", "id=\"gsban\"", "gwBan(", "id=\"gfs\""];
-        let everywhere = ["\"firmware/begin\"", "\"firmware/chunk\"", "\"ncp/update/start\"", "id=\"gnb\"", "f-firmware", "f-ncp_update"];
+        // gfUp: `firmware/` + begin, chunk, end; `firmware/updater/` for the updater's own install.
+        let everywhere = ["m||\"firmware/\"", "q+\"chunk\"", "\"firmware/updater/\"", "\"ncp/update/start\"", "id=\"gnb\"", "f-firmware", "f-ncp_update"];
         for f in Features::all() {
             let page = text(f);
             for item in items {

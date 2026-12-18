@@ -13,10 +13,12 @@
 //! | [`image`] | what an ESP app image must be for this hub (chip, firmware family, flash size, build marker, size, SHA-256), checked as it streams |
 //! | [`slot`] | the platform's app slots: write, validate, select; the running image's trial |
 //! | [`otadata`] | ESP-IDF's otadata entries as the bootloader reads them: the active entry, a slot's trial state |
+//! | [`factory`] | the updater's own update by the hub: a signed release's updater for this board, checked whole before `factory` is erased, written and read back, an unfinished install found at boot |
 //! | [`handoff`] | the app ↔ updater handoff on the safeboot layout: the request in NVS, the last good release, what the updater does at its start |
 //! | [`statement`] | signed image statements: one release file's repository, tag, board, role, name, size and SHA-256, signed with the release key, for updaters that take uploads (`firmware/begin`, `ncp/update/begin`); an upload's authenticity (`verified`, `unchecked`, `unauthenticated`) |
 //! | [`roots`] | the TLS roots of GitHub's hosts and the catalog mirror (GitHub Pages), pinned for the hubs' and the updater's downloads |
 
+pub mod factory;
 pub mod fetch;
 pub mod handoff;
 pub mod image;
@@ -27,6 +29,17 @@ pub mod release;
 pub mod roots;
 pub mod slot;
 pub mod statement;
+
+/// A fixed-size C string field (an ESP app description's version or
+/// project name, a partition label) as text: up to its first NUL, the whole
+/// field when it has none (a torn or erased image), never beyond it.
+/// The bytes of a C char field (an ESP-IDF struct's), as text
+/// ([`hub_core::espimage::c_field`]).
+pub fn c_field(b: &[core::ffi::c_char]) -> String {
+    // SAFETY: c_char and u8 have the same size and alignment.
+    let b = unsafe { core::slice::from_raw_parts(b.as_ptr().cast::<u8>(), b.len()) };
+    String::from_utf8_lossy(hub_core::espimage::c_field(b)).into_owned()
+}
 
 /// Lowercase hex.
 pub fn hex(b: &[u8]) -> String {

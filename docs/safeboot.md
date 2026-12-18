@@ -175,7 +175,9 @@ clear sb/req, sb/last = outcome
    taken for confirmed) restarts too.
 
 The updater **never writes** NVS, `hubdata`, the bootloader or the
-partition table; only `ota_0` and `otadata`.
+partition table; only `ota_0` and `otadata`. It never writes `factory`
+either: the hub installs the updater ([Updating the
+updater](#updating-the-updater)).
 
 ### Online install
 
@@ -200,12 +202,15 @@ NVS, so a reset starts it again.
   asked for may be older (an explicit downgrade;
   [release-signing.md](release-signing.md#rollback-an-old-signed-release-served-as-the-newest)). Production releases are
   signed (a production tag fails without the key); only `-dev.N`
-  development builds are unsigned. **An updater is never updated in the
-  field**: the 0.1.x updaters (0.1.0 of hub 0.5.0, 0.1.1 of hub 0.6.0,
-  0.1.2 of builds from main after it) have no key and stay `unchecked`
-  until reflashed over USB from a signed release (the S3's web flasher
-  Update, or esptool at the `factory` offset, which keep `nvs` and
-  `hubdata`; [release-signing.md](release-signing.md#hubs-installed-before-signing-keyless-updaters)). The updater names
+  development builds are unsigned. **An updater never updates itself**:
+  the 0.1.x updaters (0.1.0 of hub 0.5.0, 0.1.1 of hub 0.6.0, 0.1.2 of
+  builds from main after it) have no key and stay `unchecked` until
+  replaced, and the 0.2.0 updaters hold the whole manifest in RAM (below).
+  A hub after 0.7.1 replaces its updater online with the signed release's
+  ([Updating the updater](#updating-the-updater)); on older hubs the way
+  is a USB reflash from a signed release (the S3's web flasher Update, or
+  esptool at the `factory` offset, which keep `nvs` and `hubdata`;
+  [release-signing.md](release-signing.md#hubs-installed-before-signing-keyless-updaters)). The updater names
   its keys in a **trust marker** (ESP-IDF's custom app description, right
   after `esp_app_desc_t`, `hub_update::release::TRUST_OFFSET`; `GET
   /status` `keys`); the hub reads it from `factory` and reports
@@ -276,6 +281,131 @@ itself. A board on 0.5.0's interim table (no updater) still needs its one
 USB install of a release with the updater
 ([hmg01-plus.md](hmg01-plus.md#from-050s-interim-table)).
 
+### Updating the updater
+
+Hubs after 0.7.1 install their updater themselves, online, so a board
+installed with an old one (0.1.x without keys, 0.2.0 that holds the
+manifest in RAM) moves to the current one without a USB cable
+(`hub_update::factory`, `zrh_espapp::safeboot`). The updater never
+rewrites itself; the hub does, from its own confirmed slot.
+
+**Design:**
+
+1. **Who:** only the running hub, from `ota_0`, confirmed (not on trial,
+   no failed trial: `firmware/status` `trial` `confirmed`), with no other
+   update under way. The updater never writes `factory`.
+2. **What:** the updater file of a signed release for exactly this board.
+   Its release statement (the release's `image-signatures.json`, role
+   `safeboot`; the board id of `firmware/status` `board`,
+   faronov/zigbee-rs-hub, a `hub-v*` tag, size and SHA-256) must verify
+   with a release key of the running hub image (`trust.release_keys`); a
+   hub image without keys installs no updater. The image: an ESP
+   application for this chip whose version is `zrh-safeboot-<v>` (the
+   statement's file name starts with it), at most the size of `factory`.
+3. **Trust:** the new updater's trust marker names keys, among them the
+   key that signed its statement: it checks releases with a key the hub
+   vouched for it with. A keyless updater, or one with other keys only, is
+   refused. `keyless` → `keyed` is thus allowed, `keyed` → `keyless` never;
+   a move to other keys (a rotation) only with keys the running hub
+   already trusts.
+4. **No downgrade:** an updater older than the installed one is refused;
+   the same version installs again (a repair). A broken updater's floor is
+   the version its unfinished install replaced (none when nothing readable
+   was there before), never what a torn head shows; nor does
+   `firmware/status` report a version (`safeboot`) while the updater is
+   broken or being written.
+5. **Checked before anything is erased:** the client sends the file twice.
+   The first pass (`verify`) only hashes it against the statement and
+   keeps an 8-byte digest of every 4 KiB chunk; nothing is written. The
+   second pass (`write`) must send the same chunks, each compared with the
+   first pass's before it is written. No image buffer in RAM (the classic
+   ESP32's largest free block is about 100 KB): 4 KiB for the first sector
+   and 10 bytes a chunk. (The boards with an OTA image store could keep a
+   staged copy instead; one way for every board is simpler.)
+6. **Written so that a cut cannot leave a wrong updater:** a record goes
+   into NVS first (`sb/j0` or `sb/j1`: version, release, the version
+   before, size, SHA-256, a generation; each new record in the key not
+   holding the newest, the newest by serial-number comparison across the
+   wrap, so a cut while a repair writes its record leaves the one before;
+   nothing is recorded, and nothing erased, while a key does not read),
+   then the first sector of `factory` is erased (the partition
+   holds no valid image from here on), the rest is written in order, the
+   first sector last; then the whole updater is read back and hashed
+   against the statement, and the records removed (the older key first,
+   whether or not it reads; the newest only once that went).
+7. **Power-loss tolerant:** `otadata`, the bootloader (0x1000) and the
+   partition table are never written: the bootloader keeps booting the hub
+   (`ota_0`, confirmed) whatever happens to `factory`. At boot a record
+   left over is checked: the updater reads back whole, the install is done
+   and the record goes; otherwise the updater is **broken**
+   (`firmware/status` `updater.state`). A key that does not read, or holds
+   something other than a record, leaves it broken too when no whole
+   record verifies it: `factory`'s head alone never passes then. Records
+   of unreleased development builds (under `sb/upd`, `sb/upd2`) are
+   ignored and erased.
+8. **While broken or being written nothing starts the updater:**
+   `firmware/safeboot` (the hub's app updates) answers `updater_broken`,
+   and the quick resets restart the hub instead of booting it (and are not
+   counted: no NVS write at every boot). A crash loop neither boots it nor
+   stays in the S3 bridge's USB-only safe mode for good: after the usual
+   3 restarts it waits with nothing started that crashed (the S3: its USB
+   on USB-Serial-JTAG for esptool and the console; the classic ESP32: its
+   ROM loader over the UART), 10 minutes, twice as long each time up to 4
+   hours, then starts the hub again, whose API can install the updater
+   between its crashes (`hub_update::handoff::after_crash`; a healthy run
+   or a whole updater ends the waits). The hub runs on. `firmware/status` `trust.updater`
+   says `unknown` meanwhile (the marker in the partition's head may be
+   erased), not `keyless`. It cannot fetch the file itself (most of
+   these images have no TLS), so the install is started again by a client
+   (the web UI, Home Assistant), which still has the file.
+9. **Explicit:** a user's action only (the web UI's Settings › Firmware ›
+   Upload firmware file with the release's updater file, after a
+   warning; or the API).
+   The hub never starts an install by itself.
+
+**API** (API 1.14; `firmware/status` `updater`: `state` `ok`,
+`installing` or `broken`, `message`, `install` {`pass`, `done`, `total`,
+`version`, `release`, `keys`}, `chunk`, `passes`, `factory_size`):
+
+| Request | Fields | Result |
+|---|---|---|
+| `firmware/updater/begin` | `size`, `release` {`statement`, `signature`} (required), `sha256` (optional) | `install` (its id), `chunk` (4096), `pass` `verify`, `release`, `key_id`, `current` |
+| `firmware/updater/chunk` | `install`, `offset`, `data` (base64; in order, 4096 B each but the last, the second pass the same chunks) | `done`, `pass` |
+| `firmware/updater/end` | `install` | first pass: `pass` `write`, `verified` (send the file again); second: `installed`, `authenticity` `verified`, `release`, `key_id` |
+| `firmware/updater/abort` | `install` | `state` (`broken` if the second pass had begun) |
+
+One install at a time: `begin` while another client's install runs is
+`busy`, and `chunk`, `end` and `abort` with another `install` id are
+refused, so one browser tab never cancels another's; ids start from a
+random number at every boot, so a client's id from before a restart names
+nothing after it. An install idle for two minutes is dropped before
+anything else is done with it (a late chunk or `end` does not revive it;
+broken, if its second pass had begun) and gives the update lock back:
+every taker of the lock (the NCP updaters, the app's tick) expires such an
+install first, and only a lock its own install held is given back (never
+one taken for a `begin` still under way). Every hand-over to the updater
+at run time (`firmware/safeboot`, the consoles' `safeboot` and `hub
+safeboot`) takes the same lock until the restart, and only a free one (a
+second hand-over is refused, never frees the first's), so none starts
+during an install; and the second pass writes nothing while the next boot is not
+the hub's slot. Errors: `verification_failed` (statement, key, board, role,
+SHA-256, a chunk other than the first pass's), `unsupported` (another
+chip, not an updater, keyless, a downgrade, not the safeboot layout, an
+unconfirmed hub or one without keys), `busy` (on trial, another update),
+`failed` (flash, NVS, the read-back).
+
+The web UI (Settings › Firmware › Upload firmware file) installs a file
+named `zrh-safeboot-…` this way: the user downloads the board's updater
+from the release page (GitHub's assets let no page download them) and
+chooses it there; the page takes the statement of the board's updater
+file of that size from the flasher mirror's `releases.json` (none: the hub
+refuses the install) and sends the file twice, showing each pass's
+progress. A chunk or `end` the hub refuses ends the install on the hub;
+the page sends no `abort` (an install whose client is gone ends after
+2 minutes). `firmware/status` `trust.note` says in words what the
+updater's state asks for (`keyless`, `other_keys`, `installing`,
+`broken`; none when `keyed`), shown next to the updater's version.
+
 ### Upload
 
 - **HTTP:** `POST http://<hub>/upload` with the image as the body,
@@ -311,6 +441,12 @@ such path; the updater's answer has `"mode": "safeboot"`).
   three) boots the updater instead of the bridge's safe mode.
 - **Quick resets:** 6 resets in a row each within 10 s of boot (the RST
   button, a power cycle) boot the updater.
+- **Neither while the updater is broken** (an install of it did not
+  finish) **or being written:** after 3 restarts a crash loop waits (10
+  minutes, doubling to 4 hours; the S3 with its USB on USB-Serial-JTAG,
+  for esptool), then starts the hub again, whose API between its crashes
+  can install the updater; installing the updater again ends it ([Updating the
+  updater](#updating-the-updater)).
 - **An image that never confirms:** the bootloader starts the updater,
   which installs the last good release after 2 minutes. An image that is
   not healthy within 10 minutes of its trial restarts itself unconfirmed.
@@ -342,15 +478,22 @@ such path; the updater's answer has `"mode": "safeboot"`).
 | the download/upload into `ota_0` | the updater again (`otadata` still erased): the slot holds no valid image; the online request starts again, an upload is sent again (without a request: the last good release after 2 minutes) |
 | `esp_ota_end` / selecting `ota_0` | the slot checks whole or not at all; `otadata` written by sectors with a sequence number and a CRC |
 | the new image's trial | the bootloader marks it `ABORTED`: the updater, which reinstalls the last good release |
+| the hub's install of the updater (`factory` written) | the hub again (`otadata` never changed): the record in NVS says whether the updater read back whole; if not it is `broken`, app updates are refused and nothing boots it until its install runs again |
 
 `hubdata` and NVS are never touched by the updater, so the network and the
-registry survive any of these.
+registry survive any of these; the hub's install of the updater writes
+`factory` and its record in NVS only.
 
 ## Home Assistant and the web UI
 
 - `firmware/status` (`method: safeboot`) gives the running version, the
   updater's version, the trial state, the last good release, the last
-  update's outcome and `offline_s`.
+  update's outcome and `offline_s`; from API 1.14 also `updater` (its
+  state and its install).
+- The updater itself: Settings › Firmware shows its version and what its
+  trust or state asks for (`trust.note`); Upload firmware file with the
+  release's `zrh-safeboot-…` file runs `firmware/updater/*`
+  ([Updating the updater](#updating-the-updater)).
 - An install: `firmware/safeboot {"for": "upload"}`, then (after the hub
   is gone) `POST /upload` to the same address once `GET /status` answers
   with `mode: safeboot`; or `{"for": "online", "tag": …}` and only wait.

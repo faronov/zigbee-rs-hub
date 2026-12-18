@@ -798,7 +798,7 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe`.
 ## 14. WebSocket API
 
 Устройства, сущности, описания и (14.6) обслуживание сети и хаба.
-Текущая версия API — 1.15.
+Текущая версия API — 1.15 (1.14 добавила установку самой программы обновления на safeboot-раскладках: `firmware/updater/*`, `firmware/status` `updater`; 14.12).
 Машиночитаемая схема всех сообщений (JSON Schema, в CI сверяется с кодом
 и со схемой последнего релиза) и правила версий: [api.ru.md](api.ru.md).
 
@@ -926,6 +926,9 @@ Zigbee OTA-сервер хаба (кластер 0x0019); поведение —
 Функции обслуживания `firmware` (сам хаб: через программу обновления
 safeboot или второй слот) и `ncp_update` (его NCP); одно обновление за
 раз. Запросы: `firmware/status|begin|chunk|end|abort|safeboot`,
+`firmware/updater/begin|chunk|end|abort` (API 1.14: хаб сам устанавливает
+программу обновления подписанного релиза,
+[safeboot.md](safeboot.ru.md#обновление-updater)),
 `ncp/update/begin|chunk|end|abort|start|restore`, `ncp/backend/set`.
 Подписи и утверждения релизов — [release-signing.md](release-signing.ru.md).
 

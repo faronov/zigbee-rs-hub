@@ -415,3 +415,98 @@ fn a_statement_for_another_board_or_file_refuses_the_update() {
     let f = with_keys(Firmware::isolated(Box::new(FakeSlot::default()), s3_policy()), vec![[9; 32]]);
     assert_eq!(upload_with(&f, &img, release).unwrap_err().code, "verification_failed");
 }
+
+/// The safeboot layout's install of the updater holds [`LOCK`] while its
+/// client sends the file; the client goes away. An NCP update (or the app's
+/// tick, [`Lock::holder`]) then finds the lock held and reclaims it through
+/// the registered reclaim, which expires the idle install: nobody polls the
+/// updater's status.
+#[test]
+fn a_dropped_updater_install_frees_the_lock_for_the_next_taker() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use hub_update::factory::{self, BootCheck, Health, Updater};
+    use hub_update::statement::Statement;
+
+    static LOCK2: Lock = Lock::new();
+    static UPD: Mutex<Option<Updater>> = Mutex::new(None);
+    static NOW: AtomicU64 = AtomicU64::new(0);
+    const INSTALL: &str = "an install of the updater";
+    fn reclaim() {
+        if let Ok(mut g) = UPD.try_lock()
+            && let Some(u) = g.as_mut()
+        {
+            u.settle(NOW.load(Ordering::Relaxed), &mut || LOCK2.give(INSTALL));
+        }
+    }
+    LOCK2.set_reclaim(reclaim);
+
+    let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([7; 32]));
+    let key: [u8; 32] = *kp.pk;
+    let s = Statement {
+        repository: hub_update::release::HUB_REPO.into(),
+        tag: "hub-v0.7.2".into(),
+        board: "avatto-gw90".into(),
+        role: factory::ROLE.into(),
+        name: "zrh-safeboot-0.2.2-gw90.bin".into(),
+        size: 50_000,
+        sha256: [1; 32],
+    };
+    let sig = json!({
+        "alg": "ed25519",
+        "key_id": hub_update::hex(&hub_update::release::key_id(&key)),
+        "signature": base64::engine::general_purpose::STANDARD.encode(*kp.sk.sign(s.text(), None)),
+    })
+    .to_string();
+    let check = BootCheck { health: Health::Ok, message: None, clear: false };
+    let mut u = Updater::new(&check, None, 0x5EED);
+    let ctx = factory::Context {
+        board: Some("avatto-gw90"),
+        chip: chip::ESP32,
+        keys: &[key],
+        running_ota0: true,
+        trial: Trial::Confirmed,
+        current: Some("zrh-safeboot-0.2.1"),
+    };
+    // The platform takes the lock, then begins: an NCP update asking in
+    // between (no install yet) must not get it (the reclaim gives back only
+    // a lock an install of this state held).
+    LOCK2.take(INSTALL).unwrap();
+    *UPD.lock().unwrap() = Some(u);
+    assert_eq!(LOCK2.take(NCP_UPDATE), Err(INSTALL));
+    UPD.lock().unwrap().as_mut().unwrap().begin(&ctx, 0x1F_0000, &s.text(), sig.as_bytes(), s.size, None, 0).unwrap();
+
+    // Within its idle time the install keeps the lock.
+    NOW.store(factory::IDLE_MS - 1, Ordering::Relaxed);
+    assert_eq!(LOCK2.take(NCP_UPDATE), Err(INSTALL));
+    assert_eq!(LOCK2.holder(), Some(INSTALL));
+    // Two minutes without a chunk: the next taker gets it.
+    NOW.store(factory::IDLE_MS, Ordering::Relaxed);
+    assert_eq!(LOCK2.take(NCP_UPDATE), Ok(()));
+    assert!(!UPD.lock().unwrap().as_ref().unwrap().busy());
+    LOCK2.give(NCP_UPDATE);
+    assert_eq!(LOCK2.holder(), None);
+}
+
+/// A hand-over to the updater holds [`LOCK`] until the restart. A second
+/// one (the console's `safeboot` after an accepted online update) is
+/// refused without running: it neither replaces the first's request nor,
+/// failing, gives the first's lock back.
+#[test]
+fn a_second_hand_over_neither_runs_nor_frees_the_first() {
+    const HAND_OVER: &str = "a restart into the updater";
+    let lock = Lock::new();
+    assert_eq!(lock.hand_over(HAND_OVER, || Ok(())), Ok(()));
+    let mut ran = false;
+    let e = lock
+        .hand_over(HAND_OVER, || {
+            ran = true;
+            Err("no 8 KiB stack".into())
+        })
+        .unwrap_err();
+    assert!(!ran && e.contains(HAND_OVER), "{e}");
+    assert_eq!(lock.holder(), Some(HAND_OVER));
+    // A failed hand-over gives its own lock back.
+    let lock = Lock::new();
+    assert!(lock.hand_over(HAND_OVER, || Err("select failed".into())).is_err());
+    assert_eq!(lock.holder(), None);
+}

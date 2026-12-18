@@ -25,14 +25,26 @@
 //!   restarts unconfirmed.
 //! - **Crash loop**: the firmware sends the hub to the updater
 //!   ([`to_safeboot`], [`add_failed_run`]).
+//! - **The updater's own update** (`firmware/updater/*`,
+//!   `hub_update::factory`): the confirmed hub rewrites `factory` with a
+//!   signed release's updater for its board, sent twice by a client (the
+//!   first pass checked, the second written and read back). At boot an
+//!   install found under way is checked ([`at_boot`]); while the updater
+//!   is broken or being written nothing starts it ([`to_safeboot`]
+//!   refuses), and the hub runs on.
 
-use std::sync::{OnceLock, mpsc};
+use std::ffi::CString;
+use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::Duration;
 
+use base64::Engine;
+
+use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use esp_idf_svc::sys;
 use hub_app::App;
 use hub_devices::hub::ApiError;
+use hub_update::factory::{self, End, Updater};
 use hub_update::handoff::{self, Good, Kind, Request, nvs};
 use hub_update::otadata::SlotState;
 use hub_update::slot::Trial;
@@ -42,7 +54,7 @@ use serde_json::{Value as J, json};
 use crate::local::Local;
 use crate::ota;
 
-pub use hub_update::handoff::{QUICK_RESET_UPTIME_S, QUICK_RESETS};
+pub use hub_update::handoff::{AfterCrash, QUICK_RESET_UPTIME_S, QUICK_RESETS, after_crash};
 
 /// Healthy run before an image on trial confirms itself.
 pub const CONFIRM_AFTER: Duration = Duration::from_secs(60);
@@ -96,20 +108,150 @@ pub fn safeboot_present() -> bool {
     !factory().is_null() && !running.is_null() && unsafe { (*running).subtype } == sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_0
 }
 
-/// The updater's version (from its app description), if present.
+/// The updater's version (its head, as the boot check reads it); none
+/// while it is being installed or broken, when the head may be torn.
 fn safeboot_version() -> Option<String> {
-    ota::app_in(factory()).map(|(_, v)| v)
+    updater().as_ref().and_then(|u| u.version(&FactoryPart(factory())))
 }
 
 /// The release keys of this image and of the updater (its trust marker,
-/// docs/release-signing.md): whether the updater checks signatures.
-fn trust() -> J {
-    static T: OnceLock<J> = OnceLock::new();
-    T.get_or_init(|| {
-        let marker = ota::trust_in(factory()).and_then(|b| hub_update::release::parse_trust_marker(&b));
-        hub_app::provenance::updater_trust(marker, &hub_update::release::release_keys())
-    })
-    .clone()
+/// docs/release-signing.md): whether the updater checks signatures. Read
+/// each time: an install of the updater changes it. `unknown` while it is
+/// being installed or broken (`state`): its head says nothing then.
+fn trust(state: &str) -> J {
+    let marker = ota::trust_in(factory()).and_then(|b| hub_update::release::parse_trust_marker(&b));
+    hub_app::provenance::updater_trust_now(marker, &hub_update::release::release_keys(), state)
+}
+
+/// `factory` as `hub_update::factory` writes it.
+struct FactoryPart(*const sys::esp_partition_t);
+
+fn esp(what: &str, e: sys::esp_err_t) -> Result<(), String> {
+    if e == sys::ESP_OK { Ok(()) } else { Err(format!("{what}: error {e}")) }
+}
+
+impl factory::Flash for FactoryPart {
+    fn size(&self) -> u32 {
+        if self.0.is_null() { 0 } else { unsafe { (*self.0).size } }
+    }
+    fn erase(&mut self, offset: u32, len: u32) -> Result<(), String> {
+        esp("esp_partition_erase_range", unsafe { sys::esp_partition_erase_range(self.0, offset as usize, len as usize) })
+    }
+    fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), String> {
+        esp("esp_partition_write", unsafe { sys::esp_partition_write(self.0, offset as usize, data.as_ptr().cast(), data.len()) })
+    }
+    fn hub_selected(&self) -> bool {
+        let boot = unsafe { sys::esp_ota_get_boot_partition() };
+        !boot.is_null() && unsafe { (*boot).subtype } == sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_0
+    }
+    fn read(&self, offset: u32, buf: &mut [u8]) -> Result<(), String> {
+        if self.0.is_null() {
+            return Err("no factory partition".into());
+        }
+        esp("esp_partition_read", unsafe { sys::esp_partition_read(self.0, offset as usize, buf.as_mut_ptr().cast(), buf.len()) })
+    }
+}
+
+/// NVS `sb` for the install's records (`factory::Records`: `sb/j0`,
+/// `sb/j1`).
+struct NvsKv;
+
+impl factory::Kv for NvsKv {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        let n = sb().ok_or("NVS unavailable")?;
+        let mut buf = vec![0u8; 512];
+        n.get_str(key, &mut buf).map(|v| v.map(str::to_string)).map_err(|e| e.to_string())
+    }
+    fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let n = sb().ok_or("NVS unavailable")?;
+        let (k, v) = (CString::new(key).map_err(|e| e.to_string())?, CString::new(value).map_err(|e| e.to_string())?);
+        // nvs_set_str writes the new entry before it erases the old one
+        // (EspNvs::set_str erases the key first: a cut there loses both).
+        esp("nvs_set_str", unsafe { sys::nvs_set_str(n.handle(), k.as_ptr(), v.as_ptr()) })?;
+        esp("nvs_commit", unsafe { sys::nvs_commit(n.handle()) })
+    }
+    fn remove(&mut self, key: &str) -> Result<(), String> {
+        sb().ok_or("NVS unavailable")?.remove(key).map(drop).map_err(|e| e.to_string())
+    }
+}
+
+/// The install's records.
+fn journal() -> factory::Records<NvsKv> {
+    factory::Records(NvsKv)
+}
+
+/// The updater's state ([`Updater`]), from its boot check (the first use
+/// runs it: [`at_boot`] on the safeboot layout). Boxed: on the heap, not
+/// 352 B of the internal RAM's static data.
+static UPDATER: Mutex<Option<Box<Updater>>> = Mutex::new(None);
+
+/// The holder of `hub_app::selfupdate::LOCK` while the updater is installed.
+const UPDATER_INSTALL: &str = "an install of the updater";
+
+fn updater() -> MutexGuard<'static, Option<Box<Updater>>> {
+    let mut g = UPDATER.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        let loaded = journal().load();
+        if let Some(d) = &loaded.doubt {
+            error!("firmware: the updater install's record: {d}");
+        }
+        let check = factory::boot_check(&FactoryPart(factory()), &loaded);
+        if let Some(m) = &check.message {
+            warn!("firmware: {m}");
+        }
+        if let factory::Health::Broken(why) = &check.health {
+            error!("firmware: the updater is broken ({why}): nothing starts it until it is installed again");
+        }
+        if check.clear {
+            let _ = factory::Journal::store(&mut journal(), None);
+        }
+        // Records of unreleased development builds: ignored, erased (no write when absent).
+        for k in factory::LEGACY_KEYS {
+            let _ = factory::Kv::remove(&mut NvsKv, k);
+        }
+        // Install ids start from a random number of this boot.
+        *g = Some(Box::new(Updater::new(&check, loaded.record.as_ref(), unsafe { sys::esp_random() })));
+        // Every taker of the update lock (the NCP updaters, the app's tick)
+        // expires an idle install first.
+        hub_app::selfupdate::LOCK.set_reclaim(reclaim_lock);
+    }
+    g
+}
+
+fn now_ms() -> u64 {
+    (unsafe { sys::esp_timer_get_time() } / 1000) as u64
+}
+
+/// Drops an idle install of the updater and gives the update lock back
+/// once no install is under way (every path that looks at the state).
+fn settle(u: &mut Updater) {
+    u.settle(now_ms(), &mut || hub_app::selfupdate::LOCK.give(UPDATER_INSTALL));
+}
+
+/// `hub_app::selfupdate::LOCK`'s reclaim: an idle install of the updater
+/// expires and gives the lock back (skipped while the state is in use).
+fn reclaim_lock() {
+    if let Ok(mut g) = UPDATER.try_lock()
+        && let Some(u) = g.as_mut()
+    {
+        settle(u);
+    }
+}
+
+/// The updater is broken or being installed: nothing starts it now
+/// ([`to_safeboot`] refuses). A crash loop then keeps the hub running
+/// (its API is the way to install the updater again) instead of a safe
+/// mode reachable over USB only.
+pub fn updater_unavailable() -> bool {
+    updater_blocked().is_some()
+}
+
+/// Why nothing may start the updater now (`None`: it may).
+fn updater_blocked() -> Option<String> {
+    let mut g = updater();
+    let u = g.as_mut()?;
+    settle(u);
+    u.app_update_blocked()
 }
 
 fn sb() -> Option<EspNvs<NvsDefault>> {
@@ -150,6 +292,10 @@ const NO_UPDATER: &str = "this hub has no updater (the safeboot layout): install
 pub fn to_safeboot(req: Option<&Request>, why: &str) -> Result<(), String> {
     if !safeboot_present() {
         return Err(NO_UPDATER.into());
+    }
+    if let Some(blocked) = updater_blocked() {
+        error!("firmware: the updater is not started ({why}): {blocked}");
+        return Err(blocked);
     }
     let n = sb().ok_or("NVS unavailable")?;
     match req {
@@ -214,9 +360,18 @@ fn arm_restart(ms: u64) -> Result<RestartThread, String> {
 /// first). The restart thread starts first: when it cannot (no stack free
 /// on a fragmented heap) nothing changes; otadata never points at the
 /// updater while the hub keeps running (`handoff::hand_over`).
+///
+/// Every hand-over at run time (the API's, the consoles') takes the update
+/// lock first and keeps it until the restart (given back only when it
+/// fails): no install of the updater, nor an NCP update, runs while
+/// otadata selects the updater.
 pub fn hand_over(req: Option<&Request>, why: &str, ms: u64) -> Result<(), String> {
-    handoff::hand_over(|| arm_restart(ms), || to_safeboot(req, why))
+    hub_app::selfupdate::LOCK.hand_over(HAND_OVER, || handoff::hand_over(|| arm_restart(ms), || to_safeboot(req, why)))
 }
+
+/// The holder of `hub_app::selfupdate::LOCK` from a hand-over to the
+/// updater until the restart.
+const HAND_OVER: &str = "a restart into the updater";
 
 /// The app's own thread answers a request (`hub/time`, through a trusted
 /// local session) within 5 s: a network up with a stuck app thread does
@@ -264,6 +419,8 @@ pub fn at_boot() {
     if !safeboot_present() {
         return;
     }
+    // The updater's boot check first: an unfinished install of it blocks every way into it.
+    drop(updater());
     let Some(n) = sb() else { return };
     if let Some(s) = get(&n, nvs::REQUEST) {
         let msg = match Request::parse(&s) {
@@ -286,6 +443,11 @@ pub fn at_boot() {
         warn!("firmware: {msg}");
         let _ = n.set_str(nvs::LAST, &msg);
         let _ = n.remove(nvs::INSTALLED);
+    }
+    // Quick resets cannot start an updater that is broken: not counted
+    // (no NVS write at every boot of a crash loop).
+    if updater_unavailable() {
+        return;
     }
     let quick = n.get_u8(nvs::QUICK).ok().flatten().unwrap_or(0).saturating_add(1);
     if quick >= QUICK_RESETS {
@@ -426,6 +588,8 @@ static LAST: OnceLock<Option<String>> = OnceLock::new();
 pub fn status() -> J {
     let last = LAST.get_or_init(|| sb().and_then(|n| get(&n, nvs::LAST)));
     let good = sb().and_then(|n| get(&n, nvs::GOOD)).and_then(|s| Good::parse(&s).ok());
+    let updater = updater_status();
+    let state = updater["state"].as_str().unwrap_or("ok").to_string();
     json!({
         "method": "safeboot",
         "running": "app",
@@ -433,14 +597,175 @@ pub fn status() -> J {
         "trial": ota::trial(true).as_str(),
         "board": board(),
         "safeboot": safeboot_version(),
-        "trust": trust(),
+        "trust": trust(&state),
         "last_good_board": good.as_ref().map(|g| g.board.clone()),
         "last_good": good.map(|g| g.version),
         "last_update": last,
         "upload_url": handoff::http::UPLOAD,
         "status_url": handoff::http::STATUS,
         "offline_s": OFFLINE_S,
+        "updater": updater,
     })
+}
+
+/// `firmware/status` `updater`: its state (`ok`, `installing`: `factory`
+/// being written, `broken`), the last install's outcome, the install
+/// under way.
+#[inline(never)]
+fn updater_status() -> J {
+    let size = factory::Flash::size(&FactoryPart(factory()));
+    let mut g = updater();
+    let Some(u) = g.as_mut() else { return J::Null };
+    settle(u);
+    let install = u.progress().map(|p| {
+        json!({"pass": p.pass.as_str(), "done": p.done, "total": p.total, "version": p.version, "release": p.release, "keys": p.keys})
+    });
+    json!({
+        "state": u.state(),
+        "message": u.message(),
+        "install": install,
+        "chunk": factory::CHUNK_MAX,
+        "passes": 2,
+        "factory_size": size,
+    })
+}
+
+/// The running image's chip (its header's).
+fn running_chip() -> Option<u16> {
+    let p = unsafe { sys::esp_ota_get_running_partition() };
+    let mut h = [0u8; 24];
+    (!p.is_null() && unsafe { sys::esp_partition_read(p, 0, h.as_mut_ptr().cast(), h.len()) } == sys::ESP_OK)
+        .then(|| u16::from_le_bytes([h[12], h[13]]))
+}
+
+/// `firmware/updater/begin {size, sha256?, release: {statement, signature}}`:
+/// an install of the updater from the release statement of the board's
+/// updater file (its `image-signatures.json`), checked against this
+/// image's release keys. The file then goes up twice through
+/// `firmware/updater/chunk` and `firmware/updater/end`.
+#[inline(never)]
+fn updater_begin(req: &J) -> Result<J, ApiError> {
+    if !safeboot_present() {
+        return Err(api("unsupported", NO_UPDATER));
+    }
+    let size = req["size"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| api("invalid_format", "size (bytes) missing"))?;
+    let sha256 = match req["sha256"].as_str() {
+        Some(h) => Some(hub_update::unhex32(h).ok_or_else(|| api("invalid_value", "sha256: 64 hex digits"))?),
+        None => None,
+    };
+    let r = &req["release"];
+    let statement = r["statement"]
+        .as_str()
+        .ok_or_else(|| api("invalid_format", "release.statement missing: an updater installs only from a signed release statement"))?;
+    let signature = match &r["signature"] {
+        J::Object(_) => r["signature"].to_string(),
+        J::String(s) => s.clone(),
+        _ => return Err(api("invalid_format", "release.signature (the statement's detached signature) missing")),
+    };
+    // The updater's state first, held through begin: the update lock's
+    // reclaim (run by any taker) skips it meanwhile, so the lock taken here
+    // is not given away before the install holds it.
+    let mut g = updater();
+    let Some(u) = g.as_mut() else { return Err(api("failed", "the updater's state is unavailable")) };
+    if let Err(h) = hub_app::selfupdate::LOCK.take(UPDATER_INSTALL) {
+        return Err(api("busy", format!("{h} is running")));
+    }
+    let keys = hub_update::release::release_keys();
+    let part = FactoryPart(factory());
+    let current = factory::installed(&part);
+    let board = board();
+    let ctx = factory::Context {
+        board,
+        chip: running_chip().unwrap_or(u16::MAX),
+        keys: &keys,
+        running_ota0: safeboot_present(),
+        trial: ota::trial(true),
+        current: current.as_deref(),
+    };
+    match u.begin(&ctx, factory::Flash::size(&part), statement, signature.as_bytes(), size, sha256, now_ms()) {
+        Ok(b) => {
+            warn!("firmware: installing the updater from {} (key {}), {size} B; installed now: {}", b.tag, hub_update::hex(&b.key_id), b.current.as_deref().unwrap_or("none"));
+            Ok(json!({"install": b.install, "chunk": factory::CHUNK_MAX, "pass": "verify", "release": b.tag, "key_id": hub_update::hex(&b.key_id), "current": b.current}))
+        }
+        Err(e) => {
+            settle(u);
+            // The lock stays with another client's install under way.
+            if !u.busy() {
+                hub_app::selfupdate::LOCK.give(UPDATER_INSTALL);
+            }
+            Err(api(e.code, e.message))
+        }
+    }
+}
+
+/// The `install` id of a `firmware/updater/*` request (begin's answer).
+fn install_id(req: &J) -> Result<u32, ApiError> {
+    req["install"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| api("invalid_format", "install (the id firmware/updater/begin answered) missing"))
+}
+
+/// `firmware/updater/chunk {install, offset, data}` (base64, 4 KiB but the last).
+#[inline(never)]
+fn updater_chunk(req: &J) -> Result<J, ApiError> {
+    let install = install_id(req)?;
+    let offset = req["offset"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| api("invalid_format", "offset missing"))?;
+    let data = req["data"]
+        .as_str()
+        .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
+        .ok_or_else(|| api("invalid_format", "data: base64"))?;
+    let mut g = updater();
+    let Some(u) = g.as_mut() else { return Err(api("invalid_value", "no updater install begun")) };
+    let r = u.chunk(install, &mut FactoryPart(factory()), &mut journal(), offset, &data, now_ms());
+    let pass = u.progress().map(|p| p.pass.as_str());
+    settle(u);
+    match r {
+        Ok(done) => Ok(json!({"done": done, "pass": pass})),
+        Err(e) => {
+            warn!("firmware: the updater install: {e}");
+            Err(api(e.code, e.message))
+        }
+    }
+}
+
+/// `firmware/updater/end`: the first pass checked (send the file again),
+/// or the second written and read back.
+#[inline(never)]
+fn updater_end(req: &J) -> Result<J, ApiError> {
+    let install = install_id(req)?;
+    let mut g = updater();
+    let Some(u) = g.as_mut() else { return Err(api("invalid_value", "no updater install begun")) };
+    let r = u.end(install, &mut FactoryPart(factory()), &mut journal(), now_ms());
+    settle(u);
+    match r {
+        Ok(End::Verified { version }) => {
+            warn!("firmware: {version} checked: writing it into factory once it is sent again");
+            Ok(json!({"pass": "write", "verified": version}))
+        }
+        Ok(End::Installed { version, authenticity }) => {
+            warn!("firmware: updater {version} installed");
+            let mut out = hub_app::provenance::json(&authenticity);
+            out["installed"] = version.into();
+            out["state"] = u.state().into();
+            Ok(out)
+        }
+        Err(e) => {
+            error!("firmware: the updater install: {e} (the updater: {})", u.state());
+            Err(api(e.code, e.message))
+        }
+    }
+}
+
+/// `firmware/updater/abort {install}`: drops that install (the updater is
+/// broken if its second pass had written anything); another client's is
+/// refused.
+#[inline(never)]
+fn updater_abort(req: &J) -> Result<J, ApiError> {
+    let install = install_id(req)?;
+    let mut g = updater();
+    let Some(u) = g.as_mut() else { return Err(api("invalid_value", "no updater install begun")) };
+    let r = u.cancel(install, now_ms());
+    settle(u);
+    r.map_err(|e| api(e.code, e.message))?;
+    Ok(json!({"state": u.state(), "message": u.message()}))
 }
 
 fn api(code: &str, m: impl Into<String>) -> ApiError {
@@ -451,11 +776,15 @@ fn api(code: &str, m: impl Into<String>) -> ApiError {
 /// the reboot into the updater (`failed`, nothing changed, when it cannot
 /// be armed).
 pub fn request_safeboot(req: &J) -> Result<J, ApiError> {
-    if let Some(h) = hub_app::selfupdate::LOCK.holder() {
-        return Err(api("busy", format!("{h} is running")));
-    }
     if !safeboot_present() {
         return Err(api("unsupported", NO_UPDATER));
+    }
+    // First: it drops an idle install of the updater (and its lock).
+    if let Some(why) = updater_blocked() {
+        return Err(api("updater_broken", why));
+    }
+    if let Some(h) = hub_app::selfupdate::LOCK.holder() {
+        return Err(api("busy", format!("{h} is running")));
     }
     let board = board().unwrap_or_default().to_string();
     let base = |kind| Request { kind, tag: String::new(), board: board.clone(), size: None, sha256: None, from: version().into() };
@@ -489,6 +818,10 @@ impl hub_app::RequestHook for FirmwareHook {
         match ty {
             "firmware/status" => Ok(status()),
             "firmware/safeboot" => request_safeboot(req),
+            "firmware/updater/begin" => updater_begin(req),
+            "firmware/updater/chunk" => updater_chunk(req),
+            "firmware/updater/end" => updater_end(req),
+            "firmware/updater/abort" => updater_abort(req),
             "firmware/begin" | "firmware/chunk" | "firmware/end" | "firmware/abort" => Err(api(
                 "unsupported",
                 "this hub installs its firmware in its updater: firmware/safeboot {\"for\": \"upload\"}, then POST the image to \
