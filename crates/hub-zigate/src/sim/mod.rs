@@ -991,6 +991,14 @@ impl Ncp {
         self.boot(0x00);
     }
 
+    /// The radio restarts and its restart frames are lost (a link that was
+    /// down): passthrough off, a new boot nonce, nothing sent.
+    pub fn silent_reset(&mut self) {
+        let keep = self.out.len();
+        self.boot(0x00);
+        self.out.truncate(keep);
+    }
+
     /// `nwk` polls: the frames held for it go out.
     pub fn child_poll(&mut self, nwk: u16) {
         let (mine, rest): (Vec<_>, Vec<_>) = self.indirect.drain(..).partition(|(n, _)| *n == nwk);

@@ -605,3 +605,34 @@ fn noise_on_the_line_does_not_end_the_session() {
     assert_eq!(rig.coord().status().session, SessionState::Ready);
     rig.finish();
 }
+
+#[test]
+fn the_keepalive_finds_a_restart_whose_frames_were_lost() {
+    let (sim, transport, clock) = Sim::new(SimConfig::default());
+    let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
+    let link = Arc::new(Mutex::new(LinkReport::default()));
+    let o = ZigateOptions {
+        link: Some(link.clone()),
+        watchdog: Some(hub_coord::watchdog::WatchdogConfig {
+            probe_every: Duration::from_millis(300),
+            grace: Duration::ZERO,
+            ..Default::default()
+        }),
+        ..opts()
+    };
+    let (coord, _) =
+        ZigateCoordinator::start(transport, clock, o, BackendConfig::default(), q.clone()).unwrap();
+    let t = Instant::now();
+    let sessions = || link.lock().unwrap().sessions;
+    while sessions() < 1 {
+        assert!(t.elapsed() < T);
+        thread::sleep(Duration::from_millis(5));
+    }
+    sim.ncp(|n| n.silent_reset());
+    assert_eq!(sim.ncp(|n| n.mode()), 0);
+    while sessions() < 2 || sim.ncp(|n| n.mode()) != crate::msg::mode::ALL {
+        assert!(t.elapsed() < T, "{:?}", coord.status());
+        thread::sleep(Duration::from_millis(5));
+    }
+    coord.shutdown();
+}

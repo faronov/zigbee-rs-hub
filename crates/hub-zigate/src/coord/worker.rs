@@ -356,6 +356,8 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     wd_seen: (u32, u32),
     pub(super) wd_hold: Option<&'static str>,
     link_seen: u32,
+    /// The next reconnect check after one that timed out (ms).
+    link_check_at: u64,
     report_at: u64,
 }
 
@@ -412,6 +414,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             wd_seen: (0, 0),
             wd_hold: None,
             link_seen: 0,
+            link_check_at: 0,
             report_at: 0,
             opts,
         }
@@ -903,6 +906,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             return;
         };
         if n == self.link_seen
+            || self.now() < self.link_check_at
             || self
                 .opts
                 .remote
@@ -938,6 +942,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.lost = true;
             }
             Err(e) if is_link_error(&e) => self.link_error(&e),
+            // Asked again a little later (the watchdog sees the timeouts).
+            Err(HostError::Timeout { .. }) => self.link_check_at = self.now() + 5_000,
             Err(e) => {
                 debug!("zigate: after the reconnect: {e}");
                 self.link_seen = n;
@@ -1133,7 +1139,19 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     }),
                     timeout,
                 ) {
-                    Ok(_) => true,
+                    Ok(a) => {
+                        // Passthrough off: the radio restarted and its
+                        // restart frames were lost.
+                        let off = a
+                            .rsp
+                            .and_then(|f| HubNetState::decode(&f.data).ok())
+                            .is_some_and(|s| s.mode != mode::ALL);
+                        if off && self.up {
+                            warn!("zigate: passthrough is off: the radio restarted unseen");
+                            self.lost = true;
+                        }
+                        true
+                    }
                     Err(e) if is_link_error(&e) => {
                         self.link_error(&e);
                         return self.watchdog_publish();
