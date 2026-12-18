@@ -640,6 +640,10 @@ jobs:
           if grep -qx 'target_feature="s32c1i"' <<<"$flagged"; then echo "-s32c1i did not remove the feature"; exit 1; fi
           grep -q '"target-feature=-s32c1i"' firmware/hub/.cargo/config.toml
       - name: Build tbr-hub (8 MB images with MQTT, the advanced console, Zigbee OTA with its image store and the 0.4.x JSON reader; the 8 MB developer edition, devtools, feature dev; 4 MB images with mqtt-lite, Zigbee OTA for streamed images, Rust logs up to Warn (log-warn), no remote radio, no JSON reader; quad and octal PSRAM) and the updater (zrh-safeboot)
+        # ZRH_SAVE_OWNERS: each 8 MB build's symbol owners next to its stashed ELF (target-8mb[-opi]/owners.json),
+        # before the 4 MB build rebuilds ESP-IDF in the same target dir (size records below).
+        env:
+          ZRH_SAVE_OWNERS: "1"
         run: tools/ci-retry-download.sh tools/build-hub-firmware.sh
       - name: Build tbr-hub with the remote radio on the 4 MB features (in no image; kept in target-4mb-rr/, measured against the 4 MB image below)
         run: |
@@ -701,24 +705,26 @@ jobs:
           on=$(stat -c %s target/tbr-hub-4mb-rr.bin) off=$(stat -c %s target/tbr-hub-4mb-app.bin) sb=$(stat -c %s target/zrh-safeboot-4mb.bin)
           echo "tbr-hub 4 MB image: $off bytes of 3014656 ($((3014656 - off)) free), $on with the remote radio (+$((on - off)) bytes)"
           echo "zrh-safeboot: $sb bytes of 851968 ($((851968 - sb)) free)"
-      # The 8 MB ELFs' ESP-IDF archives: target/'s build (the 4 MB images' configuration; the symbols' components
-      # are the same).
+      # Owners of C symbols: the 4 MB images' from their ESP-IDF build (target[-opi]/, built last), the 8 MB images'
+      # from the owners saved from their own build (target-8mb[-opi]/owners.json): the 4 MB sdkconfig leaves out
+      # components the 8 MB images link (esp-mqtt, the core dump writer, ...).
       - name: Size records of the 4 MB and 8 MB tbr-hub images (tools/size-report.py; the size summary against the base, job size-summary)
         run: |
           nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
           mkdir -p target/size
-          rec() {
-            local image=$1 dir=$2 slot=$3 build
-            build="$(ls -td "$4"/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build | head -1)"
+          rec() {  # image, target dir, slot, owners (an ESP-IDF build dir or a saved owners file)
+            local image=$1 dir=$2 slot=$3 owners=$4
+            test -e "$owners"
             echo "::group::$image"
-            PATH="$(dirname "$nm"):$PATH" python3 tools/size-report.py --top 60 "$dir/xtensa-esp32s3-espidf/release/tbr-hub" "$build" \
+            PATH="$(dirname "$nm"):$PATH" python3 tools/size-report.py --top 60 "$dir/xtensa-esp32s3-espidf/release/tbr-hub" "$owners" \
               --record "target/size/$image.json" --image "$image" --app-bin "target/$image-app.bin" --slot "$slot"
             echo "::endgroup::"
           }
-          rec tbr-hub-4mb target 3014656 target
-          rec tbr-hub-4mb-opi target-opi 3014656 target-opi
-          rec tbr-hub-8mb target-8mb 4194304 target
-          rec tbr-hub-8mb-opi target-8mb-opi 4194304 target-opi
+          idf() { ls -td "$1"/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build | head -1; }
+          rec tbr-hub-4mb target 3014656 "$(idf target)"
+          rec tbr-hub-4mb-opi target-opi 3014656 "$(idf target-opi)"
+          rec tbr-hub-8mb target-8mb 4194304 target-8mb/owners.json
+          rec tbr-hub-8mb-opi target-8mb-opi 4194304 target-8mb-opi/owners.json
       - uses: actions/upload-artifact@v4
         with:
           name: size-firmware

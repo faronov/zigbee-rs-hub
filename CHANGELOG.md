@@ -10,6 +10,20 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **Home Assistant finds the hub on the LAN** (zeroconf): the ESP hubs
+  offer their WebSocket API by mDNS as the DNS-SD service
+  `<host>._zigbee-rs-hub._tcp.local` (port 80, next to the web UI's
+  `_http._tcp`) once the coordinator is known, with a small TXT record:
+  `id` (the coordinator's IEEE address, the integration's unique ID),
+  `api`, `fw`, `board` and `path`
+  ([docs/device-support.md 15](docs/device-support.md#15-boundary-to-a-home-assistant-integration)).
+  An integration with zeroconf support offers to add a discovered hub
+  (with its link button or the token) and follows a hub that moved to
+  another address. The responder no longer repeats the answers a query
+  says it knows (RFC 6762 7.1). Not on the eWeLink ZB-GW03 (`zrh-gw03`:
+  no flash to spare; add it by address); a standalone Linux hub can be
+  advertised by Avahi ([docs/linux.md](docs/linux.md#home-assistant-discovery-avahi)).
+  No API change.
 - **Catalog banks can hold the Lumi and Tuya definitions the hub runs**
   ([docs/device-support.md 17.4](docs/device-support.md#174-vendor-templates-c-tier),
   "Catalog banks and older hubs"): `hub-devices` gets the example
@@ -20,6 +34,9 @@ install instructions and the list of merged pull requests. A pre-release
   definition. No format change: hubs before 0.4.3 skip these definitions
   by `requires` and keep generic support, as before; 0.4.3 to 0.7.1 run
   them from the bank without fetching shards.
+- **Tuya gateway and clock replies**: the hub echoes the gateway query's
+  sequence so devices can stop retrying. A time request gets one reply on
+  its own endpoint once the hub knows UTC, never the hub's uptime.
 - **Definitions can use the units `g/m³`, `L/h`, `mm/s` and `rpm`**
   (absolute humidity, water flow rate, slide speed and motor speed in
   Zigbee2MQTT's converters): the zdef unit table gains them at the end, so
@@ -45,6 +62,8 @@ install instructions and the list of merged pull requests. A pre-release
   asks for the board, the hub and radio firmware versions, how it was
   installed and what works; the README links it under "Report your
   board".
+- **Broadcast reports and commands** no longer elicit a ZCL Default
+  Response from the hub. Unicast behavior is unchanged.
 - **A device without a definition says whether generic support covers
   it** (API 1.13): the device record's `support` is `definition`,
   `generic_complete` (a standard ZCL device whose clusters the generic

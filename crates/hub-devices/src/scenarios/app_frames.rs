@@ -59,6 +59,41 @@ fn open_ota(hub: &Hub<MockTransport>) -> Vec<crate::transport::RequestId> {
 }
 
 #[test]
+fn default_responses_are_unicast_only_including_app_commands() {
+    let mut hub = hub_with(&[]);
+    hub.app_clusters.push(OTA);
+    let mut sim = Sim::default();
+    sim.devices.push(ota_client(PLUG, 0x1001, true));
+    sim.join(&mut hub, PLUG, T0);
+    let d = sim.dev(PLUG);
+    for (group, broadcast) in [(None, false), (None, true), (Some(1), false)] {
+        let unicast = group.is_none() && !broadcast;
+        let mut report = d.ind(1, 0x0104, 0, vec![0x08, 0x23, 0x0A, 0, 0, 0x20, 8]);
+        report.broadcast = broadcast;
+        report.group = group;
+        hub.on_aps_indication(report.clone(), T0 + 1);
+        let replies = hub.transport.aps();
+        assert_eq!(replies.len(), usize::from(unicast));
+        if unicast {
+            assert_eq!(replies[0].payload, [0x10, 0x23, 0x0B, 0x0A, 0]);
+        }
+        hub.transport.take();
+        report.payload[0] |= 0x10;
+        hub.on_aps_indication(report, T0 + 2);
+        assert!(hub.transport.aps().is_empty());
+
+        let unknown = frame(Direction::ClientToServer, 0x24, 0xFE, vec![]);
+        let mut app = d.ind(1, 0x0104, OTA, unknown.encode());
+        app.broadcast = broadcast;
+        app.group = group;
+        hub.on_aps_indication(app, T0 + 3);
+        let frames = hub.take_app_frames();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].header.disable_default_response, !unicast);
+    }
+}
+
+#[test]
 fn app_frames_are_requests_whose_outcomes_go_to_the_app() {
     let mut hub = hub_with(&[]);
     hub.app_clusters.push(OTA);

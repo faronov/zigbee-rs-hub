@@ -654,6 +654,12 @@ impl App {
         self.status.lock().unwrap().clone()
     }
 
+    /// [`AppStatus::coordinator_ieee`] without the snapshot (the ESP hubs'
+    /// mDNS responder asks every turn).
+    pub fn coordinator_ieee(&self) -> Option<u64> {
+        self.status.lock().unwrap().coordinator_ieee
+    }
+
     /// Wait until `pred` holds.
     pub fn wait(&self, timeout: Duration, pred: impl Fn(&AppStatus) -> bool) -> bool {
         let until = Instant::now() + timeout;

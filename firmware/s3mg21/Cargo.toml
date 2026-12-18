@@ -23,7 +23,7 @@ hub-core = { workspace = true }
 # bridge on its own client (no TLS in the image, as the Thread BR board's
 # 4 MB images), the Zigbee OTA server for streamed images, the network
 # health's extras and the built-in definition examples.
-zrh-gateway = { path = "../gateway", default-features = false, features = ["ezsp-backend", "gecko-stream", "hubdata", "safeboot", "ota", "health-extras", "mqtt-lite", "examples"] }
+zrh-gateway = { path = "../gateway", default-features = false, features = ["ezsp-backend", "gecko-stream", "hubdata", "safeboot", "ota", "health-extras", "mqtt-lite", "examples", "api-mdns"] }
 
 [build-dependencies]
 embuild = "0.33"

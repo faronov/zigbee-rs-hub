@@ -2174,12 +2174,12 @@ type: 0 raw (n bytes), 1 bool (1), 2 value (4, signed i32), 3 string (n),
 
 | Flag | Values | Behaviour (herdsman equivalent) |
 |---|---|---|
-| `time_sync` | `off`, `1970`, `2000` | answer mcuSyncTime (0x24) with `[u32 utc, u32 local]` seconds since that epoch (`tuyaBase timeStart`) |
+| `time_sync` | `off`, `1970`, `2000` | once UTC is known, answer mcuSyncTime (0x24) on the requesting endpoint with `[u32 utc, u32 local]` seconds since that epoch (`tuyaBase timeStart`) |
 | `force_time_sync_s` | int | send time at most this often on any message (`forceTimeUpdates`, 3600) |
 | `magic_packet` | bool | at configure, read Basic 0x0004, 0x0000, 0x0001, 0x0005, 0x0007, 0xFFFE from the first endpoint (`configureMagicPacket`) |
 | `query` | list of `configure`, `announce`; or `{interval_s}` | send dataQuery then (`queryOnConfigure`, `queryOnDeviceAnnounce`, `queryIntervalSeconds`) |
 | `bind_basic` | bool | bind Basic at configure (`bindBasicOnConfigure`) |
-| `gateway_status` | bool, default true | answer 0x25 with "connected" (1) |
+| `gateway_status` | bool, default true | answer 0x25 with the request's two sequence bytes and "connected" (1) |
 | `send` | `dataRequest`, `sendData` | write command |
 | `mcu_version` | bool | read MCU version at configure (diagnostic sensor) |
 | `optimistic`, `dedup` | bool | 10.2 |
@@ -4177,7 +4177,7 @@ contract between the two:
 
 | HA concept | Comes from | Integration does |
 |---|---|---|
-| Config entry | hub address, token (or the link button, `hub/link/start`, 14.6); the ESP hubs answer mDNS as `<host>.local` and `<host>._http._tcp.local` (hub-core `dns`) | connect, `auth`, `subscribe` |
+| Config entry | hub address, token (or the link button, `hub/link/start`, 14.6); the ESP hubs answer mDNS as `<host>.local` and `<host>._http._tcp.local`, and offer the API as `<host>._zigbee-rs-hub._tcp.local` (hub-core `dns`; discovery below) | discovered by zeroconf or added by address; connect, `auth`, `subscribe` |
 | Hub device | `auth_ok` + `hub/info` | one device, parent of all others (`via_device`) |
 | Device registry | device records (4.1) | `identifiers`, `connections`, manufacturer, model, `model_id`, versions, name |
 | Entities | entity records (4.2, 4.3): `uid` → `unique_id`, platform, device class, unit, state class, entity category, `enabled_default`, `translation_key`/`name`, capabilities | instantiate one generic entity class per platform; no per-device code |
@@ -4198,6 +4198,31 @@ complete capabilities in the entity record (HA needs `options`,
 `event_types`, color modes, hvac modes … at entity creation); snapshot + `seq`
 on subscribe; HA service and parameter names for commands; a minor-versioned
 API.
+
+**Discovery (zeroconf).** The ESP hubs offer the WebSocket API by DNS-SD
+(RFC 6763) as `<host>._zigbee-rs-hub._tcp.local`, next to the web UI's
+`<host>._http._tcp.local`: the same port (80), its SRV naming
+`<host>.local`, once the API runs and the coordinator's IEEE address is
+known (announced then, and again when it changes). Its TXT record:
+
+| Key | Value |
+|---|---|
+| `id` | the coordinator's IEEE address, 16 lower-case hex digits: `hub/info` `coordinator_ieee`, the Home Assistant config entry's unique ID (a discovered hub and one added by address are the same entry) |
+| `api` | the API version (`hub/info` `api_version`) |
+| `fw` | the firmware image and version (`zrh-gw90-0.7.1`) |
+| `board` | the board id (`setup` page, `hub/info` platform) |
+| `path` | `/api` |
+
+The coordinator's IEEE address is in the clear on the LAN (any host there
+may read it, as every device of the Zigbee network does); the API token is
+never in it. A hub moved to another address updates its entry; the token
+comes from the link button (14.6) or is typed in. The responder leaves out
+the answers a query lists as known (RFC 6762 7.1) and announces in three
+messages of at most 400 bytes. zrh-gw03 does not offer the service (its
+128 KiB of free app slot; hub-core feature `mdns-api`, espapp `api-mdns`):
+it is added by address. The Linux hub and its add-on do not advertise
+(the add-on uses the Supervisor's discovery; a standalone Linux hub can
+have Avahi advertise it: [docs/linux.md](linux.md#home-assistant-discovery-avahi)).
 
 ## 16. Storage and RAM budgets
 
