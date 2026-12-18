@@ -428,6 +428,7 @@ pub enum Ethernet {
 pub enum Phy {
     Ip101,
     Lan8720,
+    Rtl8201,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

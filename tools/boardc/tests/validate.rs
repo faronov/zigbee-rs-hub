@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use hub_boardc::model::*;
 use hub_boardc::*;
+use hub_core::profile as hp;
 
 fn here() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -477,7 +478,53 @@ fn undriven_hardware_on_a_driven_line() {
 }
 
 #[test]
+fn the_rtl8201_phy_lowers_and_other_phys_are_refused() {
+    let d = defs();
+    let p = d.lower(&d.boards["t-eth-lite"]).unwrap();
+    assert!(matches!(
+        p.ethernet,
+        hp::Ethernet::Rmii {
+            phy: hp::Phy::Rtl8201,
+            phy_addr: 0,
+            ..
+        }
+    ));
+    // The same wiring with the other RMII PHYs lowers to them.
+    for (name, phy) in [("lan8720", hp::Phy::Lan8720), ("ip101", hp::Phy::Ip101)] {
+        let d = with_board("lilygo/t-eth-lite.toml", |t| {
+            t.replace("phy = \"rtl8201\"", &format!("phy = \"{name}\""))
+        });
+        let p = d.lower(&d.boards["t-eth-lite"]).unwrap();
+        assert!(matches!(p.ethernet, hp::Ethernet::Rmii { phy: q, .. } if q == phy));
+    }
+    // A PHY no firmware drives is refused when the board file is read.
+    let t = board("lilygo/t-eth-lite.toml").replace("phy = \"rtl8201\"", "phy = \"dp83848\"");
+    assert!(toml::from_str::<Board>(&t).is_err());
+}
+
+#[test]
+fn the_t_eth_lites_tf_card_shares_no_driven_line() {
+    // Its MOSI (GPIO13) and SCLK (GPIO14) are the radio's BSL and reset.
+    let d = with_board("lilygo/t-eth-lite.toml", |t| {
+        t.replace("pins = [5, 34]", "pins = [5, 34, 13, 14]")
+    });
+    let errors = errors_of(&d, "t-eth-lite");
+    assert!(has(
+        &errors,
+        "GPIO13 of the tf-card (present, not driven) is also a driven line"
+    ));
+    assert!(has(
+        &errors,
+        "GPIO14 of the tf-card (present, not driven) is also a driven line"
+    ));
+}
+
+#[test]
 fn the_mtdi_strap_is_a_warning() {
+    assert!(has(
+        &findings_of(&defs(), "t-eth-lite", Severity::Warning),
+        "GPIO12 drives the flash-voltage strap (MTDI)"
+    ));
     assert!(has(
         &findings_of(&defs(), "dongle-m", Severity::Warning),
         "GPIO12 drives the flash-voltage strap (MTDI)"

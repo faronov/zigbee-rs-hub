@@ -839,7 +839,8 @@
       "type": "string",
       "enum": [
         "ip101",
-        "lan8720"
+        "lan8720",
+        "rtl8201"
       ]
     },
     "Present": {

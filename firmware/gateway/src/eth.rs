@@ -6,7 +6,9 @@
 //! powered by GPIO16; HMG-01 Plus and AVATTO GW90-TI: LAN8720 at address
 //! 0, its nRST on GPIO5, its 50 MHz clock from the ESP32's APLL out on
 //! GPIO17; eWeLink ZB-GW03: LAN8720 at address 1 powered by GPIO16, its
-//! clock out on GPIO17, as Tasmota and ESPHome power it before the EMAC).
+//! clock out on GPIO17, as Tasmota and ESPHome power it before the EMAC;
+//! LilyGO T-ETH-Lite: RTL8201 at address 0, it and its oscillator (into
+//! GPIO0) powered by GPIO12).
 //!
 //! A power line is switched off and on right before the EMAC starts. A
 //! reset line is pulsed there too (the GW90-TI's vendor firmware does so
@@ -16,8 +18,8 @@
 //! (esp-idf-svc creates the MAC, which starts the clock on GPIO17, before
 //! it installs the driver), so a PHY clocked from the ESP32 never leaves
 //! reset without its clock. Power lines (the Dongle Max's GPIO5, the
-//! SLZB-06's GPIO16: the PHY's oscillator; the ZB-GW03's GPIO16) never go
-//! to ESP-IDF; our own
+//! SLZB-06's GPIO16: the PHY's oscillator; the ZB-GW03's GPIO16; the
+//! T-ETH-Lite's GPIO12) never go to ESP-IDF; our own
 //! writes go through `lines::set_level` (a power line on an unused
 //! in-package PSRAM's chip select falls only with the flash bus idle), and
 //! a reset line there is refused by the profile check (ESP-IDF's pulse is
@@ -25,6 +27,8 @@
 //!
 //! GPIO0 is also the ESP32's download-mode strap. The PHY power line is
 //! driven high only here, after boot, as in SONOFF's ESPHome configuration.
+//! The T-ETH-Lite's power line GPIO12 is the MTDI (flash-voltage) strap:
+//! high only after boot, it never selects the flash voltage.
 //!
 //! The Ethernet interface gets a higher route priority than the Wi-Fi
 //! station, so it is the default route whenever it has an address.
@@ -184,6 +188,7 @@ pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, 
             match parts.phy {
                 Phy::Ip101 => RmiiEthChipset::IP101,
                 Phy::Lan8720 => RmiiEthChipset::LAN87XX,
+                Phy::Rtl8201 => RmiiEthChipset::RTL8201,
             },
             Some(parts.phy_addr.into()),
             &EthConfiguration::new(),

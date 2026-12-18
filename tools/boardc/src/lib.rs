@@ -225,6 +225,7 @@ impl Defs {
                 phy: match phy {
                     Phy::Ip101 => hp::Phy::Ip101,
                     Phy::Lan8720 => hp::Phy::Lan8720,
+                    Phy::Rtl8201 => hp::Phy::Rtl8201,
                 },
                 mdc: *mdc,
                 mdio: *mdio,

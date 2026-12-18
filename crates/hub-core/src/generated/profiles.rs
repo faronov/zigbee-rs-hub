@@ -366,6 +366,74 @@ pub const ZBBRIDGE_PR2: BoardProfile = BoardProfile {
     untested: false,
 };
 
+/// LilyGO T-ETH-Lite ESP32: `boards/boards/lilygo/t-eth-lite.toml` (untested).
+pub const T_ETH_LITE: BoardProfile = BoardProfile {
+    id: "t-eth-lite",
+    name: "LilyGO T-ETH-Lite ESP32 (untested)",
+    host: HostChip::Esp32,
+    ncp: NcpChip::Cc2652,
+    uart: NcpUart {
+        port: 1,
+        tx: 4,
+        rx: 33,
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115200, flow: false },
+        fallback: None,
+        boost: None,
+        protocol: Protocol::Znp,
+        other: None,
+    },
+    control: NcpControl { reset: Some(Output::low(14)), reset_ms: 100, loader: NcpLoader::TiRom { boot: Output::low(13), dio: 15, hold_ms: 200 } },
+    ethernet: Ethernet::Rmii {
+        phy: Phy::Rtl8201,
+        mdc: 23,
+        mdio: 18,
+        clock: RmiiClock::InGpio0,
+        power: Some(Output::high(12)),
+        reset: None,
+        phy_addr: 0,
+    },
+    led: Led::None,
+    button: None,
+    console: Console::Uart0,
+    memory: Memory { flash: 16 * MIB, psram: 8 * MIB, psram_pins: Some([16, 17]), layout: FlashLayout::Safeboot16 },
+    pta: Pta::NONE,
+    uart_mux: None,
+    buzzer: None,
+    untested: true,
+};
+
+/// LilyGO T-ETH-Lite ESP32-S3: `boards/boards/lilygo/t-eth-lite-s3.toml` (untested).
+pub const T_ETH_LITE_S3: BoardProfile = BoardProfile {
+    id: "t-eth-lite-s3",
+    name: "LilyGO T-ETH-Lite ESP32-S3 (untested)",
+    host: HostChip::Esp32S3,
+    ncp: NcpChip::Cc2652,
+    uart: NcpUart {
+        port: 1,
+        tx: 17,
+        rx: 18,
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115200, flow: false },
+        fallback: None,
+        boost: None,
+        protocol: Protocol::Znp,
+        other: None,
+    },
+    control: NcpControl { reset: Some(Output::low(16)), reset_ms: 100, loader: NcpLoader::TiRom { boot: Output::low(15), dio: 15, hold_ms: 200 } },
+    ethernet: Ethernet::W5500 { pins: [10, 12, 11, 9, 13, 14] },
+    led: Led::None,
+    button: Some(Input { gpio: 0, active_low: true, pull_up: true }),
+    console: Console::Uart0,
+    memory: Memory { flash: 16 * MIB, psram: 8 * MIB, psram_pins: None, layout: FlashLayout::Safeboot16 },
+    pta: Pta::NONE,
+    uart_mux: None,
+    buzzer: None,
+    untested: true,
+};
+
 /// Espressif Thread BR / Zigbee Gateway: `boards/boards/espressif/thread-br.toml` (field-tested).
 pub const THREAD_BR: BoardProfile = BoardProfile {
     id: "thread-br",

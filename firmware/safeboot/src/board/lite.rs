@@ -135,6 +135,7 @@ fn eth(w: Wired, sys_loop: EspSystemEventLoop) -> Result<BlockingEth<EspEth<'sta
         match phy {
             Phy::Ip101 => RmiiEthChipset::IP101,
             Phy::Lan8720 => RmiiEthChipset::LAN87XX,
+            Phy::Rtl8201 => RmiiEthChipset::RTL8201,
         },
         Some(phy_addr.into()),
         &EthConfiguration::new(),

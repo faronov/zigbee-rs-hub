@@ -1,0 +1,68 @@
+#:schema ../../schema/board.schema.json
+# LilyGO T-ETH-Lite (the ESP32-S3 model): ESP32-S3-WROOM-1 (16 MB flash,
+# 8 MB octal PSRAM), a W5500 on SPI, TF card slot, optional PoE shield,
+# BOOT and RESET buttons. It has no Zigbee radio: an external CC2652 module
+# (Z-Stack ZNP coordinator) goes on its headers. The radio's pins below are
+# a SUGGESTED wiring (no documented one exists): UART1 on GPIO17/18, the
+# pins LilyGO's pinout labels U1 TXD / U1 RXD, reset and BSL on the
+# neighbouring GPIO16/GPIO15 of the same header. No image is built for it:
+# the hub's gateway firmware drives no W5500 yet (docs/lilygo-t-eth-lite.md).
+# hub_core::profile::T_ETH_LITE_S3.
+schema = 1
+id = "t-eth-lite-s3"
+name = "LilyGO T-ETH-Lite ESP32-S3"
+vendor = "lilygo"
+model = "T-ETH-Lite ESP32-S3"
+status = "untested"
+sources = [
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series examples/*/utilities.h (060292e3), LILYGO_T_ETH_LITE_ESP32S3: W5500 MISO 11, MOSI 12, SCLK 10, CS 9, INT 13, RST 14; SD MISO 5, MOSI 6, SCLK 7, CS 42; IR_FILTER_NUM 46 (the camera shield's)",
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series esphome/lilygo-eth-lite-esp32s3.yaml (060292e3): W5500, clk GPIO10, mosi GPIO12, miso GPIO11, cs GPIO9, interrupt GPIO13",
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series README.md (060292e3): ESP32-S3-WROOM-1, 16 MB flash, 8 MB OPI PSRAM, W5500, optional PoE, no onboard USB-UART",
+  "Xinyuan-LilyGO/documentation public/products/t-eth-series/t-eth-lite-s3/index/image/t-eth-lite-s3-pin-en.jpg (1f254ccc): header pins GPIO0-8, 15-21, 38-41, 46, UART0 TXD 43 / RXD 44, U1 TXD 17 / U1 RXD 18 labels, BOOT (IO0) and RESET (EN) buttons",
+  "the radio's wiring is a suggestion (no LilyGO or XZG wiring for this board: xyzroe/XZG dd742192 src/const/hw.cpp, the ESP-IDF docs' board list at 99b36308): ESP32-S3 TX GPIO17 -> module RX, RX GPIO18 <- module TX, reset GPIO16, BSL GPIO15 (DIO_15 active low, Koenkk's builds)",
+]
+
+[host]
+chip = "esp32s3"
+package = "ESP32-S3-WROOM-1 (N16R8)"
+# UART0 on the header's TXD (GPIO43) / RXD (GPIO44).
+console = "uart0"
+flash = { size_mb = 16, mode = "dio", freq_mhz = 80 }
+psram = { size_mb = 8, mode = "octal", usable = true }
+layout = "safeboot-16mb"
+
+[ncp]
+chip = "cc2652"
+part = "external CC2652 module (CC2652P, CC2652P7, CC2652R, CC2652RB) with a Z-Stack 3.x.0 ZNP coordinator"
+# Suggested wiring (see the sources).
+reset = { gpio = 16, active = "low", pulse_ms = 100 }
+loader = { kind = "ti-rom", boot = { gpio = 15, active = "low" }, dio = 15, hold_ms = 200 }
+
+[link]
+host_uart = 1
+# Suggested wiring: the pinout's U1 TXD / U1 RXD.
+host = { tx = 17, rx = 18 }
+protocol = "znp"
+line = { baud = 115200, flow = false }
+
+[ethernet]
+kind = "w5500-spi"
+sclk = 10
+mosi = 12
+miso = 11
+cs = 9
+int = 13
+reset = 14
+
+# The BOOT button (GPIO0, active low): the hub's button. RESET is the
+# chip's EN, not a GPIO.
+[button]
+gpio = 0
+active = "low"
+pull = "internal-up"
+
+[[present]]
+kind = "tf-card"
+bus = "spi"
+pins = [5, 6, 7, 42]
+note = "MISO GPIO5, MOSI GPIO6, SCLK GPIO7, CS GPIO42"

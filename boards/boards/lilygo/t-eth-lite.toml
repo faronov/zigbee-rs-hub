@@ -1,0 +1,74 @@
+#:schema ../../schema/board.schema.json
+# LilyGO T-ETH-Lite (the ESP32 model): ESP32-WROVER-E (ESP32-D0WD-V3,
+# 16 MB flash, 8 MB quad PSRAM), RTL8201 Ethernet on the internal EMAC
+# (RMII), TF card slot, optional PoE shield, BOOT and RESET buttons, no USB
+# bridge (UART0 on the TXD/RXD header pins). It has no Zigbee radio: an
+# external CC2652 module (Z-Stack ZNP coordinator) is wired to its headers
+# as below. docs/lilygo-t-eth-lite.md. hub_core::profile::T_ETH_LITE.
+#
+# GPIO12 (MTDI, the flash-voltage strap) switches the PHY's power and its
+# 50 MHz oscillator, which clocks the EMAC through GPIO0 (the download-mode
+# strap): the board keeps both off at reset, the hub switches them on after
+# boot (firmware/gateway eth.rs). The WROVER-E's flash and PSRAM are 3.3 V:
+# GPIO12 must be low at every reset unless an eFuse fixes VDD_SDIO at 3.3 V
+# (docs/lilygo-t-eth-lite.md, "GPIO12").
+schema = 1
+id = "t-eth-lite"
+name = "LilyGO T-ETH-Lite ESP32"
+vendor = "lilygo"
+model = "T-ETH-Lite ESP32"
+status = "untested"
+sources = [
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series examples/*/utilities.h (060292e3), LILYGO_T_ETH_LITE_ESP32: ETH_PHY_RTL8201 at address 0, ETH_CLOCK_GPIO0_IN, no reset pin, MDC 23, MDIO 18, ETH_POWER_PIN 12; SD MISO 34, MOSI 13, SCLK 14, CS 5",
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series esphome/lilygo-eth-lite-esp32.yaml (060292e3): RTL8201, MDC GPIO23, MDIO GPIO18, clk_mode GPIO0_IN, phy_addr 0, power_pin GPIO12",
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series README.md (060292e3): ESP32-WROVER-E, 16 MB flash, 8 MB QSPI PSRAM, RTL8201, optional PoE, no onboard USB-UART (a USB-TTL adapter on 5V/GND/TXD/RXD, its DTR on IO0 and RTS on RST); IO0 is the RMII clock input; PHYAD 0 leaves the LINK LED dark",
+  "Xinyuan-LilyGO/documentation public/products/t-eth-series/t-eth-lite/index/image/t-eth-lite-pin-en.jpg (1f254ccc): header pins, BOOT (IO0) and RESET (EN) buttons",
+  "XZG board config for LilyGO T-ETH-Lite ESP32 (provided by xyzroe, the XZG author; not in a published XZG commit: xyzroe/XZG dd742192 src/const/hw.cpp and the ESP-IDF docs' board list at 99b36308 have no T-ETH-Lite): radio on UART1, RX GPIO33, TX GPIO4, no RTS/CTS, reset GPIO14, BSL GPIO13; Ethernet RTL8201 at address 0, power GPIO12, MDC GPIO23, MDIO GPIO18, clock GPIO0 in",
+  "the CC2652's bootloader backdoor: DIO_15 active low, as Koenkk's CC2652P/P7 'other' coordinator builds set it (the hub's TI loader checks it against the image's CCFG before it writes)",
+]
+
+[host]
+chip = "esp32"
+package = "ESP32-WROVER-E (ESP32-D0WD-V3)"
+# UART0 on the header's TXD (GPIO1) / RXD (GPIO3): a USB-TTL adapter.
+console = "uart0"
+flash = { size_mb = 16, mode = "dio", freq_mhz = 40 }
+# ESP-IDF's PSRAM pins of a D0WD with a separate PSRAM chip (the WROVER's):
+# chip select GPIO16, clock GPIO17. Named so both are reserved. ESP-IDF
+# maps 4 MiB of the 8 MB.
+psram = { size_mb = 8, mode = "quad", pins = { cs = 16, clk = 17 }, usable = true }
+layout = "safeboot-16mb"
+
+[ncp]
+chip = "cc2652"
+part = "external CC2652 module (CC2652P, CC2652P7, CC2652R, CC2652RB) with a Z-Stack 3.x.0 ZNP coordinator"
+# The module's nRESET (its own pull-up on most modules).
+reset = { gpio = 14, active = "low", pulse_ms = 100 }
+# The module's bootloader backdoor pin (DIO_15 on Koenkk's builds), held low
+# across a reset pulse.
+loader = { kind = "ti-rom", boot = { gpio = 13, active = "low" }, dio = 15, hold_ms = 200 }
+
+[link]
+host_uart = 1
+# ESP32 TX GPIO4 -> the module's RX; ESP32 RX GPIO33 <- the module's TX.
+host = { tx = 4, rx = 33 }
+protocol = "znp"
+line = { baud = 115200, flow = false }
+
+[ethernet]
+kind = "rmii"
+phy = "rtl8201"
+mdc = 23
+mdio = 18
+clock = "in-gpio0"
+# The PHY's and its oscillator's power (the MTDI strap: low at reset).
+power = { gpio = 12, active = "high" }
+phy_addr = 0
+
+# The TF card's SPI: MOSI GPIO13 and SCLK GPIO14 are the radio's BSL and
+# reset lines in this wiring, so the slot is not usable with the radio.
+[[present]]
+kind = "tf-card"
+bus = "spi"
+pins = [5, 34]
+note = "CS GPIO5, MISO GPIO34; its MOSI GPIO13 and SCLK GPIO14 are the radio's BSL and reset lines here: not usable with the radio wired"
