@@ -242,8 +242,9 @@ pub mod dongle_files {
     /// bootloader (`firmware/gateway` `ncp`, `hub_core::gecko`).
     pub const RADIO: Area = Area { offset: 0x2E_2000, size: 0xA_0000 };
     /// SONOFF's LittleFS blocks in use at the claim (an index sector and up
-    /// to 29 blocks), written back by "return to stock". The claim requires
-    /// these blocks to be free in SONOFF's file system.
+    /// to 29 blocks; more go to free blocks at the end of [`OTA_STORE`],
+    /// `hub_store::files::SPILL`), written back by "return to stock". The
+    /// claim requires these blocks to be free in SONOFF's file system.
     pub const STOCK_COPY: Area = Area { offset: 0x38_2000, size: 0x1_E000 };
     /// Every area, in order.
     pub const AREAS: [(&str, Area); 5] =

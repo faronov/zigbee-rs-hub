@@ -355,9 +355,9 @@ host-tested):
 |---|---|---|---|
 | `claim` | 0x0 | 8 KiB | claim records, two blocks written alternately (`ZRHF`), where LittleFS keeps its superblock pair |
 | `hubdata` | 0x2000 | 1 920 KiB | the 8 MB `hubdata` map of `hub_core::layout`: host store journal (128 KiB, first), catalog state, manifest, banks, local definitions, web tools |
-| `ota_store` | 0x1E2000 | 1 MiB | Zigbee device images (format of `docs/ota.md`): 92 % of real images are ≤ 512 KiB; larger ones are streamed |
+| `ota_store` | 0x1E2000 | 1 MiB | Zigbee device images (format of `docs/ota.md`): 92 % of real images are ≤ 512 KiB; larger ones are streamed. Its last 512 KiB may hold spill slots of the copy (below): the store ends at the lowest one |
 | `radio` | 0x2E2000 | 640 KiB | one MG24 `.gbl` image, reserved for the Gecko updater (erased by the claim, not used yet) |
-| `stock_copy` | 0x382000 | 120 KiB | SONOFF's blocks in use at the claim: an index block and up to 29 blocks |
+| `stock_copy` | 0x382000 | 120 KiB | SONOFF's blocks in use at the claim: an index block and up to 29 blocks; up to 128 more go into free blocks at the end of `ota_store` (spill slots) |
 
 ### The first boot claims it
 
@@ -365,7 +365,9 @@ host-tested):
 boot**, before the application starts, when the claim's preconditions hold
 (below); SONOFF's files are copied first, as for every claim. The attempt
 is kept in NVS (`zrh/files_auto`: `claimed`, or `refused: <why>`): a
-refusal is not retried at every boot, an interrupted first claim is
+refusal is not retried at every boot (but for a "too many blocks"
+refusal of a firmware without spill slots, tried once more:
+`hub_store::files::attempted`), an interrupted first claim is
 resumed, a claim cut short after its commit is finished (any boot), a
 return to stock cut short is left for `stock confirm`
 (`hub_store::files::boot_action`, host-tested). Every boot that finds the
@@ -425,10 +427,13 @@ runs and before the first). Before the claim starts: `confirm_required`,
    relocation and checks that every file still reads the same with only
    the walked blocks kept. Blocks LittleFS freed are not counted (it
    does not erase them: an MG24 update staged and installed by SONOFF
-   leaves ~70 written blocks behind). If the walk fails (a CRC that never
+   leaves ~70 written blocks behind; SONOFF's firmware 2.x keeps the
+   update it staged, `/mg24_ota_file`, ~60 blocks in use). If the walk fails (a CRC that never
    matches, a pointer beyond the file system, a cycle, no superblock),
    every block that is not erased counts instead. Refused, writing
-   nothing, when more than 29 blocks are in use outside `stock_copy`, when
+   nothing, when more blocks are in use outside `stock_copy` than the copy
+   holds (29, and up to 128 spill slots: the free blocks of the last
+   512 KiB of `ota_store`, taken from its end down), when
    SONOFF's file system uses a block of `stock_copy` (without the walk:
    any written block there), or when the region holds neither LittleFS
    nor erased flash.
@@ -436,12 +441,26 @@ runs and before the first). Before the claim starts: `confirm_required`,
    are erased; the index (`ZRHS`: block numbers and CRC-32C of each block,
    and whether they came from the walk; its body first, its magic last)
    into the first block of `stock_copy`, the blocks into the slots after
-   it, each read back, then the index's `DONE` word. SONOFF's file system
-   is still intact.
+   it and, beyond 29, into the spill slots (written blocks SONOFF's file
+   system freed there are erased first; the index names them), each read
+   back, then the index's `DONE` word. SONOFF's file system is still
+   intact. While the region is claimed, the Zigbee OTA image store ends at
+   the lowest spill slot (`files` and `storage/status` `copy.spill` say
+   how many; ~244 KiB less with SONOFF's staged EmberZNet 9.1.0). Until
+   the commit SONOFF's file system is live: when a claim is made again or
+   undone, a spill slot is erased only while it still holds what the copy
+   put there (its CRC-32C, or a write of its block cut short), never a
+   block SONOFF's firmware wrote since. The claim records of a copy with
+   spill slots are of version 2: a hub image without spill slots (before
+   this change) reads no claim on such a region and keeps its data in RAM
+   there (it neither uses the region, whose full `ota_store` would
+   overwrite the spill slots, nor claims it again); go back to a newer
+   image.
 3. **Commit.** A claim record (`erasing`) over block 0, the LittleFS
    superblock: from here the region is the hub's. Block 1 and the hub's
    areas (`hubdata`, `ota_store`, `radio`; blocks already erased are only
-   read) are erased, a second record (`ready`) goes to block 1.
+   read; the spill slots stay) are erased, a second record (`ready`) goes
+   to block 1.
 
 **Power cuts**: the claim and the return are idempotent, every write and
 erase is a safe stopping point (host tests cut each one, with torn writes
@@ -463,7 +482,7 @@ fresh file system of this size, as the tests show).
 A record `restoring`; every block outside `stock_copy` is erased (if it is
 not) and the copied blocks are written back to their block numbers and read
 back, the claim blocks last (the one holding the newest record at the very
-end); then `stock_copy` is erased, its index last. Blocks SONOFF's file
+end); then the spill slots and `stock_copy` are erased, its index last. Blocks SONOFF's file
 system had freed come back erased. A power cut anywhere:
 `stock confirm` again finishes it (or `files claim confirm` claims the
 region again: the copy stays until the return is complete); the hub boots
@@ -1101,8 +1120,9 @@ stored network (the hub's backend calls it at every session start).
   used (the custom token, else DEVINFO), with no IEEE override from the
   host.
 - A SONOFF file system that the LittleFS walk cannot read is counted by
-  its written blocks (refused above 29); more than 29 blocks in use is
-  refused either way (RAM only, the reason in the banner).
+  its written blocks; more blocks in use than 29 plus the free spill slots
+  at the end of `ota_store` (at most 157) is refused either way (RAM only,
+  the reason in the banner).
 - No app rollback (SONOFF's bootloader): a hub image that does not start
   needs USB.
 - Sleepy devices on EZSP: a command queued for a sleeping device goes out
