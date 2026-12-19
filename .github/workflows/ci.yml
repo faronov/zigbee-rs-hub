@@ -61,85 +61,37 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: cargo test -p hub-core -p hub-update -p hub-vecmap -p hub-store -p hub-coord -p hub-ncp -p hub-ota -p hub-app -p hub-web -p hub-mqtt -p hub-matter -p hubctl -p hub-ezsp -p hub-znp
-      # The host core with zrh-lite's link (feature minimal-link: the minimal
-      # host's window of 4, spec 3.3).
-      - run: cargo test -p hub-ncp --features minimal-link
+      - run: tools/ci/host.sh test
+      - run: tools/ci/host.sh test-hub-ncp-minimal-link
       - name: hub-store links no ZRHP code
-        run: "! cargo tree -p hub-store -e normal | grep -q zigbee-zrhp"
+        run: tools/ci/host.sh hub-store-no-zrhp
       - name: hub-coord stays backend-neutral (no hub-store, hub-ncp or zigbee-zrhp)
-        run: |
-          deps=$(cargo tree -p hub-coord -e normal --prefix none)
-          if grep -E '^(zigbee-zrhp|hub-ncp|hub-store) ' <<<"$deps"; then exit 1; fi
+        run: tools/ci/host.sh hub-coord-backend-neutral
       - name: hub-update fmt, clippy, and only hub-core of the workspace (the updater links it)
-        run: |
-          cargo fmt -p hub-update -- --check
-          cargo clippy -p hub-update --all-targets -- -D warnings
-          deps=$(cargo tree -p hub-update -e normal --prefix none)
-          if grep -E '^(hub-app|hub-devices|hub-ncp|hub-store|zdef|zigbee-zrhp) ' <<<"$deps"; then exit 1; fi
+        run: tools/ci/host.sh hub-update-fmt-clippy
       - name: hub-ezsp fmt, clippy, and no ZRHP or hub-ncp dependency (ASH + EZSP core, simulated NCP, EZSP backend)
-        run: |
-          cargo fmt -p hub-ezsp -- --check
-          cargo clippy -p hub-ezsp --all-targets --all-features -- -D warnings
-          deps=$(cargo tree -p hub-ezsp -e normal --prefix none)
-          if grep -E '^(zigbee-zrhp|hub-ncp) ' <<<"$deps"; then exit 1; fi
+        run: tools/ci/host.sh hub-ezsp-fmt-clippy
       - name: hub-link (a remote radio's TCP link) fmt, clippy, tests over the three simulated NCPs, and no backend code without its features
-        run: |
-          cargo fmt -p hub-link -- --check
-          cargo clippy -p hub-link --all-targets --all-features -- -D warnings
-          cargo test -p hub-link --all-features
-          deps=$(cargo tree -p hub-link -e normal --prefix none)
-          if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp|hub-znp) ' <<<"$deps"; then exit 1; fi
+        run: tools/ci/host.sh hub-link
       - name: hub-app without the remote radio (feature remote-radio off, as in the SLZB-06 image) builds, passes its tests and links no hub-link
-        run: |
-          cargo test -p hub-app --no-default-features --features zrhp,ezsp,ota-store,catalog-full
-          deps=$(cargo tree -p hub-app --no-default-features --features zrhp,ezsp,znp,ota-store -e normal --prefix none)
-          if grep -E '^hub-link ' <<<"$deps"; then exit 1; fi
+        run: tools/ci/host.sh hub-app-no-remote-radio
       - name: hub-ezsp core without the backend (std only)
-        run: |
-          cargo test -p hub-ezsp --no-default-features
-          deps=$(cargo tree -p hub-ezsp --no-default-features -e normal --prefix none)
-          if [ "$(wc -l <<<"$deps")" -ne 1 ]; then echo "$deps"; exit 1; fi
+        run: tools/ci/host.sh hub-ezsp-core
       - name: hub-znp fmt, clippy, and no ZRHP, hub-ncp or hub-ezsp dependency (MT core, simulated Z-Stack NCP, ZNP backend)
-        run: |
-          cargo fmt -p hub-znp -- --check
-          cargo clippy -p hub-znp --all-targets --all-features -- -D warnings
-          cargo clippy -p hub-znp --no-default-features --all-targets -- -D warnings
-          deps=$(cargo tree -p hub-znp -e normal --prefix none)
-          if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
+        run: tools/ci/host.sh hub-znp-fmt-clippy
       - name: hub-znp core without the backend (std only)
-        run: |
-          cargo test -p hub-znp --no-default-features
-          deps=$(cargo tree -p hub-znp --no-default-features -e normal --prefix none)
-          if [ "$(wc -l <<<"$deps")" -ne 1 ]; then echo "$deps"; exit 1; fi
-      # hubctl enables `advanced`; the images without it build hub-mqtt alone.
+        run: tools/ci/host.sh hub-znp-core
       - name: hub-mqtt without the advanced console
-        run: cargo test -p hub-mqtt
-      # The OTA server with streamed images only (feature `ota` without `ota-store`): the 4 MB
-      # images' hub-app (ZRHP, streamed OTA, no JSON migration reader, no health extras).
-      # Their catalog: on demand only, no bank or web tools code (feature
-      # catalog-full off): the no-slot goldens as with it, a larger hubdata's
-      # bank left alone; none of hub-devices' bank reader linked.
+        run: tools/ci/host.sh hub-mqtt
       - name: hub-ota and hub-app without the OTA image store and the full catalog (the 4 MB images)
-        run: |
-          cargo test -p hub-ota --no-default-features && cargo test -p hub-app --no-default-features --features ota,zrhp
-          if cargo tree -p hub-app --no-default-features --features ota,zrhp -e features -i hub-devices | grep -q 'hub-devices feature "bank"'; then exit 1; fi
-      # Backend selection (docs/coordinator-boundary.md §6): ZRHP with the
-      # remote radio and without OTA, an app without any backend, and no ZRHP
-      # code in what does not select it.
+        run: tools/ci/host.sh streamed-ota-4mb
       - name: hub-app on ZRHP without OTA, and without a backend
-        run: |
-          cargo test -p hub-app --no-default-features --features zrhp,remote-radio
-          cargo build -p hub-app --no-default-features
+        run: tools/ci/host.sh hub-app-zrhp-no-ota
       - name: hub-app, hub-mqtt and hub-ota without a backend link no hub-ncp or zigbee-zrhp
-        run: |
-          for args in "-p hub-app --no-default-features" "-p hub-app --no-default-features --features ota-store" "-p hub-mqtt" "-p hub-ota"; do
-            deps=$(cargo tree $args -e normal --prefix none)
-            if grep -E '^(hub-ncp|zigbee-zrhp) ' <<<"$deps"; then echo "cargo tree $args"; exit 1; fi
-          done
-      - run: cargo fmt -p hub-ota -- --check
-      - run: cargo clippy -p hub-ota --all-targets -- -D warnings
-      - run: cargo clippy -p hub-ota --no-default-features --all-targets -- -D warnings
+        run: tools/ci/host.sh no-backend-links
+      - run: tools/ci/host.sh fmt-hub-ota
+      - run: tools/ci/host.sh clippy-hub-ota
+      - run: tools/ci/host.sh clippy-hub-ota-nodefault
 
   # Every run (no firmware or workspace build): the docs, the API schema
   # and compatibility passport (they read the code and the docs), the board
@@ -154,65 +106,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: python3 -m unittest tools/test_docs_i18n_check.py
-      # Errors fail (a missing pair, header lines, broken links); a stale
-      # translation is a warning annotation (docs/TRANSLATING.md).
-      - run: python3 tools/docs_i18n_check.py
-      # Changelog fragments (changelog.d/, CONTRIBUTING.md): each one's format;
-      # CHANGELOG.md itself only changes in a release pull request.
-      - run: |
-          python3 -m unittest tools/test_changelog.py
-          python3 tools/changelog.py check
-      # The board registry (boards/, tools/boardc, RFC 0001): the compiler's
-      # tests, the registry valid (errors fail, warnings are listed), its
-      # JSON Schemas and hub-core's profile constants the generated ones.
+      - run: tools/ci/docs.sh i18n-check-tests
+      - run: tools/ci/docs.sh i18n-check
+      - run: tools/ci/docs.sh changelog
       - name: Board registry (boards/) and its compiler (tools/boardc)
-        run: |
-          cargo test -p hub-boardc
-          cargo fmt -p hub-boardc -- --check
-          cargo clippy -p hub-boardc --all-targets -- -D warnings
-          cargo run -q --bin boardc -- validate
-          cargo run -q --bin boardc -- schema --check
-          cargo run -q --bin boardc -- gen --check
+        run: tools/ci/docs.sh board-registry
       - name: S3 flashing helpers (partition offsets from the device's table)
-        run: python3 -m unittest discover -s tools/flow -p 'test_*.py'
+        run: tools/ci/docs.sh s3-flashing-helpers
       - name: CI job selection, firmware build selection, release image checks, size accounting, download retries, toolchain checksums, release manifest signing
-        # The signing round trips (tools/test_sign_manifest.py) must run here, never be skipped.
-        env:
-          ZRH_REQUIRE_ED25519: "1"
-        # One test file per line: parallel pull requests that add one merge without conflicts.
-        run: >-
-          python3 -m unittest
-          tools/test_check_iram_fn.py
-          tools/test_check_s31_placement.py
-          tools/test_ci_changes.py
-          tools/test_ci_retry_download.py
-          tools/test_ci_retry_registry.py
-          tools/test_firmware_artifact_diff.py
-          tools/test_hub_build.py
-          tools/test_make_otadata.py
-          tools/test_manifest_golden.py
-          tools/test_release_images.py
-          tools/test_release_notes.py
-          tools/test_sign_manifest.py
-          tools/test_size_report.py
-          tools/test_stack_check.py
-          tools/test_xtensa_install.py
+        run: tools/ci/docs.sh python-tools
       - name: Compatibility passport (docs/compatibility.md up to date), release gates, version-skew and fuzz status tools
-        run: python3 -m unittest tools/test_passport.py
-      # The schema's inventory and recorded session are compared by hub-app's
-      # tests in the host job (tests_api_schema, with hubctl's features).
+        run: tools/ci/docs.sh passport
       - name: WebSocket API schema (up to date with the code, the goldens valid, no breaking change since the last release; docs/api.md)
-        run: |
-          python3 -m unittest tools/test_api_schema.py
-          python3 tools/api_schema.py check
+        run: tools/ci/docs.sh api-schema
       - name: The setup access point's DHCP names the access point as its DNS (the hub firmwares build Wi-Fi with zrh_espapp::setup::wifi; EspWifi::new's router netif offers 8.8.8.8 and the captive DNS is never asked)
-        run: "! grep -rn 'EspWifi::new(' firmware/gateway firmware/hub firmware/espapp --include=*.rs"
-      # One JSON deserializer per type in the images (tools/firmware-clippy,
-      # hub-devices' job): the ESP-only crates (no host build, no tests) by their text.
+        run: tools/ci/docs.sh setup-ap-dns
       - name: The ESP-only crates read JSON with serde_json::from_slice only (no second reader)
-        run: |
-          if grep -rnE 'serde_json::(\{[^}]*)?\b(from_str|from_reader)\b' firmware/espapp/src firmware/hub/src firmware/gateway/src firmware/donglem/src firmware/slzb06/src; then exit 1; fi
+        run: tools/ci/docs.sh esp-json-reader
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)
@@ -224,59 +134,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: cargo fmt -p hub-coord -p hub-devices -p hub-vecmap -- --check
-      - run: cargo clippy -p hub-coord -p hub-devices --all-targets -- -D warnings
-      # The backends' contract suite (feature testkit, their dev-dependency).
-      - run: cargo clippy -p hub-coord --all-targets --features testkit -- -D warnings
-      # Without the bank reader (feature bank, off in the images without bank slots).
-      - run: cargo clippy -p hub-devices --no-default-features --all-targets -- -D warnings
-      # The images without PSRAM: device knowledge read from the records.
-      - run: cargo clippy -p hub-devices --all-targets --features cold-data -- -D warnings
-      - run: cargo clippy -p hub-vecmap --all-targets --all-features -- -D warnings
-      # One JSON deserializer per type in the images: tools/firmware-clippy.
+      - run: tools/ci/hub-devices.sh fmt
+      - run: tools/ci/hub-devices.sh clippy
+      - run: tools/ci/hub-devices.sh clippy-hub-coord-testkit
+      - run: tools/ci/hub-devices.sh clippy-hub-devices-nodefault
+      - run: tools/ci/hub-devices.sh clippy-hub-devices-cold-data
+      - run: tools/ci/hub-devices.sh clippy-hub-vecmap
       - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader)
-        run: |
-          CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods
-      - run: cargo test -p hub-vecmap --all-features
-      - run: cargo test -p hub-devices
-      - run: cargo test -p hub-devices --features advanced
-      # Every scenario with each device's interview knowledge out of RAM
-      # whenever its record holds it (feature cold-data, the images without
-      # PSRAM; docs/no-psram.md "Cold device data"): the same answers,
-      # events and records.
-      - run: HUB_COLD_STRESS=1 cargo test -p hub-devices --features advanced,cold-data
-      # As zrh-gw03: without the Lumi vibration sensors and cubes, whose
-      # definitions are then refused (feature no-lumi-motion).
-      - run: cargo test -p hub-devices --features cold-data,no-lumi-motion --lib templates
-      # ZRHP alone: no Zigbee device OTA, no remote radio, no JSON migration
-      # reader (as the lite edition and the 4 MB images: records of releases
-      # before 0.5.0 are kept unread; the no-default ZRHP runs above too),
-      # no health extras.
-      - run: cargo test -p hub-app --no-default-features --features zrhp
-      # As the lite edition: with the knowledge read from the records (the
-      # no-PSRAM heap bound, the registry's cold tests), and the app's
-      # suite (its baseline goldens included) with it out of RAM, on
-      # zrh-lite's ZRHP link (hub-ncp minimal-link: a window of 4).
-      - run: cargo test -p hub-app --no-default-features --features zrhp,cold-data,hub-ncp/minimal-link
-      - run: HUB_COLD_STRESS=1 cargo test -p hub-app --no-default-features --features zrhp,cold-data --lib
-      - run: cargo test -p hub-web --no-default-features
-      # Every variant's page and modules compressed again within their
-      # budgets: the same for every feature selection, so once (the runs
-      # below check their own embedded build).
-      - run: cargo test -p hub-web -- --ignored every_variant_fits_its_budgets
-      # The 4 MB S3 image's page: streamed OTA (Updates tab), no health extras.
-      - run: cargo test -p hub-web --features ota
+        run: tools/ci/hub-devices.sh firmware-json-reader
+      - run: tools/ci/hub-devices.sh test-hub-vecmap
+      - run: tools/ci/hub-devices.sh test-hub-devices
+      - run: tools/ci/hub-devices.sh test-hub-devices-advanced
+      - run: tools/ci/hub-devices.sh test-hub-devices-cold-stress
+      - run: tools/ci/hub-devices.sh test-hub-devices-cold-data-no-lumi-motion
+      - run: tools/ci/hub-devices.sh test-hub-app-nodefault-zrhp
+      - run: tools/ci/hub-devices.sh test-hub-app-lite
+      - run: tools/ci/hub-devices.sh test-hub-app-cold-stress
+      - run: tools/ci/hub-devices.sh test-hub-web-nodefault
+      - run: tools/ci/hub-devices.sh hub-web-budgets
+      - run: tools/ci/hub-devices.sh test-hub-web-ota
       - name: hub-app without `ota` links no hub-ota
-        run: "! cargo tree -p hub-app --no-default-features -e normal | grep -q ' hub-ota v'"
-      - run: cargo test -p hub-web --features advanced
-      # The gateway's page (zrh-donglem): advanced, OTA store, gateway cards, the health extras, the problem reports.
-      - run: cargo test -p hub-web --features advanced,ota-store,gateway,health-extras,report
-      # The lite edition's page (zrh-lite): streamed OTA, gateway cards, the TI radio's update, the health extras,
-      # no advanced console.
-      - run: cargo test -p hub-web --features ota,gateway,health-extras,ti-update
-      # The developer edition's pages (devtools: the ZCL console module always served), S3 and Dongle-M.
-      - run: cargo test -p hub-web --features dev,ota-store,report
-      - run: cargo test -p hub-web --features dev,ota-store,gateway,report
+        run: tools/ci/hub-devices.sh no-ota-links-no-hub-ota
+      - run: tools/ci/hub-devices.sh test-hub-web-advanced
+      - run: tools/ci/hub-devices.sh test-hub-web-gateway
+      - run: tools/ci/hub-devices.sh test-hub-web-lite
+      - run: tools/ci/hub-devices.sh test-hub-web-dev-s3
+      - run: tools/ci/hub-devices.sh test-hub-web-dev-gateway
 
   miri:
     name: Miri (hubdata views, leases and the held bytes they hand out)
@@ -290,15 +173,8 @@ jobs:
         with:
           toolchain: nightly-2026-08-01
           components: miri
-      # Stacked Borrows (Miri's default) and Tree Borrows: views of hubdata
-      # read while other regions are written (also from another thread), a
-      # compaction refused under a reader, owned and leased bytes.
       - name: hub-devices held bytes, hub-app hubdata views and local definitions
-        run: |
-          for flags in "" "-Zmiri-tree-borrows"; do
-            MIRIFLAGS="$flags" cargo miri test -p hub-devices --lib -- held
-            MIRIFLAGS="$flags" cargo miri test -p hub-app --no-default-features --lib -- catalog::data catalog::local
-          done
+        run: tools/ci/miri.sh miri
 
   hub-app-ezsp:
     name: hub-app on the EZSP backend (NcpNv ownership, the suite on both backends)
@@ -308,22 +184,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # ZRHP (default) and EZSP: tests_backends runs on both simulated NCPs.
-      - run: cargo test -p hub-app --features ezsp
-      # An EZSP image's app: no ZRHP code.
-      - run: cargo test -p hub-app --no-default-features --features ezsp
-      # The Dongle-M image's app: EZSP, the advanced console, the OTA store, the health extras, the full catalog.
-      - run: cargo test -p hub-app --no-default-features --features ezsp,advanced,ota-store,health-extras,catalog-full
-      # zrh-gw03's app (eWeLink ZB-GW03, the lite edition's EZSP image): EZSP, streamed OTA, the health
-      # extras, the devices' interview knowledge from their records (no PSRAM).
-      - run: cargo test -p hub-app --no-default-features --features ezsp,ota,cold-data,health-extras
+      - run: tools/ci/hub-app-ezsp.sh test-hub-app-ezsp
+      - run: tools/ci/hub-app-ezsp.sh test-hub-app-nodefault-ezsp
+      - run: tools/ci/hub-app-ezsp.sh test-donglem-app
+      - run: tools/ci/hub-app-ezsp.sh test-gw03-app
       - name: hub-app with EZSP only links no hub-ncp or zigbee-zrhp
-        run: |
-          deps=$(cargo tree -p hub-app --no-default-features --features ezsp -e normal --prefix none)
-          grep -q '^hub-ezsp ' <<<"$deps"
-          if grep -E '^(hub-ncp|zigbee-zrhp) ' <<<"$deps"; then exit 1; fi
+        run: tools/ci/hub-app-ezsp.sh ezsp-only-links
       - name: hubctl end to end on the EZSP backend
-        run: cargo test -p hubctl --test automations_e2e
+        run: tools/ci/hub-app-ezsp.sh hubctl-e2e
 
   hub-app-znp:
     name: hub-app on the ZNP backend (Z-Stack 3.x.0, the suite on every backend)
@@ -333,21 +201,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # ZRHP (default), EZSP and ZNP: tests_backends and the migration
-      # tests run on the three simulated NCPs, plus the ZNP backup/restore
-      # round trip and stick reset tests.
-      - run: cargo test -p hub-app --features ezsp,znp
-      # A ZNP image's app: no ZRHP or EZSP code.
-      - run: cargo test -p hub-app --no-default-features --features znp
-      - run: cargo test -p hub-app --no-default-features --features znp,advanced,ota-store
-      # zrh-gw90's app (AVATTO GW90-TI): ZNP, the OTA image store and the full
-      # catalog without PSRAM (tests_catalog_setup: its 1 920 KiB catalog window).
-      - run: cargo test -p hub-app --no-default-features --features znp,ota-store,catalog-full,cold-data,health-extras
+      - run: tools/ci/hub-app-znp.sh test-hub-app-ezsp-znp
+      - run: tools/ci/hub-app-znp.sh test-hub-app-nodefault-znp
+      - run: tools/ci/hub-app-znp.sh test-hub-app-nodefault-znp-advanced-ota-store
+      - run: tools/ci/hub-app-znp.sh test-gw90-app
       - name: hub-app with ZNP only links no hub-ncp, zigbee-zrhp or hub-ezsp
-        run: |
-          deps=$(cargo tree -p hub-app --no-default-features --features znp -e normal --prefix none)
-          grep -q '^hub-znp ' <<<"$deps"
-          if grep -E '^(hub-ncp|zigbee-zrhp|hub-ezsp) ' <<<"$deps"; then exit 1; fi
+        run: tools/ci/hub-app-znp.sh znp-only-links
 
   # docs/lite-edition.md "Retained RAM per device": the lite images' heap
   # per device on a 32-bit target (the classic ESP32's layouts), 30 devices
@@ -370,13 +229,7 @@ jobs:
           curl -sSfL "https://github.com/bytecodealliance/wasmtime/releases/download/$WASMTIME_VERSION/wasmtime-$WASMTIME_VERSION-x86_64-linux.tar.xz" | tar xJ
           echo "$PWD/wasmtime-$WASMTIME_VERSION-x86_64-linux" >>"$GITHUB_PATH"
       - name: Retained heap per device, each backend in a process of its own
-        env:
-          CARGO_TARGET_WASM32_WASIP1_THREADS_RUNNER: wasmtime run -W threads=y -S threads=y --
-        run: |
-          for b in znp ezsp zrhp; do
-            cargo test -p hub-app --no-default-features --features zrhp,znp,ezsp,ota,health-extras,cold-data,mem-bench \
-              --test lite_retained --target wasm32-wasip1-threads -- --exact "$b" --nocapture
-          done
+        run: tools/ci/lite-retained.sh retained-heap
 
   # tools/zrhp-skew/README.md: this commit's ZRHP host against the zigbee-rs
   # NCP of every pin (the previous release, the current candidate), each a
@@ -402,20 +255,15 @@ jobs:
           key: zrhp-skew-${{ steps.rustc.outputs.version }}-${{ hashFiles('tools/zrhp-skew/pins.json', 'tools/zrhp-skew/ncp/**') }}
           restore-keys: zrhp-skew-${{ steps.rustc.outputs.version }}-
       - name: The pinned NCPs
-        run: python3 tools/zrhp-skew/build-ncps.py
+        run: tools/ci/zrhp-skew.sh build-ncps
       - name: The host against every NCP
-        run: ZRHP_SKEW_NCPS=target/zrhp-skew/ncps.json cargo test -p hub-ncp --test zrhp_skew -- --ignored --nocapture
-      # zrh-lite's link (hub-ncp minimal-link: the minimal host's window of
-      # 4, spec 3.3) against the same NCPs.
+        run: tools/ci/zrhp-skew.sh skew
       - name: zrh-lite's host (minimal-link) against every NCP
         if: always()
-        run: ZRHP_SKEW_NCPS=target/zrhp-skew/ncps.json ZRHP_SKEW_REPORT=target/zrhp-skew/report-minimal-link.json cargo test -p hub-ncp --features minimal-link --test zrhp_skew -- --ignored --nocapture
+        run: tools/ci/zrhp-skew.sh skew-minimal-link
       - name: Report
         if: always()
-        run: |
-          python3 tools/zrhp-skew/report.py target/zrhp-skew/report.json | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "#### zrh-lite's host (minimal-link)" | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 tools/zrhp-skew/report.py target/zrhp-skew/report-minimal-link.json | tee -a "$GITHUB_STEP_SUMMARY"
+        run: tools/ci/zrhp-skew.sh report
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -437,31 +285,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: cargo fmt -p hub-host -p zigbee-rs-hub -- --check
-      - run: cargo clippy -p hub-host -p zigbee-rs-hub --no-deps --all-targets --all-features -- -D warnings
-      # Unit tests and the smoke test on this build (config, data directory,
-      # TCP radio link, ingress check; the daemon on its simulated radio).
-      - run: cargo test -p hub-host -p zigbee-rs-hub
+      - run: tools/ci/linux.sh fmt
+      - run: tools/ci/linux.sh clippy
+      - run: tools/ci/linux.sh test
       - name: Without the simulated radio (the MIPS builds')
-        run: cargo build -p zigbee-rs-hub --no-default-features && cargo build -p zigbee-rs-hub --no-default-features --features matter
+        run: tools/ci/linux.sh build-no-sim
       - name: Static musl binary (tools/build-linux.sh, as the release)
-        run: |
-          pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
-          tools/build-linux.sh x86_64 dist/bin/amd64/zigbee-rs-hub
-          file dist/bin/amd64/zigbee-rs-hub | tee /dev/stderr | grep -q "statically linked"
+        run: tools/ci/linux.sh static-musl-binary
       - name: Smoke test of the static binary (--radio sim, WebSocket API, hub/info, SIGTERM, restart)
-        run: ZRH_SMOKE_BIN="$PWD/dist/bin/amd64/zigbee-rs-hub" cargo test -p zigbee-rs-hub --test smoke
+        run: tools/ci/linux.sh smoke-static
       - name: Container image (linux/amd64, not pushed)
-        run: |
-          # The base image's pull retried on a registry failure (tools/ci-retry-registry.sh).
-          tools/ci-retry-registry.sh docker build -f firmware/linux/Dockerfile --build-arg VERSION=ci -t zigbee-rs-hub:ci dist
-          docker run --rm zigbee-rs-hub:ci --version
-          docker run --rm zigbee-rs-hub:ci --radio sim --check-config | grep -x "data_dir: /data"
-          # As an unprivileged user on a new named volume (docs/linux.md, Docker).
-          docker run -d --name zrh-user --user 1000:1000 -v zrh-ci-data:/data zigbee-rs-hub:ci --radio sim
-          for _ in $(seq 30); do docker exec zrh-user test -s /data/token && break; sleep 1; done
-          docker exec zrh-user test -s /data/token || { docker logs zrh-user; exit 1; }
-          docker rm -f zrh-user
+        run: tools/ci/linux.sh container-image
       - uses: actions/upload-artifact@v4
         with:
           name: zigbee-rs-hub-linux-x86_64
@@ -478,44 +312,22 @@ jobs:
       fail-fast: false
       matrix:
         arch: [aarch64, armv7, mips, mipsel]
+    env:
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Static musl binary (MIPS with a pinned nightly, -Zbuild-std, no simulated radio)
-        run: |
-          pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
-          tools/build-linux.sh ${{ matrix.arch }} dist/zigbee-rs-hub
-          file dist/zigbee-rs-hub
+        run: tools/ci/linux-cross.sh static-musl-binary
       # binfmt for arm64 and arm (tonistiigi/binfmt has no 32-bit MIPS: below).
       - uses: docker/setup-qemu-action@v3
         if: ${{ !startsWith(matrix.arch, 'mips') }}
         with:
           image: ${{ env.BINFMT_IMAGE }}
       - name: Smoke test under QEMU (aarch64, armv7; the simulated radio)
-        if: ${{ !startsWith(matrix.arch, 'mips') }}
-        run: ZRH_SMOKE_BIN="$PWD/dist/zigbee-rs-hub" cargo test -p zigbee-rs-hub --test smoke
+        run: tools/ci/linux-cross.sh smoke-qemu
       - name: Start and stop under QEMU (MIPS, a TCP radio that is not there)
-        if: ${{ startsWith(matrix.arch, 'mips') }}
-        run: |
-          set -euo pipefail
-          sudo apt-get update -q && sudo apt-get install -qy qemu-user >/dev/null
-          q=qemu-${{ matrix.arch }}
-          "$q" dist/zigbee-rs-hub --version
-          # Without the Matter bridge: its thread lists the interfaces (getifaddrs, rtnetlink), and
-          # qemu-user passes the runner kernel's newer link attributes to a big-endian guest
-          # unconverted ("Unknown host QEMU_IFLA type"), so musl reads swapped lengths and the
-          # binary faults at random (#383; mipsel, armv7, aarch64 and real MIPS hardware unaffected).
-          "$q" dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp --data-dir target/qemu-data --listen 127.0.0.1:18080 --matter false &
-          pid=$!
-          for _ in $(seq 120); do curl -sf -o /dev/null http://127.0.0.1:18080/ && break; sleep 0.5; done
-          if ! curl -sf -o /dev/null http://127.0.0.1:18080/; then
-            # Where it stopped: its last system calls.
-            timeout 20 "$q" -strace dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp --data-dir target/qemu-data2 --listen 127.0.0.1:18081 2>&1 | tail -60 || true
-            exit 1
-          fi
-          test -s target/qemu-data/token
-          kill -TERM "$pid"
-          wait "$pid"
+        run: tools/ci/linux-cross.sh mips-start-stop
       - uses: actions/upload-artifact@v4
         with:
           name: zigbee-rs-hub-linux-${{ matrix.arch }}
@@ -531,13 +343,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: cargo fmt -p zdef -p zdefc -p zdefc-wasm -- --check
-      - run: cargo clippy -p zdef -p zdefc -p zdefc-wasm --all-targets -- -D warnings
-      - run: cargo test -p zdef -p zdefc
+      - run: tools/ci/zdef.sh fmt
+      - run: tools/ci/zdef.sh clippy
+      - run: tools/ci/zdef.sh test
       - name: Examples check and size table
-        run: |
-          cargo run -q -p zdefc -- check definitions/examples
-          cargo run -q -p zdefc -- measure definitions/examples
+        run: tools/ci/zdef.sh examples
 
   zdef-nostd:
     name: zdef no_std (thumbv7em proxy, xtensa-esp32s3) + code size
@@ -550,27 +360,18 @@ jobs:
         with:
           targets: thumbv7em-none-eabihf
           components: llvm-tools
-      - run: cargo build -p zdef --release --target thumbv7em-none-eabihf
+      - run: tools/ci/zdef-nostd.sh build-thumbv7em
       - name: Feature subsets (hub configuration without software SHA-256 / miniz)
-        run: |
-          for f in "" bank sign "bank,sign" "bank,sign,miniz" "soft-sha256"; do
-            echo "features: [$f]"
-            cargo build -q -p zdef --release --target thumbv7em-none-eabihf --no-default-features --features "$f"
-          done
+        run: tools/ci/zdef-nostd.sh feature-subsets
       # espup's toolchain as esp-rs/xtensa-toolchain installs it, from the cache
       # (one entry for every job), retried downloads on a miss.
       - uses: ./.github/actions/xtensa-toolchain
         with:
           version: "1.97.0.0"
       - name: Build for xtensa-esp32s3 (hub target, Rust 1.97)
-        working-directory: crates/zdef
-        run: cargo +esp build --release --target xtensa-esp32s3-none-elf -Zbuild-std=core,alloc
+        run: tools/ci/zdef-nostd.sh build-xtensa-esp32s3
       - name: Code size per entry point
-        run: |
-          export PATH="$(dirname "$(find "$(rustc +stable --print sysroot)" -name llvm-size | head -1)"):$PATH"
-          XTENSA_GCC="$(find "$HOME/.rustup/toolchains/esp" -name xtensa-esp32s3-elf-gcc -type f | head -1)"
-          echo "xtensa gcc: $XTENSA_GCC"
-          XTENSA_GCC="$XTENSA_GCC" RUSTUP_TOOLCHAIN=stable tools/zdef-size/measure.sh
+        run: tools/ci/zdef-nostd.sh code-size
 
   zdefc-wasm:
     name: zdefc WebAssembly build
@@ -585,14 +386,9 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
-      - run: cargo build -p zdefc-wasm --profile wasm --target wasm32-unknown-unknown
+      - run: tools/ci/zdefc-wasm.sh build
       - name: wasm-bindgen, size, Node smoke test
-        run: |
-          wasm-bindgen --target nodejs --remove-name-section --remove-producers-section --out-dir target/zdefc-wasm-node target/wasm32-unknown-unknown/wasm/zdefc_wasm.wasm
-          wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir target/zdefc-wasm-web target/wasm32-unknown-unknown/wasm/zdefc_wasm.wasm
-          ls -l target/zdefc-wasm-web/zdefc_wasm_bg.wasm
-          echo "gzip: $(gzip -9 -c target/zdefc-wasm-web/zdefc_wasm_bg.wasm | wc -c) B"
-          node crates/zdefc-wasm/tests/smoke.js target/zdefc-wasm-node .
+        run: tools/ci/zdefc-wasm.sh bindgen-smoke
       - uses: actions/upload-artifact@v4
         with:
           name: zdefc-wasm
@@ -643,132 +439,42 @@ jobs:
             ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      # tools/ci-retry-download.sh: a build that failed on a download (not on the code) runs again.
       - name: Build tbr-bridge
-        working-directory: firmware/bridge
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target tbr-bridge tbr-bridge
+        run: tools/ci/firmware.sh build-tbr-bridge
       - name: Save ESP-IDF and its tools (installed by the build above)
         uses: ./.github/actions/esp-idf-cache
         with:
           mode: save
       - name: Build tbr-hub without the application (ZRHP host core only)
-        working-directory: firmware/hub
-        run: ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp
+        run: tools/ci/firmware.sh build-hub-zrhp-core
       - name: Build tbr-hub with esp-mqtt (option mqtt, the 8 MB images' client, without their other features; in no 4 MB image)
-        working-directory: firmware/hub
-        run: ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,mqtt
+        run: tools/ci/firmware.sh build-hub-mqtt
       - name: Build tbr-hub with the EZSP backend for a remote radio (option ezsp, in no image, about 190 KB more than the slots have left)
-        working-directory: firmware/hub
-        run: ../../tools/ci-retry-download.sh cargo build --release --features ezsp
+        run: tools/ci/firmware.sh build-hub-ezsp
       - name: Rust atomics without S32C1I (the target enables it; firmware/hub/.cargo/config.toml removes it)
-        run: |
-          default=$(rustc +esp --print cfg --target xtensa-esp32s3-espidf)
-          flagged=$(rustc +esp --print cfg --target xtensa-esp32s3-espidf -C target-feature=-s32c1i 2>/dev/null)
-          grep -qx 'target_feature="s32c1i"' <<<"$default"
-          if grep -qx 'target_feature="s32c1i"' <<<"$flagged"; then echo "-s32c1i did not remove the feature"; exit 1; fi
-          grep -q '"target-feature=-s32c1i"' firmware/hub/.cargo/config.toml
+        run: tools/ci/firmware.sh s32c1i-flag
       - name: Build tbr-hub (8 MB images with MQTT, the advanced console, Zigbee OTA with its image store and the 0.4.x JSON reader; the 8 MB developer edition, devtools, feature dev; 4 MB images with mqtt-lite, Zigbee OTA for streamed images, Rust logs up to Warn (log-warn), no remote radio, no JSON reader; quad and octal PSRAM) and the updater (zrh-safeboot)
-        # ZRH_SAVE_OWNERS: each 8 MB build's symbol owners next to its stashed ELF (target-8mb[-opi]/owners.json),
-        # before the 4 MB build rebuilds ESP-IDF in the same target dir (size records below).
-        env:
-          ZRH_SAVE_OWNERS: "1"
-        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh
+        run: tools/ci/firmware.sh build-images
       - name: Build tbr-hub with the remote radio on the 4 MB features (in no image; kept in target-4mb-rr/, measured against the 4 MB image below)
-        run: |
-          # target/ holds the 4 MB quad build: the same sdkconfig (firmware/hub/sdkconfig.4mb)
-          # needs no ESP-IDF rebuild. The 4 MB ELF goes back for the steps below.
-          elf=target/xtensa-esp32s3-espidf/release/tbr-hub
-          cp "$elf" target/tbr-hub-4mb.elf
-          # tbr-hub's defaults but the full catalog (catalog-full, measured below on its own).
-          (cd firmware/hub && ESP_IDF_SDKCONFIG_DEFAULTS="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.4mb;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults" \
-            ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,remote-radio,health-extras,mqtt-lite,log-warn,ota)
-          mkdir -p target-4mb-rr/xtensa-esp32s3-espidf/release
-          cp "$elf" target-4mb-rr/xtensa-esp32s3-espidf/release/
-          cp target/tbr-hub-4mb.elf "$elf"
-          ccache --show-stats
+        run: tools/ci/firmware.sh build-4mb-remote-radio
       - name: No S32C1I compare-and-set in the images' Rust code (every tbr-hub ELF a release packages, release-images.py --list-elfs)
-        run: |
-          od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
-          elfs=$(python3 tools/release-images.py --list-elfs --boards tbr)
-          echo "$elfs"
-          test "$(wc -l <<<"$elfs")" -ge 4
-          while read -r _ elf; do
-            echo "$elf:"; tools/check-s32c1i.sh "$od" "$elf"
-          done <<<"$elfs"
-      # The same application thread as the gateways' (hub_app::app::app_thread), 40 KiB here (firmware/hub).
+        run: tools/ci/firmware.sh s32c1i
       - name: Stacks of the images' tbr-hub ELFs (the main task with the hub's start, the app thread, the HTTP server)
-        run: |
-          od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
-          while read -r _ elf; do
-            echo "::group::$elf"; tools/check-hub-stacks.sh "$od" "$elf"; echo "::endgroup::"
-          done < <(python3 tools/release-images.py --list-elfs --boards tbr)
+        run: tools/ci/firmware.sh stacks
       - name: S32C1I check, positive control (Rust atomics built with S32C1I for xtensa-esp32s3 must fail it, each found)
-        run: |
-          cargo +esp rustc -q --release -Zbuild-std=core --target xtensa-esp32s3-none-elf --manifest-path tools/s32c1i-control/Cargo.toml --target-dir target/s32c1i-control -- --emit=obj -Zfunction-sections=no
-          od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
-          out=$(tools/check-s32c1i.sh "$od" target/s32c1i-control/xtensa-esp32s3-none-elf/release/deps/s32c1i_control-*.o) && rc=0 || rc=$?
-          echo "$out"
-          # Fails, and finds every one of the control's six atomics.
-          test "$rc" -eq 1
-          test "$(grep -c '^S32C1I compare-and-set in Rust' <<<"$out")" -eq 6
+        run: tools/ci/firmware.sh s32c1i-positive-control
       - name: App images (tbr-hub must fit the safeboot layouts' app slots, 4 MiB and 2 944 KiB; the updater the 4 MB table's 832 KiB slot)
-        run: |
-          pip install --quiet "esptool>=5,<6"
-          tools/make-app-image.sh release target/tbr-bridge-app.bin tbr-bridge
-          TARGET_DIR=target-8mb FLASH_SIZE=8MB MAX_APP_BYTES=4194304 tools/make-app-image.sh release target/tbr-hub-8mb-app.bin tbr-hub
-          TARGET_DIR=target-8mb-opi FLASH_SIZE=8MB MAX_APP_BYTES=4194304 tools/make-app-image.sh release target/tbr-hub-8mb-opi-app.bin tbr-hub
-          FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-app.bin tbr-hub
-          TARGET_DIR=target-opi FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-opi-app.bin tbr-hub
-          TARGET_DIR=target-safeboot FLASH_SIZE=4MB MAX_APP_BYTES=851968 tools/make-app-image.sh release target/zrh-safeboot-4mb.bin zrh-safeboot
-          # What the remote radio (feature remote-radio) would add to the 4 MB image.
-          TARGET_DIR=target-4mb-rr FLASH_SIZE=4MB tools/make-app-image.sh release target/tbr-hub-4mb-rr.bin tbr-hub
-          # No ESP-IDF error name table in the 4 MB images (firmware/hub/sdkconfig.4mb), the names in the 8 MB ones;
-          # every image wraps esp_err_to_name (zrh-espapp errname: a code without a name as hex).
-          for c in tbr-hub-4mb tbr-hub-4mb-opi; do grep -qx '# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set' "target/sdkconfig/$c.sdkconfig"; done
-          for c in tbr-hub-8mb tbr-hub-8mb-opi; do grep -qx 'CONFIG_ESP_ERR_TO_NAME_LOOKUP=y' "target/sdkconfig/$c.sdkconfig"; done
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
-          for d in target target-opi target-8mb target-8mb-opi; do
-            "$nm" "$d/xtensa-esp32s3-espidf/release/tbr-hub" | grep -q ' T __wrap_esp_err_to_name$' || { echo "$d: esp_err_to_name not wrapped"; exit 1; }
-          done
-          on=$(stat -c %s target/tbr-hub-4mb-rr.bin) off=$(stat -c %s target/tbr-hub-4mb-app.bin) sb=$(stat -c %s target/zrh-safeboot-4mb.bin)
-          echo "tbr-hub 4 MB image: $off bytes of 3014656 ($((3014656 - off)) free), $on with the remote radio (+$((on - off)) bytes)"
-          echo "zrh-safeboot: $sb bytes of 851968 ($((851968 - sb)) free)"
-      # Owners of C symbols: the 4 MB images' from their ESP-IDF build (target[-opi]/, built last), the 8 MB images'
-      # from the owners saved from their own build (target-8mb[-opi]/owners.json): the 4 MB sdkconfig leaves out
-      # components the 8 MB images link (esp-mqtt, the core dump writer, ...).
+        run: tools/ci/firmware.sh app-images
       - name: Size records of the 4 MB and 8 MB tbr-hub images (tools/size-report.py; the size summary against the base, job size-summary)
-        run: |
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
-          mkdir -p target/size
-          rec() {  # image, target dir, slot, owners (an ESP-IDF build dir or a saved owners file)
-            local image=$1 dir=$2 slot=$3 owners=$4
-            test -e "$owners"
-            echo "::group::$image"
-            PATH="$(dirname "$nm"):$PATH" python3 tools/size-report.py --top 60 "$dir/xtensa-esp32s3-espidf/release/tbr-hub" "$owners" \
-              --record "target/size/$image.json" --image "$image" --app-bin "target/$image-app.bin" --slot "$slot"
-            echo "::endgroup::"
-          }
-          idf() { ls -td "$1"/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build | head -1; }
-          rec tbr-hub-4mb target 3014656 "$(idf target)"
-          rec tbr-hub-4mb-opi target-opi 3014656 "$(idf target-opi)"
-          rec tbr-hub-8mb target-8mb 4194304 target-8mb/owners.json
-          rec tbr-hub-8mb-opi target-8mb-opi 4194304 target-8mb-opi/owners.json
+        run: tools/ci/firmware.sh size-records
       - uses: actions/upload-artifact@v4
         with:
           name: size-firmware
           path: target/size/
       - name: Partition tables (the 8 MB and 4 MB safeboot layouts)
-        run: |
-          tools/make-partition-table.sh firmware/hub/partitions-8mb.csv target/partitions-8mb.bin 8MB
-          tools/make-partition-table.sh firmware/hub/partitions-4mb.csv target/partitions-4mb.bin 4MB
+        run: tools/ci/firmware.sh partition-tables
       - name: Release images (dry run of hub-release.yml's assembly and version checks)
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards tbr --out target/release-dryrun
-          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
-          python3 tools/manifest-golden.py --check target/release-dryrun/release-manifest-full.json tools/golden/release-manifest-tbr.json
+        run: tools/ci/firmware.sh release-images
       - uses: actions/upload-artifact@v4
         with:
           name: firmware
@@ -786,30 +492,16 @@ jobs:
             target/xtensa-esp32s3-espidf/release/tbr-bridge
             target/xtensa-esp32s3-espidf/release/tbr-hub
             target-safeboot/xtensa-esp32s3-espidf/release/zrh-safeboot
-      # Last (it builds the 4 MB ELFs again): the full catalog's code (hub-app catalog-full: bank slots, web
-      # tools) is left out of the 4 MB images, whose hubdata has neither; the same images with it, side by side.
       - name: What the full catalog (catalog-full, in no 4 MB image) would add to the 4 MB images, quad and octal
-        run: |
-          quad=$(tools/catalog-full-size.sh tbr-hub-4mb-quad)
-          octal=$(tools/catalog-full-size.sh tbr-hub-4mb-octal)
-          {
-            echo "### The full catalog's code in the 4 MB S3 images (left out: no bank slots, no web tools)"
-            echo
-            echo "| Image | App image (shipped) | With catalog-full | Difference | .flash.text + .flash.rodata |"
-            echo "|---|---:|---:|---:|---:|"
-            echo "$quad"
-            echo "$octal"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+        run: tools/ci/firmware.sh catalog-full-size
 
   s31hub:
     name: zrh-s31hub firmware (ESP32-S31, ESP-IDF v6.1.1, in-process zigbee-rs NCP; docs/esp32-s31.md)
     needs: changes
     if: needs.changes.outputs.s31hub == 'true'
     runs-on: ubuntu-latest
-    env:
-      # Bindings with espup's libclang (~/.espup/esp-clang, restored with the
-      # toolchain below), not ESP-IDF's esp-clang: 1.7 GB less in the cache.
-      ESP_IDF_INSTALL_CLANG: "false"
+    # ESP_IDF_INSTALL_CLANG=false (tools/ci/s31hub.sh): bindings with espup's
+    # libclang (~/.espup/esp-clang, restored with the toolchain below).
     # The Actions cache is shared by every job and holds about 10 GB (about
     # 9.9 GB used before this job). This job adds two entries, saved from
     # main only (pull requests restore them, save nothing):
@@ -855,8 +547,7 @@ jobs:
           key: s31hub-target-${{ hashFiles('firmware/s31hub/Cargo.lock', 'firmware/s31hub/components_esp32s31.lock', 'firmware/s31hub/sdkconfig.defaults', 'firmware/s31hub/partitions.csv', 'firmware/s31hub/rust-toolchain.toml', 'firmware/s31hub/.cargo/config.toml') }}
           restore-keys: s31hub-target-
       - name: Build zrh-s31hub (its own workspace and Cargo.lock)
-        working-directory: firmware/s31hub
-        run: ../../tools/ci-retry-download.sh cargo build --release
+        run: tools/ci/s31hub.sh build
       - name: Save ESP-IDF v6.1.1 and its tools (main only)
         if: github.ref == 'refs/heads/main'
         uses: ./.github/actions/esp-idf-cache
@@ -870,31 +561,11 @@ jobs:
           path: firmware/s31hub/target
           key: ${{ steps.target.outputs.cache-primary-key }}
       - name: zrh-s31hub fmt and clippy (with and without the Wi-Fi station)
-        working-directory: firmware/s31hub
-        run: |
-          cargo fmt --check
-          cargo clippy --release -- -D warnings
-          cargo clippy --release --no-default-features -- -D warnings
+        run: tools/ci/s31hub.sh fmt-clippy
       - name: App image (must fit the 6 MiB app slot), partition table (16 MB, the build's own), static RAM
-        run: |
-          mkdir -p target
-          py=$(ls -d "$PWD"/firmware/s31hub/.embuild/espressif/python_env/*/bin/python | head -1)
-          CHIP=esp32s31 TARGET_DIR=firmware/s31hub/target FLASH_SIZE=16MB MAX_APP_BYTES=6291456 ESPTOOL="$py -m esptool" \
-            tools/make-app-image.sh release target/zrh-s31hub-app.bin zrh-s31hub
-          EMBUILD=firmware/s31hub/.embuild tools/make-partition-table.sh firmware/s31hub/partitions.csv target/partitions-s31-16mb.bin 16MB
-          # The ESP-IDF build's table is partitions.csv's (CONFIG_PARTITION_TABLE_CUSTOM), byte for byte.
-          cmp target/partitions-s31-16mb.bin firmware/s31hub/target/riscv32imafc-esp-espidf/release/build/esp-idf-sys-*/out/build/partition_table/partition-table.bin
-          size="$(find firmware/s31hub/.embuild/espressif/tools -name riscv32-esp-elf-size -type f | head -1)"
-          "$size" -A firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub | grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)|rtc_noinit|ext_ram\.bss) "
-      # The in-process NCP's memory placement in the linked image: the
-      # 802.15.4 driver callbacks in IRAM touching only internal data, their
-      # state in internal SRAM, the NCP's composed objects in PSRAM
-      # (zigbee-rs's tools/check-idf-radio-iram.sh checks the crate's object
-      # code; this the image).
+        run: tools/ci/s31hub.sh app-image
       - name: zrh-s31hub memory placement (radio ISR path internal, NCP state in PSRAM)
-        run: |
-          tools="$(dirname "$(find firmware/s31hub/.embuild/espressif/tools -name riscv32-esp-elf-nm -type f | head -1)")"
-          tools/check-s31-placement.py "$tools" firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub | tee -a "$GITHUB_STEP_SUMMARY"
+        run: tools/ci/s31hub.sh placement
       - uses: actions/upload-artifact@v4
         with:
           name: s31hub-firmware
@@ -933,86 +604,41 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
       - name: Rust atomics without S32C1I (the target enables it; firmware/donglem/.cargo/config.toml removes it)
-        run: |
-          default=$(rustc +esp --print cfg --target xtensa-esp32-espidf)
-          flagged=$(rustc +esp --print cfg --target xtensa-esp32-espidf -C target-feature=-s32c1i 2>/dev/null)
-          grep -qx 'target_feature="s32c1i"' <<<"$default"
-          if grep -qx 'target_feature="s32c1i"' <<<"$flagged"; then echo "-s32c1i did not remove the feature"; exit 1; fi
-          grep -q '"target-feature=-s32c1i"' firmware/donglem/.cargo/config.toml
+        run: tools/ci/donglem.sh s32c1i-flag
       - name: Build zrh-donglem developer edition (devtools, feature dev; kept in target-devtools/, where release-images.py reads it)
-        run: |
-          (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --features dev)
-          tools/save-sdkconfig.sh target zrh-donglem zrh-donglem-devtools
-          mkdir -p target-devtools/xtensa-esp32-espidf/release
-          cp target/xtensa-esp32-espidf/release/zrh-donglem target-devtools/xtensa-esp32-espidf/release/
+        run: tools/ci/donglem.sh build-devtools
       - name: Save ESP-IDF and its tools (installed by the build above)
         uses: ./.github/actions/esp-idf-cache
         with:
           mode: save
-      # Each ELF right after its build (the next build replaces it).
       - name: No S32C1I compare-and-set in the developer edition's Rust code
-        run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
-      # 0.5.0 overflowed the main task's 8 KiB starting the hub on EZSP.
+        run: tools/ci/donglem.sh s32c1i-devtools
       - name: Stacks of the developer edition (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers, the network thread, the HTTP server)
-        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem psram
+        run: tools/ci/donglem.sh stacks-devtools
       - name: Build zrh-donglem
-        working-directory: firmware/donglem
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target zrh-donglem zrh-donglem
+        run: tools/ci/donglem.sh build
       - name: No S32C1I compare-and-set in Rust code (attributed through the line table and the symbol name)
-        run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
+        run: tools/ci/donglem.sh s32c1i
       - name: Stacks (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers, the network thread, the HTTP server)
-        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem psram
+        run: tools/ci/donglem.sh stacks
       - name: S32C1I check, positive control (Rust atomics built with S32C1I for xtensa-esp32 must fail it, each found)
-        run: |
-          cargo +esp rustc -q --release -Zbuild-std=core --target xtensa-esp32-none-elf --manifest-path tools/s32c1i-control/Cargo.toml --target-dir target/s32c1i-control -- --emit=obj -Zfunction-sections=no
-          od="$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)"
-          out=$(tools/check-s32c1i.sh "$od" target/s32c1i-control/xtensa-esp32-none-elf/release/deps/s32c1i_control-*.o) && rc=0 || rc=$?
-          echo "$out"
-          # Fails, and finds every one of the control's six atomics.
-          test "$rc" -eq 1
-          test "$(grep -c '^S32C1I compare-and-set in Rust' <<<"$out")" -eq 6
+        run: tools/ci/donglem.sh s32c1i-positive-control
       - name: The API token reads the RNG with an entropy source (bootloader_random_enable/disable linked; the classic ESP32 has none without the radio)
-        run: |
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
-          syms=$("$nm" target/xtensa-esp32-espidf/release/zrh-donglem)
-          grep -q " T bootloader_random_enable$" <<<"$syms"
-          grep -q " T bootloader_random_disable$" <<<"$syms"
+        run: tools/ci/donglem.sh rng-entropy
       - name: App image (DIO 40 MHz, chip v3.0+; must fit the 6 MiB ota_1 slot of SONOFF's stock table)
-        run: |
-          pip install --quiet "esptool>=5,<6"
-          CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MIN_REV_FULL=300 MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-donglem-app.bin zrh-donglem
-          # The self-update (firmware/end) selects zrh-donglem images only.
-          esptool --chip esp32 image-info target/zrh-donglem-app.bin | grep -q "App version: zrh-donglem-"
-          # The built-in examples: loaded with its PSRAM (hub-app examples).
-          (cd firmware/donglem && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'
+        run: tools/ci/donglem.sh app-image
       - name: Size record of zrh-donglem (tools/size-report.py; the size summary against the base, job size-summary)
-        run: |
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
-          mkdir -p target/size
-          PATH="$(dirname "$nm"):$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 target/xtensa-esp32-espidf/release/zrh-donglem \
-              --record target/size/zrh-donglem.json --image zrh-donglem --app-bin target/zrh-donglem-app.bin --slot 6291456
+        run: tools/ci/donglem.sh size-record
       - uses: actions/upload-artifact@v4
         with:
           name: size-donglem
           path: target/size/
       - name: Partition table identical to SONOFF's stock one, otadata sector selecting ota_1
-        run: |
-          tools/make-partition-table.sh firmware/donglem/partitions.csv target/partitions-donglem.bin 16MB
-          echo "639d27a0418b260e0242fa6d4c93514bf5273c2ffd22f6229066ebac21f3ca66  target/partitions-donglem.bin" | sha256sum -c
-          python3 tools/make-otadata.py --seq 2 -o target/otadata-donglem-ota1.bin
+        run: tools/ci/donglem.sh partition-table
       - name: Release images (dry run of hub-release.yml's Dongle Max assets and version checks)
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards donglem --out target/release-dryrun
-          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
-          python3 tools/manifest-golden.py --check target/release-dryrun/release-manifest-full.json tools/golden/release-manifest-donglem.json
+        run: tools/ci/donglem.sh release-images
       - name: Static RAM (internal DRAM/IRAM)
-        run: |
-          size="$(find .embuild/espressif/tools -name xtensa-esp32-elf-size -type f | head -1)"
-          "$size" -A target/xtensa-esp32-espidf/release/zrh-donglem | grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) "
+        run: tools/ci/donglem.sh static-ram
       - uses: actions/upload-artifact@v4
         with:
           name: donglem-firmware
@@ -1023,20 +649,10 @@ jobs:
             target/otadata-donglem-ota1.bin
             target/release-dryrun/
             target/xtensa-esp32-espidf/release/zrh-donglem
-      # After the upload: this build replaces the ELF.
       - name: zrh-donglem with the ZNP backend (feature znp, in no image; what a TI board's image adds)
-        run: |
-          size="$(find .embuild/espressif/tools -name xtensa-esp32-elf-size -type f | head -1)"
-          before=$("$size" -A target/xtensa-esp32-espidf/release/zrh-donglem | awk '/^\.flash\.(text|rodata) /{s+=$2} END{print s}')
-          (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --features znp)
-          after=$("$size" -A target/xtensa-esp32-espidf/release/zrh-donglem | awk '/^\.flash\.(text|rodata) /{s+=$2} END{print s}')
-          echo "flash text+rodata: $before without znp, $after with (+$((after - before)) bytes)"
+        run: tools/ci/donglem.sh with-znp
       - name: zrh-donglem without the remote radio (--no-default-features; in no image; what the feature remote-radio adds)
-        run: |
-          (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --no-default-features)
-          CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MIN_REV_FULL=300 MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-donglem-lite.bin zrh-donglem
-          on=$(stat -c %s target/zrh-donglem-app.bin) off=$(stat -c %s target/zrh-donglem-lite.bin)
-          echo "zrh-donglem image: $on bytes, $off without the remote radio (+$((on - off)) bytes)"
+        run: tools/ci/donglem.sh without-remote-radio
 
   slzb06:
     name: zrh-slzb06 firmware (SMLIGHT SLZB-06, classic ESP32 without PSRAM; untested board profile)
@@ -1067,50 +683,25 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
       - name: Build zrh-slzb06 (the no-PSRAM profile)
-        working-directory: firmware/slzb06
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target zrh-slzb06 zrh-slzb06
+        run: tools/ci/slzb06.sh build
       - name: Save ESP-IDF and its tools (installed by the build above)
         uses: ./.github/actions/esp-idf-cache
         with:
           mode: save
       - name: Built without PSRAM support (no-PSRAM profile), keeping S32C1I (atomic on internal RAM)
-        run: |
-          cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in the no-PSRAM image"; exit 1; fi
-          if grep -q 'target-feature=-s32c1i' firmware/slzb06/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
-          # No built-in examples (hub-app examples): never loaded without PSRAM.
-          if (cd firmware/slzb06 && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'; then echo "examples in firmware/slzb06"; exit 1; fi
+        run: tools/ci/slzb06.sh no-psram
       - name: Stacks (the main task, the hub's start thread with the backends' coordinator start, the app thread, the backends' workers, the network thread, the HTTP server)
-        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-slzb06 no-psram
+        run: tools/ci/slzb06.sh stacks
       - name: App image (DIO 40 MHz; must fit the 6 MiB A/B slots), partition table, bootloader, full flash image
-        run: |
-          pip install --quiet "esptool>=5,<6"
-          CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-slzb06-app.bin zrh-slzb06
-          # The self-update (firmware/end) takes images of the running family.
-          esptool --chip esp32 image-info target/zrh-slzb06-app.bin | grep -q "App version: zrh-slzb06-"
-          tools/make-partition-table.sh firmware/slzb06/partitions.csv target/partitions-slzb06.bin 16MB
-          boot="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin | head -1)"
-          cp "$boot" target/bootloader-slzb06.bin
-          # Blank otadata: the bootloader starts ota_0.
-          esptool --chip esp32 merge-bin -o target/zrh-slzb06-full.bin --flash-mode dio --flash-freq 40m --flash-size 16MB \
-            0x1000 target/bootloader-slzb06.bin 0x8000 target/partitions-slzb06.bin 0x20000 target/zrh-slzb06-app.bin
+        run: tools/ci/slzb06.sh app-image
       - name: Size record of zrh-slzb06 (tools/size-report.py; the size summary against the base, job size-summary)
-        run: |
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
-          mkdir -p target/size
-          PATH="$(dirname "$nm"):$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 target/xtensa-esp32-espidf/release/zrh-slzb06 \
-              --record target/size/zrh-slzb06.json --image zrh-slzb06 --app-bin target/zrh-slzb06-app.bin --slot 6291456
+        run: tools/ci/slzb06.sh size-record
       - uses: actions/upload-artifact@v4
         with:
           name: size-slzb06
           path: target/size/
       - name: Static RAM (internal DRAM/IRAM)
-        run: |
-          size="$(find .embuild/espressif/tools -name xtensa-esp32-elf-size -type f | head -1)"
-          "$size" -A target/xtensa-esp32-espidf/release/zrh-slzb06 | grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) "
+        run: tools/ci/slzb06.sh static-ram
       - uses: actions/upload-artifact@v4
         with:
           name: slzb06-firmware
@@ -1121,17 +712,10 @@ jobs:
             target/partitions-slzb06.bin
             target/bootloader-slzb06.bin
             target/xtensa-esp32-espidf/release/zrh-slzb06
-      # After the upload: this build replaces the ELF.
       - name: zrh-slzb06 with the remote radio (feature remote-radio, in no image; what it adds)
-        run: |
-          (cd firmware/slzb06 && ../../tools/ci-retry-download.sh cargo build --release --features remote-radio)
-          CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-slzb06-radio.bin zrh-slzb06
-          off=$(stat -c %s target/zrh-slzb06-app.bin) on=$(stat -c %s target/zrh-slzb06-radio.bin)
-          echo "zrh-slzb06 image: $off bytes, $on with the remote radio (+$((on - off)) bytes)"
-      # Its stacks too: the remote radio's ZRHP driver builds its link by
-      # value (tools/zrhp-stacks.sh checks it at BUILT_LINK_STACK).
+        run: tools/ci/slzb06.sh with-remote-radio
       - name: Stacks of zrh-slzb06 with the remote radio
-        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-slzb06 no-psram
+        run: tools/ci/slzb06.sh stacks-remote-radio
 
   lite:
     name: zrh-lite, zrh-lite-znp and their updater (lite edition, 4 MB classic ESP32 without PSRAM; HMG-01 Plus, untested board profile), with zrh-tipoe (LilyGO T-Internet-POE, not released)
@@ -1161,163 +745,28 @@ jobs:
             ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      # One variant after the other (they share the ESP-IDF build and differ
-      # only in the image name there): zrh-lite with the ZRHP backend (the
-      # zigbee-rs NCP on the radio), zrh-lite-znp with the ZNP backend (TI's
-      # Z-Stack on the radio).
       - name: Build zrh-lite (ZRHP)
-        working-directory: firmware/lite
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target zrh-lite zrh-lite
+        run: tools/ci/lite.sh build-lite
       - name: Build zrh-lite-znp (ZNP)
-        working-directory: firmware/lite-znp
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target zrh-lite-znp zrh-lite-znp
+        run: tools/ci/lite.sh build-lite-znp
       - name: Stacks of zrh-lite and zrh-lite-znp (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker, the network thread, the HTTP server)
-        run: |
-          od="$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)"
-          for v in zrh-lite zrh-lite-znp; do
-            echo "::group::$v"; tools/check-gateway-stacks.sh "$od" "target/xtensa-esp32-espidf/release/$v" lite; echo "::endgroup::"
-          done
-      # firmware/safeboot with the feature board-tipoe (the T-Internet-POE's profile, zrh-tipoe- images for
-      # 4 MB), kept in target-safeboot-tipoe/; before safeboot-lite, whose ELF stays in target-safeboot/.
+        run: tools/ci/lite.sh stacks
       - name: Build zrh-tipoe's updater (zrh-safeboot for the T-Internet-POE)
-        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-tipoe
-      # firmware/safeboot for xtensa-esp32-espidf (target-safeboot/): LAN8720 with the HMG-01 Plus's
-      # pins (hub_core::profile::HMG01_PLUS) and the Wi-Fi station.
+        run: tools/ci/lite.sh build-tipoe-updater
       - name: Build the updater for the classic ESP32 (zrh-safeboot, the lite safeboot table's factory slot)
-        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-lite
+        run: tools/ci/lite.sh build-updater
       - name: Save ESP-IDF and its tools (installed by the builds above)
         uses: ./.github/actions/esp-idf-cache
         with:
           mode: save
-      # Each: no PSRAM, no TLS, no EZSP, MQTT or remote radio, only its own
-      # backend, a bootloader with app rollback; the app image (DIO 40 MHz,
-      # 4 MB) within the 2 880 KiB app slot of the safeboot layout and the
-      # updater within its 896 KiB factory slot (size gates); size by owner.
       - name: Check and size zrh-lite (ZRHP), zrh-lite-znp (ZNP) and the updater
-        run: |
-          # No JSON migration reader of pre-0.5.0 device records (gateway
-          # feature json-migration, in the 16 MB images' defaults only), no
-          # built-in examples (hub-app examples: never loaded without PSRAM).
-          for d in lite lite-znp; do
-            for f in json-migration examples; do
-              if (cd "firmware/$d" && cargo tree -e features -i hub-app) | grep -q "hub-app feature \"$f\""; then
-                echo "$f in firmware/$d"; exit 1
-              fi
-            done
-          done
-          pip install --quiet "esptool>=5,<6"
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
-          tools="$(dirname "$nm")"
-          # 0.5.0's interim table still builds (boards installed with it run newer images).
-          tools/make-partition-table.sh firmware/lite/partitions.csv target/partitions-lite-interim.bin 4MB
-          # The ESP-IDF configuration both were built with.
-          cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in the lite images"; exit 1; fi
-          grep -qx 'CONFIG_MBEDTLS_TLS_DISABLED=y' "$cfg"
-          grep -qx 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"' "$cfg"
-          grep -qx 'CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y' "$cfg"
-          # The updater in the lite table's 896 KiB factory slot.
-          TARGET_DIR=target-safeboot CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-lite.bin zrh-safeboot
-          # Its static DRAM, taken from the heap its online install runs on.
-          tools/check-safeboot-ram.sh target-safeboot/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-lite
-          sb=$(stat -c %s target/zrh-safeboot-lite.bin)
-          echo "zrh-safeboot (lite): $sb bytes of 917504 ($((917504 - sb)) free)"
-          for v in zrh-lite zrh-lite-znp; do
-            echo "::group::$v"
-            elf="target/xtensa-esp32-espidf/release/$v"
-            syms=$("$nm" -C "$elf")
-            case $v in
-              zrh-lite) own='hub_ncp::'; other='hub_znp::' ;;
-              zrh-lite-znp) own='hub_znp::'; other='hub_ncp:: zigbee_zrhp::' ;;
-            esac
-            for s in mbedtls_ssl_handshake esp_mqtt_client_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' $other; do
-              if grep -q "$s" <<<"$syms"; then echo "$s linked into $v"; exit 1; fi
-            done
-            grep -q "$own" <<<"$syms" || { echo "$v has no $own"; exit 1; }
-            grep -q ' T __wrap_esp_err_to_name$' <<<"$syms" || { echo "$v: esp_err_to_name not wrapped"; exit 1; }
-            CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=2949120 tools/make-app-image.sh release "target/$v-app.bin" "$v"
-            esptool --chip esp32 image-info "target/$v-app.bin" | grep -q "App version: $v-[0-9]"
-            mkdir -p target/size
-            PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-              python3 tools/size-report.py --top 60 "$elf" \
-                --record "target/size/$v.json" --image "$v" --app-bin "target/$v-app.bin" --slot 2949120 > "target/$v-size.txt"
-            "$tools/xtensa-esp32-elf-size" -A "$elf" > "target/$v-sections.txt"
-            cp "$elf" "target/$v.elf"
-            echo "::endgroup::"
-          done
-      # hub-release.yml's lite assembly: per image the full flash image (bootloader, table, otadata,
-      # the updater, the app; padded to 4 MB) and the app, the shared parts, their manifest entries.
+        run: tools/ci/lite.sh check-size
       - name: Release images of the lite edition (dry run)
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          # The registry's target dir (target-lite/, boards/images): this job builds into target/.
-          rm -rf target-lite && ln -s target target-lite
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards lite --out target/release-dryrun-lite
-          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
-          python3 tools/manifest-golden.py --check target/release-dryrun-lite/release-manifest-full.json tools/golden/release-manifest-lite.json
-          ls -l target/release-dryrun-lite
-      # zrh-lite-znp on the LilyGO T-Internet-POE's profile, after the lite release dry run: its build
-      # reuses the lite ESP-IDF build directory, whose sdkconfig then names zrh-tipoe.
+        run: tools/ci/lite.sh release-images
       - name: Build zrh-tipoe (ZNP, LilyGO T-Internet-POE)
-        working-directory: firmware/tipoe
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target zrh-tipoe zrh-tipoe
-      # Its stacks, the lite checks (no PSRAM, no TLS, no EZSP, MQTT, remote radio or ZRHP host; the ZNP
-      # backend), the app within the 2 880 KiB slot, its updater within its 896 KiB slot, the size record;
-      # then the full flash image for a first install over UART0 (docs/lilygo-t-eth.md): the lite table's
-      # bootloader (built with the app), the table, the otadata that selects ota_0, its updater, the app;
-      # padded to 4 MB.
+        run: tools/ci/lite.sh build-tipoe
       - name: Check and size zrh-tipoe and its updater; its full flash image (zrh-tipoe-full.bin)
-        run: |
-          od="$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)"
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
-          tools="$(dirname "$nm")"
-          elf=target/xtensa-esp32-espidf/release/zrh-tipoe
-          tools/check-gateway-stacks.sh "$od" "$elf" lite
-          for f in json-migration examples; do
-            if (cd firmware/tipoe && cargo tree -e features -i hub-app) | grep -q "hub-app feature \"$f\""; then
-              echo "$f in firmware/tipoe"; exit 1
-            fi
-          done
-          cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          grep -q '^CONFIG_APP_PROJECT_VER="zrh-tipoe-' "$cfg"
-          if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in zrh-tipoe"; exit 1; fi
-          grep -qx 'CONFIG_MBEDTLS_TLS_DISABLED=y' "$cfg"
-          grep -qx 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"' "$cfg"
-          grep -qx 'CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y' "$cfg"
-          syms=$("$nm" -C "$elf")
-          for s in mbedtls_ssl_handshake esp_mqtt_client_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::'; do
-            if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-tipoe"; exit 1; fi
-          done
-          grep -q 'hub_znp::' <<<"$syms"
-          CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=2949120 tools/make-app-image.sh release target/zrh-tipoe-app.bin zrh-tipoe
-          esptool --chip esp32 image-info target/zrh-tipoe-app.bin | grep -q "App version: zrh-tipoe-[0-9]"
-          TARGET_DIR=target-safeboot-tipoe CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-tipoe.bin zrh-safeboot
-          tools/check-safeboot-ram.sh target-safeboot-tipoe/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-tipoe
-          mkdir -p target/size
-          PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" \
-              --record target/size/zrh-tipoe.json --image zrh-tipoe --app-bin target/zrh-tipoe-app.bin --slot 2949120 > target/zrh-tipoe-size.txt
-          cp "$elf" target/zrh-tipoe.elf
-          boot="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin | head -1)"
-          cp "$boot" target/bootloader-tipoe.bin
-          tools/make-partition-table.sh firmware/lite/partitions-safeboot.csv target/partitions-tipoe.bin 4MB
-          python3 tools/make-otadata.py --seq 1 --ota-slots 1 -o target/otadata-tipoe.bin
-          esptool --chip esp32 merge-bin -o target/zrh-tipoe-full.bin --flash-mode dio --flash-freq 40m --flash-size 4MB --pad-to-size 4MB \
-            0x1000 target/bootloader-tipoe.bin 0x8000 target/partitions-tipoe.bin 0xE000 target/otadata-tipoe.bin \
-            0x10000 target/zrh-safeboot-tipoe.bin 0xF0000 target/zrh-tipoe-app.bin
-          test "$(stat -c %s target/zrh-tipoe-full.bin)" = 4194304
-          app=$(stat -c %s target/zrh-tipoe-app.bin) sb=$(stat -c %s target/zrh-safeboot-tipoe.bin)
-          {
-            echo "### zrh-tipoe (LilyGO T-Internet-POE, not released)"
-            echo
-            echo "App image $app B ($((2949120 - app)) left in the 2 880 KiB slot); its updater (board-tipoe) $sb B ($((917504 - sb)) left in 896 KiB)."
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+        run: tools/ci/lite.sh check-size-tipoe
       - uses: actions/upload-artifact@v4
         with:
           name: tipoe-firmware
@@ -1331,33 +780,7 @@ jobs:
             target/zrh-tipoe-size.txt
             target/zrh-tipoe.elf
       - name: zrh-lite (ZRHP) and zrh-lite-znp (ZNP) side by side
-        run: |
-          app() { stat -c %s "target/$1-app.bin"; }
-          # Flash code + rodata of the crates named.
-          own() { awk -v o=" $2 " 'BEGIN{n=split(o,a," ");for(i=1;i<=n;i++)w[a[i]]=1} $1=="rust" && ($2 in w) {t+=$3+$4} END {print t+0}' "target/$1-size.txt"; }
-          sec() { awk -v s="$2" '$1==s {print $2}' "target/$1-sections.txt"; }
-          ram() { echo $(( $(sec "$1" .dram0.data) + $(sec "$1" .dram0.bss) )); }
-          row() { echo "| $1 | $2 | $3 | $(( $3 - $2 )) |"; }
-          {
-            echo "### Lite edition: ZRHP vs ZNP"
-            echo
-            echo "| Bytes | zrh-lite (ZRHP) | zrh-lite-znp (ZNP) | ZNP - ZRHP |"
-            echo "|---|---:|---:|---:|"
-            row "App image" "$(app zrh-lite)" "$(app zrh-lite-znp)"
-            row "Left in the 2 880 KiB slot" "$((2949120 - $(app zrh-lite)))" "$((2949120 - $(app zrh-lite-znp)))"
-            row "Backend host (hub_ncp + zigbee_zrhp / hub_znp), code + rodata" "$(own zrh-lite 'hub_ncp zigbee_zrhp')" "$(own zrh-lite-znp hub_znp)"
-            row "hub_app (on its backend), code + rodata" "$(own zrh-lite hub_app)" "$(own zrh-lite-znp hub_app)"
-            row "hub_coord, code + rodata" "$(own zrh-lite hub_coord)" "$(own zrh-lite-znp hub_coord)"
-            row "Static internal DRAM (.dram0.data + .bss)" "$(ram zrh-lite)" "$(ram zrh-lite-znp)"
-            row "IRAM (.iram0.text)" "$(sec zrh-lite .iram0.text)" "$(sec zrh-lite-znp .iram0.text)"
-            sb=$(stat -c %s target/zrh-safeboot-lite.bin)
-            echo
-            echo "Their updater (zrh-safeboot for the classic ESP32): $sb bytes, $((917504 - sb)) left in the 896 KiB factory slot."
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          for v in zrh-lite zrh-lite-znp; do
-            echo "== $v: size by owner (top 60)"; cat "target/$v-size.txt"
-            grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) " "target/$v-sections.txt"
-          done
+        run: tools/ci/lite.sh side-by-side
       - uses: actions/upload-artifact@v4
         with:
           name: size-lite
@@ -1372,20 +795,8 @@ jobs:
             target/zrh-lite-znp-size.txt
             target/zrh-lite.elf
             target/zrh-lite-znp.elf
-      # Last (it builds the ELFs again): the full catalog's code (hub-app catalog-full: bank slots, web tools)
-      # is left out of the lite images, whose hubdata has neither; the same images with it, side by side.
       - name: What the full catalog (catalog-full, in no lite image) would add to zrh-lite and zrh-lite-znp
-        run: |
-          zrhp=$(tools/catalog-full-size.sh zrh-lite)
-          znp=$(tools/catalog-full-size.sh zrh-lite-znp)
-          {
-            echo "### The full catalog's code in the lite images (left out: no bank slots, no web tools)"
-            echo
-            echo "| Image | App image (shipped) | With catalog-full | Difference | .flash.text + .flash.rodata |"
-            echo "|---|---:|---:|---:|---:|"
-            echo "$zrhp"
-            echo "$znp"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+        run: tools/ci/lite.sh catalog-full-size
 
   zbbp:
     name: zrh-zbbp and its updater (lite edition with PSRAM support, 4 MB classic ESP32 + 2 MB PSRAM; SONOFF Zigbee Bridge Pro, field-tested board profile)
@@ -1411,81 +822,20 @@ jobs:
             ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      # zrh-lite-znp's features with PSRAM support: its Rust heap goes to PSRAM, so its Rust atomics
-      # must not use S32C1I (as zrh-donglem's).
       - name: Rust atomics without S32C1I (firmware/zbbp/.cargo/config.toml removes the feature)
-        run: grep -q '"target-feature=-s32c1i"' firmware/zbbp/.cargo/config.toml
+        run: tools/ci/zbbp.sh s32c1i-flag
       - name: Build zrh-zbbp
-        working-directory: firmware/zbbp
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target zrh-zbbp zrh-zbbp
-      # firmware/safeboot for xtensa-esp32-espidf with the feature board-zbbp: Wi-Fi only, kept in
-      # target-safeboot-zbbp/ (release-images.py reads it there).
+        run: tools/ci/zbbp.sh build
       - name: Build its updater (zrh-safeboot for the Zigbee Bridge Pro, the lite safeboot table's factory slot)
-        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-zbbp
+        run: tools/ci/zbbp.sh build-updater
       - name: No S32C1I compare-and-set in Rust code
-        run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-zbbp
+        run: tools/ci/zbbp.sh s32c1i
       - name: Stacks (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker, the network thread, the HTTP server)
-        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-zbbp psram
-      # PSRAM support on the board's pins (GPIO18/GPIO5), chip revision 3, no TLS, 4 MB, a bootloader
-      # with app rollback; no EZSP, MQTT, remote radio or ZRHP host; the app image (DIO 40 MHz, chip
-      # v3.0+) within the 2 880 KiB app slot and the updater within its 896 KiB factory slot.
+        run: tools/ci/zbbp.sh stacks
       - name: Check and size zrh-zbbp and its updater
-        run: |
-          pip install --quiet "esptool>=5,<6"
-          cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_zbbp_sdkconfig(open(sys.argv[1]).read())' "$cfg"
-          # The built-in examples: loaded with its PSRAM (hub-app examples).
-          (cd firmware/zbbp && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
-          tools="$(dirname "$nm")"
-          elf=target/xtensa-esp32-espidf/release/zrh-zbbp
-          syms=$("$nm" -C "$elf")
-          for s in mbedtls_ssl_handshake esp_mqtt_client_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::'; do
-            if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-zbbp"; exit 1; fi
-          done
-          grep -q 'hub_znp::' <<<"$syms"
-          # The PSRAM's bring-up with the chip's reset (firmware/zbbp/components/zbbp_psram, wrapped in build.rs).
-          for s in __wrap_esp_psram_impl_enable __wrap_esp_psram_extram_test; do
-            grep -q " T $s\$" <<<"$syms" || { echo "$s not linked into zrh-zbbp"; exit 1; }
-          done
-          CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MIN_REV_FULL=300 MAX_APP_BYTES=2949120 tools/make-app-image.sh release target/zrh-zbbp-app.bin zrh-zbbp
-          esptool --chip esp32 image-info target/zrh-zbbp-app.bin | grep -q "App version: zrh-zbbp-[0-9]"
-          TARGET_DIR=target-safeboot-zbbp CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-zbbp.bin zrh-safeboot
-          tools/check-safeboot-ram.sh target-safeboot-zbbp/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-zbbp
-          mkdir -p target/size
-          PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" \
-              --record target/size/zrh-zbbp.json --image zrh-zbbp --app-bin target/zrh-zbbp-app.bin --slot 2949120 > target/zrh-zbbp-size.txt
-          "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-zbbp-sections.txt
-          cp "$elf" target/zrh-zbbp.elf
-          sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-zbbp-sections.txt; }
-          app=$(stat -c %s target/zrh-zbbp-app.bin) sb=$(stat -c %s target/zrh-safeboot-zbbp.bin)
-          {
-            echo "### zrh-zbbp (SONOFF Zigbee Bridge Pro)"
-            echo
-            echo "| Bytes | zrh-zbbp |"
-            echo "|---|---:|"
-            echo "| App image | $app |"
-            echo "| Left in the 2 880 KiB slot | $((2949120 - app)) |"
-            echo "| Static internal DRAM (.dram0.data + .bss) | $(( $(sec .dram0.data) + $(sec .dram0.bss) )) |"
-            echo "| IRAM (.iram0.text) | $(sec .iram0.text) |"
-            echo "| Its updater (zrh-safeboot, Wi-Fi only) | $sb ($((917504 - sb)) left in 896 KiB) |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "== zrh-zbbp: size by owner (top 60)"; cat target/zrh-zbbp-size.txt
-      # hub-release.yml's assembly: the full flash image (its own bootloader, the lite table, otadata,
-      # its updater, the app; padded to 4 MB), the parts, its manifest entry.
+        run: tools/ci/zbbp.sh check-size
       - name: Release images of the Zigbee Bridge Pro (dry run)
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          # The registry's target dir (target-zbbp/, boards/images): this job builds into target/.
-          rm -rf target-zbbp && ln -s target target-zbbp
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards zbbp --out target/release-dryrun-zbbp
-          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
-          python3 tools/manifest-golden.py --check target/release-dryrun-zbbp/release-manifest-full.json tools/golden/release-manifest-zbbp.json
-          ls -l target/release-dryrun-zbbp
-          jq -e '.boards[0] | .id == "zbbridge-pro" and .web_install == false and (has("usb_erase") | not)' target/release-dryrun-zbbp/release-manifest-full.json
+        run: tools/ci/zbbp.sh release-images
       - uses: actions/upload-artifact@v4
         with:
           name: size-zbbp
@@ -1498,18 +848,8 @@ jobs:
             target/release-dryrun-zbbp/
             target/zrh-zbbp-size.txt
             target/zrh-zbbp.elf
-      # Last (it builds the ELF again): the full catalog's code (hub-app catalog-full) left out, as in the lite
-      # images; the same image with it, side by side.
       - name: What the full catalog (catalog-full, in no zrh-zbbp image) would add to zrh-zbbp
-        run: |
-          row=$(tools/catalog-full-size.sh zrh-zbbp)
-          {
-            echo "### The full catalog's code in zrh-zbbp (left out: no bank slots, no web tools)"
-            echo
-            echo "| Image | App image (shipped) | With catalog-full | Difference | .flash.text + .flash.rodata |"
-            echo "|---|---:|---:|---:|---:|"
-            echo "$row"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+        run: tools/ci/zbbp.sh catalog-full-size
 
   gw90:
     name: zrh-gw90 and its updater (the lite edition's ZNP image on the 16 MB safeboot table, classic ESP32 without PSRAM; AVATTO GW90-TI, field-tested board profile)
@@ -1535,89 +875,20 @@ jobs:
             ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      # No PSRAM (its in-package PSRAM's chip select GPIO16 is the radio's reset): every atomic is in internal
-      # RAM, where S32C1I is atomic, and ESP-IDF without PSRAM has no __atomic_* functions (as zrh-lite-znp).
       - name: Rust atomics keep S32C1I (no PSRAM)
-        run: |
-          if grep -q 'target-feature=-s32c1i' firmware/gw90/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
+        run: tools/ci/gw90.sh s32c1i-flag
       - name: Build zrh-gw90
-        working-directory: firmware/gw90
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target zrh-gw90 zrh-gw90
-      # firmware/safeboot for xtensa-esp32-espidf with the feature board-gw90: LAN8720 with the GW90-TI's pins,
-      # zrh-gw90- images for 16 MB only, kept in target-safeboot-gw90/ (release-images.py reads it there).
+        run: tools/ci/gw90.sh build
       - name: Build its updater (zrh-safeboot for the GW90-TI, the 16 MB table's factory slot)
-        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw90
+        run: tools/ci/gw90.sh build-updater
       - name: Stacks (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker, the network thread, the HTTP server)
-        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-gw90 lite
-      # The radio reset's falling edge on GPIO16 (the D0WDR2-V3's in-package PSRAM's chip select) is written
-      # inside ESP-IDF's flash guard, caches off: that code must be in IRAM, call nothing directly and load no
-      # constant (l32r).
+        run: tools/ci/gw90.sh stacks
       - name: The radio reset's flash-idle write runs from IRAM (firmware/gateway lines.rs)
-        run: tools/check-iram-fn.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-gw90 'zrh_gateway::lines::write_with_flash_idle'
-      # No PSRAM, no TLS, 16 MB, a bootloader with app rollback, the setup access point; no EZSP, MQTT, remote
-      # radio, ZRHP host or JSON migration reader; the full catalog's bank code and the OTA image store linked;
-      # the app image (DIO 40 MHz, 16 MB) within the 6 MiB app slot and the updater within its 1 984 KiB factory
-      # slot (size gates); the partition table; size by owner.
+        run: tools/ci/gw90.sh radio-reset-iram
       - name: Check and size zrh-gw90 and its updater
-        run: |
-          pip install --quiet "esptool>=5,<6"
-          cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_gw90_sdkconfig(open(sys.argv[1]).read())' "$cfg"
-          for f in json-migration examples; do
-            if (cd firmware/gw90 && cargo tree -e features -i hub-app) | grep -q "hub-app feature \"$f\""; then
-              echo "$f in firmware/gw90"; exit 1
-            fi
-          done
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
-          tools="$(dirname "$nm")"
-          elf=target/xtensa-esp32-espidf/release/zrh-gw90
-          syms=$("$nm" -C "$elf")
-          for s in mbedtls_ssl_handshake esp_mqtt_client_init esp_psram_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::'; do
-            if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-gw90"; exit 1; fi
-          done
-          for s in 'hub_znp::' 'CatalogStore::activate' 'WebInstall::begin' 'hub_ota::store::ImageStore'; do
-            grep -q "$s" <<<"$syms" || { echo "zrh-gw90 has no $s"; exit 1; }
-          done
-          tools/make-partition-table.sh firmware/gw90/partitions.csv target/partitions-gw90.bin 16MB
-          CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-gw90-app.bin zrh-gw90
-          esptool --chip esp32 image-info target/zrh-gw90-app.bin | grep -q "App version: zrh-gw90-[0-9]"
-          TARGET_DIR=target-safeboot-gw90 CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=2031616 tools/make-app-image.sh release target/zrh-safeboot-gw90.bin zrh-safeboot
-          tools/check-safeboot-ram.sh target-safeboot-gw90/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-gw90
-          mkdir -p target/size
-          PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" \
-              --record target/size/zrh-gw90.json --image zrh-gw90 --app-bin target/zrh-gw90-app.bin --slot 6291456 > target/zrh-gw90-size.txt
-          "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-gw90-sections.txt
-          cp "$elf" target/zrh-gw90.elf
-          sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-gw90-sections.txt; }
-          app=$(stat -c %s target/zrh-gw90-app.bin) sb=$(stat -c %s target/zrh-safeboot-gw90.bin)
-          {
-            echo "### zrh-gw90 (AVATTO GW90-TI)"
-            echo
-            echo "| Bytes | zrh-gw90 |"
-            echo "|---|---:|"
-            echo "| App image | $app |"
-            echo "| Left in the 6 MiB slot | $((6291456 - app)) |"
-            echo "| Static internal DRAM (.dram0.data + .bss) | $(( $(sec .dram0.data) + $(sec .dram0.bss) )) |"
-            echo "| IRAM (.iram0.text) | $(sec .iram0.text) |"
-            echo "| Its updater (zrh-safeboot, board-gw90) | $sb ($((2031616 - sb)) left in 1 984 KiB) |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "== zrh-gw90: size by owner (top 60)"; cat target/zrh-gw90-size.txt
-          grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) " target/zrh-gw90-sections.txt
-      # hub-release.yml's assembly: the full flash image (its own bootloader, the 16 MB table, otadata, its
-      # updater, the app; padded to 16 MB), the parts, its manifest entry (the web flasher's erase-only install).
+        run: tools/ci/gw90.sh check-size
       - name: Release images of the AVATTO GW90-TI (dry run)
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          # The registry's target dir (target-gw90/, boards/images): this job builds into target/.
-          rm -rf target-gw90 && ln -s target target-gw90
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw90 --out target/release-dryrun-gw90
-          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
-          python3 tools/manifest-golden.py --check target/release-dryrun-gw90/release-manifest-full.json tools/golden/release-manifest-gw90.json
-          ls -l target/release-dryrun-gw90
-          jq -e '.boards[0] | .id == "avatto-gw90" and .web_install == true and .usb_erase == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb"' target/release-dryrun-gw90/release-manifest-full.json
+        run: tools/ci/gw90.sh release-images
       - uses: actions/upload-artifact@v4
         with:
           name: size-gw90
@@ -1655,92 +926,18 @@ jobs:
             ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      # No PSRAM: every atomic is in internal RAM, where S32C1I is atomic (as zrh-lite).
       - name: Rust atomics keep S32C1I (no PSRAM)
-        run: |
-          if grep -q 'target-feature=-s32c1i' firmware/gw03/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
+        run: tools/ci/gw03.sh s32c1i-flag
       - name: Build zrh-gw03
-        working-directory: firmware/gw03
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target zrh-gw03 zrh-gw03
-      # firmware/safeboot for xtensa-esp32-espidf with the feature board-gw03: its LAN8720's address and power
-      # line, zrh-gw03- images for 4 MB only, kept in target-safeboot-gw03/ (release-images.py reads it there).
+        run: tools/ci/gw03.sh build
       - name: Build its updater (zrh-safeboot for the ZB-GW03, the lite table's factory slot)
-        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw03
-      # The EZSP worker's stack is hub::LITE_EZSP_WORKER_STACK in the lite profile.
+        run: tools/ci/gw03.sh build-updater
       - name: Stacks (the main task, the hub's start thread with the EZSP coordinator's start, the app thread, the EZSP worker, the network thread, the HTTP server)
-        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-gw03 lite
-      # The lite settings (no PSRAM, no TLS, 4 MB, a bootloader with app rollback); the EZSP backend alone (no
-      # ZRHP host core, no ZNP, no MG24 tools or files region, no TI ROM loader), no MQTT or remote radio; the
-      # app image (DIO 40 MHz, 4 MB) within the 2 880 KiB app slot with at least 128 KiB left, the updater
-      # within its 896 KiB factory slot (size gates); size by owner.
+        run: tools/ci/gw03.sh stacks
       - name: Check and size zrh-gw03 and its updater
-        run: |
-          pip install --quiet "esptool>=5,<6"
-          cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          grep -q 'CONFIG_APP_PROJECT_VER="zrh-gw03-' "$cfg"
-          python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_lite_sdkconfig(open(sys.argv[1]).read())' "$cfg"
-          for f in json-migration examples; do
-            if (cd firmware/gw03 && cargo tree -e features -i hub-app) | grep -q "hub-app feature \"$f\""; then
-              echo "$f in firmware/gw03"; exit 1
-            fi
-          done
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
-          tools="$(dirname "$nm")"
-          elf=target/xtensa-esp32-espidf/release/zrh-gw03
-          syms=$("$nm" -C "$elf")
-          for s in mbedtls_ssl_handshake esp_mqtt_client_init esp_psram_init 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' \
-                   'hub_znp::' 'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::'; do
-            if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-gw03"; exit 1; fi
-          done
-          # The EFR32's streamed flasher (geckoflash: the sealed-GBL check, the pinned images' SHA-256 and the Gecko
-          # bootloader's transfer; the first pass's Ledger lives in geckoflash::Check).
-          for s in 'hub_ezsp::' 'EzspCoordinator as hub_coord::coord::Coordinator' 'zrh_gateway::geckoflash::job_thread' \
-                   'hub_core::gecko::stream::StreamError' 'zrh_gateway::geckoflash::Check' 'hub_core::gecko::pinned::'; do
-            grep -q "$s" <<<"$syms" || { echo "zrh-gw03 has no $s"; exit 1; }
-          done
-          tools/make-partition-table.sh firmware/lite/partitions-safeboot.csv target/partitions-gw03.bin 4MB
-          CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=2949120 tools/make-app-image.sh release target/zrh-gw03-app.bin zrh-gw03
-          esptool --chip esp32 image-info target/zrh-gw03-app.bin | grep -q "App version: zrh-gw03-[0-9]"
-          app=$(stat -c %s target/zrh-gw03-app.bin)
-          if [ $((2949120 - app)) -lt 131072 ]; then echo "zrh-gw03: $app B leaves less than 128 KiB of the 2 880 KiB slot"; exit 1; fi
-          TARGET_DIR=target-safeboot-gw03 CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-gw03.bin zrh-safeboot
-          tools/check-safeboot-ram.sh target-safeboot-gw03/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-gw03
-          mkdir -p target/size
-          PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" \
-              --record target/size/zrh-gw03.json --image zrh-gw03 --app-bin target/zrh-gw03-app.bin --slot 2949120 --reserve 131072 > target/zrh-gw03-size.txt
-          "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-gw03-sections.txt
-          cp "$elf" target/zrh-gw03.elf
-          sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-gw03-sections.txt; }
-          sb=$(stat -c %s target/zrh-safeboot-gw03.bin)
-          {
-            echo "### zrh-gw03 (eWeLink ZB-GW03)"
-            echo
-            echo "| Bytes | zrh-gw03 |"
-            echo "|---|---:|"
-            echo "| App image | $app |"
-            echo "| Left in the 2 880 KiB slot | $((2949120 - app)) |"
-            echo "| Static internal DRAM (.dram0.data + .bss) | $(( $(sec .dram0.data) + $(sec .dram0.bss) )) |"
-            echo "| IRAM (.iram0.text) | $(sec .iram0.text) |"
-            echo "| Its updater (zrh-safeboot, board-gw03) | $sb ($((917504 - sb)) left in 896 KiB) |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "== zrh-gw03: size by owner (top 60)"; cat target/zrh-gw03-size.txt
-          grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) " target/zrh-gw03-sections.txt
-      # hub-release.yml's assembly: the full flash image (its own bootloader, the lite table, otadata, its
-      # updater, the app; padded to 4 MB), the parts, its manifest entry (listed with manual steps, experimental,
-      # field-tested).
+        run: tools/ci/gw03.sh check-size
       - name: Release images of the eWeLink ZB-GW03 (dry run)
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          # The registry's target dir (target-gw03/, boards/images): this job builds into target/.
-          rm -rf target-gw03 && ln -s target target-gw03
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards gw03 --out target/release-dryrun-gw03
-          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
-          python3 tools/manifest-golden.py --check target/release-dryrun-gw03/release-manifest-full.json tools/golden/release-manifest-gw03.json
-          ls -l target/release-dryrun-gw03
-          jq -e '.boards[0] | .id == "eachen-zb-gw03" and .web_install == false and .experimental == true and .hardware_tested == true and .flash == ["full"] and .files.full.size == 4194304 and .layout == "safeboot-lite-4mb"' target/release-dryrun-gw03/release-manifest-full.json
+        run: tools/ci/gw03.sh release-images
       - uses: actions/upload-artifact@v4
         with:
           name: size-gw03
@@ -1778,96 +975,20 @@ jobs:
             ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      # zrh-gw90's features with PSRAM support: its Rust heap goes to PSRAM, so its Rust atomics
-      # must not use S32C1I (as zrh-zbbp's).
       - name: Rust atomics without S32C1I (firmware/teth/.cargo/config.toml removes the feature)
-        run: grep -q '"target-feature=-s32c1i"' firmware/teth/.cargo/config.toml
+        run: tools/ci/teth.sh s32c1i-flag
       - name: Build zrh-teth
-        working-directory: firmware/teth
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target zrh-teth zrh-teth
-      # firmware/safeboot for xtensa-esp32-espidf with the feature board-teth: the RTL8201 with the T-ETH-Lite's
-      # pins, zrh-teth- images for 16 MB only, kept in target-safeboot-teth/.
+        run: tools/ci/teth.sh build
       - name: Build its updater (zrh-safeboot for the T-ETH-Lite, the 16 MB table's factory slot)
-        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-teth
+        run: tools/ci/teth.sh build-updater
       - name: No S32C1I compare-and-set in Rust code
-        run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-teth
+        run: tools/ci/teth.sh s32c1i
       - name: Stacks (the main task, the hub's start thread with the backend's coordinator start, the app thread, the backend's worker, the network thread, the HTTP server)
-        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-teth psram
-      # PSRAM support (the WROVER-E's, ESP-IDF's pins), chip revision 3, no TLS, 16 MB, a bootloader with app
-      # rollback; no EZSP, MQTT, remote radio or ZRHP host; the ZNP backend, the full catalog's bank code, the
-      # OTA image store and the built-in examples linked; the RTL8201's driver linked; the app image (DIO 40 MHz,
-      # 16 MB, chip v3.0+) within the 6 MiB app slot and the updater within its 1 984 KiB factory slot.
+        run: tools/ci/teth.sh stacks
       - name: Check and size zrh-teth and its updater
-        run: |
-          pip install --quiet "esptool>=5,<6"
-          cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          for want in CONFIG_SPIRAM=y CONFIG_SPIRAM_SPEED_40M=y CONFIG_ESP32_REV_MIN_3=y CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y \
-              CONFIG_ESPTOOLPY_FLASHMODE_DIO=y CONFIG_ESPTOOLPY_FLASHFREQ_40M=y CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y \
-              CONFIG_MBEDTLS_TLS_DISABLED=y CONFIG_ETH_USE_ESP32_EMAC=y CONFIG_D0WD_PSRAM_CS_IO=16 CONFIG_D0WD_PSRAM_CLK_IO=17 \
-              'CONFIG_APP_PROJECT_VER="zrh-teth-'; do
-            grep -q "^$want" "$cfg" || { echo "zrh-teth's sdkconfig has no $want"; exit 1; }
-          done
-          for f in json-migration; do
-            if (cd firmware/teth && cargo tree -e features -i hub-app) | grep -q "hub-app feature \"$f\""; then
-              echo "$f in firmware/teth"; exit 1
-            fi
-          done
-          (cd firmware/teth && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32-elf-nm -type f | head -1)"
-          tools="$(dirname "$nm")"
-          elf=target/xtensa-esp32-espidf/release/zrh-teth
-          syms=$("$nm" -C "$elf")
-          for s in mbedtls_ssl_handshake esp_mqtt_client_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::'; do
-            if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-teth"; exit 1; fi
-          done
-          for s in 'hub_znp::' 'CatalogStore::activate' 'WebInstall::begin' 'hub_ota::store::ImageStore' esp_psram_init esp_eth_phy_new_rtl8201; do
-            grep -q "$s" <<<"$syms" || { echo "zrh-teth has no $s"; exit 1; }
-          done
-          grep -q esp_eth_phy_new_rtl8201 <<<"$("$nm" -C target-safeboot-teth/xtensa-esp32-espidf/release/zrh-safeboot)" \
-            || { echo "its updater has no esp_eth_phy_new_rtl8201"; exit 1; }
-          tools/make-partition-table.sh firmware/gw90/partitions.csv target/partitions-teth.bin 16MB
-          CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MIN_REV_FULL=300 MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-teth-app.bin zrh-teth
-          esptool --chip esp32 image-info target/zrh-teth-app.bin | grep -q "App version: zrh-teth-[0-9]"
-          TARGET_DIR=target-safeboot-teth CHIP=esp32 FLASH_SIZE=16MB FLASH_FREQ=40m MAX_APP_BYTES=2031616 tools/make-app-image.sh release target/zrh-safeboot-teth.bin zrh-safeboot
-          tools/check-safeboot-ram.sh target-safeboot-teth/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-teth
-          mkdir -p target/size
-          PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" \
-              --record target/size/zrh-teth.json --image zrh-teth --app-bin target/zrh-teth-app.bin --slot 6291456 > target/zrh-teth-size.txt
-          "$tools/xtensa-esp32-elf-size" -A "$elf" > target/zrh-teth-sections.txt
-          cp "$elf" target/zrh-teth.elf
-          sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-teth-sections.txt; }
-          app=$(stat -c %s target/zrh-teth-app.bin) sb=$(stat -c %s target/zrh-safeboot-teth.bin)
-          {
-            echo "### zrh-teth (LilyGO T-ETH-Lite ESP32, not released)"
-            echo
-            echo "| Bytes | zrh-teth |"
-            echo "|---|---:|"
-            echo "| App image | $app |"
-            echo "| Left in the 6 MiB slot | $((6291456 - app)) |"
-            echo "| Static internal DRAM (.dram0.data + .bss) | $(( $(sec .dram0.data) + $(sec .dram0.bss) )) |"
-            echo "| IRAM (.iram0.text) | $(sec .iram0.text) |"
-            echo "| Its updater (zrh-safeboot, board-teth) | $sb ($((2031616 - sb)) left in 1 984 KiB) |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "== zrh-teth: size by owner (top 60)"; cat target/zrh-teth-size.txt
-          grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) " target/zrh-teth-sections.txt
-      # The full flash image for a first install over UART0 (docs/lilygo-t-eth.md): its own bootloader, the
-      # 16 MB table, the otadata that selects ota_0 (seq 1; without it the bootloader starts the updater), the
-      # updater, the app; padded to 16 MB.
+        run: tools/ci/teth.sh check-size
       - name: Full flash image of the T-ETH-Lite (zrh-teth-full.bin)
-        run: |
-          boot="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin | head -1)"
-          cp "$boot" target/bootloader-teth.bin
-          # 16 MB in its header (byte 3's high nibble: 4).
-          python3 -c 'import sys; h=open(sys.argv[1],"rb").read(4); sys.exit(not (h[0] == 0xE9 and h[3] >> 4 == 4))' target/bootloader-teth.bin
-          python3 tools/make-otadata.py --seq 1 --ota-slots 1 -o target/otadata-teth.bin
-          esptool --chip esp32 merge-bin -o target/zrh-teth-full.bin --flash-mode dio --flash-freq 40m --flash-size 16MB --pad-to-size 16MB \
-            0x1000 target/bootloader-teth.bin 0x8000 target/partitions-teth.bin 0xE000 target/otadata-teth.bin \
-            0x10000 target/zrh-safeboot-teth.bin 0x200000 target/zrh-teth-app.bin
-          test "$(stat -c %s target/zrh-teth-full.bin)" = 16777216
-          ls -l target/zrh-teth-full.bin target/zrh-teth-app.bin target/zrh-safeboot-teth.bin target/bootloader-teth.bin target/partitions-teth.bin
+        run: tools/ci/teth.sh full-image
       - uses: actions/upload-artifact@v4
         with:
           name: size-teth
@@ -1910,98 +1031,20 @@ jobs:
             ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      # Its Rust heap is in PSRAM: Rust atomics must not use S32C1I (as tbr-hub's).
       - name: Rust atomics without S32C1I (firmware/s3mg21/.cargo/config.toml removes the feature)
-        run: grep -q '"target-feature=-s32c1i"' firmware/s3mg21/.cargo/config.toml
+        run: tools/ci/s3mg21.sh s32c1i-flag
       - name: Build zrh-s3-mg21
-        working-directory: firmware/s3mg21
-        run: |
-          ../../tools/ci-retry-download.sh cargo build --release
-          ../../tools/save-sdkconfig.sh target zrh-s3-mg21 zrh-s3-mg21
-      # firmware/safeboot for the S3 with the feature board-s3mg21 (zrh-s3-mg21- images for 4 MB, the hub's
-      # settings in the gateway's namespace) and firmware/safeboot/sdkconfig.s3mg21 (its console on UART0), in
-      # target-safeboot-s3mg21/ (release-images.py reads it there).
+        run: tools/ci/s3mg21.sh build
       - name: Build its updater (zrh-safeboot for the S3-MG21, the 4 MB table's factory slot)
-        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-s3mg21
+        run: tools/ci/s3mg21.sh build-updater
       - name: No S32C1I compare-and-set in its Rust code
-        run: tools/check-s32c1i.sh "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target/xtensa-esp32s3-espidf/release/zrh-s3-mg21
-      # The PSRAM profile (its app runs only with PSRAM); the EZSP worker's default stack.
+        run: tools/ci/s3mg21.sh s32c1i
       - name: Stacks (the main task, the hub's start thread with the EZSP coordinator's start, the app thread, the EZSP worker, the network thread, the HTTP server, the radio's flasher)
-        run: tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target/xtensa-esp32s3-espidf/release/zrh-s3-mg21 psram
-      # Its settings (quad PSRAM, no TLS, 4 MB, a bootloader with app rollback, the console on UART0); the EZSP
-      # backend alone with the streamed Gecko flasher (no ZRHP host core, no ZNP, no MG24 tools or files region,
-      # no TI ROM loader, no Ethernet, no remote radio), the MQTT bridge on its own client (no esp-mqtt); the app
-      # image (DIO 80 MHz, 4 MB) within the 2 944 KiB app slot with at least 64 KiB left, the updater within its
-      # 832 KiB factory slot (size gates); size by owner.
+        run: tools/ci/s3mg21.sh stacks
       - name: Check and size zrh-s3-mg21 and its updater
-        run: |
-          pip install --quiet "esptool>=5,<6"
-          cfg="$(ls -t target/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          grep -q 'CONFIG_APP_PROJECT_VER="zrh-s3-mg21-' "$cfg"
-          python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_s3mg21_sdkconfig(open(sys.argv[1]).read())' "$cfg"
-          sbcfg="$(ls -t target-safeboot-s3mg21/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          grep -qx 'CONFIG_ESP_CONSOLE_UART_DEFAULT=y' "$sbcfg"
-          (cd firmware/s3mg21 && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'
-          if (cd firmware/s3mg21 && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "json-migration"'; then
-            echo "json-migration in firmware/s3mg21"; exit 1
-          fi
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
-          tools="$(dirname "$nm")"
-          elf=target/xtensa-esp32s3-espidf/release/zrh-s3-mg21
-          syms=$("$nm" -C "$elf")
-          for s in mbedtls_ssl_handshake esp_mqtt_client_init 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' 'hub_znp::' \
-                   'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::' 'zrh_gateway::eth::'; do
-            if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-s3-mg21"; exit 1; fi
-          done
-          # The EZSP backend, the EFR32's streamed flasher (geckoflash), the MQTT bridge, the hubdata store, PSRAM.
-          for s in 'hub_ezsp::' 'EzspCoordinator as hub_coord::coord::Coordinator' 'zrh_gateway::geckoflash::job_thread' \
-                   'hub_core::gecko::stream::StreamError' 'hub_core::gecko::pinned::' 'hub_mqtt::' 'zrh_gateway::hubdata::ram_only_reason' \
-                   esp_psram_init; do
-            grep -q "$s" <<<"$syms" || { echo "zrh-s3-mg21 has no $s"; exit 1; }
-          done
-          tools/make-partition-table.sh firmware/hub/partitions-4mb.csv target/partitions-s3mg21.bin 4MB
-          FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/zrh-s3-mg21-app.bin zrh-s3-mg21
-          esptool --chip esp32s3 image-info target/zrh-s3-mg21-app.bin | grep -q "App version: zrh-s3-mg21-[0-9]"
-          app=$(stat -c %s target/zrh-s3-mg21-app.bin)
-          if [ $((3014656 - app)) -lt 65536 ]; then echo "zrh-s3-mg21: $app B leaves less than 64 KiB of the 2 944 KiB slot"; exit 1; fi
-          TARGET_DIR=target-safeboot-s3mg21 FLASH_SIZE=4MB MAX_APP_BYTES=851968 tools/make-app-image.sh release target/zrh-safeboot-s3mg21.bin zrh-safeboot
-          mkdir -p target/size
-          PATH="$tools:$PATH" NM=xtensa-esp32s3-elf-nm CPPFILT=xtensa-esp32s3-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" \
-              --record target/size/zrh-s3-mg21.json --image zrh-s3-mg21 --app-bin target/zrh-s3-mg21-app.bin --slot 3014656 --reserve 65536 > target/zrh-s3-mg21-size.txt
-          "$tools/xtensa-esp32s3-elf-size" -A "$elf" > target/zrh-s3-mg21-sections.txt
-          cp "$elf" target/zrh-s3-mg21.elf
-          sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-s3-mg21-sections.txt; }
-          sb=$(stat -c %s target/zrh-safeboot-s3mg21.bin)
-          {
-            echo "### zrh-s3-mg21 (Egony S3-MG21)"
-            echo
-            echo "| Bytes | zrh-s3-mg21 |"
-            echo "|---|---:|"
-            echo "| App image | $app |"
-            echo "| Left in the 2 944 KiB slot | $((3014656 - app)) |"
-            echo "| Static internal DRAM (.dram0.data + .bss) | $(( $(sec .dram0.data) + $(sec .dram0.bss) )) |"
-            echo "| IRAM (.iram0.text) | $(sec .iram0.text) |"
-            echo "| Its updater (zrh-safeboot, board-s3mg21) | $sb ($((851968 - sb)) left in 832 KiB) |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "== zrh-s3-mg21: size by owner (top 60)"; cat target/zrh-s3-mg21-size.txt
-          grep -E "^\.(iram0\.text|dram0\.(data|bss)|flash\.(text|rodata)) " target/zrh-s3-mg21-sections.txt
-      # hub-release.yml's assembly: the full flash image (its own bootloader, the S3's 4 MB table, otadata, its
-      # updater, the app; padded to 4 MB), the parts, its manifest entry (installed by the web flasher with an
-      # erase, gated as untested).
+        run: tools/ci/s3mg21.sh check-size
       - name: Release images of the Egony S3-MG21 (dry run)
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          # The registry's target dir (target-s3mg21/, boards/images): this job builds into target/.
-          rm -rf target-s3mg21 && ln -s target target-s3mg21
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards s3mg21 --out target/release-dryrun-s3mg21
-          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
-          python3 tools/manifest-golden.py --check target/release-dryrun-s3mg21/release-manifest-full.json tools/golden/release-manifest-s3mg21.json
-          ls -l target/release-dryrun-s3mg21
-          jq -e '.boards[0] | .id == "s3-mg21" and .firmware == "zrh-s3-mg21" and .web_install == true and .usb_erase == true and .experimental == true and .hardware_tested == false and .flash == ["full"] and .files.full.size == 4194304 and .layout == "safeboot-4mb" and .psram == "quad"' target/release-dryrun-s3mg21/release-manifest-full.json
-          test -f "target/release-dryrun-s3mg21/zrh-s3-mg21-$version-app.bin"
-          test -f "target/release-dryrun-s3mg21/zrh-s3-mg21-$version-full.bin"
-          ls target/release-dryrun-s3mg21/zrh-safeboot-*-s3mg21.bin
+        run: tools/ci/s3mg21.sh release-images
       - uses: actions/upload-artifact@v4
         with:
           name: size-s3mg21
@@ -2051,102 +1094,20 @@ jobs:
             ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      # tbr-hub with the feature board-pr2 and the 8 MB images' features (octal PSRAM, firmware/hub/sdkconfig.pr2:
-      # its app version, 16 MB, no core dump writer) into target-pr2/; its updater (firmware/safeboot with
-      # board-pr2: zrh-pr2- images for 16 MB with octal PSRAM) into target-safeboot-pr2/.
       - name: Build zrh-pr2
-        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout pr2
+        run: tools/ci/pr2.sh build
       - name: Build its updater (zrh-safeboot for the ZBBridge-PR2, the 16 MB table's factory slot)
-        run: tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-pr2
-      # The Rust heap is in PSRAM: Rust atomics call ESP-IDF's __atomic_* functions (firmware/hub/.cargo/config.toml).
+        run: tools/ci/pr2.sh build-updater
       - name: No S32C1I compare-and-set in zrh-pr2's Rust code
-        run: |
-          grep -q '"target-feature=-s32c1i"' firmware/hub/.cargo/config.toml
-          od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
-          elfs=$(python3 tools/release-images.py --list-elfs --boards pr2)
-          echo "$elfs"
-          test "$(wc -l <<<"$elfs")" -eq 1
-          while read -r _ elf; do tools/check-s32c1i.sh "$od" "$elf"; done <<<"$elfs"
-      # The ESP-IDF main task starts the hub (the host store, the ZRHP host core, the app's start); the app
-      # thread and the HTTP server's task as tbr-hub's (tools/check-hub-stacks.sh).
+        run: tools/ci/pr2.sh s32c1i
       - name: Stacks (the main task, which starts the hub; the app thread; the HTTP server)
-        run: tools/check-hub-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target-pr2/xtensa-esp32s3-espidf/release/tbr-hub
-      # Octal PSRAM, 16 MB, no core dump writer, app rollback, its app version; the full catalog's bank code, the
-      # OTA image store, the catalog's TLS download and MQTT linked; the app image (DIO 80 MHz, 16 MB) within the
-      # 6 MiB app slot and the updater within its 1 984 KiB factory slot (size gates); the partition table.
+        run: tools/ci/pr2.sh stacks
       - name: Check and size zrh-pr2 and its updater
-        run: |
-          pip install --quiet "esptool>=5,<6"
-          cfg="$(ls -t target-pr2/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          grep -qx 'CONFIG_APP_PROJECT_VER="zrh-pr2-'"$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)"'"' "$cfg"
-          python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_pr2_sdkconfig(open(sys.argv[1]).read())' "$cfg"
-          nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
-          tools="$(dirname "$nm")"
-          elf=target-pr2/xtensa-esp32s3-espidf/release/tbr-hub
-          syms=$("$nm" -C "$elf")
-          for s in 'CatalogStore::activate' 'hub_ota::store::ImageStore' mbedtls_ssl_handshake 'hub_mqtt::' 'hub_ncp::' esp_psram_init; do
-            grep -q "$s" <<<"$syms" || { echo "zrh-pr2 has no $s"; exit 1; }
-          done
-          for s in esp_core_dump_write 'hub_ezsp::'; do
-            if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-pr2"; exit 1; fi
-          done
-          tools/make-partition-table.sh firmware/hub/partitions-16mb.csv target/partitions-16mb.bin 16MB
-          TARGET_DIR=target-pr2 FLASH_SIZE=16MB MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-pr2-app.bin tbr-hub
-          esptool --chip esp32s3 image-info target/zrh-pr2-app.bin | grep -q "App version: zrh-pr2-[0-9]"
-          TARGET_DIR=target-safeboot-pr2 FLASH_SIZE=16MB MAX_APP_BYTES=2031616 tools/make-app-image.sh release target/zrh-safeboot-pr2.bin zrh-safeboot
-          mkdir -p target/size
-          PATH="$tools:$PATH" NM=xtensa-esp32s3-elf-nm CPPFILT=xtensa-esp32s3-elf-c++filt \
-            python3 tools/size-report.py --top 60 "$elf" \
-              --record target/size/zrh-pr2.json --image zrh-pr2 --app-bin target/zrh-pr2-app.bin --slot 6291456 > target/zrh-pr2-size.txt
-          "$tools/xtensa-esp32s3-elf-size" -A "$elf" > target/zrh-pr2-sections.txt
-          cp "$elf" target/zrh-pr2.elf
-          sec() { awk -v s="$1" '$1==s {print $2}' target/zrh-pr2-sections.txt; }
-          app=$(stat -c %s target/zrh-pr2-app.bin) sb=$(stat -c %s target/zrh-safeboot-pr2.bin)
-          {
-            echo "### zrh-pr2 (SONOFF ZBBridge-PR2)"
-            echo
-            echo "| Bytes | zrh-pr2 |"
-            echo "|---|---:|"
-            echo "| App image | $app |"
-            echo "| Left in the 6 MiB slot | $((6291456 - app)) |"
-            echo "| Static internal DRAM (.dram0.data + .dram0.bss) | $(( $(sec .dram0.data) + $(sec .dram0.bss) )) |"
-            echo "| IRAM (.iram0.text) | $(sec .iram0.text) |"
-            echo "| Its updater (zrh-safeboot, board-pr2) | $sb ($((2031616 - sb)) left in 1 984 KiB) |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "== zrh-pr2: size by owner (top 60)"; cat target/zrh-pr2-size.txt
-      # zrh-pr2-matter, the experimental Matter image (feature matter-bridge, firmware/hub/sdkconfig.matter: IPv6;
-      # test attestation; app version zrh-pr2-matter-<version>): it builds, fits the 6 MiB slot, and its Matter
-      # thread's deepest path, its recursions bounded (tools/stack-recursion.txt), fits the thread's stack
-      # (MATTER_STACK, firmware/hub/src/matter.rs); the main task, the app thread and the HTTP server's as zrh-pr2's.
+        run: tools/ci/pr2.sh check-size
       - name: zrh-pr2-matter (zrh-pr2 with the Matter bridge, experimental)
-        run: |
-          tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout pr2-matter
-          cfg="$(ls -t target-pr2-matter/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
-          grep -qx 'CONFIG_APP_PROJECT_VER="zrh-pr2-matter-'"$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)"'"' "$cfg"
-          od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
-          elf=target-pr2-matter/xtensa-esp32s3-espidf/release/tbr-hub
-          matter=$(sed -n 's/^pub const MATTER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' firmware/hub/src/matter.rs)
-          test -n "$matter"
-          tools/check-hub-stacks.sh "$od" "$elf" --task "matter=$((matter * 1024)):tbr_hub::matter::matter_thread"
-          tools/check-s32c1i.sh "$od" "$elf"
-          TARGET_DIR=target-pr2-matter FLASH_SIZE=16MB MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-pr2-matter-app.bin tbr-hub
-          base=$(stat -c %s target/zrh-pr2-app.bin) app=$(stat -c %s target/zrh-pr2-matter-app.bin)
-          echo "| zrh-pr2-matter (with the Matter bridge) | $app (+$((app - base)); $((6291456 - app)) left) |" | tee -a "$GITHUB_STEP_SUMMARY"
-      # hub-release.yml's assembly: the full flash image (its own bootloader, the 16 MB table, otadata, its
-      # updater, the app; padded to 16 MB), the parts, its manifest entry (the web flasher's erase-only install);
-      # zrh-pr2-matter's app and full image on the same parts, its own board id (update channel), the Matter
-      # bridge in its ELF only (release-images.py check_matter).
+        run: tools/ci/pr2.sh matter
       - name: Release images of the ZBBridge-PR2 and zrh-pr2-matter (dry run)
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
-          python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards pr2 --pr2-matter --out target/release-dryrun-pr2
-          # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
-          python3 tools/manifest-golden.py --check target/release-dryrun-pr2/release-manifest-full.json tools/golden/release-manifest-pr2.json
-          ls -l target/release-dryrun-pr2
-          m=target/release-dryrun-pr2/release-manifest-full.json
-          jq -e '.boards | length == 2' "$m"
-          jq -e --arg v "$version" '.boards[0] | .id == "sonoff-zbbridge-pr2" and .chip == "esp32s3" and .psram == "octal" and .web_install == true and .usb_erase == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb" and .app_version == "zrh-pr2-" + $v and (.features | index("matter-bridge") | not) and (has("edition") | not)' "$m"
-          jq -e --arg v "$version" '.boards[0] as $p | .boards[1] | .id == "sonoff-zbbridge-pr2-matter" and .firmware == "zrh-pr2-matter" and .edition == "matter" and .experimental == true and .app_version == "zrh-pr2-matter-" + $v and (.features | index("matter-bridge")) and .files.full.size == 16777216 and .files.app.name != $p.files.app.name and ([.files.bootloader, .files.partition_table, .files.otadata, .files.safeboot] | map(.sha256)) == ([$p.files.bootloader, $p.files.partition_table, $p.files.otadata, $p.files.safeboot] | map(.sha256))' "$m"
+        run: tools/ci/pr2.sh release-images
       - uses: actions/upload-artifact@v4
         with:
           name: size-pr2

@@ -11,6 +11,9 @@ conflicts. This page is how to keep it that way.
 ## Pull request checklist
 
 - One topic per pull request; CI green (`gh pr checks <n>`).
+- Before pushing, `tools/precheck` passed on your machine and its summary
+  is in the pull request's description
+  ([Before pushing](#before-pushing-toolsprecheck)).
 - A user-visible change has a changelog fragment
   (`changelog.d/<slug>.md`, [Changelog](#changelog)). Do not edit
   `CHANGELOG.md`: only the release pull request does.
@@ -22,6 +25,24 @@ conflicts. This page is how to keep it that way.
   place ([Registries and lists](#registries-and-lists)).
 - Tests for the changed behaviour; the WebSocket API 1.x stays compatible
   ([docs/api.md](docs/api.md)).
+
+## Before pushing: `tools/precheck`
+
+Run the jobs CI would run for your branch on your machine before you push
+(commit first: it checks `HEAD`), and paste the summary it prints into the
+pull request's description; update it when you push again:
+
+```sh
+tools/precheck            # the jobs your changes select, as CI selects them
+tools/precheck --quick    # the host tests only, while you work
+```
+
+A pull request's image jobs take an hour or more in CI, longer when they
+queue; a check that passed here before the push lets the review start at
+once. CI still runs on the pull request, and every job runs on `main`
+after the merge. [docs/ci.md](docs/ci.md#before-pushing-toolsprecheck)
+explains what it runs, what it skips on your machine and where it builds.
+Coding agents: [AGENTS.md](AGENTS.md).
 
 ## Changelog
 
@@ -70,7 +91,7 @@ two additions land at different lines:
 - `crates/hub-core/src/profile.rs` (`ALL`);
 - `crates/hub-app/tests/lite_retained.rs` (`BASELINE`);
 - `tools/ci-changes.py` (`NO_BUILD`, `RELEASE_INPUTS`) and the Python
-  test list of `.github/workflows/ci.yml`'s checks job;
+  test list of the checks job (`tools/ci/docs.sh`, step `python-tools`);
 - `Cargo.toml`'s `members` and `default-members`, and the feature lists
   that change most (`default`, `app`, `lite*` of the firmware crates and
   hub-app).
