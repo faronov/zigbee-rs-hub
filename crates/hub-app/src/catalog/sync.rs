@@ -540,6 +540,11 @@ fn step<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &mut
         }
         if r.manifest && !r.manifest_done {
             let max = svc.store.map.manifest.size;
+            #[cfg(feature = "host-storage")]
+            if let Err(e) = svc.room("manifest.cose", max.into()) {
+                run_mut(sync).error(e.message);
+                break;
+            }
             match sync.send(Cmd::Get { what: Get::Manifest, urls: urls(&base, "manifest.cose"), max, sha: None }) {
                 Ok(()) => {
                     sync.doing = Some(Doing::Manifest);
@@ -589,6 +594,11 @@ fn step<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &mut
         let Some(sha) = svc.store.manifest_shard(n) else { continue };
         let max = svc.store.map.scratch.size;
         let name = format!("shard-{n:02x}.cbor");
+        #[cfg(feature = "host-storage")]
+        if let Err(e) = svc.room(&name, max.into()) {
+            run_mut(sync).error(e.message);
+            break;
+        }
         match sync.send(Cmd::Get { what: Get::Shard(n), urls: urls(&base, &name), max, sha: Some(sha) }) {
             Ok(()) => {
                 sync.doing = Some(Doing::Shard(n));
@@ -618,6 +628,10 @@ fn start_file(sync: &mut Sync, svc: &mut CatalogService) -> Option<Result<(Cmd, 
     if !r.web_tried {
         r.web_tried = true;
         if let Some(t) = svc.wanted_web() {
+            #[cfg(feature = "host-storage")]
+            if let Err(e) = svc.room(&t.name, t.size) {
+                return Some(Err(e.message));
+            }
             let size = t.size as u32;
             let map = svc.store.map;
             let w = {
@@ -647,6 +661,8 @@ fn start_bank(
         return Err(format!("{}: a client is installing a bank", a.name));
     }
     let size = a.size as u32;
+    #[cfg(feature = "host-storage")]
+    svc.room(&a.name, a.size).map_err(|e| e.message)?;
     let mut ins = svc.store.begin_install(Some(size), Some(a.sha256))?;
     if let Some(r) = svc.state.resume
         && r.sha256 == a.sha256

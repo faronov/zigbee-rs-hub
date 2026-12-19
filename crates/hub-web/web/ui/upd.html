@@ -1,0 +1,37 @@
+<dl class="kv" id="upk"></dl>
+<div class="row"><label>Catalog <select id="upc"><option value="true">automatic updates</option><option value="false">by hand only</option></select></label>
+<label>Device OTA images <select id="upo"><option value="store">kept on the hub</option><option value="stream">streamed by Home Assistant</option><option value="off">off</option></select></label>
+<label>Radio firmware <select id="upn"><option value="online">downloads and uploads</option><option value="manual">uploads only</option><option value="off">off</option></select></label></div>
+<div class="row acts"><button class="p" id="ups">Save</button><button id="upf">Small flash preset</button><button id="upr" class="hide">Restart now</button><span id="upm" class="mut"></span></div>
+<script>
+// ---- Settings › Updates and downloads, and the Firmware card of the Linux hub (docs/linux.md) ----
+// A module in the page's scope (index.html ui()), with `updates` only:
+// updates/get, updates/set {catalog, ota, ncp, preset} for the next start
+// (`fixed`: set in the hub's configuration, not changed here); the hub's
+// own binary: firmware/status (method linux), firmware/check and
+// firmware/update {tag} through the hub, which downloads and checks the
+// signed release and restarts.
+let upF=[];
+const upK=k=>k==null?"?":k>=10240?Math.round(k/1024)+" MiB":k+" KiB";
+function upLoad(){return call("updates/get").then(upShow).catch(()=>{})}
+function upShow(r){const n=r.next,d=r.disk||{},s=r.self_update||{};upF=r.fixed||[];
+ kv($("#upk"),[["Data directory",d.path&&d.path+": "+upK(d.available_kib)+" free of "+upK(d.total_kib)+", "+upK(d.reserve_kib)+" kept free, the hub's files "+upK(d.used_by_hub_kib)],["The hub's own update",s.allowed?"on":s.why_not],["Set in the configuration",upF.join(", ")]]);
+ $("#upc").value=String(n.catalog);$("#upo").value=n.ota;$("#upn").value=n.ncp;
+ for(const[k,i]of[["catalog","#upc"],["ota","#upo"],["ncp","#upn"]])$(i).disabled=upF.includes(k);
+ $("#upr").classList.toggle("hide",!r.restart_required);$("#upm").textContent=r.restart_required?"Takes effect at the next start":""}
+const upSet=(e,p)=>busy(e.target,act("updates/set",p).then(upShow)).catch(()=>{});
+$("#ups").onclick=e=>{const p={};if(!upF.includes("catalog"))p.catalog=$("#upc").value=="true";if(!upF.includes("ota"))p.ota=$("#upo").value;if(!upF.includes("ncp"))p.ncp=$("#upn").value;upSet(e,p)};
+$("#upf").onclick=e=>{if(confirm("Turn every automatic download off (catalog by hand, device images streamed, radio firmware by upload)?"))upSet(e,{preset:"small-flash"})};
+$("#upr").onclick=()=>{if(confirm("Restart the hub?"))act("hub/reboot").then(()=>toast("Restarting…")).catch(()=>{})};
+// The Firmware card: the running binary, the release the hub found, its download.
+function lxLoad(){return call("firmware/status").then(lxShow).catch(()=>{})}
+function lxShow(f){gfw=f;const l=f.latest,run=f.job=="checking"||f.job=="downloading";$("#gfc").classList.toggle("hide",!f.allowed||!f.online);$("#gfi").classList.toggle("hide",!(f.allowed&&f.online&&l&&l.newer&&!run));
+ $("#gfn").textContent=f.allowed?f.online?"":"This build downloads nothing: upload the release's binary for "+f.board.slice(6)+" with its statement, or update the hub by hand.":"The hub's own update: "+f.why_not+". Update its package or container.";
+ kv($("#gfw"),[["Running",f.version+(f.running?" ("+f.running+")":"")],["Latest",l&&l.tag+(l.newer?" is out":", up to date")+" ("+l.signature+")"],["Update",f.job&&f.job+(f.message?": "+f.message:"")],["Written",f.ready_version&&f.ready_version+" ("+f.ready_authenticity+")"+(f.staged?", staged in "+f.staged:"")+": restart to start it"],["Previous binary",f.backup]]);
+ if(run)setTimeout(lxLoad,2000)}
+$("#gfc").onclick=e=>busy(e.target,act("firmware/check").then(()=>sleep(1500)).then(lxLoad)).catch(()=>{});
+$("#gfi").onclick=e=>{const l=gfw.latest;if(l&&confirm("Install "+l.tag+"? The hub downloads it, checks its signature and restarts on it."))busy(e.target,lxRun(l.tag)).catch(gfErr)};
+async function lxRun(tag){const say=t=>$("#gfp").textContent=t;await act("firmware/update",{tag});let f;
+ for(const t=Date.now();Date.now()-t<6e5;await sleep(2e3)){f=await call("firmware/status").catch(()=>0);if(!f)break;lxShow(f);if(f.job=="failed")throw Error(f.message);if(f.state=="ready")break;say(f.size?"Downloading "+Math.round(f.written*100/f.size)+" %":"Checking the release")}
+ say("Restarting…");await sleep(4e3);for(const t=Date.now();Date.now()-t<12e4;await sleep(3e3))if(await call("hub/time").then(()=>1,()=>0))return location.reload();throw Error("the hub is not back yet")}
+</script>

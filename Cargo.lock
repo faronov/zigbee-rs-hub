@@ -5092,7 +5092,9 @@ name = "zigbee-rs-hub"
 version = "0.7.1"
 dependencies = [
  "async-io",
+ "base64 0.22.1",
  "critical-section",
+ "ed25519-compact",
  "embassy-time",
  "embassy-time-queue-utils",
  "hub-app",
@@ -5105,6 +5107,7 @@ dependencies = [
  "hub-mqtt",
  "hub-ncp",
  "hub-store",
+ "hub-update",
  "hub-web",
  "hub-znp",
  "libc",

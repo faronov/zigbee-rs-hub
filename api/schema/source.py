@@ -94,7 +94,9 @@ DEFS: dict[str, Any] = {
                 "Error code. Known: invalid_format, invalid_value, not_found, unsupported, busy, failed, "
                 "no_space, timeout, unauthorized, verification_failed, registry_read_only, remove_failed, "
                 "device_unavailable, network_required, invalid_state, not_delivered, zcl_status, cancelled, "
-                "internal_error, network_not_up (1.15), ncp_layout_mismatch (1.15); a minor version may add codes",
+                "internal_error, network_not_up (1.15), ncp_layout_mismatch (1.15), insufficient_space (1.15: no "
+                "room on the Linux hub's file system for a download or an upload, the message says how much is needed "
+                "and available); a minor version may add codes",
             ),
             "message": S,
             "reason": desc(
@@ -294,10 +296,22 @@ DEFS: dict[str, Any] = {
                 "trial": S,
                 "board": opt(S),
                 "busy": ANY,
+                "method": desc(S, "API 1.15: `linux`, the Linux hub's own binary (firmware/linux `selfupdate`); absent on the ESP hubs"),
+                "allowed": desc(B, "The Linux hub may replace its binary (`why_not` says why not)"),
+                "why_not": opt(S),
+                "online": desc(B, "The Linux hub downloads releases itself (`firmware/check`, `firmware/update`)"),
+                "unsigned_uploads": B,
+                "job": desc(opt(enum("checking", "downloading", "failed")), "The Linux hub's own check or download, or its failure (`message`)"),
+                "message": opt(S),
+                "latest": desc(opt(O), "The release `firmware/check` found: `tag`, `version`, `newer`, `signature`, `notes_url`, `file`, `size`"),
+                "asset": S,
+                "staged": opt(S),
+                "backup": opt(S),
             },
             ("state",),
         ),
-        "`firmware/status` of a hub that updates its other app slot (hub-app `selfupdate`)",
+        "`firmware/status` of a hub that updates its other app slot (hub-app `selfupdate`), or of the Linux hub's binary "
+        "(`method` linux, firmware/linux `selfupdate`)",
     ),
     "firmware_safeboot": desc(
         obj(
@@ -350,6 +364,17 @@ DEFS: dict[str, Any] = {
             ("method",),
         ),
         "`firmware/status` of a safeboot layout (its updater in `factory`; espapp `safeboot::status`)",
+    ),
+    "updates": desc(
+        obj(
+            {
+                "catalog": B,
+                "ota": enum("store", "stream", "off"),
+                "ncp": enum("online", "manual", "off"),
+            },
+            ("catalog", "ota", "ncp"),
+        ),
+        "What the Linux hub downloads and updates on its own (API 1.15)",
     ),
     "topology": desc(
         obj(
@@ -548,6 +573,9 @@ REQUESTS: dict[str, dict[str, Any]] = {
                 "boot_id": S,
                 "time": N,
                 "time_synced": B,
+                "disk": desc(O, "The Linux hub's data directory's file system: `total_kib`, `available_kib`, `reserve_kib`, `used_by_hub_kib`"),
+                "updates": desc(O, "The Linux hub's update settings in effect"),
+                "firmware": desc(O, "The hub's own update (`firmware/status`)"),
             }
         ),
     ),
@@ -715,7 +743,15 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "catalog/status": R(
         "The catalog store: installed release, definitions",
         complete=True,
-        result=obj({"definitions": U, "user_definitions": U, "features": arr(S), "unavailable": S}),
+        result=obj(
+            {
+                "definitions": U,
+                "user_definitions": U,
+                "features": arr(S),
+                "unavailable": S,
+                "automatic_off": desc(B, "Automatic updates are off by the hub's configuration (the Linux hub's `catalog_updates`)"),
+            }
+        ),
     ),
     "catalog/config": R("Catalog settings (base URL, automatic updates)", {"base_url": S, "auto_update": B, "auto_fetch": B}),
     "catalog/upload_chunk": R(
@@ -827,7 +863,10 @@ REQUESTS: dict[str, dict[str, Any]] = {
         "The hub's own firmware update: the app's two slots (`state`), or a safeboot layout's updater (`method` safeboot, a firmware's hook); unsupported on a hub with neither",
         result={"anyOf": [ref("firmware_slots"), ref("firmware_safeboot")]},
     ),
-    "firmware/begin": R("Starts an upload of the hub's firmware", {"size": U, "sha256": S, "release": ANY, "replace_stock": B}),
+    "firmware/begin": R(
+        "Starts an upload of the hub's firmware (the Linux hub: `reinstall`, `downgrade`)",
+        {"size": U, "sha256": S, "release": ANY, "replace_stock": B, "reinstall": B, "downgrade": B},
+    ),
     "firmware/chunk": R("A piece of the hub's firmware", CHUNK),
     "firmware/end": R("Checks and activates the uploaded firmware"),
     "firmware/abort": R("Drops an upload"),
@@ -887,6 +926,41 @@ REQUESTS: dict[str, dict[str, Any]] = {
         ("install",),
         since="1.14",
         provider="platform",
+    ),
+    "firmware/check": R(
+        "The Linux hub checks a release of its own (the newest, or `tag`) in the background: `firmware/status` `latest`",
+        {"tag": S},
+        result=obj({"started": B}),
+        since="1.15",
+        provider="platform",
+        feature="firmware",
+    ),
+    "firmware/update": R(
+        "The Linux hub downloads, checks and installs a release of its own (the newest, or `tag`), then restarts "
+        "(`restart` false: it keeps running)",
+        {"tag": S, "reinstall": B, "downgrade": B, "restart": B},
+        result=obj({"started": B}),
+        since="1.15",
+        provider="platform",
+        feature="firmware",
+    ),
+    "updates/get": R(
+        "The Linux hub's update and download settings: `running`, `next` (after a restart), `fixed` (set in its "
+        "configuration), `self_update`, `disk`",
+        result=obj(
+            {"running": ref("updates"), "next": ref("updates"), "restart_required": B, "fixed": arr(S), "self_update": O, "disk": O},
+            ("running", "next"),
+        ),
+        since="1.15",
+        provider="platform",
+        feature="updates",
+    ),
+    "updates/set": R(
+        "Changes the Linux hub's update settings for its next start (`preset`: default or small-flash)",
+        {"catalog": B, "ota": enum("store", "stream", "off"), "ncp": enum("online", "manual", "off"), "preset": enum("default", "small-flash")},
+        since="1.15",
+        provider="platform",
+        feature="updates",
     ),
     "storage/status": R("The gateway's file storage (the hub's `files` window)", provider="platform"),
     "storage/claim": R("Claims the gateway's storage for the hub (erases it)", {"confirm": B, "recover": ANY}, provider="platform"),
