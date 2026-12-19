@@ -10,6 +10,15 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **Dongle Max: the way back from the zigbee-rs NCP starts with the NV
+  clear again** (#373). The radio card told the zigbee-rs NCP by its
+  firmware string, which on the ZRHP backend is the bare version, so
+  "Back to EmberZNet…" never showed and EmberZNet was offered over the
+  zigbee-rs NCP's NV; it now goes by the backend (or product). With the
+  zigbee-rs NCP running, the NV clear comes first and EmberZNet only once
+  the kept network waits for it. "Up to date" names the EmberZNet version
+  only (not the pinned build's UART rate), and a network restore clears
+  the "restore needed" NCP error at once instead of at the next restart.
 - **A definition's expressions keep only its constants**: an entity
   definition with an expression kept the whole decoded definition alive
   (its match clauses and white labels: hundreds for some Tuya plugs) for as
