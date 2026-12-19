@@ -41,7 +41,7 @@ $("#ctmo").onchange=e=>act("catalog/mode/set",{mode:e.target.value}).then(r=>{ct
 // release (and, with fetching on, the definitions it has for new devices);
 // a hub that downloads itself does that on its own. Device definitions (the
 // defs module) below.
-onTab.catalog=()=>{ui("defs",1).then(dfTab).then(ctOff).catch(()=>{});return ctLoad().then(()=>{if(ct.config.auto_update&&!ctSelf())ctSerial(async()=>{const m=await ctNewer(1);if(m){if(ct.config.auto_fetch)await ctGo(()=>ctMiss(),0);ctMsg(ctTxt(m))}}).catch(e=>ctMsg(e.message)).then(ctLoad)})};
+onTab.catalog=()=>{ui("defs",1).then(()=>{dfTab();ctOff()}).catch(()=>{});return ctLoad().then(()=>{if(ct.config.auto_update&&!ctSelf())ctSerial(async()=>{const m=await ctNewer(1);if(m){if(ct.config.auto_fetch)await ctGo(()=>ctMiss(),0);ctMsg(ctTxt(m))}}).catch(e=>ctMsg(e.message)).then(ctLoad)})};
 $("#cts").onclick=()=>act("catalog/config",{base_url:V("ctb"),auto_update:$("#cta").checked,auto_fetch:$("#ctx").checked}).then(ctLoad).catch(()=>{});
 const ctMsg=m=>$("#ctm").textContent=m,ctSay=m=>{ctMsg(m);toast(m)},ctTxt=m=>"catalog updated to "+m.catalog_date+"."+m.catalog_serial;
 async function ctGet(n){if(!ct.config.base_url)ct=await ctStatus();const r=await fetch(ct.config.base_url+"/"+n,{cache:"no-cache"});if(!r.ok)throw new Error(n+": HTTP "+r.status);return new Uint8Array(await r.arrayBuffer())}

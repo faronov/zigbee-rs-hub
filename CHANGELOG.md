@@ -435,6 +435,12 @@ install instructions and the list of merged pull requests. A pre-release
   the API.
 ### Fixes
 
+- **First visit of Catalog and Settings** (#374, since 0.6.0): the tab
+  named a function of its module before the module was loaded, so the
+  first visit threw "dfTab is not defined" (and `mfLoad`, `rdLoad`) and
+  the Catalog's device selector stayed empty until the next visit; the
+  install code dialog and the crash reports' button had the same flaw on
+  their first click. They now wait for the module.
 - **A battery scene switch is buttons, not switches.** A Tuya TS0044
   (and its kin) announces On/Off as an input cluster on each button's
   endpoint and sends command 0xFD from it: generic support showed four
