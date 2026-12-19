@@ -1050,6 +1050,9 @@ pub fn status_json() -> J {
         "zrhp_guard": {"crashes": g.crashes, "armed": g.armed, "skipped": ZRHP_SKIPPED.load(Ordering::Relaxed), "retry_next_boot": g.retry},
         "chunk": CHUNK_MAX,
         "online": crate::gecko::online(None),
+        // The zigbee-rs NCP release's image ids for this radio (its NCP,
+        // its NV clear): the web UI installs them from the release mirror.
+        "release_images": RELEASE_IMAGES,
     })
 }
 
