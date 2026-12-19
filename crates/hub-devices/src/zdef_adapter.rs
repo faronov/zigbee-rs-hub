@@ -23,6 +23,9 @@ use crate::zcl::ZclType;
 pub struct ZdefExpr {
     def: Arc<z::Definition>,
     code: z::Expr,
+    /// The first 8 bytes of the definition's content hash (0: none): the
+    /// same CBOR decodes to the same constants.
+    of: u64,
 }
 
 impl std::fmt::Debug for ZdefExpr {
@@ -79,6 +82,19 @@ impl<'a> Host<'a> for ZHost<'a> {
 }
 
 impl Expression for ZdefExpr {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+    /// The same code of the same definition (its content hash).
+    fn same(&self, other: &dyn Expression) -> bool {
+        other
+            .as_any()
+            .and_then(|o| o.downcast_ref::<ZdefExpr>())
+            .is_some_and(|o| {
+                self.code.code() == o.code.code()
+                    && (Arc::ptr_eq(&self.def, &o.def) || (self.of != 0 && self.of == o.of))
+            })
+    }
     fn eval(&self, ctx: &ExprCtx<'_>) -> Value {
         let strs = Arena::new();
         let bytes = Arena::new();
@@ -112,6 +128,7 @@ pub struct AdaptError(pub String);
 
 struct Cx {
     def: Arc<z::Definition>,
+    of: u64,
 }
 
 impl Cx {
@@ -119,6 +136,7 @@ impl Cx {
         Arc::new(ZdefExpr {
             def: self.def.clone(),
             code: e.clone(),
+            of: self.of,
         })
     }
     fn opt_expr(&self, e: &Option<z::Expr>) -> Option<Expr> {
@@ -539,7 +557,14 @@ pub fn adapt(
     content_hash: Option<String>,
 ) -> Result<Definition, AdaptError> {
     let def = Arc::new(zd);
-    let cx = Cx { def: def.clone() };
+    let of = content_hash
+        .as_deref()
+        .and_then(|h| u64::from_str_radix(h.get(..16)?, 16).ok())
+        .unwrap_or(0);
+    let cx = Cx {
+        def: def.clone(),
+        of,
+    };
     let zd = &*def;
     let source = if zd.is_fragment() {
         LayerSource::SelfDescription
@@ -824,6 +849,31 @@ mod tests {
                 Value::Null
             }
         }
+    }
+
+    /// A definition decoded again (for each device of a model fetched on
+    /// demand) has entity definitions equal to the first decode's, its
+    /// expressions and its family templates' included: the engine keeps
+    /// them once, not once per device.
+    #[test]
+    fn a_definition_decoded_again_has_equal_entity_definitions() {
+        let src = "zdef: 1\nid: t/again\nrevision: 1\nvendor: T\nmodel: M\nmatch: [{model: lumi.sensor_switch.aq2}]\n\
+                   templates:\n  - name: lumi\n    params:\n      features: {lumi_action: {}, lumi_basic: {}}\n      \
+                   keys: [action, battery, power_outage_count, voltage]\n\
+                   entities:\n  - key: low\n    platform: binary_sensor\n    tuya: [35, value]\n    from: x == 1\n";
+        let (a, b) = (load(src), load(src));
+        assert!(
+            a.entities.iter().any(|e| e.value.transforms.from.is_some()),
+            "{:?}",
+            a.entities
+        );
+        assert_eq!(a.entities, b.entities);
+        let (xa, xb) = (crate::templates::expand(&a), crate::templates::expand(&b));
+        assert!(xa.entities.len() >= 3, "{:?}", xa.entities);
+        assert_eq!(xa.entities, xb.entities);
+        // Different code is not the same function.
+        let c = load(&src.replace("x == 1", "x == 2"));
+        assert_ne!(a.entities, c.entities);
     }
 
     /// Text that is not hex where the adapter reads hex (a GP clause's

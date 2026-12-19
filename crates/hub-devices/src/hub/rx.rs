@@ -329,6 +329,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 if ind.cluster == cl::BASIC {
                     structural |= self.learn_basic(id, &recs, false, now);
                 }
+                // Before the values: an entity the report makes (a Xiaomi
+                // sensor's undescribed cluster) gets this report's value.
+                if structural {
+                    self.maybe_reresolve(id, now);
+                }
                 self.dispatch_attrs(id, ep, ind.cluster, mfr, &recs, true, now);
                 // Template triggers on reports (17.4).
                 self.dispatch_command(id, ep, ind.cluster, &frame, &recs, now);
@@ -336,9 +341,6 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.client_on_off(id, ep, h.tsn, &recs, now);
                 }
                 self.lumi_report(id, ep, ind.cluster, &recs, now);
-                if structural {
-                    self.maybe_reresolve(id, now);
-                }
             }
             (FrameType::Global, global::WRITE_ATTRIBUTES_RSP) => {
                 needs_default_rsp = false;

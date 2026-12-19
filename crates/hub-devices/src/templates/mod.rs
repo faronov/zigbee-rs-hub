@@ -434,6 +434,7 @@ pub(crate) fn build(r: &Row, ep: Option<u8>) -> EntityDef {
 
 /// The family templates' expressions: one type (one copy of the code in
 /// the firmware) for event types and value transforms.
+#[derive(PartialEq)]
 pub(crate) enum TExpr {
     /// `<pre><label><post>` of the raw value (`x`; `payload[0]` for a
     /// command); `other` for a value not in `map`.
@@ -476,6 +477,12 @@ impl crate::expr::Expression for TExpr {
     #[cfg(not(feature = "no-lumi-motion"))]
     fn keeps(&self) -> bool {
         matches!(self, Self::Vib(_))
+    }
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+    fn same(&self, other: &dyn crate::expr::Expression) -> bool {
+        other.as_any().and_then(|o| o.downcast_ref::<TExpr>()) == Some(self)
     }
     fn eval(&self, c: &ExprCtx<'_>) -> Value {
         let first = c.payload.and_then(|p| p.first()).map(|b| f64::from(*b));

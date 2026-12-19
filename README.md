@@ -172,7 +172,7 @@ yourself.
 - [All documentation](docs/index.md)
 - [Linux, Docker and the Home Assistant add-on](docs/linux.md)
 - [MQTT in Zigbee2MQTT format](docs/mqtt.md)
-- [Matter bridge (experimental, ZBBridge-PR2 only)](docs/matter-bridge.md)
+- [Matter bridge (experimental: the Linux hub, ZBBridge-PR2)](docs/matter-bridge.md)
 - [Remote radio over TCP](docs/remote-radio.md)
 - [Building and releasing](docs/building.md) and
   [architecture](docs/architecture.md), for developers

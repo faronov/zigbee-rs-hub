@@ -193,15 +193,29 @@ pub trait Expression: Send + Sync + fmt::Debug {
     fn keeps(&self) -> bool {
         false
     }
+    /// The expression as its type, for [`Self::same`] (`None`: never the
+    /// same as another object).
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+    /// Whether `other`, made separately, is the same function: of the same
+    /// type with the same code and data (a definition decoded again for
+    /// another device of its model).
+    fn same(&self, _other: &dyn Expression) -> bool {
+        false
+    }
 }
 
-/// Expressions compare as the same function: the same object, or the same
-/// [`Expression::identity`]. Definitions that share their expressions
-/// compare equal (the engine keeps one copy of equal entity definitions).
+/// Expressions compare as the same function: the same object, the same
+/// [`Expression::identity`], or [`Expression::same`]. Definitions that
+/// share their expressions compare equal (the engine keeps one copy of
+/// equal entity definitions, also when each device's definition was
+/// decoded anew).
 impl PartialEq for dyn Expression {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::addr_eq(self, other)
             || self.identity().is_some_and(|i| other.identity() == Some(i))
+            || self.same(other)
     }
 }
 

@@ -1,5 +1,5 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:39f9f15be4f0 -->
+<!-- source: README.md sha256:a67ce859bc95 -->
 
 # zigbee-rs-hub
 
@@ -177,7 +177,7 @@ MAC-адреса, адреса IEEE и NWK, PAN ID, канал, ключи, то
 - [Вся документация](docs/index.ru.md)
 - [Linux, Docker и дополнение Home Assistant](docs/linux.ru.md)
 - [MQTT в формате Zigbee2MQTT](docs/mqtt.ru.md)
-- [Мост Matter (экспериментально, только ZBBridge-PR2)](docs/matter-bridge.ru.md)
+- [Мост Matter (экспериментально: хаб для Linux, ZBBridge-PR2)](docs/matter-bridge.ru.md)
 - [Удалённое радио по TCP](docs/remote-radio.ru.md)
 - [Сборка и выпуск релизов](docs/building.ru.md) и
   [архитектура](docs/architecture.ru.md) — для разработчиков

@@ -935,7 +935,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "matter/pairing": R("Pairing codes"),
     "matter/commissioning/open": R("Opens Matter commissioning"),
     "matter/reset": R("Resets the Matter fabric", {"confirm": B}),
-    "matter/config/set": R("Matter bridge settings"),
+    "matter/config/set": R("Matter bridge settings (applied at the next start)", {"enabled": B}),
 }
 
 # Event bodies (`event` of an `event` frame) by `topic`. The subscription

@@ -39,6 +39,43 @@ install instructions and the list of merged pull requests. A pre-release
   store is that much smaller while claimed); the return to stock writes
   them back as well (`docs/dongle-max.md`, "The claim"). A unit whose
   first boot refused for this reason claims at its next boot.
+- **Matter bridge on Linux** (experimental, test attestation): the Linux
+  hub (`zigbee-rs-hub`: the binaries, the container image, the Home
+  Assistant add-on) has the Matter bridge of the `zrh-pr2-matter` image,
+  on by default and with every radio (ZRHP, EZSP, ZNP): the hub's Zigbee
+  devices as bridged devices in Home Assistant's Matter integration, Apple
+  Home or Google Home, commissioned on the network with the pairing code
+  or QR code of Settings › Matter. It runs on the host's LAN interface
+  (UDP 5540, `matter_port`; `matter_interface`; on OpenWrt `br-lan`,
+  never an interface named as a WAN unless configured) with its own mDNS
+  responder beside the host's on 5353, keeps its fabrics in `matter/` of
+  the data directory, and needs the host's network in a container
+  (`--network host`; the add-on's `host_network`). `matter = false` leaves
+  it out. Settings › Matter has "Turn off"/"Turn on" (the hub restarts),
+  on the ESP image too ([docs/linux.md](docs/linux.md#matter-bridge)).
+  The add-on's discovery names the hub by the host name the Supervisor
+  gives the add-on (its DNS has it), also on the host's network, and the
+  daemon also listens on the ingress port the Supervisor assigns. The web
+  UI's Matter card is only in the builds with the bridge (hub-web feature
+  `matter`): the other images' web UI is about 0.5 KB smaller.
+- **Xiaomi Mi motion sensor (RTCGQ01LM) shows motion without a
+  definition**: Xiaomi descriptors leave out measurement clusters the
+  devices report, so its Occupancy Sensing reports reached nothing and it
+  showed only an empty `action`. For a Xiaomi device a reported cluster
+  0x0400–0x0406 now counts as a server cluster (the first report makes the
+  entity and is its first value); its `occupancy` comes from the reports
+  only and goes off 90 s after the last one, as in Zigbee2MQTT; a Xiaomi
+  sensor gets no remote `action` from the client clusters its descriptor
+  lists. An RTCGQ01LM that answers no interview request completes from
+  zhaquirks' layout.
+- **Devices of one model keep their entity definitions once, also with
+  expressions** (LUMI devices' `action`, `battery`, Tuya datapoints with a
+  `from:`): a definition fetched on demand is decoded again for each
+  device, and its expressions now compare equal when they are the same
+  code of the same definition (its content hash), so the engine keeps one
+  copy per model instead of one per device. The lite benchmark's 30
+  devices of six models take ~2.3 KB less each on the ESP32 (5.7 → 3.4 KB
+  per device, docs/lite-edition.md "Retained RAM per device").
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,
@@ -127,6 +164,22 @@ install instructions and the list of merged pull requests. A pre-release
 - **Tuya gateway and clock replies**: the hub echoes the gateway query's
   sequence so devices can stop retrying. A time request gets one reply on
   its own endpoint once the hub knows UTC, never the hub's uptime.
+- **Force remove while a removal waits**: a sleepy device that does not
+  wake up (or keeps leaving) no longer leaves its device page stuck at
+  "Removing… waiting for the device" with only Cancel: **Force remove**
+  now sits beside Cancel, as it did only after a failed removal, and on a
+  sleepy device's page beside Remove. It forgets the device at once (after
+  a confirmation); the leave request still goes out for
+  its next poll, the coordinator removes it, and the hub does not import it
+  again from the NCP's tables. `devices/remove` with `force` already did
+  this; tests now cover it on ZRHP and EZSP.
+- **`api <json>` on every board's console**: the gateways' and lite
+  images' consoles and the S3 hub's send one request of the WebSocket API
+  and print its result (a list piece by piece, never whole in RAM), as the
+  ESP32-S31's console already did. For what the web UI cannot do at the
+  moment, e.g. a stuck device:
+  `api {"type":"devices/remove","device":"zb:<ieee>","force":true}`;
+  `help` lists it.
 - **Definitions can use the units `g/m³`, `L/h`, `mm/s` and `rpm`**
   (absolute humidity, water flow rate, slide speed and motor speed in
   Zigbee2MQTT's converters): the zdef unit table gains them at the end, so

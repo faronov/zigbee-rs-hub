@@ -145,6 +145,9 @@ hub firmware:\r
   link confirm         give the API token to the client waiting for it\r
                        (hub/link/start; as BOOT held 3-10 s)\r
   catalog              trusted definitions-catalog keys (app build)\r
+  api <json>           one WebSocket API request (hub mode, app build), e.g.\r
+                       {\"type\":\"devices/list\"}, {\"type\":\"devices/remove\",\r
+                       \"device\":\"<id>\",\"force\":true} (at most 119 characters)\r
 ",
     board_help!()
 );
@@ -441,6 +444,12 @@ fn extension(words: &[&str]) -> Option<String> {
         ["wifi"] => format!("wifi: {}\r\n", net::STATE.lock().unwrap()),
         #[cfg(feature = "app")]
         ["catalog"] => catalog_keys(),
+        #[cfg(feature = "app")]
+        ["api", rest @ ..] if !rest.is_empty() => {
+            zrh_espapp::console::api(APP.get(), rest, &mut |t| {
+                usb::write(usb::CONSOLE, t.as_bytes(), 50);
+            })
+        }
         #[cfg(feature = "app")]
         ["wifi", "set", ssid, rest @ ..] if hub_mode && APP.get().is_some() => match net::configure(ssid, &rest.join(" ")) {
             Ok(()) => "stored; connecting with them now\r\n".into(),

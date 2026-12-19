@@ -421,7 +421,7 @@ jobs:
       # TCP radio link, ingress check; the daemon on its simulated radio).
       - run: cargo test -p hub-host -p zigbee-rs-hub
       - name: Without the simulated radio (the MIPS builds')
-        run: cargo build -p zigbee-rs-hub --no-default-features
+        run: cargo build -p zigbee-rs-hub --no-default-features && cargo build -p zigbee-rs-hub --no-default-features --features matter
       - name: Static musl binary (tools/build-linux.sh, as the release)
         run: |
           pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"

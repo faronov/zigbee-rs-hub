@@ -29,6 +29,11 @@ pub trait AttrView {
     fn support(&self, ep: u8, cluster: u16, attr: u16) -> Support;
     /// Last known value.
     fn value(&self, ep: u8, cluster: u16, attr: u16) -> Option<&ZclValue>;
+    /// Whether the device reported or answered an attribute of `cluster`
+    /// on `ep` (without a manufacturer code).
+    fn reported(&self, _ep: u8, _cluster: u16) -> bool {
+        false
+    }
 }
 
 /// Inputs of the generic tier besides the fingerprint.
@@ -357,10 +362,15 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
             .manufacturer_name
             .as_deref()
             .is_some_and(|m| m.eq_ignore_ascii_case("LUMI"));
+    // Xiaomi's descriptors leave out measurement clusters the devices
+    // report (the RTCGQ01LM's Occupancy Sensing): a reported one counts.
+    let sensed = |ep: u8, c: u16| {
+        lumi && (cl::ILLUMINANCE..=cl::OCCUPANCY).contains(&c) && a.reported(ep, c)
+    };
 
     for epd in fp.endpoints.iter().filter(|e| e.profile != PROFILE_GP) {
         let ep = epd.ep;
-        let has = |c: u16| epd.in_clusters.contains(&c);
+        let has = |c: u16| epd.in_clusters.contains(&c) || sensed(ep, c);
         let mut push = |mut e: EntityDef| {
             e.ep = Some(ep);
             out.push(e);
@@ -434,7 +444,9 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
 
         // Measurements and power configuration (a sleepy end device gets
         // the battery entities too).
-        for &c in &epd.in_clusters {
+        let extra = (cl::ILLUMINANCE..=cl::OCCUPANCY)
+            .filter(|&c| !epd.in_clusters.contains(&c) && sensed(ep, c));
+        for c in epd.in_clusters.iter().copied().chain(extra) {
             let attrs: &[u16] = match c {
                 cl::POWER_CONFIG if battery => &[0x0021, 0x0020],
                 cl::POWER_CONFIG => &[],
@@ -442,9 +454,21 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
                 _ => &[0x0000],
             };
             for &at in attrs {
-                let Some(e) = measurement(c, at) else {
+                let Some(mut e) = measurement(c, at) else {
                     continue;
                 };
+                if lumi && c == cl::OCCUPANCY {
+                    // Xiaomi's motion sensors report occupancy, never its
+                    // end: zhc's `occupancy_with_timeout` clears it 90 s on.
+                    // From the reports only (a read would set it without a
+                    // motion).
+                    e.reset_after = Some(NativeExpr::new("90", |_| Value::Int(90)));
+                    e.value.access = Some(Access {
+                        read: false,
+                        write: false,
+                        report: true,
+                    });
+                }
                 let optional = matches!(c, cl::POWER_CONFIG | cl::DEVICE_TEMPERATURE);
                 if (optional && supported(ep, c, at)) || (!optional && present(ep, c, at)) {
                     push(e);
@@ -856,7 +880,13 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
         }
     }
 
-    if let Some(e) = remote_action(fp) {
+    // A Xiaomi sensor (a measurement cluster, described or reported) sends
+    // no commands, whatever client clusters its descriptor lists.
+    let sensor = lumi
+        && fp.endpoints.iter().any(|e| {
+            (cl::ILLUMINANCE..=cl::OCCUPANCY).any(|c| e.in_clusters.contains(&c) || sensed(e.ep, c))
+        });
+    if let Some(e) = remote_action(fp).filter(|_| !sensor) {
         out.push(e);
     }
     out.extend(device_level(0));

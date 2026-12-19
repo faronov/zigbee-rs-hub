@@ -352,3 +352,46 @@ fn basic_is_read_one_attribute_at_a_time() {
     assert_eq!(d.record()["interview"], "complete");
     assert_eq!(d.k().fp.model_id.as_deref(), Some("Lamp"));
 }
+
+/// A RTCGQ01LM motion sensor that answers no request completes from its
+/// model with zhaquirks' layout, and its motion reports (Occupancy Sensing,
+/// not in that layout) make its occupancy entity.
+#[test]
+fn a_lumi_motion_sensor_that_never_answers_completes_and_reports_motion() {
+    const PIR: u64 = 0x00158d0000aa0002;
+    let id = "zb:00158d0000aa0002";
+    let mut hub = hub_with(&[]);
+    let mut sim = Sim::default();
+    let mut s = SimDevice::new(PIR, 0x6002, LogicalType::EndDevice, false, 0x1037)
+        .endpoint(1, 0x0104, 0x0104, &[0x0000], &[])
+        .basic("LUMI", "lumi.sensor_motion", 0x03);
+    s.responsive = false;
+    let model = s.report(1, 0x0000, None, &[(0x0005, text("lumi.sensor_motion"))]);
+    let occ = s.report(
+        1,
+        0x0406,
+        None,
+        &[(0x0000, TypedValue::uint(ZclType::MAP8, 1))],
+    );
+    let a = annce(&s);
+    sim.devices.push(s);
+    hub.on_device_joined(PIR, 0x6002, T0);
+    hub.on_aps_indication(a, T0 + 100);
+    sim.run(&mut hub, T0 + 100);
+    hub.tick(T0 + 25_000);
+    hub.on_aps_indication(model, T0 + 30_000);
+    sim.run(&mut hub, T0 + 30_000);
+    let d = hub.device(id).unwrap();
+    assert_eq!(d.interview, InterviewStep::Done);
+    let e = &d.k().fp.endpoints[0];
+    assert_eq!(
+        (&e.in_clusters[..], &e.out_clusters[..]),
+        (
+            &[0x0000, 0xFFFF, 0x0019, 0x0003][..],
+            &[0x0000, 0x0019, 0x0003, 0x0004, 0x0006, 0x0008, 0x0005][..]
+        )
+    );
+    hub.on_aps_indication(occ, T0 + 40_000);
+    assert_eq!(state(&hub, &format!("{id}:1:occupancy")), json!(true));
+    assert!(hub.device(id).unwrap().entity(1, "action").is_none());
+}

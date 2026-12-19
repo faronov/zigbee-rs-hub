@@ -266,10 +266,20 @@ mod tests {
         health_extras: cfg!(feature = "health-extras"),
         ti_update: cfg!(feature = "ti-update"),
         report: cfg!(feature = "report"),
+        matter: cfg!(feature = "matter"),
     };
 
-    const PLAIN: Features =
-        Features { advanced: false, ota: false, ota_store: false, gateway: false, dev: false, health_extras: false, ti_update: false, report: false };
+    const PLAIN: Features = Features {
+        advanced: false,
+        ota: false,
+        ota_store: false,
+        gateway: false,
+        dev: false,
+        health_extras: false,
+        ti_update: false,
+        report: false,
+        matter: false,
+    };
 
     fn gunzip(gz: &[u8]) -> String {
         assert_eq!(&gz[..4], &[0x1f, 0x8b, 8, 0], "gzip, deflate, no optional fields");
@@ -351,7 +361,7 @@ mod tests {
     /// sizes. The same for every feature selection: CI runs it once
     /// (`cargo test -p hub-web -- --ignored`), not in each selection's run.
     #[test]
-    #[ignore = "all 108 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
+    #[ignore = "all 162 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
     fn every_variant_fits_its_budgets() {
         let sizes: Vec<(Features, usize, Vec<(&str, usize)>)> = std::thread::scope(|s| {
             let jobs: Vec<_> = Features::all()
