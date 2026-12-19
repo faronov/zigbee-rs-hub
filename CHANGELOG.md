@@ -94,8 +94,10 @@ install instructions and the list of merged pull requests. A pre-release
   (`firmware/check`, `firmware/update`, or an upload with its release
   statement): the signed manifest and the binary's statement checked with
   the release keys, no downgrade by default, the binary replaced
-  atomically (the old one kept as `.bak` when there is room), staged in
-  `/tmp` when the flash has no room for two, then the hub restarts. Never in
+  atomically (the old one kept as `.bak` when there is room), staged in a
+  private directory under `/tmp` when the flash has no room for two, the
+  open file checked again (owner, mode, SHA-256) before it is installed or
+  run, then the hub restarts. Never in
   a container, the Home Assistant add-on or for a packaged binary
   ([docs/linux.md](docs/linux.md#updates-and-downloads)).
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a

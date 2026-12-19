@@ -257,11 +257,7 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         .and_then(selfupdate::package_owner);
     let refused = selfupdate::refusal(&cfg.self_update, platform::runtime(), exe.as_deref(), owner);
     if let Some(e) = &exe {
-        selfupdate::clean_up(
-            e,
-            &cfg.self_update.stage_dir,
-            e.starts_with(&cfg.self_update.stage_dir),
-        );
+        selfupdate::clean_up(e, &cfg.self_update.stage_dir, Some(e));
     }
     match &refused {
         None => log::info!(
@@ -539,75 +535,97 @@ fn ota_store(
 
 /// Replaces the process with a new start of the daemon (same arguments
 /// and environment): the binary started (replaced by a self-update), or a
-/// new binary staged for the restart, which installs itself first
-/// ([`selfupdate::SELF_INSTALL`]).
+/// new binary staged for the restart, checked again and run from its open
+/// file, which installs itself first ([`selfupdate::SELF_INSTALL`]).
 fn restart(argv: &[OsString]) -> ExitCode {
     use std::os::unix::process::CommandExt;
-    let mut cmd = match selfupdate::staged_install() {
-        Some((staged, target)) => {
-            log::info!(
-                "restarting: {} installs itself as {}",
-                staged.display(),
-                target.display()
-            );
-            let mut c = std::process::Command::new(staged);
-            c.arg(selfupdate::SELF_INSTALL).arg(target);
-            c
+    if let Some(s) = selfupdate::staged_install() {
+        match selfupdate::open_staged(&s) {
+            Ok(f) => {
+                log::info!(
+                    "restarting: {} installs itself as {}",
+                    s.file.display(),
+                    s.target.display()
+                );
+                let mut args: Vec<OsString> = vec![
+                    selfupdate::SELF_INSTALL.into(),
+                    s.target.clone().into_os_string(),
+                    hub_update::hex(&s.sha256).into(),
+                    s.size.to_string().into(),
+                ];
+                args.extend(argv[1..].iter().cloned());
+                let e = selfupdate::exec_open(&f, &s.file, &args);
+                log::error!("restart: {}: {e}", s.file.display());
+            }
+            // The old binary is untouched: it starts again.
+            Err(e) => log::error!(
+                "restart: the staged {} is not installed: {e}",
+                s.file.display()
+            ),
         }
-        None => {
-            let exe = argv
-                .first()
-                .filter(|a| Path::new(a).components().count() > 1)
-                .map(std::path::PathBuf::from)
-                .or_else(|| selfupdate::exe().map(Path::to_path_buf));
-            let Some(exe) = exe else {
-                log::error!("restart: the executable is unknown");
-                return ExitCode::FAILURE;
-            };
-            log::info!("restarting");
-            std::process::Command::new(exe)
-        }
+    }
+    let exe = argv
+        .first()
+        .filter(|a| Path::new(a).components().count() > 1)
+        .map(std::path::PathBuf::from)
+        .or_else(|| selfupdate::exe().map(Path::to_path_buf));
+    let Some(exe) = exe else {
+        log::error!("restart: the executable is unknown");
+        return ExitCode::FAILURE;
     };
-    let e = cmd.args(&argv[1..]).exec();
-    log::error!("restart: {:?}: {e}", cmd.get_program());
+    log::info!("restarting");
+    let e = std::process::Command::new(&exe).args(&argv[1..]).exec();
+    log::error!("restart: {}: {e}", exe.display());
     ExitCode::FAILURE
 }
 
-/// `--self-install TARGET ARGS…` (a staged new binary at the restart):
-/// installs this binary as `TARGET` and starts it with `ARGS`; if that
-/// fails, the hub goes on from here with `ARGS`. The arguments to go on
+/// `--self-install TARGET SHA256 SIZE ARGS…` (a staged new binary at the
+/// restart): checks the running binary against `SHA256` and `SIZE`,
+/// installs it as `TARGET` and starts that with `ARGS`. If the check fails
+/// the old `TARGET` (untouched) starts instead; if the copy fails after the
+/// old binary is gone, the hub goes on from here. The arguments to go on
 /// with.
 fn self_install(argv: Vec<OsString>) -> Vec<OsString> {
     use std::os::unix::process::CommandExt;
-    if argv.get(1).is_none_or(|a| a != selfupdate::SELF_INSTALL) || argv.len() < 3 {
+    if argv.get(1).is_none_or(|a| a != selfupdate::SELF_INSTALL) || argv.len() < 5 {
         return argv;
     }
     let target = std::path::PathBuf::from(&argv[2]);
     let rest: Vec<OsString> = std::iter::once(target.clone().into_os_string())
-        .chain(argv[3..].iter().cloned())
+        .chain(argv[5..].iter().cloned())
         .collect();
-    let me = match selfupdate::exe() {
-        Some(me) => me.to_path_buf(),
-        None => return rest,
+    let expect = argv[3]
+        .to_str()
+        .and_then(hub_update::unhex32)
+        .zip(argv[4].to_str().and_then(|s| s.parse::<u64>().ok()));
+    let installed = match expect {
+        None => Err(std::io::Error::other(
+            "--self-install: SHA256 SIZE expected",
+        )),
+        Some((sha, size)) => selfupdate::open_self().and_then(|mut me| {
+            selfupdate::install_staged(&mut me, selfupdate::exe(), &target, size, &sha)
+        }),
     };
-    match selfupdate::install_staged(&me, &target) {
-        Ok(()) => {
-            eprintln!("zigbee-rs-hub: installed as {}", target.display());
-            let e = std::process::Command::new(&target).args(&rest[1..]).exec();
-            eprintln!("zigbee-rs-hub: {}: {e}", target.display());
-            rest
+    match installed {
+        Ok(()) => eprintln!("zigbee-rs-hub: installed as {}", target.display()),
+        Err(e) if target.exists() => {
+            eprintln!(
+                "zigbee-rs-hub: the staged binary is not installed: {e}; starting {} again",
+                target.display()
+            )
         }
         Err(e) => {
             eprintln!(
-                "zigbee-rs-hub: installing {} as {} failed: {e}; running from {} (until the host restarts: \
-                 reinstall the hub)",
-                me.display(),
-                target.display(),
-                me.display()
+                "zigbee-rs-hub: installing as {} failed: {e}; running from the staged copy (until the host \
+                 restarts: reinstall the hub)",
+                target.display()
             );
-            rest
+            return rest;
         }
     }
+    let e = std::process::Command::new(&target).args(&rest[1..]).exec();
+    eprintln!("zigbee-rs-hub: {}: {e}", target.display());
+    std::process::exit(1)
 }
 
 fn main() -> ExitCode {

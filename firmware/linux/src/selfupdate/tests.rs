@@ -178,6 +178,10 @@ fn rig(name: &str, settings: Settings, disks: Option<Arc<Disks>>) -> Rig {
     let (bin, stage) = (dir.join("bin"), dir.join("tmp"));
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(&stage).unwrap();
+    // Whatever the umask: directories only the hub's user writes.
+    for d in [&bin, &stage] {
+        fs::set_permissions(d, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let exe = bin.join("zigbee-rs-hub");
     fs::write(&exe, elf(1000, 0x11)).unwrap();
     let releases = Arc::new(Releases::default());
@@ -230,7 +234,7 @@ fn tmp_files(dir: &Path) -> Vec<String> {
         .unwrap()
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with(".zigbee") || n.ends_with(".staged"))
+        .filter(|n| n.starts_with(".zigbee") || n.starts_with(STAGE_PREFIX))
         .collect()
 }
 
@@ -276,10 +280,15 @@ fn refusals() {
     );
     let dir = crate::data::tests::scratch("refusal");
     fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(
         refusal(&on, "systemd", Some(&dir.join("zigbee-rs-hub")), None),
         None
     );
+    // A directory others may write: they could swap the new binary.
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+    let e = refusal(&on, "systemd", Some(&dir.join("zigbee-rs-hub")), None).unwrap();
+    assert!(e.contains("another user could replace"), "{e}");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -314,7 +323,7 @@ fn where_the_new_binary_goes_by_the_room() {
     assert_eq!(
         at(mib + new - old, mib + new),
         Ok(Place::Staged {
-            tmp: r.stage.join(STAGED)
+            stage_dir: r.stage.clone()
         })
     );
     // Not even that, or no room to stage it.
@@ -349,27 +358,162 @@ fn a_partial_file_is_deleted_a_finished_one_installed_atomically() {
     })
     .unwrap();
     w.write(&elf(100, 0x22)).unwrap();
-    let (n, _, place, head) = w.finish().unwrap();
-    assert_eq!((n, check_elf(&head)), (164, Ok(())));
+    let done = w.finish().unwrap();
+    assert_eq!((done.size, check_elf(&done.head)), (164, Ok(())));
     assert_eq!(
         fs::metadata(bin.join(NEW)).unwrap().permissions().mode() & 0o777,
         0o755
     );
-    assert_eq!(install(&place, &r.exe).unwrap(), None);
+    assert_eq!(install(done, &r.exe).unwrap(), None);
     assert_eq!(fs::read(&r.exe).unwrap(), elf(100, 0x22));
     assert_eq!(fs::read(bak_of(&r.exe)).unwrap(), elf(1000, 0x11));
     assert!(tmp_files(bin).is_empty());
 
-    // Staged: the copy in RAM installs itself over the old binary.
-    let staged = r.stage.join(STAGED);
-    fs::write(&staged, elf(10, 0x33)).unwrap();
-    install_staged(&staged, &r.exe).unwrap();
+    // Staged: a private directory; the copy installs itself over the old
+    // binary from its open file, checked against what was verified.
+    let mut w = Writer::create(Place::Staged {
+        stage_dir: r.stage.clone(),
+    })
+    .unwrap();
+    w.write(&elf(10, 0x33)).unwrap();
+    let staged = install(w.finish().unwrap(), &r.exe)
+        .unwrap()
+        .expect("staged");
+    let m = fs::symlink_metadata(&staged.dir).unwrap();
+    assert!(
+        m.is_dir() && m.permissions().mode() & 0o777 == 0o700,
+        "{m:?}"
+    );
+    assert!(staged.dir.starts_with(&r.stage) && staged.file.starts_with(&staged.dir));
+    let mut me = open_staged(&staged).unwrap();
+    install_staged(
+        &mut me,
+        Some(&staged.file),
+        &r.exe,
+        staged.size,
+        &staged.sha256,
+    )
+    .unwrap();
     assert_eq!(fs::read(&r.exe).unwrap(), elf(10, 0x33));
     assert_eq!(
         fs::metadata(&r.exe).unwrap().permissions().mode() & 0o777,
         0o755
     );
-    assert!(!staged.exists() && tmp_files(bin).is_empty());
+    assert!(!staged.dir.exists() && tmp_files(bin).is_empty() && tmp_files(&r.stage).is_empty());
+    let _ = fs::remove_dir_all(&r.dir);
+}
+
+/// What another local user could leave or change is never written through
+/// nor run: a file or symlink where the temporary file goes, a stage
+/// directory others may write, a staged or temporary binary changed after
+/// it was verified.
+#[test]
+fn files_of_others_are_not_written_through_and_changes_are_caught() {
+    use std::os::unix::fs::symlink;
+    let r = rig("attacks", enabled(), None);
+    let bin = r.exe.parent().unwrap().to_path_buf();
+    // A symlink where the temporary file goes: removed, its target intact.
+    let victim = r.dir.join("victim");
+    fs::write(&victim, b"keep").unwrap();
+    symlink(&victim, bin.join(NEW)).unwrap();
+    let mut w = Writer::create(Place::InPlace {
+        tmp: bin.join(NEW),
+        keep_bak: false,
+    })
+    .unwrap();
+    w.write(&elf(50, 0x44)).unwrap();
+    let done = w.finish().unwrap();
+    assert_eq!(fs::read(&victim).unwrap(), b"keep");
+    assert!(
+        !fs::symlink_metadata(bin.join(NEW))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    // Changed after it was verified (another writer of the inode): refused,
+    // deleted, the old binary stays.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(bin.join(NEW))
+        .unwrap()
+        .write_all(b"evil")
+        .unwrap();
+    let e = install(done, &r.exe).unwrap_err();
+    assert!(e.to_string().contains("changed"), "{e}");
+    assert_eq!(fs::read(&r.exe).unwrap(), elf(1000, 0x11));
+    assert!(tmp_files(&bin).is_empty());
+    // A copy others may write is not a private file.
+    let mut w = Writer::create(Place::InPlace {
+        tmp: bin.join(NEW),
+        keep_bak: false,
+    })
+    .unwrap();
+    w.write(&elf(50, 0x45)).unwrap();
+    let done = w.finish().unwrap();
+    fs::set_permissions(bin.join(NEW), fs::Permissions::from_mode(0o777)).unwrap();
+    let e = install(done, &r.exe).unwrap_err();
+    assert!(e.to_string().contains("not a private file"), "{e}");
+
+    // Staged: the copy changed before the restart is not run, and
+    // --self-install refuses a running binary that is not the one verified
+    // (the old binary is not removed).
+    let mut w = Writer::create(Place::Staged {
+        stage_dir: r.stage.clone(),
+    })
+    .unwrap();
+    w.write(&elf(50, 0x46)).unwrap();
+    let staged = install(w.finish().unwrap(), &r.exe).unwrap().unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&staged.file)
+        .unwrap()
+        .write_all(b"evil")
+        .unwrap();
+    assert!(open_staged(&staged).is_err());
+    let mut f = fs::File::open(&staged.file).unwrap();
+    let e = install_staged(
+        &mut f,
+        Some(&staged.file),
+        &r.exe,
+        staged.size,
+        &staged.sha256,
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("changed"), "{e}");
+    assert_eq!(fs::read(&r.exe).unwrap(), elf(1000, 0x11));
+    // A symlink in place of the staged copy is not followed.
+    fs::remove_file(&staged.file).unwrap();
+    symlink(&victim, &staged.file).unwrap();
+    assert!(open_staged(&staged).is_err());
+
+    // A stage directory others may write without the sticky bit is refused;
+    // with it (as /tmp) it is used, through a fresh private directory.
+    let shared = r.dir.join("shared");
+    fs::create_dir_all(&shared).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+    let e = Writer::create(Place::Staged {
+        stage_dir: shared.clone(),
+    })
+    .err()
+    .expect("refused");
+    assert!(e.to_string().contains("only they may write"), "{e}");
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
+    let w = Writer::create(Place::Staged {
+        stage_dir: shared.clone(),
+    })
+    .unwrap();
+    assert!(w.path().parent().unwrap().starts_with(&shared));
+    drop(w);
+    assert!(
+        tmp_files(&shared).is_empty(),
+        "a dropped staging leaves nothing"
+    );
+
+    // Leftover private directories go at the start, but the running one.
+    let a = private_dir(&r.stage).unwrap();
+    let b = private_dir(&r.stage).unwrap();
+    clean_up(&r.exe, &r.stage, Some(&b.join(STAGED)));
+    assert!(!a.exists() && b.exists());
     let _ = fs::remove_dir_all(&r.dir);
 }
 
@@ -547,4 +691,13 @@ fn uploads_need_their_statement_and_room() {
     );
     assert!(tmp_files(r.exe.parent().unwrap()).is_empty() && tmp_files(&r.stage).is_empty());
     assert_eq!(r.su.status()["state"], "idle");
+}
+
+/// `--self-install` reads the very file being run.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_running_binary_is_opened_by_proc_self_exe() {
+    let f = open_self().unwrap();
+    let running = fs::metadata(std::env::current_exe().unwrap()).unwrap();
+    assert_eq!(f.metadata().unwrap().len(), running.len());
 }

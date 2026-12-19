@@ -498,7 +498,14 @@ and when its directory is not writable by the hub's user.
    RAM) and installed at the restart: the new binary, started from there,
    removes the old one, copies itself into its place and starts it. A
    power cut during that copy (about a second) leaves no binary: keep the
-   release's file at hand on such a router.
+   release's file at hand on such a router. No other local user can swap
+   the file meanwhile: the binary's directory must be writable by the
+   hub's user only (else the update is refused), temporary files are
+   created new and never through a symlink, a staged copy lives in a
+   private directory made fresh under the stage directory (0700; the stage
+   directory must be sticky when others may write it, as `/tmp` is), and
+   the open file is checked again (owner, mode, size, SHA-256) before it is
+   renamed into place, run (from its open descriptor) and installed.
 4. The hub restarts: it `exec`s itself, keeping its PID, so systemd and
    procd see no restart; if that fails it exits, and the service manager
    (`Restart=on-failure`, procd's `respawn`) starts the new binary.

@@ -25,9 +25,23 @@
 //! second copy (an OpenWrt overlay) but would once the running binary is
 //! gone, the new one is staged in `self_update_stage_dir` (`/tmp`, RAM)
 //! and installed at the restart: the process `exec`s the staged copy with
-//! `--self-install <binary>`, which removes the old binary, copies itself
-//! into its place, then `exec`s it. A power cut during that copy leaves no
-//! binary (the reason to keep a copy elsewhere on such a router).
+//! `--self-install <binary> <sha256> <size>`, which removes the old
+//! binary, copies itself into its place, then `exec`s it. A power cut
+//! during that copy leaves no binary (the reason to keep a copy elsewhere
+//! on such a router).
+//!
+//! **Nobody else's file is written or run**: the hub refuses a binary
+//! whose directory another user may write; its temporary file there is
+//! created new (`O_EXCL`, `O_NOFOLLOW`: a file or symlink someone left in
+//! its place is removed first, not written through). A staged copy goes
+//! into a private directory made fresh under the stage directory
+//! (`mkdtemp`, 0700, the hub's user; the stage directory itself must be
+//! the hub's or root's, and sticky when others may write it), created new
+//! the same way. Before a binary is renamed into place, and again before
+//! the restart `exec`s a staged copy (by its open descriptor, `fexecve`)
+//! and before `--self-install` removes the old binary, the open file is
+//! checked once more: a regular file of the hub's user that nobody else
+//! may write, of the size and SHA-256 that were verified.
 //!
 //! **Restart**: `firmware/update` restarts the hub when the binary is in
 //! place (`restart: false` keeps it running); after an upload,
@@ -68,8 +82,11 @@ pub const STATEMENTS_MAX: u64 = 1 << 20;
 pub const SELF_INSTALL: &str = "--self-install";
 /// The temporary file next to the binary.
 const NEW: &str = ".zigbee-rs-hub.new";
-/// The staged copy in the stage directory.
-const STAGED: &str = "zigbee-rs-hub.staged";
+/// The private directories of staged copies in the stage directory
+/// (`<STAGE_PREFIX>XXXXXX`).
+const STAGE_PREFIX: &str = "zigbee-rs-hub-stage.";
+/// The staged copy in its private directory.
+const STAGED: &str = "zigbee-rs-hub";
 
 /// The configuration's settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,15 +135,135 @@ pub fn exe() -> Option<&'static Path> {
     .as_deref()
 }
 
-/// A staged install the restart carries out: (the staged copy, the binary).
-static STAGED_INSTALL: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
+/// A new binary staged for the restart ([`SELF_INSTALL`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Staged {
+    /// Its private directory.
+    pub dir: PathBuf,
+    /// The staged copy.
+    pub file: PathBuf,
+    /// What it was verified to be.
+    pub size: u64,
+    pub sha256: [u8; 32],
+    /// The binary it replaces.
+    pub target: PathBuf,
+}
 
-/// The staged install for the restart, if one is ready ([`SELF_INSTALL`]).
-pub fn staged_install() -> Option<(PathBuf, PathBuf)> {
+static STAGED_INSTALL: Mutex<Option<Staged>> = Mutex::new(None);
+
+/// The staged install for the restart, if one is ready.
+pub fn staged_install() -> Option<Staged> {
     STAGED_INSTALL
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .clone()
+}
+
+/// The effective user ID.
+fn euid() -> u32 {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { libc::geteuid() }
+}
+
+/// `dir` may hold the hub's files: a directory (not a symlink) of the hub's
+/// user or root that no one else may write, or, with `sticky_ok`, that
+/// others may write only with the sticky bit (`/tmp`).
+fn dir_is_safe(dir: &Path, sticky_ok: bool) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let others_write = m.mode() & 0o022 != 0;
+    let sticky = m.mode() & 0o1000 != 0;
+    if !m.is_dir()
+        || (m.uid() != euid() && m.uid() != 0)
+        || (others_write && !(sticky_ok && sticky))
+    {
+        return Err(format!(
+            "{}: not a directory of the hub's user or root that only they may write (mode {:o}, owner {})",
+            dir.display(),
+            m.mode() & 0o7777,
+            m.uid()
+        ));
+    }
+    Ok(())
+}
+
+/// An open binary is the one verified: a regular file of the hub's user
+/// that nobody else may write, of `size` bytes with `sha256` (read again
+/// from its start).
+pub fn verify_open(f: &mut File, size: u64, sha256: &[u8; 32]) -> io::Result<()> {
+    use std::io::{Read, Seek};
+    use std::os::unix::fs::MetadataExt;
+    let bad = |m: String| io::Error::new(io::ErrorKind::PermissionDenied, m);
+    let m = f.metadata()?;
+    if !m.is_file() || m.uid() != euid() || m.mode() & 0o022 != 0 || m.nlink() != 1 {
+        return Err(bad(format!(
+            "the new binary is not a private file of the hub's user (mode {:o}, owner {}, links {})",
+            m.mode() & 0o7777,
+            m.uid(),
+            m.nlink()
+        )));
+    }
+    if m.len() != size {
+        return Err(bad(format!(
+            "the new binary changed: {} B, {size} B verified",
+            m.len()
+        )));
+    }
+    f.seek(io::SeekFrom::Start(0))?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    if <[u8; 32]>::from(h.finalize()) != *sha256 {
+        return Err(bad(
+            "the new binary changed after it was verified (SHA-256)".into(),
+        ));
+    }
+    f.seek(io::SeekFrom::Start(0))?;
+    Ok(())
+}
+
+/// A new file at `path`, never an existing one or through a symlink
+/// (`O_EXCL`, `O_NOFOLLOW`), read-write, mode 0700.
+fn create_new(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .mode(0o700)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// A fresh private directory under `stage_dir` (`mkdtemp`: 0700, the
+/// hub's user).
+fn private_dir(stage_dir: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::MetadataExt;
+    dir_is_safe(stage_dir, true).map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
+    let template = stage_dir.join(format!("{STAGE_PREFIX}XXXXXX"));
+    let mut t = std::ffi::CString::new(template.into_os_string().into_vec())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a NUL in the stage directory"))?
+        .into_bytes_with_nul();
+    // SAFETY: a writable NUL-terminated template ending in XXXXXX.
+    if unsafe { libc::mkdtemp(t.as_mut_ptr().cast()) }.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    t.pop();
+    let dir = PathBuf::from(std::ffi::OsString::from_vec(t));
+    let m = fs::symlink_metadata(&dir)?;
+    if !m.is_dir() || m.uid() != euid() || m.mode() & 0o077 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{}: not private", dir.display()),
+        ));
+    }
+    Ok(dir)
 }
 
 /// The package manager that installed `exe`, if any.
@@ -200,6 +337,9 @@ pub fn refusal(
         ));
     }
     let dir = exe.parent().unwrap_or(Path::new("/"));
+    if let Err(e) = dir_is_safe(dir, false) {
+        return Some(format!("{e}: another user could replace the new binary"));
+    }
     let c = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
     // SAFETY: access on a NUL-terminated path.
     if unsafe { libc::access(c.as_ptr(), libc::W_OK) } != 0 {
@@ -257,16 +397,9 @@ pub enum Place {
     /// Next to the binary, renamed over it at the end; the old one kept as
     /// `.bak` with `keep_bak`.
     InPlace { tmp: PathBuf, keep_bak: bool },
-    /// In the stage directory, installed at the restart.
-    Staged { tmp: PathBuf },
-}
-
-impl Place {
-    fn tmp(&self) -> &Path {
-        match self {
-            Place::InPlace { tmp, .. } | Place::Staged { tmp } => tmp,
-        }
-    }
+    /// In a private directory made under the stage directory, installed at
+    /// the restart.
+    Staged { stage_dir: PathBuf },
 }
 
 /// Where a binary of `size` bytes replacing `exe` goes, by the room on
@@ -298,34 +431,83 @@ pub fn place(space: &Space, exe: &Path, stage_dir: &Path, size: u64) -> Result<P
         )
         .map_err(|e| format!("{here}; {e}"))?;
     Ok(Place::Staged {
-        tmp: stage_dir.join(STAGED),
+        stage_dir: stage_dir.into(),
     })
 }
 
-/// A new binary being written: its file is deleted unless it is finished.
+/// A new binary being written: its file (and a staged copy's private
+/// directory) is deleted unless it is finished.
 pub struct Writer {
-    place: Place,
+    path: PathBuf,
+    /// A staged copy's private directory.
+    dir: Option<PathBuf>,
+    keep_bak: bool,
     file: Option<File>,
     sha: Sha256,
     written: u64,
     head: Vec<u8>,
 }
 
+/// A finished new binary, still open: what it was written as.
+pub struct Done {
+    pub file: File,
+    pub path: PathBuf,
+    pub dir: Option<PathBuf>,
+    pub keep_bak: bool,
+    pub size: u64,
+    pub sha256: [u8; 32],
+    pub head: Vec<u8>,
+}
+
+impl Done {
+    /// Deletes it (and a staged copy's directory).
+    pub fn discard(self) {
+        let _ = fs::remove_file(&self.path);
+        if let Some(d) = &self.dir {
+            let _ = fs::remove_dir(d);
+        }
+    }
+}
+
 impl Writer {
     pub fn create(place: Place) -> io::Result<Writer> {
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o700)
-            .open(place.tmp())?;
+        let (path, dir, keep_bak) = match place {
+            Place::InPlace { tmp, keep_bak } => {
+                // A file or symlink left there goes; the new one is ours.
+                match fs::remove_file(&tmp) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+                (tmp, None, keep_bak)
+            }
+            Place::Staged { stage_dir } => {
+                let dir = private_dir(&stage_dir)?;
+                (dir.join(STAGED), Some(dir), false)
+            }
+        };
+        let file = match create_new(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                if let Some(d) = &dir {
+                    let _ = fs::remove_dir(d);
+                }
+                return Err(e);
+            }
+        };
         Ok(Writer {
-            place,
+            path,
+            dir,
+            keep_bak,
             file: Some(file),
             sha: Sha256::new(),
             written: 0,
             head: Vec::new(),
         })
+    }
+
+    /// Where it is written.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn write(&mut self, b: &[u8]) -> io::Result<()> {
@@ -344,27 +526,38 @@ impl Writer {
         self.written
     }
 
-    /// Synced and executable: its size, SHA-256 and place (the file stays).
-    pub fn finish(mut self) -> io::Result<(u64, [u8; 32], Place, Vec<u8>)> {
+    /// Synced and executable (0755), still open.
+    pub fn finish(mut self) -> io::Result<Done> {
         let f = self.file.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        let done = (|| {
-            f.sync_all()?;
-            f.set_permissions(fs::Permissions::from_mode(0o755))
+        let mut done = Done {
+            file: f,
+            path: std::mem::take(&mut self.path),
+            dir: self.dir.take(),
+            keep_bak: self.keep_bak,
+            size: self.written,
+            sha256: std::mem::take(&mut self.sha).finalize().into(),
+            head: std::mem::take(&mut self.head),
+        };
+        let synced = (|| {
+            done.file.sync_all()?;
+            done.file.set_permissions(fs::Permissions::from_mode(0o755))
         })();
-        if let Err(e) = done {
-            let _ = fs::remove_file(self.place.tmp());
+        if let Err(e) = synced {
+            done.discard();
             return Err(e);
         }
-        let sha = std::mem::take(&mut self.sha).finalize().into();
-        let head = std::mem::take(&mut self.head);
-        Ok((self.written, sha, self.place.clone(), head))
+        done.head.truncate(64);
+        Ok(done)
     }
 }
 
 impl Drop for Writer {
     fn drop(&mut self) {
         if self.file.take().is_some() {
-            let _ = fs::remove_file(self.place.tmp());
+            let _ = fs::remove_file(&self.path);
+            if let Some(d) = &self.dir {
+                let _ = fs::remove_dir(d);
+            }
         }
     }
 }
@@ -373,27 +566,38 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
-/// Puts a finished binary in place of `exe`: renamed over it (the old one
-/// hard-linked to `.bak` first with `keep_bak`), or left staged for the
-/// restart. `Some(staged copy)` when staged.
-pub fn install(place: &Place, exe: &Path) -> io::Result<Option<PathBuf>> {
-    match place {
-        Place::InPlace { tmp, keep_bak } => {
-            let dir = exe.parent().unwrap_or(Path::new("/"));
-            let bak = bak_of(exe);
-            let _ = fs::remove_file(&bak);
-            if *keep_bak && let Err(e) = fs::hard_link(exe, &bak) {
-                warn!("self-update: no {}: {e}", bak.display());
-            }
-            if let Err(e) = fs::rename(tmp, exe) {
-                let _ = fs::remove_file(tmp);
-                return Err(e);
-            }
-            sync_dir(dir)?;
-            Ok(None)
-        }
-        Place::Staged { tmp } => Ok(Some(tmp.clone())),
+/// Puts a finished binary in place of `exe`, once its open file is checked
+/// again ([`verify_open`]): renamed over it (the old one hard-linked to
+/// `.bak` first with `keep_bak`), or left staged for the restart
+/// (`Some`). An error deletes it.
+pub fn install(mut done: Done, exe: &Path) -> io::Result<Option<Staged>> {
+    if let Err(e) = verify_open(&mut done.file, done.size, &done.sha256) {
+        done.discard();
+        return Err(e);
     }
+    if let Some(dir) = done.dir.clone() {
+        return Ok(Some(Staged {
+            dir,
+            file: done.path.clone(),
+            size: done.size,
+            sha256: done.sha256,
+            target: exe.into(),
+        }));
+    }
+    let dir = exe.parent().unwrap_or(Path::new("/"));
+    let bak = bak_of(exe);
+    let _ = fs::remove_file(&bak);
+    if done.keep_bak
+        && let Err(e) = fs::hard_link(exe, &bak)
+    {
+        warn!("self-update: no {}: {e}", bak.display());
+    }
+    if let Err(e) = fs::rename(&done.path, exe) {
+        done.discard();
+        return Err(e);
+    }
+    sync_dir(dir)?;
+    Ok(None)
 }
 
 /// The old binary kept by an install.
@@ -403,22 +607,107 @@ pub fn bak_of(exe: &Path) -> PathBuf {
     s.into()
 }
 
-/// The staged copy `me` installs itself as `target` ([`SELF_INSTALL`]):
-/// the old binary removed (its space freed: no process runs it any more),
-/// a copy synced next to it and renamed into place, the staged copy
-/// removed.
-pub fn install_staged(me: &Path, target: &Path) -> io::Result<()> {
+/// The staged copy, opened for the restart (`O_NOFOLLOW`) and checked
+/// ([`verify_open`]).
+pub fn open_staged(s: &Staged) -> io::Result<File> {
+    let mut f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&s.file)?;
+    verify_open(&mut f, s.size, &s.sha256)?;
+    Ok(f)
+}
+
+/// Runs the open binary `f` with `args` (`fexecve`: the file checked, not a
+/// path someone could swap meanwhile; elsewhere than Linux by `path`).
+/// Returns only on failure.
+pub fn exec_open(f: &File, path: &Path, args: &[std::ffi::OsString]) -> io::Error {
+    #[cfg(target_os = "linux")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::io::AsRawFd;
+        let c = |b: &[u8]| {
+            CString::new(b).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a NUL"))
+        };
+        let mut argv = vec![match c(path.as_os_str().as_bytes()) {
+            Ok(a) => a,
+            Err(e) => return e,
+        }];
+        for a in args {
+            match c(a.as_bytes()) {
+                Ok(a) => argv.push(a),
+                Err(e) => return e,
+            }
+        }
+        let env: Vec<CString> = std::env::vars_os()
+            .filter_map(|(k, v)| {
+                let mut kv = k.as_bytes().to_vec();
+                kv.push(b'=');
+                kv.extend_from_slice(v.as_bytes());
+                CString::new(kv).ok()
+            })
+            .collect();
+        let mut argp: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
+        argp.push(std::ptr::null());
+        let mut envp: Vec<*const libc::c_char> = env.iter().map(|e| e.as_ptr()).collect();
+        envp.push(std::ptr::null());
+        // SAFETY: NUL-terminated argument and environment arrays of live
+        // CStrings; fexecve returns only on failure.
+        unsafe { libc::fexecve(f.as_raw_fd(), argp.as_ptr(), envp.as_ptr()) };
+        io::Error::last_os_error()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use std::os::unix::process::CommandExt;
+        let _ = f;
+        std::process::Command::new(path).args(args).exec()
+    }
+}
+
+/// The running binary, open (`--self-install`): on Linux the very file
+/// being run (`/proc/self/exe`), elsewhere its path (`O_NOFOLLOW`).
+pub fn open_self() -> io::Result<File> {
+    if cfg!(target_os = "linux") {
+        File::open("/proc/self/exe")
+    } else {
+        let me = exe().ok_or_else(|| io::Error::other("the running binary is unknown"))?;
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(me)
+    }
+}
+
+/// The staged copy `me` (open, the running binary) installs itself as
+/// `target` ([`SELF_INSTALL`]): checked again first ([`verify_open`];
+/// nothing is removed otherwise), then the old binary removed (its space
+/// freed: no process runs it any more), a copy synced next to it (created
+/// new, `O_NOFOLLOW`) and renamed into place, the staged copy and its
+/// private directory removed (`staged`: its path).
+pub fn install_staged(
+    me: &mut File,
+    staged: Option<&Path>,
+    target: &Path,
+    size: u64,
+    sha256: &[u8; 32],
+) -> io::Result<()> {
+    verify_open(me, size, sha256)?;
     let dir = target.parent().unwrap_or(Path::new("/"));
     let tmp = dir.join(NEW);
+    match fs::remove_file(&tmp) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     match fs::remove_file(target) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
     let copied = (|| {
-        fs::copy(me, &tmp)?;
-        let f = File::open(&tmp)?;
-        f.set_permissions(fs::Permissions::from_mode(0o755))?;
-        f.sync_all()?;
+        let mut out = create_new(&tmp)?;
+        io::copy(me, &mut out)?;
+        out.set_permissions(fs::Permissions::from_mode(0o755))?;
+        out.sync_all()?;
         fs::rename(&tmp, target)?;
         sync_dir(dir)
     })();
@@ -426,16 +715,32 @@ pub fn install_staged(me: &Path, target: &Path) -> io::Result<()> {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
-    let _ = fs::remove_file(me);
+    if let Some(s) = staged {
+        let _ = fs::remove_file(s);
+        if let Some(d) = s.parent().filter(|d| {
+            d.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(STAGE_PREFIX))
+        }) {
+            let _ = fs::remove_dir(d);
+        }
+    }
     Ok(())
 }
 
-/// Leftovers of an update that did not finish (a crash, a power cut).
-pub fn clean_up(exe: &Path, stage_dir: &Path, running_staged: bool) {
+/// Leftovers of an update that did not finish (a crash, a power cut): the
+/// temporary file next to the binary, and the hub's own private stage
+/// directories but the one `running` from.
+pub fn clean_up(exe: &Path, stage_dir: &Path, running: Option<&Path>) {
+    use std::os::unix::fs::MetadataExt;
     let dir = exe.parent().unwrap_or(Path::new("/"));
     let _ = fs::remove_file(dir.join(NEW));
-    if !running_staged {
-        let _ = fs::remove_file(stage_dir.join(STAGED));
+    for e in fs::read_dir(stage_dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        let ours = e.file_name().to_string_lossy().starts_with(STAGE_PREFIX)
+            && fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir() && m.uid() == euid());
+        if ours && running.is_none_or(|r| !r.starts_with(&p)) {
+            let _ = fs::remove_dir_all(&p);
+        }
     }
 }
 
@@ -737,7 +1042,7 @@ impl SelfUpdate {
             "ready_version": i.ready.as_ref().map(|r| r.0.clone()),
             "ready_authenticity": i.ready.as_ref().map(|r| r.1.as_str()),
             "ready_release": i.ready.as_ref().and_then(|r| r.1.tag().map(str::to_string)),
-            "staged": staged_install().map(|s| s.0.display().to_string()),
+            "staged": staged_install().map(|s| s.file.display().to_string()),
             "backup": bak.map(|b| b.display().to_string()),
             "chunk": CHUNK_MAX,
             "trust": provenance::trust(),
@@ -897,8 +1202,7 @@ impl SelfUpdate {
         may_install(&o.version, reinstall, downgrade)?;
         let size = u64::from(o.statement.size);
         let place = place(&self.space, exe, &self.settings.stage_dir, size)?;
-        let tmp = place.tmp().display().to_string();
-        let mut w = Writer::create(place).map_err(|e| format!("{tmp}: {e}"))?;
+        let mut w = Writer::create(place).map_err(|e| format!("the new binary: {e}"))?;
         {
             let mut i = self.inner();
             i.message = Some(format!("downloading {}", o.statement.name));
@@ -930,33 +1234,33 @@ impl SelfUpdate {
         size: u64,
         sha: Option<[u8; 32]>,
     ) -> Result<(String, Authenticity), String> {
-        let (written, sha256, place, head) =
-            w.finish().map_err(|e| format!("writing the binary: {e}"))?;
-        let discard = |e: String| {
-            let _ = fs::remove_file(place.tmp());
-            e
-        };
-        if written != size || sha.is_some_and(|s| s != sha256) {
-            return Err(discard(format!(
-                "{written} B written of {size}, or another SHA-256"
-            )));
+        let done = w.finish().map_err(|e| format!("writing the binary: {e}"))?;
+        if done.size != size || sha.is_some_and(|s| s != done.sha256) {
+            let m = format!("{} B written of {size}, or another SHA-256", done.size);
+            done.discard();
+            return Err(m);
         }
-        let a = provenance
-            .finish(written as u32, &sha256)
-            .map_err(discard)?;
-        check_elf(&head).map_err(discard)?;
+        let checked = provenance
+            .finish(done.size as u32, &done.sha256)
+            .and_then(|a| check_elf(&done.head).map(|()| a));
+        let a = match checked {
+            Ok(a) => a,
+            Err(e) => {
+                done.discard();
+                return Err(e);
+            }
+        };
         let version = provenance
             .statement()
             .and_then(|s| version_of_asset(&s.name))
             .unwrap_or("unknown")
             .to_string();
-        match install(&place, exe) {
+        match install(done, exe) {
             Ok(Some(staged)) => {
-                *STAGED_INSTALL.lock().unwrap_or_else(|p| p.into_inner()) =
-                    Some((staged, exe.to_path_buf()));
+                *STAGED_INSTALL.lock().unwrap_or_else(|p| p.into_inner()) = Some(staged);
             }
             Ok(None) => {}
-            Err(e) => return Err(discard(format!("{}: {e}", exe.display()))),
+            Err(e) => return Err(format!("{}: {e}", exe.display())),
         }
         info!("self-update: {version} ready ({})", a.text());
         Ok((version, a))
@@ -1051,7 +1355,7 @@ impl SelfUpdate {
             "self-update: upload of {size} B begins ({})",
             provenance.expected().text()
         );
-        let mut r = json!({"chunk": CHUNK_MAX, "target": writer.place.tmp().display().to_string()});
+        let mut r = json!({"chunk": CHUNK_MAX, "target": writer.path().display().to_string()});
         provenance::add(&mut r, &provenance.expected());
         i.upload = Some(Upload {
             writer,
@@ -1127,7 +1431,7 @@ impl SelfUpdate {
                 let mut r = json!({
                     "version": version,
                     "target": exe.display().to_string(),
-                    "staged": staged_install().map(|s| s.0.display().to_string()),
+                    "staged": staged_install().map(|s| s.file.display().to_string()),
                     "reboot": "hub/reboot starts it",
                 });
                 provenance::add(&mut r, &a);
