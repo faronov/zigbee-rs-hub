@@ -12,8 +12,10 @@ use std::vec::Vec;
 /// developer mode, Settings › Hub); `hx` (the network health's extras:
 /// the counters, the energy scans and the light scan, a device's hours);
 /// `tiup` (the TI radio's streamed update: the loader of its module);
-/// `report` (the problem reports' buttons and their module's loader).
-pub const SECTIONS: [&str; 10] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode", "hx", "tiup", "report"];
+/// `report` (the problem reports' buttons and their module's loader);
+/// `hub` (not `gateway`: the S3 hub, ZBBridge-PR2 and Linux images, whose
+/// zigbee-rs ESP radio can need the whole image set for its flash).
+pub const SECTIONS: [&str; 11] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode", "hx", "tiup", "report", "hub"];
 
 /// The page features of a build (the crate's cargo features).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,7 +55,7 @@ impl Features {
     }
 
     /// The sections a build includes.
-    pub fn sections(self) -> [(&'static str, bool); 10] {
+    pub fn sections(self) -> [(&'static str, bool); 11] {
         let ota = self.ota || self.ota_store;
         let advanced = self.advanced || self.dev;
         [
@@ -67,6 +69,7 @@ impl Features {
             ("hx", self.health_extras),
             ("tiup", self.ti_update),
             ("report", self.report),
+            ("hub", !self.gateway),
         ]
     }
 }

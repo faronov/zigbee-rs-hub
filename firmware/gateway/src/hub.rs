@@ -308,7 +308,7 @@ fn start(board: &BoardProfile) -> Option<App> {
         (None, BackendKind::Zrhp) => info!("hub: application started on the ZRHP backend (zigbee-rs NCP)"),
         #[cfg(feature = "znp")]
         (None, BackendKind::Znp) => info!("hub: application started on the ZNP backend ({} Bd)", board.uart.line_for(Protocol::Znp).baud),
-        (None, _) => info!("hub: application started on the EZSP backend ({} Bd)", board.uart.line_for(Protocol::Ezsp).baud),
+        (None, _) => info!("hub: application started on the EZSP backend ({} Bd)", crate::uart::baud()),
     }
     #[cfg(feature = "ezsp")]
     if radio::link().is_none() {
@@ -492,11 +492,17 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
             crate::lines::reset_to_app();
             let port = ezsp::BackendPort::from_claim(claim);
             let link = LINK.get_or_init(Arc::default).clone();
-            // EmberZNet's rate, not another firmware's (`NcpUart::link`).
+            // EmberZNet's rate, not another firmware's (`NcpUart::link`);
+            // the one an NCP answered at last, and the usual others when
+            // it gives no RSTACK there (`EzspOptions::rates`).
             let line = board.uart.line_for(Protocol::Ezsp);
+            let baud = ezsp::start_rate(board);
+            crate::uart::set_backend_baud(baud);
             let opts = EzspOptions {
-                baud: line.baud,
+                baud,
                 flow_control: line.flow,
+                rates: ezsp::rates(board),
+                line_rate: Some(Arc::new(ezsp::UartRate)),
                 link: Some(link),
                 line: Some(Arc::new(ezsp::ResetLine)),
                 #[cfg(not(feature = "ezsp"))]

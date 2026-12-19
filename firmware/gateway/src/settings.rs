@@ -17,6 +17,7 @@
 //! | `eth` | `off`: no Ethernet driver (no-PSRAM images; console `net eth off`) |
 //! | `wifi` | `off`: the station stays off (no-PSRAM images; console `wifi off`) |
 //! | `ncp_backend` | the backend setting (`auto`, `ezsp`, `zrhp`, `znp`) |
+//! | `ezsp_baud` | the UART rate an EmberZNet NCP last answered at, when not the board's (`ezsp::start_rate`) |
 //!
 //! The lite edition also keeps the updater's handoff in the namespace `sb`
 //! (`zrh_espapp::safeboot`); the updater reads `zrh` (`wifi_ssid`,

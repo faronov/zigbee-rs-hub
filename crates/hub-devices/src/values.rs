@@ -72,6 +72,8 @@ pub struct DecodeFlags {
     pub map_miss: bool,
     /// An expression yielded `null` on a non-null input.
     pub expr_error: bool,
+    /// Not in this report: the state stays ([`crate::expr::Expression::keeps`]).
+    pub keep: bool,
 }
 
 fn eq_num(a: &Value, b: &Value) -> bool {
@@ -134,6 +136,10 @@ pub fn decode(
     // 5. from.
     if let Some(f) = &t.from {
         let r = f.eval(&ExprCtx::with_x(x, env));
+        if r.is_null() && f.keeps() {
+            flags.keep = true;
+            return (r, flags);
+        }
         if r.is_null() {
             flags.expr_error = true;
         }

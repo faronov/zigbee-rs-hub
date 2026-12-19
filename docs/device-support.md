@@ -756,7 +756,7 @@ successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 | 0x0204 Thermostat UI | | `keypad_lockout`: select config 0x0001; `temperature_display_mode`: select config 0x0000 | |
 | 0x0202 Fan Control | | `fan`: fan; FanMode 0x0000 {0 off, 1 low, 2 medium, 3 high, 4 on, 5 auto, 6 smart}, presets from FanModeSequence 0x0001 | |
 | 0x0102 Window Covering | | `cover`: cover; position from 0x0008 CurrentPositionLiftPercentage, tilt from 0x0009; commands 0x00 Up/Open, 0x01 Down/Close, 0x02 Stop, 0x05 Go To Lift Percentage, 0x08 Go To Tilt Percentage | HA position = 100 − ZCL percentage (ZCL 0 % = open); `invert: true` in a definition flips it for devices that report the other way |
-| 0x0101 Door Lock | | `lock`: lock; state 0x0000 LockState {0 not fully locked → jammed, 1 locked, 2 unlocked}; commands 0x00 Lock, 0x01 Unlock; `lock_event`: event from Operation Event Notification 0x20 | PIN management is out of scope for v1 |
+| 0x0101 Door Lock | LockState 0x0000 not refused (read at configure); a Xiaomi device's (manufacturer `LUMI`, code 0x115F or model `lumi.*`) must have answered it | `lock`: lock; state 0x0000 LockState {0 not fully locked → jammed, 1 locked, 2 unlocked}; commands 0x00 Lock, 0x01 Unlock; `lock_event`: event from Operation Event Notification 0x20 | PIN management is out of scope for v1. Xiaomi sensors report other things on Door Lock (the DJT11LM its vibrations): without the lock state the cluster is a support gap (5.6), not a lock that shows `jammed` |
 | 0x0702 Metering | | `energy`: sensor energy kWh, total_increasing, 0x0000 CurrentSummationDelivered (uint48) × Multiplier 0x0301 / Divisor 0x0302, unit from 0x0300 UnitOfMeasure (0 kWh; 1 m³ → gas/water volume); `power`: sensor power W from 0x0400 InstantaneousDemand (int24, same scaling, kW → W) if no 0x0B04 | |
 | 0x0B04 Electrical Measurement | | `power` W 0x050B ActivePower × 0x0604/0x0605; `voltage` V 0x0505 RMSVoltage × 0x0600/0x0601; `current` A 0x0508 RMSCurrent × 0x0602/0x0603; `power_factor` % 0x0510; `frequency` Hz 0x0300 × 0x0400/0x0401 | multipliers/divisors read once at configure and cached; definitions may fix them (`innr-sp120.yaml`) |
 | 0x0003 Identify | | `identify`: button identify, config | |
@@ -4125,10 +4125,10 @@ Differences of the Thread BR board's H2:
 
 | | Dongle Max (MG24) | Thread BR board (H2) |
 |---|---|---|
-| File | the release's GBL (`gecko_images`, e.g. `efr32mg24-ncp-sonoff-dongle-m.gbl`) | the release board `thread-br-h2-ncp`'s `files.app` (`zrhp-ncp-h2-br-<ver>-app.bin`, an ESP app image; on the ZBBridge-PR2 the board `sonoff-zbbridge-pr2-h2-ncp`, its 2 MB H2's build: `ncp/update/status` `release_board` names it); optionally `bootloader`, `partition_table`, `otadata` as further parts |
+| File | the release's GBL (`gecko_images`, e.g. `efr32mg24-ncp-sonoff-dongle-m.gbl`) | the release board `thread-br-h2-ncp`'s `files.app` (`zrhp-ncp-h2-br-<ver>-app.bin`, an ESP app image; on the ZBBridge-PR2 the board `sonoff-zbbridge-pr2-h2-ncp`, its 2 MB H2's build; a Thread BR board whose H2 has 2 MB: `thread-br-h2-ncp-2mb`, from zigbee-rs NCP 0.1.11: `ncp/update/status` `release_board` names the one for the flash the NCP reports); optionally `bootloader`, `partition_table`, `otadata` as further parts |
 | `ncp/update/begin` | `size`, `sha256`; optional `online` (added within 1.12: a pinned image's `id` from `ncp/update/status` `online`, SONOFF's stock EmberZNet; the size must be its and the upload's SHA-256 the pinned one) | also `part` (`app` default, `bootloader`, `partition_table`, `otadata`; the app first: it starts a new set; a refused part, or `ncp/update/abort`, drops the whole set, so the flash never writes part of one) and optionally `offset` (must be the layout's: 0x0, 0x8000, 0x9000, 0x10000) |
 | Kept until the flash | the claimed `files` region (survives a reboot) | RAM (PSRAM): a reboot drops it |
-| Checks while it arrives | GBL tags (no bootloader or SE upgrade, the application base, the end tag's CRC) | an ESP32-H2 image (header chip id 16); a zigbee-rs NCP (`esp32-ncp`, `zigbee-rs-ncp`) must be the Thread BR board's build (`esp-thread-br-zigbee-gw`: the H2 DevKit's build talks over USB) else it is refused; any other app is `kind: other` (needs `foreign`); at most the H2's `ota_0` (1 920 KiB with 4 MB flash, 896 KiB with 2 MB); a partition table must keep `otadata` at 0x9000 and `ota_0` at 0x10000 |
+| Checks while it arrives | GBL tags (no bootloader or SE upgrade, the application base, the end tag's CRC) | an ESP32-H2 image (header chip id 16); a zigbee-rs NCP (`esp32-ncp`, `zigbee-rs-ncp`) must be the Thread BR board's build (`esp-thread-br-zigbee-gw`: the H2 DevKit's build talks over USB) else it is refused; any other app is `kind: other` (needs `foreign`); at most the H2's `ota_0` (1 920 KiB with 4 MB flash, 896 KiB with 2 MB); an image whose header names more flash than the H2 reports, or a partition table that ends beyond it, is refused (a 4 MB build on a 2 MB H2 would keep its Zigbee stack off); a partition table must keep `otadata` at 0x9000 and `ota_0` at 0x10000 |
 | Flash | XMODEM through the Gecko bootloader, 3 attempts | the ROM loader (BOOT low across an EN pulse; `SYNC`, chip check by `GET_SECURITY_INFO`, `SPI_ATTACH`, 460 800 Bd), bootloader and partition table only when uploaded and different from the H2's flash (MD5), then the app at 0x10000 and `otadata` (blank unless uploaded: the H2 boots `ota_0`), each verified by MD5, 3 attempts; the H2's `zbnv` (network, keys, identity) is never written |
 | After it | the firmware asked (ZRHP or EZSP), the hub restarts, the kept network restored onto the new NCP | the new firmware's ZRHP session awaited (its version must be the image's: `verified`), the hub restarts; the network stays in `zbnv`, so the restore normally finds it running (`restore: done`, "the NCP runs the kept network already") |
 | A failed flash | the MG24 waits in its bootloader | nothing written: the H2 reset into its old application; else the H2 waits in its ROM loader with the hub's link parked: `ncp/update/start` again (the files are still in RAM) or `ncp/update/reset` |
@@ -4684,9 +4684,36 @@ count.
   action (their definitions write event mode at configure);
   `lumi_set_event_mode` (configure writes 0xFCC0 0x0009 = 1),
   `lumi_prevent_reset` (a Basic 0xFFF0 reset announcement is answered),
-  `lumi_prevent_leave` (0x00FC false is written true). Not implemented:
-  cubes, lights, curtains, locks, alarms, the settings old models write as
-  Basic 0xFFF0 frames, the old wall switches' hold and release
+  `lumi_prevent_leave` (0x00FC false is written true);
+  the vibration sensor DJT11LM (`lumi_vibration_analog`: Door Lock 0x0055
+  `action` `vibration`/`tilt`/`drop`, `vibration` on and off 90 s after
+  the last vibration, `strength` from 0x0505 — its bytes 1 and 2 swapped —,
+  `x_axis`/`y_axis`/`z_axis` from 0x0508 and `angle_x`/`_y`/`_z`, zhc's
+  `round(atan(a / sqrt(b² + c²)))` in whole degrees computed in integers
+  (squares compared with a table of tan², no float trigonometry);
+  `lumi_vibration_sensitivity`: `sensitivity` 1–21 written to Basic
+  0xFF0D with the manufacturer code, queued for the sleepy sensor until
+  it is next heard from), the T1 vibration sensor DJT12LM
+  (`lumi_vibration`: `shake`/`triple_strike` from IAS Zone 0x002D,
+  `triple_strike` from presentValue 1, `movement` from 0xFCC0 0x0118;
+  `lumi_battery`: battery and voltage from the 0x00F7 struct on the
+  `voltageToPercentage` curve), the cubes MFKZQ01LM and CTP-R01
+  (`lumi_action_multistate`: zhc's presentValue actions — `shake`,
+  `throw`, `wakeup`/`1_min_inactivity`, `fall`/`hold`, `tap`, `slide`,
+  `flip180`, `flip90`, `flip_to_side` — with `side`, `action_from_side`,
+  `action_to_side`, `action_side` as event attributes and the side up as
+  the `side` sensor (endpoint 2, kept by actions without a side);
+  `lumi_action_analog`: `rotate_left`/`rotate_right` with `action_angle`
+  floored to 0.01; `lumi_cube_operation_mode`: 0xFCC0 0x0148
+  `action_mode`/`scene_mode`, sent when the cube is next heard from — zhc
+  waits for its hourly 0x00F7 report, so throw it or press LINK). A value
+  a report does not carry (a tilt for `vibration`, a zero strength, a
+  shake for `side`) leaves the state as it was, as in zhc. These
+  (`templates/lumi/motion.rs`, 4.2 KB of the `zrh-gw03` image) are left out of
+  `zrh-gw03` (hub-devices `no-lumi-motion`, for its 128 KiB of free slot):
+  there their definitions are refused and the devices run generic. Not
+  implemented: lights, curtains, locks, alarms, the settings old models
+  write as Basic 0xFFF0 frames, the old wall switches' hold and release
   (QBKG03/04/11/21/22LM).
 
 Event triggers of these templates may listen to an attribute of Report
@@ -4704,8 +4731,8 @@ Coverage of zhc 26.143.0's generated definitions (hub-devices test
 `template_coverage`): of the 224 using `tuya`, 50 fully translated and 8
 partial run (166 refused: Tuya lights `tuya_light` 44, the legacy EF00
 helpers, covers, breakers' value converters, thermostats); of the 181
-using `lumi`, 94 and 6 run (81 refused: lights, curtains, TRVs, presence
-sensors, locks, alarms, cubes). App image cost (8 MB S3 image):
+using `lumi`, 98 and 6 run (77 refused: lights, curtains, TRVs, presence
+sensors, locks, alarms; 94 before the vibration and cube helpers). App image cost (8 MB S3 image):
 `tuya` with the template machinery ~14 KiB, `lumi` ~16 KiB more. A
 refusal of `template.tuya.<item>` or `template.lumi.<item>` saved by a hub
 whose templates had another revision (helper, argument and model names, by
@@ -4725,7 +4752,16 @@ per hub release):
 - A hub with the family refuses at load what the definition's template
   needs beyond its helpers (`template.<family>.<item>`), with the same
   outcome. Hubs 0.4.3 to 0.7.1 implement the same helpers
-  (`templates/lumi.rs` and `tuya.rs` have not changed since).
+  (`templates/lumi.rs` and `tuya.rs` did not change in between). The
+  next release adds `lumi_vibration_analog`, `lumi_vibration_sensitivity`,
+  `lumi_vibration`, `lumi_battery`, `lumi_action_analog`,
+  `lumi_cube_operation_mode` and the cubes' `lumi_action_multistate`
+  (DJT11LM, DJT12LM, MFKZQ01LM, CTP-R01): 0.4.3–0.7.1 refuse these four
+  definitions this way (`template.lumi.lumi_vibration_analog`, …, the
+  cubes' `template.lumi.lumi_action_multistate`) and keep their devices
+  where they were. No per-helper `requires` bit is needed for a new
+  helper: the family's bit gates hubs without the family, the load-time
+  check every hub with it.
 - The catalog build (faronov/zigbee-rs-definitions,
   `tools/catalog/build.py`) puts a fully translated template definition
   into the banks only if every helper it uses is in `catalog.yaml`

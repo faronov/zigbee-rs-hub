@@ -14,15 +14,17 @@
 //!    through the directory entries, for a relocation cut short); when the
 //!    region cannot be walked, every 4 KiB block that is not erased counts
 //!    (LittleFS does not erase the blocks it frees, so that may count many
-//!    more). Refused, writing nothing, when more than [`SLOTS`] blocks are
-//!    in use outside `stock_copy`, when SONOFF's file system uses a block of
+//!    more). Refused, writing nothing, when more blocks are in use outside
+//!    `stock_copy` than [`SLOTS`] and the free spill slots ([`SPILL`]: the
+//!    end of `ota_store`, up to [`SPILL_MAX`]) hold, when SONOFF's file system uses a block of
 //!    `stock_copy` (without the walk: any written block there), or when the
 //!    region holds neither LittleFS nor erased flash.
 //! 2. **Copy**: written blocks of `stock_copy` that SONOFF's file system
 //!    freed are erased; the index (`ZRHS`: block numbers and CRC-32C of
-//!    each block, whether they came from the walk; its body first, the
-//!    magic last) at the first block of `stock_copy`, the blocks into the
-//!    slots after it, each read back, then the index's `DONE` word.
+//!    each block, whether they came from the walk, the spill slots; its
+//!    body first, the magic last) at the first block of `stock_copy`, the
+//!    blocks into the slots after it and beyond them into the spill slots
+//!    (erased first), each read back, then the index's `DONE` word.
 //!    SONOFF's file system is still intact: a power cut here leaves the
 //!    stock firmware working, and the claim starts over.
 //! 3. **Commit**: the claim record (`ZRHF`, state `erasing`) over block 0
@@ -69,15 +71,36 @@ pub const BLOCKS: u32 = layout::SIZE / BLOCK;
 pub const INDEX_BLOCK: u32 = layout::STOCK_COPY.offset / BLOCK;
 /// Copy slots after the index.
 pub const SLOTS: usize = (layout::STOCK_COPY.size / BLOCK - 1) as usize;
+/// Most copy slots beyond [`SLOTS`]: free blocks at the end of `ota_store`
+/// ([`SPILL`]), for a file system that uses more blocks than `stock_copy`
+/// holds (SONOFF's firmware keeps an MG24 update it staged, its
+/// `/mg24_ota_file`: some 60 blocks). The Zigbee OTA image store is that
+/// much smaller while the region is claimed ([`Status::ota_store_len`]).
+pub const SPILL_MAX: usize = 128;
+/// Where the spill slots may lie: the last [`SPILL_MAX`] blocks of
+/// `ota_store`, taken from its end down.
+pub const SPILL: core::ops::Range<u32> = OTA_END - SPILL_MAX as u32..OTA_END;
+/// SONOFF's blocks a claim can copy.
+pub const CAPACITY: usize = SLOTS + SPILL_MAX;
+const OTA_END: u32 = (layout::OTA_STORE.offset + layout::OTA_STORE.size) / BLOCK;
 /// The hub's areas, erased by the claim: `hubdata`, `ota_store`, `radio`.
 const HUB_AREAS: core::ops::Range<u32> = layout::HUBDATA.offset / BLOCK..INDEX_BLOCK;
 
 const RECORD_MAGIC: [u8; 4] = layout::CLAIM_MAGIC;
 const RECORD_VERSION: u32 = 1;
+/// The record of a claim whose copy has spill slots ([`SPILL`]): a
+/// firmware without them reads no record (its version is 1 only), so it
+/// neither uses the region (its full `ota_store` would overwrite the spill
+/// slots) nor claims it again (the index it cannot read is in
+/// `stock_copy`): its data stay in RAM.
+const RECORD_VERSION_SPILL: u32 = 2;
 const RECORD_LEN: usize = 20;
 const INDEX_MAGIC: [u8; 4] = *b"ZRHS";
 const INDEX_DONE: [u8; 4] = *b"DONE";
 const INDEX_VERSION: u32 = 1;
+/// An index with spill slots: after the `(block, crc32c)` pairs, the slot
+/// block of every entry beyond [`SLOTS`].
+const INDEX_VERSION_SPILL: u32 = 2;
 /// Index header: magic, done word, version, count, flags.
 const INDEX_HEAD: usize = 20;
 /// Index flag: the copy holds the blocks the LittleFS walk found (the
@@ -133,10 +156,12 @@ pub struct Record {
 }
 
 impl Record {
-    fn encode(&self) -> [u8; RECORD_LEN] {
+    /// `spill`: the copy has spill slots ([`RECORD_VERSION_SPILL`]).
+    fn encode(&self, spill: bool) -> [u8; RECORD_LEN] {
         let mut b = [0u8; RECORD_LEN];
         b[..4].copy_from_slice(&RECORD_MAGIC);
-        b[4..8].copy_from_slice(&RECORD_VERSION.to_le_bytes());
+        let version = if spill { RECORD_VERSION_SPILL } else { RECORD_VERSION };
+        b[4..8].copy_from_slice(&version.to_le_bytes());
         b[8..12].copy_from_slice(&self.seq.to_le_bytes());
         b[12] = self.state.code();
         let crc = crc32c(&b[..16]);
@@ -147,7 +172,7 @@ impl Record {
     fn decode(b: &[u8]) -> Option<Record> {
         let b = b.get(..RECORD_LEN)?;
         let word = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-        if b[..4] != RECORD_MAGIC || word(4) != RECORD_VERSION || crc32c(&b[..16]) != word(16) {
+        if b[..4] != RECORD_MAGIC || !matches!(word(4), RECORD_VERSION | RECORD_VERSION_SPILL) || crc32c(&b[..16]) != word(16) {
             return None;
         }
         Some(Record { seq: word(8), state: ClaimState::from_code(b[12])? })
@@ -163,21 +188,28 @@ pub struct Index {
     pub done: bool,
     /// The blocks are those the LittleFS walk found, not every written one.
     pub walked: bool,
+    /// The slots of the entries beyond [`SLOTS`], in [`SPILL`].
+    pub spill: Vec<u32>,
 }
 
 impl Index {
-    /// The index block as written, `DONE` included.
-    fn image(blocks: &[(u32, u32)], walked: bool) -> Vec<u8> {
+    /// The index block as written, `DONE` included (version 1 without
+    /// spill slots: the same bytes as before they existed).
+    fn image(blocks: &[(u32, u32)], walked: bool, spill: &[u32]) -> Vec<u8> {
         let mut b = vec![0xFF; BLOCK as usize];
         b[..4].copy_from_slice(&INDEX_MAGIC);
         b[4..8].copy_from_slice(&INDEX_DONE);
-        let mut body = Vec::with_capacity(12 + 8 * blocks.len());
-        body.extend_from_slice(&INDEX_VERSION.to_le_bytes());
+        let mut body = Vec::with_capacity(12 + 8 * blocks.len() + 4 * spill.len());
+        let version = if spill.is_empty() { INDEX_VERSION } else { INDEX_VERSION_SPILL };
+        body.extend_from_slice(&version.to_le_bytes());
         body.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
         body.extend_from_slice(&(if walked { WALKED } else { 0 }).to_le_bytes());
         for (block, crc) in blocks {
             body.extend_from_slice(&block.to_le_bytes());
             body.extend_from_slice(&crc.to_le_bytes());
+        }
+        for slot in spill {
+            body.extend_from_slice(&slot.to_le_bytes());
         }
         let crc = crc32c(&body);
         body.extend_from_slice(&crc.to_le_bytes());
@@ -191,23 +223,47 @@ impl Index {
         }
         let word = |i: usize| -> Option<u32> { Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?)) };
         let n = word(12)? as usize;
-        if word(8)? != INDEX_VERSION || n > SLOTS {
-            return None;
-        }
-        let end = INDEX_HEAD + 8 * n;
+        let spilled = match word(8)? {
+            INDEX_VERSION if n <= SLOTS => 0,
+            INDEX_VERSION_SPILL if n > SLOTS && n <= CAPACITY => n - SLOTS,
+            _ => return None,
+        };
+        let pairs = INDEX_HEAD + 8 * n;
+        let end = pairs + 4 * spilled;
         if crc32c(b.get(8..end)?) != word(end)? {
             return None;
         }
         let blocks = (0..n).map(|i| Some((word(INDEX_HEAD + 8 * i)?, word(INDEX_HEAD + 8 * i + 4)?))).collect::<Option<Vec<_>>>()?;
+        let spill = (0..spilled).map(|i| word(pairs + 4 * i)).collect::<Option<Vec<_>>>()?;
         if blocks.iter().any(|(b, _)| *b >= INDEX_BLOCK) {
             return None;
         }
-        Some(Index { blocks, done: b.get(4..8)? == INDEX_DONE, walked: word(16)? & WALKED != 0 })
+        // Spill slots in the spill area, each once, none a copied block.
+        let mut seen = spill.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        if seen.len() != spill.len() || spill.iter().any(|s| !SPILL.contains(s) || blocks.iter().any(|(b, _)| b == s)) {
+            return None;
+        }
+        Some(Index { blocks, done: b.get(4..8)? == INDEX_DONE, walked: word(16)? & WALKED != 0, spill })
     }
 
     fn crc_of(&self, block: u32) -> Option<u32> {
         self.blocks.iter().find(|(b, _)| *b == block).map(|(_, c)| *c)
     }
+
+    /// Where entry `i` is kept.
+    fn slot(&self, i: usize) -> u32 {
+        if i < SLOTS { INDEX_BLOCK + 1 + i as u32 } else { self.spill[i - SLOTS] }
+    }
+}
+
+/// The spill slots for `n` blocks beyond [`SLOTS`]: the highest blocks of
+/// [`SPILL`] that SONOFF's file system does not use (`used`); `None` when
+/// fewer are free.
+pub fn spill_slots(used: &[u32], n: usize) -> Option<Vec<u32>> {
+    let v: Vec<u32> = SPILL.rev().filter(|b| !used.contains(b)).take(n).collect();
+    (v.len() == n).then_some(v)
 }
 
 /// What the index block holds.
@@ -240,9 +296,27 @@ impl Status {
         self.record.is_some_and(|r| r.state == ClaimState::Ready)
     }
 
+    /// Bytes of `ota_store` the hub may use: all of it, less the spill
+    /// slots of the copy at its end (from the lowest one up).
+    pub fn ota_store_len(&self) -> u32 {
+        match &self.copy {
+            CopyState::Hub(ix) => match ix.spill.iter().min() {
+                Some(low) => low * BLOCK - layout::OTA_STORE.offset,
+                None => layout::OTA_STORE.size,
+            },
+            _ => layout::OTA_STORE.size,
+        }
+    }
+
     /// One line for the console and the log.
     pub fn describe(&self) -> String {
         let copy = match &self.copy {
+            CopyState::Hub(ix) if ix.done && !ix.spill.is_empty() => format!(
+                "copy of SONOFF's data: {} blocks ({} at the end of ota_store, {} KiB of it left)",
+                ix.blocks.len(),
+                ix.spill.len(),
+                self.ota_store_len() / 1024
+            ),
             CopyState::Hub(ix) if ix.done => format!("copy of SONOFF's data: {} blocks", ix.blocks.len()),
             CopyState::Hub(ix) => format!("an interrupted copy of {} blocks", ix.blocks.len()),
             CopyState::Other | CopyState::None => String::new(),
@@ -344,6 +418,16 @@ pub fn boot_record(ready: bool, record: Option<&str>) -> Option<&'static str> {
     (ready && record != Some(CLAIM_RECORD)).then_some(CLAIM_RECORD)
 }
 
+/// Whether the first boot's attempt the gateway recorded (`record`, its
+/// NVS text: `claimed` or `refused: <why>`) counts for [`boot_action`]. A
+/// refusal for too many blocks by a firmware without spill slots (its
+/// message: "… the copy holds 29: …"; SONOFF's staged MG24 update) does
+/// not: the claim is tried once more, and a refusal now is recorded in
+/// the new words.
+pub fn attempted(record: Option<&str>) -> bool {
+    record.is_some_and(|r| !(r.starts_with("refused: SONOFF's file system has ") && r.contains(" the copy holds 29: ")))
+}
+
 /// The hub claims the region by itself on its first boot: `attempted` says
 /// an earlier boot tried (the claim was made or refused). A return to
 /// stock cut short (`restoring`) is not undone by a boot; `stock confirm`
@@ -440,7 +524,7 @@ impl std::fmt::Display for FilesError {
             FilesError::UnknownContent => f.write_str("the files partition holds neither SONOFF's LittleFS nor erased flash"),
             FilesError::TooManyBlocks { used } => write!(
                 f,
-                "SONOFF's file system has {used} blocks in use, the copy holds {SLOTS}: reset SONOFF's settings (a staged MG24 update takes many blocks) or take a USB backup"
+                "SONOFF's file system has {used} blocks in use, the copy holds {SLOTS} and up to {SPILL_MAX} more in the free blocks at the end of ota_store: reset SONOFF's settings or take a USB backup"
             ),
             FilesError::CopyAreaInUse { blocks } => {
                 write!(f, "the stock_copy area is in use by SONOFF's file system (blocks {blocks:?})")
@@ -579,14 +663,16 @@ impl<F: Flash> FilesRegion<F> {
     }
 
     /// Writes a record `state` into the claim block not holding the newest
-    /// record (block 0 when there is none).
+    /// record (block 0 when there is none); of [`RECORD_VERSION_SPILL`]
+    /// when the copy has spill slots.
     fn write_record(&mut self, state: ClaimState) -> Result<(), FilesError> {
         let (block, seq) = match self.record()? {
             Some((b, r)) => (1 - b, r.seq.wrapping_add(1)),
             None => (0, 1),
         };
+        let spill = matches!(self.copy_state()?.0, CopyState::Hub(ix) if !ix.spill.is_empty());
         self.erase(block)?;
-        let rec = Record { seq, state }.encode();
+        let rec = Record { seq, state }.encode(spill);
         self.flash.write(block * BLOCK, &rec)?;
         let mut back = [0u8; RECORD_LEN];
         self.flash.read(block * BLOCK, &mut back)?;
@@ -647,7 +733,7 @@ impl<F: Flash> FilesRegion<F> {
     /// Every slot holds the block the index names.
     fn slots_verify(&mut self, ix: &Index) -> io::Result<bool> {
         for (i, (_, crc)) in ix.blocks.iter().enumerate() {
-            if crc32c(&self.read_block(INDEX_BLOCK + 1 + i as u32)?) != *crc {
+            if crc32c(&self.read_block(ix.slot(i))?) != *crc {
                 return Ok(false);
             }
         }
@@ -660,7 +746,7 @@ impl<F: Flash> FilesRegion<F> {
     /// (After a walk the others may be free blocks of SONOFF's; any change
     /// of its file system rewrites a metadata block, which is copied.)
     fn matches(&mut self, ix: &Index, skip: &[u32]) -> io::Result<bool> {
-        for block in (0..INDEX_BLOCK).filter(|b| !skip.contains(b)) {
+        for block in (0..INDEX_BLOCK).filter(|b| !skip.contains(b) && !ix.spill.contains(b)) {
             let ok = match ix.crc_of(block) {
                 Some(crc) => crc32c(&self.read_block(block)?) == crc,
                 None => ix.walked || self.block_blank(block)?,
@@ -687,8 +773,22 @@ impl<F: Flash> FilesRegion<F> {
         Ok(true)
     }
 
-    /// Erases `stock_copy`, its index last.
-    fn erase_copy(&mut self) -> io::Result<()> {
+    /// Erases the copy's spill slots, then `stock_copy`, its index last.
+    /// A spill slot is erased only while it holds what the copy put there
+    /// (its entry's CRC-32C, or a write of its source block cut short):
+    /// without a claim record SONOFF's file system is live, and its firmware
+    /// may have allocated the block since (it is free in that file system).
+    fn erase_copy(&mut self, ix: Option<&Index>) -> io::Result<()> {
+        for (i, &(source, crc)) in ix.map_or(&[][..], |ix| &ix.blocks[..]).iter().enumerate().skip(SLOTS) {
+            let slot = ix.map_or(0, |ix| ix.slot(i));
+            let data = self.read_block(slot)?;
+            if is_blank(&data) {
+                continue;
+            }
+            if crc32c(&data) == crc || partial_write_of(&data, &self.read_block(source)?) {
+                self.erase(slot)?;
+            }
+        }
         for block in (INDEX_BLOCK..BLOCKS).rev() {
             if !self.block_blank(block)? {
                 self.erase(block)?;
@@ -699,8 +799,9 @@ impl<F: Flash> FilesRegion<F> {
 
     /// Erases the hub's areas (blocks that are erased already are only
     /// read: most of the region usually is).
-    fn erase_hub_areas(&mut self) -> io::Result<()> {
-        for block in HUB_AREAS {
+    /// The copy's spill slots (`keep`) stay.
+    fn erase_hub_areas(&mut self, keep: &[u32]) -> io::Result<()> {
+        for block in HUB_AREAS.filter(|b| !keep.contains(b)) {
             if !self.block_blank(block)? {
                 self.erase(block)?;
             }
@@ -719,14 +820,14 @@ impl<F: Flash> FilesRegion<F> {
             }
             // Committed (or a return to stock is abandoned for a new claim:
             // the copy stays until the region is restored).
-            let copied = match self.copy_state()?.0 {
-                CopyState::Hub(ix) => ix.blocks.len(),
-                _ => 0,
+            let (copied, spill) = match self.copy_state()?.0 {
+                CopyState::Hub(ix) => (ix.blocks.len(), ix.spill),
+                _ => (0, Vec::new()),
             };
             if rec.state == ClaimState::Restoring {
                 self.write_record(ClaimState::Erasing)?;
             }
-            self.erase_hub_areas()?;
+            self.erase_hub_areas(&spill)?;
             self.write_record(ClaimState::Ready)?;
             return Ok(Claimed::Now { copied });
         }
@@ -743,7 +844,7 @@ impl<F: Flash> FilesRegion<F> {
                 }
                 // SONOFF's file system changed since the copy (its
                 // firmware ran in between): copy again.
-                self.erase_copy()?;
+                self.erase_copy(Some(&ix))?;
             }
             CopyState::Hub(ix) => {
                 // An interrupted copy (the commit follows `DONE`: it never
@@ -751,7 +852,7 @@ impl<F: Flash> FilesRegion<F> {
                 if ix.done && !self.claim_blocks_intact(&ix)? {
                     return Err(FilesError::Inconsistent);
                 }
-                self.erase_copy()?;
+                self.erase_copy(Some(&ix))?;
             }
             CopyState::Other => {
                 // A block SONOFF's file system does not use (the LittleFS
@@ -830,29 +931,34 @@ impl<F: Flash> FilesRegion<F> {
         if !scan.copy_area_used.is_empty() {
             return Err(FilesError::CopyAreaInUse { blocks: scan.copy_area_used });
         }
-        if scan.used.len() > SLOTS {
-            return Err(FilesError::TooManyBlocks { used: scan.used.len() });
+        let spill = spill_slots(&scan.used, scan.used.len().saturating_sub(SLOTS))
+            .ok_or(FilesError::TooManyBlocks { used: scan.used.len() })?;
+        // Blocks SONOFF's file system freed (the LittleFS walk; without it
+        // the spill slots are erased ones).
+        for &block in &spill {
+            if !self.block_blank(block)? {
+                self.erase(block)?;
+            }
         }
         if !scan.copy_area_written.is_empty() {
-            // Blocks SONOFF's file system freed (the LittleFS walk).
-            self.erase_copy()?;
+            self.erase_copy(None)?;
         }
         let blocks = self.crcs(&scan.used)?;
         let walked = scan.method == ScanMethod::LittleFs;
-        let image = Index::image(&blocks, walked);
-        let head = INDEX_HEAD + 8 * blocks.len() + 4;
+        let image = Index::image(&blocks, walked, &spill);
+        let head = INDEX_HEAD + 8 * blocks.len() + 4 * spill.len() + 4;
         // The body, then the magic: a valid magic means a whole index.
         self.flash.write(INDEX_BLOCK * BLOCK + 8, &image[8..head])?;
         self.flash.write(INDEX_BLOCK * BLOCK, &image[..4])?;
-        for (i, &(block, crc)) in blocks.iter().enumerate() {
+        let ix = Index { blocks, done: true, walked, spill };
+        for (i, &(block, crc)) in ix.blocks.iter().enumerate() {
             let data = self.read_block(block)?;
             if crc32c(&data) != crc {
                 return Err(FilesError::Inconsistent);
             }
-            self.program(INDEX_BLOCK + 1 + i as u32, &data)?;
+            self.program(ix.slot(i), &data)?;
         }
         self.flash.write(INDEX_BLOCK * BLOCK + 4, &image[4..8])?;
-        let ix = Index { blocks, done: true, walked };
         self.commit(&ix)
     }
 
@@ -860,16 +966,18 @@ impl<F: Flash> FilesRegion<F> {
     /// claim's first write cut short: a partial write of the index the
     /// claim makes of this region.
     fn torn_index(&mut self, scan: &Scan, raw: &[u8]) -> io::Result<bool> {
+        let Some(spill) = spill_slots(&scan.used, scan.used.len().saturating_sub(SLOTS)) else {
+            return Ok(false);
+        };
         Ok(scan.copy_area_written == [INDEX_BLOCK]
-            && scan.used.len() <= SLOTS
-            && partial_write_of(raw, &Index::image(&self.crcs(&scan.used)?, scan.method == ScanMethod::LittleFs)))
+            && partial_write_of(raw, &Index::image(&self.crcs(&scan.used)?, scan.method == ScanMethod::LittleFs, &spill)))
     }
 
     fn commit(&mut self, ix: &Index) -> Result<Claimed, FilesError> {
         // Block 0 (LittleFS superblock) becomes the claim record: the
         // region is the hub's from here.
         self.write_record(ClaimState::Erasing)?;
-        self.erase_hub_areas()?;
+        self.erase_hub_areas(&ix.spill)?;
         self.write_record(ClaimState::Ready)?;
         Ok(Claimed::Now { copied: ix.blocks.len() })
     }
@@ -897,7 +1005,7 @@ impl<F: Flash> FilesRegion<F> {
                 // or SONOFF's file system changed since the copy: SONOFF's
                 // blocks are its own, only the copy goes.
                 if !ix.done || self.claim_blocks_intact(&ix)? {
-                    self.erase_copy()?;
+                    self.erase_copy(Some(&ix))?;
                     return Ok(Restored::Undone);
                 }
                 // A return cut short while writing the claim blocks back.
@@ -921,12 +1029,12 @@ impl<F: Flash> FilesRegion<F> {
             }
         };
         self.write_back(&ix)?;
-        self.erase_copy()?;
+        self.erase_copy(Some(&ix))?;
         Ok(Restored::Restored { blocks: ix.blocks.len() })
     }
 
     fn slot_of(ix: &Index, block: u32) -> Option<u32> {
-        ix.blocks.iter().position(|(b, _)| *b == block).map(|i| INDEX_BLOCK + 1 + i as u32)
+        ix.blocks.iter().position(|(b, _)| *b == block).map(|i| ix.slot(i))
     }
 
     /// `block` as copied (erased when it is not in the copy).
@@ -946,7 +1054,8 @@ impl<F: Flash> FilesRegion<F> {
     }
 
     fn write_back(&mut self, ix: &Index) -> Result<(), FilesError> {
-        for block in HUB_AREAS {
+        // The spill slots are SONOFF's free blocks, erased after.
+        for block in HUB_AREAS.filter(|b| !ix.spill.contains(b)) {
             self.put_back(ix, block)?;
         }
         // The claim blocks last, the newest record's at the very end.
@@ -1012,11 +1121,13 @@ mod tests {
         for (i, (block, crc)) in ix.blocks.iter().enumerate() {
             let s = (block * BLOCK) as usize;
             assert_eq!(crc32c(&original[s..s + BLOCK as usize]), *crc, "block {block}");
-            let slot = ((INDEX_BLOCK + 1 + i as u32) * BLOCK) as usize;
+            let slot = (ix.slot(i) * BLOCK) as usize;
             assert_eq!(&bytes(r)[slot..slot + BLOCK as usize], &original[s..s + BLOCK as usize]);
         }
-        let hub = (HUB_AREAS.start * BLOCK) as usize..(HUB_AREAS.end * BLOCK) as usize;
-        assert!(!erased || is_blank(&bytes(r)[hub]), "the hub's areas are erased");
+        for block in HUB_AREAS.filter(|b| !ix.spill.contains(b)) {
+            let at = (block * BLOCK) as usize..((block + 1) * BLOCK) as usize;
+            assert!(!erased || is_blank(&bytes(r)[at]), "the hub's areas are erased: block {block}");
+        }
     }
 
     /// Writes some hub data into `hubdata`, `ota_store` and `radio`.
@@ -1063,23 +1174,31 @@ mod tests {
 
     #[test]
     fn refusals_write_nothing() {
-        // More blocks in use than the copy holds.
-        let extra: Vec<u32> = (100..100 + SLOTS as u32 - 2).collect();
+        // More blocks in use than the copy holds, spill slots included.
+        let extra: Vec<u32> = (20..20 + CAPACITY as u32 - 2).collect();
         let full = sonoff(&extra);
         let mut r = region(full.clone());
         // The scan refuses: a claim by hand starts, its refusal has a code.
         assert_eq!(r.assess().unwrap(), Need::Claim);
         let e = r.claim().unwrap_err();
-        assert!(matches!(e, FilesError::TooManyBlocks { used } if used == SLOTS + 1), "{e:?}");
+        assert!(matches!(e, FilesError::TooManyBlocks { used } if used == CAPACITY + 1), "{e:?}");
         assert_eq!(e.code(), "too_many_blocks");
         assert!(bytes(&r) == full);
         // Exactly as many fit.
         let fits = sonoff(&extra[1..]);
         let mut r = region(fits.clone());
-        assert_eq!(r.claim().unwrap(), Claimed::Now { copied: SLOTS });
-        assert_claimed(&mut r, &fits, SLOTS, true);
-        assert_eq!(r.restore().unwrap(), Restored::Restored { blocks: SLOTS });
+        assert_eq!(r.claim().unwrap(), Claimed::Now { copied: CAPACITY });
+        assert_claimed(&mut r, &fits, CAPACITY, true);
+        assert_eq!(r.status().unwrap().ota_store_len(), layout::OTA_STORE.size - SPILL_MAX as u32 * BLOCK);
+        assert_eq!(r.restore().unwrap(), Restored::Restored { blocks: CAPACITY });
         assert!(bytes(&r) == fits);
+        // SONOFF's blocks in the spill area are not slots: refused when too
+        // few are left.
+        let crowded: Vec<u32> = (100..100 + SLOTS as u32).chain(SPILL).collect();
+        let full = sonoff(&crowded);
+        let mut r = region(full.clone());
+        assert!(matches!(r.claim(), Err(FilesError::TooManyBlocks { .. })));
+        assert!(bytes(&r) == full);
 
         // SONOFF's file system uses a block of stock_copy.
         let taken = sonoff(&[INDEX_BLOCK + 5]);
@@ -1167,6 +1286,156 @@ mod tests {
         }
     }
 
+    /// SONOFF's blocks beyond `stock_copy` (a staged MG24 update): three in
+    /// spill slots at the end of `ota_store`, one SONOFF's own there.
+    fn spilled() -> (Vec<u8>, usize) {
+        let extra: Vec<u32> = (100..100 + SLOTS as u32 - 1).chain([SPILL.end - 2]).collect();
+        (sonoff(&extra), 3 + extra.len())
+    }
+
+    #[test]
+    fn blocks_beyond_stock_copy_spill_to_the_end_of_ota_store() {
+        let (original, n) = spilled();
+        let mut r = region(original.clone());
+        assert_eq!(r.claim().unwrap(), Claimed::Now { copied: n });
+        assert_claimed(&mut r, &original, n, true);
+        let st = r.status().unwrap();
+        let CopyState::Hub(ix) = &st.copy else { panic!() };
+        // From the end down, SONOFF's block skipped.
+        assert_eq!(ix.spill, [SPILL.end - 1, SPILL.end - 3, SPILL.end - 4]);
+        assert_eq!(st.ota_store_len(), layout::OTA_STORE.size - 4 * BLOCK);
+        assert!(st.describe().contains("3 at the end of ota_store"), "{}", st.describe());
+        use_region(&mut r);
+        assert_eq!(r.restore().unwrap(), Restored::Restored { blocks: n });
+        assert!(bytes(&r) == original, "the region is SONOFF's again, byte for byte");
+    }
+
+    #[test]
+    fn a_power_cut_anywhere_in_a_spilled_claim_or_return() {
+        let (original, n) = spilled();
+        let total = ops(&original, |r| {
+            r.claim().unwrap();
+        });
+        for k in cut_points(total) {
+            for torn in [0, 9] {
+                let mut r = FilesRegion::new(CutFlash::new(original.clone()).cut_at(k, torn));
+                assert!(r.claim().is_err(), "cut at {k}");
+                r.flash.power_on();
+                let mut back = FilesRegion::new(r.flash.clone());
+                assert!(r.claim().is_ok(), "claim after a cut at {k}/{torn}: {:?}", r.status());
+                assert_claimed(&mut r, &original, n, true);
+                back.restore().unwrap_or_else(|e| panic!("restore after a cut at {k}/{torn}: {e}"));
+                assert!(bytes(&back) == original, "restore after a cut at {k}/{torn}");
+                // A return cut short, then finished.
+                use_region(&mut r);
+                let claimed = r.into_inner().data;
+                let total = ops(&claimed, |r| {
+                    r.restore().unwrap();
+                });
+                let j = k % total;
+                let mut r = FilesRegion::new(CutFlash::new(claimed).cut_at(j, torn));
+                assert!(r.restore().is_err(), "return cut at {j}");
+                r.flash.power_on();
+                r.restore().unwrap_or_else(|e| panic!("restore after a return cut at {j}/{torn}: {e}"));
+                assert!(bytes(&r) == original, "return cut at {j}/{torn}");
+            }
+        }
+    }
+
+    /// The spilled claim's copy done, its commit not begun (the cut point:
+    /// the last one before a claim record).
+    fn spilled_copy_done() -> (Vec<u8>, Index) {
+        let (original, _) = spilled();
+        let total = ops(&original, |r| {
+            r.claim().unwrap();
+        });
+        for k in (0..total).rev() {
+            let mut r = FilesRegion::new(CutFlash::new(original.clone()).cut_at(k, 0));
+            let _ = r.claim();
+            r.flash.power_on();
+            let st = r.status().unwrap();
+            let d = r.into_inner().data;
+            // Before the commit's first erase of block 0.
+            if let (None, CopyState::Hub(ix), true) = (st.record, st.copy, d[..BLOCK as usize] == original[..BLOCK as usize]) {
+                assert!(ix.done && !ix.spill.is_empty());
+                return (d, ix);
+            }
+        }
+        unreachable!()
+    }
+
+    /// Before the commit SONOFF's file system is live: its firmware may
+    /// write a block the claim took as a spill slot (free there). Neither
+    /// the claim made again nor the return to stock erases it.
+    #[test]
+    fn a_spill_slot_sonoff_used_after_the_copy_is_not_erased() {
+        let (copied, ix) = spilled_copy_done();
+        let slot = ix.spill[1];
+        let mut changed = copied.clone();
+        for (block, seed) in [(slot, 77u32), (411, 78)] {
+            let at = (block * BLOCK) as usize;
+            changed[at..at + BLOCK as usize].fill(0xFF);
+            changed[at..at + 500].copy_from_slice(&noise(seed, 500));
+        }
+        // The copy's other spill slots hold the copy, the slots in
+        // stock_copy too: SONOFF's file system is the original plus these.
+        let mut sonoffs = changed.clone();
+        for s in ix.spill.iter().filter(|s| **s != slot) {
+            let at = (*s * BLOCK) as usize;
+            sonoffs[at..at + BLOCK as usize].fill(0xFF);
+        }
+        sonoffs[(INDEX_BLOCK * BLOCK) as usize..].fill(0xFF);
+        // Back to stock: the copy goes, SONOFF's block stays.
+        let mut r = region(changed.clone());
+        assert_eq!(r.restore().unwrap(), Restored::Undone);
+        assert!(bytes(&r) == sonoffs, "SONOFF's block in a spill slot erased");
+        // Claim again: copied again (SONOFF's block too), then returned.
+        let mut r = region(changed);
+        assert!(matches!(r.claim(), Ok(Claimed::Now { .. })));
+        r.restore().unwrap();
+        let at = (slot * BLOCK) as usize;
+        assert_eq!(&bytes(&r)[at..at + 500], &noise(77, 500)[..], "SONOFF's block in a spill slot");
+        assert!(bytes(&r) == sonoffs);
+    }
+
+    /// A firmware without spill slots (main before them) reads no claim
+    /// record and no index on a spilled claim: it neither uses the region
+    /// (its full ota_store would overwrite the spill slots) nor claims it
+    /// again. Claims without spill slots keep the records it reads.
+    #[test]
+    fn a_spilled_claim_is_not_the_hubs_for_a_firmware_without_spill_slots() {
+        // The parsers of the firmware before spill slots.
+        let old_record = |b: &[u8]| {
+            let word = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+            b[..4] == RECORD_MAGIC && word(4) == 1 && crc32c(&b[..16]) == word(16)
+        };
+        let old_index = |b: &[u8]| {
+            let word = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+            b[..4] == INDEX_MAGIC && word(8) == 1 && (word(12) as usize) <= SLOTS
+        };
+        let (original, _) = spilled();
+        let mut r = region(original);
+        r.claim().unwrap();
+        assert!(r.status().unwrap().ready());
+        let d = bytes(&r).to_vec();
+        let block = |n: u32| &d[(n * BLOCK) as usize..((n + 1) * BLOCK) as usize];
+        assert!(!old_record(block(0)) && !old_record(block(1)), "no record the old firmware takes");
+        assert!(!old_index(block(INDEX_BLOCK)));
+        assert_eq!(layout::classify(block(0), block(1)), Content::Claimed);
+        // The old boot then: no record, the first claim attempted: RAM only.
+        let old_view = Status { content: Content::Claimed, record: None, copy: CopyState::Other };
+        assert_eq!(boot_action(&old_view, true), BootAction::RamOnly);
+        // A return to stock goes on with the spill record.
+        r.restore().unwrap();
+        // Without spill slots: the records and index the old firmware reads.
+        let mut r = region(sonoff(&[]));
+        r.claim().unwrap();
+        let d = bytes(&r).to_vec();
+        let block = |n: u32| &d[(n * BLOCK) as usize..((n + 1) * BLOCK) as usize];
+        assert!(old_record(block(0)) && old_record(block(1)));
+        assert!(old_index(block(INDEX_BLOCK)));
+    }
+
     /// The boot policy over the life of a region: first boot claims,
     /// claimed boots use it, a refusal is not retried, an interrupted first
     /// claim is resumed, a return to stock is left alone.
@@ -1195,6 +1464,18 @@ mod tests {
         let st = back.status().unwrap();
         assert_eq!(st.record.map(|x| x.state), Some(ClaimState::Restoring));
         assert_eq!(boot_action(&st, true), BootAction::RamOnly);
+    }
+
+    #[test]
+    fn a_too_many_blocks_refusal_of_a_firmware_without_spill_is_retried() {
+        let old = "refused: SONOFF's file system has 65 blocks in use, the copy holds 29: reset SONOFF's settings \
+                   (a staged MG24 update takes many blocks) or take a USB backup";
+        assert!(!attempted(Some(old)));
+        assert!(!attempted(None));
+        assert!(attempted(Some("claimed")));
+        assert!(attempted(Some("refused: the files partition holds neither SONOFF's LittleFS nor erased flash")));
+        let now = format!("refused: {}", FilesError::TooManyBlocks { used: 200 });
+        assert!(attempted(Some(&now)), "{now}");
     }
 
     #[test]

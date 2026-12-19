@@ -269,6 +269,11 @@ pub fn choose(net: &dyn NetworkAdmin, set: &Staging) -> Method {
     if set.fw_update().is_none() {
         return Method::Recovery("the staged file is an app (…-app.bin): FW_* takes the signed in-band update file (…-fw-signed.bin)".into());
     }
+    // A layout change goes through the ROM loader with the whole set.
+    let (flash, fault) = layout_facts(net);
+    if let Err(e) = set.layout_check(flash, fault, false) {
+        return Method::Recovery(e.message);
+    }
     match zrhp_check(net, set.target()) {
         Ok(r) => Method::Zrhp(r),
         Err(NotReady { why, transient: true }) => Method::Wait(why),
@@ -474,6 +479,9 @@ fn run_inner(app: &App, net: &dyn NetworkAdmin, set: &Staging, opts: &Opts, job:
         }
         r => r.map_err(|e| e.why)?,
     };
+    // Not over FW_* when the layout changes (also after a download).
+    let (flash, fault) = layout_facts(net);
+    set.layout_check(flash, fault, false).map_err(|e| e.message)?;
     job.phase("checking");
     // The running slot's version is the NCP's own word for it.
     let slots = fw.slots().map_err(|e| format!("FW_GET_SLOTS: {e}"))?;
@@ -625,8 +633,10 @@ pub fn download_with(
     app_max: u32,
 ) -> Result<Downloaded, String> {
     let target = set.target();
+    // The image built for the NCP's flash (a 2 MB H2 needs its own).
+    let board = target.release_board_for(set.ncp_flash()).ok_or_else(|| target.no_image_for(set.ncp_flash()))?;
     let floor: Vec<&str> = running.into_iter().collect();
-    let spec = Spec { repo: NCP_REPO, prefix: "ncp-v", board: target.release_board, current: running, tag, floor: &floor };
+    let spec = Spec { repo: NCP_REPO, prefix: "ncp-v", board, current: running, tag, floor: &floor };
     f.ready()?;
     let r = (|| {
         let offer = release::check_direct_for(f, base, &spec, keys, Want::FwUpdate)?;
@@ -639,7 +649,7 @@ pub fn download_with(
         let statement = Statement {
             repository: NCP_REPO.into(),
             tag: offer.tag.clone(),
-            board: target.release_board.into(),
+            board: board.into(),
             role: Part::FwUpdate.as_str().into(),
             name: file.name.clone(),
             size: file.size,
@@ -670,9 +680,33 @@ pub fn zrhp_json(net: &dyn NetworkAdmin, target: &Target, job: &JobCell) -> J {
         "supported": ready.is_ok(),
         "why_not": ready.as_ref().err(),
         "running": ready.as_ref().ok().map(|r| r.fw.clone()),
-        "release_board": target.release_board,
+        "release_board": target.release_board_for(ncp_flash(net)),
         "job": job.json(Some(net)),
     })
+}
+
+/// The NCP's flash as it reports it (0: unknown) and whether its running
+/// firmware does not fit it (layout mismatch), for
+/// [`Staging::layout_check`].
+pub fn layout_facts(net: &dyn NetworkAdmin) -> (u32, bool) {
+    let st = net.status();
+    let fault = st.as_ref().is_some_and(|s| matches!(s.fault, Some(hub_coord::NcpFault::LayoutMismatch { .. })));
+    (ncp_flash(net), fault)
+}
+
+/// The NCP's flash size as it reports it (0: unknown).
+pub fn ncp_flash(net: &dyn NetworkAdmin) -> u32 {
+    net.status().and_then(|s| s.ncp.map(|n| n.flash_size)).filter(|f| *f >= 1 << 20).unwrap_or(0)
+}
+
+/// `ncp/update/status` `release_board` (the image for the NCP's flash;
+/// null: none known for it) and, without one, `release_board_why`.
+pub fn release_json(target: &Target, flash: u32, o: &mut J) {
+    let board = target.release_board_for(flash);
+    o["release_board"] = board.into();
+    if board.is_none() {
+        o["release_board_why"] = target.no_image_for(flash).into();
+    }
 }
 
 /// `ncp/update/*` of a hub whose radio has no ROM-loader updater here (the
@@ -759,11 +793,13 @@ impl HookState {
     }
 
     fn staging<R>(&self, target: &'static Target, f: impl FnOnce(&mut Staging) -> R) -> R {
+        let flash = ncp_flash(&*self.net());
         let mut g = self.staging.lock().unwrap_or_else(|e| e.into_inner());
         let s = g.get_or_insert_with(|| Box::new(Staging::new(target)));
         if s.target() != target {
             **s = Staging::new(target);
         }
+        s.set_ncp_flash(flash);
         f(s)
     }
 
@@ -780,10 +816,9 @@ impl HookState {
             None => json!({"supported": false, "why_not": "no known board", "job": self.job.json(Some(&*net))}),
         };
         let job = self.job.json(Some(&*net));
-        json!({
+        let mut o = json!({
             "flasher": "zrhp",
             "chip": target.map(|t| hub_core::espimage::chip::name(t.chip)),
-            "release_board": target.map(|t| t.release_board),
             "backend": {"running": "zrhp", "found": found},
             "image": image,
             "upload": upload,
@@ -792,7 +827,12 @@ impl HookState {
             "online": self.fetch.is_some(),
             "store": {"size": self.app_max(), "available": true, "memory": "RAM (lost at a restart)"},
             "chunk": CHUNK_MAX,
-        })
+        });
+        match target {
+            Some(t) => release_json(t, ncp_flash(&*net), &mut o),
+            None => o["release_board"] = J::Null,
+        }
+        o
     }
 
     fn begin(&self, req: &J) -> Result<J, ApiError> {
@@ -893,6 +933,7 @@ fn spawn_job(st: &Arc<HookState>, set: Option<Box<Staging>>, tag: Option<String>
             None => {
                 let Some(f) = state.fetch.clone() else { return };
                 let mut s = Box::new(Staging::new(target));
+                s.set_ncp_flash(ncp_flash(&*state.net()));
                 state.job.phase("downloading");
                 let running = zrhp_ready(&*state.net(), target).ok().map(|r| r.fw);
                 let running = running.as_deref().and_then(|t| version_word(t).map(version_text));

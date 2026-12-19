@@ -101,7 +101,7 @@ use hub_coord::BackendKind;
 use hub_core::gecko::gbl::{GblInfo, GblParser, ImageKind, Policy};
 use hub_core::gecko::{self, xmodem};
 use hub_core::layout::dongle_files as layout;
-use hub_core::profile::{BoardProfile, Protocol};
+use hub_core::profile::BoardProfile;
 use hub_devices::hub::ApiError;
 use hub_store::{Flash, Gated};
 use log::{error, info, warn};
@@ -131,7 +131,19 @@ const ATTEMPTS: u32 = 3;
 /// Images known by their SHA-256 (the files of `docs/dongle-max.md`,
 /// "Replacing the MG24 firmware"): named in the status; any image but a
 /// ZRHP NCP application is flashed only with `foreign` too.
-const KNOWN_IMAGES: [(&str, &str); 3] = [
+const KNOWN_IMAGES: [(&str, &str); 6] = [
+    (
+        "d9fbd26be9790457e08bccc45e1b6d8d7ff1275059ba95be56e7f5ece440bc8c",
+        "SONOFF's EmberZNet 9.1.0 NCP for the Dongle-M, 115 200 Bd (donglem_mg24_zigbee_stable_9.1.0_115200.gbl)",
+    ),
+    (
+        "e3cab33e20284b48846d512e55cd9cdda304d82418aadd529e02ddc80404d8b3",
+        "SONOFF's EmberZNet 9.1.0 NCP for the Dongle-M, 460 800 Bd (donglem_mg24_zigbee_stable_9.1.0_460800.gbl)",
+    ),
+    (
+        "985d63ac35b30c0c4bf3294377fb5a4738d9c0b35c5bc602ad732d06af48001c",
+        "SONOFF's EmberZNet 9.1.0 NCP for the Dongle-M, 921 600 Bd (donglem_mg24_zigbee_stable_9.1.0_921600.gbl)",
+    ),
     (
         "44b81c1ecf81032b98d625388ae44c10d7c8a6abd1dcea10b2e2d934d7a311fa",
         "SONOFF's stock EmberZNet 7.4.5 NCP for the Dongle-M (zigbee_ncp_uart_hw_donglem_v7.4.5.gbl)",
@@ -303,7 +315,8 @@ fn cookie() -> u32 {
 
 /// Asks the MG24 over the UART (the caller has it).
 struct UartProber {
-    ezsp_baud: u32,
+    /// The EZSP rates, the one to start at first (`ezsp::rates`).
+    ezsp_rates: Vec<u32>,
     /// The board's ZRHP firmware's lines (`zrhp::lines`).
     zrhp_lines: Vec<hub_ncp::transport::Line>,
 }
@@ -317,10 +330,34 @@ impl Prober for UartProber {
         let t0 = Instant::now();
         let r = match p {
             Probe::Ezsp => {
-                uart::set_baud(self.ezsp_baud);
-                // Boxed, as the backend's: the host's code once.
-                let port: hub_ezsp::host::DynTransport = Box::new(ezsp::Port);
-                select::probe_ezsp(port, hub_ezsp::SystemClock::default(), ProbeTimes::default())
+                // The rate to start at, then one short reset at each other
+                // (an EmberZNet image built for another rate): the rate
+                // that answers is kept.
+                let mut r = Err("no EZSP rate".to_string());
+                for (i, &baud) in self.ezsp_rates.iter().enumerate() {
+                    uart::set_baud(baud);
+                    let times = if i == 0 {
+                        ProbeTimes::default()
+                    } else {
+                        ProbeTimes { ezsp_rstack_ms: hub_ezsp::coord::RATE_PROBE_RSTACK_MS, ezsp_reset_retries: 0, ..ProbeTimes::default() }
+                    };
+                    // Boxed, as the backend's: the host's code once.
+                    let port: hub_ezsp::host::DynTransport = Box::new(ezsp::Port);
+                    r = select::probe_ezsp(port, hub_ezsp::SystemClock::default(), times);
+                    if r.is_ok() {
+                        if i > 0 {
+                            warn!("ncp: the EmberZNet NCP answers at {baud} Bd, not {} Bd: that rate is kept", self.ezsp_rates[0]);
+                            ezsp::rate_found(baud);
+                        }
+                        break;
+                    }
+                }
+                if r.is_err()
+                    && let Some(&first) = self.ezsp_rates.first()
+                {
+                    uart::set_baud(first);
+                }
+                r
             }
             Probe::Zrhp => {
                 // Boxed, as the backend's: the driver's code once.
@@ -405,7 +442,7 @@ fn detect_now(board: &BoardProfile) -> Detection {
     let (crashed, fw) = (crash_reset(), firmware_id());
     let (d, skip) = match uart::claim(uart::User::Updater) {
         Ok(_claim) => {
-            select::detect_guarded(setting, hint, suspect, check, &mut UartProber { ezsp_baud: board.uart.line_for(Protocol::Ezsp).baud, zrhp_lines: zrhp::lines(board) }, &NvsGuard, crashed, &fw)
+            select::detect_guarded(setting, hint, suspect, check, &mut UartProber { ezsp_rates: ezsp::rates(board), zrhp_lines: zrhp::lines(board) }, &NvsGuard, crashed, &fw)
         }
         Err(u) => select::detect_guarded(setting, hint, suspect, check, &mut Busy(u), &NvsGuard, crashed, &fw),
     };
@@ -418,8 +455,11 @@ fn detect_now(board: &BoardProfile) -> Detection {
         guard_retry_later();
     }
     // The rate of the firmware the backend talks to (ZRHP sets each line it
-    // tries itself).
-    uart::set_baud(board.uart.line_for(crate::protocol(d.backend)).baud);
+    // tries itself; EZSP: the one it answered at).
+    uart::set_baud(match d.backend {
+        BackendKind::Ezsp => ezsp::start_rate(board),
+        b => board.uart.line_for(crate::protocol(b)).baud,
+    });
     if let Some(b) = d.found.as_ref().and_then(Found::backend)
         && hint != Some(b)
         && let Err(e) = settings::set(SEEN_KEY, Some(b.as_str()))
