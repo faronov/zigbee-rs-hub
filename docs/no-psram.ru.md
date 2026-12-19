@@ -1,5 +1,5 @@
 [English](no-psram.md) | **Русский**
-<!-- source: no-psram.md sha256:f2cc0923aceb -->
+<!-- source: no-psram.md sha256:743bb9b1616a -->
 
 # Профиль без PSRAM (классические шлюзы на ESP32)
 
