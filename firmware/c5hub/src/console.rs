@@ -20,6 +20,8 @@ zrh-c5hub console:\r
                        the in-process NCP\r
   radio                the in-process NCP: the 802.15.4 counters, its thread\r
                        and its zbnv flash operations\r
+  ncp echo [n] [gap]   n SYS_ECHO round trips to the in-process NCP, gap ms\r
+                       apart (default 20, 37): the host's request latency\r
   ncp restart [n]      restart the in-process NCP n times, timed, with the\r
                        heaps before/after\r
   ncp restart-probe [n]\r
@@ -102,6 +104,11 @@ fn command(words: &[&str]) -> String {
         ["ncp", "hang-test"] => ncp::hang_test(),
         ["api", rest @ ..] if !rest.is_empty() => api::api(rest),
         ["api-listen", secs, topics @ ..] => api::listen(secs, topics),
+        ["ncp", "echo", rest @ ..] => {
+            let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(20u32).clamp(1, 1000);
+            let gap = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(37u64).clamp(0, 10_000);
+            ncp::echo_test(n, gap)
+        }
         ["ncp", "restart", rest @ ..] => {
             let n = rest.first().and_then(|s| s.parse().ok()).unwrap_or(1u32).clamp(1, 100);
             ncp::restart_test(n)
