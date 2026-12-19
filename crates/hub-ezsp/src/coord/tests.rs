@@ -2843,3 +2843,112 @@ fn watchdog_backoff_survives_a_hub_restart() {
     assert!(r.resets == 3 && r.deferred >= 1, "{r:?}");
     rig.finish();
 }
+
+/// The simulated port's rate, switched by the worker's rate probe.
+#[derive(Debug)]
+struct SimRate {
+    sim: Sim,
+    set: Mutex<Vec<u32>>,
+    found: Mutex<Vec<u32>>,
+}
+
+impl LineRate for SimRate {
+    fn set(&self, baud: u32) -> bool {
+        self.sim.set_host_baud(baud);
+        self.set.lock().unwrap().push(baud);
+        true
+    }
+
+    fn found(&self, baud: u32) {
+        self.found.lock().unwrap().push(baud);
+    }
+}
+
+/// A rig whose NCP image runs at `ncp_baud` while the host starts at
+/// 115 200, with the rate probe on (`probe`) or off.
+fn rate_rig(ncp_baud: u32, probe: bool) -> (Rig, Arc<SimRate>) {
+    let (sim, transport, clock) = Sim::new(sim(13), Faults::none());
+    sim.set_pace(Some(PACE));
+    sim.set_ncp_baud(ncp_baud);
+    sim.set_host_baud(115_200);
+    let rate = Arc::new(SimRate {
+        sim: sim.clone(),
+        set: Mutex::new(Vec::new()),
+        found: Mutex::new(Vec::new()),
+    });
+    let mut o = opts();
+    o.host.ash.rstack_timeout_ms = 500;
+    o.host.ash.reset_retries = 0;
+    o.baud = 115_200;
+    if probe {
+        o.rates = candidate_rates(115_200, 115_200);
+        o.line_rate = Some(rate.clone());
+    }
+    let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
+    let backend = BackendConfig {
+        endpoints: vec![hub_endpoint()],
+    };
+    let (coord, admin) = EzspCoordinator::start(transport, clock, o, backend, q.clone()).unwrap();
+    let rig = Rig {
+        sim,
+        coord: Some(coord),
+        admin,
+        q,
+        log: Vec::new(),
+        ids: Vec::new(),
+    };
+    (rig, rate)
+}
+
+/// An EmberZNet image built for another rate (SONOFF's 921 600 Bd build on
+/// a port at 115 200): no RSTACK; the other rates are tried, the session
+/// comes up at the NCP's, reports it and keeps it.
+#[test]
+fn an_ncp_at_another_rate_is_found_and_its_rate_kept() {
+    assert_eq!(
+        candidate_rates(115_200, 115_200),
+        [115_200, 230_400, 460_800, 921_600]
+    );
+    assert_eq!(
+        candidate_rates(921_600, 115_200),
+        [921_600, 115_200, 230_400, 460_800]
+    );
+    let (mut rig, rate) = rate_rig(921_600, true);
+    let from = rig.log.len();
+    rig.until("session up", |l| l[from..].iter().any(|e| up(e).is_some()));
+    let info = rig.log.iter().find_map(|e| match e {
+        CoordEvent::Session(s) => match &**s {
+            SessionEvent::Up { info, .. } => Some(info.clone()),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(info.map(|i| i.baud), Some(921_600));
+    assert_eq!(*rate.found.lock().unwrap(), [921_600]);
+    assert_eq!(*rate.set.lock().unwrap(), [230_400, 460_800, 921_600]);
+    rig.finish();
+}
+
+/// Nothing answers at any rate: the port is set back to the configured
+/// rate, nothing is kept, and the worker retries later; without the probe
+/// no other rate is ever tried.
+#[test]
+fn no_answer_at_any_rate_goes_back_to_the_configured_one() {
+    let (mut rig, rate) = rate_rig(57_600, true);
+    let t = Instant::now();
+    while rate.set.lock().unwrap().len() < 8 {
+        assert!(t.elapsed() < T, "{:?}", rate.set.lock().unwrap());
+        thread::sleep(Duration::from_millis(5));
+    }
+    let set = rate.set.lock().unwrap().clone();
+    assert_eq!(set[..4], [230_400, 460_800, 921_600, 115_200], "{set:?}");
+    assert!(rate.found.lock().unwrap().is_empty());
+    rig.coord.take().unwrap().shutdown();
+
+    let (mut rig, rate) = rate_rig(921_600, false);
+    thread::sleep(Duration::from_millis(300));
+    assert!(rate.set.lock().unwrap().is_empty());
+    rig.drain();
+    assert!(!rig.log.iter().any(|e| up(e).is_some()));
+    rig.coord.take().unwrap().shutdown();
+}

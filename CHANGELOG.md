@@ -22,6 +22,14 @@ install instructions and the list of merged pull requests. A pre-release
   only with its pinned length and SHA-256; SONOFF's 460 800 and 921 600 Bd
   builds are named when uploaded (`docs/dongle-max.md`, "Online install of
   SONOFF's EmberZNet").
+- **EZSP: the NCP's UART rate is found.** An EmberZNet NCP that gives no
+  RSTACK at the rate the session starts at is tried at the rate kept last,
+  the board's, 115 200, 230 400, 460 800 and 921 600 Bd (one short reset
+  each, ~5 s); the rate that answers is kept (gateways: NVS
+  `zrh/ezsp_baud`) and shown as "NCP link". The Dongle Max's boot
+  detection probes EZSP the same way, so SONOFF's 460 800 / 921 600 Bd
+  MG24 builds run (`docs/ezsp-backend.md`, "Line rate"). Nothing changes
+  while the NCP answers at its rate.
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,

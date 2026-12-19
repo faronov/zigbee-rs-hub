@@ -101,7 +101,7 @@ use hub_coord::BackendKind;
 use hub_core::gecko::gbl::{GblInfo, GblParser, ImageKind, Policy};
 use hub_core::gecko::{self, xmodem};
 use hub_core::layout::dongle_files as layout;
-use hub_core::profile::{BoardProfile, Protocol};
+use hub_core::profile::BoardProfile;
 use hub_devices::hub::ApiError;
 use hub_store::{Flash, Gated};
 use log::{error, info, warn};
@@ -315,7 +315,8 @@ fn cookie() -> u32 {
 
 /// Asks the MG24 over the UART (the caller has it).
 struct UartProber {
-    ezsp_baud: u32,
+    /// The EZSP rates, the one to start at first (`ezsp::rates`).
+    ezsp_rates: Vec<u32>,
     /// The board's ZRHP firmware's lines (`zrhp::lines`).
     zrhp_lines: Vec<hub_ncp::transport::Line>,
 }
@@ -329,10 +330,34 @@ impl Prober for UartProber {
         let t0 = Instant::now();
         let r = match p {
             Probe::Ezsp => {
-                uart::set_baud(self.ezsp_baud);
-                // Boxed, as the backend's: the host's code once.
-                let port: hub_ezsp::host::DynTransport = Box::new(ezsp::Port);
-                select::probe_ezsp(port, hub_ezsp::SystemClock::default(), ProbeTimes::default())
+                // The rate to start at, then one short reset at each other
+                // (an EmberZNet image built for another rate): the rate
+                // that answers is kept.
+                let mut r = Err("no EZSP rate".to_string());
+                for (i, &baud) in self.ezsp_rates.iter().enumerate() {
+                    uart::set_baud(baud);
+                    let times = if i == 0 {
+                        ProbeTimes::default()
+                    } else {
+                        ProbeTimes { ezsp_rstack_ms: hub_ezsp::coord::RATE_PROBE_RSTACK_MS, ezsp_reset_retries: 0, ..ProbeTimes::default() }
+                    };
+                    // Boxed, as the backend's: the host's code once.
+                    let port: hub_ezsp::host::DynTransport = Box::new(ezsp::Port);
+                    r = select::probe_ezsp(port, hub_ezsp::SystemClock::default(), times);
+                    if r.is_ok() {
+                        if i > 0 {
+                            warn!("ncp: the EmberZNet NCP answers at {baud} Bd, not {} Bd: that rate is kept", self.ezsp_rates[0]);
+                            ezsp::rate_found(baud);
+                        }
+                        break;
+                    }
+                }
+                if r.is_err()
+                    && let Some(&first) = self.ezsp_rates.first()
+                {
+                    uart::set_baud(first);
+                }
+                r
             }
             Probe::Zrhp => {
                 // Boxed, as the backend's: the driver's code once.
@@ -417,7 +442,7 @@ fn detect_now(board: &BoardProfile) -> Detection {
     let (crashed, fw) = (crash_reset(), firmware_id());
     let (d, skip) = match uart::claim(uart::User::Updater) {
         Ok(_claim) => {
-            select::detect_guarded(setting, hint, suspect, check, &mut UartProber { ezsp_baud: board.uart.line_for(Protocol::Ezsp).baud, zrhp_lines: zrhp::lines(board) }, &NvsGuard, crashed, &fw)
+            select::detect_guarded(setting, hint, suspect, check, &mut UartProber { ezsp_rates: ezsp::rates(board), zrhp_lines: zrhp::lines(board) }, &NvsGuard, crashed, &fw)
         }
         Err(u) => select::detect_guarded(setting, hint, suspect, check, &mut Busy(u), &NvsGuard, crashed, &fw),
     };
@@ -430,8 +455,11 @@ fn detect_now(board: &BoardProfile) -> Detection {
         guard_retry_later();
     }
     // The rate of the firmware the backend talks to (ZRHP sets each line it
-    // tries itself).
-    uart::set_baud(board.uart.line_for(crate::protocol(d.backend)).baud);
+    // tries itself; EZSP: the one it answered at).
+    uart::set_baud(match d.backend {
+        BackendKind::Ezsp => ezsp::start_rate(board),
+        b => board.uart.line_for(crate::protocol(b)).baud,
+    });
     if let Some(b) = d.found.as_ref().and_then(Found::backend)
         && hint != Some(b)
         && let Err(e) = settings::set(SEEN_KEY, Some(b.as_str()))
