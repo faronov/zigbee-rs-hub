@@ -89,7 +89,7 @@ progress{width:12em}
 </div>
 <nav id="tabs"></nav><div id="mnx"></div>
 <main id="app" class="hide">
-<p id="full" class="card hide"><b class="warn">The hub keeps closing this page's connection.</b> Too many tabs or clients (Home Assistant included: the least recently used is dropped for a new one), or a weak link. Close unneeded tabs; retrying every minute. <button id="rc">Reconnect</button></p>
+<p id="full" class="card hide"><b class="warn">The hub keeps closing this page's connection.</b> Too many tabs or clients (Home Assistant included: the oldest is dropped for a new one), or a weak link. Close unneeded tabs; retrying every minute. <button id="rc">Reconnect</button></p>
 <!-- gateway:start -->
 <p id="gsban" class="card hide" style="color:var(--bad)"></p>
 <!-- gateway:end -->
@@ -449,7 +449,7 @@ function pjTick(){
 function pjOpen(d,f){return call("network/permit_join",{duration_s:d,confirm_unsaved:f}).then(()=>{pjEnd=Date.now()+d*1000;pjTick()},e=>{if(!f&&/confirm_unsaved/.test(e.message)&&confirm(e.message+"\n\nOpen joining anyway?"))return pjOpen(d,true);toast("network/permit_join: "+e.message)})}
 $("#pj").onclick=()=>pjOpen(+$("#pjd").value,false);
 $("#pjc").onclick=()=>act("network/permit_join",{duration_s:0}).then(()=>{pjEnd=0;pjTick()}).catch(()=>{});
-$("#iqb").onclick=()=>ui("icode").then(iqOpen).catch(()=>{});
+$("#iqb").onclick=()=>ui("icode").then(()=>iqOpen()).catch(()=>{});
 function ago(t){if(!t)return"never";const s=Math.max(0,Date.now()/1000+skew-t);return s<60?Math.round(s)+" s ago":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago"}
 // The dashboard, or one device's page (#/device/<id>): its card in full.
 // Built before the old list goes: a device page keeps its reporting panel.
@@ -1078,7 +1078,7 @@ const stOn=onTab.settings;onTab.settings=()=>{stOn();if(authed)loadGw()};
 $("#gsb").onclick=e=>{const r=!!e.target.r;if(confirm(r?"Claim SONOFF's files partition again? The copy of SONOFF's original files is kept. The hub restarts empty: restore a backup then.":"Claim SONOFF's files partition for the hub's data? SONOFF's files are copied into it first. The hub restarts; what it kept in RAM (devices, names, automations) is lost."))busy(e.target,act("storage/claim",{confirm:true,recover:r}).then(()=>{toast("Claiming; the hub restarts when it is done");setTimeout(loadGw,2000)})).catch(()=>{})};
 // gateway:end
 // The Zigbee radio card (module radio): the board's own or a remote one.
-const rdOn=onTab.settings;onTab.settings=()=>{rdOn();if(authed&&has("radio"))ui("radio",1).then(rdLoad).catch(()=>{});if(authed&&has("manufacturer_code"))ui("mfr",1).then(mfLoad).catch(()=>{})};
+const rdOn=onTab.settings;onTab.settings=()=>{rdOn();if(authed){if(has("radio"))ui("radio",1).then(()=>rdLoad()).catch(()=>{});if(has("manufacturer_code"))ui("mfr",1).then(()=>mfLoad()).catch(()=>{})}};
 // devmode:start
 // Developer mode (a hub setting, hub/info developer_mode): the developer
 // tools of this image (the ZCL console); the hub serves their modules only then.
@@ -1098,7 +1098,7 @@ function diag(reset,b){busy(b,act("network/diagnostics",reset?{reset:true}:{}).t
  box.append(t);if(d.unsupported.length)box.append(el("p",{class:"mut"},"Not in this NCP firmware: "+d.unsupported.join(", ")));
  if(d.errors.length)box.append(el("p",{class:"warn"},d.errors.join("; ")))})).catch(()=>{})}
 $("#dgb").onclick=e=>diag(false,e.target);$("#dgr").onclick=e=>{if(confirm("Reset the NCP's counters?"))diag(true,e.target)};
-$("#crb").onclick=()=>ui("diag").then(crShow,()=>{});
+$("#crb").onclick=()=>ui("diag").then(()=>crShow(),()=>{});
 // report:start
 // A GitHub issue prefilled and sanitized in the browser (module rep).
 $("#rqb").onclick=()=>ui("rep").then(()=>rqHub(),()=>{});
@@ -1403,7 +1403,7 @@ function auLoad(x,chk){
  let f=0;auB={};for(const k in x)if(!/^(v|triggers|conditions|actions)$/.test(k))auB[k]=x[k];
  V("anm",x.name||"");V("amd",x.mode||"single");
  for(const[k,l]of[["T",x.triggers],["C",x.conditions],["A",x.actions]]){$("#a"+k).textContent="";for(let y of l||[]){if(x.v<2&&k=="T"&&y&&y.type=="state"&&y.op=="changed"&&y.value!=null){y=Object.assign({},y);delete y.value;f=1}auRow(k,y,chk)}}
- $("#auw").textContent=f?"Format 1 rule: its “changed” triggers ignored their value, which is left out (they fire at every change, as before).":"";$("#auw").classList.toggle("hide",!f);
+ $("#auw").textContent=f?"Format 1 rule: its “changed” triggers ignore their value (they fire at every change, as before).":"";$("#auw").classList.toggle("hide",!f);
  if([..."TCA"].some(k=>[...$("#a"+k).children].some(r=>r.j)))$("#ajd").open=true;
  auBuild();
 }

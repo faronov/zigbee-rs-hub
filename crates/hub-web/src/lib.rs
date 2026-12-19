@@ -338,7 +338,7 @@ mod tests {
     fn every_variant_loads_the_radio_card() {
         for f in Features::all() {
             let b = build(f);
-            assert!(b.page.contains(r#"ui("radio",1).then(rdLoad)"#), "{f:?}: no loader of the radio card");
+            assert!(b.page.contains(r#"ui("radio",1).then(()=>rdLoad())"#), "{f:?}: no loader of the radio card");
             assert!(b.modules.iter().any(|m| m.name == "radio"), "{f:?}: no radio module");
         }
     }
@@ -417,6 +417,90 @@ mod tests {
     fn assert_total(f: Features, total: usize) {
         let limit = total_budget(f.dev, f.report);
         assert!(total <= limit, "{f:?}: {total} B compressed in all, budget {limit}");
+    }
+
+    /// From `s[i]` (an opening parenthesis) to its closing one, strings
+    /// skipped: the end's index.
+    fn closing(s: &[u8], mut i: usize) -> usize {
+        let mut depth = 0;
+        while i < s.len() {
+            match s[i] {
+                q @ (b'"' | b'\'' | b'`') => {
+                    i += 1;
+                    while s[i] != q {
+                        i += if s[i] == b'\\' { 2 } else { 1 };
+                    }
+                }
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        panic!("unbalanced");
+    }
+
+    /// Issue #374: a tab's first visit runs `ui(<module>).then(<callback>)`
+    /// before the module is loaded. Each such call in the page and the
+    /// modules runs in Node with only the calling file loaded: the callback
+    /// must not name a function of the module that is still loading (as
+    /// `.then(dfTab)` did: "dfTab is not defined", the Catalog's device
+    /// selector empty until the second visit), and once the module is
+    /// loaded the callback runs.
+    #[test]
+    fn a_tabs_first_visit_waits_for_its_module() {
+        let fun = |js: &str| -> Vec<String> {
+            js.split("function ").skip(1).filter_map(|t| t.split('(').next()).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')).map(String::from).collect()
+        };
+        let page = script(&src("index.html"));
+        let global = fun(&page);
+        let mut defs = Vec::new();
+        let mut files = std::vec![("index".to_string(), page)];
+        for m in bundle::SOURCES {
+            let js = script(&src(&format!("ui/{m}.html")));
+            for n in fun(&js).into_iter().filter(|n| !global.contains(n)) {
+                defs.push(format!("{n:?}:{m:?}"));
+            }
+            files.push((m.to_string(), js));
+        }
+        let mut calls = Vec::new();
+        for (file, js) in &files {
+            let b = js.as_bytes();
+            for (at, _) in js.match_indices("ui(\"") {
+                if at > 0 && (b[at - 1].is_ascii_alphanumeric() || b[at - 1] == b'_') {
+                    continue;
+                }
+                let end = closing(b, at + 2) + 1;
+                if !js[end..].starts_with(".then(") {
+                    continue;
+                }
+                let expr = &js[at..closing(b, end + 5) + 1];
+                calls.push(format!("{{\"file\":{file:?},\"expr\":{expr:?}}}"));
+            }
+        }
+        assert!(calls.len() >= 4, "{calls:?}");
+        let input = format!("{{\"calls\":[{}],\"defs\":{{{}}}}}", calls.join(","), defs.join(","));
+        let js = r#"
+const {calls,defs}=JSON.parse(require("fs").readFileSync(0,"utf8")),vm=require("vm"),bad=[];
+(async()=>{for(const c of calls){
+ const loaded=new Set([c.file]),called=[];let load;
+ const scope=new Proxy({},{has:()=>true,get(_,k){
+  if(k===Symbol.unscopables)return;
+  if(k=="ui")return n=>new Promise(r=>load=()=>{loaded.add(n);r()});
+  if(k in globalThis)return globalThis[k];
+  if(defs[k]&&!loaded.has(defs[k]))throw new ReferenceError(k+" is not defined");
+  return stub(k)}}),stub=k=>new Proxy(function(){},{get:(_,p)=>p=="then"?undefined:stub(k),apply:()=>{called.push(k);return Promise.resolve()}});
+ try{const p=vm.runInNewContext("with(scope){"+c.expr+"}",{scope});load();await p}
+ catch(e){bad.push(c.file+": "+c.expr+": "+e.message);continue}
+ if(!called.length)bad.push(c.file+": "+c.expr+": nothing ran once the module was loaded")}
+ if(bad.length){console.error(bad.join("\n"));process.exit(1)}})();
+"#;
+        assert!(node(js, &input), "a module's function named before the module is loaded");
     }
 
     /// Every build has its own hash: the page's `UIB`, the path and the
@@ -519,7 +603,7 @@ mod tests {
             assert!(b.page.matches("data-tab=\"catalog\"").count() == 1 && !b.page.contains("data-tab=\"conv\""), "{f:?}");
             let defs = b.modules.iter().find(|m| m.name == "defs").expect("defs module");
             assert!(defs.js.contains("<h2>Device definitions</h2>"), "{f:?}");
-            assert!(b.modules.iter().any(|m| m.name == "catalog" && m.js.contains("ui(\"defs\",1).then(dfTab)")), "{f:?}");
+            assert!(b.modules.iter().any(|m| m.name == "catalog" && m.js.contains("ui(\"defs\",1).then(()=>{dfTab();ctOff()})")), "{f:?}");
             for js in std::iter::once(&b.page).chain(b.modules.iter().filter(|m| m.name != "mig").map(|m| &m.js)) {
                 assert!(!js.contains("Converter") && !js.contains("zhc "), "{f:?}");
                 for (i, _) in ["Zigbee2MQTT", "zigbee2mqtt", "ZHA"].iter().flat_map(|n| js.match_indices(n)) {
