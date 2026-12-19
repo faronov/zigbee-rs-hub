@@ -479,7 +479,11 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -qy qemu-user >/dev/null
           q=qemu-${{ matrix.arch }}
           "$q" dist/zigbee-rs-hub --version
-          "$q" dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp --data-dir target/qemu-data --listen 127.0.0.1:18080 &
+          # Without the Matter bridge: its thread lists the interfaces (getifaddrs, rtnetlink), and
+          # qemu-user passes the runner kernel's newer link attributes to a big-endian guest
+          # unconverted ("Unknown host QEMU_IFLA type"), so musl reads swapped lengths and the
+          # binary faults at random (#383; mipsel, armv7, aarch64 and real MIPS hardware unaffected).
+          "$q" dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp --data-dir target/qemu-data --listen 127.0.0.1:18080 --matter false &
           pid=$!
           for _ in $(seq 120); do curl -sf -o /dev/null http://127.0.0.1:18080/ && break; sleep 0.5; done
           if ! curl -sf -o /dev/null http://127.0.0.1:18080/; then
