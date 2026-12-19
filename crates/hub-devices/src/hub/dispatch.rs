@@ -41,8 +41,8 @@ pub(crate) fn set_value(d: &mut Device, i: usize, part: Option<&str>, v: Value, 
     let e = &mut d.entities[i];
     let changed = match part {
         None => {
-            let c = e.state.value != v;
-            e.state.value = v;
+            let c = !e.state.value_is(&v);
+            e.state.set_value(v);
             c
         }
         Some(p) => match e.state.parts_mut().get_mut(p) {
@@ -316,7 +316,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     let bit = p.is_none()
                         && matches!(&e.r.def.value.binding,
                             Binding::Zcl(z) if z.cluster == cl::IAS_ZONE && z.attr == 0x0002);
-                    bit.then(|| e.state.value != *v)
+                    bit.then(|| !e.state.value_is(v))
                 })
                 .collect();
             for (k, (i, _, v, _)) in decoded.iter().enumerate() {
@@ -360,7 +360,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             let env = DevEnv { dev: d, now, tz };
             for &i in &touched {
                 let e = &d.entities[i];
-                if let (Some(ra), Value::Bool(true)) = (&e.r.def.reset_after, &e.state.value) {
+                if let (Some(ra), true) =
+                    (&e.r.def.reset_after, e.state.value_is(&Value::Bool(true)))
+                {
                     if let Some(secs) = ra.eval(&ExprCtx::with_x(Value::Null, &env)).as_f64() {
                         resets.push((i, now + (secs * 1000.0) as Millis));
                     }
@@ -602,7 +604,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 /// instead of a "0 %, low" battery.
 fn unreported_empty_battery(e: &crate::device::Entity, part: Option<usize>, raw: &Value) -> bool {
     part.is_none()
-        && e.state.value == Value::Null
+        && e.state.value_is(&Value::Null)
         && matches!(&e.r.def.value.binding, Binding::Zcl(z) if z.cluster == cl::POWER_CONFIG && z.attr == 0x0021)
         && raw.as_f64() == Some(0.0)
 }

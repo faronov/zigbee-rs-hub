@@ -838,7 +838,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .collect();
         let on = |s: &EntityState| match platform {
             Platform::Light => s.parts().get("on_off").and_then(Value::truthy),
-            _ => s.value.truthy(),
+            _ => s.value().truthy(),
         };
         let any_on = states.iter().any(|s| on(s) == Some(true));
         let all_known = !states.is_empty() && states.iter().all(|s| on(s).is_some());
@@ -895,7 +895,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             st.parts_mut().insert("on_off".into(), onoff);
         } else {
-            st.value = onoff;
+            st.set_value(onoff);
         }
         let available = self.group_available(g);
         let Some(ge) = self.zg.get_mut(id).and_then(|g| g.ents.as_mut()) else {

@@ -1354,7 +1354,7 @@ mod tests {
 
     /// The state as the store's users see it: the records and every value.
     fn logical(j: &Journal<MemFlash>) -> (Vec<Change>, Vec<(String, Vec<u8>)>) {
-        let kv = j.state().kv.keys().map(|k| (k.to_string(), j.kv_read(k).unwrap().unwrap())).collect();
+        let kv = j.state().kv.keys().map(|k| (k.to_string(), j.kv_read(&k.as_str()).unwrap().unwrap())).collect();
         (j.state().snapshot_without_kv(), kv)
     }
 
@@ -2011,7 +2011,7 @@ mod tests {
         let g = j.generation + 1;
         j.write_record(rec::SNAP_BEGIN, &g.to_le_bytes()).unwrap();
         let mut records = j.state.snapshot_without_kv();
-        for k in j.state.kv.keys().cloned().collect::<Vec<_>>() {
+        for k in j.state.kv.keys().map(|k| k.to_string()).collect::<Vec<_>>() {
             records.extend(HostState::kv_changes(&k, &j.kv_read(&k).unwrap().unwrap()));
         }
         for c in &records {

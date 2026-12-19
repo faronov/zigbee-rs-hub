@@ -2,6 +2,8 @@
 
 use hub_vecmap::VecMap;
 
+use crate::kvmap::KvMap;
+
 /// Store identity and table bookkeeping (spec 8.8, 12.1 `meta`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Meta {
@@ -121,9 +123,9 @@ pub struct HostState {
     pub endpoints: VecMap<u8, EndpointRecord>,
     /// Application key/value records (device registry, user definitions):
     /// where each value is (short ones in RAM, the others in the journal).
-    /// The keys take their length exactly (a hub keeps two or three per
-    /// device).
-    pub kv: VecMap<Box<str>, KvEntry>,
+    /// The keys take their length exactly, a device's record keys
+    /// (`dev/zb:`, `st/zb:`) only their IEEE ([`KvMap`]).
+    pub kv: KvMap,
     /// A multi-part value being received.
     pub kv_pending: Option<Box<KvPending>>,
 }
@@ -537,7 +539,7 @@ impl HostState {
                     _ if p.at.len() == 1 => KvData::Flash1([p.at[0]]),
                     _ => KvData::Flash(p.at.into_boxed_slice()),
                 };
-                self.kv.insert(p.key.into_boxed_str(), KvEntry { len: p.len, hash: p.hash, data });
+                self.kv.insert(&p.key, KvEntry { len: p.len, hash: p.hash, data });
             }
             Change::KvDel(key) => {
                 self.kv.remove(key.as_str());

@@ -131,7 +131,7 @@ fn a_mains_device_is_probed_and_verified_without_reconfigure() {
         .iter()
         .find(|e| e.uid(&d.id).ends_with(":1:switch"))
         .unwrap();
-    assert_eq!(st.state.value, crate::expr::Value::Bool(true));
+    assert_eq!(st.state.value(), crate::expr::Value::Bool(true));
     // A restart keeps it verified.
     let snap = hub.snapshot_device("zb:5a52530000000001").unwrap();
     assert_eq!(snap.imported, 0);

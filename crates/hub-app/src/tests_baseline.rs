@@ -597,7 +597,7 @@ fn normalized<F: Flash>(j: &Journal<F>) -> (HostState, Vec<(String, Vec<u8>)>) {
     let kv = s
         .kv
         .keys()
-        .map(|k| (k.to_string(), normalize_kv(k, &j.kv_read(k).unwrap().unwrap())))
+        .map(|k| (k.to_string(), normalize_kv(&k.as_str(), &j.kv_read(&k.as_str()).unwrap().unwrap())))
         .collect();
     s.kv = Default::default();
     s.kv_pending = None;

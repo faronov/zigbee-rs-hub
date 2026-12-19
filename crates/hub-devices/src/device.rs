@@ -446,14 +446,16 @@ pub enum InterviewStep {
     Done,
 }
 
-/// Per-entity runtime state: 32 B on a 32-bit hub. The two times and the
+/// Per-entity runtime state: 24 B on a 32-bit hub. The own value takes 8
+/// bytes ([`EntityState::value`]: a float, an integer of up to 48 bits, a
+/// boolean or nothing; any other in [`StateMore`]). The two times and the
 /// `restored` flag share 12 bytes, to the millisecond: `last_changed` in 48
 /// bits, `last_reported` as an offset from it in 47 (±2,200 years: a value
 /// that stays the same for months keeps its times inline).
 #[derive(Debug, Clone, Default)]
 pub struct EntityState {
-    /// Own value (simple platforms).
-    pub value: Value,
+    /// Own value (simple platforms), [`Packed`].
+    v: Packed,
     /// `last_changed + 1` in bits 0–47 (0: none), the `last_reported` code
     /// in bits 48–94 (0: none, else `last_reported - last_changed + R_MID`,
     /// `last_changed` taken as 0 when there is none), [`RESTORED`] in bit
@@ -463,6 +465,75 @@ pub struct EntityState {
     /// Part values, a time out of range, and [`StateCold`]: allocated when
     /// first written.
     more: Cold<StateMore>,
+}
+
+/// An own value in 8 bytes (4-byte aligned): a float's bits as they are
+/// (not a NaN), else a NaN of [`Packed::BOX`] with a 2-bit tag and 48 bits:
+/// nothing, a boolean, an integer of 48 bits, or [`Packed::MORE`] (the
+/// value in [`StateMore`]: text, bytes, a NaN, a larger integer). Stored
+/// XOR [`Packed::BOX`]: all zeros is nothing, as `Default` makes it.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Packed([u32; 2]);
+
+impl std::fmt::Debug for Packed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#018x}", self.bits())
+    }
+}
+
+impl Packed {
+    /// Sign, exponent, quiet bit and the next: never a float stored as such.
+    const BOX: u64 = 0xFFFC << 48;
+    const PAYLOAD: u64 = (1 << 48) - 1;
+    const NULL: u64 = 0;
+    const BOOL: u64 = 1;
+    const INT: u64 = 2;
+    const MORE: u64 = 3;
+    const INT_MIN: i64 = -(1 << 47);
+    const INT_MAX: i64 = (1 << 47) - 1;
+
+    fn bits(self) -> u64 {
+        (u64::from(self.0[0]) | u64::from(self.0[1]) << 32) ^ Self::BOX
+    }
+
+    fn of_bits(b: u64) -> Self {
+        let b = b ^ Self::BOX;
+        Self([b as u32, (b >> 32) as u32])
+    }
+
+    fn boxed(tag: u64, payload: u64) -> Self {
+        Self::of_bits(Self::BOX | tag << 48 | payload & Self::PAYLOAD)
+    }
+
+    /// `v` packed, or `None` when it needs [`StateMore`].
+    #[inline(never)]
+    fn pack(v: &Value) -> Option<Self> {
+        match v {
+            Value::Null => Some(Self::boxed(Self::NULL, 0)),
+            Value::Bool(b) => Some(Self::boxed(Self::BOOL, u64::from(*b))),
+            Value::Int(i) if (Self::INT_MIN..=Self::INT_MAX).contains(i) => {
+                Some(Self::boxed(Self::INT, *i as u64))
+            }
+            Value::Float(f) if !f.is_nan() => Some(Self::of_bits(f.to_bits())),
+            _ => None,
+        }
+    }
+
+    /// The value, or `None`: in [`StateMore`].
+    #[inline(never)]
+    fn unpack(self) -> Option<Value> {
+        let b = self.bits();
+        if b & Self::BOX != Self::BOX {
+            return Some(Value::Float(f64::from_bits(b)));
+        }
+        let p = b & Self::PAYLOAD;
+        match b >> 48 & 3 {
+            Self::NULL => Some(Value::Null),
+            Self::BOOL => Some(Value::Bool(p != 0)),
+            Self::INT => Some(Value::Int(((p << 16) as i64) >> 16)),
+            _ => None,
+        }
+    }
 }
 
 /// [`EntityState::t`]: kept from before a restart, no report since (bit 95).
@@ -487,6 +558,39 @@ impl EntityState {
         self.t[0] = c as u32;
         self.t[1] = (c >> 32) as u32 & 0xFFFF | (r as u32) << 16;
         self.t[2] = (r >> 16) as u32 & !RESTORED | self.t[2] & RESTORED;
+    }
+
+    /// The own value.
+    #[inline(never)]
+    pub fn value(&self) -> Value {
+        self.v.unpack().unwrap_or_else(|| self.more.value.clone())
+    }
+
+    /// Whether the own value is `v` (without a copy of a text).
+    #[inline(never)]
+    pub fn value_is(&self, v: &Value) -> bool {
+        match self.v.unpack() {
+            Some(x) => x == *v,
+            None => self.more.value == *v,
+        }
+    }
+
+    /// Sets the own value.
+    #[inline(never)]
+    pub fn set_value(&mut self, v: Value) {
+        match Packed::pack(&v) {
+            Some(p) => {
+                self.v = p;
+                if let Some(m) = self.more.if_set() {
+                    m.value = Value::Null;
+                }
+                self.more.tidy();
+            }
+            None => {
+                self.v = Packed::boxed(Packed::MORE, 0);
+                self.more.value = v;
+            }
+        }
     }
 
     /// `last_changed`, ms.
@@ -601,6 +705,9 @@ impl EntityState {
 /// The parts of an [`EntityState`] most entities do not have.
 #[derive(Debug, Clone, Default)]
 pub struct StateMore {
+    /// The own value when it is not [`Packed`] (text, bytes, a NaN, an
+    /// integer beyond 48 bits).
+    value: Value,
     /// Part values of a composite.
     parts: Parts,
     /// `last_changed` out of [`EntityState::t`]'s range.
@@ -614,7 +721,8 @@ pub struct StateMore {
 impl ColdData for StateMore {
     crate::cold_empty!(StateMore);
     fn is_empty(&self) -> bool {
-        self.parts.is_empty()
+        self.value == Value::Null
+            && self.parts.is_empty()
             && self.changed.is_none()
             && self.reported.is_none()
             && !self.cold.is_set()
@@ -1569,7 +1677,7 @@ impl Device {
         self.entities
             .iter()
             .find(|e| !e.orphaned && e.r.def.key == key)
-            .map_or(Value::Null, |e| e.state.value.clone())
+            .map_or(Value::Null, |e| e.state.value())
     }
 
     /// Display manufacturer.
@@ -2046,7 +2154,7 @@ impl Entity {
                 }
                 match e.platform {
                     Platform::Siren => onoff(if e.parts.is_empty() {
-                        s.value.clone()
+                        s.value()
                     } else {
                         pv(primary)
                     }),
@@ -2055,9 +2163,9 @@ impl Entity {
             }
             Platform::Event => s.last_reported().get().map_or(J::Null, |t| json!(ts(t))),
             Platform::Sensor if e.device_class.as_deref() == Some("timestamp") => {
-                s.value.as_f64().map_or(J::Null, |t| json!(t))
+                s.value().as_f64().map_or(J::Null, |t| json!(t))
             }
-            _ => s.value.to_json(),
+            _ => s.value().to_json(),
         };
         if let Some(p) = &s.cold().pending {
             attrs.insert("pending".into(), p.clone());
@@ -2223,6 +2331,67 @@ impl<K: std::borrow::Borrow<str> + ?Sized> std::ops::Index<&K> for DeviceMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The own value comes back as it was set: floats (any but a NaN),
+    /// integers of 48 bits, booleans and nothing inline, the rest (text,
+    /// bytes, a NaN, a larger integer) in `StateMore`, which a packed value
+    /// set afterwards frees; the times stay.
+    #[test]
+    fn entity_state_values_survive_their_packed_form() {
+        let inline = [
+            Value::Null,
+            Value::Bool(false),
+            Value::Bool(true),
+            Value::Int(0),
+            Value::Int(-1),
+            Value::Int(Packed::INT_MIN),
+            Value::Int(Packed::INT_MAX),
+            Value::Float(0.0),
+            Value::Float(-0.0),
+            Value::Float(21.5),
+            Value::Float(f64::INFINITY),
+            Value::Float(f64::NEG_INFINITY),
+            Value::Float(f64::MIN_POSITIVE / 2.0),
+            Value::Float(-f64::MAX),
+        ];
+        let more = [
+            Value::Int(Packed::INT_MAX + 1),
+            Value::Int(Packed::INT_MIN - 1),
+            Value::Int(i64::MIN),
+            Value::Float(f64::NAN),
+            Value::Float(f64::from_bits(0xFFFC_0000_0000_0001)),
+            Value::Str("schedule".into()),
+            Value::Bytes(vec![1, 2, 3]),
+        ];
+        let mut s = EntityState::default();
+        assert_eq!(s.value(), Value::Null);
+        s.set_changed(Stamp::at(1_700_000_000_123));
+        for v in inline.iter().chain(&more) {
+            s.set_value(v.clone());
+            let back = s.value();
+            match (v, &back) {
+                (Value::Float(a), Value::Float(b)) => assert_eq!(a.to_bits(), b.to_bits(), "{v:?}"),
+                _ => assert_eq!(back, *v),
+            }
+            assert!(
+                !v.as_f64().is_some_and(f64::is_nan) || !s.value_is(v),
+                "NaN equals nothing"
+            );
+            assert!(
+                v.as_f64().is_some_and(f64::is_nan) || s.value_is(v),
+                "{v:?}"
+            );
+            assert_eq!(
+                s.more.is_set(),
+                more.contains(v) || v.as_f64().is_some_and(f64::is_nan),
+                "{v:?}"
+            );
+            s.set_value(Value::Int(7));
+            assert!(!s.more.is_set(), "{v:?}");
+        }
+        assert_eq!(s.last_changed(), Stamp::at(1_700_000_000_123));
+        assert_eq!(std::mem::size_of::<Packed>(), 8);
+    }
 
     /// Both times come back to the millisecond, inline for any engine time
     /// (a value unchanged for years, a report without a change known),
