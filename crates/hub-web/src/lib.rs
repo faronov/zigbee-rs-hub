@@ -618,6 +618,49 @@ eq(relParts(d([rel(set)]),"thread-br-h2-ncp"),null);
         assert!(node(&js, ""), "the H2 set from the mirror");
     }
 
+    /// The radio card's choices for the Dongle Max's MG24 (`gkPlan`, run in
+    /// Node when it is installed; issue #373): the zigbee-rs NCP is known by
+    /// the ZRHP backend or its product (its `fw` is the bare version), and
+    /// from it the way back offers the NV clear first, EmberZNet only once
+    /// the kept network is held for it.
+    #[test]
+    fn the_way_back_from_the_zigbee_rs_ncp_starts_with_the_nv_clear() {
+        let page = include_str!("../web/index.html");
+        let line = |start: &str| {
+            let a = page.find(start).unwrap_or_else(|| panic!("{start}"));
+            &page[a..a + page[a..].find("\n").unwrap()]
+        };
+        let a = page.find("function gkPlan(").expect("gkPlan()");
+        let plan = &page[a..a + page[a..].find("}}\n").expect("its end") + 2];
+        let rel = page.find("const REL=").expect("verOf, newer");
+        let helpers = &page[rel..rel + page[rel..].find("\nlet rel=").expect("their end")];
+        let js = format!(
+            "{}\n{}\n{helpers}\n{plan}\n{}",
+            line("const gnAhead="),
+            line("const gnZr="),
+            r#"
+const eq=(a,b,m)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(m+": "+a+" != "+b)};
+const pick=p=>[p.z,p.back,p.ember,p.install,p.same];
+const zr={backend:"zrhp",fw:"0.1.9",product:"zigbee-rs-ncp"},ez={backend:"ezsp",fw:"EmberZNet 9.1.0.0 build 0"};
+const o={version:"9.1.0"},g={v:"0.1.11"},nv={v:"0.1.11"};
+// The zigbee-rs NCP runs: the NV clear first, no EmberZNet; a newer NCP installs.
+eq(pick(gkPlan(zr,false,o,g,nv)),[true,true,false,true,false],"zrhp");
+eq(pick(gkPlan({fw:"0.1.9",product:"zigbee-rs-ncp"},false,o,g,nv)),[true,true,false,true,false],"product only (hub/info)");
+eq(pick(gkPlan({...zr,fw:"0.1.11"},false,o,g,nv)),[true,true,false,false,false],"up to date");
+// After the NV clear (the network held): EmberZNet, no NV clear again.
+eq(pick(gkPlan(zr,true,o,g,nv)),[true,false,true,true,false],"held");
+// Before Check for update: no EmberZNet over the zigbee-rs NCP either.
+eq(pick(gkPlan(zr,false,o)),[true,false,false,false,false],"no mirror yet");
+// EmberZNet runs: the zigbee-rs NCP replaces it; EmberZNet up to date, or offered when older.
+eq(pick(gkPlan(ez,false,o,g,nv)),[false,false,false,true,true],"ezsp 9.1.0");
+eq(pick(gkPlan({backend:"ezsp",fw:"EmberZNet 7.4.5.0 build 0"},false,o,g,nv)),[false,false,true,true,false],"ezsp 7.4.5");
+// Nothing answers: EmberZNet offered (a radio left without firmware).
+eq(pick(gkPlan(undefined,false,o)),[false,false,true,false,false],"no NCP");
+"#
+        );
+        assert!(node(&js, ""), "the radio card's choices");
+    }
+
     /// The TI radio's image as the page streams it (run in Node when it is
     /// installed): an Intel HEX file's records (extended linear and segment
     /// addresses) at their addresses, 0xFF between them, up to the last

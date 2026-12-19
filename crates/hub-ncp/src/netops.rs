@@ -474,7 +474,12 @@ impl Hub {
             self.nwk_init(stride, 1)?;
             nwk = self.get_network_info(CallOpts::default())?;
         }
-        self.update(|s| s.ownership = Ownership::Owned);
+        // The NCP runs the hub's network again: "restore needed" (or any
+        // earlier error) no longer holds.
+        self.update(|s| {
+            s.ownership = Ownership::Owned;
+            s.last_error = None;
+        });
         warn!(
             "hub: restored PAN 0x{:04X} on channel {} (state {}), {} children, {} keys on the NCP",
             nwk.pan_id, nwk.channel, nwk.state, report.children, report.link_keys_on_ncp

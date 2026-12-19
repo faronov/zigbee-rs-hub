@@ -677,6 +677,26 @@ fn backup_exports_and_restores_onto_a_fresh_ncp() {
     sim2.stop();
 }
 
+/// A store whose network the NCP lost reports "restore needed"; a restore
+/// that brings the network back up clears it (it stayed until a restart).
+#[test]
+fn a_restore_clears_restore_needed() {
+    let (hub, sim) = formed(17);
+    let stream = hub.backup_export(true).unwrap();
+    let mut store = Store::volatile();
+    store.commit(crate::store::Change::Network(hub.store_state().network.unwrap())).unwrap();
+    hub.shutdown();
+    sim.stop();
+    let (hub2, sim2) = start(store);
+    assert!(hub2.wait_status(T, |s| s.ownership == Ownership::Lost));
+    assert!(hub2.status().last_error.as_deref().is_some_and(|e| e.contains("restore needed")), "{:?}", hub2.status().last_error);
+    hub2.backup_restore(&stream, crate::lifecycle::RestoreOptions::default()).unwrap();
+    assert_eq!(hub2.status().ownership, Ownership::Owned);
+    assert_eq!(hub2.status().last_error, None);
+    hub2.shutdown();
+    sim2.stop();
+}
+
 #[test]
 fn leave_reset_then_form_a_new_network() {
     let (hub, sim) = formed(15);
