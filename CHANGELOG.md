@@ -116,9 +116,9 @@ install instructions and the list of merged pull requests. A pre-release
 - **Force remove while a removal waits**: a sleepy device that does not
   wake up (or keeps leaving) no longer leaves its device page stuck at
   "Removing… waiting for the device" with only Cancel: **Force remove**
-  now sits beside Cancel, as it did only after a failed removal, and a
-  sleepy device's page offers **Remove now** beside Remove. Both forget the
-  device at once (same confirmation); the leave request still goes out for
+  now sits beside Cancel, as it did only after a failed removal, and on a
+  sleepy device's page beside Remove. It forgets the device at once (after
+  a confirmation); the leave request still goes out for
   its next poll, the coordinator removes it, and the hub does not import it
   again from the NCP's tables. `devices/remove` with `force` already did
   this; tests now cover it on ZRHP and EZSP.
