@@ -10,6 +10,11 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **The radio card works again on ZRHP hubs with a radio update** (TBR,
+  PR2): `ncp/update/status` sends `online` there as a flag, which the page
+  took for the list of online images. The card's details and its "Restore
+  network" button never showed, and the progress didn't refresh during a
+  flash.
 - **Dongle Max: the way back from the zigbee-rs NCP starts with the NV
   clear again** (#373). The radio card told the zigbee-rs NCP by its
   firmware string, which on the ZRHP backend is the bare version, so
