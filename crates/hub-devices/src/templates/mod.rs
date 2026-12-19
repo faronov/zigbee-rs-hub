@@ -101,7 +101,7 @@ pub(crate) fn zero_debounce(d: &mut Device, decoded: &mut Decoded, now: Millis) 
     }
     for ep in eps {
         let off = find(d, ep, 0x0006, 0x0000)
-            .is_some_and(|s| d.entities[s].state.value == Value::Bool(false));
+            .is_some_and(|s| d.entities[s].state.value_is(&Value::Bool(false)));
         if let (true, Some(pw)) = (off, find(d, ep, ELECTRICAL, ACTIVE_POWER)) {
             let zero = match out.iter().position(|w| w.0 == pw && w.1.is_none()) {
                 Some(k) => zero_like(&out.remove(k).2),
@@ -109,7 +109,7 @@ pub(crate) fn zero_debounce(d: &mut Device, decoded: &mut Decoded, now: Millis) 
                     .state
                     .cold_if_set()
                     .and_then(|c| c.held.take())
-                    .map_or_else(|| zero_like(&d.entities[pw].state.value), |h| h.1),
+                    .map_or_else(|| zero_like(&d.entities[pw].state.value()), |h| h.1),
             };
             out.push((pw, None, zero, DecodeFlags::default()));
         }
@@ -136,7 +136,7 @@ pub(crate) fn due(d: &mut Device, now: Millis) -> Vec<(usize, Value, Millis)> {
                     c.held = None;
                 }
                 out.retain(|(j, ..)| *j != pw);
-                let z = zero_like(&d.entities[pw].state.value);
+                let z = zero_like(&d.entities[pw].state.value());
                 out.push((pw, z, at));
             }
         }

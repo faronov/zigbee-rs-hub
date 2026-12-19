@@ -388,7 +388,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
                 _ => continue,
             };
-            if d.entities[i].state.value != v {
+            if !d.entities[i].state.value_is(&v) {
                 set_value(d, i, None, v, now);
                 touched.push(d.uid(i));
             }
