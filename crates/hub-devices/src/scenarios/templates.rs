@@ -1570,3 +1570,141 @@ fn without_lumi_motion_their_definitions_are_refused() {
         assert!(miss.iter().any(|m| m == lacks), "{}: {miss:?}", d.id);
     }
 }
+
+const PIR: u64 = 0x0015_8d00_00dd_0001;
+const PIR_ID: &str = "zb:00158d0000dd0001";
+
+/// A Xiaomi RTCGQ01LM (`lumi.sensor_motion`, a CR2450 sleepy end device)
+/// as it describes itself (zhaquirks' signature): endpoint 1 with Basic,
+/// Xiaomi's 0xFFFF, OTA and Identify in, the remote clusters On/Off, Level
+/// Control and Scenes out; no Occupancy Sensing, though it reports 0x0406
+/// (occupancy 1 on motion, never its end).
+fn rtcgq01lm() -> SimDevice {
+    SimDevice::new(PIR, 0x6201, LogicalType::EndDevice, false, 0x1037)
+        .endpoint(
+            1,
+            0x0104,
+            0x0104,
+            &[0x0000, 0xFFFF, 0x0019, 0x0003],
+            &[0x0000, 0x0019, 0x0003, 0x0004, 0x0006, 0x0008, 0x0005],
+        )
+        .basic("LUMI", "lumi.sensor_motion", 0x03)
+}
+
+/// Its motion report: Occupancy Sensing 0x0000 = 1.
+fn motion(s: &SimDevice, tsn: u8) -> ApsIndication {
+    let occ = TypedValue::uint(ZclType::MAP8, 1);
+    report(s, 1, 0x0406, None, tsn, &[(0x0000, occ)])
+}
+
+/// Its hourly Basic 0xFF01 struct: 2955 mV, 23 °C, power outage count
+/// 3 + 1.
+fn rtcgq01lm_ff01(s: &SimDevice, tsn: u8) -> ApsIndication {
+    let ff01 = TypedValue::new(
+        ZclType::OCTET_STR,
+        ZclValue::Octets(vec![
+            0x01, 0x21, 0x8B, 0x0B, 0x03, 0x28, 0x17, 0x05, 0x21, 0x04, 0x00,
+        ]),
+    );
+    report(s, 1, 0x0000, Some(0x115F), tsn, &[(0xFF01, ff01)])
+}
+
+/// Without a definition (hub 0.7.1's field case: only an empty `action`):
+/// its first motion report makes the generic occupancy entity, with that
+/// report's value, cleared 90 s after the last report as zhc's
+/// `occupancy_with_timeout`; a sensor gets no remote `action` from the
+/// client clusters its descriptor lists.
+#[test]
+fn rtcgq01lm_generic_occupancy_from_its_reports() {
+    let mut hub = hub_of(&[]);
+    let mut sim = Sim::default();
+    sim.devices.push(rtcgq01lm());
+    sim.join(&mut hub, PIR, T0);
+    assert_eq!(layer(&hub, PIR_ID), "generic");
+    let s = sim.dev(PIR).clone();
+    let u = |k: &str| format!("{PIR_ID}:1:{k}");
+    let t = T0 + 10_000;
+    hub.on_aps_indication(motion(&s, 1), t);
+    let k = keys(&hub, PIR_ID);
+    assert!(k.iter().any(|x| x == "1:occupancy"), "{k:?}");
+    assert!(!k.iter().any(|x| x == "1:action"), "{k:?}");
+    assert_eq!(state(&hub, &u("occupancy")), json!(true));
+    // Another motion 60 s later: cleared 90 s after it.
+    hub.on_aps_indication(motion(&s, 2), t + 60_000);
+    hub.tick(t + 149_999);
+    assert_eq!(state(&hub, &u("occupancy")), json!(true));
+    hub.tick(t + 150_000);
+    assert_eq!(state(&hub, &u("occupancy")), json!(false));
+    // Nothing is read, bound or configured for it.
+    hub.on_aps_indication(motion(&s, 3), t + 200_000);
+    sim.run(&mut hub, t + 200_000);
+    assert!(
+        !sim.aps().iter().any(|a| a.cluster == 0x0406),
+        "{:?}",
+        sim.aps()
+    );
+}
+
+/// A Xiaomi button keeps its generic remote `action` (it reports no
+/// measurement cluster).
+#[test]
+fn a_lumi_button_keeps_its_generic_action() {
+    let mut hub = hub_of(&[]);
+    let mut sim = Sim::default();
+    sim.devices.push(
+        SimDevice::new(PIR, 0x6201, LogicalType::EndDevice, false, 0x1037)
+            .endpoint(
+                1,
+                0x0104,
+                0x0104,
+                &[0x0000, 0x0003, 0x0019, 0xFFFF],
+                &[0x0000, 0x0004, 0x0003, 0x0006, 0x0008, 0x0005, 0x0019],
+            )
+            .basic("LUMI", "lumi.sensor_switch", 0x03),
+    );
+    sim.join(&mut hub, PIR, T0);
+    assert!(keys(&hub, PIR_ID).iter().any(|x| x == "1:action"));
+}
+
+/// With the definition zigbee-rs-definitions generates from zhc's
+/// (`fz.occupancy_with_timeout` as an occupancy entity from the reports
+/// with a 90 s reset, `lumi_basic`'s battery, voltage and power outage
+/// count, no generic `action`): occupancy and the struct values, and no
+/// request to the sleepy sensor for them.
+#[test]
+fn rtcgq01lm_definition_occupancy_and_battery() {
+    let mut hub = hub_of(&[include_str!("fixtures/xiaomi-rtcgq01lm.yaml")]);
+    let mut sim = Sim::default();
+    sim.devices.push(rtcgq01lm());
+    sim.join(&mut hub, PIR, T0);
+    assert_eq!(layer(&hub, PIR_ID), "xiaomi/rtcgq01lm");
+    let k = keys(&hub, PIR_ID);
+    for want in [
+        "1:occupancy",
+        "1:battery",
+        "1:voltage",
+        "1:power_outage_count",
+    ] {
+        assert!(k.iter().any(|x| x == want), "{want}: {k:?}");
+    }
+    assert!(!k.iter().any(|x| x == "1:action"), "{k:?}");
+    let s = sim.dev(PIR).clone();
+    let u = |k: &str| format!("{PIR_ID}:1:{k}");
+    let t = T0 + 10_000;
+    hub.on_aps_indication(motion(&s, 1), t);
+    hub.on_aps_indication(rtcgq01lm_ff01(&s, 2), t + 1000);
+    assert_eq!(state(&hub, &u("occupancy")), json!(true));
+    assert_eq!(state(&hub, &u("voltage")), json!(2955));
+    assert_eq!(state(&hub, &u("battery")), json!(70.0));
+    assert_eq!(state(&hub, &u("power_outage_count")), json!(3.0));
+    hub.tick(t + 89_999);
+    assert_eq!(state(&hub, &u("occupancy")), json!(true));
+    hub.tick(t + 90_000);
+    assert_eq!(state(&hub, &u("occupancy")), json!(false));
+    sim.run(&mut hub, t + 90_000);
+    assert!(
+        !sim.aps().iter().any(|a| a.cluster == 0x0406),
+        "{:?}",
+        sim.aps()
+    );
+}

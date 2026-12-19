@@ -314,6 +314,12 @@ impl AttrView for AttrCache {
     fn value(&self, ep: u8, cluster: u16, attr: u16) -> Option<&ZclValue> {
         self.get(&(ep, cluster, attr, None)).and_then(|e| e.value)
     }
+    fn reported(&self, ep: u8, cluster: u16) -> bool {
+        self.keys.iter().any(|w| {
+            let (e, c, _, m) = unpack(w >> 3);
+            (e, c, m) == (ep, cluster, None) && support_of(*w) == Support::Supported
+        })
+    }
 }
 
 /// A device's attributes with all their values ([`Device::attrs_view`]):
@@ -350,6 +356,9 @@ impl AttrView for AttrsView<'_> {
     }
     fn value(&self, ep: u8, cluster: u16, attr: u16) -> Option<&ZclValue> {
         self.0.value(ep, cluster, attr)
+    }
+    fn reported(&self, ep: u8, cluster: u16) -> bool {
+        self.0.reported(ep, cluster)
     }
 }
 
@@ -392,6 +401,9 @@ impl AttrView for AttrsView<'_> {
     }
     fn value(&self, ep: u8, cluster: u16, attr: u16) -> Option<&ZclValue> {
         self.get(&(ep, cluster, attr, None)).and_then(|e| e.value)
+    }
+    fn reported(&self, ep: u8, cluster: u16) -> bool {
+        self.dev.attrs.reported(ep, cluster)
     }
 }
 

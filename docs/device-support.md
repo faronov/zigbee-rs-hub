@@ -315,7 +315,9 @@ do. A model of the hub's table (exact match, from zhaquirks' signatures:
 `lumi.sensor_switch` WXKG01LM, endpoint 1, profile 0x0104, device 0x0104,
 server 0x0000 0x0003 0x0019 0xFFFF, client 0x0000 0x0004 0x0003 0x0006
 0x0008 0x0005 0x0019; `lumi.sensor_magnet` MCCGQ01LM, the same with server
-0x0000 0x0003 0xFFFF 0x0019) as soon as a step of its interview has failed
+0x0000 0x0003 0xFFFF 0x0019; `lumi.sensor_motion` RTCGQ01LM, server 0x0000
+0xFFFF 0x0019 0x0003, client 0x0000 0x0019 0x0003 0x0004 0x0006 0x0008
+0x0005) as soon as a step of its interview has failed
 once (a timeout, before or after the model arrived); any other `lumi.`
 model once a step finally fails (its tries spent), with the stub endpoints
 it sent from. What the interview did not learn is filled in (manufacturer
@@ -744,7 +746,7 @@ successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 | 0x0405 Humidity | | `humidity`: sensor humidity %, measurement; 0x0000 uint16 / 100, invalid 0xFFFF | |
 | 0x0403 Pressure | | `pressure`: sensor pressure hPa; 0x0000 int16 (0.1 kPa = 1 hPa); if 0x0010 ScaledValue and 0x0014 Scale exist: ScaledValue × 10^Scale kPa → hPa | |
 | 0x0400 Illuminance | | `illuminance`: sensor illuminance lx; 0x0000 uint16, lx = 10^((x − 1) / 10000), 0 → 0, 0xFFFF invalid | |
-| 0x0406 Occupancy | | `occupancy`: binary_sensor occupancy; 0x0000 bit 0. `occupancy_timeout`: number config s, 0x0010 PIROccupiedToUnoccupiedDelay | |
+| 0x0406 Occupancy | | `occupancy`: binary_sensor occupancy; 0x0000 bit 0. `occupancy_timeout`: number config s, 0x0010 PIROccupiedToUnoccupiedDelay | A Xiaomi device (manufacturer `LUMI`, code 0x115F or model `lumi.*`): from its reports only (not read), off 90 s after the last one (zhc `occupancy_with_timeout`: the sensors report motion, never its end). Xiaomi descriptors leave out measurement clusters the devices report (the RTCGQ01LM's 0x0406): for such a device a cluster 0x0400–0x0406 it reported counts as a server cluster (its first report re-resolves the device and is its entity's first value) |
 | 0x040D CO2 (and 0x040C–0x042F concentration clusters) | | `co2`: sensor carbon_dioxide ppm; 0x0000 single × 10^6 | the other concentration clusters map to their HA device class (pm25, pm10, volatile_organic_compounds_parts, carbon_monoxide …) where HA has one, else a sensor with the unit only; gases in ppm (× 10^6), TVOC (`voc`) and formaldehyde in ppb (× 10^9: their readings are fractions of a ppm), particles in µg/m³ |
 | 0x042A PM2.5 | | `pm25`: sensor pm25 µg/m³; 0x0000 single | |
 | 0x0408 Soil moisture | | `soil_moisture`: sensor moisture %; 0x0000 / 100 | |
@@ -1016,7 +1018,10 @@ direction: they send Report Attributes of their On/Off *client* cluster's
 OnOff (0 pressed, 1 released) instead of commands. Such a report from an
 endpoint that has On/Off as a client cluster only is taken as the command
 it stands for (false Off, true On): the WXKG01LM's press is `off`, its
-release `on`.
+release `on`. A Xiaomi sensor (a measurement cluster 0x0400–0x0406
+described or reported) gets no `action`: its descriptor lists remote
+clusters (the RTCGQ01LM On/Off, Level Control, Scenes) it sends nothing
+from.
 
 Event payload attributes are the decoded command fields (step size,
 transition time, rate). Duplicates (the same APS counter and ZCL sequence
