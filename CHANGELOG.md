@@ -76,6 +76,12 @@ install instructions and the list of merged pull requests. A pre-release
   copy per model instead of one per device. The lite benchmark's 30
   devices of six models take ~2.3 KB less each on the ESP32 (5.7 → 3.4 KB
   per device, docs/lite-edition.md "Retained RAM per device").
+- **Dongle Max: the zigbee-rs NCP online.** Settings › Firmware › Check
+  for update offers the newest zigbee-rs ZRHP NCP for the MG24 from the
+  release mirror (signed statement checked by the hub), to replace
+  EmberZNet with the network carried over, or to update it; while it runs,
+  "Back to EmberZNet…" flashes its NV clear, after which the pinned
+  EmberZNet is offered again (`docs/dongle-max.md`).
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,

@@ -15,8 +15,11 @@ use std::vec::Vec;
 /// `report` (the problem reports' buttons and their module's loader);
 /// `hub` (not `gateway`: the S3 hub, ZBBridge-PR2 and Linux images, whose
 /// zigbee-rs ESP radio can need the whole image set for its flash);
-/// `matter` (Settings › Matter: the Matter bridge's card).
-pub const SECTIONS: [&str; 12] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode", "hx", "tiup", "report", "hub", "matter"];
+/// `matter` (Settings › Matter: the Matter bridge's card);
+/// `gstore` (`gateway` without `tiup`: the radio image stored before it is
+/// flashed, the Dongle Max's MG24: the zigbee-rs NCP from the release
+/// mirror).
+pub const SECTIONS: [&str; 13] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode", "hx", "tiup", "report", "hub", "matter", "gstore"];
 
 /// The page features of a build (the crate's cargo features).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,7 +65,7 @@ impl Features {
     }
 
     /// The sections a build includes.
-    pub fn sections(self) -> [(&'static str, bool); 12] {
+    pub fn sections(self) -> [(&'static str, bool); 13] {
         let ota = self.ota || self.ota_store;
         let advanced = self.advanced || self.dev;
         [
@@ -78,6 +81,7 @@ impl Features {
             ("report", self.report),
             ("hub", !self.gateway),
             ("matter", self.matter),
+            ("gstore", self.gateway && !self.ti_update),
         ]
     }
 }
