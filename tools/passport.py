@@ -151,9 +151,10 @@ def boards_from_manifest(manifest: dict) -> list[dict]:
 
 
 # The boards' order in a release manifest (tools/release-images.py main()): the S3 images (BOARDS' order), the
-# Dongle Max, the lite edition, the Zigbee Bridge Pro, the GW90-TI, the ZB-GW03, the S3-MG21, the ZBBridge-PR2.
+# Dongle Max, the lite edition, the Zigbee Bridge Pro, the GW90-TI, the ZB-GW03, the S3-MG21, the Dongle-MP10,
+# the ZBBridge-PR2.
 RELEASE_ORDER = ("thread-br", "dongle-m", "hmg01-plus", "zbbridge-pro", "avatto-gw90", "eachen-zb-gw03",
-                 "s3-mg21", "sonoff-zbbridge-pr2")
+                 "s3-mg21", "sonoff-dongle-mp10", "sonoff-zbbridge-pr2")
 
 
 def boards_from_source() -> list[dict]:

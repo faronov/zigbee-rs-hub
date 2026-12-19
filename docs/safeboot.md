@@ -687,3 +687,17 @@ only, the board id `s3-mg21`, its console on UART0
 stays on USB-Serial-JTAG, the Super Mini's own USB-C, usable only with the
 carrier unpowered: [egony-s3-mg21.md](egony-s3-mg21.md#updates)). Its bootloader comes from its own image's
 build (4 MB, quad PSRAM, app rollback on).
+
+**The SONOFF Dongle Max CC2674P10** (`zrh-mp10`: the gateway firmware with
+the ZNP backend for its ESP32-S3R8, untested on hardware,
+docs/sonoff-dongle-mp10.md) uses the S3's 16 MB table
+(`firmware/hub/partitions-16mb.csv`, the ZBBridge-PR2's). Its updater is the
+S3's with the feature `board-mp10` (`src/board/mp10.rs`;
+`tools/build-hub-firmware.sh --layout safeboot-mp10`, its own target dir
+`target-safeboot-mp10/`, released as `zrh-safeboot-<version>-mp10.bin`):
+the hub's settings in the gateway's NVS namespace (`zrh`), the board's
+CH390 SPI Ethernet (`firmware/ch390`) next to the Wi-Fi station,
+`zrh-mp10-` images for 16 MB only, the board id `sonoff-dongle-mp10`, its
+console and USB upload on USB-Serial-JTAG (the dongle's USB-C port). Its
+bootloader comes from its own image's build (16 MB, octal PSRAM, app
+rollback on).

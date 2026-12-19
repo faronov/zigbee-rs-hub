@@ -67,7 +67,7 @@ Z-Stack (`hub_app::backend::select`; [linux.md](linux.ru.md),
 интерфейсу.
 
 ## 2. Целевое оборудование и готовность
-<!-- source: #2-target-hardware-and-readiness sha256:8ae5d37b0470 -->
+<!-- source: #2-target-hardware-and-readiness sha256:186043f228d9 -->
 
 Идентификаторы в этой таблице — описательные рабочие названия, а не
 функции Cargo. Все три бэкенда существуют (ZRHP; EZSP с 0.3.0; ZNP с
@@ -90,6 +90,7 @@ Z-Stack (`hub_app::backend::select`; [linux.md](linux.ru.md),
 | SONOFF ZBBridge-PR2 (Zigbee Bridge Pro Gen2) + ESP32-H2 | ESP32-S3, **16 МБ флеш-памяти, 8 МБ octal PSRAM**, только Wi-Fi; H2 v1.2 с 2 МБ флеш-памяти; UART S3 ↔ H2 перекрещён относительно платы Thread BR, RTS/CTS на двух свободных линиях (S3 GPIO15/16 ↔ H2 GPIO12/11) | zigbee-rs / ZRHP (сборка NCP для PR2, `zbbridge-pr2`: 921 600 с RTS/CTS, затем 2 000 000 через `SYS_SET_UART`; старые сборки — 460 800 без управления потоком; zigbee-rs #68 для H2 v1.2) поверх RCP от SONOFF | ROM-загрузчик H2 под управлением S3 (EN GPIO7, BOOT GPIO8, как на плате Thread BR) | `zrh-pr2` (`tbr-hub` с `board-pr2`), таблица safeboot на 16 МБ; экспериментальный, релизные файлы с 0.7.0, работал на одном лабораторном устройстве ([sonoff-zbbridge-pr2.md](sonoff-zbbridge-pr2.ru.md)); `zrh-pr2-matter` — тот же образ с мостом Matter (тестовые сертификаты), со своим каналом обновлений ([matter-bridge.md](matter-bridge.ru.md)) |
 | eWeLink ZB-GW03 (EACHEN ZbBridge Pro Ethernet) + EFR32MG21 (CoolKit SM-011) | Классический ESP32-D0WDQ6-V3, **4 МБ флеш-памяти, без PSRAM**, Ethernet LAN8720 (адрес 1, выход тактового сигнала на GPIO17, питание GPIO16), UART0 на отладочных площадках (без USB-моста) | EmberZNet NCP 6.7+ / EZSP-ASH с XON/XOFF на 115 200 (V1.2: `ncp-uart-sw_6.7.8` от Tasmota, EZSP 8, на оборудовании ещё не проверен; V1.4: подписанный `ncp-uart-sw-7.4.5.0` от CoolKit) | загрузчик Gecko (1.3.x на V1.2, 1.9.x на V1.4) через GPIO12 (PA00, низкий уровень)/GPIO13 (nRST): только подписанные и зашифрованные образы; прошивается через Tasmota (`ncp bootloader` печатает его меню) | `zrh-gw03` (`firmware/gw03`): EZSP-образ lite-редакции (функция шлюза `lite-ezsp`) в таблице safeboot lite с собственной программой обновления. **Профиль платы с отчётом о работе** (шаблон Tasmota и настройки Tasmota одного устройства; у тестировщика работает 0.7.x, без полной проверки); собирается в CI, релизный файл с 0.7.0 указан с ручными шагами (`docs/zb-gw03.md`) |
 | Egony S3-MG21 (несущая плата V5LAN с ESP32-S3FH4R2 Super Mini) + EFR32MG21 (Ebyte E104) | ESP32-S3, **4 МБ флеш-памяти, 2 МБ quad PSRAM**, только Wi-Fi; UART0 (GPIO43/44) на CH340C несущей платы | EmberZNet NCP / EZSP-ASH (EZSP 8–18) с RTS/CTS на 115 200 по UART1 (TX GPIO1, RX GPIO2, RTS GPIO4, CTS GPIO5) | загрузчик Gecko через GPIO7 (PA00, низкий уровень)/GPIO6 (nRST): обычные образы EFR32MG21, записываются только в открытый загрузчик (2.0 или новее); закреплённого образа нет | `zrh-s3-mg21` (`firmware/s3mg21`): прошивка шлюза только с бэкендом EZSP, MQTT и Zigbee OTA, в таблице safeboot 4 МБ для S3 с собственной программой обновления. **Непроверенный профиль платы** (схема Egony V5LAN, планируемая обвязка); собирается в CI (`docs/egony-s3-mg21.md`) |
+| SONOFF Dongle Max CC2674P10 (Dongle-MP10) + CC2674P10 | ESP32-S3R8, **16 МБ флеш-памяти, 8 МБ octal PSRAM**, Ethernet CH390 по SPI (SCLK GPIO42, MOSI GPIO41, MISO GPIO39, CS GPIO2, INT GPIO38) + Wi-Fi; консоль на USB-Serial-JTAG S3 | Z-Stack 3.x.0 ZNP (сборка SONOFF 20250321) на 115 200 по UART1 (TX GPIO17, RX GPIO18), без управления потоком | ROM-загрузчик CC2674P10 через GPIO16 (DIO_15, низкий уровень)/GPIO21 (nRESET): образы Intel HEX с CCFG по 0x50000000 (`tibsl::Family::Cc26x4`), передаются потоком; закреплённого образа нет | `zrh-mp10` (`firmware/mp10`): прошивка шлюза с бэкендом ZNP, CH390 (`firmware/ch390`), MQTT, расширенная консоль, полный каталог и хранилище OTA-образов Zigbee, в таблице safeboot 16 МБ для S3 с собственной программой обновления. **Непроверенный профиль платы** (руководство SONOFF по ESPHome и штатные образы); собирается в CI (`docs/sonoff-dongle-mp10.md`) |
 | AVATTO GW90-TI + CC2652P | Классический ESP32-D0WDR2-V3, **16 МБ флеш-памяти**, встроенная PSRAM на 2 МБ непригодна (chip select GPIO16 = сброс радио), Ethernet LAN8720 с PoE (выход тактового сигнала на GPIO17, сброс PHY GPIO5), USB-мост на UART0 | TI Z-Stack 3.x.0 / ZNP (сборка 20240710, с которой поставляется) | последовательный ROM-загрузчик TI через GPIO32 (DIO_15)/GPIO16 (`ncp bsl`; прошивка — из веб-интерфейса хаба) | `zrh-gw90` (`firmware/gw90`): ZNP-образ lite-редакции в собственной таблице safeboot на 16 МБ (слот приложения 6 МиБ, `hubdata` 8 МиБ со слотами банков полного каталога и хранилищем образов Zigbee OTA) и с собственной программой обновления. **Профиль платы с отчётом о работе** (открытая прошивка производителя: выводы HMG-01 Plus; у тестировщика работает 0.7.x, без полной проверки); собирается в CI, релизный файл с 0.7.0 устанавливается веб-прошивальщиком со стиранием (`docs/avatto-gw90.md`) |
 | ESP32-S31 Function CoreBoard-1 (разработка) | ESP32-S31 (два ядра RISC-V), 16 МБ флеш-памяти, 16 МБ PSRAM в корпусе, гигабитный Ethernet (RGMII) | zigbee-rs / ZRHP внутри процесса на собственном радио 802.15.4 у S31 или донгл в его USB-порту хоста (ZRHP или EZSP; CDC-ACM, CP210x) | для NCP внутри процесса нет; у донгла — его собственный | `zrh-s31hub` (`firmware/s31hub`, ESP-IDF 6.1.1, отдельный workspace): этап запуска, нет файла платы в `boards/`, нет релизного файла; NCP внутри процесса и радио через USB-хост работают на одной плате разработки ([esp32-s31.md](esp32-s31.ru.md)) |
 
@@ -284,7 +285,7 @@ CCFG образа сверяется с выводом и уровнем backdoo
 байтов статуса ZRHP.
 
 ### Команды, доступные сейчас
-<!-- source: #commands-available-now sha256:098d1fe83580 -->
+<!-- source: #commands-available-now sha256:30f1cd37b852 -->
 
 Образы Thread BR (ZRHP) и их программы обновления:
 
@@ -410,7 +411,7 @@ assertion).
 
 После 0.7.1 образы с малым запасом берут обе экономии, не взятые выше.
 `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90`, `zrh-gw03`,
-`zrh-s3-mg21` и все образы `tbr-hub` (4 MB, 8 MB, `zrh-pr2`; у них общий
+`zrh-s3-mg21`, `zrh-mp10` и все образы `tbr-hub` (4 MB, 8 MB, `zrh-pr2`; у них общий
 `firmware/hub/.cargo/config.toml`) собираются без мест паник
 (`-Zlocation-detail=none`, от 52 до 63 КБ на образ). Образы 4 MB к тому же
 собираются без имён ошибок ESP-IDF (`CONFIG_ESP_ERR_TO_NAME_LOOKUP=n`,

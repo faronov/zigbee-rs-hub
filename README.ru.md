@@ -29,7 +29,7 @@ Zigbee2MQTT для Node-RED, ioBroker, openHAB и похожих програм�
 | [![Обновление прошивки](docs/images/ui/firmware.png)](docs/images/ui/firmware.png) **Settings › Firmware**: обновление через интернет ([подробнее](docs/updating.ru.md)) | [![Страница настройки](docs/images/ui/setup.png)](docs/images/ui/setup.png) **Страница настройки**: настройка Wi-Fi с телефона ([подробнее](docs/setup.ru.md)) |
 
 ## Поддерживаемое оборудование
-<!-- source: #supported-hardware sha256:9999329ed6b1 -->
+<!-- source: #supported-hardware sha256:7f484f061b77 -->
 
 | Устройство | Как установить | Статус | Инструкция |
 |---|---|---|---|
@@ -41,6 +41,7 @@ Zigbee2MQTT для Node-RED, ioBroker, openHAB и похожих програм�
 | AVATTO GW90-TI | Веб-прошивальщик, USB | 🟡 Есть отчёты | [инструкция](docs/avatto-gw90.ru.md) |
 | eWeLink ZB-GW03 | USB-UART-адаптер, пайка | 🟡 Есть отчёты | [инструкция](docs/zb-gw03.ru.md) |
 | Egony S3-MG21 | Веб-прошивальщик, USB | ⚪ Не проверено | [инструкция](docs/egony-s3-mg21.ru.md) |
+| SONOFF Dongle Max CC2674P10 (Dongle-MP10) | Веб-прошивальщик, USB | ⚪ Не проверено | [инструкция](docs/sonoff-dongle-mp10.ru.md) |
 | Серия LilyGO T-ETH (T-ETH-Lite, T-Internet-POE, T-POE-Pro, T-Internet-COM, T-ETH-ELite) с внешним модулем CC2652 | USB-UART-адаптер, сборка из CI (ещё не выпущена; T-ETH-Lite ESP32 и T-Internet-POE) | ⚪ Не проверено | [инструкция](docs/lilygo-t-eth.ru.md) |
 | Плата Espressif ESP32-S31 | Сборка из исходников | 🧪 Экспериментально | [инструкция](docs/esp32-s31.ru.md) |
 | ПК с Linux, Raspberry Pi, дополнение Home Assistant | Скачать или Docker, плюс USB- или сетевой Zigbee-адаптер | 🔵 В симуляции | [инструкция](docs/linux.ru.md) |

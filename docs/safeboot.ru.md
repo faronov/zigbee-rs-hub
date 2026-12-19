@@ -583,7 +583,7 @@ tools/release-images.py …                       # merged images (CI: hub-relea
 релизы их никогда не задают.
 
 ## Классический ESP32 (lite-редакция)
-<!-- source: #the-classic-esp32-lite-edition sha256:89da85bd2217 -->
+<!-- source: #the-classic-esp32-lite-edition sha256:bc3edf08fe4b -->
 
 Lite-редакция (HamGeek HMG-01 Plus, `zrh-lite` и `zrh-lite-znp`, классический
 ESP32 на 4 MB без PSRAM; updater lite работал на экземпляре Zigbee Bridge Pro,
@@ -710,3 +710,17 @@ Super Mini, и годится только при обесточенной пл�
 [egony-s3-mg21.ru.md](egony-s3-mg21.ru.md#обновления)). Его загрузчик
 берётся из сборки собственного образа (4 MB, quad PSRAM, откат приложения
 включён).
+
+**SONOFF Dongle Max CC2674P10** (`zrh-mp10`: прошивка шлюза с бэкендом ZNP
+для его ESP32-S3R8, на оборудовании не проверена,
+docs/sonoff-dongle-mp10.md) использует таблицу 16 MB для S3
+(`firmware/hub/partitions-16mb.csv`, как у ZBBridge-PR2). Его updater — от S3
+с feature `board-mp10` (`src/board/mp10.rs`;
+`tools/build-hub-firmware.sh --layout safeboot-mp10`, собственный целевой
+каталог `target-safeboot-mp10/`, выпускается как
+`zrh-safeboot-<version>-mp10.bin`): настройки хаба в пространстве имён NVS
+шлюза (`zrh`), Ethernet CH390 платы по SPI (`firmware/ch390`) рядом с
+Wi-Fi-станцией, только образы `zrh-mp10-` для 16 MB, id платы
+`sonoff-dongle-mp10`, консоль и загрузка по USB на USB-Serial-JTAG (порт USB-C
+донгла). Его загрузчик берётся из сборки собственного образа (16 MB, octal
+PSRAM, откат приложения включён).
