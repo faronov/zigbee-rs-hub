@@ -1,0 +1,68 @@
+name: mips shutdown repro (scratch, #383)
+
+on:
+  push:
+    branches: [scratch/mips-shutdown-repro]
+
+jobs:
+  repro:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build (the release profile, symbols kept)
+        env:
+          CARGO_PROFILE_LINUX_STRIP: "false"
+        run: |
+          pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
+          tools/build-linux.sh mips dist/zigbee-rs-hub
+          file dist/zigbee-rs-hub
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -qy qemu-user gdb-multiarch >/dev/null
+      - name: Start/stop loop
+        run: |
+          set -u
+          ulimit -c unlimited
+          mkdir -p cores
+          run_loop() {  # label, n, extra args...
+            label=$1 n=$2; shift 2
+            fails=0
+            for i in $(seq "$n"); do
+              rm -rf "target/d-$label"
+              (cd cores && exec qemu-mips ../dist/zigbee-rs-hub --radio tcp://127.0.0.1:9 --backend ezsp \
+                --data-dir "../target/d-$label" --listen 127.0.0.1:18080 "$@" >"../target/log-$label-$i.txt" 2>&1) &
+              pid=$!
+              for _ in $(seq 120); do curl -sf -o /dev/null http://127.0.0.1:18080/ && break; sleep 0.25; done
+              sleep "0.$((RANDOM % 9))"
+              kill -TERM "$pid"
+              wait "$pid"; rc=$?
+              if [ "$rc" -ne 0 ]; then
+                fails=$((fails + 1))
+                echo "::warning::$label #$i: exit $rc"
+                tail -6 "target/log-$label-$i.txt"
+              fi
+            done
+            echo "$label: $fails of $n failed" | tee -a summary.txt
+          }
+          run_loop matter 150
+          run_loop nomatter 150 --matter false
+          cat summary.txt
+          ls -l cores
+      - name: Backtraces
+        if: always()
+        run: |
+          for c in cores/*core*; do
+            [ -f "$c" ] || continue
+            echo "=== $c"
+            gdb-multiarch -q -batch -ex 'set architecture mips' -ex 'info threads' -ex 'thread apply all bt 25' \
+              dist/zigbee-rs-hub "$c" 2>&1 | head -150
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mips-repro
+          path: |
+            dist/zigbee-rs-hub
+            cores/
+            summary.txt
