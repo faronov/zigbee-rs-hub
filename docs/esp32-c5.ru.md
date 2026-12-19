@@ -1,7 +1,8 @@
 [English](esp32-c5.md) | **Русский**
-<!-- source: esp32-c5.md sha256:0a601f7a04f3 -->
+<!-- source: esp32-c5.md sha256:e3b0c44298fc -->
 
 # Хаб на ESP32-C5 (эксперимент: NCP в процессе, как на S31, на одноядерном чипе)
+<!-- source: #esp32-c5-hub-spike-the-s31s-in-process-ncp-on-a-single-core-chip sha256:c286a65ad58a -->
 
 `firmware/c5hub` (`zrh-c5hub`) запускает хаб на одной **ESP32-C5**:
 приложение хаба и ZRHP NCP zigbee-rs **в процессе** на собственном радио
@@ -21,6 +22,7 @@ NCP» держится на гораздо меньшем чипе, с одни�
 не проверялось.
 
 ## Плата
+<!-- source: #board sha256:3fea47716b6b -->
 
 Espressif **ESP32-C5-DevKitC-1** с модулем ESP32-C5-WROOM-1.
 
@@ -44,6 +46,7 @@ S31, `tools/boardc` не знает плат без NCP и не имеет фа�
 `usb-serial-jtag`).
 
 ## Что общее с S31
+<!-- source: #what-is-shared-with-the-s31 sha256:4589c79fce5e -->
 
 `firmware/c5hub` — отдельный Cargo workspace, как `firmware/s31hub`. Он
 использует тот же ESP-IDF v6.1.1, тот же nightly-тулчейн, ту же ревизию
@@ -74,6 +77,7 @@ zigbee-rs и тот же `Cargo.lock`. NCP в процессе и большая
 только с ним. C5 поддерживается обеими версиями, а NCP в процессе — нет.
 
 ## Сборка
+<!-- source: #build sha256:01d19f97835c -->
 
 ```sh
 cd firmware/c5hub
@@ -95,6 +99,7 @@ tools/check-s31-placement.py "$(dirname "$(find firmware/c5hub/.embuild -name ri
 соберите его локально.
 
 ## Флеш (8 МБ)
+<!-- source: #flash-8-mb sha256:27b8e9a05bb6 -->
 
 `firmware/c5hub/partitions.csv`: таблица S31 с одним слотом приложения и
 без `otadata`. Загрузчик на C5 лежит по адресу 0x2000, таблица — по 0x8000.
@@ -110,6 +115,7 @@ tools/check-s31-placement.py "$(dirname "$(find firmware/c5hub/.embuild -name ri
 | hubdata | 0x460000 | 3 712 КиБ | карта S31: журнал, каталог, банки конвертеров, веб-инструменты, хранилище Zigbee OTA |
 
 ### Обновление прошивки: только по USB
+<!-- source: #firmware-updates-over-usb-only sha256:0c259b5a96d8 -->
 
 Два слота приложения и `hubdata` шлюзов вместе в 8 МБ не помещаются. C5
 оставляет полный `hubdata` и один слот `factory` на 4 МиБ, поэтому
@@ -133,8 +139,10 @@ tools/check-s31-placement.py "$(dirname "$(find firmware/c5hub/.embuild -name ri
 без хранилища Zigbee OTA.
 
 ## Память
+<!-- source: #memory sha256:243c0297e356 -->
 
 ### Размеры
+<!-- source: #sizes sha256:f5f568ce4e64 -->
 
 Локальные сборки этой ветки (main 3eac296a плюс эксперимент), ESP-IDF
 v6.1.1, nightly-2026-07-27. Столбец S31 — образ S31 из того же дерева. В
@@ -164,6 +172,7 @@ v6.1.1, nightly-2026-07-27. Столбец S31 — образ S31 из того 
 | `PORT` / `SECURITY` / `GREEN_POWER` / `PROFILE` | 0x423204C0 / 0x4232E440 / 0x42310000 / 0x4232E438 | 488 / 9 756 / 136 / 6 | PSRAM |
 
 ### Бюджет внутренней RAM (оценка, нужно измерить)
+<!-- source: #internal-ram-budget-estimate-to-be-measured sha256:acb9a9a618af -->
 
 Куча идёт от 0x4081E4F0 до стека ПЗУ (0x4085E5A0): **около 250 КиБ при
 загрузке**, плюс зарезервированная ПЗУ область (около 14 КиБ) после
@@ -191,6 +200,7 @@ v6.1.1, nightly-2026-07-27. Столбец S31 — образ S31 из того 
 каталоге.
 
 ## Одно ядро
+<!-- source: #one-core sha256:f0dffcb51a83 -->
 
 На S31 поток NCP `zrhp-ncp` владеет ядром 1. На C5 он делит единственное
 ядро со всем остальным:
@@ -230,6 +240,7 @@ v6.1.1, nightly-2026-07-27. Столбец S31 — образ S31 из того 
     это вариант для проверки C6.
 
 ## Сосуществование: Wi-Fi и Zigbee на одном радиотракте
+<!-- source: #coexistence-wi-fi-and-zigbee-on-one-rf sha256:512d354ec61a -->
 
 У C5 один радиотракт 2,4 ГГц. Координатор держит приёмник включённым
 постоянно, поэтому Wi-Fi и 802.15.4 соревнуются за каждую миллисекунду.
@@ -282,6 +293,7 @@ Wi-Fi выключенным по умолчанию и отдавать рад�
 C8 покажет реальные потери.
 
 ## Аппаратные проверки
+<!-- source: #hardware-gates sha256:4b9c72c6d474 -->
 
 Проверки H4 для S31 на C5 плюс проверка сосуществования. Прошейте
 `bootloader.bin` сборки по адресу 0x2000, `partition-table.bin` по 0x8000
@@ -326,6 +338,7 @@ C8 покажет реальные потери.
    сбросов.
 
 ### Результаты
+<!-- source: #results sha256:acd79b8a43f8 -->
 
 ESP32-C5 v1.0, N8R4 (4 МБ quad PSRAM, 8 МБ флеша), образ этой ветки (PVT
 и watchpoint конца стека выключены), профиль сосуществования
@@ -433,6 +446,7 @@ S31 — прогон тех же проверок H4 на ESP32-S31.
   сброса; сборка с трассировкой — только для запуска.
 
 ## Риски
+<!-- source: #risks sha256:1bd2306ab29b -->
 
 - **Внутренняя RAM (измерено).** Минимум 54 КиБ с хабом и радио,
   19 КиБ после запуска станции Wi-Fi: для хаба на Wi-Fi этого мало, если
