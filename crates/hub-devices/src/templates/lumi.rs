@@ -40,9 +40,16 @@
 //!   switches, none on the button endpoints 4–6), `lumi_temperature` (the
 //!   generic temperature).
 //!
-//! Not implemented (the definition is refused): cubes, lights, curtains,
-//! locks, alarms, the settings old models write as Basic 0xFFF0 frames,
-//! the old wall switches' hold and release (QBKG03/04/11/21/22LM).
+//! - Vibration sensors and cubes (`Vib`): DJT11LM's Door Lock reports
+//!   (`lumi_vibration_analog`; `lumi_vibration_sensitivity` writes Basic
+//!   0xFF0D), DJT12LM's actions (`lumi_vibration`) and battery
+//!   (`lumi_battery`: the 0x00F7 struct on its own curve), the cubes'
+//!   presentValue actions with their sides (`lumi_action_multistate`),
+//!   rotations (`lumi_action_analog`) and CTP-R01's operation mode.
+//!
+//! Not implemented (the definition is refused): lights, curtains, locks,
+//! alarms, the settings old models write as Basic 0xFFF0 frames, the old
+//! wall switches' hold and release (QBKG03/04/11/21/22LM).
 
 use serde_json::Value as J;
 
@@ -230,6 +237,17 @@ const ROWS: &[(u32, Row)] = &[
             false,
         ),
     ),
+    (
+        h("lumi_cube_operation_mode"),
+        (
+            "operation_mode",
+            K::Select(&[(0, "action_mode"), (1, "scene_mode")]),
+            LUMI,
+            0x0148,
+            U8,
+            true,
+        ),
+    ),
     // R_CONSUMER
     (
         0,
@@ -341,11 +359,24 @@ const ROWS: &[(u32, Row)] = &[
 ];
 
 const R_POM: usize = 1;
-const R_CONSUMER: usize = 18;
-const R_POB: usize = 19;
-const R_OPERATION: usize = 20;
-const R_BASIC_MODE: usize = 22;
-const R_OCCUPANCY: usize = 25;
+const R_CONSUMER: usize = 19;
+const R_POB: usize = 20;
+const R_OPERATION: usize = 21;
+const R_BASIC_MODE: usize = 23;
+const R_OCCUPANCY: usize = 26;
+
+/// The vibration sensors and cubes (`motion`), unless the build leaves
+/// them out (`no-lumi-motion`: their helpers are lacked).
+#[cfg(not(feature = "no-lumi-motion"))]
+mod motion;
+#[cfg(not(feature = "no-lumi-motion"))]
+pub(crate) use motion::Vib;
+#[cfg(not(feature = "no-lumi-motion"))]
+use motion::feature as motion;
+#[cfg(feature = "no-lumi-motion")]
+fn motion(_: &mut Cx<'_>, _: usize, _: &str, _: &J) -> bool {
+    false
+}
 
 /// The helpers that are not one row of [`ROWS`], in the order [`feature`]
 /// matches them; from `lumi_action_on` on, Opple remotes' commands in
@@ -367,6 +398,11 @@ const HELPERS: &[u32] = &[
     h("lumi_action_multistate"),
     h("lumi_action"),
     h("lumi_action_wxkg01_lm"),
+    h("lumi_vibration_analog"),
+    h("lumi_vibration_sensitivity"),
+    h("lumi_action_analog"),
+    h("lumi_vibration"),
+    h("lumi_battery"),
     h("lumi_action_on"),
     h("lumi_action_off"),
     h("lumi_action_step"),
@@ -584,6 +620,7 @@ pub(crate) const NAMES: u32 = {
     }
     x = super::fold(x, METER_ARGS);
     x = super::fold(x, ON_OFF_ARGS);
+    x = super::fold(x, &[H_CURVE]);
     super::fold(x, ACTION_ARGS)
 };
 
@@ -607,6 +644,7 @@ const ACTION_ARGS: &[u32] = &[
 ];
 
 const H_POM: u32 = h("lumi_switch_power_outage_memory");
+const H_CURVE: u32 = h("voltageToPercentage");
 const H_CLICK: u32 = h("lumi_switch_click_mode");
 const H_OPERATION: u32 = h("operationMode");
 const H_LOCK: u32 = h("lockRelay");
@@ -698,10 +736,8 @@ pub(crate) fn feature<'a>(cx: &mut Cx<'a>, f: &str, p: &'a J) -> bool {
                 cx.add(e);
             }
         }
+        13 if fl & CUBE != 0 => return motion(cx, i, f, p),
         13 => {
-            if fl & CUBE != 0 {
-                return false;
-            }
             cx.provide(&["action"]);
             let mut acts = lab(MULTI);
             if fl & SHAKE != 0 {
@@ -737,6 +773,7 @@ pub(crate) fn feature<'a>(cx: &mut Cx<'a>, f: &str, p: &'a J) -> bool {
             let n = AttrTiming::Now;
             clicks(cx, buttons(0), COUNT_8000, n, &lab(CLICKS), Some("many"));
         }
+        16..=20 => return motion(cx, i, f, p),
         _ => {}
     }
     true
@@ -844,7 +881,7 @@ pub(crate) fn finish(cx: &mut Cx<'_>) {
         cx.add(build(&ROWS[R_CONSUMER].1, None));
     }
     let (fl, _) = model(&cx.d.model);
-    let battery = cx.d.device.battery.is_some();
+    let battery = cx.d.device.battery.is_some() || cx.curve.is_some();
     for &(key, tag, k, div, from) in TAGS {
         let given = cx.provided.iter().any(|p| p == key);
         let fits = match tag {
@@ -873,10 +910,12 @@ pub(crate) fn finish(cx: &mut Cx<'_>) {
         if div != 0 {
             t.div = Some(f64::from(div));
         }
-        t.from = match from {
-            1 => Some(tx(TExpr::Battery)),
-            2 => Some(tx(TExpr::Less1)),
-            3 => Some(tx(TExpr::Count16)),
+        t.from = match (from, cx.curve) {
+            #[cfg(not(feature = "no-lumi-motion"))]
+            (1, Some((lo, hi))) => Some(tx(TExpr::BatteryLinear(lo, hi))),
+            (1, None) => Some(tx(TExpr::Battery)),
+            (2, _) => Some(tx(TExpr::Less1)),
+            (3, _) => Some(tx(TExpr::Count16)),
             _ => None,
         };
         if from >= 2 || tag == 149 {

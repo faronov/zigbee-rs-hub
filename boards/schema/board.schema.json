@@ -671,6 +671,7 @@
           }
         },
         "flash_mb": {
+          "description": "The radio's flash when every board has the same (else `flash_variants`).",
           "default": null,
           "type": [
             "integer",
@@ -678,6 +679,13 @@
           ],
           "format": "uint32",
           "minimum": 0.0
+        },
+        "flash_variants": {
+          "description": "Radio modules of this board that differ in flash: each size with the zigbee-rs NCP release built for it. The hub picks the image by the size the NCP reports (`SYS_GET_INFO.flash_size`).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NcpFlashVariant"
+          }
         },
         "loader": {
           "$ref": "#/definitions/Loader"
@@ -692,6 +700,34 @@
         },
         "reset": {
           "$ref": "#/definitions/Reset"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NcpFlashVariant": {
+      "description": "One flash size of a board's radio module ([`Ncp::flash_variants`]).",
+      "type": "object",
+      "required": [
+        "firmware_target",
+        "flash_mb"
+      ],
+      "properties": {
+        "firmware_target": {
+          "description": "The zigbee-rs NCP release board id built for this flash (one of `firmware_targets`).",
+          "type": "string"
+        },
+        "flash_mb": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "note": {
+          "description": "Where this size is found.",
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false

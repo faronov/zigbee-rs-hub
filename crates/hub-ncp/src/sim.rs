@@ -26,7 +26,7 @@ use zigbee_zrhp::msg::network::{
     NwkEnergyScan, NwkForm, NwkGetInfoRsp, NwkInit, NwkInitRsp, NwkPermitJoin, NwkSetTxPower, NwkSetTxPowerRsp, ScanResult,
 };
 use zigbee_zrhp::msg::security::{EvtFcCheckpoint, SecGetFrameCountersRsp, SecGetNetworkKeyRsp};
-use zigbee_zrhp::msg::system::{Capacity, EvtNcpReady, SysGetInfoRsp, SysGetStatusRsp, SysNegotiateReq, SysNegotiateRsp, SysSetUart, capacity, caps};
+use zigbee_zrhp::msg::system::{Capacity, EvtFatal, EvtNcpReady, SysGetInfoRsp, SysGetStatusRsp, SysNegotiateReq, SysNegotiateRsp, SysSetUart, capacity, caps};
 use zigbee_zrhp::msg::tables::{TableKey, TblInvalidate, TblRead, TblReadEntry, TblReadRsp, TblSyncRsp};
 use zigbee_zrhp::msg::{Batch, Kind, RawMessage, ids};
 use zigbee_zrhp::queue::EndpointQueues;
@@ -111,6 +111,12 @@ pub struct SimState {
     pub trace: Option<Vec<(u16, Vec<u8>)>>,
     /// Host endpoints registered this boot.
     pub endpoints: Vec<u8>,
+    /// Their descriptors `(endpoint, profile, input clusters, output
+    /// clusters)`: the NCP's ZDO server answers `Match_Desc_req` with them.
+    pub endpoint_descs: Vec<(u8, u16, Vec<u16>, Vec<u16>)>,
+    /// The ZDO responses the NCP's ZDO server sent devices on its own:
+    /// `(destination, cluster, ASDU)`.
+    pub zdo_answers: Vec<(u16, u16, Vec<u8>)>,
     /// Slot images `(version, sha256)`; index = slot.
     pub slots: [(u32, [u8; 32]); 2],
     /// Running slot.
@@ -145,6 +151,15 @@ pub struct SimState {
     pub finish_refusal: Option<Status>,
     /// `NWK_FORM` refused with this status, nothing formed.
     pub form_refusal: Option<Status>,
+    /// Requests with these IDs refused with the status, without effect.
+    pub refusals: Vec<(u16, Status)>,
+    /// A 4 MB image on a 2 MB chip (zigbee-rs NCP layout mismatch): 2 MB
+    /// reported, `EVT_FATAL` kind 1 after `EVT_NCP_READY`, `NWK_INIT` and
+    /// `NWK_FORM` refused `INVALID_STATE`.
+    pub layout_mismatch: bool,
+    /// The flash size `SYS_GET_INFO` reports (0: 4 MB; 2 MB with
+    /// `layout_mismatch`).
+    pub flash_size: u32,
     /// Swallow requests with this ID (no response) while set.
     pub stall: Option<u16>,
     /// Requests with this ID wait, unanswered, while set; cleared, the NCP
@@ -477,6 +492,8 @@ impl SimNcp {
             requests: Vec::new(),
             trace: None,
             endpoints: Vec::new(),
+            endpoint_descs: Vec::new(),
+            zdo_answers: Vec::new(),
             slots: [(0x0001_0000, [0x11; 32]), (0, [0; 32])],
             running: 0,
             trial: false,
@@ -492,6 +509,9 @@ impl SimNcp {
             fc_back: 0,
             finish_refusal: None,
             form_refusal: None,
+            refusals: Vec::new(),
+            layout_mismatch: false,
+            flash_size: 0,
             stall: None,
             hold: None,
             stuck: false,
@@ -626,6 +646,9 @@ impl SimNcp {
     /// payload, as if the network produced it (indications, joins, GP
     /// frames).
     pub fn inject_event(&self, msg_id: u16, payload: Vec<u8>) {
+        if msg_id == ids::EVT_APS_DATA_INDICATION {
+            self.zdo_server(&payload);
+        }
         let authorized = (msg_id == ids::EVT_DEVICE_JOINED && self.with(|s| s.authorize))
             .then(|| <zigbee_zrhp::msg::network::EvtDeviceJoined as zigbee_zrhp::codec::Wire>::read(&mut zigbee_zrhp::codec::Reader::new(&payload)).ok())
             .flatten()
@@ -642,6 +665,51 @@ impl SimNcp {
         if let Some(b) = authorized {
             q.push((ids::EVT_DEVICE_AUTHORIZED, b));
         }
+    }
+
+    /// The NCP's ZDO server (zigbee-rs `handle_match_desc_req`): a
+    /// `Match_Desc_req` about the NCP (or a broadcast address) gets the host
+    /// endpoints with the profile and an input cluster among the input
+    /// clusters asked for or an output cluster among the output ones;
+    /// nothing when none matches (only broadcast requests are modelled).
+    fn zdo_server(&self, indication: &[u8]) {
+        use zigbee_zrhp::msg::data::EvtApsDataIndication;
+        let Ok(i) = <EvtApsDataIndication as zigbee_zrhp::codec::Wire>::read(&mut zigbee_zrhp::codec::Reader::new(indication)) else {
+            return;
+        };
+        let p = i.asdu.0;
+        if i.profile != 0 || i.dst_ep != 0 || i.cluster != 0x0006 {
+            return;
+        }
+        let list = |at: usize| -> Option<(Vec<u16>, usize)> {
+            let n = usize::from(*p.get(at)?);
+            let b = p.get(at + 1..at + 1 + 2 * n)?;
+            Some((b.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(), at + 1 + 2 * n))
+        };
+        let parsed = (|| {
+            let aoi = u16::from_le_bytes([*p.get(1)?, *p.get(2)?]);
+            let profile = u16::from_le_bytes([*p.get(3)?, *p.get(4)?]);
+            let (ins, at) = list(5)?;
+            let (outs, _) = list(at)?;
+            Some((p[0], aoi, profile, ins, outs))
+        })();
+        let Some((tsn, aoi, profile, ins, outs)) = parsed else { return };
+        if aoi != 0x0000 && aoi < 0xFFFC {
+            return;
+        }
+        self.with(|s| {
+            let eps: Vec<u8> = s
+                .endpoint_descs
+                .iter()
+                .filter(|(_, pr, i, o)| *pr == profile && (ins.iter().any(|c| i.contains(c)) || outs.iter().any(|c| o.contains(c))))
+                .map(|d| d.0)
+                .collect();
+            if !eps.is_empty() {
+                let mut rsp = vec![tsn, 0x00, 0x00, 0x00, eps.len() as u8];
+                rsp.extend_from_slice(&eps);
+                s.zdo_answers.push((i.src_nwk, 0x8006, rsp));
+            }
+        });
     }
 
     /// `src` reaches the NCP through `relays` (Route Record order: the
@@ -768,6 +836,7 @@ impl SimNcp {
             }
         }
         s.endpoints.clear();
+        s.endpoint_descs.clear();
         s.held_confirms.clear();
         s.indirect.clear();
         s.drop_install_keys();
@@ -894,6 +963,10 @@ impl SimNcp {
                             };
                             seq = 1;
                             let _ = q.event(seq, &ready);
+                            if s.layout_mismatch {
+                                seq += 1;
+                                let _ = q.event(seq, &EvtFatal { kind: 1, code: 2 << 20, text: Bytes8(b"layout mismatch") });
+                            }
                         }
                         Some(payload) => {
                             let Ok(batch) = Batch::parse(&payload) else {
@@ -978,6 +1051,12 @@ impl SimNcp {
         if s.unsupported.contains(&m.header.msg_id) {
             return (status(Status::UnsupportedCommand), actions);
         }
+        if let Some((_, st)) = s.refusals.iter().find(|(id, _)| *id == m.header.msg_id) {
+            return (status(*st), actions);
+        }
+        if s.layout_mismatch && matches!(m.header.msg_id, ids::NWK_INIT | ids::NWK_FORM) {
+            return (status(Status::InvalidState), actions);
+        }
         let rsp = match m.header.msg_id {
             ids::SYS_NEGOTIATE => {
                 let r: SysNegotiateReq = m.decode().unwrap();
@@ -1019,7 +1098,13 @@ impl SimNcp {
                 ieee_active: Ieee([0x5A, 0x51, 0, 0, 0, 0, 0x01, 0x02]),
                 ieee_source: 0,
                 chip_rev: 1,
-                flash_size: 4 << 20,
+                flash_size: if s.layout_mismatch {
+                    2 << 20
+                } else if s.flash_size != 0 {
+                    s.flash_size
+                } else {
+                    4 << 20
+                },
                 transport: 2,
                 uart_baud: s.line.ncp.load(Ordering::SeqCst),
                 uart_flow: s.uart_flow,
@@ -1353,6 +1438,11 @@ impl SimNcp {
             }
             ids::NWK_ADD_ENDPOINT => {
                 s.endpoints.push(m.payload.first().copied().unwrap_or(0));
+                if let Ok(e) = m.decode::<zigbee_zrhp::msg::network::NwkAddEndpoint>() {
+                    // A registered endpoint with the same number is replaced.
+                    s.endpoint_descs.retain(|d| d.0 != e.ep);
+                    s.endpoint_descs.push((e.ep, e.profile, e.in_clusters.iter().collect(), e.out_clusters.iter().collect()));
+                }
                 status(Status::Success)
             }
             ids::APS_DATA_REQUEST => {

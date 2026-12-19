@@ -48,6 +48,7 @@ impl Coordinator for Absent {
             network: None,
             ownership: NetworkOwnership::Unknown,
             permit_join_s: 0,
+            fault: None,
         }
     }
 }

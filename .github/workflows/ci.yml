@@ -222,6 +222,9 @@ jobs:
       # PSRAM; docs/no-psram.md "Cold device data"): the same answers,
       # events and records.
       - run: HUB_COLD_STRESS=1 cargo test -p hub-devices --features advanced,cold-data
+      # As zrh-gw03: without the Lumi vibration sensors and cubes, whose
+      # definitions are then refused (feature no-lumi-motion).
+      - run: cargo test -p hub-devices --features cold-data,no-lumi-motion --lib templates
       # ZRHP alone: no Zigbee device OTA, no remote radio, no JSON migration
       # reader (as the lite edition and the 4 MB images: records of releases
       # before 0.5.0 are kept unread; the no-default ZRHP runs above too),

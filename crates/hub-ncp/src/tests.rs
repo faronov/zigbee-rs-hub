@@ -896,6 +896,34 @@ fn a_late_confirmation_makes_the_stored_network_the_hubs() {
     sim.stop();
 }
 
+#[test]
+fn a_layout_mismatch_fatal_is_the_running_ncps_until_its_stack_runs() {
+    use crate::lifecycle::FATAL_LAYOUT_MISMATCH;
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    assert_eq!(hub.fatal(), None);
+    // A 4 MB image on a 2 MB H2.
+    sim.with(|s| s.layout_mismatch = true);
+    reboot(&hub, &sim);
+    until("the fatal", || hub.fatal().is_some());
+    let f = hub.fatal().unwrap();
+    assert_eq!((f.kind, f.code, f.text.as_str()), (FATAL_LAYOUT_MISMATCH, 2 << 20, "layout mismatch"));
+    assert_eq!(hub.status().ownership, Ownership::NoNetwork);
+    // Forming is refused before anything is stored or sent.
+    let forms = || sim.state().requests.iter().filter(|(id, _)| *id == ids::NWK_FORM).count();
+    let e = hub.form(FormRequest::default()).unwrap_err();
+    assert!(e.to_string().contains("runs no Zigbee stack"), "{e}");
+    assert_eq!((hub.store_state().network, forms()), (None, 0));
+    // Other firmware (a new boot without the fatal): no fault, forming works.
+    sim.with(|s| s.layout_mismatch = false);
+    reboot(&hub, &sim);
+    until("no fatal", || hub.fatal().is_none() && hub.status().ownership == Ownership::NoNetwork);
+    hub.form(FormRequest::default()).unwrap();
+    assert_eq!(hub.status().ownership, Ownership::Owned);
+    hub.shutdown();
+    sim.stop();
+}
+
 fn until(what: &str, f: impl Fn() -> bool) {
     let t = std::time::Instant::now();
     while !f() {

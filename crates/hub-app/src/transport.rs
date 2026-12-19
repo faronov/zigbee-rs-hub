@@ -28,6 +28,9 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use hub_coord::{ApsDst, CoordStatus, Coordinator, NetState, NetworkAdmin, RegistryState};
+#[cfg(feature = "zrhp")]
+use hub_coord::NcpFault;
+use hub_devices::hub::ApiError;
 use hub_devices::transport::{CoordError, Outcome, Request, RequestId, Terminal, ZigbeeTransport};
 
 use crate::backend::Records;
@@ -404,6 +407,11 @@ pub fn network_info(st: &CoordStatus, tx_power_requested: Option<i8>, registry: 
     if let Some(r) = registry {
         o["registry"] = registry_json(r);
     }
+    // API 1.15: the radio runs no Zigbee stack (zigbee-rs NCPs).
+    #[cfg(feature = "zrhp")]
+    if let Some(f) = &st.fault {
+        o["fault"] = fault_json(f);
+    }
     if let Some(s) = &st.ncp {
         let mut ncp_o = json!({
             "fw": s.fw,
@@ -447,6 +455,45 @@ pub fn network_info(st: &CoordStatus, tx_power_requested: Option<i8>, registry: 
         o["capacity"] = cap;
     }
     o
+}
+
+/// `network/info.fault` (API 1.15): `code`, `message` and `hint` for
+/// people, and for a layout mismatch the radio's `flash_kib`. The error of
+/// every request that needs the network ([`fault_error`]).
+#[cfg(feature = "zrhp")]
+#[inline(never)]
+pub fn fault_json(f: &NcpFault) -> serde_json::Value {
+    let e = fault_error(f);
+    let NcpFault::LayoutMismatch { flash_size } = *f;
+    serde_json::json!({"code": e.code, "flash_kib": flash_size / 1024, "message": e.message, "hint": e.hint()})
+}
+
+/// The refusal of a request that needs the network while the radio runs
+/// no Zigbee stack (only a zigbee-rs NCP reports one).
+pub fn fault_refusal(st: &CoordStatus) -> Option<ApiError> {
+    #[cfg(feature = "zrhp")]
+    return st.fault.as_ref().map(fault_error);
+    #[cfg(not(feature = "zrhp"))]
+    {
+        let _ = st;
+        None
+    }
+}
+
+/// The API error of a radio fault (`ncp_layout_mismatch`).
+#[cfg(feature = "zrhp")]
+#[inline(never)]
+pub fn fault_error(f: &NcpFault) -> ApiError {
+    let NcpFault::LayoutMismatch { flash_size } = *f;
+    let mb = flash_size >> 20;
+    let message = match flash_size {
+        0 => "the radio's firmware is built for a larger flash than the radio has: its Zigbee stack does not start".to_string(),
+        f => format!(
+            "the radio's firmware is built for {} but this radio has {mb} MB of flash: its Zigbee stack does not start",
+            if f < 4 << 20 { "a 4 MB chip" } else { "a larger flash" }
+        ),
+    };
+    ApiError::new(hub_devices::hub::why::LAYOUT_MISMATCH_CODE, message)
 }
 
 /// `network/info.registry`: `state`, and for foreign records the tag's
@@ -538,6 +585,6 @@ mod tests {
         let Terminal::NotDelivered(e) = t else { unreachable!() };
         assert_eq!(e.to_string(), "no route to the device");
         let Terminal::Refused(e) = aps_terminal(refused(Status::InvalidParameter), false) else { unreachable!() };
-        assert_eq!(e.to_string(), "ZRHP status 0x03");
+        assert_eq!(e.to_string(), "the radio refused: invalid parameter (ZRHP status 0x03)");
     }
 }
