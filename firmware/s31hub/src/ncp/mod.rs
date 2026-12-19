@@ -190,6 +190,9 @@ pub fn stack_usage() -> StackUsage {
 fn request_reset(why: String) {
     *RESET.lock().unwrap_or_else(|p| p.into_inner()) = Some(why);
     // The loop sees it at its next pass: end an idle receive window now.
+    // Stored first, signalled after: the loop clears `host_wake` before
+    // `Hooks::poll` takes the reset, so a reset stored after that look
+    // still ends the coming window.
     ncp_coordinator_app::host_wake::signal();
     if let Some(t) = THREAD.get() {
         t.unpark();
