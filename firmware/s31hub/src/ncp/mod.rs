@@ -428,6 +428,39 @@ pub fn set_hub(hub: hub_ncp::Hub) {
     let _ = HUB.set(hub);
 }
 
+/// `ncp echo [n] [gap_ms]`: `n` `SYS_ECHO` round trips (32 bytes) from the
+/// hub's ZRHP host through the pipe to the in-process NCP, `gap_ms` apart
+/// (default 37 ms, so each request finds the NCP in an idle receive window
+/// rather than right after the previous one): the host's request latency.
+pub fn echo_test(n: u32, gap_ms: u64) -> String {
+    use hub_ncp::zrhp::codec::Rest;
+    use hub_ncp::zrhp::msg::system::SysEcho;
+    let Some(hub) = HUB.get() else {
+        return "no hub ZRHP host (the in-process NCP did not start)\r\n".into();
+    };
+    let mut rtts = Vec::with_capacity(n as usize);
+    for i in 0..n {
+        std::thread::sleep(Duration::from_millis(gap_ms));
+        let data = [i as u8; 32];
+        let t0 = now_us();
+        match hub.client().call(&SysEcho { data: Rest(&data) }, hub_ncp::CallOpts::timeout(Duration::from_secs(2))) {
+            Ok(rsp) if rsp.payload.get(1..) == Some(&data[..]) => rtts.push(now_us() - t0),
+            Ok(_) => return format!("echo {i}: mismatch\r\n"),
+            Err(e) => return format!("echo {i}: {e}\r\n"),
+        }
+    }
+    rtts.sort_unstable();
+    let pct = |p: usize| rtts[(rtts.len() * p / 100).min(rtts.len() - 1)];
+    let mean = rtts.iter().sum::<u64>() / u64::from(n.max(1));
+    format!(
+        "echo x{n} ({gap_ms} ms apart): min {} us, median {} us, mean {mean} us, p95 {} us, max {} us\r\n",
+        rtts[0],
+        pct(50),
+        pct(95),
+        rtts[rtts.len() - 1]
+    )
+}
+
 /// Completed resumes of the hub's ZRHP host (0 without one).
 fn hub_resumes() -> u32 {
     HUB.get().map_or(0, |h| h.status().resumes)
