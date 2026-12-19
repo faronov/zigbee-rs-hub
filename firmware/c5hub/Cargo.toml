@@ -31,11 +31,11 @@ hub-ncp = { path = "../../crates/hub-ncp" }
 # C5), no ZNP, no remote radio. The full catalog: `hubdata` has the
 # gateways' map.
 hub-app = { path = "../../crates/hub-app", default-features = false, features = ["zrhp", "catalog-full"] }
-esp-idf-radio = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", features = ["time-driver"] }
-ncp-coordinator-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88" }
-router-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", default-features = false, features = ["centralized-tclk", "global-aps-counter", "ncp-capacity", "green-power-sink"] }
-zigbee-runtime = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", default-features = false }
-zigbee-mac = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88", features = ["pan-coordinator", "ncp-capacity"] }
+esp-idf-radio = { git = "https://github.com/faronov/zigbee-rs//", rev = "7e2966116e07eb9ece034d1ae7bb47a89deb0b55", features = ["time-driver"] }
+ncp-coordinator-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "7e2966116e07eb9ece034d1ae7bb47a89deb0b55" }
+router-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "7e2966116e07eb9ece034d1ae7bb47a89deb0b55", default-features = false, features = ["centralized-tclk", "global-aps-counter", "ncp-capacity", "green-power-sink"] }
+zigbee-runtime = { git = "https://github.com/faronov/zigbee-rs//", rev = "7e2966116e07eb9ece034d1ae7bb47a89deb0b55", default-features = false }
+zigbee-mac = { git = "https://github.com/faronov/zigbee-rs//", rev = "7e2966116e07eb9ece034d1ae7bb47a89deb0b55", features = ["pan-coordinator", "ncp-capacity"] }
 embedded-storage = "0.3"
 embassy-time = { version = "0.4", default-features = false }
 zrh-espapp = { path = "../espapp", features = ["app", "catalog-full"] }
@@ -55,8 +55,8 @@ boot-trace = []
 
 # One zigbee-rs revision in the image, as firmware/s31hub.
 [patch."https://github.com/faronov/zigbee-rs"]
-zigbee-zrhp = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88" }
-zigbee-gp = { git = "https://github.com/faronov/zigbee-rs//", rev = "45122c431d4b2bdd82bd946764efe1ef7f9bae88" }
+zigbee-zrhp = { git = "https://github.com/faronov/zigbee-rs//", rev = "7e2966116e07eb9ece034d1ae7bb47a89deb0b55" }
+zigbee-gp = { git = "https://github.com/faronov/zigbee-rs//", rev = "7e2966116e07eb9ece034d1ae7bb47a89deb0b55" }
 
 [build-dependencies]
 embuild = "0.33"
