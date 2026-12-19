@@ -311,6 +311,11 @@ pub mod lite {
     pub const SAFEBOOT_SIZE: u32 = 0xE_0000;
     /// `hubdata`'s offset in both tables.
     pub const HUBDATA_OFFSET: u32 = 0x3C_0000;
+    /// What the hub says on 0.5.0's interim table (`hub/system`
+    /// `firmware.note`, API 1.14; the web UI's Firmware card shows it): one
+    /// USB install moves the board to the updater layout, the blank before
+    /// the app ([`APP_OFFSET`] − [`SAFEBOOT_OFFSET`]) kept for that updater.
+    pub const INTERIM_NOTE: &str = "This board still has the 0.5.0 layout, without the updater, so the hub cannot update itself yet. One USB install of 0.6.0 or later with the web flasher moves it to the updater layout (back up first: that install erases the hub's settings); from then on updates come from here or Home Assistant, without USB. The 896 KiB before the app are kept free for that updater.";
 }
 
 /// The 16 MB safeboot table of the classic ESP32 gateways
@@ -439,6 +444,15 @@ pub fn check(flash_size: u32, parts: &[Part<'_>]) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_interim_note_says_how_one_usb_install_moves_the_board() {
+        let kib = (lite::APP_OFFSET - lite::SAFEBOOT_OFFSET) / 1024;
+        for w in ["0.5.0 layout", "One USB install of 0.6.0 or later", "back up first", "without USB", "updater"] {
+            assert!(lite::INTERIM_NOTE.contains(w), "{w}");
+        }
+        assert!(lite::INTERIM_NOTE.contains(&*std::format!("{kib} KiB before the app")));
+    }
 
     const fn data(label: &str, offset: u32, size: u32) -> Part<'_> {
         Part { label, app: false, subtype: 0x40, offset, size }

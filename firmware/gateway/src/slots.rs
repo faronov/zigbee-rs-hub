@@ -9,8 +9,6 @@
 //! (`esp_ota_set_boot_partition`, which verifies the image first, writes
 //! one `otadata` entry) and restarts.
 
-use std::ffi::CStr;
-
 use esp_idf_svc::sys;
 
 /// `esp_app_desc_t.project_name` of SONOFF's Dongle-M application.
@@ -26,8 +24,12 @@ fn ota0() -> *const sys::esp_partition_t {
     }
 }
 
+/// A C string field read from flash, bounded by its size (a torn image's
+/// may have no NUL).
 fn text(b: &[core::ffi::c_char]) -> String {
-    unsafe { CStr::from_ptr(b.as_ptr()) }.to_string_lossy().into_owned()
+    // SAFETY: c_char and u8 have the same size and alignment.
+    let b = unsafe { core::slice::from_raw_parts(b.as_ptr().cast::<u8>(), b.len()) };
+    String::from_utf8_lossy(hub_core::espimage::c_field(b)).into_owned()
 }
 
 /// Project, version and ESP-IDF version of the image in `ota_0`.

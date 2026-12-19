@@ -5140,6 +5140,7 @@ dependencies = [
 name = "zrh-espapp"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "embedded-svc",
  "embuild",
  "esp-idf-svc",

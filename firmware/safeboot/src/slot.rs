@@ -1,8 +1,6 @@
 //! The hub's app slot (`ota_0`) from the updater (`factory`): what it
 //! holds, the writer (with the board's image rules, `crate::board`).
 
-use std::ffi::CStr;
-
 use esp_idf_svc::sys;
 use hub_update::handoff::{App, AppState};
 use hub_update::otadata::SlotState;
@@ -34,7 +32,7 @@ pub fn app() -> App {
     }
     let mut d: sys::esp_app_desc_t = unsafe { core::mem::zeroed() };
     let version = (unsafe { sys::esp_ota_get_partition_description(p, &mut d) } == sys::ESP_OK)
-        .then(|| unsafe { CStr::from_ptr(d.version.as_ptr()) }.to_string_lossy().into_owned());
+        .then(|| hub_update::c_field(&d.version));
     // From the otadata entries as the bootloader reads them: a trial that
     // failed in one sector is not taken for valid by another.
     let state = match zrh_espupdate::ota::slot_state(0) {

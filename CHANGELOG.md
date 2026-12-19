@@ -231,6 +231,42 @@ install instructions and the list of merged pull requests. A pre-release
   (the base of the current images; from Docker's official mirror on Amazon
   ECR Public), and its builds no longer pull from Docker Hub, whose
   anonymous rate limits failed them. The image's content is unchanged.
+- **The updater is updated over the air** (the safeboot layouts: the
+  lite edition's boards, the SONOFF Zigbee Bridge Pro, the AVATTO GW90-TI,
+  the eWeLink ZB-GW03, the HMG-01 Plus, the Egony S3-MG21, the Thread BR
+  board, the ZBBridge-PR2): Settings › Firmware › Upload firmware file
+  with the release's updater file (`zrh-safeboot-…`) has the running,
+  confirmed hub rewrite its updater (`factory`), without USB; the
+  updater's line there says what its trust or state asks for
+  (`firmware/status` `trust.note`). The 0.5.0 interim table's note on how
+  one USB install moves the board to the updater layout now comes from
+  the hub (`hub/system` `firmware.note`), not from the page. So boards
+  with an old updater (0.1.x without release keys, 0.2.0 that holds the
+  whole manifest in RAM) move to the current one. Only the updater file of
+  a signed release for this board is taken: its release statement must
+  verify with the hub's own release keys, the new updater must trust the
+  key that signed it (no keyless updater, no downgrade), and the whole
+  file is checked in a first pass before anything is erased; the second
+  pass writes it, the first sector last, and reads it back. The bootloader,
+  the partition table and `otadata` are never written, so the hub keeps
+  booting through a power cut; an install cut short leaves the updater
+  `broken` (`firmware/status` `updater`), and until it is installed again
+  the hub refuses app updates and nothing starts the updater
+  ([docs/safeboot.md](docs/safeboot.md#updating-the-updater)); the S3's
+  crash loop then waits ever longer (10 minutes to 4 hours, the S3's USB
+  on USB-Serial-JTAG for esptool) between starts of the hub, whose API can
+  install the updater, instead of the USB-only safe mode. API 1.14:
+  `firmware/updater/begin|chunk|end|abort` (one install at a time, named by
+  the id `begin` answers), `firmware/status` `updater`, `trust.updater`
+  `unknown` while the updater is being installed or broken, the error
+  `updater_broken` of `firmware/safeboot`.
+- **eWeLink ZB-GW03 (`zrh-gw03`) and Egony S3 + MG21 (`zrh-s3-mg21`):
+  crash reports without the panic's file and line.** These two images are
+  built without panic locations (`-Zlocation-detail=none`, about 53 and
+  56 KB; as the other constrained images, below) to keep their app slots'
+  reserve (128 and 64 KiB) free with the updater's own install; the backtrace and the release's ELF archive
+  still locate a panic ([docs/zb-gw03.md](docs/zb-gw03.md),
+  [docs/egony-s3-mg21.md](docs/egony-s3-mg21.md#size)).
 - **The WebSocket API has a machine-readable schema**
   (`api/schema/zrh-api-1.schema.json`, JSON Schema; [docs/api.md](docs/api.md)):
   every frame, all 180 request types with their parameters, the results

@@ -180,7 +180,8 @@ gone.
 
 | Consumer | Checks | Anchor (where the public key comes from) | Changes when |
 |---|---|---|---|
-| **Updater** (`zrh-safeboot`, `factory`: S3 boards, lite edition), online install | manifest signature; the board's file's size and SHA-256 | `RELEASE_KEYS` compiled from `keys/` (`crates/hub-update/build.rs`), named in its **trust marker** | **only a USB reflash** of the updater (it is never updated in the field) |
+| **Updater** (`zrh-safeboot`, `factory`: S3 boards, lite edition), online install | manifest signature; the board's file's size and SHA-256 | `RELEASE_KEYS` compiled from `keys/` (`crates/hub-update/build.rs`), named in its **trust marker** | a USB reflash of the updater, or (hubs after 0.7.1) the hub's install of the updater (it never updates itself) |
+| **Hub application**, `firmware/updater/begin` (the safeboot layouts: the updater's own install, [safeboot.md](safeboot.md#updating-the-updater)) | the statement of the board's updater file (role `safeboot`; required), its SHA-256 before anything is erased and after the write; the new updater's trust marker must name the key that signed the statement | `RELEASE_KEYS` of the running hub image | every hub update |
 | **Hub application**: `firmware/begin` (Dongle Max, SLZB-06), `ncp/update/begin` (H2, MG24, TI radio) | the upload's statement (`release`), then its SHA-256 | `RELEASE_KEYS` of the running hub image | every hub update |
 | **Home Assistant** hub and NCP update entities | manifest signature, then the image's SHA-256 from the signed manifest; passes the statement on to the hub | `custom_components/zigbee_rs_hub/release_keys.py` | every integration update (HACS) |
 | **Web flasher**, site build | manifest and statement signatures before a release is mirrored; a bad one fails the site build | `keys/` of faronov/zigbee-rs | every site build |
@@ -217,12 +218,15 @@ Planned rotation (or the current key is lost but not compromised):
    *next*, slot 1 = *next2* (and the same in Home Assistant and
    faronov/zigbee-rs). *current* is no longer an anchor of new images.
 
-Updaters are never updated in the field: one built with {*current*,
-*next*} keeps verifying releases signed with *next* (good) but will not
-verify one signed with *next2*. Before signing with *next2*, its users need
-a USB reflash of the updater; the hub shows that state (`trust.updater:
-other_keys`, below). Keep rotations rare and announce them in the
-CHANGELOG.
+Updaters never update themselves: one built with {*current*, *next*}
+keeps verifying releases signed with *next* (good) but will not verify one
+signed with *next2*. Before signing with *next2*, its users replace the
+updater: a hub after 0.7.1 installs the updater of R+1 (keys {*next*,
+*next2*}, its statement signed with *next*, which the hub of R trusts)
+online, Settings › Firmware › Upload firmware file with its
+`zrh-safeboot-…` file ([safeboot.md](safeboot.md#updating-the-updater)); older hubs need a USB
+reflash. The hub shows that state (`trust.updater: other_keys`, below).
+Keep rotations rare and announce them in the CHANGELOG.
 
 ## Revocation (a key is compromised)
 
@@ -234,8 +238,9 @@ means removing it as an anchor:
    Home Assistant's `release_keys.py` at once;
 2. new hub images, the integration and the web flasher stop trusting it
    with their next update;
-3. **updaters in the field keep trusting it** until reflashed: tell users
-   (release notes, a security advisory) to reflash the updater over USB.
+3. **updaters in the field keep trusting it** until replaced: tell users
+   (release notes, a security advisory) to install the updater of a
+   release without it (online through a hub after 0.7.1, else over USB).
    An attacker with the key must also serve the release from the official
    repository's download URLs, which needs the GitHub account.
 
@@ -291,9 +296,10 @@ whole generation of signatures untrusted.
 ## Hubs installed before signing (keyless updaters)
 
 Every updater built before the release keys were committed was built
-without a key: it installs every release **`unchecked`** and **is never
-replaced by an online update** (the updater only writes the app slot). An
-application update alone cannot give it an anchor. The keyless updaters:
+without a key: it installs every release **`unchecked`** and never
+replaces itself (the updater only writes the app slot). An application
+update alone does not give it an anchor; a hub after 0.7.1 replaces it
+online (below). The keyless updaters:
 
 | `zrh-safeboot` | From | Boards (release assets) |
 |---|---|---|
@@ -304,9 +310,18 @@ application update alone cannot give it an anchor. The keyless updaters:
 The first signed release (`zrh-safeboot` 0.2.0, with the keys of
 `9f5af66f6b888699` and `67bc87d9f9844409`) is the first keyed updater. A
 GW90-TI, ZBBridge-PR2 or ZB-GW03 first installed from that release (their
-first release) is keyed already. Every unit installed before needs **one USB
-reflash of the updater** from the signed release; it keeps `nvs` and
-`hubdata` (settings, network, devices), and the app slot is untouched:
+first release) is keyed already. Every unit installed before needs its
+updater replaced once by the signed release's:
+
+- **online, through the hub** (hubs after 0.7.1): update the hub first
+  (through the keyless updater: online `unchecked`, or the app file as an
+  upload), then Settings › Firmware › Upload firmware file with the
+  release's `zrh-safeboot-…` file (from the release page).
+  The hub checks the updater file's statement with its own release keys
+  and rewrites `factory`; nothing else changes
+  ([safeboot.md](safeboot.md#updating-the-updater));
+- **over USB** (any hub, the table below); it keeps `nvs` and `hubdata`
+  (settings, network, devices), and the app slot is untouched:
 
 | Board | Updater file | How (USB) |
 |---|---|---|
@@ -318,7 +333,7 @@ reflash of the updater** from the signed release; it keeps `nvs` and
 | SONOFF ZBBridge-PR2 (a 0.1.2 build only) | `zrh-safeboot-<v>-pr2.bin` at `0x10000` | `esptool --chip esp32s3 -p <PORT> write-flash 0x10000 zrh-safeboot-<v>-pr2.bin` (the web flasher's install erases everything) |
 | Dongle Max, SLZB-06 (A/B slots, no updater) | — | nothing: the hub application checks statements itself after an ordinary update |
 
-Until it is reflashed a keyless updater keeps working: online installs are
+Until it is replaced a keyless updater keeps working: online installs are
 `unchecked` (SHA-256 against a manifest nobody vouched for), uploads
 `unauthenticated`.
 
@@ -335,8 +350,11 @@ committed keys. The hub reads the marker from `factory` and reports
 
 `updater`: `keyed` (checks with a key of this release), `keyless` (no key:
 no marker at all, as in 0.1.x, or one without keys), `other_keys` (keys,
-none of this image's: a rotation it predates). The hub's web UI shows it
-next to the updater's version; Home Assistant raises a repair issue with
+none of this image's: a rotation it predates), `unknown` (API 1.14: the
+updater is being installed or broken, [safeboot.md](safeboot.md#updating-the-updater);
+its marker cannot be read now: install the updater again, no reflash).
+API 1.14 `note`: what that asks for, in words (not with `keyed`). The hub's
+web UI shows the note next to the updater's version; Home Assistant raises a repair issue with
 the commands above; the updater's own page says so too. Uploads (local or
 through Home Assistant) keep working on every updater, keyed or not.
 
@@ -430,8 +448,9 @@ Assistant's `ncp_update` action with a URL or a path is such an upload.
       `tools/passport-evidence.json` to that version;
    3. release the Home Assistant integration with `RELEASE_KEYS` only
       after both: with keys it offers no unsigned release.
-3. **Reflash the keyless updaters in the field** once over USB from the
-   signed release (the tables above): Thread BR board S3 4 MB / 8 MB
+3. **Replace the keyless updaters in the field** once with the signed
+   release's (online through a hub after 0.7.1, else over USB; the tables
+   above): Thread BR board S3 4 MB / 8 MB
    (updaters 0.1.0 and 0.1.1), HMG-01 Plus and Zigbee Bridge Pro (0.1.1),
    and any GW90-TI, ZBBridge-PR2 or other unit running a 0.1.2 build from
    main. `firmware/status` `trust.updater` then says `keyed` and Home
