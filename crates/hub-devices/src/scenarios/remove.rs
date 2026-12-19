@@ -436,6 +436,76 @@ fn a_removal_can_be_cancelled() {
     assert_eq!(r[0]["error"]["code"], "invalid_value");
 }
 
+/// A sleeping device's removal that waits for it ends with `force` at
+/// once: the device goes, the request that waited for the outcome is
+/// answered `removed`, the leave request queued for it is dropped and one
+/// goes out now (its parent holds it for its next poll), the coordinator
+/// removes it and its IEEE is remembered as removed. Nothing of the
+/// removal is left to fail at its deadline.
+#[test]
+fn a_waiting_removal_of_a_sleepy_device_can_be_forced() {
+    let (mut hub, mut sim, mut api, s) = setup();
+    let t = T0 + 120_000;
+    let r = send(
+        &mut api,
+        &mut hub,
+        s,
+        json!({"id": 13, "type": "devices/remove", "device": IDR, "wait": false}),
+        t,
+    );
+    assert_eq!(r[0]["result"]["status"], "removing", "{r:?}");
+    let r = send(
+        &mut api,
+        &mut hub,
+        s,
+        json!({"id": 14, "type": "devices/remove", "device": IDR, "wait": true}),
+        t,
+    );
+    assert!(r.is_empty(), "{r:?}");
+    sim.run(&mut hub, t);
+    assert!(leaves(&sim).is_empty(), "queued while it sleeps");
+
+    let r = send(
+        &mut api,
+        &mut hub,
+        s,
+        json!({"id": 15, "type": "devices/remove", "device": IDR, "force": true}),
+        t + 1_000,
+    );
+    assert_eq!(r[0]["result"]["status"], "removed", "{r:?}");
+    assert!(hub.device(IDR).is_none());
+    let (a, ev) = sent_now(&mut api, &mut hub);
+    assert_eq!(
+        (
+            a.len(),
+            a[0]["id"].as_u64(),
+            a[0]["result"]["status"].as_str()
+        ),
+        (1, Some(14), Some("removed")),
+        "{a:?}"
+    );
+    assert_eq!(
+        ev,
+        [json!({"topic": "device_removal", "device": IDR, "status": "removed"})]
+    );
+    sim.run(&mut hub, t + 1_000);
+    let l = leaves(&sim);
+    assert_eq!(l.len(), 1, "one leave request, not the queued one too");
+    assert_eq!(l[0].0, ApsDst::Nwk(REMOTE_NWK));
+    assert_eq!(
+        l[0].1[1..10],
+        [&REMOTE.to_le_bytes()[..], &[0x00]].concat()[..],
+        "rejoin false"
+    );
+    assert!(purged(&sim, REMOTE));
+    assert_eq!(hub.take_removed(), [REMOTE]);
+
+    hub.tick(t + 3_600_000);
+    sim.run(&mut hub, t + 3_600_000);
+    assert_eq!(leaves(&sim).len(), 1);
+    assert_eq!(sent_now(&mut api, &mut hub), (vec![], vec![]));
+}
+
 /// A leave reported for a short address the device no longer has (it
 /// rejoined under a new one, the report of the old one came after) leaves
 /// it available; a leave of its current address does not. A rejoin makes

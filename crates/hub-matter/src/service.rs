@@ -36,6 +36,9 @@ pub const WINDOW_S: u16 = 900;
 pub trait Store: Send + Sync {
     fn get(&self, key: &str) -> Option<String>;
     fn set(&self, key: &str, value: Option<&str>) -> Result<(), String>;
+    /// Erases the stack's state (fabrics, ACLs, …) while the stack is not
+    /// running: `matter/reset` with the bridge off or failed.
+    fn erase_stack(&self) -> Result<(), String>;
 }
 
 /// Store keys.
@@ -207,8 +210,22 @@ impl RequestHook for MatterHook {
                         "confirm: true resets the Matter side (its fabrics, its endpoints): every controller loses the hub",
                     ));
                 }
-                s.link.reset.store(true, Ordering::SeqCst);
-                s.link.kick();
+                let running = s.enabled && s.link.status.lock().unwrap().state != "failed";
+                if running {
+                    s.link.reset.store(true, Ordering::SeqCst);
+                    s.link.kick();
+                } else {
+                    // No Matter thread to ask: the stored state is erased
+                    // here, and the next start begins uncommissioned with
+                    // new endpoint IDs.
+                    s.store
+                        .erase_stack()
+                        .and_then(|()| s.store.set(key::EPMAP, None))
+                        .map_err(|e| ApiError::new("internal_error", e))?;
+                    warn!(
+                        "matter: the Matter side's stored state erased (the bridge is not running)"
+                    );
+                }
                 Ok(json!({"reset": true}))
             }
             "matter/config/set" => {

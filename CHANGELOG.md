@@ -10,6 +10,54 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **EZSP 19** (EmberZNet 9.1, Simplicity SDK 2026.6: SONOFF's Dongle Max
+  MG24 image 9.1.0) is a supported version: the host asks for 19 first,
+  and the simulator runs it through the session, the requests, backup and
+  restore. Its frames were compared against bellows' and
+  zigbee-herdsman's EZSP 19 support (`docs/ezsp-backend.md`, "Versions"),
+  and the hub ran on SONOFF's 9.1.0 on a Dongle Max.
+- **Dongle Max: SONOFF's EmberZNet 9.1.0 online.** Settings › Zigbee
+  radio firmware offers SONOFF's current MG24 NCP (9.1.0, EZSP 19,
+  115 200 Bd), downloaded by the browser from SONOFF's OTA server and taken
+  only with its pinned length and SHA-256; SONOFF's 460 800 and 921 600 Bd
+  builds are named when uploaded (`docs/dongle-max.md`, "Online install of
+  SONOFF's EmberZNet").
+- **EZSP: the NCP's UART rate is found.** An EmberZNet NCP that gives no
+  RSTACK at the rate the session starts at is tried at the rate kept last,
+  the board's, 115 200, 230 400, 460 800 and 921 600 Bd (one short reset
+  each, ~5 s); the rate that answers is kept (gateways: NVS
+  `zrh/ezsp_baud`) and shown as "NCP link". The Dongle Max's boot
+  detection probes EZSP the same way, so SONOFF's 460 800 / 921 600 Bd
+  MG24 builds run (`docs/ezsp-backend.md`, "Line rate"). Nothing changes
+  while the NCP answers at its rate.
+- **Dongle Max: the `files` claim takes SONOFF's staged MG24 update.**
+  SONOFF's ESP32 firmware 2.x keeps the MG24 image it installed
+  (`/mg24_ota_file`, ~60 blocks), so the first boot's claim was refused
+  ("SONOFF's file system has 65 blocks in use, the copy holds 29") and the
+  hub ran with its data in RAM. Blocks beyond `stock_copy`'s 29 now go into
+  up to 128 free blocks at the end of `ota_store` (the Zigbee OTA image
+  store is that much smaller while claimed); the return to stock writes
+  them back as well (`docs/dongle-max.md`, "The claim"). A unit whose
+  first boot refused for this reason claims at its next boot.
+- **Matter bridge on Linux** (experimental, test attestation): the Linux
+  hub (`zigbee-rs-hub`: the binaries, the container image, the Home
+  Assistant add-on) has the Matter bridge of the `zrh-pr2-matter` image,
+  on by default and with every radio (ZRHP, EZSP, ZNP): the hub's Zigbee
+  devices as bridged devices in Home Assistant's Matter integration, Apple
+  Home or Google Home, commissioned on the network with the pairing code
+  or QR code of Settings › Matter. It runs on the host's LAN interface
+  (UDP 5540, `matter_port`; `matter_interface`; on OpenWrt `br-lan`,
+  never an interface named as a WAN unless configured) with its own mDNS
+  responder beside the host's on 5353, keeps its fabrics in `matter/` of
+  the data directory, and needs the host's network in a container
+  (`--network host`; the add-on's `host_network`). `matter = false` leaves
+  it out. Settings › Matter has "Turn off"/"Turn on" (the hub restarts),
+  on the ESP image too ([docs/linux.md](docs/linux.md#matter-bridge)).
+  The add-on's discovery names the hub by the host name the Supervisor
+  gives the add-on (its DNS has it), also on the host's network, and the
+  daemon also listens on the ingress port the Supervisor assigns. The web
+  UI's Matter card is only in the builds with the bridge (hub-web feature
+  `matter`): the other images' web UI is about 0.5 KB smaller.
 - **Xiaomi Mi motion sensor (RTCGQ01LM) shows motion without a
   definition**: Xiaomi descriptors leave out measurement clusters the
   devices report, so its Occupancy Sensing reports reached nothing and it
@@ -94,6 +142,22 @@ install instructions and the list of merged pull requests. A pre-release
 - **Tuya gateway and clock replies**: the hub echoes the gateway query's
   sequence so devices can stop retrying. A time request gets one reply on
   its own endpoint once the hub knows UTC, never the hub's uptime.
+- **Force remove while a removal waits**: a sleepy device that does not
+  wake up (or keeps leaving) no longer leaves its device page stuck at
+  "Removing… waiting for the device" with only Cancel: **Force remove**
+  now sits beside Cancel, as it did only after a failed removal, and on a
+  sleepy device's page beside Remove. It forgets the device at once (after
+  a confirmation); the leave request still goes out for
+  its next poll, the coordinator removes it, and the hub does not import it
+  again from the NCP's tables. `devices/remove` with `force` already did
+  this; tests now cover it on ZRHP and EZSP.
+- **`api <json>` on every board's console**: the gateways' and lite
+  images' consoles and the S3 hub's send one request of the WebSocket API
+  and print its result (a list piece by piece, never whole in RAM), as the
+  ESP32-S31's console already did. For what the web UI cannot do at the
+  moment, e.g. a stuck device:
+  `api {"type":"devices/remove","device":"zb:<ieee>","force":true}`;
+  `help` lists it.
 - **Definitions can use the units `g/m³`, `L/h`, `mm/s` and `rpm`**
   (absolute humidity, water flow rate, slide speed and motor speed in
   Zigbee2MQTT's converters): the zdef unit table gains them at the end, so
@@ -212,6 +276,42 @@ install instructions and the list of merged pull requests. A pre-release
   (the base of the current images; from Docker's official mirror on Amazon
   ECR Public), and its builds no longer pull from Docker Hub, whose
   anonymous rate limits failed them. The image's content is unchanged.
+- **The updater is updated over the air** (the safeboot layouts: the
+  lite edition's boards, the SONOFF Zigbee Bridge Pro, the AVATTO GW90-TI,
+  the eWeLink ZB-GW03, the HMG-01 Plus, the Egony S3-MG21, the Thread BR
+  board, the ZBBridge-PR2): Settings › Firmware › Upload firmware file
+  with the release's updater file (`zrh-safeboot-…`) has the running,
+  confirmed hub rewrite its updater (`factory`), without USB; the
+  updater's line there says what its trust or state asks for
+  (`firmware/status` `trust.note`). The 0.5.0 interim table's note on how
+  one USB install moves the board to the updater layout now comes from
+  the hub (`hub/system` `firmware.note`), not from the page. So boards
+  with an old updater (0.1.x without release keys, 0.2.0 that holds the
+  whole manifest in RAM) move to the current one. Only the updater file of
+  a signed release for this board is taken: its release statement must
+  verify with the hub's own release keys, the new updater must trust the
+  key that signed it (no keyless updater, no downgrade), and the whole
+  file is checked in a first pass before anything is erased; the second
+  pass writes it, the first sector last, and reads it back. The bootloader,
+  the partition table and `otadata` are never written, so the hub keeps
+  booting through a power cut; an install cut short leaves the updater
+  `broken` (`firmware/status` `updater`), and until it is installed again
+  the hub refuses app updates and nothing starts the updater
+  ([docs/safeboot.md](docs/safeboot.md#updating-the-updater)); the S3's
+  crash loop then waits ever longer (10 minutes to 4 hours, the S3's USB
+  on USB-Serial-JTAG for esptool) between starts of the hub, whose API can
+  install the updater, instead of the USB-only safe mode. API 1.14:
+  `firmware/updater/begin|chunk|end|abort` (one install at a time, named by
+  the id `begin` answers), `firmware/status` `updater`, `trust.updater`
+  `unknown` while the updater is being installed or broken, the error
+  `updater_broken` of `firmware/safeboot`.
+- **eWeLink ZB-GW03 (`zrh-gw03`) and Egony S3 + MG21 (`zrh-s3-mg21`):
+  crash reports without the panic's file and line.** These two images are
+  built without panic locations (`-Zlocation-detail=none`, about 53 and
+  56 KB; as the other constrained images, below) to keep their app slots'
+  reserve (128 and 64 KiB) free with the updater's own install; the backtrace and the release's ELF archive
+  still locate a panic ([docs/zb-gw03.md](docs/zb-gw03.md),
+  [docs/egony-s3-mg21.md](docs/egony-s3-mg21.md#size)).
 - **The WebSocket API has a machine-readable schema**
   (`api/schema/zrh-api-1.schema.json`, JSON Schema; [docs/api.md](docs/api.md)):
   every frame, all 180 request types with their parameters, the results

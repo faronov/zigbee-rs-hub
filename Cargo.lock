@@ -2085,6 +2085,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ignore"
 version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3244,6 +3254,7 @@ dependencies = [
  "defmt",
  "either",
  "heapless",
+ "if-addrs",
  "log",
  "nix 0.31.4",
  "num",
@@ -3261,6 +3272,7 @@ dependencies = [
  "rs-matter-transport",
  "rs-matter-utils",
  "scopeguard",
+ "windows",
 ]
 
 [[package]]
@@ -3480,6 +3492,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4591657936f837386eaf2e0aae4cd7404a0a5def92d1f710478cf3c9ee158d90"
 dependencies = [
+ "async-io",
  "cfg-if",
  "defmt",
  "log",
@@ -3495,6 +3508,7 @@ dependencies = [
  "rs-matter-transport",
  "rs-matter-utils",
  "scopeguard",
+ "socket2",
 ]
 
 [[package]]
@@ -3520,6 +3534,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4305700910d4a605b1db6bf798ba0cc3972bfe25dbe8ecb519a9b00ef35b9688"
 dependencies = [
  "async-channel",
+ "async-io",
  "bitflags 2.13.2",
  "cfg-if",
  "defmt",
@@ -5076,12 +5091,17 @@ dependencies = [
 name = "zigbee-rs-hub"
 version = "0.7.1"
 dependencies = [
+ "async-io",
+ "critical-section",
+ "embassy-time",
+ "embassy-time-queue-utils",
  "hub-app",
  "hub-coord",
  "hub-devices",
  "hub-ezsp",
  "hub-host",
  "hub-link",
+ "hub-matter",
  "hub-mqtt",
  "hub-ncp",
  "hub-store",
@@ -5089,8 +5109,11 @@ dependencies = [
  "hub-znp",
  "libc",
  "log",
+ "rand 0.10.4",
+ "rs-matter",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "toml",
  "tungstenite",
 ]
@@ -5140,6 +5163,7 @@ dependencies = [
 name = "zrh-espapp"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "embedded-svc",
  "embuild",
  "esp-idf-svc",

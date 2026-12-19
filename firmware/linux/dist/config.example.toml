@@ -44,3 +44,11 @@ reset = "none"
 # log_level = "info"
 # ota_store_mb = 4
 # wifi_channel = 6
+
+# The Matter bridge (docs/matter-bridge.md): the hub's devices in Matter
+# controllers (Home Assistant, Apple Home, Google Home), commissioned with
+# the setup code of Settings › Matter. On by default; UDP matter_port and
+# mDNS (5353, beside Avahi) on the host's LAN interface.
+# matter = true
+# matter_port = 5540
+# matter_interface = "eth0"

@@ -61,6 +61,13 @@ pub mod chip {
     }
 }
 
+/// A fixed-size C string field (an app description's version or project
+/// name, a partition label): up to its first NUL, the whole field when it
+/// has none (a torn or erased image), never beyond it.
+pub fn c_field(b: &[u8]) -> &[u8] {
+    &b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]
+}
+
 /// The flash size an image's header names, in bytes (`None`: a code
 /// esptool does not write).
 pub fn flash_size_bytes(code: u8) -> Option<u32> {
@@ -345,6 +352,13 @@ pub mod partitions {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_c_field_ends_at_its_nul_or_its_size() {
+        assert_eq!(c_field(b"zrh-safeboot-0.2.1\0\xff\xff"), b"zrh-safeboot-0.2.1");
+        assert_eq!(c_field(&[0xFF; 32]).len(), 32);
+        assert_eq!(c_field(b""), b"");
+    }
     use std::vec::Vec;
 
     /// A synthetic app image head: chip, flash size code, version, project.

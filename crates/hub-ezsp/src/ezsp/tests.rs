@@ -3,7 +3,7 @@ use super::frame::{self, CallbackType, HeaderError, ResponseFlags};
 use super::version::{MAX_VERIFIED_VERSION, StackVersion};
 use super::*;
 
-const VERIFIED: [u8; 10] = [8, 9, 10, 11, 12, 13, 14, 16, 17, 18];
+const VERIFIED: [u8; 11] = [8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19];
 
 fn v(n: u8) -> EzspVersion {
     EzspVersion::new(n)
@@ -1349,12 +1349,12 @@ fn version_policy() {
     assert_eq!(p.check(15), Err(VersionError::Unverified { ncp: 15 }));
     assert_eq!(
         p.check(MAX_VERIFIED_VERSION + 1),
-        Err(VersionError::Unverified { ncp: 19 })
+        Err(VersionError::Unverified { ncp: 20 })
     );
     let open = VersionPolicy {
         accept_unverified: true,
     };
-    assert_eq!(open.check(19), Ok(v(19)));
+    assert_eq!(open.check(20), Ok(v(20)));
     assert_eq!(open.check(7), Err(VersionError::TooOld { ncp: 7 }));
     assert!(!v(13).uses_sl_status() && !v(13).wide_message_tag() && !v(13).alias_fields());
     assert!(v(12).legacy_keys() && !v(13).legacy_keys());
@@ -1365,6 +1365,7 @@ fn version_policy() {
     assert!(
         v(13).is_hardware_verified()
             && v(9).is_hardware_verified()
+            && v(19).is_hardware_verified()
             && !v(8).is_hardware_verified()
             && !v(12).is_hardware_verified()
     );

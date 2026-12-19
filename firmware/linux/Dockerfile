@@ -42,5 +42,8 @@ RUN install -d -m 0700 -o 1000 -g 1000 /data
 
 ENV ZRH_DATA_DIR=/data
 VOLUME /data
-EXPOSE 8080
+# 8080: the web UI and the API. The Matter bridge (UDP 5540 and mDNS on
+# 5353) needs the host's network (`--network host`, the add-on's
+# host_network): its multicast does not cross Docker's bridge.
+EXPOSE 8080 5540/udp
 ENTRYPOINT ["/usr/bin/zigbee-rs-hub"]

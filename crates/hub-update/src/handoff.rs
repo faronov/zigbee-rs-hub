@@ -51,6 +51,14 @@ pub mod nvs {
     /// has run healthy. The updater's idle exit waits longer for each
     /// ([`super::idle_exit_after_s`]); quick resets do not count.
     pub const FAILS: &str = "fails";
+    /// An install of the updater itself under way ([`crate::factory::Record`]):
+    /// stored before the hub erases anything of `factory`, removed once the
+    /// new updater read back whole; one left at boot is checked against
+    /// `factory` ([`crate::factory::boot_check`]). Kept in two keys,
+    /// this and [`UPDATER2`], alternately ([`crate::factory::Records`]).
+    pub const UPDATER: &str = "j0";
+    /// The second key of the install's record ([`UPDATER`]).
+    pub const UPDATER2: &str = "j1";
 }
 
 /// The updater's HTTP endpoints (port 80, as the hub's).
@@ -87,6 +95,40 @@ pub fn idle_exit_after_s(fails: u8) -> u32 {
     let doubled = u64::from(IDLE_EXIT_S) << u32::from(fails.saturating_sub(1).min(16));
     doubled.min(u64::from(IDLE_EXIT_MAX_S)) as u32
 }
+/// The first recovery wait of a hub whose crash loop cannot go to its
+/// updater (broken, or being installed): [`after_crash`].
+pub const RECOVERY_WAIT_S: u32 = 600;
+
+/// What a boot after a crash does on the safeboot layout ([`after_crash`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterCrash {
+    /// Start the hub again (the crash may not repeat).
+    Restart,
+    /// A crash loop: the updater (it boots the hub again ever more rarely).
+    Updater,
+    /// A crash loop with the updater broken: start nothing that crashed for
+    /// this many seconds (on the S3 the USB-Serial-JTAG port stays up for
+    /// esptool and the console), then the hub again. Each wait in a row is
+    /// twice the last.
+    Wait(u32),
+}
+
+/// The plan after a crash: `streak` crashes in a row (this one included),
+/// `max` restarts allowed before the loop counts, `updater_ok` (it may be
+/// started), `waits` recovery waits in a row before. A broken updater thus
+/// bounds the starts that crash: `max + 1` per wait, the waits growing from
+/// [`RECOVERY_WAIT_S`] to [`IDLE_EXIT_MAX_S`] (about 6 a day at most).
+pub fn after_crash(streak: u32, max: u32, updater_ok: bool, waits: u32) -> AfterCrash {
+    if streak <= max {
+        AfterCrash::Restart
+    } else if updater_ok {
+        AfterCrash::Updater
+    } else {
+        let s = u64::from(RECOVERY_WAIT_S) << waits.min(16);
+        AfterCrash::Wait(s.min(u64::from(IDLE_EXIT_MAX_S)) as u32)
+    }
+}
+
 /// The updater installs the last good release this long after it found
 /// an image that never confirmed itself, unless a client acts first.
 pub const REINSTALL_AFTER_S: u32 = 120;
@@ -137,7 +179,7 @@ impl Good {
 }
 
 /// `k=v` pairs separated by `;`, after a `v1` field.
-fn pairs(s: &str) -> Result<impl Iterator<Item = (&str, &str)>, String> {
+pub(crate) fn pairs(s: &str) -> Result<impl Iterator<Item = (&str, &str)>, String> {
     let mut it = s.split(';');
     if it.next() != Some("v1") {
         return Err(format!("not a v1 record: {s:?}"));
@@ -145,7 +187,7 @@ fn pairs(s: &str) -> Result<impl Iterator<Item = (&str, &str)>, String> {
     Ok(it.filter_map(|p| p.split_once('=')))
 }
 
-fn clean(v: &str) -> Result<&str, String> {
+pub(crate) fn clean(v: &str) -> Result<&str, String> {
     if v.contains([';', '=']) {
         Err(format!("{v:?} holds ; or ="))
     } else {
@@ -474,6 +516,20 @@ pub fn hand_over<A: Armed>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_crash_loop_with_a_broken_updater_waits_ever_longer() {
+        use super::{AfterCrash::*, IDLE_EXIT_MAX_S, RECOVERY_WAIT_S, after_crash};
+        assert_eq!(after_crash(1, 3, false, 0), Restart);
+        assert_eq!(after_crash(3, 3, false, 5), Restart);
+        assert_eq!(after_crash(4, 3, true, 0), Updater);
+        // Broken: no endless restarts, waits from 10 minutes doubling to 4 hours.
+        assert_eq!(after_crash(4, 3, false, 0), Wait(RECOVERY_WAIT_S));
+        assert_eq!(after_crash(4, 3, false, 1), Wait(2 * RECOVERY_WAIT_S));
+        assert_eq!(after_crash(4, 3, false, 4), Wait(16 * RECOVERY_WAIT_S));
+        assert_eq!(after_crash(4, 3, false, 5), Wait(IDLE_EXIT_MAX_S));
+        assert_eq!(after_crash(9, 3, false, 40), Wait(IDLE_EXIT_MAX_S));
+    }
+
     use super::*;
 
     fn online(tag: &str) -> Request {

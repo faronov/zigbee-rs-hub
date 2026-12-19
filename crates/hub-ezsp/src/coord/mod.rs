@@ -383,6 +383,41 @@ pub struct EzspOptions {
     /// bringing it up). `None`: every session calls `networkInit` (the
     /// hub's backends always set one: `hub_app::Backend::ezsp`).
     pub network_gate: Option<Arc<dyn NetworkGate>>,
+    /// Other UART rates to try, in order, when the NCP gives no RSTACK at
+    /// [`baud`](Self::baud) (an EmberZNet image built for another rate):
+    /// each with one short reset ([`RATE_PROBE_RSTACK_MS`]) after the
+    /// session's own start failed. Needs [`line_rate`](Self::line_rate);
+    /// empty: the rate is fixed.
+    pub rates: Vec<u32>,
+    /// Switches the UART's rate for [`rates`](Self::rates) and keeps the
+    /// one an NCP answered at.
+    pub line_rate: Option<Arc<dyn LineRate>>,
+}
+
+/// One RSTACK wait per probed rate: EmberZNet answers an RST after its
+/// reboot, ~1.1 s on the Dongle Max's MG24.
+pub const RATE_PROBE_RSTACK_MS: u32 = 1600;
+
+/// The UART rate of the NCP's port ([`EzspOptions::line_rate`]).
+pub trait LineRate: Send + Sync + std::fmt::Debug {
+    /// Switches the port to `baud`; `false`: not possible.
+    fn set(&self, baud: u32) -> bool;
+    /// A session came up at `baud`, another rate than the configured one
+    /// (or the last one found): keep it for the next start.
+    fn found(&self, baud: u32);
+}
+
+/// The rates an EZSP UART is tried at: `first` (the stored or configured
+/// one), then the board's `configured` rate, then the usual EmberZNet
+/// NCP builds (115 200, 230 400, 460 800, 921 600), each once.
+pub fn candidate_rates(first: u32, configured: u32) -> Vec<u32> {
+    let mut v = Vec::new();
+    for r in [first, configured, 115_200, 230_400, 460_800, 921_600] {
+        if r != 0 && !v.contains(&r) {
+            v.push(r);
+        }
+    }
+    v
 }
 
 /// Whether a session brings up the network stored on the NCP
@@ -508,6 +543,8 @@ impl Default for EzspOptions {
             watchdog_store: None,
             remote: None,
             network_gate: None,
+            rates: Vec::new(),
+            line_rate: None,
         }
     }
 }

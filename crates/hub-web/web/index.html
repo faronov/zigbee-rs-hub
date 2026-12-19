@@ -230,10 +230,12 @@ progress{width:12em}
 <div class="row"><label>Base topic <input id="mqb" size="12"></label><label>Keepalive <input id="mqk" type="number" class="num"> s</label><label>QoS <select id="mqq"><option>0</option><option>1</option></select></label></div>
 <div class="row"><label><input type="checkbox" id="mqd"> HA discovery, prefix</label><input id="mqx" size="12"><label><input type="checkbox" id="mqr"> Retain states</label><label><input type="checkbox" id="mqa"> Retain availability</label></div>
 <div class="row acts"><button class="p" id="mqsv">Save MQTT</button></div></section>
+<!-- matter:start -->
 <section class="card f-matter" id="mtcard"><h2>Matter</h2>
 <p class="mut">The hub's devices in Matter controllers (Home Assistant, Apple Home, Google Home) as a bridge. Add it on its network with the pairing code or the QR code. Experimental: test certificates, not certified (the controller warns; Home Assistant: turn on the Matter Server app's test-net DCL option first, Settings › Apps › Matter Server › Configuration, <code>enable_test_net_dcl</code>).</p>
 <dl class="kv" id="mts"></dl><div id="mtq" style="max-width:180px"></div>
-<div class="row acts"><button id="mto">Open pairing (15 min)</button><button id="mtr">Reset Matter…</button></div></section>
+<div class="row acts"><button id="mto">Open pairing (15 min)</button><button id="mte">Turn off</button><button id="mtr">Reset Matter…</button></div></section>
+<!-- matter:end -->
 <section class="card"><h2>Diagnostics</h2><div class="row acts"><button id="dgb">Refresh</button><button id="dgr">Reset counters</button><button id="lgb" class="f-logs">Logs</button><button id="crb" class="f-crash">Crashes</button>
 <!-- report:start -->
 <button id="rqb">Report a problem</button>
@@ -539,14 +541,16 @@ function devCard(id,f){
 // report:start
    bt("Report device support",()=>ui("rep").then(()=>rqDev(id))),
 // report:end
-   d.removal=="removing"?"":bt("Remove",()=>confirm("Remove "+(d.name||id)+"? The hub asks it to leave the network and removes it once it confirms"+(d.sleepy?", when it next wakes up":"")+".")?act("devices/remove",{device:id,wait:false}):Promise.resolve(),"d")),rmRow(d,id),dgOpen.has(id)?dg||dgPanel(id):""]:[],
+   d.removal=="removing"?"":bt("Remove",()=>confirm("Remove "+(d.name||id)+"? It is asked to leave the network and goes once it confirms"+(d.sleepy?", when it next wakes up":"")+".")?act("devices/remove",{device:id,wait:false}):Promise.resolve(),"d"),d.sleepy&&!d.removal?rmF(d,id):""),rmRow(d,id),dgOpen.has(id)?dg||dgPanel(id):""]:[],
   ...c,f&&bOpen.has(id)?bindPanel(id):"",f&&rOpen.has(id)?rp||repPanel(id):"");
 }
-// A removal (API 1.6) waits for the device's answer; failed, the device
-// stays until it is forced out (forgotten without its answer) or kept.
-function rmRow(d,id){const r=(t,...b)=>el("div",{class:"row acts"},t,...b),c=x=>bt(x,()=>act("devices/remove",{device:id,cancel:true}));
- return d.removal=="removing"?r(el("span",{class:"mut"},"Removing… waiting for the device"+(d.sleepy?"; sleepy devices answer when they wake: "+WK:"")),c("Cancel")):
-  d.removal?r(el("span",{class:"warn"},"Removal failed: "+d.removal_message),bt("Force remove",()=>confirm("Forget "+(d.name||id)+" without its answer? If it stays on the network, it is asked to leave whenever it is heard.")?act("devices/remove",{device:id,force:true}):Promise.resolve(),"d"),c("Keep")):""}
+// A removal (API 1.6) waits for the device's answer; waiting or failed,
+// the device stays until it is forced out (forgotten without its answer),
+// or the removal is cancelled. A sleepy device may be forced out at once.
+function rmF(d,id){return bt("Force remove",()=>confirm("Forget "+(d.name||id)+" without its answer? If it stays on the network, it is asked to leave whenever it is heard.")?act("devices/remove",{device:id,force:true}):Promise.resolve(),"d")}
+function rmRow(d,id){const r=(t,c)=>el("div",{class:"row acts"},t,rmF(d,id),bt(c,()=>act("devices/remove",{device:id,cancel:true})));
+ return d.removal=="removing"?r(el("span",{class:"mut"},"Removing… waiting for the device"+(d.sleepy?"; sleepy devices answer when they wake: "+WK:"")),"Cancel"):
+  d.removal?r(el("span",{class:"warn"},"Removal failed: "+d.removal_message),"Keep"):""}
 onTab.devices=()=>{const p=pgId(),o=pgOn;pgOn=p;renderAll();if(p!=o)scrollTo(0,p?0:sy)};
 // Events: the last one and when (the state is its time), — before any.
 function fmt(e,s){
@@ -750,7 +754,7 @@ setInterval(()=>{if(authed)for(const id in devs){const c=document.getElementById
 // what works without the NCP: the radio's firmware update, the platform's).
 const has=f=>(hub.maintenance||[]).includes(f);
 onTab.map=()=>{if(!authed)return;if(!mapData)call("network/topology",{refresh:false}).then(drawMap).catch(()=>{});if(rtOn())rtGet()};
-onTab.settings=()=>{if(authed){renderSNet();loadTime();loadMqtt();loadMatter();loadRep();for(const k of["energy_scan","active_scan"])if(has(k)&&!(k=="energy_scan"?Object.keys(esAgg).length:asNets))call("network/job/result",{kind:k}).then(jobRes).catch(()=>{})}};
+onTab.settings=()=>{if(authed){renderSNet();loadTime();loadMqtt();self.loadMatter&&loadMatter();loadRep();for(const k of["energy_scan","active_scan"])if(has(k)&&!(k=="energy_scan"?Object.keys(esAgg).length:asNets))call("network/job/result",{kind:k}).then(jobRes).catch(()=>{})}};
 function gate(){$("#esno").classList.toggle("hide",!has("diagnostics")||has("energy_scan"));for(const e of document.querySelectorAll("[class*=f-]")){const f=[...e.classList].find(c=>c.startsWith("f-"));if(f)e.classList.toggle("hide",!has(f.slice(2)))}}
 const kv=(box,rows)=>{box.textContent="";for(const[k,v]of rows)if(v!=null&&v!==""&&v!==false)box.append(el("dt",{},k),el("dd",{},String(v)))};
 const dur=s=>s<3600?Math.round(s/60)+" min":s<86400?(s/3600).toFixed(1)+" h":(s/86400).toFixed(1)+" d";
@@ -892,10 +896,13 @@ function loadMqtt(){if(has("mqtt"))Promise.all([call("mqtt/config/get"),call("mq
  kv($("#mqs"),[["State",s.state+(s.retry_in_s!=null?" (retry in "+s.retry_in_s+" s)":"")],["Last error",s.last_error],["Devices",s.devices],["Messages",s.published+" out, "+s.received+" in, "+s.dropped+" dropped, "+s.errors+" errors"]]);$("#mqah").classList.toggle("hide",!!c.username||!/authori|user name/.test(s.last_error))}).catch(()=>{})}
 $("#mqsv").onclick=e=>{const p={};for(const k in mqF){const f=mqF[k],v=$("#"+k).value.trim(),n=["port","keepalive_s","qos"].includes(f);if(!(n&&v===""))p[f]=n?+v:v}for(const k in mqB)p[mqB[k]]=$("#"+k).checked;if($("#mqw").value)p.password=$("#mqw").value;
  busy(e.target,act("mqtt/config/set",p).then(()=>{toast("MQTT settings saved");setTimeout(loadMqtt,1500)})).catch(()=>{})};
+// matter:start
 // Matter bridge (matter-bridge images): its state, pairing code and QR code.
-function loadMatter(){if(has("matter"))Promise.all([call("matter/status"),call("matter/pairing")]).then(([s,p])=>{kv($("#mts"),[["State",s.state],["Controllers",s.fabrics],["Devices",s.devices+" on "+s.endpoints+" endpoints"],["Pairing code",p.manual_code],["QR",p.qr_code]]);$("#mtq").innerHTML=p.qr_svg||""}).catch(()=>{})}
+function loadMatter(){if(has("matter"))Promise.all([call("matter/status"),call("matter/pairing")]).then(([s,p])=>{mtOn=s.enabled;$("#mte").textContent=mtOn?"Turn off":"Turn on";kv($("#mts"),[["State",s.state],["Controllers",s.fabrics],["Devices",s.devices+" on "+s.endpoints+" endpoints"],["Pairing code",p.manual_code],["QR",p.qr_code]]);$("#mtq").innerHTML=p.qr_svg||""}).catch(()=>{})}
+let mtOn=true;$("#mte").onclick=()=>{if(confirm((mtOn?"Turn the Matter bridge off":"Turn the Matter bridge on")+"? The hub restarts to apply it."))act("matter/config/set",{enabled:!mtOn}).then(r=>r.restart_required?act("hub/reboot").then(()=>toast("Restarting…")):loadMatter()).catch(()=>{})};
 $("#mto").onclick=e=>busy(e.target,act("matter/commissioning/open").then(r=>toast("Pairing open for "+r.window_s/60+" min: "+r.manual_code))).catch(()=>{});
 $("#mtr").onclick=()=>{if(confirm("Reset Matter? Every controller loses the hub's devices; Zigbee stays as it is."))act("matter/reset",{confirm:true}).then(()=>{toast("Matter reset");setTimeout(loadMatter,3000)}).catch(()=>{})};
+// matter:end
 $("#pics").checked=picOn();$("#pics").onchange=e=>{localStorage.setItem("zrhPics",e.target.checked?"1":"0");for(const id in devs)devSet(devs[id]);renderAll();if(mapData)drawMap(mapData)};
 $("#wb").onclick=()=>{const ssid=$("#wss").value.trim();if(!ssid)return;if(!confirm("Save Wi-Fi \""+ssid+"\" and reconnect? This page loses the hub until it is on that network."))return;act("hub/wifi/set",{ssid,password:$("#wpw").value}).then(()=>toast("Wi-Fi saved, reconnecting")).catch(()=>{})};
 $("#tkb").onclick=()=>{if(!confirm("Create a new API token? Other clients (Home Assistant) need it then; this page switches to it."))return;act("hub/token/rotate").then(r=>{localStorage.setItem("zrhToken",r.token);prompt("New API token (copy it for other clients):",r.token)}).catch(()=>{})};
@@ -904,8 +911,8 @@ $("#rbb").onclick=()=>{if(confirm("Reboot the hub?"))act("hub/reboot").then(()=>
 let gfw={},gnc={},gfB=n=>({size:n});const gnChip=()=>gnc.chip||"MG24";
 const gfTrial={pending:"on trial for a minute (a reset before it confirms itself goes back)",no_rollback:"none (old bootloader: flash over USB once)"};
 // Without firmware/* (hub/system firmware.method "usb"): why, and the check for a newer release still runs.
-const gfNote=(f,s)=>s.mode=="linux"?"Update the hub's package or container.":f.layout=="lite-interim"?"This board still has the 0.5.0 layout, without the updater, so the hub cannot update itself yet. One USB install of 0.6.0 or later with the web flasher moves it to the updater layout (back up first: that install erases the hub's settings); from then on updates come from here or Home Assistant, without USB. The "+f.reserved_kib+" KiB before the app are kept free for that updater.":"This firmware is updated over USB, with the web flasher.";
-function loadFw(){$("#gfn").textContent="";$("#gfc").classList.toggle("hide",!has("firmware"));if(!has("firmware"))return call("hub/system").then(s=>{const f=gfw=s.firmware||{};kv($("#gfw"),[["Running",f.version||s.version]]);$("#gfn").textContent=gfNote(f,s);$("#gfc").classList.toggle("hide",!f.board)}).catch(()=>{});call("firmware/status").then(f=>{gfw=f;const t=f.trust||{};kv($("#gfw"),f.method=="safeboot"?[["Running",f.version],["Updater",f.safeboot+(t.updater=="keyed"?", release keys "+t.updater_keys.join(", "):": no release key, installs releases unchecked; reflash it over USB (web flasher update)")],["Last good",f.last_good&&f.last_good+(f.last_good_board?" ("+f.last_good_board+")":"")],["Last update",f.last_update],["Rollback",gfTrial[f.trial]]]:[["Running",f.version+" ("+f.running+")"],["Update writes",f.target+(f.target_holds?", now "+f.target_holds:"")],["Rollback",gfTrial[f.trial]],["Busy",f.busy],["Written",f.ready_version&&f.ready_version+" ("+f.ready_authenticity+"): reboot to start it"]]);
+const gfNote=(f,s)=>f.note||(s.mode=="linux"?"Update the hub's package or container.":"This firmware is updated over USB, with the web flasher.");
+function loadFw(){$("#gfn").textContent="";$("#gfc").classList.toggle("hide",!has("firmware"));if(!has("firmware"))return call("hub/system").then(s=>{const f=gfw=s.firmware||{};kv($("#gfw"),[["Running",f.version||s.version]]);$("#gfn").textContent=gfNote(f,s);$("#gfc").classList.toggle("hide",!f.board)}).catch(()=>{});call("firmware/status").then(f=>{gfw=f;const t=f.trust||{};kv($("#gfw"),f.method=="safeboot"?[["Running",f.version],["Updater",(f.safeboot||"")+(t.updater=="keyed"?", release keys "+t.updater_keys.join(", "):": "+t.note)],["Last good",f.last_good&&f.last_good+(f.last_good_board?" ("+f.last_good_board+")":"")],["Last update",f.last_update],["Rollback",gfTrial[f.trial]]]:[["Running",f.version+" ("+f.running+")"],["Update writes",f.target+(f.target_holds?", now "+f.target_holds:"")],["Rollback",gfTrial[f.trial]],["Busy",f.busy],["Written",f.ready_version&&f.ready_version+" ("+f.ready_authenticity+"): reboot to start it"]]);
 // gateway:start
  $("#gfl").classList.toggle("hide",!f.replaces_stock);
 // gateway:end
@@ -972,15 +979,20 @@ $("#gnn").onclick=e=>{const o=gnPick(gnc.online)[0],p=$("#gnp"),f=o.url.split("/
  busy(e.target,(p.textContent="downloading",fetch(o.url)).then(r=>{if(!r.ok)throw Error(f+": HTTP "+r.status);return r.arrayBuffer()}).then(b=>{const u=new Uint8Array(b);if(u.length!=o.size)throw Error(f+": "+u.length+" B, pinned "+o.size);return gnOn(u,o)})
   .then(r=>{r&&toast(r.note);loadNcp()})).catch(x=>{p.textContent="";toast(x.message)})};
 $("#gnr").onclick=e=>{if(confirm("Put the network kept before the update onto the NCP?"))busy(e.target,act("ncp/update/restore",{confirm:true}).then(()=>setTimeout(loadNcp,3000))).catch(()=>{})};
-async function gfUp(u,sha256,release){const p=$("#gfp");await call("firmware/begin",Object.assign(gfB(u.length),{sha256,release}));
- for(let at=0;at<u.length;at+=4096){await call("firmware/chunk",{offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}
- const r=await call("firmware/end");p.textContent="";toast(r.version+" written, rebooting");return act("hub/reboot")}
+// m: the updater's own install (firmware/updater/*, docs/safeboot.md): two passes (verify, write) under begin's id.
+async function gfUp(u,sha256,release,m){const p=$("#gfp"),q=m||"firmware/",{install}=await call(q+"begin",Object.assign(gfB(u.length),{sha256,release}));let r;
+ do for(let at=0;at<u.length;at+=4096){await call(q+"chunk",{install,offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}while((r=await call(q+"end",{install})).pass);
+ p.textContent="";if(m)return loadFw();toast(r.version+" written, rebooting");return act("hub/reboot")}
 $("#gfb").onclick=e=>{const f=$("#gff").files[0];if(!f)return;
 // gateway:start
  if(gfw.replaces_stock&&!$("#gfs").checked)return toast("This update replaces SONOFF's firmware: tick the box first");
 // gateway:end
  // A whole-flash (merged) image: only its app goes up.
- if(confirm("Update the hub with "+f.name+" and reboot into it?"))busy(e.target,f.arrayBuffer().then(b=>{const u=new Uint8Array(b),m=unmerge(u),a=m?m.app:u;return gfw.method=="safeboot"?sbRun({for:"upload"},new Blob([a])):gfUp(a)})).catch(gfErr)};
+ // A release's updater file (zrh-safeboot-*.bin): the running hub installs it, its statement from releases.json (none:
+ // the hub refuses it).
+ const s=gfw.updater&&/safeboot/.test(f.name);
+ if(confirm(s?"Rewrite the hub's updater with "+f.name+"? Keep this page open.":"Update the hub with "+f.name+" and reboot into it?"))busy(e.target,f.arrayBuffer().then(b=>{const u=new Uint8Array(b),m=unmerge(u),a=m?m.app:u;
+  return s?fetch(REL+"releases.json",{cache:"no-store"}).then(r=>r.json()).then(d=>{const o=relFind(d,"zigbee-rs-hub",gfw.board,u.length)||{f:{}};return gfUp(u,o.f.sha256,o.release,"firmware/updater/")}):gfw.method=="safeboot"?sbRun({for:"upload"},new Blob([a])):gfUp(a)})).catch(gfErr)};
 const gfErr=x=>{$("#gfp").textContent="";toast(x.message)},sleep=ms=>new Promise(r=>setTimeout(r,ms));
 // The safeboot layout (docs/safeboot.md): the hub reboots into its updater, which takes the upload (or downloads the
 // signed release) on the same address; this page follows the updater's status until the hub is back, then reloads.
@@ -996,7 +1008,8 @@ async function sbRun(req,file){const say=t=>$("#gfp").textContent=t;await act("f
 const REL="https://faronov.github.io/zigbee-rs/flasher/",verOf=v=>(/\d+\.\d+\.\d+[^\s)]*/.exec(v||"")||[""])[0],
  newer=(a,b)=>{const n=v=>v.split("-")[0].split(".").map(Number),x=n(a),y=n(b);for(let i=0;i<3;i++)if(x[i]!=y[i])return x[i]>y[i];return!a.includes("-")&&b.includes("-")};
 let rel={};
-function relFind(d,prod,board){const p=d.products.find(p=>p.product==prod);for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),f=b&&b.files.find(f=>f.role=="app");if(f)return{tag:r.tag,v:r.version,f,url:REL+(f.site||"releases/"+r.tag+"/"+f.name),release:f.statement&&{statement:f.statement,signature:f.statement_signature}}}}
+// n: the size of the board's updater file (role safeboot) instead of its app.
+function relFind(d,prod,board,n){const p=d.products.find(p=>p.product==prod);for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),f=b&&b.files.find(f=>n?f.role=="safeboot"&&f.size==n:f.role=="app");if(f)return{tag:r.tag,v:r.version,f,url:REL+(f.site||"releases/"+r.tag+"/"+f.name),release:f.statement&&{statement:f.statement,signature:f.statement_signature}}}}
 // A board's in-band update file in releases.json: downloadable by this browser only where the mirror has it (site).
 function relFw(d,board){const p=d.products.find(p=>p.product=="zrhp-ncp");for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),w=b&&b.fw_update;if(w)return{tag:r.tag,v:r.version,f:w.file,url:w.site&&REL+w.site,release:w.statement&&{statement:w.statement,signature:w.statement_signature}}}}
 const relBytes=o=>fetch(o.url).then(r=>r.arrayBuffer()).then(b=>{if(b.byteLength!=o.f.size)throw Error(o.f.name+": "+b.byteLength+" B, the release says "+o.f.size);return new Uint8Array(b)});

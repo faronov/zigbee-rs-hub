@@ -341,6 +341,15 @@ UDP-сокет, группа присоединяется на интерфей�
 страницы самого хаба ([«Настройка без сети»](setup.ru.md#настройка-без-сети)): из
 другой подсети или VLAN читайте токен в консоли.
 
+**API в консоли.** `api <json>` отправляет один запрос WebSocket API
+([device-support 14](device-support.ru.md)) в доверенной сессии и печатает
+кадр его результата, список — по частям; строка — не больше 255 символов.
+Так можно сделать то, что веб-интерфейс сейчас не может, например удалить
+зависшее устройство: `api {"type":"devices/list"}` показывает ID, затем
+`api {"type":"devices/remove","device":"zb:<ieee>","force":true}` сразу
+его удаляет. Команда есть в консоли всех шлюзов и хаба на S3 (у ESP32-S31
+своя, [esp32-s31.ru.md](esp32-s31.ru.md)).
+
 **Improv Serial.** Консоль отвечает по Improv Serial (115 200 Бд, порт
 CH340C): *Connect to Wi-Fi* в веб-прошивальщике сразу после установки по USB
 сохраняет учётные данные; затем станция стартует, как описано выше.
@@ -898,4 +907,4 @@ ESP32, в `factory`), как на S3 платы Thread BR ([safeboot.md](safeboo
 | Слот updater | `factory` по 0x10000, 896 KiB (`zrh-safeboot` для платы lite: [Размер](#размер); CI падает при превышении слота) |
 | Сохраняют оба | `nvs` (пространство имён `zrh`: `wifi_ssid`, `wifi_pass`, `api_token`, `eth`, `wifi`, `board`; `sb` хаба), `hubdata` (updater никогда не пишет) |
 | Нет в updater | MQTT, API хаба, NCP (радио продолжает работать на своей прошивке; хаб забирает его обратно после обновления) |
-| На временной таблице 0.5.0 | updater нет: нет `firmware/*`, обновления только по USB (или переход на таблицу safeboot, [hmg01-plus.md](hmg01-plus.ru.md#с-временной-таблицы-050)); `hub/system` `firmware` {`method`: `usb`, `layout`: `lite-interim`, `reserved_kib`: 896}, и **Settings › Firmware** в веб-интерфейсе об этом говорит: одна установка по USB релиза с updater переводит плату на таблицу safeboot, после чего обновления приходят из веб-интерфейса или Home Assistant без USB; 896 KiB пустого места перед приложением (0x10000–0xF0000) — место для этого updater. Вызовов OTA там нет (нет `otadata`: ESP-IDF писал бы `not found otadata`) |
+| На временной таблице 0.5.0 | updater нет: нет `firmware/*`, обновления только по USB (или переход на таблицу safeboot, [hmg01-plus.md](hmg01-plus.ru.md#с-временной-таблицы-050)); `hub/system` `firmware` {`method`: `usb`, `layout`: `lite-interim`, `reserved_kib`: 896, API 1.14 `note`}, и **Settings › Firmware** в веб-интерфейсе показывает эту заметку: одна установка по USB релиза с updater переводит плату на таблицу safeboot, после чего обновления приходят из веб-интерфейса или Home Assistant без USB; 896 KiB пустого места перед приложением (0x10000–0xF0000) — место для этого updater. Вызовов OTA там нет (нет `otadata`: ESP-IDF писал бы `not found otadata`) |

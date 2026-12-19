@@ -154,6 +154,30 @@ def real() -> dict:
     return json.loads(api_schema.SCHEMA.read_text())
 
 
+class UpdaterInstallFramesTest(unittest.TestCase):
+    """firmware/updater/* (API 1.14) on the generated schema: what the firmware requires is required."""
+
+    def test_begin_chunk_end_abort_need_their_fields(self):
+        rel = {"statement": "zigbee-rs-release-image 1\n", "signature": {"alg": "ed25519", "key_id": "00", "signature": "AA=="}}
+        ok = [
+            {"id": 1, "type": "firmware/updater/begin", "size": 876336, "sha256": "ab" * 32, "release": rel},
+            {"id": 2, "type": "firmware/updater/chunk", "install": 3, "offset": 0, "data": "AAAA"},
+            {"id": 3, "type": "firmware/updater/end", "install": 3},
+            {"id": 4, "type": "firmware/updater/abort", "install": 3},
+        ]
+        bad = [
+            {"id": 5, "type": "firmware/updater/begin", "size": 876336},
+            {"id": 6, "type": "firmware/updater/begin", "release": rel},
+            {"id": 7, "type": "firmware/updater/begin", "size": 1, "release": {"statement": "x"}},
+            {"id": 8, "type": "firmware/updater/chunk", "offset": 0, "data": "AAAA"},
+            {"id": 9, "type": "firmware/updater/chunk", "install": 3, "data": "AAAA"},
+            {"id": 10, "type": "firmware/updater/end"},
+            {"id": 11, "type": "firmware/updater/abort"},
+        ]
+        frames = [("send", f) for f in ok] + [("invalid", f) for f in bad]
+        self.assertEqual(api_schema.validate_session(real(), frames), [])
+
+
 class CompatNarrowingTest(unittest.TestCase):
     """Narrowings of what clients send, widenings of what the hub sends,
     on the generated schema (its `$ref`s and alternatives)."""

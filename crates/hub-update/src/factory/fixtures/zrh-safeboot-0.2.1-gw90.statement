@@ -1,0 +1,8 @@
+zigbee-rs-release-image 1
+repository faronov/zigbee-rs-hub
+tag hub-v0.7.1
+board avatto-gw90
+role safeboot
+name zrh-safeboot-0.2.1-gw90.bin
+size 876336
+sha256 609a3b7ce895689e029dc9cd51427a10a6eafe55f320940b5e8c44e600473a0c

@@ -1,5 +1,5 @@
 [English](api.md) | **Русский**
-<!-- source: api.md sha256:7dd47a5c798e -->
+<!-- source: api.md sha256:e4cea3290834 -->
 
 # WebSocket API: схема и версии
 
@@ -19,8 +19,8 @@ JSON Schema (2020-12) всех кадров в обе стороны. Её `x-ap
 | Часть | `$defs` | Описывает |
 |---|---|---|
 | Кадры | `frames/<type>`, `client_frame`, `server_frame` | `auth`; `auth_required`, `auth_ok`, `auth_invalid`, `result`, `event`, `job_result`, `ota/block_needed` |
-| Запросы | `request`, `requests/<type>` | все типы запросов, которые обрабатывает хаб (180 в 1.12), с параметрами; `x-provider`: `engine` (типизированный разбор hub-devices), `app`, `platform` (хуки прошивки: `firmware/safeboot`, `storage/*`, прошивальщики NCP шлюзов), `preauth` (`hub/link/start`) |
-| Результаты | `results/<type>`, `job_results/<kind>` | `result` запросов, которые читают клиенты (31 в 1.12: `hub/info`, `network/info`, списки устройств, сущностей и состояний, `subscribe`, запросы состояния, …), и задачи карты сети |
+| Запросы | `request`, `requests/<type>` | все типы запросов, которые обрабатывает хаб (184 в 1.14), с параметрами; `x-provider`: `engine` (типизированный разбор hub-devices), `app`, `platform` (хуки прошивки: `firmware/safeboot`, `firmware/updater/*`, `storage/*`, прошивальщики NCP шлюзов), `preauth` (`hub/link/start`) |
+| Результаты | `results/<type>`, `job_results/<kind>` | `result` запросов, которые читают клиенты (32 в 1.14: `hub/info`, `network/info`, списки устройств, сущностей и состояний, `subscribe`, запросы состояния, …), и задачи карты сети |
 | События | `event_body`, `events/<topic>` | снимок и дельты (22 темы); `x-topic` — тема подписки, в которой приходит событие |
 | Записи | `device`, `entity`, `state`, `network`, `group`, `error` | общие для результатов и событий |
 | Темы | `topic`, `x-topics` | темы подписки и функция сборки, которая нужна теме (`frames`: расширенные образы) |

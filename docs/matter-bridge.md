@@ -22,16 +22,21 @@ product in a Google Home Developer Console project
 vendor ID, a DAC chain from a PAA, a certification declaration and CSA
 certification.
 
+**On Linux** the bridge is in the daemon `zigbee-rs-hub` (static binaries,
+container image, Home Assistant add-on), **on by default**, with every
+backend (ZRHP, EZSP, ZNP): [On Linux](#on-linux) and
+[linux.md](linux.md#matter-bridge).
+
 | | |
 |---|---|
-| Board | SONOFF ZBBridge-PR2 (ESP32-S3, 16 MB flash, 8 MB octal PSRAM) |
+| Board | SONOFF ZBBridge-PR2 (ESP32-S3, 16 MB flash, 8 MB octal PSRAM); the Linux daemon (x86_64, aarch64, armv7, mips, mipsel) |
 | Image | `zrh-pr2-matter` (app version `zrh-pr2-matter-<version>`, release board id `sonoff-zbbridge-pr2-matter`): `tools/build-hub-firmware.sh --layout pr2-matter` → `target-pr2-matter/` (feature `matter-bridge`, `firmware/hub/sdkconfig.matter`) |
 | Stack | [rs-matter](https://github.com/project-chip/rs-matter) 0.5.1 (its stack, rs-matter-stack 0.5.1, as `rs_matter::stack`) + rs-matter-espidf 0.2.0 (the NVS store) (Rust, Apache-2.0), Matter 1.6 data model revisions |
-| Crate | `crates/hub-matter` (host-testable), firmware glue `firmware/hub/src/matter.rs` |
+| Crate | `crates/hub-matter` (host-testable), firmware glue `firmware/hub/src/matter.rs`, Linux glue `firmware/linux/src/matter.rs` (feature `matter`) |
 | Commissioning | on the network (mDNS `_matterc._udp`), setup code + QR; BLE not in the prototype (below) |
 | API | `matter/status`, `matter/pairing`, `matter/commissioning/open`, `matter/reset`, `matter/config/set` ([device-support.md 14.13](device-support.md#1413-matter-bridge-development)) |
 | Console | `matter` (state, manual code, QR payload), `matter open` |
-| Web UI | Settings › Matter: state, controllers, pairing code, QR code, "Open pairing", "Reset Matter" |
+| Web UI | Settings › Matter: state, controllers, pairing code, QR code, "Open pairing", "Turn off"/"Turn on" (the hub restarts), "Reset Matter" |
 
 ## Installing zrh-pr2-matter
 
@@ -75,6 +80,42 @@ upload above (or a USB install); the PR2's updater takes either image
 (`zrh-pr2-` images). Only the zrh-pr2-matter image carries the Matter
 bridge: `tools/release-images.py` refuses a release whose other ELFs
 contain it, or whose zrh-pr2-matter ELF lacks it.
+
+## On Linux
+
+The same bridge (`crates/hub-matter`) in the Linux daemon
+([linux.md](linux.md#matter-bridge)), feature `matter` (in every release
+binary, the MIPS ones too), started unless the configuration says
+`matter = false`; `matter/config/set` and the web UI's "Turn off"/"Turn
+on" switch it at the next start (the web UI restarts the daemon).
+
+- **Network:** rs-matter's std support (`os`): the stack as a
+  "pre-existing Ethernet" node on the host's interfaces (rs-matter's
+  `UnixNetifs`, without loopback, Docker's bridges, veths, VPN tunnels
+  and WAN-named interfaces, the default route's first, OpenWrt's
+  `br-lan` there; or only `matter_interface`), UDP sockets on async-io
+  whose multicast leaves through that interface (`IP_MULTICAST_IF`,
+  `IPV6_MULTICAST_IF`):
+  `[::]:matter_port` (5540) dual-stack for IPv6 and IPv4, and rs-matter's
+  built-in mDNS responder on `[::]:5353` with `SO_REUSEADDR` (and
+  `SO_REUSEPORT` on macOS), beside the host's Avahi, systemd-resolved or
+  Home Assistant's zeroconf. The built-in responder, not Avahi over D-Bus:
+  it needs nothing of the host (a static musl binary, a container with the
+  host's network, OpenWrt without Avahi), and its records name the bridge
+  (a host name made of the interface's MAC address), so they never
+  conflict with the host's.
+- **Containers:** the host's network (`docker run --network host`, the
+  add-on's `host_network`): mDNS is multicast and does not cross Docker's
+  bridge network.
+- **State:** `<data dir>/matter/`: `code`, `epmap`, `enabled`, `serial`
+  (the bridge's Basic Information serial number, random) and `kv/k_<key>`
+  (the stack's blobs, as rs-matter's `DirKvBlobStore` lays them out),
+  every file replaced atomically.
+- **Logs:** rs-matter's progress (sessions, its arena) at `debug`; its
+  warnings and errors always.
+- **macOS** (a development build): mDNS over IPv6 only (no IPv4
+  multicast from an IPv6 socket there), and the application firewall
+  blocks unsigned binaries' incoming UDP: commissioning needs it allowed.
 
 ## Controllers
 
@@ -459,7 +500,8 @@ parent of unknown IEEE address).
   is not waited for.
 - The bridge bridges every device; a selection (per device "in Matter")
   is a follow-up.
-- `matter/config/set` applies at the next start.
+- `matter/config/set` applies at the next start (the web UI restarts the
+  hub).
 
 ## HIL plan
 

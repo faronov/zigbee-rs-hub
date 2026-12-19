@@ -19,8 +19,8 @@ firmware.
 | Part | `$defs` | Covers |
 |---|---|---|
 | Frames | `frames/<type>`, `client_frame`, `server_frame` | `auth`; `auth_required`, `auth_ok`, `auth_invalid`, `result`, `event`, `job_result`, `ota/block_needed` |
-| Requests | `request`, `requests/<type>` | every request type the hub handles (180 in 1.12), each with its parameters; `x-provider`: `engine` (hub-devices' typed parser), `app`, `platform` (a firmware's hooks: `firmware/safeboot`, `storage/*`, the gateways' NCP flashers), `preauth` (`hub/link/start`) |
-| Results | `results/<type>`, `job_results/<kind>` | the `result` of the requests clients read (31 in 1.12: `hub/info`, `network/info`, the device, entity and state lists, `subscribe`, the status requests, …) and of the network map job |
+| Requests | `request`, `requests/<type>` | every request type the hub handles (184 in 1.14), each with its parameters; `x-provider`: `engine` (hub-devices' typed parser), `app`, `platform` (a firmware's hooks: `firmware/safeboot`, `firmware/updater/*`, `storage/*`, the gateways' NCP flashers), `preauth` (`hub/link/start`) |
+| Results | `results/<type>`, `job_results/<kind>` | the `result` of the requests clients read (32 in 1.14: `hub/info`, `network/info`, the device, entity and state lists, `subscribe`, the status requests, …) and of the network map job |
 | Events | `event_body`, `events/<topic>` | the snapshot and the deltas (22 topics); `x-topic` names the subscription topic an event comes under |
 | Records | `device`, `entity`, `state`, `network`, `group`, `error` | shared by results and events |
 | Topics | `topic`, `x-topics` | the subscription topics, with the build feature a topic needs (`frames`: advanced images) |

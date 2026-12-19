@@ -1,11 +1,12 @@
 [English](linux.md) | **Русский**
-<!-- source: linux.md sha256:55060a30c7cd -->
+<!-- source: linux.md sha256:0be353271374 -->
 
 # zigbee-rs-hub в Linux
 
 `zigbee-rs-hub` — это приложение хаба из ESP-хабов в виде демона для Linux:
 тот же движок устройств, веб-интерфейс, WebSocket API (тот, что использует
-интеграция Home Assistant), мост MQTT, автоматизации, каталог и бэкапы, а
+интеграция Home Assistant), мост MQTT, мост Matter ([ниже](#мост-matter)),
+автоматизации, каталог и бэкапы, а
 радио подключено к локальному последовательному порту или стоит за мостом
 serial-over-TCP в локальной сети. Это один статический бинарник
 (`firmware/linux`), образ контейнера и дополнение (add-on) Home Assistant;
@@ -189,8 +190,10 @@ ModemManager`) или исключите адаптер (`ENV{ID_MM_DEVICE_IGNOR
 (не position-independent), как и userland OpenWrt (MIPS32r2: `ath79`,
 `ramips`; CI запускает их под QEMU, на роутере ещё нет). С несколькими
 устройствами демон занимает около 12 MB RAM, так что нужен роутер с 64 MB и
-больше; бинарник — около 4,6 MB, каталог данных — 1,2 MB плюс хранилище OTA
-(`ota_store_mb = 0` его отключает). В сборках MIPS нет `--radio sim`. Держите
+больше; бинарник — около 7 MB (из них 2 MB — мост Matter), каталог данных — 1,2 MB плюс хранилище OTA
+(`ota_store_mb = 0` его отключает). Мост Matter работает на `br-lan`
+(`matter_interface` — для другого LAN-моста), никогда не на WAN. В сборках MIPS нет `--radio sim`, и они
+сами не загружают каталог ([#364](https://github.com/faronov/zigbee-rs-hub/issues/364)). Держите
 каталог данных на постоянном хранилище (`/etc/zigbee-rs-hub` или USB-флешка,
 не `/tmp`) и используйте USB-адаптер последовательного порта, для которого у
 ядра есть драйвер (`kmod-usb-serial-cp210x`, `kmod-usb-serial-ch341`,
@@ -223,7 +226,9 @@ docker logs zigbee-rs-hub 2>&1 | grep "API token"
 
 TCP-радио устройство не нужно: `--radio tcp://192.168.1.30:6638`. Параметры
 можно передавать и переменными окружения (`-e ZRH_RADIO=…`). Данные лежат в
-томе (`/data`).
+томе (`/data`). Мосту Matter вместо `-p` нужна сеть хоста (`--network host`:
+его многоадресный mDNS не проходит через мостовую сеть Docker;
+[мост Matter](#мост-matter)); без неё выключите его (`-e ZRH_MATTER=false`).
 
 **Пользователь и права на устройство.** Без `--user` контейнер работает от
 root (как и дополнение Home Assistant); `--user 1000:1000` запускает хаб от
@@ -258,11 +263,61 @@ OS). Новый именованный том получает `/data` обра�
   (faronov/ha-zigbee-rs-hub#7) добавляет его после одного подтверждения.
 - **Интеграция** ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)):
   хост, порт 8080 и токен, как для ESP-хабов.
+- **Matter:** дополнение работает в сети хоста, поэтому его мост Matter
+  можно добавить в интеграцию Matter Home Assistant (Settings › Matter в
+  веб-интерфейсе хаба: код сопряжения), как в Apple Home или Google Home.
+  Сначала у Matter Server в Home Assistant нужно включить test-net DCL
+  (тестовая аттестация моста, [мост Matter](#мост-matter)). Параметр
+  дополнения `matter: false` выключает мост. В сети хоста веб-интерфейс и
+  API для клиентов в сети — на порту из параметра `port` дополнения (8080);
+  прокси ingress Supervisor подключается к порту, который назначает
+  Supervisor (`/addons/self/info` `ingress_port`), и демон слушает и его.
+
+## Мост Matter
+
+Устройства Zigbee хаба как мостовые устройства узла Matter
+([matter-bridge.md](matter-bridge.ru.md): типы устройств, ввод в сеть,
+ограничения), как в образе ESP32-S3 `zrh-pr2-matter`. Включён по умолчанию
+во всех сборках (и в MIPS); `matter = false` убирает его (тогда `matter/*`
+отвечает `unsupported`), Settings › Matter › Turn off (или
+`matter/config/set`) выключает и включает его (демон перезапускается).
+Работает с любым бэкендом (ZRHP, EZSP, ZNP): мост — клиент собственного API
+хаба. **Экспериментальный, тестовая аттестация** (вендор 0xFFF1):
+контроллеры предупреждают, а Matter Server в Home Assistant требует опцию
+`enable_test_net_dcl` (Settings › Apps › Matter Server › Configuration).
+
+- **Ввод в сеть:** по сети с кодом настройки (без Bluetooth): Settings ›
+  Matter показывает код сопряжения и QR-код (`matter/pairing`; при старте
+  они есть и в журнале). Мост, ещё не добавленный ни в один контроллер,
+  открыт для сопряжения; «Open pairing» снова открывает его на 15 минут для
+  другого контроллера. «Reset Matter…» (`matter/reset`) удаляет все
+  контроллеры и карту конечных точек; Zigbee остаётся как есть.
+- **Сеть:** UDP `matter_port` (5540) по IPv6 и IPv4 одного интерфейса:
+  `matter_interface`, иначе LAN-интерфейса хоста: сначала интерфейс
+  маршрута по умолчанию (в OpenWrt — `br-lan`, ведь маршрут по умолчанию
+  там идёт через WAN), иначе лучший из остальных (поднят, есть IPv4 и IPv6
+  link-local). Никогда не loopback, не мосты Docker (`docker0`, `br-` и 12
+  hex-цифр), не veth, не VPN-туннели и не WAN с обычным именем (`wan`,
+  `wan6`, `pppoe-*`, `wwan*`, `wwp*`, `rmnet*`, `lte*`), если только его не
+  назвал `matter_interface`. На роутере, где LAN — не `br-lan`, задайте в
+  `matter_interface` интерфейс LAN. Многоадресные пакеты (mDNS) уходят
+  только через этот интерфейс. Matter нужен IPv6 в локальной сети
+  (link-local достаточно). Брандмауэр должен пропускать UDP `matter_port`
+  и 5353.
+- **mDNS:** собственный ответчик rs-matter отвечает за службы Matter моста
+  (`_matterc._udp`, `_matter._tcp`) на UDP 5353 рядом с Avahi хоста,
+  systemd-resolved или zeroconf Home Assistant (порт общий благодаря
+  `SO_REUSEADDR`, каждое многоадресное сообщение получают все ответчики);
+  его имя хоста составлено из MAC-адреса интерфейса, а не из имени хоста.
+- **Другой узел Matter на хосте** (второй мост, контроллер Matter, который
+  слушает 5540): `matter_port = 5541`; порт объявляется через mDNS.
+- **Состояние:** `matter/` в каталоге данных (ниже): сохраняйте его вместе с
+  остальным, иначе контроллеры потеряют мост.
 
 ### Обнаружение Home Assistant (Avahi)
 
-Демон сам на mDNS не отвечает (UDP 5353 занимает Avahi хоста, если он
-есть). На хосте с Avahi файл службы объявляет API отдельного хаба так же,
+Демон сам не объявляет свой API через mDNS (на UDP 5353 отвечает только
+его мост Matter — за свои службы Matter). На хосте с Avahi файл службы объявляет API отдельного хаба так же,
 как это делают ESP-хабы (`_zigbee-rs-hub._tcp`,
 [device-support 15](device-support.ru.md#15-граница-с-интеграцией-home-assistant)),
 и Home Assistant предлагает его добавить; Avahi перечитывает файл, когда он
@@ -321,6 +376,9 @@ OS). Новый именованный том получает `/data` обра�
 | `trusted_proxy` | | ingress-прокси Home Assistant (`172.30.32.2`): его WebSocket-соединениям с `X-Ingress-Path` токен не нужен |
 | `ha_discovery` | `true` | объявлять хаб Home Assistant через Supervisor (только когда демон запускает он) |
 | `catalog_key` | | дополнительный доверенный ключ подписи каталога (Ed25519, 64 hex-цифры; для тестов) |
+| `matter` | `true` | мост Matter ([мост Matter](#мост-matter)); `false` — без него (`matter/*` отвечает `unsupported`) |
+| `matter_port` | 5540 | UDP-порт моста Matter |
+| `matter_interface` | | интерфейс, на котором работает мост Matter (`eth0`, `br-lan`); по умолчанию LAN-интерфейс хоста (маршрута по умолчанию; в OpenWrt — `br-lan`; никогда не WAN) |
 
 `--probe` (только командная строка) опрашивает радио и печатает ответившее
 (см. «Радио»); `--check-config` печатает конфигурацию; оба завершаются.
@@ -341,6 +399,7 @@ OS). Новый именованный том получает `/data` обра�
 | `token` | API-токен (0600) | NVS |
 | `ncp.json` | бэкенд, ответивший последним | NVS |
 | `crash.json` | последняя паника, пока следующий запуск не сохранит её в журнал (`hub/crash`) | запись о панике в RTC |
+| `matter/` | мост Matter: `code` (код настройки), `epmap` (ID конечных точек), `enabled`, `serial`; `kv/` — фабрики, ACL и сессии стека (по файлу на ключ, заменяется атомарно) | NVS `matter`, `matter_stack` |
 
 Журнал и хранилище OTA — это образы flash в файлах (каждая запись
 синхронизируется), поэтому журнал сохраняет защиту от отключения питания;
@@ -410,7 +469,30 @@ OS). Новый именованный том получает `/data` обра�
   для плат ESP).
 - **mDNS:** хаб себя не объявляет, как и на ESP-хабах: интеграция
   настраивается по адресу (или через discovery дополнения). Он только
-  запрашивает имя `….local` TCP-радио (см. «Радио»).
+  запрашивает имя `….local` TCP-радио (см. «Радио»), а его мост Matter
+  отвечает за свои службы Matter ([мост Matter](#мост-matter)).
+
+## Сравнение с ESP-хабами
+
+У хаба для Linux нет ограничений по flash и RAM, поэтому в его сборках есть
+все функции приложения, которые не зависят от платы ESP:
+
+| Функция | ESP-хабы | Linux |
+|---|---|---|
+| Движок устройств, реестр, автоматизации, группы, веб-интерфейс, WebSocket API (интеграция Home Assistant) | во всех образах | да |
+| Мост MQTT (темы, совместимые с Zigbee2MQTT, MQTT discovery Home Assistant; обычный TCP) | во всех образах с `mqtt` | да |
+| Мост Matter | только `zrh-pr2-matter` (экспериментально) | да, включён по умолчанию ([мост Matter](#мост-matter)) |
+| Сервер OTA устройств Zigbee и хранилище образов | сервер везде, хранилище на 8 MB+ | да (`ota_store_mb`) |
+| Бэкап и восстановление сети, миграция из Zigbee2MQTT/ZHA | да | да |
+| Полный банк каталога, его собственная загрузка, веб-инструменты (`/zdefc/`) | образы 8 MB+ | да (сборки MIPS: без собственной загрузки, [#364](https://github.com/faronov/zigbee-rs-hub/issues/364)) |
+| Здоровье сети с дополнениями, карта топологии, Green Power (ZRHP), картинки устройств, Report a problem, консоль ZCL/Tuya (режим разработчика) | образы 8 MB+ | да |
+| Радио | своё радио платы, удалённое по TCP | ZRHP, EZSP, ZNP на последовательном порту или по TCP |
+| Обновление прошивки радио | ZRHP; радио TI и EFR32 на шлюзах | только ZRHP ([#362](https://github.com/faronov/zigbee-rs-hub/issues/362)) |
+| Приёмник Green Power на радио EZSP и ZNP | нет | нет ([#346](https://github.com/faronov/zigbee-rs-hub/issues/346)) |
+| API, объявленный через mDNS (`_zigbee-rs-hub._tcp`) | во всех образах, кроме `zrh-gw03` | нет: discovery через Supervisor у дополнения, файл службы Avahi (выше) ([#361](https://github.com/faronov/zigbee-rs-hub/issues/361)) |
+| Отчёты о сбоях | записи о паниках и дампы ядра | записи о паниках (без дампов ядра) |
+| Собственное обновление прошивки хаба (safeboot, подписанное онлайн-обновление) | да | неприменимо: хаб обновляет пакет, образ или дополнение |
+| Wi-Fi, режимы загрузки, режим моста, сброс через GPIO, PTA-сосуществование, последовательная консоль | зависит от платы | неприменимо |
 
 ## Сборка
 
@@ -420,7 +502,7 @@ cargo run -p zigbee-rs-hub -- --radio sim --sim-devices --data-dir target/hub-da
 # Release binaries: static musl through cargo-zigbuild (pip install ziglang cargo-zigbuild)
 cargo zigbuild -p zigbee-rs-hub --profile linux --locked --target aarch64-unknown-linux-musl
 # MIPS (tier 3): nightly, the standard library built, no simulator
-cargo +nightly zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-features \
+cargo +nightly zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-features --features matter \
   --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort
 ```
 

@@ -341,6 +341,15 @@ client on the hub's own subnet, a browser there only from the hub's own
 page ([Setup without a network](setup.md#setup-without-a-network)): from another
 subnet or VLAN read the token on the console.
 
+**The API on the console.** `api <json>` sends one request of the
+WebSocket API ([device-support 14](device-support.md)) in a trusted
+session and prints its result frame, a list piece by piece; a line holds
+at most 255 characters. It covers what the web UI cannot do at the moment,
+e.g. a stuck device: `api {"type":"devices/list"}` lists the IDs, then
+`api {"type":"devices/remove","device":"zb:<ieee>","force":true}` removes
+it at once. All the gateways' consoles and the S3 hub's have it (the
+ESP32-S31's has its own, [esp32-s31.md](esp32-s31.md)).
+
 **Improv Serial.** The console answers Improv Serial (115 200 Bd, the
 CH340C's port): the web flasher's *Connect to Wi-Fi* right after a USB
 install stores the credentials; the station then starts as above.
@@ -902,4 +911,4 @@ The lite app has no TLS and one app slot: its **updater**
 | Updater slot | `factory` at 0x10000, 896 KiB (`zrh-safeboot` for the lite board: [Size](#size); CI fails above the slot) |
 | Kept by both | `nvs` (namespace `zrh`: `wifi_ssid`, `wifi_pass`, `api_token`, `eth`, `wifi`, `board`; the hub's `sb`), `hubdata` (never written by the updater) |
 | Not in the updater | MQTT, the hub API, the NCP (the radio keeps running its firmware; the hub takes it back after the update) |
-| On 0.5.0's interim table | no updater: no `firmware/*`, USB updates only (or the move to the safeboot table, [hmg01-plus.md](hmg01-plus.md#from-050s-interim-table)); `hub/system` `firmware` {`method`: `usb`, `layout`: `lite-interim`, `reserved_kib`: 896}, and the web UI's Settings › Firmware says so: one USB install of a release with the updater moves the board to the safeboot table, after which updates come from the web UI or Home Assistant without USB; the 896 KiB blank before the app (0x10000–0xF0000) is where that updater goes. No OTA call is made there (no `otadata`: ESP-IDF would log `not found otadata`) |
+| On 0.5.0's interim table | no updater: no `firmware/*`, USB updates only (or the move to the safeboot table, [hmg01-plus.md](hmg01-plus.md#from-050s-interim-table)); `hub/system` `firmware` {`method`: `usb`, `layout`: `lite-interim`, `reserved_kib`: 896, API 1.14 `note`}, and the web UI's Settings › Firmware shows that note: one USB install of a release with the updater moves the board to the safeboot table, after which updates come from the web UI or Home Assistant without USB; the 896 KiB blank before the app (0x10000–0xF0000) is where that updater goes. No OTA call is made there (no `otadata`: ESP-IDF would log `not found otadata`) |

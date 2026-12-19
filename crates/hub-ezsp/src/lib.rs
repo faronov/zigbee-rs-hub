@@ -112,10 +112,12 @@
 //! EZSP < 8 (legacy frame format) is refused with [`VersionError::TooOld`].
 //! Verified in the SDK sources: 8 (EmberZNet 6.7–7.0), 9 (7.1, 7.2.0), 10
 //! (7.2.1), 11 (7.2.2–7.2.4), 12 (7.3), 13 (7.4–7.5), 14 (8.0.0–8.0.2), 16
-//! (8.0.3, 8.1), 17 (8.2.0–8.2.1), 18 (8.2.2–8.2.3); see
-//! [`ezsp::version`]. On hardware: 9 and 13
+//! (8.0.3, 8.1), 17 (8.2.0–8.2.1), 18 (8.2.2–8.2.3, 9.0); 19 (9.1)
+//! against bellows' and zigbee-herdsman's EZSP 19 support (its SDK is not
+//! public: it adds one frame to 18, unused here); see
+//! [`ezsp::version`]. On hardware: 9, 13 and 19
 //! ([`ezsp::version::HARDWARE_VERIFIED_VERSIONS`]). 15 (no public SDK tag)
-//! and versions above 18 are refused with [`VersionError::Unverified`]
+//! and versions above 19 are refused with [`VersionError::Unverified`]
 //! unless [`VersionPolicy::accept_unverified`] is set, in which case they
 //! use the ≥ 14 layout. EZSP 8–12 frame everything as 13 except the key
 //! frames (`getKey`, `getKeyTableEntry`, `setKeyTableEntry`,

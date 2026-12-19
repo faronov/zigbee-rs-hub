@@ -805,7 +805,7 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe`.
 ## 14. WebSocket API
 
 Устройства, сущности, описания и (14.6) обслуживание сети и хаба.
-Текущая версия API — 1.15.
+Текущая версия API — 1.15 (1.14 добавила установку самой программы обновления на safeboot-раскладках: `firmware/updater/*`, `firmware/status` `updater`; 14.12).
 Машиночитаемая схема всех сообщений (JSON Schema, в CI сверяется с кодом
 и со схемой последнего релиза) и правила версий: [api.ru.md](api.ru.md).
 
@@ -849,6 +849,15 @@ NCP тогда называет `starting`; раньше был `busy` с
 в сообщении — словами и с номером. `network/reset`, `network/form`,
 `network/adopt`, `network/restore` и `network/import` при `fault` отказывают
 с `ncp_layout_mismatch`, ничего не меняя.
+
+`devices/remove` (API 1.6) просит устройство покинуть сеть и ждёт его
+ответа; сонное устройство получает запрос, когда проснётся. `force: true`
+удаляет устройство сразу, в том числе пока его удаление ещё ждёт ответа:
+запрос на выход всё равно отправляется, координатор удаляет устройство, а
+хаб запоминает его как удалённое и не импортирует снова из таблиц NCP.
+В веб-интерфейсе на странице устройства есть **Force remove**, пока
+удаление ждёт или после его неудачи, а для сонного устройства — и рядом с
+**Remove**; в консоли платы — `api {"type":"devices/remove","device":"<id>","force":true}`.
 
 ### 14.3 Сущности
 
@@ -933,14 +942,19 @@ Zigbee OTA-сервер хаба (кластер 0x0019); поведение —
 Функции обслуживания `firmware` (сам хаб: через программу обновления
 safeboot или второй слот) и `ncp_update` (его NCP); одно обновление за
 раз. Запросы: `firmware/status|begin|chunk|end|abort|safeboot`,
+`firmware/updater/begin|chunk|end|abort` (API 1.14: хаб сам устанавливает
+программу обновления подписанного релиза,
+[safeboot.md](safeboot.ru.md#обновление-updater)),
 `ncp/update/begin|chunk|end|abort|start|restore`, `ncp/backend/set`.
 Подписи и утверждения релизов — [release-signing.md](release-signing.ru.md).
 
 ### 14.13 Мост Matter (в разработке)
 
-Устройства хаба как мостовые конечные точки Matter Aggregator по Wi-Fi
-([matter-bridge.md](matter-bridge.ru.md)); функция `matter-bridge`, только в
-отладочном образе ZBBridge-PR2, тестовая аттестация. Запросы:
+Устройства хаба как мостовые конечные точки Matter Aggregator по Wi-Fi или
+по сети хоста Linux ([matter-bridge.md](matter-bridge.ru.md)); функция
+`matter-bridge`, только в отладочном образе ZBBridge-PR2, и функция `matter`
+демона для Linux (включена, если не задано `matter = false`,
+[linux.md](linux.ru.md#мост-matter)), тестовая аттестация. Запросы:
 `matter/status|pairing|commissioning/open|reset|config/set`.
 
 ## 15. Граница с интеграцией Home Assistant
