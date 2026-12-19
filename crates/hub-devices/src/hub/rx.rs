@@ -427,8 +427,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
                 let handled = match ind.cluster {
                     cl::TUYA => {
-                        needs_default_rsp = false;
-                        self.handle_tuya(id, ep, &h, &frame.payload, now);
+                        // Its own answer (time, gateway status) instead.
+                        needs_default_rsp &= !self.handle_tuya(id, ep, &h, &frame.payload, now);
                         true
                     }
                     cl::IAS_ZONE if h.direction == Direction::ServerToClient && cmd == 0x00 => {
@@ -486,7 +486,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
             }
         }
-        if needs_default_rsp {
+        if needs_default_rsp && self.default_rsp_wanted(id, ep, ind.cluster, &h, now) {
             let tsn = h.tsn;
             let f = ZclFrame {
                 header: ZclHeader {
@@ -505,6 +505,44 @@ impl<T: ZigbeeTransport> Hub<T> {
             };
             self.send_zcl(id, ep, ind.cluster, f, Purpose::None, now);
         }
+    }
+
+    /// Whether the Default Response the frame asks for goes out: not where
+    /// the device's definition says it gets none (`x-no-default-response`),
+    /// nor a second time for the same frame (`ep`, cluster, TSN, command)
+    /// within [`DEDUP_MS`]: a frame received twice (zigbee-herdsman
+    /// answers a TSN once). A retry after that is answered again.
+    #[inline(never)]
+    fn default_rsp_wanted(
+        &mut self,
+        id: &str,
+        ep: u8,
+        cluster: u16,
+        h: &ZclHeader,
+        now: Millis,
+    ) -> bool {
+        let Some(d) = self.devices.get_mut(id) else {
+            return false;
+        };
+        let specific = h.frame_type == FrameType::Cluster;
+        if zdef::defrsp::silences(&d.resolution.no_default_rsp, cluster, h.cmd, specific) {
+            d.diag.count("default_rsp_skipped");
+            return false;
+        }
+        // Apart from the commands' own keys (`duplicate`): bit 56.
+        let key = (1 << 56)
+            | (u64::from(specific) << 48)
+            | (u64::from(ep) << 40)
+            | (u64::from(cluster) << 24)
+            | (u64::from(h.tsn) << 8)
+            | u64::from(h.cmd);
+        let c = &mut d.cold;
+        c.dedup.retain(|(t, _)| now.saturating_sub(*t) < DEDUP_MS);
+        if c.dedup.iter().any(|(_, k)| *k == key) {
+            return false;
+        }
+        c.dedup.push_back((now, key));
+        true
     }
 
     /// The IAS zone ID of zone endpoint `ep` of `id` (ZCL 8.2, Zone
