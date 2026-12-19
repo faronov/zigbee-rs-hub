@@ -433,7 +433,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                     }
                     cl::IAS_ZONE if h.direction == Direction::ServerToClient && cmd == 0x00 => {
                         // A notification sent again (same TSN) is no new alarm.
-                        if frame.payload.len() >= 2 && !self.duplicate(id, ep, ind.cluster, &h, now)
+                        if frame.payload.len() >= 2
+                            && !self.duplicate(id, ep, ind.cluster, &h, 0, now)
                         {
                             let zs = u16::from_le_bytes([frame.payload[0], frame.payload[1]]);
                             let tv = TypedValue::uint(ZclType::MAP16, u64::from(zs));
@@ -521,28 +522,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         h: &ZclHeader,
         now: Millis,
     ) -> bool {
-        let Some(d) = self.devices.get_mut(id) else {
-            return false;
-        };
         let specific = h.frame_type == FrameType::Cluster;
-        if zdef::defrsp::silences(&d.resolution.no_default_rsp, cluster, h.cmd, specific) {
-            d.diag.count("default_rsp_skipped");
-            return false;
-        }
-        // Apart from the commands' own keys (`duplicate`): bit 56.
-        let key = (1 << 56)
-            | (u64::from(specific) << 48)
-            | (u64::from(ep) << 40)
-            | (u64::from(cluster) << 24)
-            | (u64::from(h.tsn) << 8)
-            | u64::from(h.cmd);
-        let c = &mut d.cold;
-        c.dedup.retain(|(t, _)| now.saturating_sub(*t) < DEDUP_MS);
-        if c.dedup.iter().any(|(_, k)| *k == key) {
-            return false;
-        }
-        c.dedup.push_back((now, key));
-        true
+        let silenced = self.devices.get(id).is_none_or(|d| {
+            zdef::defrsp::silences(&d.resolution.no_default_rsp, cluster, h.cmd, specific)
+        });
+        // Apart from the commands' own keys: bit 56.
+        !silenced && !self.duplicate(id, ep, cluster, h, 1 << 56 | u64::from(specific) << 48, now)
     }
 
     /// The IAS zone ID of zone endpoint `ep` of `id` (ZCL 8.2, Zone
