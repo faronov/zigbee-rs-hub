@@ -113,6 +113,22 @@ install instructions and the list of merged pull requests. A pre-release
 - **Tuya gateway and clock replies**: the hub echoes the gateway query's
   sequence so devices can stop retrying. A time request gets one reply on
   its own endpoint once the hub knows UTC, never the hub's uptime.
+- **Force remove while a removal waits**: a sleepy device that does not
+  wake up (or keeps leaving) no longer leaves its device page stuck at
+  "Removing… waiting for the device" with only Cancel: **Force remove**
+  now sits beside Cancel, as it did only after a failed removal, and on a
+  sleepy device's page beside Remove. It forgets the device at once (after
+  a confirmation); the leave request still goes out for
+  its next poll, the coordinator removes it, and the hub does not import it
+  again from the NCP's tables. `devices/remove` with `force` already did
+  this; tests now cover it on ZRHP and EZSP.
+- **`api <json>` on every board's console**: the gateways' and lite
+  images' consoles and the S3 hub's send one request of the WebSocket API
+  and print its result (a list piece by piece, never whole in RAM), as the
+  ESP32-S31's console already did. For what the web UI cannot do at the
+  moment, e.g. a stuck device:
+  `api {"type":"devices/remove","device":"zb:<ieee>","force":true}`;
+  `help` lists it.
 - **Definitions can use the units `g/m³`, `L/h`, `mm/s` and `rpm`**
   (absolute humidity, water flow rate, slide speed and motor speed in
   Zigbee2MQTT's converters): the zdef unit table gains them at the end, so

@@ -164,7 +164,7 @@ const HELP_TAIL: &str = "\
 ";
 
 fn help() -> String {
-    [HELP_HEAD, HELP_FILES, HELP_BOARD, HELP_NET, HELP_LED, HELP_NCP, HELP_BSL, HELP_EZSP, HELP_STOCK, HELP_SAFEBOOT, HELP_TAIL].concat()
+    [HELP_HEAD, zrh_espapp::console::API_HELP, HELP_FILES, HELP_BOARD, HELP_NET, HELP_LED, HELP_NCP, HELP_BSL, HELP_EZSP, HELP_STOCK, HELP_SAFEBOOT, HELP_TAIL].concat()
 }
 
 static PORT: OnceLock<Console> = OnceLock::new();
@@ -442,6 +442,7 @@ fn command(words: &[&str]) -> String {
             },
             _ => "usage: permit [0-254]\r\n".into(),
         },
+        ["api", rest @ ..] if !rest.is_empty() => zrh_espapp::console::api(hub::APP.get(), rest, &mut reply),
         ["token"] => match settings::get("api_token") {
             Some(t) => format!("API token: {t}\r\n"),
             None => "no token yet (generated when the hub starts)\r\n".into(),

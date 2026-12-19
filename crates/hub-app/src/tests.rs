@@ -467,6 +467,39 @@ fn an_undecodable_record_is_listed_and_removed_with_force() {
     app.shutdown();
 }
 
+/// A console's `api <json>` ([`crate::local::Local::stream`]): a list
+/// result comes in pieces of at most 1 KiB (never whole in RAM), together
+/// one result frame; a stuck device goes with `devices/remove` `force`;
+/// what is not a request is refused.
+#[test]
+fn a_consoles_api_line_streams_its_result() {
+    let r = rig(Store::volatile());
+    let app = admin_app(&r, None);
+    let (sid, rx) = session(&app);
+    form(&app, sid, &rx, 17);
+    app.shutdown();
+    r.sim.with(|s| s.table_devices = (0..12u64).map(|i| ((DEV + i).to_le_bytes(), 0x1000 + i as u16, Some(0x80))).collect());
+    let app = admin_app(&r, None);
+    assert!(app.wait(T, |s| s.devices == 12), "{}", app.status().devices);
+    let mut l = crate::local::Local::open(&app).unwrap();
+    let mut pieces = Vec::new();
+    l.stream(r#"{"type": "devices/list"}"#, T, &mut |t| pieces.push(t.to_string())).unwrap();
+    assert!(pieces.len() > 1 && pieces.iter().all(|p| p.len() <= 1024), "{:?}", pieces.iter().map(String::len).collect::<Vec<_>>());
+    let list: J = serde_json::from_str(&pieces.concat()).unwrap();
+    assert_eq!((&list["type"], &list["success"], list["result"].as_array().map(Vec::len)), (&json!("result"), &json!(true), Some(12)));
+    let mut out = String::new();
+    let rm = json!({"type": "devices/remove", "device": format!("zb:{DEV:016x}"), "force": true});
+    l.stream(&rm.to_string(), T, &mut |t| out.push_str(t)).unwrap();
+    assert_eq!(serde_json::from_str::<J>(&out).unwrap()["result"]["status"], "removed", "{out}");
+    assert!(app.wait(T, |s| s.devices == 11));
+    let deep = "[".repeat(100);
+    for bad in ["devices/list", "[1]", r#"{"device": "x"}"#, &deep] {
+        assert!(l.stream(bad, T, &mut |t| panic!("{t}")).is_err(), "{bad}");
+    }
+    drop(l);
+    app.shutdown();
+}
+
 /// A device imported from the NCP's tables while the records were another
 /// backend's (not stored: the records are read-only) belongs to the network
 /// it was imported from: `network/reset` drops it with that network, and

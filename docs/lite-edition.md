@@ -341,6 +341,15 @@ client on the hub's own subnet, a browser there only from the hub's own
 page ([Setup without a network](setup.md#setup-without-a-network)): from another
 subnet or VLAN read the token on the console.
 
+**The API on the console.** `api <json>` sends one request of the
+WebSocket API ([device-support 14](device-support.md)) in a trusted
+session and prints its result frame, a list piece by piece; a line holds
+at most 255 characters. It covers what the web UI cannot do at the moment,
+e.g. a stuck device: `api {"type":"devices/list"}` lists the IDs, then
+`api {"type":"devices/remove","device":"zb:<ieee>","force":true}` removes
+it at once. All the gateways' consoles and the S3 hub's have it (the
+ESP32-S31's has its own, [esp32-s31.md](esp32-s31.md)).
+
 **Improv Serial.** The console answers Improv Serial (115 200 Bd, the
 CH340C's port): the web flasher's *Connect to Wi-Fi* right after a USB
 install stores the credentials; the station then starts as above.
