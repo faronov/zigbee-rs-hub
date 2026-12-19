@@ -2102,7 +2102,8 @@ jobs:
             grep -q "$s" <<<"$syms" || { echo "zrh-mp10 has no $s"; exit 1; }
           done
           sbelf=target-safeboot-mp10/xtensa-esp32s3-espidf/release/zrh-safeboot
-          "$nm" -C "$sbelf" | grep -q esp_eth_mac_new_ch390 || { echo "its updater has no CH390 driver"; exit 1; }
+          sbsyms=$("$nm" -C "$sbelf")
+          grep -q esp_eth_mac_new_ch390 <<<"$sbsyms" || { echo "its updater has no CH390 driver"; exit 1; }
           tools/make-partition-table.sh firmware/hub/partitions-16mb.csv target/partitions-mp10.bin 16MB
           FLASH_SIZE=16MB MAX_APP_BYTES=6291456 tools/make-app-image.sh release target/zrh-mp10-app.bin zrh-mp10
           esptool --chip esp32s3 image-info target/zrh-mp10-app.bin | grep -q "App version: zrh-mp10-[0-9]"
