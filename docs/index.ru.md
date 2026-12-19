@@ -1,11 +1,13 @@
 [English](index.md) | **Русский**
-<!-- source: index.md sha256:d30626f5569b -->
+<!-- source: index.md sha256:e3b0c44298fc -->
 
 # Документация
+<!-- source: #documentation sha256:71b2c1326017 -->
 
 Начните с [README](../README.ru.md). Здесь перечислено всё остальное.
 
 ## С чего начать
+<!-- source: #getting-started sha256:fc4d3f95bddd -->
 
 - [Поддерживаемое оборудование](hardware.ru.md): все платы и хосты
   подробно.
@@ -19,6 +21,7 @@
   запускалось на каком образе и как вернуться назад.
 
 ## Платы
+<!-- source: #boards sha256:c3641a22c4c9 -->
 
 - [Плата Espressif Thread Border Router / Zigbee Gateway](thread-br-board.ru.md)
 - [SONOFF Dongle Max](dongle-max.ru.md)
@@ -36,6 +39,7 @@
 - [Профили прошивки и бэкенды координатора](coordinator-profiles.ru.md)
 
 ## Возможности
+<!-- source: #features sha256:7bc7980b0c65 -->
 
 - [MQTT (совместимо с Zigbee2MQTT)](mqtt.ru.md)
 - [Мост Matter (экспериментально)](matter-bridge.ru.md)
@@ -47,12 +51,14 @@
 - [Отчёты о сбоях](crash-reports.ru.md)
 
 ## Обновления и безопасность
+<!-- source: #updates-and-security sha256:73db36e625aa -->
 
 - [Safeboot: updater хаба](safeboot.ru.md)
 - [Подпись релизов](release-signing.ru.md)
 - [Обновление радио zigbee-rs по его собственному каналу](ncp-update.ru.md)
 
 ## Для разработчиков
+<!-- source: #for-developers sha256:02e9d72c400d -->
 
 - [Сборка и выпуск релизов](building.ru.md)
 - [Непрерывная интеграция: что запускает pull request](ci.ru.md)
@@ -64,4 +70,5 @@
 - [Бэкенд EZSP](ezsp-backend.ru.md) и [бэкенд ZNP](znp-backend.ru.md)
 - RFC: [0001 декларативные описания плат](rfc/0001-declarative-board-definitions.ru.md),
   [0002 перенос устройств между хабами](rfc/0002-device-migration-between-hubs.ru.md)
+- [Участие в разработке: фрагменты журнала, реестры, конфликты слияния](../CONTRIBUTING.ru.md)
 - [Перевод документации](TRANSLATING.ru.md)

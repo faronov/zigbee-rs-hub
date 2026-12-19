@@ -1,13 +1,15 @@
 [English](architecture.md) | **Русский**
-<!-- source: architecture.md sha256:ddef88aad946 -->
+<!-- source: architecture.md sha256:e3b0c44298fc -->
 
 # Архитектура и заметки разработчика
+<!-- source: #architecture-and-development-notes sha256:66ed6b9f5cb6 -->
 
 Как устроен хаб, как он развивался и что измерялось по пути. Это
 документация для разработчиков; чтобы установить хаб и пользоваться им,
 начните с [README](../README.ru.md).
 
 ## Обзор
+<!-- source: #overview sha256:1d98c48b56f6 -->
 
 Самостоятельный Zigbee-хаб на Rust для платы **Espressif Thread Border Router /
 Zigbee Gateway** (хост ESP32-S3 + радио ESP32-H2). На H2 работает NCP
@@ -25,6 +27,7 @@ ESP32 + EFR32MG24 со стоковым NCP EmberZNet от SONOFF) через б
 Home Assistant, начиная с хаба 0.5.0; [docs/linux.md](linux.ru.md)).
 
 ## Этапы
+<!-- source: #phases sha256:a92c885a87dd -->
 
 | Этап | Содержание | Статус |
 |---|---|---|
@@ -33,6 +36,7 @@ Home Assistant, начиная с хаба 0.5.0; [docs/linux.md](linux.ru.md)).
 | **2** | Самостоятельный хаб: таблицы на стороне хоста (подкачка, журнал хранилища хоста), WebSocket JSON API, Wi-Fi и Ethernet W5500, PTA-сосуществование включается автоматически при работающем Wi-Fi | **в работе** (ветка `stage2`): движок на ядре хоста, реестр устройств в `hubdata`, WebSocket JSON API на компьютере (`hubctl serve`) и на S3 через Wi-Fi, проверка каталога, разметки 8 МБ (продукт) / 4 МБ (разработка); сборка приложения для S3 — 2,1 МиБ, см. «Этап 2» |
 
 ## Структура репозитория
+<!-- source: #repository-layout sha256:e0fdddf2556c -->
 
 | Путь | Что |
 |---|---|
@@ -67,6 +71,7 @@ Home Assistant, начиная с хаба 0.5.0; [docs/linux.md](linux.ru.md)).
 | `tools/zdefc-proto/` | Прототип компилятора определений на Python (YAML → CBOR, байткод выражений) |
 
 ## Выбор фреймворка: esp-idf-svc (`std`), а не esp-hal
+<!-- source: #framework-choice-esp-idf-svc-std-not-esp-hal sha256:1e4a951228f1 -->
 
 Хабу на S3 нужны: Wi-Fi и Ethernet W5500, TLS, HTTP-сервер с переходом на
 WebSocket, куча в PSRAM, NVS/OTA, USB-стек устройства и драйвер UART с приёмом
@@ -88,6 +93,7 @@ esp-idf-svc закреплён точно на `=0.54.2` во всех крей�
 `EventPayload::Error(&EspMqttError)` версии 0.54.
 
 ## Поддержка устройств (кратко о дизайне)
+<!-- source: #device-support-design-summary sha256:9aae71700401 -->
 
 Спецификация (черновик, только дизайн): [`docs/device-support.md`](device-support.ru.md),
 примеры определений: [`definitions/examples/`](../definitions/examples/),
@@ -146,6 +152,7 @@ esp-idf-svc закреплён точно на `=0.54.2` во всех крей�
   `ZigbeeTransport`; адаптер к хост-ядру этапа 1 — следующий шаг.
 
 ## Этап 1: ZRHP-хост (`hub-ncp`, `hubctl`, `tbr-hub`)
+<!-- source: #phase-1-zrhp-host-hub-ncp-hubctl-tbr-hub sha256:aa04ef3da185 -->
 
 Одно ядро хоста в двух местах: на macOS с настоящим NCP через мост
 (быстрый цикл разработки) и на S3, который говорит с UART1 напрямую.
@@ -158,6 +165,7 @@ esp-idf-svc закреплён точно на `=0.54.2` во всех крей�
 ```
 
 ### `crates/hub-ncp`
+<!-- source: #crateshub-ncp sha256:db81c477245c -->
 
 | Часть | Что делает |
 |---|---|
@@ -174,6 +182,7 @@ esp-idf-svc закреплён точно на `=0.54.2` во всех крей�
 отвечает `NOT_FOUND`, на `TBL_WRITEBACK` — `STORAGE_ERROR`.
 
 ### `tbr-hub` (S3)
+<!-- source: #tbr-hub-s3 sha256:311fcf6d5d8b -->
 
 | Режим | Что работает |
 |---|---|
@@ -200,6 +209,7 @@ NCP: перезагрузка в мост с H2 в ROM-загрузчике, д�
 разделов — отдельный явный шаг.
 
 ### `hubctl` (компьютер)
+<!-- source: #hubctl-desktop sha256:324ab547db8f -->
 
 ```sh
 cargo run -p hubctl -- --sim status                     # simulated NCP
@@ -216,6 +226,7 @@ hubctl --serial /dev/ttyACM0 --baud 1000000 soak 60 --echo-size 64 --echo-depth 
 настроек). Мост следует скорости хоста и сам делает RTS/CTS в сторону H2.
 
 ### Размеры (release, Xtensa Rust 1.90.0.0, ESP-IDF v5.5.1)
+<!-- source: #sizes-release-xtensa-rust-19000-esp-idf-v551 sha256:68116cf7fe94 -->
 
 | Образ | Образ приложения |
 |---|---:|
@@ -228,6 +239,7 @@ hubctl --serial /dev/ttyACM0 --baud 1000000 soak 60 --echo-size 64 --echo-depth 
 В `ota_0` штатной таблицы (1,6 МБ) помещается любой из них.
 
 ### Статус этапа 1
+<!-- source: #phase-1-status sha256:024f8e1db5b8 -->
 
 - Тесты на хосте (`hub-ncp` против симулированного NCP через общий линк):
   согласование и `SYS_GET_INFO`; создание сети с параметрами хоста,
@@ -282,6 +294,7 @@ hubctl --serial /dev/ttyACM0 --baud 1000000 soak 60 --echo-size 64 --echo-depth 
   движок, сборка с приложением на S3 (нужна разработческая таблица 4 МБ).
 
 ## Этап 2: приложение на ядре хоста (`hub-app`, ветка `stage2`)
+<!-- source: #stage-2-the-application-on-the-host-core-hub-app-branch-stage2 sha256:ef4223b6e450 -->
 
 Движок устройств (`hub-devices`) работает на ядре ZRHP-хоста (`hub-ncp`):
 

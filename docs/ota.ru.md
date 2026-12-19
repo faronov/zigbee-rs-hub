@@ -1,7 +1,8 @@
 [English](ota.md) | **Русский**
-<!-- source: ota.md sha256:ffdd64c3268a -->
+<!-- source: ota.md sha256:e3b0c44298fc -->
 
 # Zigbee OTA Upgrade на хабе
+<!-- source: #zigbee-ota-upgrade-on-the-hub sha256:cad20651c1cd -->
 
 Хаб — **сервер OTA Upgrade** (кластер 0x0019, ZCL r8, глава 11) своей сети:
 он отдаёт OTA-файлы Zigbee OTA-клиентам устройств. Код:
@@ -66,6 +67,7 @@ docs/safeboot.md). У lite-редакции (классический ESP32) с�
 16 MB на своём S3 и то же хранилище на 6 272 KiB.
 
 ## Потоковая передача
+<!-- source: #streaming sha256:6ebf43dd82cc -->
 
 Клиент, у которого есть файл, — интеграция Home Assistant (всегда онлайн,
 предпочтительный клиент), вкладка браузера с веб-интерфейсом, `hubctl
@@ -120,6 +122,7 @@ Assistant хранит потоковые файлы на диске (`.storage/
 завершено.
 
 ## Поведение сервера
+<!-- source: #server-behaviour sha256:6c4354cc1e3e -->
 
 | Команда клиента | Сервер |
 |---|---|
@@ -177,6 +180,7 @@ Assistant хранит потоковые файлы на диске (`.storage/
   принадлежит хабу: пишется всегда.
 
 ## Хранилище образов
+<!-- source: #image-store sha256:0545a2ed05d3 -->
 
 Хранилище — отдельная область flash, сохраняется при обновлениях хаба (не
 больше 16 образов):
@@ -234,6 +238,7 @@ zigbee-rs для ESP32-C6/H2 — 353–368 KB, BL702 — 299 KB: в хранил
 место не нужно вовсе.
 
 ## Клиенты и онлайн-индекс
+<!-- source: #clients-and-the-online-index sha256:aad27efd6115 -->
 
 Все клиенты сначала ищут идентификатор `0x0BEEF11E` в первых 4 KiB
 (некоторые производители добавляют префикс к файлу) и отрезают то, что перед
@@ -286,6 +291,7 @@ raw.githubusercontent.com) плюс записи для собственных �
 охвачены. В этом изменении не сделано.
 
 ## NCP и ZRHP
+<!-- source: #ncp-and-zrhp sha256:6630995bb95c -->
 
 - NCP zigbee-rs сообщает `max_asdu` 82 (ёмкость 6) и не имеет
   `APS_FRAGMENTATION` (бит возможностей 2): `APS_DATA_REQUEST` длиннее 82 B
@@ -318,6 +324,7 @@ raw.githubusercontent.com) плюс записи для собственных �
      как `not_delivered` или `unknown`, а не просто как отсутствующий запрос.
 
 ## Устройства zigbee-rs
+<!-- source: #zigbee-rs-devices sha256:2dd243e7a120 -->
 
 Клиент zigbee-rs (`zigbee-runtime` `OtaManager`/`OtaSession`,
 `docs/book/src/advanced/ota.md`) работает с этим сервером так же, как с ZHA:
@@ -369,6 +376,7 @@ zigbee-rs записывает `ESP32_OTA_VERSION` в Basic SWBuildID и в OTA-
 BL702 или EFR32).
 
 ## Тесты
+<!-- source: #tests sha256:18fa12bfd89d -->
 
 - `hub-ota` (хост): формат (потоком любыми кусками, испорченные файлы),
   хранилище (загрузки, квота, фрагментация, продолжение после перезапуска,
@@ -437,6 +445,7 @@ PSRAM, паники не было. Ещё предстоит на оборудо
 через бэкенды EZSP и ZNP.
 
 ## Проверка на оборудовании
+<!-- source: #hardware-test sha256:1da0105d1967 -->
 
 Лабораторная плата BR 4 MB (с 2026-11-22 — **N4R8, octal PSRAM**; её
 стандартное состояние — dev-образ main хаба octal 4 MB) с **лабораторной
@@ -527,8 +536,10 @@ ESP32-C6** zigbee-rs (`products/esp32-zigbee-devkit`, тип образа 0x0001
 шагов 7–10.
 
 ## Результаты на оборудовании
+<!-- source: #hardware-results sha256:1d607522ef58 -->
 
 ### Раунд 4: атомики, безопасные для PSRAM, транспорт с талонами (2026-11-24)
+<!-- source: #round-4-psram-safe-atomics-ticketed-transport-2026-11-24 sha256:c22b1809b0dd -->
 
 Лабораторная плата BR, S3 N4R8 (octal PSRAM), раскладка dev 4 MB, NCP H2
 0.1.2. Образ `zigbee-ota-v2` 6efb7ab (влит main 6fc074d: #68 `-s32c1i`,
@@ -563,6 +574,7 @@ C6, закончилась на 0 % с `failed: the device rejected the image
 между ядрами, исправленные в #68).
 
 ### Раунд 3: исправления памяти, сборка с octal PSRAM (2026-11-23)
+<!-- source: #round-3-memory-fixes-octal-psram-build-2026-11-23 sha256:8e35890a167f -->
 
 Лабораторная плата BR, S3 N4R8 (8 MB octal PSRAM), раскладка dev 4 MB. Образ
 `zigbee-ota` 6d09647 (rebase на main 0.1.8), вариант octal
@@ -605,6 +617,7 @@ v3, 407 058 B), прошла за один раз с отладочным вар
 прогон main 0.1.8 octal, чтобы понять, виновата ли эта ветка.
 
 ### Раунд 2: до исправлений памяти (2026-11-22)
+<!-- source: #round-2-before-the-memory-fixes-2026-11-22 sha256:06ec3a78b606 -->
 
 2026-11-22, лабораторная плата BR (S3 без PSRAM, раскладка dev 4 MB), NCP H2
 0.1.0 (master zigbee-rs 67fcb086, caps 0xD683B8, `max_asdu` 82), датчик C6

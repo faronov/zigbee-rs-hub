@@ -1,7 +1,8 @@
 [English](install-codes.md) | **Русский**
-<!-- source: install-codes.md sha256:3ddaae5e6cbc -->
+<!-- source: install-codes.md sha256:e3b0c44298fc -->
 
 # Install code
+<!-- source: #install-codes sha256:844d595f6e46 -->
 
 Некоторые устройства подключаются к сети только с ключом связи (link key),
 выведенным из их **install code** — кода, напечатанного на устройстве, его
@@ -25,6 +26,7 @@ Zigbee 3.0 требует поддержки install code от каждого у
   ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)).
 
 ## Код
+<!-- source: #the-code sha256:effa55455b43 -->
 
 Install code — это 6, 8, 12 или 16 байт и за ними 2-байтовый CRC
 (CRC-16/X-25: отражённый полином 0x1021, начальное значение и финальный XOR
@@ -58,6 +60,7 @@ IEEE-адрес пишется старшим байтом вперёд, как 
 (32 hex-цифры) вместо кода.
 
 ## Как это работает
+<!-- source: #how-it-works sha256:c5252f585472 -->
 
 Хаб хранит код (только выведенный ключ) для его устройства, пока устройство
 не подключится, код не удалят или не истечёт его срок: по умолчанию 1 час
@@ -122,6 +125,7 @@ IEEE-адрес пишется старшим байтом вперёд, как 
   образе и скрыт без `install_codes`.
 
 ## ZRHP (NCP zigbee-rs)
+<!-- source: #zrhp-zigbee-rs-ncp sha256:5e3f9292c2ea -->
 
 Install-ключи NCP zigbee-rs в том виде, как их определяет спецификация ZRHP
 zigbee-rs. Крейт протокола, который закрепляет хаб (`zigbee-zrhp`), старше
@@ -182,6 +186,7 @@ install code» и потерю таблицы при перезапуске) и 
 NCP для nRF52840, в котором есть эта команда (см. «Оборудование» ниже).
 
 ## Тестирование
+<!-- source: #testing sha256:7360eae27206 -->
 
 - `hub-coord`: векторы CRC и AES-MMO (Zigbee R22 §C.5.1/§C.5.2, AN1089,
   пример install code от Silicon Labs), все длины кода, все текстовые формы

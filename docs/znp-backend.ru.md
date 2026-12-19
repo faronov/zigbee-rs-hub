@@ -1,7 +1,8 @@
 [English](znp-backend.md) | **Русский**
-<!-- source: znp-backend.md sha256:8ded7ea7ac26 -->
+<!-- source: znp-backend.md sha256:e3b0c44298fc -->
 
 # Бэкенд координатора ZNP
+<!-- source: #znp-coordinator-backend sha256:eeba7c3b18ab -->
 
 `hub_znp::coord` (функция `coord`, включена по умолчанию) — бэкенд
 координатора хаба для прошивки координатора TI Z-Stack 3.x.0 («ZNP»):
@@ -42,6 +43,7 @@ ZBDongle-P, координатор Koenkk Z-Stack 3.x.0 20250321) из `hubctl` 
 [Известные пробелы](#что-не-проверено-известные-пробелы) · [Источники](#источники)
 
 ## Цели
+<!-- source: #targets sha256:0c96aebaeca7 -->
 
 Популярные LAN-координаторы с радио TI работают на сборках координатора
 Z-Stack от Koenkk (`Z-Stack_3.x.0` из `Koenkk/Z-Stack-firmware`): платы
@@ -51,6 +53,7 @@ SLZB-06, SONOFF Dongle-MP10 и UZG-01 / HMG-01 Plus (их радио — по TC
 без управления потоком (умолчание этих сборок).
 
 ## Версии
+<!-- source: #versions sha256:c7750e59dcce -->
 
 | Прошивка | Продукт `SYS_VERSION` | Бэкенд |
 |---|---|---|
@@ -68,6 +71,7 @@ SLZB-06, SONOFF Dongle-MP10 и UZG-01 / HMG-01 Plus (их радио — по TC
 Xiaomi).
 
 ## Транспорт и поиск NCP
+<!-- source: #transport-and-finding-the-ncp sha256:345c4bf270a8 -->
 
 Кадры MT: `SOF 0xFE, LEN (≤ 250), CMD0, CMD1, DATA, FCS` (XOR
 `LEN..DATA`); `CMD0 = type << 5 | subsystem` (SREQ 1, AREQ 2, SRSP 3).
@@ -97,6 +101,7 @@ Z-Stack отвечает по порядку, поэтому опоздавши�
 watchdog здоровья NCP.
 
 ## Автоопределение и `--probe`
+<!-- source: #auto-detection-and---probe sha256:c3359fa7c5d7 -->
 
 `hub_app::backend::select::probe_znp` — на хостах, где радио может быть
 TI (`Prober::znp`: `auto` и `--probe` демона Linux, `hubctl probe`, `auto`
@@ -117,6 +122,7 @@ TI (`Prober::znp`: `auto` и `--probe` демона Linux, `hubctl probe`, `auto
 `Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)`.
 
 ## По TCP
+<!-- source: #over-tcp sha256:65666b4b4346 -->
 
 `ZnpOptions::remote` (`TcpLink` из `hub-link`, `hub_link::znp::attach` для
 предупреждений канала): радио за мостом «последовательный порт — TCP»
@@ -142,6 +148,7 @@ ID, PAN ID, канал, номер ключа и ID ключа сессии, л�
 `firmware/linux/tests/tcp_radio.rs`, `tools/hubctl/tests/remote_znp_e2e.rs`.
 
 ## Потоки
+<!-- source: #threading sha256:85607a16e3ee -->
 
 Как у бэкенда EZSP: один рабочий поток (`znp-worker`) владеет хостом и
 UART; `submit` ставит запрос в очередь и возвращается; события идут в
@@ -152,6 +159,7 @@ UART; `submit` ставит запрос в очередь и возвращае
 работу worker.
 
 ## Начало сессии
+<!-- source: #session-start sha256:518caa72f1e8 -->
 
 1. Найти NCP, проверить версию и выравнивание структур.
 2. Настройки стека в NV, записываемые, только если отличаются
@@ -196,6 +204,7 @@ UART завершает сессию: `SessionEvent::Down`, каждый зап�
 затем с растущей задержкой (от 1 с до 30 с).
 
 ## Watchdog здоровья NCP
+<!-- source: #ncp-health-watchdog sha256:156e090601fb -->
 
 Как у других бэкендов (`hub_coord::watchdog`, device-support 14.6),
 `ZnpOptions::watchdog`, по умолчанию включён. Раз в секунду цикл worker
@@ -219,6 +228,7 @@ UART занят программой обновления NCP). Его keepalive
 — `NetworkAdmin::watchdog` и `watchdog` в `network/diagnostics`.
 
 ## Создание сети и выход из неё
+<!-- source: #forming-and-leaving sha256:647e106c0023 -->
 
 `form`: отказ поверх сохранённой сети. NV очищается
 (`HAS_CONFIGURED_ZSTACK1/3`, элемент миграции zigpy-znp и
@@ -245,6 +255,7 @@ UART занят программой обновления NCP). Его keepalive
 объявляет NWK Leave: `announce` ни на что не влияет.
 
 ## Запросы
+<!-- source: #requests sha256:e6e949931700 -->
 
 | Запрос | MT | Исход |
 |---|---|---|
@@ -272,6 +283,7 @@ UART занят программой обновления NCP). Его keepalive
 завершает запрос как `Unknown` через `confirm_timeout` (60 с).
 
 ## Индикации
+<!-- source: #indications sha256:fe6b729c689f -->
 
 - `AF_INCOMING_MSG` / `AF_INCOMING_MSG_EXT` → `ApsIndication` (профиль
   зарегистрированной конечной точки, LQI; Z-Stack не сообщает RSSI:
@@ -318,6 +330,7 @@ UART занят программой обновления NCP). Его keepalive
   учитывается.
 
 ## Сетевые операции
+<!-- source: #network-operations sha256:b570b2dd80b2 -->
 
 | Операция | MT |
 |---|---|
@@ -341,6 +354,7 @@ Z-Stack сообщает каждый ответ ZDO дважды: `ZDP_Incoming
 поэтому тесты встречают двойника так же, как стик.
 
 ## Возможности
+<!-- source: #capabilities sha256:069031244d7f -->
 
 | Возможность | ZNP |
 |---|---|
@@ -357,6 +371,7 @@ Z-Stack сообщает каждый ответ ZDO дважды: `ZDP_Incoming
 | владение | `NcpNv` (сеть хранит NCP; решает метка хаба) |
 
 ## Идентичность и владение
+<!-- source: #identity-and-ownership sha256:5515da7c3cb8 -->
 
 Как у EZSP: `OwnershipModel::NcpNv`. Идентичность — extended PAN ID, PAN
 ID и канал из NIB, IEEE координатора и ID ключа активного сетевого ключа;
@@ -364,6 +379,7 @@ ID и канал из NIB, IEEE координатора и ID ключа акт
 решает так же, как для EZSP (`docs/coordinator-boundary.md` §2.5, §2.7).
 
 ## Бэкап и восстановление
+<!-- source: #backup-and-restore sha256:9a94ed4e84a8 -->
 
 **Экспорт** (семантика `load_network_info` из zigpy-znp): IEEE
 координатора (перезаписываемый: Z-Stack берёт `EXTADDR` из NV), сеть (NIB:
@@ -403,6 +419,7 @@ Z-Stack создаёт элементы NV сети, когда создаёт �
 отчёт приводит прочитанный счётчик кадров NWK.
 
 ## В приложении хаба
+<!-- source: #in-the-hub-app sha256:b00a9409666c -->
 
 - **Функция hub-app `znp`** (`dep:hub-znp`): `Backend::znp(transport,
   clock, ZnpOptions, store)` строит бэкенд с `NcpNvRecords` (записи в
@@ -437,6 +454,7 @@ Z-Stack создаёт элементы NV сети, когда создаёт �
   `Backend::znp` поверх последовательного порта или TCP; `--probe`.
 
 ## В прошивке
+<!-- source: #in-the-firmware sha256:838e801e1a30 -->
 
 У `zrh-gateway` и `zrh-donglem` есть функция `znp`: она вкомпилирует
 бэкенд; рядом с `zrhp` настройка `ncp backend znp` (консоль) запускает
@@ -484,6 +502,7 @@ mips 4 633 388 Б против 4 608 460 Б). Образы без `znp` р
 3 434 336 Б), 3,4 КБ в образе SLZB-06, 1,3 КБ в образах Thread BR.
 
 ## На стике CC2652P
+<!-- source: #on-a-cc2652p-stick sha256:9747eac4a204 -->
 
 SONOFF ZBDongle-P (CC2652P, 352 КиБ флеш-памяти, CP2102: RTS → RESET,
 DTR → backdoor DIO15), с резервной копией прежнего образа, прошитый через
@@ -555,6 +574,7 @@ Koenkk называет для этого стика; CCFG сохраняет з
   (SLZB-06, UZG-01).
 
 ## Что не проверено, известные пробелы
+<!-- source: #not-verified-known-gaps sha256:84ec7856d647 -->
 
 - Какие ответы ZDO `MT_ZdoDirectCB` пересылает собственным AREQ на каждой
   сборке и задержка двойника под нагрузкой (взято из `zd_profile.c` TI и
@@ -577,6 +597,7 @@ Koenkk называет для этого стика; CCFG сохраняет з
   CC2652P за локальным мостом, выше).
 
 ## Источники
+<!-- source: #sources sha256:59e4fb3ec9e2 -->
 
 - TI «Z-Stack Monitor and Test API» (SWRA198) и ZNP Z-Stack 3.x.0 из
   SimpleLink CC13xx/CC26xx SDK: кадры, подсистемы, команды.

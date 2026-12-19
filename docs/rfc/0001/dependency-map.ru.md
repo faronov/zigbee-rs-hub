@@ -1,7 +1,8 @@
 [English](dependency-map.md) | **Русский**
-<!-- source: dependency-map.md sha256:36c20bd2fc72 -->
+<!-- source: dependency-map.md sha256:e3b0c44298fc -->
 
 # RFC 0001, приложение A: карта зависимостей параметров плат
+<!-- source: #rfc-0001-appendix-a-board-parameter-dependency-map sha256:b352133928f1 -->
 
 Ссылки указывают на `faronov/zigbee-rs-hub` на коммите `99fde27db0c7d1afd0376ecba0a6d27f9c5ea563`, если нет префикса:
 - `zigbee-rs:` — `faronov/zigbee-rs` на `1700f4dc6ccc07bf893bab49594bd732c7a2f0b7`.
@@ -18,6 +19,7 @@ RFC.
 не считается.
 
 ## A.1 Факты об оборудовании
+<!-- source: #a1-hardware-facts sha256:cb3ccff8fbcd -->
 
 | Параметр | Источник (сегодняшний источник истины) | Потребители | Ручные копии |
 |---|---|---|---|
@@ -37,6 +39,7 @@ RFC.
 | Непригодная PSRAM (GW90-TI) | `profile.rs:779-838` (`psram: 0`, doc-комментарий) | `firmware/gw90/sdkconfig.defaults:2-7` + `gateway/sdkconfig.no-psram`; защита GPIO16 в `lines.rs` | 2 (текст + конфигурация) |
 
 ## A.2 Разметки разделов
+<!-- source: #a2-partition-layouts sha256:45632dc7f593 -->
 
 | Параметр | Источник | Потребители | Копии |
 |---|---|---|---|
@@ -47,6 +50,7 @@ RFC.
 | Идентичность разметки | два перечисления: `profile::FlashLayout` (`profile.rs:431-458`) и `layout::Layout` (`layout.rs:77-88`). Строки `safeboot-4mb`, `safeboot-8mb`, `safeboot-16mb`, `safeboot-lite-4mb`, `sonoff-dongle-m-stock` встречаются в `release-images.py` (`:104,121,222,322,1006,1181,1337`) | `layout` манифеста, паспорт, веб-прошивальщик (`zigbee-rs:tools/flasher_site.py:103`) | 3 пространства имён |
 
 ## A.3 Идентичности
+<!-- source: #a3-identities sha256:1ac4083369ef -->
 
 | Идентичность | Пример | Где задана | Где используется | Примечания |
 |---|---|---|---|---|
@@ -60,6 +64,7 @@ RFC.
 | Маркер сборки | `tbr-hub-build:features=…;psram=…;coredump=…` | сборка firmware/hub | `release-images.py:612-656`, `firmware/hub/src/resources.rs` | |
 
 ## A.4 Политика
+<!-- source: #a4-policy sha256:235383bfcf99 -->
 
 | Параметр | Источник | Потребители | Копии |
 |---|---|---|---|
@@ -71,6 +76,7 @@ RFC.
 | Статус оборудования / свидетельства | `*_HARDWARE_STATUS` в `release-images.py`; `tools/passport-evidence.json`; `untested` в `profile.rs` | паспорт, документация, предупреждение в журнале прошивки (`firmware/gateway/src/lib.rs:220-221`) | 3 |
 
 ## A.5 Стоимость добавления платы сегодня
+<!-- source: #a5-cost-of-adding-a-board-today sha256:445a7de3bb9f -->
 
 | Изменение | Изменено файлов |
 |---|---|

@@ -1,7 +1,8 @@
 [English](egony-s3-mg21.md) | **Русский**
-<!-- source: egony-s3-mg21.md sha256:e73f8ee7a7db -->
+<!-- source: egony-s3-mg21.md sha256:e3b0c44298fc -->
 
 # Egony S3-MG21: установка хаба
+<!-- source: #egony-s3-mg21-installing-the-hub sha256:d97c4e2597eb -->
 
 **Состояние: на оборудовании не проверено.** Ни один S3-MG21 ещё не
 запускал хаб. Образ (`zrh-s3-mg21`) и его updater собираются в CI с
@@ -34,6 +35,7 @@ safeboot-таблице S3 (`firmware/hub/partitions-4mb.csv`) со своим
 каталог только по запросу (`hubdata` 256 КиБ).
 
 ## Подключение
+<!-- source: #wiring sha256:672817b0d5ce -->
 
 Из файла платы (`boards/boards/egony/s3-mg21.toml`; обвязка планируемая,
 на экземпляре ещё не измерена):
@@ -59,6 +61,7 @@ safeboot-таблице S3 (`firmware/hub/partitions-4mb.csv`) со своим
 на 3V3(OUT)). Светодиод WS2812 (GPIO48) не используется.
 
 ## Прошивка радио
+<!-- source: #the-radios-firmware sha256:013c19f8dc10 -->
 
 Хаб ожидает на E104 **NCP EmberZNet** с **аппаратным управлением потоком
 (RTS/CTS) на 115 200 бод**, как в прошивке Egony для этой платы. Бэкенд
@@ -85,6 +88,7 @@ GPIO6) и читает его меню. Обычный образ уходит �
 страница не предлагает.
 
 ## Установка
+<!-- source: #install sha256:d1890e38703b -->
 
 Нужен порт USB-C на V5LAN (CH340C) и, для esptool, esptool 5 (в esptool
 4.x команды пишутся через подчёркивание). Линии сброса DTR/RTS в обвязке
@@ -109,6 +113,7 @@ esptool.
    0xE0000.
 
 ## Первый запуск
+<!-- source: #first-boot sha256:748d90926922 -->
 
 Консоль — на том же порту, 115200 8N1: `wifi set <ssid> <password>`
 подключает к вашему Wi-Fi, `token` печатает токен API. Без настроек Wi-Fi
@@ -118,6 +123,7 @@ esptool.
 устройств.
 
 ## Обновления
+<!-- source: #updates sha256:f2960e7028d0 -->
 
 Settings › Firmware или сущность обновления в Home Assistant: хаб
 перезагружается в updater (`zrh-safeboot` для этой платы, слот
@@ -134,6 +140,7 @@ USB-C Super Mini: **пользуйтесь ею только при обесто
 (удерживая BOOT, нажмите RESET).
 
 ## Размер
+<!-- source: #size sha256:9da95b6a4798 -->
 
 CI собирает образ и проверяет его: приложение помещается в слот 2 944 КиБ
 с запасом не меньше 64 КиБ, updater — в свой слот 832 КиБ, и стеки
@@ -151,6 +158,7 @@ HTTP-сервера и прошивальщика радио.
 по-прежнему её находят.
 
 ## Вопросы для первого запуска
+<!-- source: #questions-for-the-first-run sha256:a1b32a0ee85a -->
 
 - Работают ли UART радио, RTS/CTS, сброс и вход в загрузчик на
   планируемых пинах? Стартует ли сессия EZSP (`ncp ezsp info` в bring-up
@@ -162,6 +170,7 @@ HTTP-сервера и прошивальщика радио.
   радио из хаба?
 
 ## Источники
+<!-- source: #sources sha256:e579b478c0cb -->
 
 - egony/EFR32_Zigbee_Devices: `images/V5LAN_Schematic.png` и
   `V5LAN_Layout.png` (V5LAN rev1.1): UART E104, RTS/CTS, nRST и PA00

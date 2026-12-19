@@ -1,7 +1,8 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:70f1eee80094 -->
+<!-- source: README.md sha256:e3b0c44298fc -->
 
 # Набор тестов расхождения версий ZRHP
+<!-- source: #zrhp-version-skew-suite sha256:33d6d15e6c25 -->
 
 Хост ZRHP хаба (`crates/hub-ncp`: ядро хоста и его бэкенд координатора)
 против NCP zigbee-rs каждой закреплённой ревизии, сквозь реальный обмен по
@@ -10,6 +11,7 @@
 (`tools/release-gates.py`, паспорт совместимости).
 
 ## Что запускается
+<!-- source: #what-runs sha256:e4a48fc76cf1 -->
 
 **Сторона NCP — собственный код NCP**, собранный из закреплённой ревизии
 zigbee-rs с `apps/ncp-coordinator/Cargo.lock` этой ревизии: канал ZRHP и
@@ -53,6 +55,7 @@ NCP с битом 26 и по-прежнему не ждать от NCP без н
 совместимости, а не аппаратная квалификация.
 
 ## Закрепления
+<!-- source: #pins sha256:660034ce687b -->
 
 [`pins.json`](pins.json): предыдущий релиз NCP (`ncp-v0.1.9`) и текущий
 кандидат (`master`), каждый — полный SHA коммита. Закрепление по тегу
@@ -63,6 +66,7 @@ NCP с битом 26 и по-прежнему не ждать от NCP без н
 изменение поведения NCP было видно на ревью.
 
 ## Запуск
+<!-- source: #running-it sha256:a0825ec960b4 -->
 
 ```sh
 tools/zrhp-skew/build-ncps.py          # target/zrhp-skew/bin/<label>-<rev12>, ncps.json

@@ -1,7 +1,8 @@
 [English](thread-br-board.md) | **Русский**
-<!-- source: thread-br-board.md sha256:62cf837722d1 -->
+<!-- source: thread-br-board.md sha256:e3b0c44298fc -->
 
 # Плата Espressif Thread Border Router / Zigbee Gateway
+<!-- source: #espressif-thread-border-router--zigbee-gateway-board sha256:d794aefca7b9 -->
 
 На плате Espressif Thread Border Router / Zigbee Gateway два чипа. ESP32-S3
 выполняет хаб. ESP32-H2 — его Zigbee-радио, на нём работает прошивка NCP
@@ -33,6 +34,7 @@
 разработчиков: факты о плате, USB-мост и его замеры.
 
 ## Установка через веб-прошивальщик
+<!-- source: #installing-with-the-web-flasher sha256:41434621257f -->
 
 | Пункт в прошивальщике | Порт | Образ |
 |---|---|---|
@@ -65,6 +67,7 @@
   на 4 MB).
 
 ## Флеш H2: 2 МБ или 4 МБ
+<!-- source: #the-h2s-flash-2-mb-or-4-mb sha256:00e10967fd82 -->
 
 Модуль ESP32-H2-MINI-1 на плате бывает с 2 МБ или 4 МБ флеша. У платы в
 hwlab (ранний образец с S3 на 4 МБ) — 4 МБ; на плате из продажи с S3 на
@@ -92,6 +95,7 @@ Zigbee radio firmware предлагает образ NCP для этого ра
 размера (`[[ncp.flash_variants]]`).
 
 ## Если что-то не так
+<!-- source: #troubleshooting sha256:9b1cc85c9dfc -->
 
 - **«the radio's firmware is built
   for a 4 MB chip but this radio has 2 MB of flash»** (`network/info`
@@ -120,6 +124,7 @@ Zigbee radio firmware предлагает образ NCP для этого ра
   заменяется новой.
 
 ## Факты о плате (сверены с источниками Espressif)
+<!-- source: #board-facts-checked-against-espressif-sources sha256:5c509d9cbbc6 -->
 
 Источники: документация esp-thread-br «Hardware Platforms» (распределение GPIO)
 и схема платы v1.3 (`esp_thread_br_zigbee_gw_schematics_v1.3.pdf`, блок
@@ -159,6 +164,7 @@ Zigbee radio firmware предлагает образ NCP для этого ра
   собран под 2 МБ) на H2 и его копия в разделе `rcp_fw` на S3.
 
 ### Разметка флеша S3
+<!-- source: #s3-flash-layout sha256:ef3792dbebc0 -->
 
 S3 **не хранит образы NCP**: откат NCP живёт на H2 (A/B-слоты приложения,
 `FW_*` в неактивный слот, пробная загрузка, `FW_CONFIRM`, откат загрузчиком
@@ -232,8 +238,10 @@ device-support 16.1 (журнал хранилища ZRHP-хоста 128 КиБ,
   модулей H2 на 4 МБ; не переносится на другие NCP.
 
 ## USB-мост: `tbr-bridge` (этап 0)
+<!-- source: #the-usb-bridge-tbr-bridge-phase-0 sha256:921284c89e71 -->
 
 ### Почему USB OTG, а не USB-Serial-JTAG
+<!-- source: #why-usb-otg-and-not-usb-serial-jtag sha256:07159edbd93b -->
 
 Блок USB-Serial-JTAG (USJ) на S3 не сообщает прошивке состояние DTR/RTS и
 параметры линии (в карте регистров S3 их нет; в C6/H2 их добавили), а FIFO
@@ -244,6 +252,7 @@ SET_CONTROL_LINE_STATE и SET_LINE_CODING. Оба делят один внутр
 JTAG/флешу S3) пропадает** — см. «Восстановление».
 
 ### USB-интерфейс
+<!-- source: #usb-interface sha256:b8f27a16e2c5 -->
 
 VID 0x303a, PID 0x4002, серийный номер = заводской MAC S3 (12
 шестнадцатеричных цифр, ниже `<MAC>`). macOS называет порты по серийному номеру и номеру интерфейса:
@@ -290,6 +299,7 @@ TinyUSB застрял в коде моста на 5 с; перед этим о�
 состояния задач FreeRTOS в RTC-память для `diag`.
 
 ### Управление потоком UART (RTS/CTS)
+<!-- source: #uart-flow-control-rtscts sha256:1039a386407d -->
 
 Резервные перемычки 0 Ом несут аппаратное управление потоком (все запаяны,
 см. «Факты о плате»):
@@ -339,6 +349,7 @@ TinyUSB застрял в коде моста на 5 с; перед этим о�
 
 
 ### Прошивка H2 через мост (для работы zrhp-ncp)
+<!-- source: #flashing-the-h2-through-the-bridge-for-the-zrhp-ncp-work sha256:a3206510949d -->
 
 Порт `/dev/cu.usbmodem<MAC>1`, сброс esptool по умолчанию (у моста не
 PID 0x1001, поэтому esptool использует классическую последовательность
@@ -360,6 +371,7 @@ CDC 0 → `h2 reset` для обычной загрузки. Затем откр
 Сначала сделайте бэкап стокового образа H2.
 
 ### Прошивка S3 (только hwlab, без кнопок)
+<!-- source: #flashing-the-s3-hwlab-only-no-buttons sha256:ed5a54cc0f18 -->
 
 Этап 0 сохраняет стоковые таблицу разделов и загрузчик и заменяет только
 **ota_0 по адресу 0x20000** (otadata уже выбирает ota_0). Проверенный цикл
@@ -414,6 +426,7 @@ hwlab пропускает совпадающие секторы, так что 
 в 0) — она не залипает.
 
 ### Восстановление (как вернуть hwlab доступ к S3)
+<!-- source: #recovery-getting-hwlab-back-to-the-s3 sha256:cd2b7372a7bd -->
 
 Биты маршрутизации PHY находятся в RTC_CNTL и переживают программный сброс и
 сброс после паники, поэтому мост явно возвращает PHY в USJ:
@@ -431,6 +444,7 @@ hwlab пропускает совпадающие секторы, так что 
 сброса (`DP_PULLUP` = 1, без принудительного режима).
 
 ### Статус и история моста
+<!-- source: #bridge-status-and-history sha256:c8bdd7cf36f0 -->
 
 - Проверено на железе с 0.1.0: определение USB, консоль, лог загрузки H2 на
   115 200, обмен spinel со стоковым RCP на 460 800, `esptool flash-id` через

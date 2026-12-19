@@ -1,7 +1,8 @@
 [English](sonoff-zbbridge-pr2.md) | **Русский**
-<!-- source: sonoff-zbbridge-pr2.md sha256:2e50e2612927 -->
+<!-- source: sonoff-zbbridge-pr2.md sha256:e3b0c44298fc -->
 
 # SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): установка хаба
+<!-- source: #sonoff-zigbee-bridge-pro-gen2-zbbridge-pr2-installing-the-hub sha256:bea4279cf92a -->
 
 **Состояние: экспериментально.** На одном лабораторном экземпляре работает
 хаб (`zrh-pr2`) с NCP ZRHP zigbee-rs на его H2: старт хаба, Wi-Fi, updater
@@ -41,6 +42,7 @@ H2.
 | Возможности | MQTT, расширенная консоль, собственная загрузка каталога, хранилище OTA-образов | то же (без чтения JSON 0.4.x: ни один PR2 не работал на 0.4.x) |
 
 ## Как читалась плата
+<!-- source: #how-the-board-was-read sha256:95efdb15d06c -->
 
 Для этого ничего не записывалось: экземпляр работал на прошивке SONOFF
 (проект `esp32_fw` 1.0.1, ESP-IDF v5.4.1) и читался через USB-Serial-JTAG S3
@@ -118,6 +120,7 @@ H2.
 проверяет хостовый тест.
 
 ## Связь с H2
+<!-- source: #the-h2-link sha256:08a1c0437864 -->
 
 | Сигнал | S3 | H2 | Примечания |
 |---|---|---|---|
@@ -202,6 +205,7 @@ GPIO9 и GPIO25; ESP32-S3: GPIO0, 3, 45, 46); у GPIO11/12 H2 нет подтя�
 линиями или читать их, управление потоком выключено).
 
 ## Прошивка H2
+<!-- source: #the-h2s-firmware sha256:15ddd611b4aa -->
 
 Хаб говорит ZRHP с NCP zigbee-rs; RCP от SONOFF говорит на spinel. Updater H2
 хаба (`ncp/update/*`, **Settings › Zigbee radio firmware** в
@@ -240,6 +244,7 @@ products/esp32-zigbee-ncp/partitions/esp32h2-ncp-2mb.csv
 обновлениям нужно только приложение.
 
 ## Раскладка flash
+<!-- source: #flash-layout sha256:2d43bcc3d72b -->
 
 `firmware/hub/partitions-16mb.csv`, `hub_core::layout::safeboot16`: таблица
 safeboot 16 MB от AVATTO GW90-TI ([avatto-gw90.md](avatto-gw90.ru.md)), та же
@@ -264,6 +269,7 @@ safeboot 16 MB от AVATTO GW90-TI ([avatto-gw90.md](avatto-gw90.ru.md)), та �
 приложения и HTTP-сервера — как у `tbr-hub` на 8 MB.
 
 ## Сначала бэкапы
+<!-- source: #backups-first sha256:fedfe1ca6c47 -->
 
 Установка стирает всю flash. Прошивка SONOFF хранит на ней собственные
 учётные данные устройства для eWeLink и Matter и заводские данные
@@ -297,6 +303,7 @@ safeboot 16 MB от AVATTO GW90-TI ([avatto-gw90.md](avatto-gw90.ru.md)), та �
    дважды, со сравнением; затем `s3 reset` в консоли снова загружает хаб.
 
 ## Установка
+<!-- source: #install sha256:e6c49b09d535 -->
 
 Полный образ из релиза (`zrh-pr2-<version>-full.bin`: загрузчик, таблица,
 `otadata`, выбирающий приложение, updater, приложение; дополнен до 16 MB) по
@@ -336,6 +343,7 @@ with the hub's button** в запросе токена веб-интерфейс
 снова подключите питание).
 
 ## Обновления
+<!-- source: #updates sha256:300355eda104 -->
 
 Updater (`zrh-safeboot` с `board-pr2`) устанавливает только образы `zrh-pr2-`
 для 16 MB, собранные для octal PSRAM: загрузку файла (**Settings ›
@@ -350,6 +358,7 @@ updater поднялся через 8 с после передачи управ�
 загрузка `tbr-hub` отклонена с «is not a zrh-pr2 image».
 
 ## Светодиоды, зуммер и часы
+<!-- source: #leds-buzzer-and-clock sha256:6832762d0fc7 -->
 
 Оба светодиода показывают состояние хаба с начала режима hub (в режиме моста
 выключены), каждый горит при высоком уровне:
@@ -386,6 +395,7 @@ updater поднялся через 8 с после передачи управ�
 проверять их флаг «voltage low».
 
 ## Возврат к прошивке SONOFF
+<!-- source: #back-to-sonoffs-firmware sha256:63349b7481ce -->
 
 1. Пока хаб ещё работает: верните бэкап H2 через мост (`hub rom`, затем
    `esptool --chip esp32h2 -p <FIRST PORT> -b 460800 --before no-reset
@@ -408,6 +418,7 @@ zigbee-rs без хаба. Для этого нужно вскрыть корп�
 площадкам или прижать к ним щупы; на лабораторном экземпляре не пробовали.
 
 ## Команды для запуска платы
+<!-- source: #bring-up-commands sha256:dfe0d8d23f83 -->
 
 Регистры стоковой прошивки оставили два вопроса: второй светодиод и кнопку в
 отверстии (цепь тестовой площадки KEY). В консоли `zrh-pr2` (второй
@@ -432,6 +443,7 @@ UART):
   Только эти два пина.
 
 ## Мост Matter (экспериментальный образ)
+<!-- source: #matter-bridge-experimental-image sha256:62423f7a052d -->
 
 Собственная прошивка SONOFF для этой платы — мост Matter (esp-matter);
 экспериментальный образ хаба **`zrh-pr2-matter`** (`--layout pr2-matter`,
@@ -445,6 +457,7 @@ DCL его Matter Server. Он выпускается рядом с `zrh-pr2` к
 [matter-bridge.md](matter-bridge.ru.md#установка-zrh-pr2-matter).
 
 ## Известные ограничения и открытые вопросы
+<!-- source: #known-limitations-and-open-questions sha256:633dadfe5118 -->
 
 - Кнопка в отверстии — strap BOOT: при удержании во время включения или
   сброса она запускает ROM-загрузчик S3 (выше); сброса к заводским

@@ -1,5 +1,5 @@
 [English](0001-declarative-board-definitions.md) | **Русский**
-<!-- source: 0001-declarative-board-definitions.md sha256:3b0fac9357f2 -->
+<!-- source: 0001-declarative-board-definitions.md sha256:e3b0c44298fc -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Здесь
 > сохранены все разделы, решения, таблицы, примеры и команды; подробные
@@ -7,6 +7,7 @@
 > английском тексте.
 
 # RFC 0001: декларативные описания плат и сборка прошивок по данным
+<!-- source: #rfc-0001-declarative-board-definitions-and-data-driven-firmware-builds sha256:be6b7be90f3a -->
 
 | | |
 |---|---|
@@ -42,6 +43,7 @@
 ---
 
 ## Состояние реализации (2026-12-12)
+<!-- source: #implementation-status-2026-12-12 sha256:0c25a97b05c2 -->
 
 Реестр и его компилятор в дереве: `boards/` (чипы, платы, разметки,
 образы, сгенерированные `images.json` и `resources.json`; как добавить
@@ -75,6 +77,7 @@
 ---
 
 ## 0. Решения (2026-12-09)
+<!-- source: #0-decisions-2026-12-09 sha256:94dac3bb0b3d -->
 
 Сопровождающий принял направление RFC и ответил на открытые вопросы §16:
 
@@ -91,6 +94,7 @@
 | Q9 | **Сгенерированный код коммитится**, с проверкой расхождений в CI (`cargo board check`). | §9.3 как написано. |
 
 ## 1. Краткое изложение
+<!-- source: #1-executive-summary sha256:c68204a85e15 -->
 
 1. **Структурированное ядро уже есть** [I]: `hub_core::profile::BoardProfile`
    — простые данные `no_std` с проверкой разводки и переопределениями
@@ -147,8 +151,10 @@
     HIL.
 
 ## 2. Существующая архитектура и карта зависимостей
+<!-- source: #2-existing-architecture-and-dependency-map sha256:3797435a8996 -->
 
 ### 2.1 Слои в реализации
+<!-- source: #21-layers-as-implemented sha256:324f9d032006 -->
 
 | Слой | Где | Что | Метка |
 |---|---|---|---|
@@ -173,6 +179,7 @@
 Полная карта «параметр → источник → потребитель» — в приложении A.
 
 ### 2.2 Повторно используемые абстракции (сохранить)
+<!-- source: #22-reusable-abstractions-keep-them sha256:526b0079451a -->
 
 `BoardProfile` и его подтипы — простые данные `Copy`, хорошая *цель* для
 сгенерированного кода; `check()` и соседние функции хранят выстраданные
@@ -182,6 +189,7 @@
 `release-images.py` уже использует `tomllib`.
 
 ### 2.3 Оборудование, которому действительно нужны драйверы
+<!-- source: #23-hardware-code-that-genuinely-needs-dedicated-drivers sha256:33ee26f0999f -->
 
 Загрузчики Gecko XMODEM, ESP ROM и TI ROM; RMII Ethernet с двумя режимами
 тактирования; управление GPIO16 при свободной шине флеш-памяти; обёртка
@@ -189,6 +197,7 @@
 Декларативный файл их не заменяет — он может только *выбрать* их.
 
 ## 3. Дублирование и проблемы сопровождения
+<!-- source: #3-duplication-and-maintenance-problems sha256:a6089dfdf4c5 -->
 
 | # | Проблема | Метка |
 |---|---|---|
@@ -212,6 +221,7 @@ esp-idf-sys статичны для крейта; программа обнов�
 `cfg`; ID релиза вычисляется в Rust; задачи CI написаны по семействам.
 
 ## 4. Альтернативы
+<!-- source: #4-alternatives sha256:cc49b8d81e52 -->
 
 | | Альтернатива | Вывод |
 |---|---|---|
@@ -228,8 +238,10 @@ probe-rs, ESP-IDF, шаблоны Tasmota) и ссылки на них — в а
 версии.
 
 ## 5. Рекомендуемая архитектура
+<!-- source: #5-recommended-architecture sha256:4bba373c1ca4 -->
 
 ### 5.1 Принципы [P]
+<!-- source: #51-principles-p sha256:63e613f5532f -->
 
 1. **Факты отдельно от политики**: чипы и платы описывают оборудование;
    разметки, профили ресурсов и редакции — политика; *образы* связывают
@@ -246,6 +258,7 @@ probe-rs, ESP-IDF, шаблоны Tasmota) и ссылки на них — в а
 6. **Побайтовая эквивалентность до изменения поведения.**
 
 ### 5.2 Слои и идентичности [P]
+<!-- source: #52-layers-and-identities-p sha256:44ffc78c3c38 -->
 
 ```
 chips/       silicon facts (pins, strapping, flash/PSRAM pins, packages)   → validation
@@ -268,11 +281,13 @@ images/      board × variant × edition × layout × resources                 
 | Плата/образы релиза NCP | zigbee-rs | ссылка из `ncp.firmware_targets`, проверка по снимку (§10) |
 
 ### 5.3 Где живут скорости линии [P]
+<!-- source: #53-where-the-link-rates-belong-p sha256:c35b3eae527f -->
 
 Скорости UART зависят от **прошивки NCP**, а не только от разводки; на
 фазе 1 они остаются в `[link]` файла платы (решение Q4 — оставить там).
 
 ### 5.4 Обоснование
+<!-- source: #54-rationale sha256:8aa89c21bf04 -->
 
 Сохраняется всё, что хранит знания об оборудовании (§2.2), и убирается
 копирование (§3); подход Zephyr и ESPHome без взрыва вариантов PlatformIO
@@ -280,8 +295,10 @@ images/      board × variant × edition × layout × resources                 
 доказал представление всех плат.
 
 ## 6. Схема
+<!-- source: #6-schema sha256:de57ea3a545d -->
 
 ### 6.1 Выбор формата
+<!-- source: #61-format-choice sha256:68868658c362 -->
 
 **Выбор** [P]: TOML для авторов, JSON Schema (генерируется из типов Rust
 через `schemars`) для редакторов и CI, экспорт JSON (`images.json`) для
@@ -290,12 +307,14 @@ Python и матриц GitHub Actions. TOML читается стандартн�
 [PoC] Все 30 файлов прототипа проходят проверку по сгенерированным схемам.
 
 ### 6.2 Версионирование [P]
+<!-- source: #62-versioning-p sha256:acce3425b59f -->
 
 У каждого файла `schema = 1`; добавочные необязательные поля версию не
 меняют; ломающее изменение повышает версию, компилятор один релиз читает
 N и N−1, `boardc migrate` переписывает файлы; схемы только генерируются.
 
 ### 6.3 Файл платы
+<!-- source: #63-board-file-summary-of-fields-full-schema-in-researchboardcdefsschemaboardschemajson-poc sha256:1b062f8749fa -->
 
 | Поле | Смысл |
 |---|---|
@@ -312,24 +331,28 @@ N и N−1, `boardc migrate` переписывает файлы; схемы т�
 | `variants[]` | варианты модуля (`n4r2`, `n16r8`, …) |
 
 ### 6.4 Файл чипа
+<!-- source: #64-chip-file sha256:140259b6ae10 -->
 
 `gpio{output,input_only,strapping,flash,in_package_psram_cs,octal_psram,uart0,usb,rmii_data}`,
 `idf_target`, `rust_target`, `roles`; [PoC] тесты сверяют их с hub-core
 для каждого GPIO 0–63.
 
 ### 6.5 Файлы разметок, профилей ресурсов, редакций и образов
+<!-- source: #65-layout-resource-profile-edition-and-image-files sha256:cb0d742eaac5 -->
 
 [PoC] `research/boardc/defs/{layouts,profiles,images}`. Профиль ресурсов
 намеренно **без чисел**: только имя константы Rust, ключ проверки стека и
 `no_psram_build`; ёмкости остаются измеренными в Rust.
 
 ### 6.6 Ревизии и варианты [P]
+<!-- source: #66-revisions-and-variants-p sha256:ee5949508503 -->
 
 Варианты (флеш-память и PSRAM одной платы) перечисляются в одном файле;
 ревизии с другой разводкой — отдельный файл с новым ID; нечёткого
 сопоставления ревизий нет.
 
 ## 7. Конкретные примеры плат
+<!-- source: #7-concrete-board-examples sha256:1c607734ce4d -->
 
 Все примеры — реальные файлы прототипа; после понижения каждый **равен**
 поставляемой константе `hub_core::profile`.
@@ -409,8 +432,10 @@ updater = { crate = "firmware/safeboot", features = ["board-pr2"], target_dir = 
 ```
 
 ## 8. Структура репозитория и крейтов
+<!-- source: #8-repository-and-crate-structure sha256:7d5cd0a78414 -->
 
 ### 8.1 Целевая структура [P]
+<!-- source: #81-target-layout-p sha256:e0fcaed7534d -->
 
 ```
 boards/                          # data (hub repo, top level)
@@ -427,12 +452,14 @@ firmware/<crate>/partitions*.csv           # @generated (same rows)
 ```
 
 ### 8.2 Крейты-обёртки [P]
+<!-- source: #82-wrapper-crates-p sha256:36e562d9f535 -->
 
 На первых фазах остаются (функции Cargo и метаданные esp-idf-sys статичны
 для крейта), но становятся пустыми оболочками, которые генерирует
 `boardc`, пока фаза 9 не заменит их одним бинарником на семейство.
 
 ### 8.3 Выбор платы без функций [P, фаза 9]
+<!-- source: #83-board-selection-without-features-p-phase-9 sha256:2e309467337d -->
 
 `boardc plan` экспортирует `ZRH_IMAGE`, `ESP_IDF_SDKCONFIG_DEFAULTS` и
 `--features`; `build.rs` выбирает сгенерированную константу; строки
@@ -441,8 +468,10 @@ firmware/<crate>/partitions*.csv           # @generated (same rows)
 образ, как сейчас.
 
 ## 9. Компилятор плат и конвейер сборки
+<!-- source: #9-board-compiler-and-build-pipeline sha256:215eede58af5 -->
 
 ### 9.1 Интерфейс [P]
+<!-- source: #91-interface-p sha256:d6ff4500fb0f -->
 
 Бинарник рабочего пространства `tools/boardc` с псевдонимом Cargo
 (`[alias] board = "run -q -p hub-boardc --"`):
@@ -461,6 +490,7 @@ cargo board matrix --json                      # CI matrix (images × checks)
 `tools/build-hub-firmware.sh` остаётся тонкой обёрткой до фазы 9.
 
 ### 9.2 Что генерируется и когда
+<!-- source: #92-what-it-generates-and-when sha256:e9b9f41a7fd8 -->
 
 | Артефакт | Фаза | Проверка |
 |---|---|---|
@@ -475,6 +505,7 @@ cargo board matrix --json                      # CI matrix (images × checks)
 | метаданные веб-прошивальщика, цели NCP | 10 | тесты прошивальщика; проверка согласованности |
 
 ### 9.3 Конвейер [P]
+<!-- source: #93-pipeline-p sha256:95add3e3a718 -->
 
 ```
 boards/**/*.toml ──boardc validate──▶ findings (CI: errors fail; warnings listed in the job summary)
@@ -489,6 +520,7 @@ images.json ──▶ tools/build-hub-firmware.sh / boardc plan ──▶ cargo 
 ```
 
 ### 9.4 Что сохраняется [I → P]
+<!-- source: #94-what-is-retained-i--p sha256:3d803d844492 -->
 
 `BoardProfile` и его функции, константы `Resources`, `layout::check`, код
 сборки образов в `release-images.py` (теряет только таблицы), подпись,
@@ -497,6 +529,7 @@ images.json ──▶ tools/build-hub-firmware.sh / boardc plan ──▶ cargo 
 попадают в прошивку.**
 
 ## 10. Разделение между хостом и NCP
+<!-- source: #10-hostncp-sharing-strategy sha256:a351e36b328b -->
 
 Варианты: (a) описания только в хабе — **рекомендуется для плат
 шлюзов**; (b) общие описания в zigbee-rs — хорошо для фактов только о NCP
@@ -515,6 +548,7 @@ zigbee-rs сохраняет BSP `no_std` и `boards.json`; хаб держит
 там, где были.
 
 ## 11. Конфигурация при сборке и во время работы
+<!-- source: #11-compile-time-vs-runtime-configuration sha256:1c8a5b3b84d2 -->
 
 Сравнение: A — образы под плату (сегодня), B — универсальный выбор платы
 во время работы, C — гибрид (**рекомендуется**: как A для каждого семейства
@@ -539,6 +573,7 @@ zigbee-rs сохраняет BSP `no_std` и `boards.json`; хаб держит
 подтверждения кнопкой.
 
 ## 12. Обратная совместимость
+<!-- source: #12-backward-compatibility sha256:0c56938c91d9 -->
 
 **Правило [P]:** фазы 1–8 дают побайтово идентичные образы и манифесты
 для каждого существующего образа или документируют и квалифицируют каждое
@@ -556,8 +591,10 @@ PR2 одна *плата* и два *образа*; совпадение стр�
 подключения устройств или повторного ввода Matter.
 
 ## 13. Безопасность и аппаратная безопасность
+<!-- source: #13-security-and-hardware-safety sha256:c76b3317e291 -->
 
 ### 13.1 Правила проверки
+<!-- source: #131-validation-rules-poc--in-researchboardc-i--in-check-today-p--proposed sha256:b39522aee23a -->
 
 Ошибки: вывод использован дважды; неверный GPIO, выход на выводе «только
 вход»; выводы флеш-памяти, встроенной/octal PSRAM, консоли; внутренняя
@@ -575,6 +612,7 @@ PSRAM; разметка больше флеш-памяти, невыровнен
 (I/PoC/P) по каждому правилу — в английской версии.
 
 ### 13.2 Неизвестные ревизии и выводы от пользователя
+<!-- source: #132-unknown-revisions-and-user-provided-pins sha256:56080cfee3d0 -->
 
 Нечёткого сопоставления ревизий нет: отличающееся устройство — новый файл
 платы. Выводы от пользователя — только через `apply()`. Файл платы — это
@@ -583,6 +621,7 @@ PSRAM; разметка больше флеш-памяти, невыровнен
 `Cargo.lock`.
 
 ## 14. Пошаговый план
+<!-- source: #14-incremental-roadmap sha256:f2b8d047eb56 -->
 
 | Фаза | Польза | Риск регрессии | HIL | Приёмка |
 |---|---|---|---|---|
@@ -601,6 +640,7 @@ PSRAM; разметка больше флеш-памяти, невыровнен
 | 12 Удаление устаревшего | меньше кода | низкий | нет | дубликатов не осталось |
 
 ## 15. Тестирование и квалификация HIL
+<!-- source: #15-testing-and-hil-qualification sha256:12a1509f91a5 -->
 
 **Проверки эквивалентности на каждом PR**: схема и негативные случаи;
 детерминированная генерация; равенство профилей, `.rodata` и отчёта о
@@ -625,6 +665,7 @@ safeboot, ввод Matter.
 `hil-qualified`) остаются условием релиза и генератором не задаются.
 
 ### 15.1 DIY-заменитель lite для HIL (решение Q7, пересмотрено 2026-12-09)
+<!-- source: #151-diy-lite-proxy-for-hil-decision-q7-revised-2026-12-09 sha256:30e1f2591156 -->
 
 **Оборудование**: ESP32-DevKitC и Waveshare ESP32-H2-Zero (модуля CC2652P7
 нет). Заменитель — хост lite-редакции и ESP32-H2 с NCP ZRHP zigbee-rs по
@@ -683,6 +724,7 @@ Plus или GW90-TI.
 точка доступа настройки и кнопка привязки.
 
 ## 16. Открытые вопросы и что вне рамок
+<!-- source: #16-open-questions-and-non-goals sha256:e2d0c255af2b -->
 
 Все девять вопросов (Q1 — место реестра, Q2 — непроверенные платы в
 прошивальщике, Q3 — разделение SLZB-06, Q4 — скорости линии, Q5 — `pta`,
@@ -696,6 +738,7 @@ Q6 — слияние крейтов шлюзов, Q7 — плата lite-кла
 по умолчанию.
 
 ## 17. Последовательность небольших PR
+<!-- source: #17-sequence-of-small-independently-reviewable-prs sha256:8266942b645e -->
 
 | PR | Фаза | Содержание | Меняет байты прошивки? |
 |---|---|---|---|
@@ -723,6 +766,7 @@ Q6 — слияние крейтов шлюзов, Q7 — плата lite-кла
 входит и получит свой RFC после PR 13.
 
 ## Итоговый критерий приёмки: достижим ли он?
+<!-- source: #final-acceptance-criterion-achievable sha256:021edb72bece -->
 
 **Полностью и сегодня — нет**: статические метаданные Cargo/esp-idf-sys
 (новый образ — крейт или выбор через окружение, фаза 9); пути кода под

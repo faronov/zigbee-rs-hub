@@ -1,7 +1,8 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:a67ce859bc95 -->
+<!-- source: README.md sha256:e3b0c44298fc -->
 
 # zigbee-rs-hub
+<!-- source: #zigbee-rs-hub sha256:f305df6a7eea -->
 
 zigbee-rs-hub — это Zigbee-хаб, который работает прямо на шлюзе. Вы
 прошиваете его в Zigbee-шлюз, и шлюз становится полноценным хабом со своим
@@ -17,6 +18,7 @@ Zigbee2MQTT для Node-RED, ioBroker, openHAB и похожих програм�
 прочитайте [замечания о безопасности](#замечания-о-безопасности).
 
 ## Снимки экрана
+<!-- source: #screenshots sha256:eebe6697e8af -->
 
 Веб-интерфейс с демонстрационными данными.
 
@@ -27,6 +29,7 @@ Zigbee2MQTT для Node-RED, ioBroker, openHAB и похожих програм�
 | [![Обновление прошивки](docs/images/ui/firmware.png)](docs/images/ui/firmware.png) **Settings › Firmware**: обновление через интернет ([подробнее](docs/updating.ru.md)) | [![Страница настройки](docs/images/ui/setup.png)](docs/images/ui/setup.png) **Страница настройки**: настройка Wi-Fi с телефона ([подробнее](docs/setup.ru.md)) |
 
 ## Поддерживаемое оборудование
+<!-- source: #supported-hardware sha256:9999329ed6b1 -->
 
 | Устройство | Как установить | Статус | Инструкция |
 |---|---|---|---|
@@ -68,6 +71,7 @@ SONOFF ZBDongle-P (экспериментально). Шлюз, которому
 для хаба, может служить [удалённым радио](docs/remote-radio.ru.md).
 
 ## Быстрый старт
+<!-- source: #quick-start sha256:b6eff52853be -->
 
 1. **Сделайте бэкап (резервную копию) стоковой прошивки.** Как это
    сделать, описано в инструкции к вашей плате.
@@ -104,6 +108,7 @@ SONOFF ZBDongle-P (экспериментально). Шлюз, которому
 [Переход с Zigbee2MQTT или ZHA](docs/migration.ru.md).
 
 ## Обновления
+<!-- source: #updates sha256:1a948b8334d1 -->
 
 Все шлюзы из таблицы, кроме SONOFF Dongle Max и ESP32-S31, обновляются
 через интернет. Откройте в веб-интерфейсе **Settings › Firmware** или
@@ -118,6 +123,7 @@ SONOFF ZBDongle-P (экспериментально). Шлюз, которому
 [Обновление](docs/updating.ru.md).
 
 ## Поддержка устройств
+<!-- source: #device-support sha256:074b9d2a1be6 -->
 
 Устройства со стандартными функциями Zigbee — они называются кластерами —
 работают без дополнительных файлов, как в ZHA. Это лампы, розетки,
@@ -134,6 +140,7 @@ SONOFF ZBDongle-P (экспериментально). Шлюз, которому
 [Поддержка устройств](docs/device-support.ru.md).
 
 ## Замечания о безопасности
+<!-- source: #safety-notes sha256:907b3a11e86e -->
 
 - **Сначала сделайте бэкап стоковой прошивки.** Это единственный путь
   назад к прошивке производителя. Как его сделать, описано в инструкции к
@@ -152,6 +159,7 @@ SONOFF ZBDongle-P (экспериментально). Шлюз, которому
   [Compatibility and recovery](docs/compatibility.md) (на английском).
 
 ## Сообщить о проблеме
+<!-- source: #report-a-problem sha256:431936258836 -->
 
 Формы задач (на английском, писать можно и по-русски) спрашивают то, что
 помогает, и подсказывают, что убрать:
@@ -173,6 +181,7 @@ MAC-адреса, адреса IEEE и NWK, PAN ID, канал, ключи, то
 файлов, которые вы прикладываете сами, уберите их вручную.
 
 ## Документация
+<!-- source: #more-documentation sha256:7bb5eadcbad5 -->
 
 - [Вся документация](docs/index.ru.md)
 - [Linux, Docker и дополнение Home Assistant](docs/linux.ru.md)
@@ -185,6 +194,7 @@ MAC-адреса, адреса IEEE и NWK, PAN ID, канал, ключи, то
   [GitHub issues](https://github.com/faronov/zigbee-rs-hub/issues)
 
 ## Лицензия
+<!-- source: #license sha256:02de368a964b -->
 
 MIT OR Apache-2.0, как у zigbee-rs. Значки сущностей веб-интерфейса — пути
 из [Material Design Icons](https://pictogrammers.com/library/mdi/)
