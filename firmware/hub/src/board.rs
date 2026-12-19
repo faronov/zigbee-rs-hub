@@ -42,15 +42,11 @@ pub const FIRMWARE: &str = if cfg!(feature = "matter-bridge") {
     "tbr-hub"
 };
 
-/// The zigbee-rs NCP release's board id of this board's H2 image
-/// (`ncp/update/status` `release_board`): the Thread BR board's (4 MB,
-/// RTS/CTS on GPIO4/5), or the ZBBridge-PR2's (2 MB, RTS/CTS on its spare
-/// lines GPIO11/12).
-#[cfg(feature = "app")]
-pub const NCP_RELEASE_BOARD: &str = NCP_TARGET.release_board;
-
 /// The H2 NCP images this board takes (`hub_app::espncp::Target`): its
-/// release board and the board names compiled into them.
+/// release boards by flash size (`ncp/update/status` `release_board`: the
+/// one for the H2's flash) and the board names compiled into them: the
+/// Thread BR board's (2 MB or 4 MB, RTS/CTS on GPIO4/5), or the
+/// ZBBridge-PR2's (2 MB, RTS/CTS on its spare lines GPIO11/12).
 #[cfg(all(feature = "app", not(feature = "board-pr2")))]
 pub const NCP_TARGET: &hub_app::espncp::Target = &hub_app::espncp::THREAD_BR;
 /// The H2 NCP images this board takes (`hub_app::espncp::Target`): its

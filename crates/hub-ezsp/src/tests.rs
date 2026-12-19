@@ -59,14 +59,14 @@ fn wait_callback(
 }
 
 #[test]
-fn negotiation_accepts_8_through_18_with_one_or_two_exchanges() {
-    for n in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18] {
+fn negotiation_accepts_8_through_19_with_one_or_two_exchanges() {
+    for n in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19] {
         let (sim, mut host, _) = setup(sim_version(n), Faults::none(), HostConfig::default());
         let info = host.start().unwrap();
         assert_eq!(info.ezsp_version, EzspVersion::new(n));
         assert_eq!(
             info.version_exchanges,
-            if n == 18 { 1 } else { 2 },
+            if n == 19 { 1 } else { 2 },
             "EZSP {n}"
         );
         assert_eq!(info.reset_code, ResetCode::SOFTWARE);
@@ -291,7 +291,7 @@ fn core_scenario(version: u8, faults: Faults) {
 
 #[test]
 fn core_scenario_without_faults() {
-    for v in [13, 14, 16, 17, 18] {
+    for v in [13, 14, 16, 17, 18, 19] {
         core_scenario(v, Faults::none());
     }
 }

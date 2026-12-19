@@ -398,6 +398,30 @@ impl Defs {
                 ),
             );
         }
+        let mut sizes = BTreeSet::new();
+        for v in &b.ncp.flash_variants {
+            if !sizes.insert(v.flash_mb) {
+                push(
+                    Severity::Error,
+                    format!("NCP flash variant of {} MB twice", v.flash_mb),
+                );
+            }
+            if !b.ncp.firmware_targets.contains(&v.firmware_target) {
+                push(
+                    Severity::Error,
+                    format!(
+                        "NCP flash variant of {} MB: {:?} is not one of its firmware_targets",
+                        v.flash_mb, v.firmware_target
+                    ),
+                );
+            }
+        }
+        if !b.ncp.flash_variants.is_empty() && b.ncp.flash_mb.is_some() {
+            push(
+                Severity::Error,
+                "NCP flash_mb and flash_variants: one size or several".into(),
+            );
+        }
         if b.link.other.len() > 1 {
             push(
                 Severity::Error,

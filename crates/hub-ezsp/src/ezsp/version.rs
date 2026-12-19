@@ -15,9 +15,17 @@
 //! | Simplicity SDK 2024.6.0 – 2024.6.2 | 8.0.0 – 8.0.2 | 14 |
 //! | Simplicity SDK 2024.6.3, 2024.12.0 – 2024.12.3 | 8.0.3, 8.1.x | 16 |
 //! | Simplicity SDK 2025.6.0 – 2025.6.1 | 8.2.0 – 8.2.1 | 17 |
-//! | Simplicity SDK 2025.6.2 – 2025.6.3 | 8.2.2 – 8.2.3 | 18 |
+//! | Simplicity SDK 2025.6.2 – 2025.6.3, 2025.12.x | 8.2.2 – 8.2.3, 9.0.x | 18 |
+//! | Simplicity SDK 2026.6.x | 9.1.x | 19 |
 //!
-//! No public tag ships EZSP 15. The frame layouts used by this crate were
+//! No public tag ships EZSP 15. Simplicity SDK 2025.12 and 2026.6 are not
+//! on GitHub: EZSP 19 was compared against the EZSP 19 support of bellows
+//! (zigpy/bellows `bellows/ezsp/v19`, #734) and zigbee-herdsman (#1800):
+//! it only adds `clearBindingTableOnLeave` (0x006D) to 18, and 2025.12
+//! widened `getTokenInfo`'s size to u32 and dropped
+//! `radioSetSchedulerPriorities` (none of them used here). The
+//! manufacturing tokens `STRING`, `BOOTLOAD_AES_KEY` and `STORAGE` are gone
+//! on Series 3 parts only (an empty `STRING` is read as such). The frame layouts used by this crate were
 //! compared in the generated `command-functions.h`,
 //! `ezsp-frame-utilities.{c,h}` and `ezsp-enum.h` of Gecko SDK 4.0.2 (8),
 //! 4.1.0 / 4.1.3 (9), 4.2.1 (10), 4.2.4 (11), 4.3.1 (12), 4.4.6 (13) and
@@ -27,7 +35,7 @@
 //! ([`EzspVersion::token_interface`]), `startScan`'s status
 //! ([`EzspVersion::scan_sl_status`]) and `EmberChildData`
 //! ([`EzspVersion::child_remaining_timeout`]); they change between 13 and
-//! 14 and are identical from 14 to 18. EmberZNet 6.7–6.10 speak EZSP 8 as
+//! 14 and are identical from 14 to 19. EmberZNet 6.7–6.10 speak EZSP 8 as
 //! Gecko SDK 4.0 does (the version number fixes the frame set); that the
 //! 6.x images frame them identically is UNVERIFIED until one ran.
 
@@ -36,14 +44,14 @@
 /// only the legacy first `version`.
 pub const MIN_VERSION: u8 = 8;
 /// Newest version whose layouts were checked.
-pub const MAX_VERIFIED_VERSION: u8 = 18;
+pub const MAX_VERIFIED_VERSION: u8 = 19;
 /// Versions whose layouts were checked against the SDK sources.
-pub const VERIFIED_VERSIONS: &[u8] = &[8, 9, 10, 11, 12, 13, 14, 16, 17, 18];
+pub const VERIFIED_VERSIONS: &[u8] = &[8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19];
 /// Versions a hub session ran on a real NCP (EZSP 13: SONOFF's EmberZNet
 /// 7.4.5 on the Dongle Max; EZSP 9: EmberZNet 7.1.1 on a Home Assistant
-/// Connect ZBT-1). The others are supported from the SDK sources and the
+/// Connect ZBT-1; EZSP 19: SONOFF's EmberZNet 9.1.0 on the Dongle Max). The others are supported from the SDK sources and the
 /// simulator only; a session logs that.
-pub const HARDWARE_VERIFIED_VERSIONS: &[u8] = &[9, 13];
+pub const HARDWARE_VERIFIED_VERSIONS: &[u8] = &[9, 13, 19];
 /// Stack type reported by the version command for EmberZNet PRO (UG100
 /// successor §2 "EZSP Protocol Version": stack type 2, mesh).
 pub const STACK_TYPE_MESH: u8 = 2;
@@ -186,7 +194,7 @@ impl std::fmt::Display for StackVersion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VersionPolicy {
     /// Also accept versions ≥ 8 that are not in [`VERIFIED_VERSIONS`]
-    /// (15, above 18), using the EZSP ≥ 14 layout. Off by default.
+    /// (15, above 19), using the EZSP ≥ 14 layout. Off by default.
     pub accept_unverified: bool,
 }
 

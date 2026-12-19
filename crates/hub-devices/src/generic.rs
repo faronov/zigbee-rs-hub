@@ -325,6 +325,7 @@ pub fn probe_reads(fp: &Fingerprint) -> Vec<(u8, u16, Vec<u16>)> {
                 cl::THERMOSTAT => &[0x001B, 0x0015, 0x0016, 0x0010, 0x0008],
                 cl::FAN_CONTROL => &[0x0001],
                 cl::WINDOW_COVERING => &[0x0009],
+                cl::DOOR_LOCK => &[0x0000],
                 cl::METERING => &[0x0300, 0x0301, 0x0302, 0x0400],
                 cl::ELECTRICAL => &[0x0600, 0x0601, 0x0602, 0x0603, 0x0604],
                 cl::BINARY_INPUT | cl::ANALOG_INPUT | cl::MULTISTATE_INPUT => &[0x001C],
@@ -350,6 +351,12 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
     let present = |ep: u8, c: u16, at: u16| a.support(ep, c, at) != Support::Unsupported;
     let supported = |ep: u8, c: u16, at: u16| a.support(ep, c, at) == Support::Supported;
     let val = |ep: u8, c: u16, at: u16| a.value(ep, c, at).and_then(ZclValue::as_i64);
+    let lumi = crate::hub::lumi::is_lumi(fp)
+        || fp.mfr_code == Some(0x115F)
+        || fp
+            .manufacturer_name
+            .as_deref()
+            .is_some_and(|m| m.eq_ignore_ascii_case("LUMI"));
 
     for epd in fp.endpoints.iter().filter(|e| e.profile != PROFILE_GP) {
         let ep = epd.ep;
@@ -632,7 +639,16 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
             e.capabilities.insert("supported_features", feats);
             push(e);
         }
-        if has(cl::DOOR_LOCK) {
+        // A lock only where the lock state can be: Xiaomi devices report
+        // other things on Door Lock (the DJT11LM its vibrations), so theirs
+        // must have answered it; others must not have refused it. Without
+        // one the cluster is a support gap (crate::coverage).
+        let lock_state = match a.support(ep, cl::DOOR_LOCK, 0x0000) {
+            Support::Supported => true,
+            Support::Unsupported => false,
+            Support::Unknown => !lumi,
+        };
+        if has(cl::DOOR_LOCK) && lock_state {
             let mut e = EntityDef::new("lock", Platform::Lock);
             let mut st = zcl(
                 cl::DOOR_LOCK,
@@ -1471,6 +1487,54 @@ mod tests {
 
     fn keys(v: &[EntityDef]) -> Vec<&str> {
         v.iter().map(|e| e.key.as_str()).collect()
+    }
+
+    /// Door Lock makes a lock where the lock state can be: a Xiaomi
+    /// device's (DJT11LM: vibrations on Door Lock) must have answered it,
+    /// another vendor's must not have refused it; without one the cluster
+    /// is a support gap, not a lock that shows `jammed`.
+    #[test]
+    fn door_lock_needs_its_lock_state() {
+        let lock = |lumi: bool, state: Option<Option<ZclValue>>| {
+            let mut f = fp(&[0x0000, 0x0101], &[], 0x000A);
+            if lumi {
+                f.manufacturer_name = Some("LUMI".into());
+            }
+            let mut a = Attrs::default();
+            if let Some(v) = state {
+                a.0.insert((1, 0x0101, 0x0000), v);
+            }
+            let inp = GenericInput {
+                attrs: &a,
+                power: PowerKind::Battery,
+            };
+            let v = generic_entities(&f, &inp);
+            let k = keys(&v);
+            assert_eq!(k.contains(&"lock"), k.contains(&"lock_event"));
+            let gaps =
+                crate::coverage::structural_gaps(&f, &resolved(&v), &Default::default(), true);
+            let gap = gaps.iter().any(|g| g.cluster == 0x0101);
+            assert_ne!(gap, k.contains(&"lock"), "{k:?} {gaps:?}");
+            k.contains(&"lock")
+        };
+        let locked = Some(Some(ZclValue::Uint(1)));
+        assert!(lock(false, None));
+        assert!(lock(false, locked.clone()));
+        assert!(!lock(false, Some(None)));
+        assert!(!lock(true, None));
+        assert!(!lock(true, Some(None)));
+        assert!(lock(true, locked));
+        assert!(probe_reads(&fp(&[0x0101], &[], 0x000A)).contains(&(1, 0x0101, vec![0x0000])));
+    }
+
+    fn resolved(v: &[EntityDef]) -> Vec<crate::resolve::ResolvedEntity> {
+        v.iter()
+            .map(|d| crate::resolve::ResolvedEntity {
+                ep: d.ep.unwrap_or(0),
+                def: std::sync::Arc::new(d.clone()),
+                source: crate::model::LayerSource::Generic,
+            })
+            .collect()
     }
 
     #[test]

@@ -1129,6 +1129,7 @@ mod tests {
             network: None,
             ownership: o.clone(),
             permit_join_s: 0,
+            fault: None,
         }
     }
 

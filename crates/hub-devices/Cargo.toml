@@ -45,6 +45,11 @@ sim = []
 # (`crate::know`, docs/no-psram.md "Cold device data"). Without it every
 # device keeps its knowledge in RAM and none of that code is built.
 cold-data = []
+# Leaves out the `lumi` template's vibration sensors and cubes
+# (`templates/lumi/motion.rs`: DJT11LM, DJT12LM, MFKZQ01LM, CTP-R01): their
+# definitions are refused and the devices run generic, as on a hub before
+# these helpers. Only for an image without the flash for them (zrh-gw03).
+no-lumi-motion = []
 
 [dev-dependencies]
 zdefc = { path = "../zdefc" }

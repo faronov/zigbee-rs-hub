@@ -41,6 +41,17 @@ use crate::zdo::NodeDescriptor;
 /// full`): the device is not saved, and gone after a restart. Not stored.
 pub const NOT_SAVED: &str = "not_saved";
 
+/// Prefix of the IAS zone IDs among a snapshot's `configure_done` keys
+/// (`zone:<ep>=<zone ID>`): kept there so that the records stay readable
+/// by builds before (they keep them as results of ops they do not run).
+pub const ZONE_KEY: &str = "zone:";
+
+/// The zone ID of configure key `k`: `(ep, zone ID)` of a [`ZONE_KEY`].
+pub(crate) fn zone_of_key(k: &str) -> Option<(u8, u8)> {
+    let (ep, id) = k.strip_prefix(ZONE_KEY)?.split_once('=')?;
+    Some((ep.parse().ok()?, id.parse().ok().filter(|z| *z != 0xFF)?))
+}
+
 /// Format version of [`DeviceSnapshot`].
 pub const SNAPSHOT_VERSION: u8 = 1;
 
@@ -142,7 +153,8 @@ pub struct DeviceSnapshot {
     pub options: VecMap<String, J>,
     /// Configure hash.
     pub configure_hash: Option<String>,
-    /// Configure results by op key.
+    /// Configure results by op key; also the IAS zone IDs the hub assigned
+    /// ([`ZONE_KEY`]).
     pub configure_done: VecMap<String, bool>,
     /// [`crate::device::ConfigureState::paired`]; absent (0) from builds
     /// before.
@@ -310,11 +322,17 @@ impl DeviceSnapshot {
                 .collect(),
             configure_hash: k.configure_hash.as_deref().map(String::from),
             paired: k.paired,
-            configure_done: k
-                .configure_done
-                .iter()
-                .map(|(k, v)| (k.to_string(), *v))
-                .collect(),
+            configure_done: {
+                let mut done: VecMap<String, bool> = k
+                    .configure_done
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), *v))
+                    .collect();
+                for (ep, z) in d.zones() {
+                    done.insert(format!("{ZONE_KEY}{ep}={z}"), true);
+                }
+                done
+            },
             unreportable: d.configure.unreportable.clone(),
             warnings,
             gp: d.gp.as_ref().map(|g| GpSnap {
@@ -423,10 +441,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             ));
         }
         let mut d = Device::new(s.id.clone(), s.kind.clone(), now);
+        let mut zones_before = Vec::new();
         let old = self.devices.get_mut(&s.id);
         let replaced = old.is_some();
         if let Some(old) = old {
             d.kind = old.kind.clone();
+            // An import's snapshot has none: the zones keep their IDs.
+            zones_before = old.zones().collect();
             d.entities = std::mem::take(&mut old.entities);
             let stale: Vec<(bool, u8)> = self
                 .pending
@@ -440,7 +461,18 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         // Not heard from yet: a sleepy device's requests wait for it.
         d.awake_until = 0;
+        let mut zones: Vec<(u8, u8)> = s
+            .configure_done
+            .iter()
+            .filter_map(|(k, _)| zone_of_key(k))
+            .collect();
         d.know.restore(&mut s);
+        if zones.is_empty() {
+            zones = zones_before;
+        }
+        if !zones.is_empty() {
+            d.set_zones(&zones);
+        }
         d.interview = if s.interviewed {
             InterviewStep::Done
         } else {

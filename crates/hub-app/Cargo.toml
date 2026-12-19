@@ -102,6 +102,9 @@ cold-data = ["hub-devices/cold-data", "hub-store/held-here"]
 # The retained-heap benchmark's breakdown (`App::retained_breakdown`,
 # `tests/lite_retained.rs`): tests only, in no image.
 mem-bench = []
+# Without the Lumi vibration sensors and cubes (hub-devices
+# `no-lumi-motion`): the eWeLink ZB-GW03's image, short of flash.
+no-lumi-motion = ["hub-devices/no-lumi-motion"]
 
 [dev-dependencies]
 zdefc = { path = "../zdefc" }

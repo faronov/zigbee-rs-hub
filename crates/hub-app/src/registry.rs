@@ -245,6 +245,9 @@ impl Registry {
             }
             s.gate()
         });
+        // IAS zones of records without zone IDs get theirs now that every
+        // stored ID is known.
+        engine.assign_zones();
         if json > 0 {
             info!("registry: {json} device records in the JSON of a release before 0.5.0: stored compact by the first sweep");
         }

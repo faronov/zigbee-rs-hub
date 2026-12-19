@@ -122,9 +122,19 @@ impl<T: ZigbeeTransport> Hub<T> {
         if let Some(d) = self.devices.get_mut(&id) {
             d.awake_until = now + AWAKE_AFTER_JOIN_MS;
             let back = d.left || !d.available;
+            // An IAS zone that left the network forgot its CIE address and
+            // its enrollment (and leaves again when it is not enrolled):
+            // both go out again, first.
+            let reenroll = d.left && d.ident().ep_with(Ep::IAS).is_some();
+            if reenroll {
+                crate::configure::forget_enrollment(d);
+            }
             self.renumber(&id, nwk);
             if back {
                 self.seen(&id, None, None, now);
+            }
+            if reenroll {
+                self.drop_configure_in_flight(&id);
             }
             // Joined again before its authorization: it still waits,
             // unless it rejoined secured (it holds the network key).
@@ -133,6 +143,10 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.authorized(&id, now);
                 }
                 return;
+            }
+            // Queued (enrollment first) before the rejoin sends anything.
+            if reenroll {
+                self.redo_configure(&id, now);
             }
             self.on_rejoin(&id, now);
             // Awake: what waits for it goes out (to its new address).
@@ -160,6 +174,21 @@ impl<T: ZigbeeTransport> Hub<T> {
         match wait {
             Some(w) => self.awaiting_auth.push((id, now + w)),
             None => self.interview_step(&id, InterviewStep::NodeDesc, now),
+        }
+    }
+
+    /// The configure op in flight to a device that left and joined again
+    /// (sent to its previous address, or parked for it) is dropped, not
+    /// waited for: [`Self::redo_configure`] queues it again.
+    fn drop_configure_in_flight(&mut self, id: &str) {
+        let stale = |p: &Purpose| matches!(p, Purpose::Configure(_));
+        self.pending
+            .retain(|_, p| !(p.device == id && stale(&p.purpose)));
+        if let Some(d) = self.devices.get_mut(id) {
+            if let Some(w) = d.wait.if_set() {
+                w.queue.retain(|q| !stale(&q.purpose));
+            }
+            d.configure.in_flight = false;
         }
     }
 
