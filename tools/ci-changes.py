@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # ci.yml: the host Rust jobs (one key) and each ESP image's job.
 RUST = "rust"
-IMAGES = ("tbr", "pr2", "donglem", "slzb06", "lite", "zbbp", "gw90", "gw03", "s3mg21", "teth")
+IMAGES = ("tbr", "pr2", "donglem", "slzb06", "lite", "zbbp", "gw90", "gw03", "s3mg21", "mp10", "teth")
 S31 = "s31hub"
 CI_KEYS = (RUST, *IMAGES, S31)
 ALL = frozenset((RUST, *IMAGES))
@@ -100,6 +100,10 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     (("firmware/gw90/**",), frozenset({"gw90", "teth"})),
     (("firmware/gw03/**",), frozenset({"gw03"})),
     (("firmware/s3mg21/**",), frozenset({"s3mg21"})),
+    (("firmware/mp10/**",), frozenset({"mp10"})),
+    # The CH390 driver: zrh-mp10's, and a dependency of every S3 updater (firmware/safeboot's S3 builds: the
+    # Thread BR board's, the ZBBridge-PR2's, the S3-MG21's, the Dongle-MP10's).
+    (("firmware/ch390/**", "firmware/components/**"), frozenset({"tbr", "pr2", "s3mg21", "mp10"})),
     (("firmware/teth/**",), frozenset({"teth"})),
 )
 

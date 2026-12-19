@@ -29,11 +29,12 @@ pub use zrh_espapp::safeboot::{
 /// `avatto-gw90` (`zrh-gw90`); on the eWeLink ZB-GW03 `eachen-zb-gw03`
 /// (`zrh-gw03`); on the Egony S3-MG21 `s3-mg21` (`zrh-s3-mg21`); on the
 /// LilyGO T-ETH-Lite ESP32 `t-eth-lite` (`zrh-teth`), on the T-Internet-POE
-/// `t-internet-poe` (`zrh-tipoe`; neither released yet). None on
+/// `t-internet-poe` (`zrh-tipoe`; neither released yet); on the SONOFF
+/// Dongle-MP10 `sonoff-dongle-mp10` (`zrh-mp10`). None on
 /// another board (the memory proxy): nothing is
 /// recorded as good there.
 fn board() -> Option<&'static str> {
-    use hub_core::profile::{AVATTO_GW90, HMG01_PLUS, S3_MG21, T_ETH_LITE, T_INTERNET_POE, ZB_GW03, ZBBRIDGE_PRO};
+    use hub_core::profile::{AVATTO_GW90, DONGLE_MP10, HMG01_PLUS, S3_MG21, T_ETH_LITE, T_INTERNET_POE, ZB_GW03, ZBBRIDGE_PRO};
     match crate::BOARD.get()?.id {
         id if id == HMG01_PLUS.id => Some(if cfg!(feature = "znp") { "hmg01-plus-znp" } else { "hmg01-plus" }),
         id if id == ZBBRIDGE_PRO.id => Some(ZBBRIDGE_PRO.id),
@@ -42,6 +43,7 @@ fn board() -> Option<&'static str> {
         id if id == S3_MG21.id => Some(S3_MG21.id),
         id if id == T_ETH_LITE.id => Some(T_ETH_LITE.id),
         id if id == T_INTERNET_POE.id => Some(T_INTERNET_POE.id),
+        id if id == DONGLE_MP10.id => Some(DONGLE_MP10.id),
         _ => None,
     }
 }

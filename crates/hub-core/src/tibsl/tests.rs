@@ -71,6 +71,7 @@ mod spec {
     pub const CRC32: u8 = 0x27;
     pub const GET_CHIP_ID: u8 = 0x28;
     pub const MEMORY_READ: u8 = 0x2A;
+    pub const BANK_ERASE: u8 = 0x2C;
     pub const SUCCESS: u8 = 0x40;
     pub const UNKNOWN_CMD: u8 = 0x41;
     pub const INVALID_CMD: u8 = 0x42;
@@ -90,6 +91,28 @@ mod spec {
     pub const ICEPICK_DEVICE_ID: u32 = 0x5000_1318;
     pub const USER_ID: u32 = 0x5000_1294;
     pub const MAC_15_4: u32 = 0x5000_12F0;
+
+    /// The CC13x4/CC26x4 (TI's `cc13x4_cc26x4` `hw_memmap.h`, `hw_ccfg.h`,
+    /// `hw_fcfg1.h`, `hw_flash.h`): 2 KiB sectors; the CCFG (`ccfg_t`, 124
+    /// bytes) at the start of its own sector at CCFG_BASE, CCFG:BL_CONFIG
+    /// at 0x28, CCFG:ERASE_CONF_1 at 0x30, CCFG:IMAGE_VALID_CONF at 0x40,
+    /// CCFG:CCFG_WEPROT_31_0_BY2K at 0x44; FCFG1 at 0x5000_0800, FLASH at
+    /// 0x5803_0000 (FLASH_SIZE.SECTORS bits 9:7, WEPROT_AUX_BY1 bit 0 the
+    /// CCFG's protection).
+    pub mod x4 {
+        pub const SECTOR: usize = 2048;
+        pub const CCFG_BASE: u32 = 0x5000_0000;
+        pub const CCFG: usize = 0x7C;
+        pub const BL_CONFIG: usize = 0x28;
+        pub const ERASE_CONF_1: usize = 0x30;
+        pub const IMAGE_VALID_CONF: usize = 0x40;
+        pub const WEPROT: usize = 0x44;
+        pub const FLASH_SIZE: u32 = 0x5803_002C;
+        pub const WEPROT_AUX: u32 = 0x5803_0004;
+        pub const ICEPICK_DEVICE_ID: u32 = 0x5000_0B18;
+        pub const USER_ID: u32 = 0x5000_0A94;
+        pub const MAC_15_4: u32 = 0x5000_0AF0;
+    }
 }
 
 /// A packet's checksum: its data's byte sum.
@@ -115,6 +138,8 @@ fn msb_first(a: &[u8], at: usize) -> u32 {
 }
 
 const P1F: usize = 352 * 1024;
+/// The CC2674P10's flash.
+const X4_FLASH: usize = 1024 * 1024;
 const DIO8_LOW: Backdoor = Backdoor { dio: 8, active_high: false };
 const DIO15_LOW: Backdoor = Backdoor { dio: 15, active_high: false };
 
@@ -140,6 +165,9 @@ struct Faults {
     /// The power fails inside the top sector's erase: that sector is all
     /// ones and the ROM never puts TI's default CCFG back.
     cut_in_top_erase: bool,
+    /// A CC13x4/CC26x4 whose CCFG sector is write-protected
+    /// (FLASH:WEPROT_AUX_BY1 bit 0).
+    ccfg_protected: bool,
 }
 
 /// The CC26x2 ROM bootloader as `cc2538-bsl.py` drives it: autobaud, ACK
@@ -149,6 +177,8 @@ struct Faults {
 /// erase, and the boot decision at a reset.
 struct Sim {
     flash: Vec<u8>,
+    /// A CC13x4/CC26x4: its CCFG sector (the CCFG not in `flash`).
+    x4: Option<Vec<u8>>,
     /// What the ROM started at the last reset: only its bootloader answers.
     boot: Boot,
     synced: bool,
@@ -170,6 +200,7 @@ impl Sim {
     fn new(flash: Vec<u8>) -> Sim {
         Sim {
             flash,
+            x4: None,
             boot: Boot::Bootloader,
             synced: false,
             rx: Vec::new(),
@@ -184,6 +215,16 @@ impl Sim {
         }
     }
 
+    /// A CC13x4/CC26x4 (1 MiB) whose bootloader the host has just entered:
+    /// `main` from 0 (the rest erased) and its CCFG sector.
+    fn new_x4(main: &[u8], ccfg: &[u8]) -> Sim {
+        let mut flash = vec![0xFF; X4_FLASH];
+        flash[..main.len()].copy_from_slice(main);
+        let mut sector = vec![0xFF; spec::x4::SECTOR];
+        sector[..ccfg.len()].copy_from_slice(ccfg);
+        Sim { x4: Some(sector), ..Sim::new(flash) }
+    }
+
     /// A CCFG word, `from_end` bytes before the flash's end (little-endian,
     /// as the Cortex-M stores it).
     fn ccfg_word(&self, from_end: usize) -> u32 {
@@ -191,21 +232,43 @@ impl Sim {
         u32::from_le_bytes(self.flash[at..at + 4].try_into().unwrap())
     }
 
+    /// A CC13x4/CC26x4's CCFG word at `offset` of its sector.
+    fn x4_word(&self, offset: usize) -> u32 {
+        let c = self.x4.as_ref().unwrap();
+        u32::from_le_bytes(c[offset..offset + 4].try_into().unwrap())
+    }
+
+    /// The bytes at `addr` (main flash, or a CC13x4/CC26x4's CCFG sector).
+    fn region(&mut self, addr: u32, n: usize) -> Option<&mut [u8]> {
+        let (mem, at) = match &mut self.x4 {
+            Some(c) if addr >= spec::x4::CCFG_BASE => (c, (addr - spec::x4::CCFG_BASE) as usize),
+            _ => (&mut self.flash, addr as usize),
+        };
+        mem.get_mut(at..at + n)
+    }
+
     /// The ROM's choice at a reset with the host holding `held` (SWCU185G,
     /// "Bootloader"): the backdoor (BOOTLOADER_ENABLE and BL_ENABLE 0xC5,
     /// BL_PIN at BL_LEVEL), else a valid image (IMAGE_VALID_CONF 0), else
     /// the bootloader if BOOTLOADER_ENABLE is 0xC5, else nothing.
+    ///
+    /// A CC13x4/CC26x4's CCFG at its own sector: an image address that is
+    /// not valid (an erased CCFG's all ones) sends the ROM to its
+    /// bootloader (`hw_ccfg.h`, IMAGE_VALID_CONF).
     fn starts(&self, held: Option<Backdoor>) -> Boot {
-        let bl = self.ccfg_word(spec::BL_CONFIG);
+        let (bl, valid) = match self.x4 {
+            Some(_) => (self.x4_word(spec::x4::BL_CONFIG), self.x4_word(spec::x4::IMAGE_VALID_CONF)),
+            None => (self.ccfg_word(spec::BL_CONFIG), self.ccfg_word(spec::IMAGE_VALID_CONF)),
+        };
         let enabled = bl >> 24 == 0xC5;
         let backdoor = enabled
             && bl & 0xFF == 0xC5
             && held.is_some_and(|h| u32::from(h.dio) == (bl >> 8) & 0xFF && u32::from(h.active_high) == (bl >> 16) & 1);
         if backdoor {
             Boot::Bootloader
-        } else if self.ccfg_word(spec::IMAGE_VALID_CONF) == 0 {
+        } else if valid == 0 {
             Boot::Application
-        } else if enabled {
+        } else if enabled || self.x4.is_some() {
             Boot::Bootloader
         } else {
             Boot::Halted
@@ -230,16 +293,31 @@ impl Sim {
 
     /// The bytes at a register, in memory order (little-endian words).
     fn memory(&self, addr: u32) -> u8 {
-        let sectors = (self.flash.len() / spec::SECTOR) as u8;
-        let words: [(u32, [u8; 4]); 5] = [
-            (spec::FLASH_SIZE, [sectors, 0, 0, 0]),
-            (spec::ICEPICK_DEVICE_ID, [0x2F, 0x70, 0xB7, 0x3B]),
-            (spec::USER_ID, [0x22, 0x28, 0x80, 0x00]),
-            // IEEE 00:12:4B:00:2A:BC:DE:F0, least significant byte first.
-            (spec::MAC_15_4, [0xF0, 0xDE, 0xBC, 0x2A]),
-            (spec::MAC_15_4 + 4, [0x00, 0x4B, 0x12, 0x00]),
-        ];
-        words.iter().find(|(a, _)| (*a..*a + 4).contains(&addr)).map_or(0, |(a, w)| w[(addr - a) as usize])
+        let words: [(u32, [u8; 4]); 6] = if self.x4.is_some() {
+            // FLASH_SIZE.SECTORS (bits 9:7) in place: 512 sectors of 2 KiB.
+            let sectors = (self.flash.len() / spec::x4::SECTOR) as u16;
+            [
+                (spec::x4::FLASH_SIZE, [sectors as u8, (sectors >> 8) as u8, 0, 0]),
+                (spec::x4::WEPROT_AUX, [u8::from(self.faults.ccfg_protected), 0, 0, 0]),
+                // Wafer 0xBB78, revision 1 (the CC2674P10's).
+                (spec::x4::ICEPICK_DEVICE_ID, [0x2F, 0x80, 0xB7, 0x1B]),
+                (spec::x4::USER_ID, [0x00, 0xF0, 0x0A, 0x02]),
+                (spec::x4::MAC_15_4, [0xF0, 0xDE, 0xBC, 0x2A]),
+                (spec::x4::MAC_15_4 + 4, [0x00, 0x4B, 0x12, 0x00]),
+            ]
+        } else {
+            let sectors = (self.flash.len() / spec::SECTOR) as u8;
+            [
+                (spec::FLASH_SIZE, [sectors, 0, 0, 0]),
+                (spec::ICEPICK_DEVICE_ID, [0x2F, 0x70, 0xB7, 0x3B]),
+                (spec::USER_ID, [0x22, 0x28, 0x80, 0x00]),
+                // IEEE 00:12:4B:00:2A:BC:DE:F0, least significant byte first.
+                (spec::MAC_15_4, [0xF0, 0xDE, 0xBC, 0x2A]),
+                (spec::MAC_15_4 + 4, [0x00, 0x4B, 0x12, 0x00]),
+                (0, [0; 4]),
+            ]
+        };
+        words.iter().find(|(a, _)| *a != 0 && (*a..*a + 4).contains(&addr)).map_or(0, |(a, w)| w[(addr - a) as usize])
     }
 
     fn reply(&mut self, data: &[u8]) {
@@ -262,13 +340,31 @@ impl Sim {
                 let s = self.status;
                 self.reply(&[s]);
             }
-            // Chip ID 0x3202F000, MSB first.
+            // Chip ID 0x3202F000 (a CC13x4/CC26x4: 0x120AF000), MSB first.
+            spec::GET_CHIP_ID if self.x4.is_some() => self.reply(&[0x12, 0x0A, 0xF0, 0x00]),
             spec::GET_CHIP_ID => self.reply(&[0x32, 0x02, 0xF0, 0x00]),
             spec::MEMORY_READ => {
                 let (addr, width, n) = (msb_first(a, 0), a[4], u32::from(a[5]));
                 let bytes = if width == 1 { 4 * n } else { n };
                 let d: Vec<u8> = (0..bytes).map(|i| self.memory(addr + i)).collect();
                 self.reply(&d);
+            }
+            spec::SECTOR_ERASE if self.x4.is_some() => {
+                let addr = msb_first(a, 0);
+                let s = addr - addr % spec::x4::SECTOR as u32;
+                let protected = addr >= spec::x4::CCFG_BASE && self.faults.ccfg_protected;
+                match self.region(s, spec::x4::SECTOR) {
+                    Some(sector) if !protected => {
+                        sector.fill(0xFF);
+                        self.status = spec::SUCCESS;
+                    }
+                    _ => self.status = spec::INVALID_ADR,
+                }
+            }
+            spec::BANK_ERASE => {
+                // The main bank only (a CC13x4/CC26x4's CCFG sector is not in it).
+                self.flash.fill(0xFF);
+                self.status = spec::SUCCESS;
             }
             spec::SECTOR_ERASE => {
                 let addr = msb_first(a, 0) as usize;
@@ -294,7 +390,7 @@ impl Sim {
             }
             spec::DOWNLOAD => {
                 let (addr, n) = (msb_first(a, 0), msb_first(a, 4));
-                if n % 4 != 0 || (addr + n) as usize > size {
+                if n % 4 != 0 || self.region(addr, n as usize).is_none() {
                     self.status = spec::INVALID_CMD;
                 } else {
                     self.download = Some((addr, n));
@@ -307,7 +403,7 @@ impl Sim {
                     for (i, &d) in a.iter().enumerate() {
                         let at = addr + i as u32;
                         let d = if self.faults.flip_at == Some(at) { d ^ 1 } else { d };
-                        let cell = &mut self.flash[at as usize];
+                        let cell = &mut self.region(at, 1).unwrap()[0];
                         *cell &= d;
                         if *cell != d {
                             self.status = spec::FLASH_FAIL;
@@ -321,8 +417,8 @@ impl Sim {
             spec::CRC32 => {
                 // Address, size, read repeat count (0); the CRC MSB first
                 // (SWCU185G §10.2.3.8).
-                let (addr, n) = (msb_first(a, 0) as usize, msb_first(a, 4) as usize);
-                let c = zlib_crc32(&self.flash[addr..addr + n]);
+                let (addr, n) = (msb_first(a, 0), msb_first(a, 4) as usize);
+                let c = zlib_crc32(self.region(addr, n).unwrap());
                 self.reply(&[(c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8, c as u8]);
             }
             spec::RESET => {
@@ -528,7 +624,7 @@ fn the_packets_on_the_wire() {
     // Synced already (a sync now would be taken for a packet's size).
     let mut b = Bsl::new(&mut sim);
     assert_eq!(b.crc32(0x2000, 8).unwrap(), zlib_crc32(&[1, 2, 3, 4, 5, 6, 7, 8]));
-    let info = b.identify().unwrap();
+    let info = b.identify(Family::Cc26x2).unwrap();
     assert_eq!((info.flash, info.chip_id, info.wafer_id()), (P1F as u32, 0x3202_F000, 0xBB77));
     assert_eq!(info.ieee, [0x00, 0x12, 0x4B, 0x00, 0x2A, 0xBC, 0xDE, 0xF0]);
 }
@@ -712,4 +808,185 @@ fn the_stream_must_match_its_plan() {
     }
     assert!(matches!(w.finish(&mut bsl), Err(Error::Image(ImageError::Stream(_)))));
     assert_eq!(sim.starts(None), Boot::Bootloader);
+}
+
+// ---- the CC13x4/CC26x4 (CC2674P10) ----
+
+/// The CCFG of SONOFF's Z-Stack 3.x.0 ZNP build 20250321 for the Dongle
+/// Max CC2674P10 (`donglemp10_cc2674p10_zigbee_stable_20250321_115200.hex`,
+/// its records at 0x5000_0000): SIZE_AND_DIS_FLAGS 0x007CFFFD (124 bytes),
+/// BL_CONFIG 0xC5FE0FC5 (the backdoor on DIO_15, active low),
+/// IMAGE_VALID_CONF 0, nothing write-protected.
+fn sonoff_ccfg() -> Vec<u8> {
+    let words: [u32; 31] = [
+        0x007C_FFFD, 0xF3B9_D5FF, 0xFF80_0010, 0xFFFF_FFFF, 0xFFFF_FFFF, 0x0180_0000, 0xFFFF_FFFF, 0xFFFF_FFFF,
+        0xFFFF_FFFF, 0xFFFF_FFFF, 0xC5FE_0FC5, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFC5_0000, 0xFFC5_C500, 0xFF00_0000,
+        0x0000_0000, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFE_0400, 0xFFFC_0000, 0xFFFF_FFFE,
+        0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF,
+    ];
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+/// A CC13x4/CC26x4 main image of `size` bytes (a vector table into RAM and
+/// the image, code, erased runs).
+fn main_x4(size: usize, seed: u8) -> Vec<u8> {
+    let mut im = vec![0xFFu8; size];
+    for (i, x) in im[..0x3000].iter_mut().enumerate() {
+        *x = (i as u8).wrapping_mul(13).wrapping_add(seed);
+    }
+    im[0..4].copy_from_slice(&0x2003_E000u32.to_le_bytes());
+    im[4..8].copy_from_slice(&0x0002_7115u32.to_le_bytes());
+    im
+}
+
+fn x4_with(off: usize, w: u32) -> Vec<u8> {
+    let mut c = sonoff_ccfg();
+    c[off..off + 4].copy_from_slice(&w.to_le_bytes());
+    c
+}
+
+#[test]
+fn chip_info_of_a_cc2674p10() {
+    // FLASH_SIZE.SECTORS 0x200 in place (512 sectors of 2 KiB), wafer 0xBB78.
+    let i = ChipInfo::of(Family::Cc26x4, &[0x12, 0x0A, 0xF0, 0x00], 0x0000_0200, 0x1BB7_802F, 0x020A_F000, 0x2ABC_DEF0, 0x0012_4B00).unwrap();
+    assert_eq!((i.chip_id, i.flash, i.wafer_id(), i.series), (0x120A_F000, 1024 * 1024, 0xBB78, Family::Cc26x4));
+    assert_eq!(i.family(), "CC2674/CC1354 with 1 MiB flash");
+    // The same registers read as a CC26x2's would mean nothing.
+    assert_eq!(ChipInfo::new(&[0x12, 0x0A, 0xF0, 0x00], 0x0000_0200, 0x1BB7_802F, 0, 0, 0).unwrap().family(), "unknown");
+}
+
+/// SONOFF's build checks against the board's DIO_15 active low; what would
+/// lose the bootloader, an image of the other family and a size that is
+/// not whole 2 KiB sectors are refused.
+#[test]
+fn cc26x4_plans_are_checked_against_their_own_ccfg() {
+    let good = Plan::of_x4(&main_x4(0x2_E800, 1), &sonoff_ccfg()).unwrap();
+    assert_eq!(good.bl_config(), BlConfig { enabled: true, backdoor: true, pin: 15, active_high: false });
+    good.check_for(Family::Cc26x4, DIO15_LOW).unwrap();
+    assert!(matches!(good.check(DIO8_LOW), Err(ImageError::Backdoor { .. })));
+    assert_eq!(good.check_for(Family::Cc26x2, DIO15_LOW), Err(ImageError::Family { image: Family::Cc26x4, chip: Family::Cc26x2 }));
+    let x2 = Plan::of(&image(P1F, DIO15_LOW, 1)).unwrap();
+    assert_eq!(x2.check_for(Family::Cc26x4, DIO15_LOW), Err(ImageError::Family { image: Family::Cc26x2, chip: Family::Cc26x4 }));
+    let main = main_x4(0x2_E800, 1);
+    let with = |off: usize, w: u32| Plan::of_x4(&main, &x4_with(off, w)).unwrap().check(DIO15_LOW);
+    assert_eq!(with(spec::x4::BL_CONFIG, 0x00FE_0FC5), Err(ImageError::BootloaderDisabled));
+    assert_eq!(with(spec::x4::BL_CONFIG, 0xC5FE_0F00), Err(ImageError::BackdoorDisabled));
+    assert_eq!(with(spec::x4::IMAGE_VALID_CONF, 0x0000_2000), Err(ImageError::NotValid(0x2000)));
+    assert_eq!(with(spec::x4::WEPROT, 0x7FFF_FFFF), Err(ImageError::Protected));
+    assert_eq!(with(spec::x4::ERASE_CONF_1, 0xFFFF_FFFE), Err(ImageError::Protected));
+    // The CC26x2's IMAGE_VALID_CONF offset (0x44) is this CCFG's write
+    // protection: 0 there protects every sector.
+    assert_eq!(with(ccfg::IMAGE_VALID_CONF, 0), Err(ImageError::Protected));
+    for size in [0, 0x2_E804, 0x2_E800 + 1024, 2 * MAX_FLASH] {
+        assert_eq!(Plan { size, ..good }.check(DIO15_LOW), Err(ImageError::Size(size)), "{size}");
+    }
+    Plan { size: 0x2_E800 + SECTOR_X4, ..good }.check(DIO15_LOW).unwrap();
+    assert!(Plan::new(Family::Cc26x4, 0x2_E800, good.head, &sonoff_ccfg()[..CCFG_LEN]).is_none());
+    assert!(Plan::new(Family::Cc26x2, P1F as u32, good.head, &sonoff_ccfg()).is_none());
+}
+
+fn stream_x4(sim: &mut Sim, main: &[u8], ccfg: &[u8]) -> Result<(), Error> {
+    let plan = Plan::of_x4(main, ccfg).unwrap();
+    let mut bsl = Bsl::new(sim);
+    start(&mut bsl, &plan, &mut |_, _| {})?;
+    let mut w = Writer::new(plan);
+    for (i, c) in main.chunks(4096).enumerate() {
+        w.write(&mut bsl, (i * 4096) as u32, c)?;
+    }
+    w.finish(&mut bsl)?;
+    bsl.reset()
+}
+
+/// The CC2674P10: the main bank erased (the old firmware's NV pages at the
+/// top too), the image written and its CRC32 checked, only then the CCFG's
+/// own sector erased, written and checked. Until then the old CCFG keeps
+/// the bootloader behind the board's backdoor.
+#[test]
+fn a_cc26x4_stream_keeps_the_old_ccfg_until_the_image_is_in() {
+    let mut old = main_x4(X4_FLASH, 3);
+    // The old firmware's Z-Stack NV near the flash's end.
+    old[0xF_A000..0xF_A010].fill(0x5A);
+    let mut sim = Sim::new_x4(&old, &sonoff_ccfg());
+    assert_eq!(sim.power_up(None), Boot::Application);
+    assert_eq!(sim.power_up(Some(DIO15_LOW)), Boot::Bootloader, "the hub's entry");
+    let main = main_x4(0x2_E800, 4);
+    let mut ccfg = sonoff_ccfg();
+    // The new image's own MODE_CONF: the CCFG really is rewritten.
+    ccfg[4] = 0xFE;
+    let plan = Plan::of_x4(&main, &ccfg).unwrap();
+    plan.check_for(Family::Cc26x4, DIO15_LOW).unwrap();
+    let mut bsl = Bsl::new(&mut sim);
+    let chip = start(&mut bsl, &plan, &mut |_, _| {}).unwrap();
+    assert_eq!((chip.flash, chip.wafer_id(), chip.chip_id), (X4_FLASH as u32, 0xBB78, 0x120A_F000));
+    let mut w = Writer::new(plan);
+    for (i, c) in main.chunks(4096).enumerate() {
+        w.write(&mut bsl, (i * 4096) as u32, c).unwrap();
+    }
+    // Every byte in, the old CCFG still there: the backdoor still enters
+    // the bootloader.
+    assert_eq!((sim.count(spec::BANK_ERASE), sim.count(spec::SECTOR_ERASE)), (1, 0));
+    assert_eq!(&sim.x4.as_ref().unwrap()[..spec::x4::CCFG], &sonoff_ccfg()[..]);
+    assert_eq!(sim.starts(Some(DIO15_LOW)), Boot::Bootloader);
+    let mut bsl = Bsl::new(&mut sim);
+    w.finish(&mut bsl).unwrap();
+    bsl.reset().unwrap();
+    assert_eq!(&sim.flash[..main.len()], &main[..]);
+    assert!(sim.flash[main.len()..].iter().all(|&b| b == 0xFF), "the old NV erased");
+    let sector = sim.x4.as_ref().unwrap();
+    assert_eq!(&sector[..spec::x4::CCFG], &ccfg[..]);
+    assert!(sector[spec::x4::CCFG..].iter().all(|&b| b == 0xFF));
+    assert_eq!(sim.boot, Boot::Application);
+    assert_eq!(sim.log.iter().filter(|(c, _)| *c == spec::SECTOR_ERASE).collect::<Vec<_>>(), [&(spec::SECTOR_ERASE, spec::x4::CCFG_BASE)]);
+    assert_eq!(sim.count(spec::CRC32), 2);
+}
+
+/// Cut short anywhere before the CCFG's erase: the old CCFG still enters
+/// the bootloader behind the backdoor, and the next stream goes in. A
+/// byte that lands wrong fails the CRC32 before the CCFG is touched.
+#[test]
+fn a_cc26x4_stream_cut_short_or_bad_keeps_the_backdoor() {
+    let main = main_x4(0x2_E800, 5);
+    for stop in [0usize, 4096, 0x2_E800] {
+        let mut sim = Sim::new_x4(&main_x4(0x4_0000, 6), &sonoff_ccfg());
+        let plan = Plan::of_x4(&main, &sonoff_ccfg()).unwrap();
+        let mut bsl = Bsl::new(&mut sim);
+        start(&mut bsl, &plan, &mut |_, _| {}).unwrap();
+        let mut w = Writer::new(plan);
+        for (i, c) in main[..stop].chunks(4096).enumerate() {
+            w.write(&mut bsl, (i * 4096) as u32, c).unwrap();
+        }
+        assert_eq!(sim.power_up(Some(DIO15_LOW)), Boot::Bootloader, "cut at {stop}");
+        stream_x4(&mut sim, &main, &sonoff_ccfg()).unwrap();
+        assert_eq!(sim.boot, Boot::Application);
+    }
+    let mut sim = Sim::new_x4(&main_x4(0x4_0000, 6), &sonoff_ccfg());
+    sim.faults.flip_at = Some(0x1010);
+    let e = stream_x4(&mut sim, &main, &sonoff_ccfg()).unwrap_err();
+    assert!(matches!(e, Error::Crc { addr: 0, size: 0x2_E800, .. }), "{e:?}");
+    assert_eq!(sim.count(spec::SECTOR_ERASE), 0, "the CCFG untouched");
+    assert_eq!(sim.power_up(Some(DIO15_LOW)), Boot::Bootloader);
+    // An erased CCFG (a power cut inside its erase) is no valid image: the
+    // ROM starts its bootloader.
+    sim.x4.as_mut().unwrap().fill(0xFF);
+    assert_eq!(sim.power_up(None), Boot::Bootloader);
+}
+
+/// A chip that is not a CC13x4/CC26x4, an image larger than its flash, or
+/// a CCFG sector the chip protects: refused before anything is erased.
+#[test]
+fn a_cc26x4_stream_needs_its_chip() {
+    let main = main_x4(0x2_E800, 7);
+    let mut sim = Sim::new_x4(&main_x4(0x4_0000, 8), &sonoff_ccfg());
+    sim.faults.ccfg_protected = true;
+    let e = start(&mut Bsl::new(&mut sim), &Plan::of_x4(&main, &sonoff_ccfg()).unwrap(), &mut |_, _| {}).unwrap_err();
+    assert_eq!(e, Error::Image(ImageError::Protected));
+    let mut sim = Sim::new_x4(&main_x4(0x4_0000, 8), &sonoff_ccfg());
+    let big = Plan { size: 2 * X4_FLASH as u32, ..Plan::of_x4(&main, &sonoff_ccfg()).unwrap() };
+    let e = start(&mut Bsl::new(&mut sim), &big, &mut |_, _| {}).unwrap_err();
+    assert_eq!(e, Error::Image(ImageError::Flash { image: 2 * X4_FLASH as u32, chip: X4_FLASH as u32 }));
+    // A CC26x2 asked for its CC26x4 registers: its wafer ID is another.
+    let mut sim = Sim::new(image(P1F, DIO15_LOW, 1));
+    let e = start(&mut Bsl::new(&mut sim), &Plan::of_x4(&main, &sonoff_ccfg()).unwrap(), &mut |_, _| {}).unwrap_err();
+    assert_eq!(e, Error::Image(ImageError::Chip { wafer: 0 }));
+    assert_eq!(sim.count(spec::BANK_ERASE) + sim.count(spec::SECTOR_ERASE), 0);
 }

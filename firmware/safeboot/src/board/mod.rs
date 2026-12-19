@@ -30,13 +30,22 @@
 //!   settings in the gateway's namespace, the console on UART0, no pin
 //!   driven. An image of its own: a `tbr-hub` image has the Thread BR
 //!   board's H2 and pins.
+//! - `mp10` (feature `board-mp10`): the SONOFF Dongle Max CC2674P10's
+//!   ESP32-S3 (`zrh-mp10`; 16 MB, 8 MB octal PSRAM): its CH390 SPI Ethernet
+//!   (`firmware/ch390`) and Wi-Fi, the hub's settings in the gateway's
+//!   namespace, the console and the upload on USB-Serial-JTAG.
 
-#[cfg(all(esp32s3, not(feature = "board-s3mg21")))]
+#[cfg(all(esp32s3, not(any(feature = "board-s3mg21", feature = "board-mp10"))))]
 mod s3;
-#[cfg(all(esp32s3, not(feature = "board-s3mg21")))]
+#[cfg(all(esp32s3, not(any(feature = "board-s3mg21", feature = "board-mp10"))))]
 mod s3_usb;
-#[cfg(all(esp32s3, not(feature = "board-s3mg21")))]
+#[cfg(all(esp32s3, not(any(feature = "board-s3mg21", feature = "board-mp10"))))]
 pub use s3::*;
+
+#[cfg(all(esp32s3, feature = "board-mp10"))]
+mod mp10;
+#[cfg(all(esp32s3, feature = "board-mp10"))]
+pub use mp10::*;
 
 #[cfg(all(esp32s3, feature = "board-s3mg21"))]
 mod s3mg21;
@@ -81,3 +90,18 @@ compile_error!("board-pr2 is an ESP32-S3 board: build it for xtensa-esp32s3-espi
 compile_error!("board-s3mg21 is an ESP32-S3 board of its own: no other board feature with it");
 #[cfg(all(feature = "board-s3mg21", esp32))]
 compile_error!("board-s3mg21 is an ESP32-S3 board: build it for xtensa-esp32s3-espidf");
+#[cfg(all(
+    feature = "board-mp10",
+    any(
+        feature = "board-pr2",
+        feature = "board-s3mg21",
+        feature = "board-zbbp",
+        feature = "board-gw90",
+        feature = "board-gw03",
+        feature = "board-teth",
+        feature = "board-tipoe"
+    )
+))]
+compile_error!("board-mp10 is an ESP32-S3 board of its own: no other board feature with it");
+#[cfg(all(feature = "board-mp10", esp32))]
+compile_error!("board-mp10 is an ESP32-S3 board: build it for xtensa-esp32s3-espidf");

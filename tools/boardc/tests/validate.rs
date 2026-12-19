@@ -1134,3 +1134,34 @@ fn ncp_flash_variants_name_their_firmware() {
     let e = errs(&|t| t.replace("[ncp]\n", "[ncp]\nflash_mb = 4\n"));
     assert!(e.iter().any(|m| m.contains("one size or several")), "{e:?}");
 }
+
+#[test]
+fn a_ch390_the_usb_serial_jtag_console_and_a_cc2674_lower() {
+    let d = defs();
+    let p = d.lower(&d.boards["sonoff-dongle-mp10"]).unwrap();
+    assert_eq!(
+        p.ethernet,
+        hp::Ethernet::Ch390 {
+            pins: [42, 41, 39, 2, 38]
+        }
+    );
+    assert_eq!(p.console, hp::Console::UsbSerialJtag);
+    assert_eq!(p.ncp, hp::NcpChip::Cc2674);
+    assert_eq!(p.ncp.ti_family(), Some(hub_core::tibsl::Family::Cc26x4));
+    // The USB-Serial-JTAG console's D-/D+ (GPIO19/20) are the console's.
+    let d = with_board("sonoff/dongle-mp10.toml", |t| {
+        t.replace("host = { tx = 17,", "host = { tx = 19,")
+    });
+    assert!(has(
+        &errors_of(&d, "sonoff-dongle-mp10"),
+        "GPIO19 belongs to flash/PSRAM or the console"
+    ));
+    // The CH390's lines are taken: nothing else may drive its CS.
+    let d = with_board("sonoff/dongle-mp10.toml", |t| {
+        t.replace("gpio = 10\n", "gpio = 2\n")
+    });
+    assert!(has(
+        &errors_of(&d, "sonoff-dongle-mp10"),
+        "GPIO2 is used twice"
+    ));
+}

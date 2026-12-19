@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "The hub's updater (safeboot): the factory image of the safeboot layout (the Thread BR board's ESP32-S3; the lite edition's classic ESP32, the HMG-01 Plus; the AVATTO GW90-TI; the LilyGO T-ETH-Lite; the SONOFF ZBBridge-PR2), which installs the hub into its one app slot over the network (an upload, or a signed release from GitHub) or the S3's USB console"
+description = "The hub's updater (safeboot): the factory image of the safeboot layout (the Thread BR board's ESP32-S3; the lite edition's classic ESP32, the HMG-01 Plus; the AVATTO GW90-TI; the LilyGO T-ETH-Lite; the SONOFF ZBBridge-PR2; the SONOFF Dongle-MP10), which installs the hub into its one app slot over the network (an upload, or a signed release from GitHub) or the S3's USB console"
 publish = false
 
 [[bin]]
@@ -21,6 +21,14 @@ log = "0.4"
 hub-core = { workspace = true }
 hub-update = { workspace = true }
 zrh-espupdate = { workspace = true }
+
+# The CH390 SPI Ethernet of the SONOFF Dongle-MP10 (feature board-mp10,
+# src/board/mp10.rs). A plain dependency of the S3 builds: esp-idf-sys
+# builds the ESP-IDF components of the root crate's direct dependencies, as
+# `cargo metadata` resolves them without the build's features; the other S3
+# boards' updaters link nothing of it.
+[target.xtensa-esp32s3-espidf.dependencies]
+zrh-ch390 = { path = "../ch390" }
 
 [features]
 default = ["wifi", "serial", "https"]
@@ -59,6 +67,11 @@ board-pr2 = []
 # namespace, the console on UART0 from sdkconfig.s3mg21;
 # tools/build-hub-firmware.sh --layout safeboot-s3mg21).
 board-s3mg21 = []
+# The ESP32-S3 build for the SONOFF Dongle Max CC2674P10 (`zrh-mp10`, 16 MB,
+# octal PSRAM: src/board/mp10.rs, its CH390 SPI Ethernet and Wi-Fi, the
+# hub's settings in the gateway's namespace; tools/build-hub-firmware.sh
+# --layout safeboot-mp10).
+board-mp10 = []
 
 [build-dependencies]
 embuild = "0.33"

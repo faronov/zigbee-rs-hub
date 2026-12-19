@@ -1,5 +1,6 @@
 //! A TI radio's ROM serial bootloader (the HMG-01 Plus's CC2652P7, the
-//! Zigbee Bridge Pro's CC2652P1F; `hub_core::tibsl`,
+//! Zigbee Bridge Pro's CC2652P1F, the Dongle-MP10's CC2674P10 with its
+//! family's registers; `hub_core::tibsl`,
 //! `profile::NcpLoader::TiRom`): the NCP UART as the bootloader's port
 //! ([`UartPort`]), and `ncp bsl` on the console, which borrows the UART
 //! from the hub's backend, resets the radio with its backdoor pin held,
@@ -67,7 +68,7 @@ fn identify() -> Result<ChipInfo, String> {
     let mut port = UartPort;
     let mut b = Bsl::new(&mut port);
     b.sync(3).map_err(|e| e.to_string())?;
-    b.identify().map_err(|e| e.to_string())
+    b.identify(crate::tiflash::family()).map_err(|e| e.to_string())
 }
 
 pub(crate) fn text(i: &ChipInfo) -> String {
@@ -123,9 +124,14 @@ pub fn probe() -> String {
 
 /// The radio's chip as the last identification found it.
 pub fn chip_name() -> String {
+    // The CC2652 boards' name as before the CC13x4/CC26x4 (API clients show it).
+    let family = match crate::tiflash::family() {
+        tibsl::Family::Cc26x2 => "CC26xx/CC13xx",
+        f => f.name(),
+    };
     match &*LAST.lock().unwrap() {
-        Some(Ok(i)) => format!("CC26xx/CC13xx, {} KiB", i.flash / 1024),
-        _ => "CC26xx/CC13xx".into(),
+        Some(Ok(i)) => format!("{family}, {} KiB", i.flash / 1024),
+        _ => family.into(),
     }
 }
 

@@ -39,6 +39,9 @@ __pycache__/
 # The SONOFF ZBBridge-PR2's build and its updater (hub-release.yml, tools/release-images.py --pr2)
 /target-pr2
 /target-safeboot-pr2
+# The SONOFF Dongle-MP10's build and its updater (hub-release.yml, tools/release-images.py --mp10)
+/target-mp10
+/target-safeboot-mp10
 /target-4mb-rr
 # The ESP32-S31 image: its own workspace, ESP-IDF v6.1.1 (docs/esp32-s31.md)
 /firmware/s31hub/target
