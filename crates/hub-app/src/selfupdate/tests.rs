@@ -457,7 +457,8 @@ fn a_dropped_updater_install_frees_the_lock_for_the_next_taker() {
         "signature": base64::engine::general_purpose::STANDARD.encode(*kp.sk.sign(s.text(), None)),
     })
     .to_string();
-    let check = BootCheck { health: Health::Ok, message: None, clear: false };
+    let image = factory::Image { len: 0x10_0000, sha256: [0; 32], version: "zrh-safeboot-0.2.1".into() };
+    let check = BootCheck { health: Health::Ok, message: None, clear: false, image: Some(image) };
     let mut u = Updater::new(&check, &factory::Loaded::default(), 0x5EED);
     let ctx = factory::Context {
         board: Some("avatto-gw90"),
@@ -465,7 +466,7 @@ fn a_dropped_updater_install_frees_the_lock_for_the_next_taker() {
         keys: &[key],
         running_ota0: true,
         trial: Trial::Confirmed,
-        current: Some("zrh-safeboot-0.2.1"),
+        revision: 300,
     };
     // The platform takes the lock, then begins: an NCP update asking in
     // between (no install yet) must not get it (the reclaim gives back only
@@ -482,7 +483,25 @@ fn a_dropped_updater_install_frees_the_lock_for_the_next_taker() {
             factory::Loaded::default()
         }
     }
-    UPD.lock().unwrap().as_mut().unwrap().begin(&ctx, &mut NoRecords, 0x1F_0000, &s.text(), sig.as_bytes(), s.size, None, 0).unwrap();
+    struct NoFlash;
+    impl factory::Flash for NoFlash {
+        fn size(&self) -> u32 {
+            0x1F_0000
+        }
+        fn erase(&mut self, _: u32, _: u32) -> Result<(), String> {
+            Err("not here".into())
+        }
+        fn write(&mut self, _: u32, _: &[u8]) -> Result<(), String> {
+            Err("not here".into())
+        }
+        fn hub_selected(&self) -> bool {
+            true
+        }
+        fn read(&self, _: u32, _: &mut [u8]) -> Result<(), String> {
+            Err("not here".into())
+        }
+    }
+    UPD.lock().unwrap().as_mut().unwrap().begin(&ctx, &NoFlash, &mut NoRecords, 0x1F_0000, &s.text(), sig.as_bytes(), s.size, None, 0).unwrap();
 
     // Within its idle time the install keeps the lock.
     NOW.store(factory::IDLE_MS - 1, Ordering::Relaxed);

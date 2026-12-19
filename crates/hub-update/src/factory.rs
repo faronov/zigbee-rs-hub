@@ -15,7 +15,7 @@
 //!   SHA-256;
 //! - the image: an ESP application for this chip whose version is
 //!   `zrh-safeboot-<v>` (the statement's file name starts with it), not
-//!   older than the updater installed ([`Context::current`]: never a
+//!   older than the updater installed (as verified whole: never a
 //!   downgrade; the same version reinstalls), with a trust marker
 //!   ([`crate::release::TRUST_OFFSET`]) that names keys, among them the key
 //!   that signed its statement: the new updater checks releases with the
@@ -346,6 +346,38 @@ pub enum Health {
     /// No usable updater: an install that did not finish, or no updater
     /// image at all. The text says why.
     Broken(String),
+    /// `factory` could not be read ([`verify`]'s I/O error): verified again
+    /// before a repair. Nothing starts the updater meanwhile.
+    Unread(String),
+}
+
+/// A whole updater image in `factory` ([`verify`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    /// Its length (the file's: the image and its appended SHA-256).
+    pub len: u32,
+    /// The SHA-256 of those bytes (a release file's).
+    pub sha256: [u8; 32],
+    /// Its version (`zrh-safeboot-0.2.1`).
+    pub version: String,
+}
+
+/// What [`verify`] found in `factory`, read without error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// A whole updater image the bootloader takes on this chip.
+    Whole(Image),
+    /// No such image: why.
+    Invalid(String),
+}
+
+/// The chip the hub runs on, as the bootloader checks an image against it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    /// [`espimage::chip`] id.
+    pub chip: u16,
+    /// Its revision (`major * 100 + minor`, as ESP-IDF's `efuse_hal_chip_revision`).
+    pub revision: u16,
 }
 
 /// The oldest updater a repair of a broken one may install.
@@ -381,42 +413,90 @@ pub struct BootCheck {
     pub message: Option<String>,
     /// The records are done with (the updater is whole): remove them.
     pub clear: bool,
+    /// The updater verified whole.
+    pub image: Option<Image>,
 }
 
-/// Reads `buf.len()` bytes at `at`, all within `flash`.
-fn read_in(flash: &dyn Flash, at: u32, buf: &mut [u8]) -> Result<(), String> {
-    match at.checked_add(buf.len() as u32) {
-        Some(end) if end <= flash.size() => flash.read(at, buf),
-        _ => Err("beyond the partition".into()),
-    }
+/// The flash ranges an image's segment is mapped from through the MMU, in
+/// 64 KiB pages (ESP-IDF's `should_map`: `SOC_IROM_*`, `SOC_DROM_*`).
+fn mapped(chip: u16, addr: u32) -> bool {
+    let ranges: &[(u32, u32)] = match chip {
+        espimage::chip::ESP32 => &[(0x400D_0000, 0x4040_0000), (0x3F40_0000, 0x3F80_0000)],
+        espimage::chip::ESP32S3 => &[(0x4200_0000, 0x4400_0000), (0x3C00_0000, 0x3E00_0000)],
+        _ => &[],
+    };
+    ranges.iter().any(|&(lo, hi)| (lo..hi).contains(&addr))
 }
 
-/// `factory` holds a whole ESP app image: its segments, its checksum and
-/// its appended SHA-256 (as the bootloader checks it); its length. An
-/// updater cut short anywhere, or torn, fails it: the one test of a
-/// healthy updater, whatever the install's records say.
-pub fn verify(flash: &dyn Flash) -> Result<u32, String> {
-    let mut head = [0u8; 24];
-    read_in(flash, 0, &mut head)?;
-    if head[0] != espimage::MAGIC || head[1] == 0 || head[1] > 16 {
-        return Err("no app image".into());
+/// Whether `factory` holds a whole updater image the bootloader boots on
+/// `target` (ESP-IDF 5.5's `esp_image_verify`: the chip id and revision
+/// range, at most 16 segments, each 4-byte aligned and below 16 MB, the
+/// first one long enough for the app description, mapped ones aligned to
+/// their 64 KiB page; the checksum and the appended SHA-256), with an
+/// updater's version: the one test of a healthy updater, whatever the
+/// install's records say. `Err`: a read failed, nothing is known.
+pub fn verify(flash: &dyn Flash, target: Target) -> Result<Verdict, String> {
+    let size = flash.size();
+    let invalid = |why: &str| Ok(Verdict::Invalid(why.into()));
+    // Reads within the partition; past its end the image is not whole.
+    let read = |at: u32, buf: &mut [u8]| -> Result<bool, String> {
+        match at.checked_add(buf.len() as u32) {
+            Some(end) if end <= size => flash.read(at, buf).map(|_| true),
+            _ => Ok(false),
+        }
+    };
+    let mut head = vec![0u8; espimage::HEAD_LEN];
+    if !read(0, &mut head)? {
+        return invalid("factory is smaller than an image's head");
     }
-    if head[23] != 1 {
-        return Err("no SHA-256 appended".into());
+    let h = &head[..24];
+    if h[0] != espimage::MAGIC || h[1] == 0 || h[1] > 16 {
+        return invalid("no app image");
     }
+    let le16 = |at: usize| u16::from_le_bytes([h[at], h[at + 1]]);
+    if le16(12) != target.chip {
+        return invalid("an image for another chip");
+    }
+    let (min, max) = (le16(15), le16(17));
+    if target.revision < min || (max != 0 && max != u16::MAX && target.revision > max) {
+        return invalid("an image for another chip revision");
+    }
+    if h[23] != 1 {
+        return invalid("no SHA-256 appended");
+    }
+    let version = match Header::parse(&head).and_then(|h| h.app()) {
+        Ok(a) if a.version.as_str().starts_with(VERSION_PREFIX) => a.version.as_str().to_string(),
+        _ => return invalid("not an updater image"),
+    };
     let mut sha = Sha256::new();
-    sha.update(head);
+    sha.update(h);
     let (mut at, mut sum) = (24u32, 0xEFu8);
     let mut buf = vec![0u8; SECTOR as usize];
-    for _ in 0..head[1] {
+    for index in 0..h[1] {
         let mut seg = [0u8; 8];
-        read_in(flash, at, &mut seg)?;
+        if !read(at, &mut seg)? {
+            return invalid("a segment beyond factory");
+        }
         sha.update(seg);
         at += 8;
-        let mut left = u32::from_le_bytes([seg[4], seg[5], seg[6], seg[7]]);
+        let load = u32::from_le_bytes([seg[0], seg[1], seg[2], seg[3]]);
+        let len = u32::from_le_bytes([seg[4], seg[5], seg[6], seg[7]]);
+        if len % 4 != 0 || len >= 0x100_0000 {
+            return invalid("a segment of an invalid length");
+        }
+        // sizeof(esp_app_desc_t)
+        if index == 0 && len < 256 {
+            return invalid("a first segment too short for the app description");
+        }
+        if mapped(target.chip, load) && at % 0x1_0000 != load % 0x1_0000 {
+            return invalid("a mapped segment off its page");
+        }
+        let mut left = len;
         while left > 0 {
             let n = left.min(SECTOR) as usize;
-            read_in(flash, at, &mut buf[..n])?;
+            if !read(at, &mut buf[..n])? {
+                return invalid("a segment beyond factory");
+            }
             sha.update(&buf[..n]);
             sum = buf[..n].iter().fold(sum, |s, b| s ^ b);
             at += n as u32;
@@ -425,18 +505,25 @@ pub fn verify(flash: &dyn Flash) -> Result<u32, String> {
     }
     // The checksum ends the image's last 16-byte block; the SHA-256 follows.
     let tail = (16 - at % 16) as usize;
-    read_in(flash, at, &mut buf[..tail])?;
+    let mut digest = [0u8; 32];
+    if !read(at, &mut buf[..tail])? || !read(at + tail as u32, &mut digest)? {
+        return invalid("the image's end beyond factory");
+    }
     sha.update(&buf[..tail]);
     if buf[tail - 1] != sum {
-        return Err("checksum mismatch".into());
+        return invalid("checksum mismatch");
     }
-    at += tail as u32;
-    let mut digest = [0u8; 32];
-    read_in(flash, at, &mut digest)?;
+    // The file's SHA-256: the image and its digest.
+    let mut file = sha.clone();
+    file.update(digest);
     if <[u8; 32]>::from(sha.finalize()) != digest {
-        return Err("SHA-256 mismatch".into());
+        return invalid("SHA-256 mismatch");
     }
-    Ok(at + 32)
+    Ok(Verdict::Whole(Image {
+        len: at + tail as u32 + 32,
+        sha256: file.finalize().into(),
+        version,
+    }))
 }
 
 /// SHA-256 of the first `size` bytes of `flash`.
@@ -463,37 +550,59 @@ pub fn installed(flash: &dyn Flash) -> Option<String> {
         .then(|| v.as_str().to_string())
 }
 
-/// At boot: `factory` verified whole ([`verify`], an updater's head): the
-/// updater is healthy, whatever the install's records say (they go). Not
+/// At boot: `factory` verified ([`verify`]). Whole: the updater is
+/// healthy, whatever the install's records say (they go); an install
+/// counts as done only when the image is its file (size and SHA-256). Not
 /// whole: broken; the records say which install did not finish and give
-/// its floor ([`Floor::of`]).
-pub fn boot_check(flash: &dyn Flash, loaded: &Loaded) -> BootCheck {
-    let now = verify(flash).ok().and_then(|_| installed(flash));
-    if let Some(v) = now {
-        let done = loaded.record.as_ref().filter(|r| r.version == v);
-        return BootCheck {
-            health: Health::Ok,
-            message: done.map(|r| format!("updater {} ({}) installed", r.version, r.tag)),
-            clear: loaded.record.is_some() || loaded.doubt.is_some(),
-        };
-    }
-    let why = match (&loaded.record, &loaded.doubt) {
-        (Some(r), _) => format!(
-            "the install of updater {} ({}) did not finish (a reset or power cut while writing): install it again",
-            r.version, r.tag
-        ),
-        (None, Some(d)) => format!(
-            "factory holds no whole updater image, and the install's record cannot be read ({d})"
-        ),
-        (None, None) => {
-            "factory holds no whole updater image: install the updater of this board's release again"
-                .into()
+/// its floor ([`Floor::of`]). Not read: [`Health::Unread`].
+pub fn boot_check(flash: &dyn Flash, target: Target, loaded: &Loaded) -> BootCheck {
+    let image = match verify(flash, target) {
+        Err(e) => {
+            let why = format!("factory could not be read ({e})");
+            return BootCheck {
+                health: Health::Unread(why.clone()),
+                message: Some(why),
+                clear: false,
+                image: None,
+            };
+        }
+        Ok(Verdict::Whole(i)) => i,
+        Ok(Verdict::Invalid(invalid)) => {
+            let why = match (&loaded.record, &loaded.doubt) {
+                (Some(r), _) => format!(
+                    "the install of updater {} ({}) did not finish (a reset or power cut while writing): install it again",
+                    r.version, r.tag
+                ),
+                (None, Some(d)) => format!(
+                    "factory holds no whole updater image ({invalid}), and the install's record cannot be read ({d})"
+                ),
+                (None, None) => format!(
+                    "factory holds no whole updater image ({invalid}): install the updater of this board's release again"
+                ),
+            };
+            return BootCheck {
+                health: Health::Broken(why.clone()),
+                message: Some(why),
+                clear: false,
+                image: None,
+            };
         }
     };
+    let message = loaded.record.as_ref().map(|r| {
+        if r.size == image.len && r.sha256 == image.sha256 {
+            format!("updater {} ({}) installed", r.version, r.tag)
+        } else {
+            format!(
+                "updater {} ({}) not installed: the install stopped before factory was written; {} kept",
+                r.version, r.tag, image.version
+            )
+        }
+    });
     BootCheck {
-        health: Health::Broken(why.clone()),
-        message: Some(why),
-        clear: false,
+        health: Health::Ok,
+        message,
+        clear: loaded.record.is_some() || loaded.doubt.is_some(),
+        image: Some(image),
     }
 }
 
@@ -510,10 +619,8 @@ pub struct Context<'a> {
     pub running_ota0: bool,
     /// The running image's trial: only a confirmed one rewrites `factory`.
     pub trial: Trial,
-    /// The version of the updater installed (`zrh-safeboot-0.2.0`; `None`:
-    /// unreadable: a broken updater's floor is then the one its unfinished
-    /// install replaced, kept by [`Updater`]).
-    pub current: Option<&'a str>,
+    /// Its chip revision (`major * 100 + minor`): [`Target`] with `chip`.
+    pub revision: u16,
 }
 
 /// The two passes of an install.
@@ -850,6 +957,9 @@ pub struct Updater {
     message: Option<String>,
     /// A broken updater's floor (no downgrade through a power cut).
     floor: Floor,
+    /// The updater verified whole ([`verify`]): its version is the floor of
+    /// a healthy one's update.
+    image: Option<Image>,
     /// The last install's id: starts from a per-boot nonce, so a client's
     /// id from before a restart names no install after it.
     last_id: u32,
@@ -865,14 +975,15 @@ impl Updater {
     /// of this boot, the first install id after it.
     pub fn new(check: &BootCheck, loaded: &Loaded, nonce: u32) -> Self {
         let floor = match check.health {
-            Health::Broken(_) => Floor::of(loaded),
             Health::Ok => Floor::Absent,
+            _ => Floor::of(loaded),
         };
         Updater {
             health: check.health.clone(),
             install: None,
             message: check.message.clone(),
             floor,
+            image: check.image.clone(),
             last_id: nonce,
             holds_lock: false,
         }
@@ -883,10 +994,12 @@ impl Updater {
         &self.health
     }
 
-    /// The installed updater's version ([`installed`]); none while it is
-    /// being written or broken, when its head may be torn.
-    pub fn version(&self, flash: &dyn Flash) -> Option<String> {
-        (self.state() == "ok").then(|| installed(flash)).flatten()
+    /// The installed updater's version, as verified whole; none while it
+    /// is being written, broken or not read.
+    pub fn version(&self) -> Option<String> {
+        (self.state() == "ok")
+            .then(|| self.image.as_ref().map(|i| i.version.clone()))
+            .flatten()
     }
 
     /// The last install's outcome (or a broken one's reason).
@@ -916,7 +1029,7 @@ impl Updater {
     pub fn state(&self) -> &'static str {
         match (&self.health, &self.install) {
             (_, Some(i)) if i.dirty => "installing",
-            (Health::Broken(_), _) => "broken",
+            (Health::Broken(_) | Health::Unread(_), _) => "broken",
             _ => "ok",
         }
     }
@@ -932,6 +1045,9 @@ impl Updater {
             }
             (Health::Broken(why), _) => Some(format!(
                 "the updater is broken ({why}): install the updater again before an app update"
+            )),
+            (Health::Unread(why), _) => Some(format!(
+                "the updater is not verified ({why}): restart the hub, or install the updater again"
             )),
             _ => None,
         }
@@ -972,6 +1088,7 @@ impl Updater {
             self.health = Health::Broken(m.clone());
             self.message = Some(m);
             self.floor = i.floor.map_or(Floor::Absent, Floor::Version);
+            self.image = None;
         }
     }
 
@@ -1010,6 +1127,7 @@ impl Updater {
     pub fn begin(
         &mut self,
         ctx: &Context<'_>,
+        flash: &dyn Flash,
         journal: &mut dyn Journal,
         factory_size: u32,
         statement: &str,
@@ -1091,6 +1209,29 @@ impl Updater {
         // (no downgrade by a power cut; none when nothing readable was there
         // before it), never the version a torn head shows. Records not read
         // at boot are read again now; still unreadable, no repair.
+        // factory not read at boot: verified now, before anything is decided.
+        if let Health::Unread(_) = self.health {
+            let target = Target {
+                chip: ctx.chip,
+                revision: ctx.revision,
+            };
+            match verify(flash, target) {
+                Err(e) => {
+                    return Err(refused(
+                        "failed",
+                        format!("factory cannot be read ({e}): try again; nothing was written"),
+                    ));
+                }
+                Ok(Verdict::Whole(i)) => {
+                    self.health = Health::Ok;
+                    self.image = Some(i);
+                }
+                Ok(Verdict::Invalid(why)) => {
+                    self.health =
+                        Health::Broken(format!("factory holds no whole updater image ({why})"));
+                }
+            }
+        }
         if matches!(self.health, Health::Broken(_)) && self.floor == Floor::Unknown {
             let l = journal.load();
             if let Some(d) = &l.doubt {
@@ -1105,8 +1246,8 @@ impl Updater {
         }
         let floor = match (&self.health, &self.floor) {
             (Health::Broken(_), Floor::Version(v)) => Some(v.clone()),
-            (Health::Broken(_), _) => None,
-            (Health::Ok, _) => ctx.current.map(str::to_string),
+            (Health::Ok, _) => self.image.as_ref().map(|i| i.version.clone()),
+            _ => None,
         };
         self.last_id = self.last_id.wrapping_add(1).max(1);
         let id = self.last_id;
@@ -1133,7 +1274,7 @@ impl Updater {
             install: id,
             tag,
             key_id,
-            current: ctx.current.map(str::to_string),
+            current: self.image.as_ref().map(|i| i.version.clone()),
         })
     }
 
@@ -1192,6 +1333,11 @@ impl Updater {
                 // The record stays when it cannot go: the boot check then finds the updater whole.
                 let _ = journal.store(None);
                 self.health = Health::Ok;
+                self.image = Some(Image {
+                    len: i.statement.size,
+                    sha256: i.statement.sha256,
+                    version: i.version.clone().unwrap_or_default(),
+                });
                 self.floor = Floor::Absent;
                 self.message = Some(format!(
                     "updater {} ({}) installed",

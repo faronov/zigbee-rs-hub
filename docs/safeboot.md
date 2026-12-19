@@ -336,10 +336,14 @@ rewrites itself; the hub does, from its own confirmed slot.
 7. **Power-loss tolerant:** `otadata`, the bootloader (0x1000) and the
    partition table are never written: the bootloader keeps booting the hub
    (`ota_0`, confirmed) whatever happens to `factory`. At every boot the
-   whole updater image is verified as the bootloader would (its segments,
-   checksum and appended SHA-256, well under a second): whole, it is
-   healthy and any record left goes; otherwise it is **broken**
-   (`firmware/status` `updater.state`), its head alone never passes. The
+   whole updater image is verified as the bootloader would (this chip's id
+   and revision range, its segments' lengths and page alignment, the
+   checksum and the appended SHA-256, well under a second): whole, it is
+   healthy and any record left goes (an install counts as done only when
+   the image is its file, size and SHA-256); otherwise it is **broken**
+   (`firmware/status` `updater.state`), its head alone never passes. A
+   read error leaves it unverified, reported `broken` until a repair
+   verifies it again first (its version then the floor). The
    records only say which install did not finish and give a repair's
    floor; when they cannot be read at boot they are read again before a
    repair, and while they still cannot be read no repair starts (nothing

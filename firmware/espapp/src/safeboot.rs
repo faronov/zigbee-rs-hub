@@ -111,7 +111,7 @@ pub fn safeboot_present() -> bool {
 /// The updater's version (its head, as the boot check reads it); none
 /// while it is being installed or broken, when the head may be torn.
 fn safeboot_version() -> Option<String> {
-    updater().as_ref().and_then(|u| u.version(&FactoryPart(factory())))
+    updater().as_ref().and_then(|u| u.version())
 }
 
 /// The release keys of this image and of the updater (its trust marker,
@@ -198,7 +198,7 @@ fn updater() -> MutexGuard<'static, Option<Box<Updater>>> {
         if let Some(d) = &loaded.doubt {
             error!("firmware: the updater install's record: {d}");
         }
-        let check = factory::boot_check(&FactoryPart(factory()), &loaded);
+        let check = factory::boot_check(&FactoryPart(factory()), target(), &loaded);
         if let Some(m) = &check.message {
             warn!("firmware: {m}");
         }
@@ -635,12 +635,13 @@ fn updater_status() -> J {
     })
 }
 
-/// The running image's chip (its header's).
-fn running_chip() -> Option<u16> {
-    let p = unsafe { sys::esp_ota_get_running_partition() };
-    let mut h = [0u8; 24];
-    (!p.is_null() && unsafe { sys::esp_partition_read(p, 0, h.as_mut_ptr().cast(), h.len()) } == sys::ESP_OK)
-        .then(|| u16::from_le_bytes([h[12], h[13]]))
+/// This chip, as the bootloader checks an image against it.
+fn target() -> factory::Target {
+    // ESP-IDF's hal (components/hal/efuse_hal.c), as the bootloader reads it.
+    unsafe extern "C" {
+        fn efuse_hal_chip_revision() -> u32;
+    }
+    factory::Target { chip: sys::CONFIG_IDF_FIRMWARE_CHIP_ID as u16, revision: unsafe { efuse_hal_chip_revision() } as u16 }
 }
 
 /// `firmware/updater/begin {size, sha256?, release: {statement, signature}}`:
@@ -677,17 +678,17 @@ fn updater_begin(req: &J) -> Result<J, ApiError> {
     }
     let keys = hub_update::release::release_keys();
     let part = FactoryPart(factory());
-    let current = factory::installed(&part);
     let board = board();
+    let t = target();
     let ctx = factory::Context {
         board,
-        chip: running_chip().unwrap_or(u16::MAX),
+        chip: t.chip,
         keys: &keys,
         running_ota0: safeboot_present(),
         trial: ota::trial(true),
-        current: current.as_deref(),
+        revision: t.revision,
     };
-    match u.begin(&ctx, &mut *journal(), factory::Flash::size(&part), statement, signature.as_bytes(), size, sha256, now_ms()) {
+    match u.begin(&ctx, &part, &mut *journal(), factory::Flash::size(&part), statement, signature.as_bytes(), size, sha256, now_ms()) {
         Ok(b) => {
             warn!("firmware: installing the updater from {} (key {}), {size} B; installed now: {}", b.tag, hub_update::hex(&b.key_id), b.current.as_deref().unwrap_or("none"));
             Ok(json!({"install": b.install, "chunk": factory::CHUNK_MAX, "pass": "verify", "release": b.tag, "key_id": hub_update::hex(&b.key_id), "current": b.current}))
