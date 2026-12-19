@@ -991,6 +991,8 @@ counts `configuration_lost`. A coordinator with another IEEE address
 write names another coordinator after a restart) makes every device's
 binds to the hub and IAS enrollment go out again at its next frame (group
 binds and reporting stay). An explicit leave keeps its own path (above).
+Not in zrh-gw03 (feature `no-config-recheck`, short of flash): there done
+results stay done until the device leaves or **Reconfigure**.
 
 Reporting settings (5.2) are part of the Configure Reporting op keys, so
 changing a global default or an override changes the configure hash, and

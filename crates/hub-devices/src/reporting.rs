@@ -1083,6 +1083,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(p) = self.take_pending(id, tsn) else {
             return;
         };
+        #[cfg(not(feature = "no-config-recheck"))]
         if p.purpose == Purpose::Recheck {
             self.recheck_reporting(id, payload, now);
             return;

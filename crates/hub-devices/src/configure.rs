@@ -18,9 +18,7 @@ use crate::transport::{Request, ZigbeeTransport};
 use crate::values;
 use crate::vecmap::VecMap;
 use crate::zcl::frame::{self as zf, ReportingConfig, global};
-use crate::zcl::{
-    FrameType, PROFILE_GP, Status, TypedValue, ZclFrame, ZclType, ZclValue, cluster as cl,
-};
+use crate::zcl::{FrameType, PROFILE_GP, TypedValue, ZclFrame, ZclType, ZclValue, cluster as cl};
 use crate::zdo::{self, BindDst};
 use zdef::num::OptF64;
 
@@ -52,12 +50,14 @@ pub(crate) fn forget_enrollment(d: &mut Device) {
     d.k_mut().configure_done.retain(|k, _| !ias_enroll_key(k));
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 /// A bind of the device to the hub (not to a group: `bind:1:0006:<group>`).
 fn hub_bind_key(key: &str) -> bool {
     key.strip_prefix("bind:")
         .is_some_and(|r| r.bytes().filter(|&b| b == b':').count() == 1)
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 /// The coordinator `d`'s IAS zones were given as their CIE address: the
 /// done IAS_CIE_Address write of another coordinator than `coordinator`
 /// (a restore onto an NCP with another IEEE address), if any.
@@ -72,6 +72,7 @@ fn other_cie(d: &Device, coordinator: u64) -> bool {
     })
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 /// The first reporting configuration the hub made on `d` that succeeded:
 /// `(ep, cluster, mfr, attribute, maximum interval)` of its key
 /// `report:<ep>:<cluster>:<mfr>:<attr>/<type>/<min>/<max>/…`.
@@ -92,6 +93,7 @@ fn first_report(d: &Device) -> Option<(u8, u16, Option<u16>, u16, u16)> {
         })
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 /// Forgets what the device holds of the hub as its coordinator: its binds
 /// to the hub and its IAS enrollment (CIE address, Zone Enroll Response),
 /// which name the coordinator's IEEE address.
@@ -607,6 +609,7 @@ pub fn configure_hash(ops: &[OpRun]) -> String {
 }
 
 impl<T: ZigbeeTransport> Hub<T> {
+    #[cfg(not(feature = "no-config-recheck"))]
     /// Evidence that a configured device may have lost its configuration
     /// without the hub seeing it leave (#343): it joined again or announced
     /// itself (`reporting`: also its reporting), or sent its first frame
@@ -671,6 +674,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
+    #[cfg(not(feature = "no-config-recheck"))]
     /// The answer of a zone's [`Hub::recheck_configure`]: not enrolled, or
     /// enrolled with another CIE address than the hub's, the zone is
     /// enrolled again (first); enrolled with the hub's, nothing.
@@ -700,6 +704,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.redo_configure(id, now);
     }
 
+    #[cfg(not(feature = "no-config-recheck"))]
     /// The answer of a reporting [`Hub::recheck_configure`]: the device
     /// says the attribute's reporting is not configured (NOT_FOUND) or not
     /// as the hub configured it (another maximum interval, its default
@@ -718,8 +723,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         let max = first_report(d).filter(|f| f.3 == r.attr).map(|f| f.4);
         // Another status (unsupported, unreportable) shows nothing lost.
-        let lost = r.status == Status::NOT_FOUND
-            || (r.status == Status::SUCCESS
+        let lost = r.status == crate::zcl::Status::NOT_FOUND
+            || (r.status == crate::zcl::Status::SUCCESS
                 && max.is_some_and(|m| r.config.as_ref().is_some_and(|c| c.max != m)));
         if !lost {
             return;
@@ -737,6 +742,12 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// device's binds to the hub and IAS enrollment name the old one. They
     /// are forgotten and go out again at each device's next frame.
     pub fn coordinator_changed(&mut self) {
+        #[cfg(not(feature = "no-config-recheck"))]
+        self.forget_coordinator_all();
+    }
+
+    #[cfg(not(feature = "no-config-recheck"))]
+    fn forget_coordinator_all(&mut self) {
         let ids: Vec<String> = self.devices.keys().cloned().collect();
         for id in ids {
             if let Some(d) = self.devices.get_mut(&id) {
@@ -816,6 +827,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         // Its zones have another coordinator's CIE address (a restore onto
         // an NCP with another IEEE address, seen across a restart): its
         // binds to the hub name it too.
+        #[cfg(not(feature = "no-config-recheck"))]
         if coord != 0 && other_cie(d, coord) {
             forget_coordinator(d);
         }

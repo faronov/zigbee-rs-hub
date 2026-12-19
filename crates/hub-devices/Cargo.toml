@@ -50,6 +50,12 @@ cold-data = []
 # definitions are refused and the devices run generic, as on a hub before
 # these helpers. Only for an image without the flash for them (zrh-gw03).
 no-lumi-motion = []
+# Leaves out the check of a device's configuration on evidence that it
+# lost it unseen (`Hub::recheck_configure`: a rejoin without a leave, an
+# announcement, the first frame after a start, a coordinator with another
+# IEEE address): done results stay done, as before it. Only for an image
+# without the flash for it (zrh-gw03).
+no-config-recheck = []
 
 [dev-dependencies]
 zdefc = { path = "../zdefc" }

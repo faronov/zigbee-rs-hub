@@ -225,6 +225,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         // restored with another IEEE address): checked.
         if restored {
             self.redo_configure(id, now);
+            #[cfg(not(feature = "no-config-recheck"))]
             self.recheck_configure(id, false, now);
         }
         let Some(d) = self.devices.get(id) else {
@@ -302,6 +303,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     }
                     Some(Purpose::GpProbe(nwk)) => self.gp_probe_result(nwk, &recs, now),
                     Some(Purpose::Identity) => self.identity_read(id, &recs, now),
+                    #[cfg(not(feature = "no-config-recheck"))]
                     Some(Purpose::Recheck) => self.recheck_ias(id, &recs, now),
                     _ => {}
                 }

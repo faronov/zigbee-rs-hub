@@ -1299,6 +1299,7 @@ fn a_tuya_frame_that_asks_gets_one_default_response() {
     }
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 /// #343 on every backend: an enrolled zone reset without a leave the hub
 /// saw (not enrolled, no CIE address) rejoins secured at its address: the
 /// hub reads its ZoneState and CIE address and enrolls it again; a rejoin

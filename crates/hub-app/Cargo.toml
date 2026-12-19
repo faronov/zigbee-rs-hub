@@ -123,6 +123,9 @@ mem-bench = []
 # Without the Lumi vibration sensors and cubes (hub-devices
 # `no-lumi-motion`): the eWeLink ZB-GW03's image, short of flash.
 no-lumi-motion = ["hub-devices/no-lumi-motion"]
+# Without the configuration check after unseen resets (hub-devices
+# `no-config-recheck`): the eWeLink ZB-GW03's image.
+no-config-recheck = ["hub-devices/no-config-recheck"]
 
 [dev-dependencies]
 zdefc = { path = "../zdefc" }

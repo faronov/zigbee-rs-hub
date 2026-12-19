@@ -56,9 +56,10 @@ step_test_hub_devices_cold_stress() {
 }
 
 # As zrh-gw03: without the Lumi vibration sensors and cubes, whose
-# definitions are then refused (feature no-lumi-motion).
+# definitions are then refused (feature no-lumi-motion), and without
+# the configuration check after unseen resets (no-config-recheck).
 step_test_hub_devices_cold_data_no_lumi_motion() {
-  cargo test -p hub-devices --features cold-data,no-lumi-motion --lib templates
+  cargo test -p hub-devices --features cold-data,no-lumi-motion,no-config-recheck --lib -- templates ias
 }
 
 # ZRHP alone: no Zigbee device OTA, no remote radio, no JSON migration

@@ -509,6 +509,7 @@ fn sim_door_snapshot() -> crate::persist::DeviceSnapshot {
     s
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 /// What the hub sent since the log was cleared: (CIE writes, Zone Enroll
 /// Responses, binds, Configure Reporting).
 fn rewrites(sim: &Sim) -> (usize, usize, usize, usize) {
@@ -526,6 +527,7 @@ fn rewrites(sim: &Sim) -> (usize, usize, usize, usize) {
     )
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 /// The zone forgets everything (a factory reset): not enrolled, no CIE
 /// address, no binds nor reporting.
 fn reset(sim: &mut Sim) {
@@ -539,12 +541,14 @@ fn reset(sim: &mut Sim) {
     s.reporting.clear();
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 fn announce(sim: &mut Sim, nwk: u16) -> crate::transport::ApsIndication {
     sim.dev(MOTION).nwk = nwk;
     sim.dev(MOTION)
         .ind(0, 0, 0x0013, crate::zdo::device_annce(1, nwk, MOTION, 0x80))
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 /// #343: a configured zone that joins again or announces itself without a
 /// leave the hub saw is checked, not rewritten: its ZoneState and CIE
 /// address, and the first reporting the hub configured. One that kept
@@ -627,6 +631,7 @@ fn a_zone_that_lost_its_configuration_unseen_is_configured_again() {
     }
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 /// #343 after a restart: the zone's first frame (no join, no
 /// announcement) has its enrollment checked; nothing else is read. An NCP
 /// restored with the same IEEE address: nothing rewritten. With another
@@ -686,6 +691,7 @@ fn a_zones_first_frame_after_a_restart_checks_its_enrollment() {
     }
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
 /// An NCP whose coordinator changes while the hub runs (a restore onto a
 /// stick that could not take the backup's IEEE address): every configured
 /// device's binds to the hub and enrollment go out again at its next
