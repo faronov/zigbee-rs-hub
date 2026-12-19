@@ -13,9 +13,10 @@ Zigbee?
 Status: **spike, lab-tested.** On the board the hub with the in-process
 NCP formed a network, took a router through join, interview and Identify,
 resumed after resets and in-process restarts, and was measured for RX
-loss during flash writes and Wi-Fi scans. Two limits block a product on
-this chip: internal RAM once Wi-Fi starts, and the NCP's CPU use on the
-single core ("Results"). Wi-Fi association was not tested.
+loss during flash writes and Wi-Fi scans. Internal RAM once Wi-Fi starts
+blocks a product on this chip. The NCP's CPU use on the single core was the
+other limit; with zigbee-rs #125 an idle NCP takes about 4 % of it
+("Results"). Wi-Fi association was not tested.
 
 ## Board
 
@@ -340,6 +341,8 @@ the same gates.
 | C6. RX during `flashtest`, 100 frames 50 ms apart | 100/100 ACKed and received | 100/100 |
 | C6. RX during `flashtest`, 100 frames 10 ms apart | 91/100 ACKed and received | 86/100 |
 | C7. CPU, network idle (`cpu 5000`) | **`zrhp-ncp` 79.8 % of the only core**, `esp_timer` 4.6 %, idle 13.2 % (the same with the Wi-Fi station started) | on core 1 (its own) |
+| C7. CPU, network idle, event-driven radio (zigbee-rs #111, 7e296611) | `zrhp-ncp` 76.2 %, idle 20.0 %; `ncp echo` median 24.9 ms (37 ms apart), 31.8 ms (back to back) | 76.2 % of core 1 |
+| C7. CPU, network idle, idle wake-up and maintenance (zigbee-rs #125) | **`zrhp-ncp` 4.2–4.4 %, idle 93.9–94.2 %**; `ncp echo` median 8.3 ms (37 ms apart), 12.0 ms (back to back); RX 100/100 (50 ms), 200/200 (10 ms) ACKed | not measured |
 | C8. Wi-Fi off, 100 × 50 ms | 100/100 ACKed and received | 96–99 |
 | C8. Wi-Fi off, 100 × 10 ms | 99/100 ACKed and received | 97/97 |
 | C8. Wi-Fi scanning, 50 ms | 98/100 and 58/60 ACKed and received | 95 |
@@ -369,8 +372,13 @@ lost in the ring).
   network idle; the FreeRTOS idle task gets 13 %, and during the NCP
   restarts it was starved long enough for the task watchdog to report it
   (9 times, logged only). On the S31 the same poll runs on a core of its
-  own. An interrupt-driven receive path (a waker from the RX callback) is
-  the fix, and a precondition for a single-core hub.
+  own. The event-driven receive (zigbee-rs #111) alone left 76 %: every
+  pass of the loop (a 2 ms receive slice, then the stack's maintenance
+  over its tables in PSRAM, about 5 ms of CPU) ran 140 times a second.
+  zigbee-rs #125 (issue #115) ends an idle receive when the pipe's bell
+  rings and runs the maintenance 4 times a second while nothing happens:
+  `zrhp-ncp` 4.2–4.4 %, idle 94 %, and the host's round trip shorter
+  (`ncp echo` median 8.3 ms instead of 24.9 ms).
 - **Coexistence is workable but costs frames under scanning.** With Wi-Fi
   off the C5 receives as well as the S31. While Wi-Fi scans, frames 10 ms
   apart lose 10–13 %, more than the S31; frames 50 ms apart, the more
