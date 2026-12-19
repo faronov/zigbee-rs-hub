@@ -1,5 +1,5 @@
 [English](linux.md) | **Русский**
-<!-- source: linux.md sha256:0be353271374 -->
+<!-- source: linux.md sha256:d7428fe98874 -->
 
 # zigbee-rs-hub в Linux
 
