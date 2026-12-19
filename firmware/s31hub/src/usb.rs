@@ -58,8 +58,7 @@ use esp_idf_svc::hal::task::thread::{MallocCap, ThreadSpawnConfiguration};
 use esp_idf_svc::sys;
 use hub_ncp::transport::{Bell, BellSlot, Line, PortRx, PortTx};
 use log::{info, warn};
-use hub_devices::json;
-use serde_json::Value as J;
+use serde_json::{Value as J, json};
 
 /// Received bytes not read yet (bytes beyond are dropped and counted).
 pub const RX_RING: usize = 8 * 1024;

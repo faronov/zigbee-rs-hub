@@ -17,8 +17,7 @@ use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::netif::EspNetif;
 use log::{info, warn};
-use hub_devices::json;
-use serde_json::Value as J;
+use serde_json::{Value as J, json};
 use zrh_espapp::names::{self, Iface};
 
 use crate::eth;

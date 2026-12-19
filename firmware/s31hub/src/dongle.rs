@@ -39,8 +39,7 @@ use hub_app::backend::select::{self, Detection, Found, Probe, ProbeTimes, Prober
 use hub_coord::BackendKind;
 use hub_ncp::transport::{DynRx, DynTx, Line};
 use log::{error, info, warn};
-use hub_devices::json;
-use serde_json::Value as J;
+use serde_json::{Value as J, json};
 use zrh_espapp::cpu;
 
 use crate::usb::{self, Device, UsbSerial};

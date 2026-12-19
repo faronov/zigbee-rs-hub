@@ -39,8 +39,7 @@ use hub_ncp::transport::NcpControl;
 use hub_ncp::transport::pipe::{self, Rx, Tx};
 use log::{error, info, warn};
 use ncp_coordinator_app::platform::StackUsage;
-use hub_devices::json;
-use serde_json::Value as J;
+use serde_json::{Value as J, json};
 
 /// Basic cluster `ManufacturerName` of the coordinator.
 pub const MANUFACTURER: &str = "Zigbee-RS";

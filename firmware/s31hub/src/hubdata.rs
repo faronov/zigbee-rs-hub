@@ -12,8 +12,7 @@ use std::sync::Mutex;
 use hub_core::layout::{GATEWAY_HUBDATA, HubdataMap};
 use hub_store::{Flash, Joined, Store};
 use log::{info, warn};
-use hub_devices::json;
-use serde_json::Value as J;
+use serde_json::{Value as J, json};
 use zrh_espapp::flash::Region;
 
 const LABEL: &core::ffi::CStr = c"hubdata";

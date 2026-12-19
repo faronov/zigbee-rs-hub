@@ -14,8 +14,7 @@
 //! `tools/boardc` has neither an `esp32s31` chip file nor boards without an
 //! NCP, and `hub_core::profile::BoardProfile` needs a link.
 
-use hub_devices::json;
-use serde_json::Value as J;
+use serde_json::{Value as J, json};
 
 /// Hardware id (`board.id`): the host name and mDNS name derive from it
 /// (`zrh-<id>-xxxx`); never renamed once released.
