@@ -14,8 +14,11 @@ use core::ffi::{CStr, c_char};
 use esp_idf_svc::sys;
 use hub_core::errtext::ErrTexts;
 
-/// The codes one boot meets; more get ESP-IDF's text.
-static TEXTS: ErrTexts<16> = ErrTexts::new();
+/// Room for twice the distinct codes a boot is likely to meet (a few
+/// network, flash and driver errors; one slot per code, 17 B each); beyond
+/// that, and for a call that finds its code still being written by
+/// another task, ESP-IDF's own text.
+static TEXTS: ErrTexts<32> = ErrTexts::new();
 
 unsafe extern "C" {
     fn __real_esp_err_to_name(code: sys::esp_err_t) -> *const c_char;
