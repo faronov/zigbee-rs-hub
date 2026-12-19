@@ -14,7 +14,7 @@
 //! boot, a power cut before the record); a completed `stock confirm` clears
 //! it (a later installation is a first boot again).
 //!
-//! **If the claim is refused** (more than 29 blocks in use, SONOFF's file
+//! **If the claim is refused** (more blocks in use than the copy holds, SONOFF's file
 //! system in `stock_copy`, unknown content) the hub keeps its data in RAM
 //! only: the device registry, names, groups, automations, settings of the
 //! app and the ownership tag are lost at every restart (the Zigbee network
@@ -48,7 +48,7 @@ use std::time::Duration;
 
 use hub_core::layout::dongle_files::{self as layout, Content};
 use hub_devices::hub::ApiError;
-use hub_store::files::{BootAction, CLAIM_RECORD, Claimed, CopyState, FilesError, FilesRegion, Need, Restored, SLOTS, ScanMethod, Status};
+use hub_store::files::{BootAction, CAPACITY, CLAIM_RECORD, Claimed, CopyState, FilesError, FilesRegion, Need, Restored, SLOTS, ScanMethod, Status};
 use hub_store::{Flash, Gated, Joined, WriteGate};
 use log::{error, info, warn};
 use serde_json::{Value as J, json};
@@ -143,7 +143,7 @@ pub fn boot() -> bool {
         }
     };
     info!("files: {}", st.describe());
-    let ready = match hub_store::files::boot_action(&st, auto().is_some()) {
+    let ready = match hub_store::files::boot_action(&st, hub_store::files::attempted(auto().as_deref())) {
         BootAction::Use => true,
         BootAction::Finish => {
             info!("files: finishing the claim (erasing the hub's areas)");
@@ -249,9 +249,12 @@ pub fn catalog() -> Result<zrh_espapp::catalog::HubData, String> {
     zrh_espapp::catalog::HubData::window(LABEL, layout::HUBDATA.offset, Some(layout::HUBDATA.size)).map(|c| c.with_gate(GATE.clone()))
 }
 
-/// The Zigbee device OTA image store, behind the gate.
+/// The Zigbee device OTA image store, behind the gate: `ota_store` up to
+/// the copy's spill slots at its end, if any (SONOFF's blocks beyond
+/// `stock_copy`).
 pub fn ota_store() -> Option<Gated<Region>> {
-    Region::find(LABEL, layout::OTA_STORE.offset, layout::OTA_STORE.size).map(|r| Gated::new(r, GATE.clone()))
+    let len = status().ok()?.ota_store_len();
+    Region::find(LABEL, layout::OTA_STORE.offset, len).map(|r| Gated::new(r, GATE.clone()))
 }
 
 /// The MG24 image store (`radio`, the NCP updater's), behind the gate.
@@ -338,9 +341,18 @@ pub fn plan(recover: bool) -> String {
         "refused: neither SONOFF's LittleFS nor erased (take a USB backup first)\r\n".to_string()
     } else if !scan.copy_area_used.is_empty() {
         format!("refused: SONOFF's file system uses blocks of stock_copy {:?}\r\n", scan.copy_area_used)
+    } else if let Some(spill) = hub_store::files::spill_slots(&scan.used, scan.used.len().saturating_sub(SLOTS)).filter(|s| !s.is_empty()) {
+        let low = spill.iter().min().copied().unwrap_or(hub_store::files::SPILL.end);
+        format!(
+            "`files claim confirm` copies these {} blocks into stock_copy and {} free blocks at the end of ota_store (its Zigbee OTA image \
+             store {} KiB smaller), then makes the region the hub's and restarts; `stock confirm` writes them back before it returns to SONOFF's firmware\r\n",
+            scan.used.len(),
+            spill.len(),
+            (hub_store::files::SPILL.end - low) * 4
+        )
     } else if scan.used.len() > SLOTS {
         format!(
-            "refused: more than {SLOTS} blocks in use (reset SONOFF's settings in its web console: a staged MG24 update takes many; or take a USB backup)\r\n"
+            "refused: more than {CAPACITY} blocks in use, or not enough free blocks at the end of ota_store (reset SONOFF's settings; or take a USB backup)\r\n"
         )
     } else {
         format!(
@@ -461,7 +473,7 @@ pub fn status_json() -> J {
             "claimed": st.record.is_some(),
             "state": st.record.map(|r| r.state.as_str()),
             "copy": match &st.copy {
-                CopyState::Hub(ix) => json!({"blocks": ix.blocks.len(), "complete": ix.done}),
+                CopyState::Hub(ix) => json!({"blocks": ix.blocks.len(), "complete": ix.done, "spill": ix.spill.len()}),
                 CopyState::Other | CopyState::None => J::Null,
             },
             "text": st.describe(),
@@ -471,7 +483,7 @@ pub fn status_json() -> J {
     v["in_use"] = in_use().into();
     v["ram_only"] = ram_only_reason().into();
     v["first_boot_claim"] = auto().into();
-    v["max_blocks"] = SLOTS.into();
+    v["max_blocks"] = CAPACITY.into();
     v["busy"] = (*BUSY.lock().unwrap()).into();
     v["reformatted"] = REFORMATTED.load(Ordering::Relaxed).into();
     v["last"] = LAST.lock().unwrap().as_ref().map_or(J::Null, |(code, msg)| json!({"code": code, "message": msg}));

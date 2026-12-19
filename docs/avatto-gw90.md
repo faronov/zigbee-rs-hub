@@ -113,7 +113,7 @@ edition's front, then room the 4 MB tables lack.
 | partition table | 0x8000 | 4 KiB | |
 | `nvs` | 0x9000 | 20 KiB | settings (`zrh`: Wi-Fi, the API token), the updater's handoff (`sb`) |
 | `otadata` | 0xE000 | 8 KiB | which slot boots, the trial state |
-| `safeboot` (factory) | 0x10000 | 1 984 KiB | the updater (861 KB today: room to grow, it is only ever written over USB) |
+| `safeboot` (factory) | 0x10000 | 1 984 KiB | the updater (861 KB today: room to grow; written over USB or by the hub, [safeboot.md](safeboot.md#updating-the-updater)) |
 | `app` (ota_0) | 0x200000 | 6 MiB | the hub (2.85 MB today; the stock firmware's slots are 6 MiB too) |
 | `hubdata` | 0x800000 | 8 MiB | the hub's data, below |
 

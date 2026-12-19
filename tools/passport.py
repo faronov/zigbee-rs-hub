@@ -185,24 +185,38 @@ def boards_from_source() -> list[dict]:
 # ── The passport ────────────────────────────────────────────────────────
 
 
-def updater(board: dict, evidence: dict, key: bool) -> dict:
+# The last hub release whose app cannot install the updater (docs/safeboot.md, "Updating the updater").
+HUB_WITHOUT_UPDATER_INSTALL = "0.7.1"
+
+
+def updater(board: dict, evidence: dict, key: bool, version: str | None = None) -> dict:
+    """`version`: the release's (`None`: this tree, for the docs)."""
     kind = board["updater"]
     if kind == "safeboot":
         since = evidence.get("updater_key_since")
-        installed = ("The updater is written only by a USB install and never updated in the field: a unit keeps "
-                     "the updater of the release it was installed from. ")
+        online = version is None or version_key(version) > version_key(HUB_WITHOUT_UPDATER_INSTALL)
+        if online:
+            installed = ("The hub installs the updater of a signed release for its board online (hub releases after "
+                         f"{HUB_WITHOUT_UPDATER_INSTALL}: Settings › Firmware › Upload firmware file with its zrh-safeboot file); the updater never "
+                         "writes itself, and a unit on an older hub keeps the updater it was installed with until "
+                         "its hub is updated or a USB install. ")
+            replaced = "until replaced (online by the hub, or over USB)"
+        else:
+            installed = ("The updater is written only by a USB install and never updated in the field: a unit keeps "
+                         "the updater of the release it was installed from. ")
+            replaced = "until reflashed over USB"
         if since is not None:
             installed += f"Updaters of {since} and later verify signatures; older ones take releases unchecked."
         elif key:
             installed += ("This release's updater is the first with the release key: units installed from earlier "
-                          "releases keep keyless updaters (unchecked) until reflashed over USB.")
+                          f"releases keep keyless updaters (unchecked) {replaced}.")
         else:
             installed += ("No released updater has the release key yet: every unit installed so far takes releases "
-                          "unchecked until its updater is reflashed over USB.")
+                          f"unchecked {replaced}.")
         return {"kind": "safeboot", "version": board.get("updater_version"), "release_key": key,
                 "trust": "verifies the release signature" if key else
                 "keyless: installs releases unchecked (SHA-256 only)",
-                "field_updated": False, "installed": installed}
+                "field_updated": online, "installed": installed}
     if kind == "app":
         trust = ("the hub writes an uploaded image into its other slot after checking the file's signed release "
                  "statement against the release keys compiled into the running image (`verified`); an upload "
@@ -315,7 +329,7 @@ def passport(boards: list[dict], evidence: dict, *, meta: dict, key: bool, gates
             "flash_size": board["flash_size"],
             "psram": board.get("psram"),
             "web_install": board["web_install"],
-            "updater": updater(board, evidence, key),
+            "updater": updater(board, evidence, key, meta.get("version")),
             "backends": backends(board, entry, evidence, meta.get("version")),
             "recovery": recovery(board, entry),
         })

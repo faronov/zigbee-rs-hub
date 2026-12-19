@@ -2,7 +2,8 @@
 //!
 //! The same application as the ESP hubs (`hub-app`: device engine,
 //! registry, automations, catalog, backups, Zigbee device OTA; the web UI
-//! and the WebSocket JSON API of `hub-web`; the MQTT bridge of `hub-mqtt`)
+//! and the WebSocket JSON API of `hub-web`; the MQTT bridge of `hub-mqtt`;
+//! the Matter bridge of `hub-matter`, [`matter`])
 //! as a daemon: its radio on a serial port or behind a serial-over-TCP
 //! bridge ([`radio`]), its data in a directory ([`data`]), configured by
 //! file, environment and command line ([`config`]), logging to stderr and
@@ -11,12 +12,17 @@
 //! (the configuration is read again). A panic leaves a crash record for the
 //! next start ([`crash`]).
 
+// rs-matter's data model types (the Matter bridge) nest deeply.
+#![recursion_limit = "256"]
+
 mod config;
 mod crash;
 mod data;
 mod discovery;
 mod hooks;
 mod logger;
+#[cfg(feature = "matter")]
+mod matter;
 mod platform;
 mod radio;
 
@@ -152,6 +158,20 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
     // Before the radio: a port in use ends the start here.
     let bind = cfg.bind_addr();
     let listener = TcpListener::bind(&bind).map_err(|e| format!("{bind}: {e}"))?;
+    // The add-on: the Supervisor's ingress proxy connects to the port it
+    // assigned (`ingress_port: 0` in the add-on, on the host's network),
+    // `port` stays the one for the network's clients.
+    let addon = discovery::addon_info();
+    let ingress = match addon.as_ref().and_then(discovery::ingress_port) {
+        Some(p) if p != cfg.port => {
+            let a = cfg.bind_addr_on(p);
+            Some((
+                a.clone(),
+                TcpListener::bind(&a).map_err(|e| format!("{a} (ingress): {e}"))?,
+            ))
+        }
+        _ => None,
+    };
     let control = Arc::new(Control::default());
     wait_signals(signals, control.clone());
     let rng = radio::urandom();
@@ -269,23 +289,53 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         transport,
         hub_mqtt::ServiceConfig::default(),
     );
+    #[cfg(feature = "matter")]
+    let matter_on = cfg.matter
+        && matter::start(
+            &app,
+            data.path(),
+            matter::Settings {
+                port: cfg.matter_port,
+                interface: cfg.matter_interface.clone(),
+            },
+            rng.clone(),
+        )
+        .map_err(|e| log::error!("matter: {e}"))
+        .is_ok();
+    #[cfg(not(feature = "matter"))]
+    let matter_on = false;
+    if !matter_on {
+        app.add_hook(Box::new(hooks::Unsupported {
+            prefix: "matter/",
+            why: if cfg!(feature = "matter") {
+                "the Matter bridge is off in the configuration (matter = false)"
+            } else {
+                "this build has no Matter bridge"
+            },
+        }));
+    }
 
     let opts = ServerOptions {
         trusted_proxy: cfg.trusted_proxy,
         ..Default::default()
     };
-    let server = {
-        let (app, stop) = (app.clone(), control.stop.clone());
+    let serve = |name: &str, listener: TcpListener| {
+        let (app, stop, opts) = (app.clone(), control.stop.clone(), opts.clone());
         std::thread::Builder::new()
-            .name("http-server".into())
+            .name(name.into())
             .spawn(move || server::run(&app, listener, opts, stop, None))
-            .map_err(|e| format!("server thread: {e}"))?
+            .map_err(|e| format!("server thread: {e}"))
     };
+    let mut servers = vec![serve("http-server", listener)?];
     log::info!("web UI on http://{bind}/, WebSocket API on ws://{bind}/api");
+    if let Some((a, l)) = ingress {
+        servers.push(serve("http-ingress", l)?);
+        log::info!("Home Assistant ingress on {a}");
+    }
     if cfg.ha_discovery {
         let app = app.clone();
         let ready = Box::new(move || app.status().coordinator_ieee.is_some());
-        discovery::announce(cfg.port, token, ready);
+        discovery::announce(cfg.port, token, ready, addon.as_ref());
     }
 
     // A serial radio lost for good (unplugged; in a container its device
@@ -317,10 +367,12 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
         }
     }
     log::info!("stopping");
-    match server.join() {
-        Ok(Err(e)) => log::warn!("server: {e}"),
-        Err(_) => log::warn!("server thread panicked"),
-        Ok(Ok(())) => {}
+    for server in servers {
+        match server.join() {
+            Ok(Err(e)) => log::warn!("server: {e}"),
+            Err(_) => log::warn!("server thread panicked"),
+            Ok(Ok(())) => {}
+        }
     }
     mqtt.stop();
     let st = app.status();

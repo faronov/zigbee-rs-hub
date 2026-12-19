@@ -424,18 +424,25 @@ Sources:
 
 ## Size and memory
 
-Measured with a local build (ESP-IDF v5.5.6; CI prints its own numbers in
-the `gw03` job):
+CI's numbers (the `gw03` and `lite` jobs, ESP-IDF v5.5.6, with the
+updater's own install and without panic locations, below):
 
 | | `zrh-gw03` (EZSP) | `zrh-lite-znp` (ZNP, CI) |
 |---|---:|---:|
-| App image | 2 803 264 B | 2 733 072 B |
-| Left in the 2 880 KiB slot | 145 856 B | 216 048 B |
-| Static internal DRAM (`.dram0.data` + `.bss`) | 34 444 B | 34 580 B |
+| App image | 2 793 056 B | 2 694 480 B |
+| Left in the 2 880 KiB slot | 156 064 B | 254 640 B |
+| Static internal DRAM (`.dram0.data` + `.bss`) | 34 692 B | 34 868 B |
 | IRAM (`.iram0.text`) | 95 339 B | 95 339 B |
-| Its updater (`zrh-safeboot`, `board-gw03`) | 868 368 B of 896 KiB | |
+| Its updater (`zrh-safeboot`, `board-gw03`) | 876 368 B of 896 KiB | |
 
-CI fails the build when less than 128 KiB of the app slot is left.
+CI fails the build when less than 128 KiB of the app slot is left. To keep
+that with the updater's own install ([safeboot.md](safeboot.md#updating-the-updater),
+about 35 KB here), `zrh-gw03` is built without panic locations
+(`-Zlocation-detail=none` in `firmware/gw03/.cargo/config.toml`, about
+53 KB; as the other constrained images, among them `zrh-s3-mg21`,
+[egony-s3-mg21.md](egony-s3-mg21.md#size)): a crash report's panic
+message names no file and line ([crash-reports.md](crash-reports.md)); its
+backtrace and the release's ELF archive still locate the panic.
 
 An image with both ZRHP and EZSP (the Dongle Max's backend detection)
 does not fit the 4 MB table: 3 115 312 B measured, 166 KB over the slot.

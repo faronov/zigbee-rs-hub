@@ -145,6 +145,9 @@ hub firmware:\r
   link confirm         give the API token to the client waiting for it\r
                        (hub/link/start; as BOOT held 3-10 s)\r
   catalog              trusted definitions-catalog keys (app build)\r
+  api <json>           one WebSocket API request (hub mode, app build), e.g.\r
+                       {\"type\":\"devices/list\"}, {\"type\":\"devices/remove\",\r
+                       \"device\":\"<id>\",\"force\":true} (at most 119 characters)\r
 ",
     board_help!()
 );
@@ -441,6 +444,12 @@ fn extension(words: &[&str]) -> Option<String> {
         ["wifi"] => format!("wifi: {}\r\n", net::STATE.lock().unwrap()),
         #[cfg(feature = "app")]
         ["catalog"] => catalog_keys(),
+        #[cfg(feature = "app")]
+        ["api", rest @ ..] if !rest.is_empty() => {
+            zrh_espapp::console::api(APP.get(), rest, &mut |t| {
+                usb::write(usb::CONSOLE, t.as_bytes(), 50);
+            })
+        }
         #[cfg(feature = "app")]
         ["wifi", "set", ssid, rest @ ..] if hub_mode && APP.get().is_some() => match net::configure(ssid, &rest.join(" ")) {
             Ok(()) => "stored; connecting with them now\r\n".into(),
@@ -803,6 +812,8 @@ fn watch_stacks() {
         let up = unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000;
         if up > HEALTHY_UPTIME_MS {
             crash_streak_reset();
+            #[cfg(feature = "app")]
+            set_recovery_waits(0);
         }
         std::thread::sleep(Duration::from_millis(if up < 10_000 { 20 } else { 1000 }));
     });
@@ -844,6 +855,25 @@ fn crash_streak_next() -> u32 {
 
 fn crash_streak_reset() {
     unsafe { (&raw mut CRASH_STREAK).write_volatile(STREAK_MAGIC) };
+}
+
+/// Recovery waits in a row of a crash loop with the updater broken (RTC
+/// memory; `STREAK_MAGIC | n`): each is twice the last
+/// (`hub_update::handoff::after_crash`); ended by a healthy run or a whole
+/// updater.
+#[cfg(feature = "app")]
+#[unsafe(link_section = ".rtc_noinit")]
+static mut RECOVERY_WAITS: u32 = 0;
+
+#[cfg(feature = "app")]
+fn recovery_waits() -> u32 {
+    let v = unsafe { (&raw const RECOVERY_WAITS).read_volatile() };
+    if v >> 16 == STREAK_MAGIC >> 16 { v & 0xFFFF } else { 0 }
+}
+
+#[cfg(feature = "app")]
+fn set_recovery_waits(n: u32) {
+    unsafe { (&raw mut RECOVERY_WAITS).write_volatile(STREAK_MAGIC | n.min(0xFFFF)) };
 }
 
 /// Free internal heap at each start-up stage (RTC memory, for the next boot).
@@ -928,6 +958,24 @@ fn main() {
         warn!("previous boot crashed: restarting the hub ({} of {MAX_CRASH_RESTARTS})", crash_streak());
     } else {
         #[cfg(feature = "app")]
+        if boot.mode == Mode::Hub && update::safeboot_present() && update::updater_unavailable() {
+            // A broken updater (an install of it cut short): not it, and not
+            // the safe mode for good (USB only). A wait with the USB on
+            // USB-Serial-JTAG (esptool, the console: the updater can be
+            // written there), twice as long each time (10 min to 4 h), then
+            // the hub again: its API, between its crashes, can install the
+            // updater again. A crash before the API thus costs a few starts
+            // a day, not one every few seconds.
+            let waits = recovery_waits();
+            if let hub_update::handoff::AfterCrash::Wait(s) = hub_update::handoff::after_crash(MAX_CRASH_RESTARTS + 1, MAX_CRASH_RESTARTS, false, waits) {
+                set_recovery_waits(waits + 1);
+                crash_streak_reset();
+                warn!("crash loop with the updater broken: {s} s with USB on USB-Serial-JTAG, then the hub again (install the updater: Settings › Firmware, or esptool)");
+                tbr_bridge::recovery_window(Duration::from_secs(u64::from(s)));
+                mode::restart();
+            }
+        }
+        #[cfg(feature = "app")]
         if update::safeboot_present() && update::to_safeboot(None, "crash loop").is_ok() {
             // The updater boots it again ever more rarely while this goes on.
             update::add_failed_run();
@@ -935,6 +983,10 @@ fn main() {
             mode::restart();
         }
         tbr_bridge::safe_mode_if_crashed();
+    }
+    #[cfg(feature = "app")]
+    if !(update::safeboot_present() && update::updater_unavailable()) {
+        set_recovery_waits(0);
     }
     unsafe { (&raw mut STAGE_HEAP).write_volatile([0; 10]) };
     stage(1);

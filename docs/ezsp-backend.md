@@ -21,7 +21,8 @@ or import onto another radio or IEEE is host-tested only. EZSP 8–12
 EZSP 9 is verified on hardware as well: a Home Assistant ZBT-1 on
 EmberZNet 7.1.1, on macOS and on the ESP32-S31's USB host, ran the stored
 network's hold, backup and restore, scans, a sleepy end device's join and
-its polls ("Stored networks", "Sleepy devices", "Versions"). The ZB-GW03 image
+its polls ("Stored networks", "Sleepy devices", "Versions"); so is EZSP 19:
+SONOFF's EmberZNet 9.1.0 on the Dongle Max ("Versions"). The ZB-GW03 image
 (`zrh-gw03`) runs this backend alone and has not run on hardware yet.
 
 Contents: [Target](#target) · [Versions](#versions) ·
@@ -112,7 +113,8 @@ yet this backend) confirmed:
 | Simplicity SDK 2024.6.0–.2 | 8.0.0–8.0.2 | 14 | supported | no |
 | Simplicity SDK 2024.6.3, 2024.12.x | 8.0.3, 8.1.x | 16 | supported | no |
 | Simplicity SDK 2025.6.0–.1 | 8.2.0–8.2.1 | 17 | supported | no |
-| Simplicity SDK 2025.6.2–.3 | 8.2.2–8.2.3 | 18 | supported | no |
+| Simplicity SDK 2025.6.2–.3, 2025.12.x | 8.2.2–8.2.3, 9.0.x | 18 | supported | no |
+| Simplicity SDK 2026.6.x | 9.1.x | 19 | supported | **yes**: Dongle Max with SONOFF's 9.1.0 (`donglem_mg24_zigbee_stable_9.1.0_*.gbl`, 2026-12-18: installed through the hub's updater from the zigbee-rs NCP with the network carried over, session start 1.4 s, a sleepy end device reporting; the 921 600 Bd build too) |
 
 "Supported": the frames were compared in the SDK sources of that version
 (EZSP 8: Gecko SDK 4.0.2; 9: 4.1.0 and 4.1.3; 10: 4.2.1; 11: 4.2.4; 12:
@@ -126,9 +128,9 @@ EZSP 8 as Gecko SDK 4.0 does, but no 6.x source was compared.
 
 EZSP 4–7 (EmberZNet ≤ 6.6) are refused (`TooOld`: `NCP speaks EZSP 7, at
 least 8 (EmberZNet 6.7) is required: older NCPs use the legacy frame
-format`). 15 (no public SDK tag) and versions above 18 are refused unless
+format`). 15 (no public SDK tag) and versions above 19 are refused unless
 `VersionPolicy::accept_unverified` (the hub's images set it; they then use
-the 14+ layout). The host asks for 18 in the first, legacy-format `version`
+the 14+ layout). The host asks for 19 in the first, legacy-format `version`
 command (EZSP 4–7 framing: sequence, one frame control byte, frame ID 0);
 the NCP answers with its own version, which a second, extended-format
 `version` confirms. bellows asks for 4 first; any number gets the NCP's
@@ -169,11 +171,21 @@ without a network, then `setInitialSecurityState` with
 `NO_FRAME_COUNTER_RESET`, with the same margins and the same two NCP
 resets.
 
-Layouts that change between 13 and 14+ (all others are identical in 13–18),
+EZSP 19 (Simplicity SDK 2026.6, EmberZNet 9.1) and 18 as built by
+Simplicity SDK 2025.12 (EmberZNet 9.0) are not on GitHub; they were
+compared against the EZSP 19 support of bellows (`bellows/ezsp/v19`) and
+zigbee-herdsman (`ember` adapter, EZSP 19): 19 adds one frame to 18
+(`clearBindingTableOnLeave`, 0x006D), 2025.12 widened `getTokenInfo`'s
+size to u32 and removed `radioSetSchedulerPriorities`; the hub uses none
+of them. The manufacturing tokens `STRING`, `BOOTLOAD_AES_KEY` and
+`STORAGE` are gone on Series 3 parts only (an empty `STRING` reads as
+none). Every frame below is the same in 19 as in 18.
+
+Layouts that change between 13 and 14+ (all others are identical in 13–19),
 from `command-functions.h` / `ezsp-frame-utilities.{c,h}` of Gecko SDK 4.4.6
 and Simplicity SDK 2024.6.0 / 2025.6.3:
 
-| Frame | EZSP 13 | EZSP 14–18 |
+| Frame | EZSP 13 | EZSP 14–19 |
 |---|---|---|
 | statuses | `EzspStatus` / `EmberStatus` (u8) | `sl_status_t` (u32) |
 | `startScan`, `exportKey`, `importTransientKey`, `getNetworkKeyInfo` | `sl_status_t` already | `sl_status_t` |
@@ -382,6 +394,24 @@ is `None`.
   recalled: the pause applies between frames. If the ESP32 UART driver
   handles software flow control itself, the ASH layer only sees what passes
   through.
+
+## Line rate
+
+EmberZNet NCP images are built for one UART rate (SONOFF's Dongle Max
+9.1.0 comes at 115 200, 460 800 and 921 600 Bd; Nerivec's builds at
+115 200 and 460 800). When the NCP gives no RSTACK at the rate the session
+starts at, the backend tries the others once each before its next retry
+(`EzspOptions::rates`, `hub_ezsp::coord::candidate_rates`: the rate kept
+last, the board's, then 115 200, 230 400, 460 800, 921 600), each with one
+RST and a 1.6 s wait for RSTACK (`RATE_PROBE_RSTACK_MS`: EmberZNet answers
+after its reboot, ~1.1 s), about 5 s in all; a rate that answers stays and
+is kept (`LineRate::found`), else the port goes back to its rate. Nothing
+changes while the NCP answers: a board with a fixed rate pays nothing.
+`network/info` `ncp.baud` (Settings, "NCP link") shows the rate in use.
+On the gateways (`firmware/gateway`) the rate is kept in NVS (`zrh`
+`ezsp_baud`) and the boot's backend detection probes EZSP the same way
+(the kept rate first, then one short reset at each other); the Linux
+daemon keeps its configured `baud`.
 
 ## Capabilities
 

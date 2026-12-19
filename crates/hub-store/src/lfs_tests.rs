@@ -11,7 +11,7 @@ use std::ffi::{CString, c_int, c_void};
 
 use littlefs2_sys as sys;
 
-use crate::files::{BLOCK, BLOCKS, Claimed, CopyState, FilesError, FilesRegion, INDEX_BLOCK, Need, Restored, SLOTS, ScanMethod};
+use crate::files::{BLOCK, BLOCKS, Claimed, CopyState, FilesError, FilesRegion, INDEX_BLOCK, Need, Restored, SLOTS, SPILL, ScanMethod};
 use crate::flash::Flash;
 use crate::littlefs;
 use crate::testutil::{CutFlash, cut_points};
@@ -355,6 +355,51 @@ fn the_claim_copies_the_blocks_littlefs_uses_not_every_written_one() {
         let at = (*b * BLOCK) as usize..((*b + 1) * BLOCK) as usize;
         assert!(back[at.clone()] == image[at], "block {b}");
     }
+    assert!(back[(INDEX_BLOCK * BLOCK) as usize..].iter().all(|&x| x == 0xFF), "stock_copy erased");
+    assert_files(back, &files);
+}
+
+/// SONOFF's files and the MG24 update its firmware staged and keeps
+/// (`/mg24_ota_file`, a 238 888 B GBL: EmberZNet 9.1.0): more blocks than
+/// `stock_copy` holds.
+fn with_staged_update() -> (Vec<u8>, BTreeMap<String, Vec<u8>>, BTreeSet<u32>) {
+    let mut fs = Fs::new();
+    let mut files = BTreeMap::new();
+    sonoff_files(&mut fs, &mut files);
+    let d = pattern(9, 238_888);
+    fs.write("/mg24_ota_file", &d);
+    files.insert("/mg24_ota_file".into(), d);
+    let truth = fs.traverse();
+    (fs.unmount(), files, truth)
+}
+
+#[test]
+fn a_staged_mg24_update_is_kept_through_the_claim_and_the_return() {
+    let (image, files, truth) = with_staged_update();
+    assert!(truth.len() > SLOTS, "{} blocks in use", truth.len());
+    let mut r = FilesRegion::new(CutFlash::new(image.clone()));
+    let scan = r.scan().unwrap();
+    assert_eq!(scan.method, ScanMethod::LittleFs);
+    assert!(scan.used.len() > SLOTS);
+    let copied = match r.claim() {
+        Ok(Claimed::Now { copied }) => copied,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(copied, scan.used.len());
+    let st = r.status().unwrap();
+    assert!(st.ready());
+    let CopyState::Hub(ix) = &st.copy else { panic!("{st:?}") };
+    assert_eq!(ix.spill.len(), copied - SLOTS);
+    assert!(ix.spill.iter().all(|b| SPILL.contains(b) && !truth.contains(b)));
+    // The hub's data in `hubdata` and in `ota_store` up to the spill.
+    let ota_end = hub_core::layout::dongle_files::OTA_STORE.offset + st.ota_store_len();
+    let mut flash = r.into_inner();
+    for at in [2 * BLOCK, 100 * BLOCK, ota_end - BLOCK] {
+        flash.write(at, &pattern(at, 100)).unwrap();
+    }
+    let mut r = FilesRegion::new(flash);
+    assert_eq!(r.restore().unwrap(), Restored::Restored { blocks: copied });
+    let back = r.into_inner().data;
     assert!(back[(INDEX_BLOCK * BLOCK) as usize..].iter().all(|&x| x == 0xFF), "stock_copy erased");
     assert_files(back, &files);
 }

@@ -7,27 +7,38 @@
 //! The text of a code is written once into a slot of a fixed table and
 //! stays there: callers keep the pointer `esp_err_to_name` returned (C
 //! logs, `EspError`'s `Display`), from any task, without a lock or heap.
+//!
+//! A caller takes a slot by writing its code into it (the first free slot,
+//! compare-and-set), then its text, then marks it ready. Slots are taken in
+//! order and never freed, so a code has at most one slot: a caller with the
+//! same code finds it, even while its text is being written. That caller
+//! waits a bounded time (`SPIN` checks) for the text and else gets `None`
+//! for this call (the firmware then shows ESP-IDF's own text): an unbounded
+//! wait could spin forever on FreeRTOS while a lower-priority writer is
+//! preempted on the same core.
 
 use core::cell::UnsafeCell;
 use core::ffi::CStr;
-use core::sync::atomic::{AtomicI32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 /// `-0x80000000` and the NUL.
 const TEXT: usize = 12;
 /// A slot nobody has taken (`ESP_OK`, 0, has no slot).
 const FREE: i32 = 0;
-/// A slot being written (`i32::MIN` has no slot).
-const WRITING: i32 = i32::MIN;
+/// Checks of a slot whose text another caller is writing (a few
+/// instructions' work) before giving up for this call.
+const SPIN: usize = 64;
 
 /// `N` codes' texts, each written once.
 pub struct ErrTexts<const N: usize> {
     codes: [AtomicI32; N],
+    ready: [AtomicBool; N],
     texts: [UnsafeCell<[u8; TEXT]>; N],
 }
 
-// SAFETY: a slot's text is written only by the one caller that moved its
-// code from FREE to WRITING, and read only after its code was published
-// (Release / Acquire); a published slot never changes.
+// SAFETY: a slot's text is written only by the one caller whose
+// compare-and-set took the slot, and read only after that caller set
+// `ready` (Release / Acquire); a ready slot never changes.
 unsafe impl<const N: usize> Sync for ErrTexts<N> {}
 
 impl<const N: usize> Default for ErrTexts<N> {
@@ -38,43 +49,59 @@ impl<const N: usize> Default for ErrTexts<N> {
 
 impl<const N: usize> ErrTexts<N> {
     pub const fn new() -> Self {
-        Self { codes: [const { AtomicI32::new(FREE) }; N], texts: [const { UnsafeCell::new([0; TEXT]) }; N] }
+        Self {
+            codes: [const { AtomicI32::new(FREE) }; N],
+            ready: [const { AtomicBool::new(false) }; N],
+            texts: [const { UnsafeCell::new([0; TEXT]) }; N],
+        }
     }
 
     /// `code` as hex text, NUL-terminated, the same for as long as `self`
-    /// lives; `None` for 0 and `i32::MIN`, or when every slot holds another
-    /// code. Two callers that bring a new code at once may each take a slot
-    /// for it.
+    /// lives; `None` for 0, when every slot holds another code, or when
+    /// another caller is still writing this code's text after `SPIN`
+    /// checks.
     pub fn get(&self, code: i32) -> Option<&CStr> {
-        if code == FREE || code == WRITING {
+        if code == FREE {
             return None;
         }
-        for (slot, text) in self.codes.iter().zip(&self.texts) {
-            loop {
-                match slot.load(Ordering::Acquire) {
-                    c if c == code => return Some(Self::read(text)),
-                    FREE => {
-                        if slot.compare_exchange(FREE, WRITING, Ordering::Acquire, Ordering::Relaxed).is_err() {
-                            // Taken meanwhile, maybe for this code: again.
-                            continue;
-                        }
-                        // SAFETY: this caller owns the slot until it publishes the code.
-                        unsafe { *text.get() = hex(code) };
-                        slot.store(code, Ordering::Release);
-                        return Some(Self::read(text));
+        for i in 0..N {
+            let slot = &self.codes[i];
+            let mut c = slot.load(Ordering::Acquire);
+            if c == FREE {
+                match slot.compare_exchange(FREE, code, Ordering::Acquire, Ordering::Acquire) {
+                    Ok(_) => {
+                        // SAFETY: this caller took the slot; nobody reads its text before `ready`.
+                        unsafe { *self.texts[i].get() = hex(code) };
+                        self.ready[i].store(true, Ordering::Release);
+                        return Some(self.read(i));
                     }
-                    // Another code's, or being written.
-                    _ => break,
+                    // Taken meanwhile, maybe for this code.
+                    Err(now) => c = now,
                 }
+            }
+            if c == code {
+                for _ in 0..SPIN {
+                    if self.ready[i].load(Ordering::Acquire) {
+                        return Some(self.read(i));
+                    }
+                    core::hint::spin_loop();
+                }
+                return None;
             }
         }
         None
     }
 
-    fn read(text: &UnsafeCell<[u8; TEXT]>) -> &CStr {
-        // SAFETY: published, never written again.
-        let bytes = unsafe { &*text.get() };
+    fn read(&self, i: usize) -> &CStr {
+        // SAFETY: ready, never written again.
+        let bytes = unsafe { &*self.texts[i].get() };
         CStr::from_bytes_until_nul(bytes).unwrap_or(c"?")
+    }
+
+    /// Slots taken (each by one code).
+    #[cfg(test)]
+    fn taken(&self) -> usize {
+        self.codes.iter().filter(|c| c.load(Ordering::Acquire) != FREE).count()
     }
 }
 
@@ -111,8 +138,8 @@ mod tests {
         assert_eq!(t.get(0x3001), Some(c"0x3001"));
         assert_eq!(t.get(i32::MAX), Some(c"0x7FFFFFFF"));
         assert_eq!(t.get(i32::MIN + 1), Some(c"-0x7FFFFFFF"));
+        assert_eq!(t.get(i32::MIN), Some(c"-0x80000000"));
         assert_eq!(t.get(0), None);
-        assert_eq!(t.get(i32::MIN), None);
     }
 
     #[test]
@@ -123,25 +150,51 @@ mod tests {
         assert_eq!(t.get(0x101).unwrap().as_ptr(), first);
         assert_eq!(t.get(0x103), None);
         assert_eq!(t.get(0x102), Some(c"0x102"));
+        assert_eq!(t.taken(), 2);
     }
 
+    /// A code being written by another caller: its slot, not a second one;
+    /// `None` for this call once the bounded wait is over.
     #[test]
-    fn threads_at_once_get_whole_texts() {
-        let t = Arc::new(ErrTexts::<16>::new());
-        let threads: Vec<_> = (0..8)
-            .map(|i| {
-                let t = t.clone();
-                std::thread::spawn(move || {
-                    for n in 0..1000 {
-                        let code = 0x100 + (i + n) % 12;
-                        let want = std::format!("0x{code:X}");
-                        assert_eq!(t.get(code).unwrap().to_str().unwrap(), want);
-                    }
+    fn a_code_being_written_is_waited_for_not_taken_again() {
+        let t = ErrTexts::<4>::new();
+        t.codes[0].store(0x105, Ordering::Release);
+        assert_eq!(t.get(0x105), None);
+        assert_eq!(t.get(0x106), Some(c"0x106"));
+        assert_eq!(t.taken(), 2);
+        unsafe { *t.texts[0].get() = hex(0x105) };
+        t.ready[0].store(true, Ordering::Release);
+        assert_eq!(t.get(0x105), Some(c"0x105"));
+        assert_eq!(t.taken(), 2);
+    }
+
+    /// Threads bringing the same new codes at once: each code takes one
+    /// slot, so 12 codes fit 12 slots; a text, when given, is whole.
+    #[test]
+    fn threads_at_once_take_one_slot_per_code() {
+        for _ in 0..20 {
+            let t = Arc::new(ErrTexts::<12>::new());
+            let threads: Vec<_> = (0..8)
+                .map(|i| {
+                    let t = t.clone();
+                    std::thread::spawn(move || {
+                        for n in 0..1000 {
+                            let code = 0x100 + (i + n) % 12;
+                            // None: another thread was still writing it (bounded wait).
+                            if let Some(text) = t.get(code) {
+                                assert_eq!(text.to_str().unwrap(), std::format!("0x{code:X}"));
+                            }
+                        }
+                    })
                 })
-            })
-            .collect();
-        for th in threads {
-            th.join().unwrap();
+                .collect();
+            for th in threads {
+                th.join().unwrap();
+            }
+            assert_eq!(t.taken(), 12);
+            for code in 0x100..0x10C {
+                assert_eq!(t.get(code).unwrap().to_str().unwrap(), std::format!("0x{code:X}"));
+            }
         }
     }
 }

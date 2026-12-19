@@ -70,6 +70,7 @@ class Passport(unittest.TestCase):
         self.assertEqual((s3["updater"]["kind"], s3["updater"]["release_key"]), ("safeboot", False))
         self.assertIn("unchecked", s3["updater"]["trust"])
         self.assertFalse(s3["updater"]["field_updated"])
+        self.assertIn("never updated in the field", s3["updater"]["installed"])
         self.assertEqual(dongle["updater"]["kind"], "app")
         self.assertEqual([b["backend"] for b in dongle["backends"]], ["zrhp", "ezsp"])
         self.assertFalse(next(r for r in dongle["recovery"] if r["path"] == "online")["available"])
@@ -80,6 +81,12 @@ class Passport(unittest.TestCase):
                                    board("sonoff-dongle-max", "zrh-donglem", ["ezsp", "zrhp"], web_install=False)),
                           key=True)
         self.assertIn("verifies", keyed["images"][0]["updater"]["trust"])
+        # Hubs after 0.7.1 install the updater themselves (docs/safeboot.md, "Updating the updater").
+        later = self.make(manifest(board("thread-br-s3-hub-4mb", files=("safeboot",)), version="0.7.2"), key=True)
+        self.assertTrue(later["images"][0]["updater"]["field_updated"])
+        self.assertIn("installs the updater of a signed release", later["images"][0]["updater"]["installed"])
+        self.assertFalse(self.make(manifest(board("thread-br-s3-hub-4mb", files=("safeboot",)), version="0.7.1"),
+                                   key=True)["images"][0]["updater"]["field_updated"])
         # The Dongle Max's hub checks release statements itself once the image has the keys.
         self.assertFalse(dongle["updater"]["release_key"])
         self.assertTrue(keyed["images"][1]["updater"]["release_key"])

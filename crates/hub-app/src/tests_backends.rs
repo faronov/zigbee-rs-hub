@@ -1106,9 +1106,9 @@ fn identify_command(c: &Command) -> bool {
 /// The sleepy sensor joined and interviewed, then the hub restarted (on
 /// EZSP the stick knows the sensor as its sleepy child): asleep, it answers
 /// nothing unasked (not the identity re-read its announcement would bring),
-/// and an Identify pressed for it is `queued`, not sent.
-fn queued_identify_for_a_sleeping_sensor(kind: Kind) -> (Rig, Arc<Mutex<Vec<ApsRequest>>>) {
-    let flash = SharedFlash::new();
+/// and an Identify pressed for it is `queued`, not sent. The hub's store is
+/// `flash` on EZSP.
+fn queued_identify_for_a_sleeping_sensor(kind: Kind, flash: &SharedFlash) -> (Rig, Arc<Mutex<Vec<ApsRequest>>>) {
     let mut rig = match kind {
         Kind::Zrhp => Rig::zrhp_prepared(Store::volatile(), true, |n| n.with(|s| s.child_polls = true)),
         _ => Rig::ezsp(ezsp_sim(true, 0xDD), flash.store()),
@@ -1155,7 +1155,7 @@ fn queued_identify_for_a_sleeping_sensor(kind: Kind) -> (Rig, Arc<Mutex<Vec<ApsR
 #[test]
 fn a_sleepy_devices_poll_sends_its_queued_identify() {
     for kind in [Kind::Zrhp, Kind::Ezsp] {
-        let (rig, answered) = queued_identify_for_a_sleeping_sensor(kind);
+        let (rig, answered) = queued_identify_for_a_sleeping_sensor(kind, &SharedFlash::new());
         rig.link.poll(SLEEPY_SENSOR_NWK, SLEEPY_SENSOR);
         if kind == Kind::Ezsp {
             thread::sleep(Duration::from_millis(300));
@@ -1246,7 +1246,7 @@ fn an_ias_zone_finds_the_hub_and_is_enrolled() {
 /// out after the device's next report, at the poll that follows it.
 #[test]
 fn a_slow_pollers_queued_identify_goes_out_after_its_next_report() {
-    let (rig, answered) = queued_identify_for_a_sleeping_sensor(Kind::Ezsp);
+    let (rig, answered) = queued_identify_for_a_sleeping_sensor(Kind::Ezsp, &SharedFlash::new());
     let sim = rig.ezsp.clone().unwrap();
     // Virtual time in 200 ms steps (the hub's EZSP host keeps up).
     let minutes = |m: u64| {
@@ -1272,6 +1272,66 @@ fn a_slow_pollers_queued_identify_goes_out_after_its_next_report() {
     wait("Identify delivered", || answered.lock().unwrap().iter().any(identify_to_sensor));
     assert_eq!(answered.lock().unwrap().iter().filter(|r| identify_to_sensor(r)).count(), 1, "once");
     rig.finish();
+}
+
+/// A sleeping device whose removal waits for it (one that does not wake
+/// up, or keeps leaving) is removed with `force` while it waits: gone at
+/// once with what was queued for it, the leave request (rejoin false) goes
+/// out at its next poll, the coordinator purges it (ZRHP:
+/// `NWK_REMOVE_DEVICE`, flags bit2). The NCP still lists it as a child (a
+/// ZRHP NCP before zigbee-rs #113; an EZSP stick until the child leaves or
+/// ages out): a hub restart does not import it again.
+#[test]
+fn a_sleeping_devices_waiting_removal_can_be_forced() {
+    for kind in BOTH {
+        let flash = SharedFlash::new();
+        let (rig, answered) = queued_identify_for_a_sleeping_sensor(kind, &flash);
+        if let Some(zsim) = &rig.zsim {
+            zsim.add_sleepy_child(SLEEPY_SENSOR.to_le_bytes(), SLEEPY_SENSOR_NWK);
+        }
+        let (sid, rx) = session(&rig.app);
+        let leaves = || answered.lock().unwrap().iter().filter(|r| r.profile == 0 && r.cluster == 0x0034).cloned().collect::<Vec<_>>();
+        let rm = call(&rig.app, sid, &rx, 10, json!({"type": "devices/remove", "device": SLEEPY_SENSOR_ID, "wait": false}));
+        assert_eq!(ok(&rm)["status"], "removing", "{kind:?}: {rm}");
+        thread::sleep(Duration::from_millis(300));
+        assert!(leaves().is_empty(), "{kind:?}: queued while it sleeps");
+
+        let rm = call(&rig.app, sid, &rx, 11, json!({"type": "devices/remove", "device": SLEEPY_SENSOR_ID, "force": true}));
+        assert_eq!(ok(&rm)["status"], "removed", "{kind:?}: {rm}");
+        assert_eq!(devices_list(&rig.app, sid, &rx), Vec::<String>::new(), "{kind:?}");
+        wait(&format!("{kind:?}: the leave request at its poll"), || {
+            rig.link.poll(SLEEPY_SENSOR_NWK, SLEEPY_SENSOR);
+            thread::sleep(Duration::from_millis(100));
+            !leaves().is_empty()
+        });
+        let l = leaves();
+        assert_eq!(l.len(), 1, "{kind:?}: once");
+        assert_eq!(l[0].payload[1..10], [&SLEEPY_SENSOR.to_le_bytes()[..], &[0x00]].concat()[..], "{kind:?}: rejoin false");
+        assert!(!answered.lock().unwrap().iter().any(identify_to_sensor), "{kind:?}: the queued Identify dropped");
+        if let Some(zsim) = &rig.zsim {
+            use zigbee_zrhp::msg::ids;
+            let removes = || zsim.state().trace.unwrap().into_iter().filter(|(id, _)| *id == ids::NWK_REMOVE_DEVICE).map(|(_, p)| p).collect::<Vec<_>>();
+            wait("NWK_REMOVE_DEVICE", || !removes().is_empty());
+            assert_eq!(removes(), [[&SLEEPY_SENSOR_NWK.to_le_bytes()[..], &SLEEPY_SENSOR.to_le_bytes(), &[0x04]].concat()]);
+        }
+        let kv = rig.kv.clone();
+        wait(&format!("{kind:?}: remembered"), || kv::with(&*kv, |s| s.get(crate::removed::KEY)).is_some());
+
+        let rig = match kind {
+            Kind::Zrhp => rig.restart_zrhp(),
+            _ => {
+                let stick = rig.ezsp.as_ref().unwrap().ncp(|n| n.config().clone());
+                assert_eq!(stick.children.len(), 1, "still the stick's child");
+                rig.finish();
+                Rig::ezsp_fresh(stick, flash.store())
+            }
+        };
+        let (sid, rx) = session(&rig.app);
+        wait(&format!("{kind:?}: skipped after the restart"), || rig.app.status().removed_skipped >= 1);
+        assert_eq!(devices_list(&rig.app, sid, &rx), Vec::<String>::new(), "{kind:?}");
+        assert_eq!(rig.app.status().imported, 0, "{kind:?}");
+        rig.finish();
+    }
 }
 
 /// ZRHP sends a device's requests one at a time: those waiting behind the

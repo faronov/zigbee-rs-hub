@@ -1,5 +1,5 @@
 [English](avatto-gw90.md) | **Русский**
-<!-- source: avatto-gw90.md sha256:4406127c7c43 -->
+<!-- source: avatto-gw90.md sha256:7f4e6822188a -->
 
 # AVATTO GW90-TI: установка хаба
 
@@ -115,7 +115,7 @@ lite-редакции, затем место, которого нет в таб�
 | таблица разделов | 0x8000 | 4 KiB | |
 | `nvs` | 0x9000 | 20 KiB | настройки (`zrh`: Wi-Fi, API-токен), передача управления updater (`sb`) |
 | `otadata` | 0xE000 | 8 KiB | какой слот загружается, пробное состояние |
-| `safeboot` (factory) | 0x10000 | 1 984 KiB | updater (сейчас 861 KB: есть куда расти, он пишется только по USB) |
+| `safeboot` (factory) | 0x10000 | 1 984 KiB | updater (сейчас 861 KB: есть куда расти; пишется по USB или хабом, [safeboot.md](safeboot.ru.md#обновление-updater)) |
 | `app` (ota_0) | 0x200000 | 6 MiB | хаб (сейчас 2,85 MB; слоты стоковой прошивки тоже по 6 MiB) |
 | `hubdata` | 0x800000 | 8 MiB | данные хаба, ниже |
 

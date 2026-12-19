@@ -105,6 +105,14 @@ pub fn safe_mode_if_crashed() {
     }
 }
 
+/// A crash loop's recovery wait (the hub's updater broken, docs/safeboot.md):
+/// the USB PHY on USB-Serial-JTAG (esptool, the console) and nothing else
+/// started for `d`; the caller restarts after it.
+pub fn recovery_window(d: Duration) {
+    recovery::switch_to_usj("recovery wait");
+    thread::sleep(d);
+}
+
 /// The two bridge data threads (CDC 0 ↔ H2 UART).
 pub fn start_bridge_threads() {
     spawn(c"uart2usb", 20, 6144, uart_to_usb);
