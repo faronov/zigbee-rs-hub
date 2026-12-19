@@ -158,6 +158,19 @@ impl<T: ZigbeeTransport> Hub<T> {
         install_codes_only: bool,
         now: Millis,
     ) -> Result<J, ApiError> {
+        // Refused at once when the network is known not to come up by
+        // itself; one still starting (no session yet, not started) goes to
+        // the transport, which holds device traffic for the first
+        // session's decision.
+        if duration_s > 0
+            && let Some(e) = self
+                .transport
+                .network_info()
+                .and_then(|i| network_not_up(&i))
+            && e.reason() != Some("starting")
+        {
+            return Err(e);
+        }
         if duration_s > 0 && self.full() {
             return Err(ApiError::new(
                 "device_limit",
@@ -335,7 +348,12 @@ impl<T: ZigbeeTransport> Hub<T> {
                 None
             }
             Then::PermitJoin { gp, at, codes_only } => match (r, gp) {
+                // A window for install codes only: INVALID_STATE is "no
+                // code waits" there.
                 (Err(e), _) if codes_only => Some(Err(codes_only_error(e))),
+                // The NCP found its network not up after all (the facts
+                // checked before the request were older).
+                (Err(e), _) if refused_not_up(&e) => Some(Err(self.not_up_now())),
                 (Err(e), _) => Some(Err(busy(e))),
                 (Ok(()), Some(d)) => {
                     self.gp_open(u16::from(d), true, false, answer, at);
@@ -442,6 +460,181 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 }
 
+/// Why nothing can join the network `network/info` describes (`info`), with
+/// what to do about it; `None`: the network is up, or nothing is known
+/// against it. A radio that runs no Zigbee stack answers its own `fault`
+/// (`ncp_layout_mismatch`); a network not up, `network_not_up` with the
+/// `reason`: the session not ready or the network not started yet
+/// (`starting`), a stored network the radio keeps off the air (`held`),
+/// none formed (`no_network`), the hub's network gone from the radio
+/// (`lost`), another radio or network (`mismatch`), else `not_up`.
+#[inline(never)]
+pub fn network_not_up(info: &J) -> Option<ApiError> {
+    if let Some(f) = info.get("fault").filter(|f| f.is_object()) {
+        let m = f["message"]
+            .as_str()
+            .unwrap_or("the radio runs no Zigbee stack");
+        return Some(ApiError::new(why::LAYOUT_MISMATCH_CODE, m));
+    }
+    let state = info.get("state")?.as_str()?;
+    if state == "up" {
+        return None;
+    }
+    let ownership = info["ownership"].as_str().unwrap_or("");
+    let i = if info["session"] != "ready" {
+        why::STARTING
+    } else if info.get("held").is_some_and(J::is_object) {
+        why::HELD
+    } else if state == "formed_down" && ownership == "owned" {
+        why::STARTED
+    } else {
+        match ownership {
+            "no_network" => why::NO_NETWORK,
+            "lost" => why::LOST,
+            "mismatch" => why::MISMATCH,
+            _ => why::NOT_UP,
+        }
+    };
+    Some(ApiError::new(why::NOT_UP_CODE, why::NOT_UP_ERRORS[i].0))
+}
+
+/// The `reason` and `hint` of the errors above (API 1.15), found by their
+/// code and message ([`of`]).
+pub mod why {
+    use crate::hub::ErrorWhy;
+
+    /// The code of a network that is not up.
+    pub const NOT_UP_CODE: &str = "network_not_up";
+    /// The code of a radio whose firmware does not fit its flash.
+    pub const LAYOUT_MISMATCH_CODE: &str = "ncp_layout_mismatch";
+    /// [`NOT_UP_ERRORS`]: no network formed.
+    pub const NO_NETWORK: usize = 0;
+    /// The hub's network is gone from the radio.
+    pub const LOST: usize = 1;
+    /// Another radio, or another network on it.
+    pub const MISMATCH: usize = 2;
+    /// A stored network the radio keeps off the air.
+    pub const HELD: usize = 3;
+    /// No session with the radio yet.
+    pub const STARTING: usize = 4;
+    /// The hub's network formed, not started yet.
+    pub const STARTED: usize = 5;
+    /// Not up, nothing more known.
+    pub const NOT_UP: usize = 6;
+    /// The radio refused as not up.
+    pub const REFUSED: usize = 7;
+    /// `network_not_up` messages with their reason and hint.
+    pub static NOT_UP_ERRORS: [(&str, ErrorWhy); 8] = [
+        (
+            "there is no Zigbee network yet",
+            ErrorWhy {
+                reason: "no_network",
+                hint: "create one: Create network on the Network card",
+            },
+        ),
+        (
+            "the radio has lost the hub's network",
+            ErrorWhy {
+                reason: "lost",
+                hint: "restore it from a backup, or start a New network (Settings)",
+            },
+        ),
+        (
+            "the radio is not this hub's, or runs another network",
+            ErrorWhy {
+                reason: "mismatch",
+                hint: "restore the hub's network onto it, start a New network (Settings), or switch back to the hub's radio",
+            },
+        ),
+        (
+            "the radio keeps a network this hub does not own off the air",
+            ErrorWhy {
+                reason: "held",
+                hint: "Settings › Network: Adopt network, or New network",
+            },
+        ),
+        (
+            "the radio is not ready yet",
+            ErrorWhy {
+                reason: "starting",
+                hint: "try again in a few seconds",
+            },
+        ),
+        (
+            "the network is starting",
+            ErrorWhy {
+                reason: "starting",
+                hint: "try again in a few seconds",
+            },
+        ),
+        (
+            "the Zigbee network is not up",
+            ErrorWhy {
+                reason: "not_up",
+                hint: "see Settings › Network",
+            },
+        ),
+        (
+            "the radio says the Zigbee network is not up",
+            ErrorWhy {
+                reason: "not_up",
+                hint: "see Settings › Network",
+            },
+        ),
+    ];
+    /// A radio firmware built for a larger flash than the radio has.
+    pub static LAYOUT_MISMATCH: ErrorWhy = ErrorWhy {
+        reason: "ncp_layout_mismatch",
+        hint: "install the radio image for its flash (Settings › Zigbee radio firmware, or the web flasher)",
+    };
+
+    /// The reason and hint of an error with `code` and `message`, when the
+    /// engine names one.
+    #[inline(never)]
+    pub fn of(code: &str, message: &str) -> Option<&'static ErrorWhy> {
+        match code {
+            LAYOUT_MISMATCH_CODE => Some(&LAYOUT_MISMATCH),
+            NOT_UP_CODE => NOT_UP_ERRORS
+                .iter()
+                .find(|(m, _)| *m == message)
+                .map(|(_, w)| w),
+            _ => None,
+        }
+    }
+}
+
+impl<T: ZigbeeTransport> Hub<T> {
+    /// [`network_not_up`] now, else [`not_up`].
+    #[inline(never)]
+    fn not_up_now(&mut self) -> ApiError {
+        self.transport
+            .network_info()
+            .and_then(|i| network_not_up(&i))
+            .unwrap_or_else(not_up)
+    }
+}
+
+/// [`network_not_up`] without facts about the network against it.
+fn not_up() -> ApiError {
+    ApiError::new(why::NOT_UP_CODE, why::NOT_UP_ERRORS[why::REFUSED].0)
+}
+
+/// The backend refused because its network is not up: an invalid state
+/// (ZRHP `INVALID_STATE`, EmberZNet `NETWORK_DOWN`/`NOT_JOINED`, Z-Stack's
+/// invalid request) or ZRHP `NOT_FORMED`.
+fn refused_not_up(e: &CoordError) -> bool {
+    match e.meaning() {
+        CoordError::Backend {
+            kind: hub_coord::Kind::InvalidState,
+            ..
+        } => true,
+        CoordError::Backend { code, .. } => {
+            code.backend == hub_coord::BackendKind::Zrhp && code.value == 0x0B
+        }
+        _ => false,
+    }
+}
+
 /// The failure of a permit join open to install codes only: `unsupported`
 /// (the coordinator has no such policy: ZRHP) and `invalid_value` (no
 /// install code waits for its device) keep their meaning; anything else is
@@ -456,4 +649,56 @@ fn codes_only_error(e: CoordError) -> ApiError {
         _ => "busy",
     };
     ApiError::new(code, e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::network_not_up;
+    use serde_json::json;
+
+    #[test]
+    fn network_not_up_names_the_reason() {
+        let ready = |state: &str, ownership: &str| json!({"state": state, "session": "ready", "ownership": ownership});
+        let reason = |i| {
+            network_not_up(&i).map(|e| (e.code.clone(), e.reason().unwrap_or_default().to_string()))
+        };
+        let nu = |r: &str| Some(("network_not_up".to_string(), r.to_string()));
+        assert_eq!(reason(ready("up", "owned")), None);
+        assert_eq!(
+            reason(json!({"pan_id": 1})),
+            None,
+            "nothing known against it"
+        );
+        assert_eq!(reason(ready("none", "no_network")), nu("no_network"));
+        assert_eq!(reason(ready("none", "lost")), nu("lost"));
+        assert_eq!(reason(ready("none", "mismatch")), nu("mismatch"));
+        assert_eq!(reason(ready("formed_down", "owned")), nu("starting"));
+        assert_eq!(reason(ready("none", "observed")), nu("not_up"));
+        let mut held = ready("none", "unknown");
+        held["held"] = json!({"reason": "foreign"});
+        assert_eq!(reason(held), nu("held"));
+        assert_eq!(
+            reason(json!({"state": "none", "session": "resuming", "ownership": "unknown"})),
+            nu("starting")
+        );
+        let fault = json!({"state": "none", "session": "ready", "ownership": "no_network",
+            "fault": {"code": "ncp_layout_mismatch", "message": "m", "hint": "h"}});
+        let e = network_not_up(&fault).unwrap();
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str(), e.hint()),
+            (
+                "ncp_layout_mismatch",
+                "m",
+                Some(super::why::LAYOUT_MISMATCH.hint)
+            )
+        );
+        // Serialized with them; any other error as before.
+        let j = serde_json::to_value(&e).unwrap();
+        assert_eq!(
+            (&j["reason"], j["hint"].as_str()),
+            (&json!("ncp_layout_mismatch"), e.hint())
+        );
+        let busy = serde_json::to_value(crate::hub::ApiError::new("busy", "x")).unwrap();
+        assert_eq!(busy, json!({"code": "busy", "message": "x"}));
+    }
 }

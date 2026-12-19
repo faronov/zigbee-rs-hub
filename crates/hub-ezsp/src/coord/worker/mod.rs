@@ -903,6 +903,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 NetworkOwnership::Unknown
             },
             permit_join_s,
+            fault: None,
         };
     }
 
@@ -1336,7 +1337,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.net = NetState::None;
         self.times = SessionTimes::default();
         let t0 = self.now();
-        let info = match self.host.start() {
+        let started = match self.host.start() {
+            Err(HostError::ResetTimeout)
+                if self.opts.line_rate.is_some() && self.opts.rates.len() > 1 =>
+            {
+                self.probe_rates()
+            }
+            other => other,
+        };
+        let info = match started {
             Ok(info) => info,
             Err(HostError::Version(e)) => {
                 warn!("ezsp: {e}");
@@ -1364,6 +1373,47 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.retry_later();
             }
         }
+    }
+
+    /// No RSTACK at the current rate: one short reset at each other rate of
+    /// [`EzspOptions::rates`]; the rate that answers stays (and is kept
+    /// through [`EzspOptions::line_rate`]), else the current one is set
+    /// again. An NCP whose version is refused at a rate counts as found.
+    fn probe_rates(&mut self) -> Result<HostInfo, HostError> {
+        let Some(lr) = self.opts.line_rate.clone() else {
+            return Err(HostError::ResetTimeout);
+        };
+        let current = self.opts.baud;
+        let t0 = self.now();
+        for rate in self
+            .opts
+            .rates
+            .clone()
+            .into_iter()
+            .filter(|r| *r != current)
+        {
+            if !lr.set(rate) {
+                continue;
+            }
+            match self.host.start_probe(super::RATE_PROBE_RSTACK_MS, 0) {
+                r @ (Ok(_) | Err(HostError::Version(_))) => {
+                    warn!(
+                        "ezsp: no answer at {current} Bd; the NCP answers at {rate} Bd (found in {} ms): that rate is kept",
+                        self.now().saturating_sub(t0)
+                    );
+                    self.opts.baud = rate;
+                    lr.found(rate);
+                    return r;
+                }
+                Err(e) => debug!("ezsp: {rate} Bd: {e}"),
+            }
+        }
+        info!(
+            "ezsp: no answer at {:?} Bd either; back to {current} Bd",
+            self.opts.rates
+        );
+        lr.set(current);
+        Err(HostError::ResetTimeout)
     }
 
     fn retry_later(&mut self) {

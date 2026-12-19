@@ -10,7 +10,7 @@ the definition format (sections 3.2–3.3, 6–9, 12.1, 13.3, 14.4) in
 entity engine (3–5, 10–13) in `crates/hub-devices`
 ([README](../crates/hub-devices/README.md)); the catalog, storage and the
 WebSocket API (9, 14, 16) in `crates/hub-app` and `crates/hub-web` (API
-version 1.13; each addition names the version that brought it). Not
+version 1.15; each addition names the version that brought it). Not
 implemented: the WASM hook (6.9, reserved only). Sections 17 and 18 mix
 measurements with the test plan. Code fragments are illustrations, not
 APIs, except where they name those crates.
@@ -750,13 +750,13 @@ successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 | 0x0408 Soil moisture | | `soil_moisture`: sensor moisture %; 0x0000 / 100 | |
 | 0x0001 Power Configuration | battery powered (Node descriptor / Basic 0x0007), or a sleepy end device whatever Basic 0x0007 says (e.g. DC source 0x04: `power` stays `mains`) | `battery`: sensor battery %, 0x0021 / 2 (0.5 %), invalid 0xFF; a 0 read (not reported) while it has no value stays unknown until a report (Tuya remotes answer 0 until they have measured); `battery_voltage`: sensor voltage V, diagnostic, disabled, 0x0020 / 10 | definitions may derive % from voltage (`device.battery`) |
 | 0x0002 Device Temperature | | `device_temperature`: sensor temperature °C, diagnostic, disabled; 0x0000 int16 | |
-| 0x0500 IAS Zone | | binary sensors from ZoneType 0x0001: 0x000D motion → `motion`; 0x0015 contact → `contact` (door); 0x0028 fire → `smoke`; 0x002A water → `water_leak` (moisture); 0x002B CO → `carbon_monoxide`; 0x002D vibration → `vibration`; 0x0225/others → `alarm` (safety). Plus `tamper` (bit 2, diagnostic), `battery_low` (bit 3, battery, diagnostic) | state from ZoneStatus 0x0002 and Zone Status Change Notification (command 0x00), bit 0 Alarm1; enrollment 5.3 |
+| 0x0500 IAS Zone | | binary sensors from ZoneType 0x0001: 0x000D motion → `motion`; 0x0015 contact → `contact` (door); 0x0028 fire → `smoke`; 0x002A water → `water_leak` (moisture); 0x002B CO → `carbon_monoxide`; 0x002D vibration → `vibration`; 0x0225/others → `alarm` (safety). Plus `tamper` (bit 2, diagnostic), `battery_low` (bit 3, battery, diagnostic) | state from ZoneStatus 0x0002 and Zone Status Change Notification (command 0x00), bit 0 Alarm1; enrollment 5.3. Not on an endpoint where a definition maps ZoneStatus 0x0002 (an entity other than `tamper`/`battery_low`: its `occupancy`, `contact` …) |
 | 0x0502 IAS WD | | `siren`: siren (Start Warning 0x00, Squawk 0x01) | |
 | 0x0201 Thermostat | | `thermostat`: climate; parts current_temperature 0x0000, target_temperature 0x0012 (heat) / 0x0011 (cool), hvac_mode 0x001C SystemMode, hvac_action from 0x0029 RunningState, min/max from 0x0015/0x0016; `local_temperature_calibration`: number config 0x0010 int8 / 10 °C; `pi_heating_demand`: sensor % 0x0008 | hvac modes from ControlSequenceOfOperation 0x001B |
 | 0x0204 Thermostat UI | | `keypad_lockout`: select config 0x0001; `temperature_display_mode`: select config 0x0000 | |
 | 0x0202 Fan Control | | `fan`: fan; FanMode 0x0000 {0 off, 1 low, 2 medium, 3 high, 4 on, 5 auto, 6 smart}, presets from FanModeSequence 0x0001 | |
 | 0x0102 Window Covering | | `cover`: cover; position from 0x0008 CurrentPositionLiftPercentage, tilt from 0x0009; commands 0x00 Up/Open, 0x01 Down/Close, 0x02 Stop, 0x05 Go To Lift Percentage, 0x08 Go To Tilt Percentage | HA position = 100 − ZCL percentage (ZCL 0 % = open); `invert: true` in a definition flips it for devices that report the other way |
-| 0x0101 Door Lock | | `lock`: lock; state 0x0000 LockState {0 not fully locked → jammed, 1 locked, 2 unlocked}; commands 0x00 Lock, 0x01 Unlock; `lock_event`: event from Operation Event Notification 0x20 | PIN management is out of scope for v1 |
+| 0x0101 Door Lock | LockState 0x0000 not refused (read at configure); a Xiaomi device's (manufacturer `LUMI`, code 0x115F or model `lumi.*`) must have answered it | `lock`: lock; state 0x0000 LockState {0 not fully locked → jammed, 1 locked, 2 unlocked}; commands 0x00 Lock, 0x01 Unlock; `lock_event`: event from Operation Event Notification 0x20 | PIN management is out of scope for v1. Xiaomi sensors report other things on Door Lock (the DJT11LM its vibrations): without the lock state the cluster is a support gap (5.6), not a lock that shows `jammed` |
 | 0x0702 Metering | | `energy`: sensor energy kWh, total_increasing, 0x0000 CurrentSummationDelivered (uint48) × Multiplier 0x0301 / Divisor 0x0302, unit from 0x0300 UnitOfMeasure (0 kWh; 1 m³ → gas/water volume); `power`: sensor power W from 0x0400 InstantaneousDemand (int24, same scaling, kW → W) if no 0x0B04 | |
 | 0x0B04 Electrical Measurement | | `power` W 0x050B ActivePower × 0x0604/0x0605; `voltage` V 0x0505 RMSVoltage × 0x0600/0x0601; `current` A 0x0508 RMSCurrent × 0x0602/0x0603; `power_factor` % 0x0510; `frequency` Hz 0x0300 × 0x0400/0x0401 | multipliers/divisors read once at configure and cached; definitions may fix them (`innr-sp120.yaml`) |
 | 0x0003 Identify | | `identify`: button identify, config | |
@@ -887,7 +887,32 @@ builds load without it).
 
 At configure (and when the configure hash changes), per endpoint:
 
-1. **Bind** every server cluster that has a reported attribute, and every
+1. **IAS Zone enrollment** first (zigbee-herdsman enrolls during the
+   interview, and many zones leave the network when they are not enrolled
+   soon after joining): write 0x0500/0x0010 IAS_CIE_Address = coordinator
+   IEEE, then, once that write succeeded, send a Zone Enroll Response
+   (0x00, code 0 success, the zone's ID) without waiting for a request:
+   the auto-enroll-response method, for zones that send no Zone Enroll
+   Request (`devices/diagnostics` `configure` `enroll:<ep>`). A Zone
+   Enroll Request (command 0x01) is answered with a Zone Enroll Response
+   too, and 0x0000 ZoneState / 0x0001 ZoneType are read. Zone IDs: each
+   zone endpoint gets the lowest ID (0x00–0xFE) no other zone of the hub
+   has, kept in the device's record (as `zone:<ep>=<id>` among its
+   configure results, which earlier builds keep unread) and freed when
+   the device is removed; zones of records without one get theirs when the
+   records are loaded. With every ID taken the answer is Too Many Zones
+   (0x03) with the ID 0xFF. The enrollment stays first when it is retried
+   (a write the sleeping zone missed) or redone. A zone
+   finds its CIE with a Match_Desc_req for an IAS Zone client: the
+   coordinator's stack (Z-Stack, EmberZNet, the zigbee-rs NCP) answers it
+   from the hub endpoint 1, which lists IAS Zone 0x0500 as a client
+   cluster; a lookup for a cluster the hub endpoint does not list (a
+   manufacturer's) gets no answer, as with zigbee-herdsman. A zone that
+   left the network and joins again is enrolled again at once (the write
+   and the Zone Enroll Response go out again, a configure request still
+   waiting for its previous address is dropped; its binds and reporting
+   stay).
+2. **Bind** every server cluster that has a reported attribute, and every
    client cluster whose commands become events (5.4), to the hub's endpoint
    1 (`Bind_req`, destination = the coordinator IEEE, endpoint 1). The
    client-cluster binds (a remote's, a button's) are listed in the
@@ -896,13 +921,9 @@ At configure (and when the configure hash changes), per endpoint:
    endpoint to the group (`NWK_GROUP_MEMBERSHIP`; EZSP: a multicast table
    entry) when a definition asks for it (`configure: - group: …`), and
    for IKEA remotes that bind to a group only (below).
-2. **Configure Reporting** (ZCL 0x06) per attribute, at most 3 records per
+3. **Configure Reporting** (ZCL 0x06) per attribute, at most 3 records per
    frame so responses fit without fragmentation.
-3. **Read** the initial value of every exposed attribute (≤ 5 per Read).
-4. **IAS Zone enrollment:** write 0x0500/0x0010 IAS_CIE_Address = coordinator
-   IEEE, answer Zone Enroll Request (command 0x01) with Zone Enroll Response
-   (0x00, code 0 success, zone ID allocated per device), and read
-   0x0000 ZoneState / 0x0001 ZoneType.
+4. **Read** the initial value of every exposed attribute (≤ 5 per Read).
 5. **Poll Control** (0x0020): bind, write 0x0000 Check-in Interval if a
    definition asks. Endpoint 1 advertises the Poll Control client. Answer
    Check-in before sending queued work. Request fast polling for up to 10 s
@@ -2973,7 +2994,11 @@ code feels familiar:
   `network/info` `held` and `hub/system` `ncp.network_held` and
   `ncp.held_network` (EZSP: a radio's stored network the hub does not own
   is held down until the operator decides). 1.13 added the device
-  record's `support` and `support_gaps` (5.6).
+  record's `support` and `support_gaps` (5.6). 1.15 added `network/info`
+  `fault` (a radio that runs no Zigbee stack: `ncp_layout_mismatch`), the
+  errors' `reason` and `hint`, and the error codes `network_not_up` and
+  `ncp_layout_mismatch` (`network/permit_join` with no network up,
+  instead of `busy` with the NCP's raw status).
 - Subscriptions first deliver a **snapshot** (all devices/entities/states with
   the current `seq`), then deltas with increasing `seq`, so a client never
   misses a change between "list" and "subscribe".
@@ -3032,7 +3057,11 @@ code feels familiar:
   `unsupported`, `busy`, `timeout`, `device_unavailable`, `no_space`,
   `verification_failed`, `not_delivered`, `registry_read_only` (the hub's
   network records are not its own: `network/registry/adopt` or `clear`), plus the ZCL/ZRHP status for device commands
-  (`{"code": "zcl_status", "zcl_status": "UNSUPPORTED_ATTRIBUTE"}`).
+  (`{"code": "zcl_status", "zcl_status": "UNSUPPORTED_ATTRIBUTE"}`). API
+  1.15: `network_not_up` and `ncp_layout_mismatch` (`network/permit_join`
+  below), and on any error optionally `reason` (a word) and `hint` (what
+  to do, for people); an NCP status in a message is in words with its
+  number ("the radio refused: the network is not up (ZRHP status 0x05)").
 - Delivery: every `APS_DATA_REQUEST` waits for its `EVT_APS_DATA_CONFIRM`
   (up to 60 s). A confirmed failure retries once at once (a sleepy device's
   request waits for its next frame), then fails the request with
@@ -3059,8 +3088,8 @@ code feels familiar:
 | Type | Parameters | Result |
 |---|---|---|
 | `hub/info` | — | `name`, `api_version`, `features`, `seq`, `devices`, `entities`, `edition` (`standard`, or `devtools`: the developer edition, 14.6 `hub/developer/set`); `maintenance` (14.6; before the NCP session is first up only what works without the NCP); once the NCP session is up also `coordinator_ieee` (16 hex), `ncp_board`, `ncp_product` (the HA config entry's unique ID) and `ncp_fw` (API 1.8: the NCP's firmware as its backend names it, as `network/info` `ncp.fw`; Z-Stack: `SYS_VERSION`'s product, build, MT version and transport, e.g. `Z-Stack 3.x.0 20250321 (MT 2.7.1, transport 2)`), and `maintenance` with the NCP's features. API 1.4: when these change (the first session, an NCP restart with other capabilities, a restore with another coordinator IEEE) the changed ones come as `hub_updated` (topic `network`). API 1.8, on a remote radio (`docs/remote-radio.md`): `radio` {`url` (`tcp://host:port`), `backend` (`zrhp`, `ezsp`, `znp`), `state` (`connecting`, `connected`, `disconnected`), `warning` (protocol errors on the stream: another client on the bridge?, else null)}, announced as `hub_updated` when it changes; absent on the board's own radio |
-| `network/info` | — | `state` (`up`, `formed_down`, `none`), `session`, `ownership` (`owned`, `no_network`, `lost`, `mismatch`, `observed`, `unknown`), `permit_join_s` (seconds left), `pan_id`, `ext_pan_id` (hex), `channel`, `nwk_update_id`, `tx_power` (applied), `tx_power_requested` (set with `network/set_tx_power`; absent: the NCP's default), `tx_power_min` and `tx_power_max` (API 1.5: the range the NCP reports, zigbee-rs NCP images after 0.1.3; absent otherwise), `ncp`: {`fw`, `protocol`, `chip`, `ieee`, `flash_kib`, `board`, `product`, `baud`, `flow_control`; API 1.11 `backend` (`zrhp`, `ezsp`, `znp`): whose version `protocol` is, ZRHP's, EZSP's or Z-Stack's MT}, `time` (the hub's clock in s, the time base of `last_seen` and state timestamps; clients use it for relative times while the hub's clock is not yet synchronised; Unix time once it is), `time_utc` (the same once synchronised, else null), `time_synced`, `registry` (whose the hub's network records are, below: {`state`: `owned`, `untagged` (nothing stored yet), `unverified` (an NCP-held network not compared yet), `foreign` with `backend` and `why`}), added within 1.12 on EZSP: `held` while the radio stores a network the hub's records do not own and the session left it down (no `networkInit`; `state` `none`, `ownership` `unknown`): {`reason`, `stored` (`network`, or `unknown` when the radio did not answer the read), `channel`, `pan_id`, `children` (its child table's used entries, EZSP 13+; null: unknown)}, no key; `network/adopt`, `network/reset` or `network/restore` decides, API 1.8 on a remote radio: `radio` (the link: `url`, `state`, `since_s`, `peer`, `connects`, `drops`, `failed_connects`, `rx_bytes`, `tx_bytes`, `tx_discarded` (written while not connected), `last_error`, `protocol_errors` (the backend's bad frames since the connection), `short_connections` (connections in a row the bridge ended within 30 s or without valid data: each is followed by the growing retry delay), `warning`; `ncp.baud` is the bridge's UART rate when set, else 0) (fields the host core does not know are absent; `unsupported` without a host core) |
-| `network/permit_join` | `duration_s` (0–254), `target` (device id or all), `include_gp` (bool, opens the GP window too, 13.7), `confirm_unsaved` (bool), API 1.10: `install_code_only` (bool: only devices with an install code waiting may join while it is open, `docs/install-codes.md`; maintenance feature `install_code_only`, else `unsupported`; `invalid_value` when no code waits) | —. Opening is refused with `store_unavailable` while the host store could not be opened (`hub/system` `store.state` `unavailable`: a device paired then is lost at the next restart) unless `confirm_unsaved`; without PSRAM, with `low_memory` below `join_min_free` ([`docs/no-psram.md`](no-psram.md)); API 1.11: a device added while it is open with less free closes it (event `join_closed`). Closing always goes |
+| `network/info` | — | `state` (`up`, `formed_down`, `none`), `session`, `ownership` (`owned`, `no_network`, `lost`, `mismatch`, `observed`, `unknown`), `permit_join_s` (seconds left), `pan_id`, `ext_pan_id` (hex), `channel`, `nwk_update_id`, `tx_power` (applied), `tx_power_requested` (set with `network/set_tx_power`; absent: the NCP's default), `tx_power_min` and `tx_power_max` (API 1.5: the range the NCP reports, zigbee-rs NCP images after 0.1.3; absent otherwise), `ncp`: {`fw`, `protocol`, `chip`, `ieee`, `flash_kib`, `board`, `product`, `baud`, `flow_control`; API 1.11 `backend` (`zrhp`, `ezsp`, `znp`): whose version `protocol` is, ZRHP's, EZSP's or Z-Stack's MT}, `time` (the hub's clock in s, the time base of `last_seen` and state timestamps; clients use it for relative times while the hub's clock is not yet synchronised; Unix time once it is), `time_utc` (the same once synchronised, else null), `time_synced`, API 1.15 `fault` while the radio runs no Zigbee stack: {`code` `ncp_layout_mismatch` (its firmware is built for a larger flash than it has, e.g. a 4 MB zigbee-rs NCP image on a 2 MB ESP32-H2: `EVT_FATAL` kind 1), `message`, `hint`, `flash_kib`}, absent otherwise, `registry` (whose the hub's network records are, below: {`state`: `owned`, `untagged` (nothing stored yet), `unverified` (an NCP-held network not compared yet), `foreign` with `backend` and `why`}), added within 1.12 on EZSP: `held` while the radio stores a network the hub's records do not own and the session left it down (no `networkInit`; `state` `none`, `ownership` `unknown`): {`reason`, `stored` (`network`, or `unknown` when the radio did not answer the read), `channel`, `pan_id`, `children` (its child table's used entries, EZSP 13+; null: unknown)}, no key; `network/adopt`, `network/reset` or `network/restore` decides, API 1.8 on a remote radio: `radio` (the link: `url`, `state`, `since_s`, `peer`, `connects`, `drops`, `failed_connects`, `rx_bytes`, `tx_bytes`, `tx_discarded` (written while not connected), `last_error`, `protocol_errors` (the backend's bad frames since the connection), `short_connections` (connections in a row the bridge ended within 30 s or without valid data: each is followed by the growing retry delay), `warning`; `ncp.baud` is the bridge's UART rate when set, else 0) (fields the host core does not know are absent; `unsupported` without a host core) |
+| `network/permit_join` | `duration_s` (0–254), `target` (device id or all), `include_gp` (bool, opens the GP window too, 13.7), `confirm_unsaved` (bool), API 1.10: `install_code_only` (bool: only devices with an install code waiting may join while it is open, `docs/install-codes.md`; maintenance feature `install_code_only`, else `unsupported`; `invalid_value` when no code waits) | —. Opening is refused with `store_unavailable` while the host store could not be opened (`hub/system` `store.state` `unavailable`: a device paired then is lost at the next restart) unless `confirm_unsaved`; without PSRAM, with `low_memory` below `join_min_free` ([`docs/no-psram.md`](no-psram.md)); API 1.11: a device added while it is open with less free closes it (event `join_closed`). API 1.15: opening while the network is not up is refused before anything goes to the NCP: `ncp_layout_mismatch` (`network/info` `fault`), else `network_not_up` with `reason` `no_network` (none formed: `network/form`), `lost`, `mismatch`, `held` (`network/adopt`) or `not_up`, and a `hint` (a network still starting is not refused: the request waits for the first session's decision as before, and an NCP refusal then names `starting`); an NCP that refuses because its network is down answers `network_not_up` too (before: `busy` with the raw status). Closing always goes |
 | `network/events` | — | API 1.4: the network log, oldest first: the last 32 `device_network` event bodies (below), this run |
 | `devices/list` | — | device records (4.1) |
 | `devices/get` | `device` | device record + endpoints + resolution summary |
@@ -3353,7 +3382,7 @@ in the network log as `ncp_reset` (`network/events`, event
 | `network/restore` | `backup` (the OCB object; its `devices` may be left out or partial), then any number of requests with `devices` (a batch of `devices[]` entries), each with `more` (bool) while more follow; the first request also takes `allow_ieee_change` (default true), `force`, `confirm`, `skip_backup`, `confirm_ieee_write_once`. A request with `more` is answered `staged_devices`; the last one starts the restore. Every request is a small JSON value, so a large backup never has to be in the hub's RAM at once (the web UI sends 8 devices per request) | `pan_id`, `channel`, `coordinator_ieee`, `devices`, `nwk_fc_start`, `aps_fc_start`, `link_keys_on_ncp`, `link_keys_host_backed`, `children`, `notes` [{`index`, `note`: `host_backed`, `child_demoted`, `ignored`, `floor_raised`, `ieee_kept`, `ieee_written_once`, `ieee_rewritten`, `tclk_root_generated`, `update_id_not_restored`, `counters_unknown`}], `previous_network_backed_up` (kept as `network/backup/replaced`; only when the NCP runs the backup's own network, the same extended PAN ID and key, already kept as the last backup, as after a restore that failed late, is it not kept again as a replaced network), `previous_backup` (the replaced network's automatic backup summarised, as `network/reset` answers it, or null). ZRHP `BKP_RESTORE_*` / EZSP (`docs/ezsp-backend.md`) with margins 10 000 / 10 000 (zigpy's `counter_increment`; a `devices[]` entry with `is_child` (or none) is restored as an rx-off end-device child, except a device the registry knows as a router (node descriptor), which gets no child entry: zigbee-rs-hub 0.4.0 and earlier backups list routers that joined through a zigbee-rs NCP as children; APS 2²⁰ when the file has no TCLK counter, Z2M); the restored network is adopted (store, counters as floors) and its devices imported. An NCP that runs (or stores) a network needs `force` (refusal: "set force"); on EZSP, records of another network than the backup's need `confirm` (`registry_read_only`, "set confirm": they are re-tagged as the restored network's); a running network is backed up first unless `skip_backup` and that backup is kept (`network/backup/replaced`) before the network is left, or nothing is changed; an automatic backup without the network key (key export locked) is refused (`backup_incomplete`, "set skip_backup"), so it never takes a kept backup's place. A restore that fails after the leave answers an error frame with `previous_backup` next to `error` (the web UI then fetches the file named there and offers it), and the backup stays kept: neither the failure nor a lost session (the answer goes to the requesting session only) loses its keys and frame counters. The backend checks first and a refusal changes nothing: an EmberZNet NCP without a rewritable IEEE token takes the backup's coordinator IEEE only with `confirm_ieee_write_once` (its custom EUI-64 token can be written once, never again) and never over another value already written; `allow_ieee_change: false` keeps the NCP's IEEE (`ieee_kept`). TX power: a backup of the hub (`metadata.source` `zigbee-rs-hub …`) carries the one the operator set (`metadata.internal.zigbee_rs.tx_power`, `network/set_tx_power`); the restore applies it and the hub keeps it (unless it has its own, which wins). The backup's `tx_power` (the radio's power then, which may be a default of the hub's: an EmberZNet network it formed without a setting runs at 0 dBm) is not applied, nor that of a hub backup from before this field (an operator's value and a default cannot be told apart): a ZRHP NCP keeps its own power (the NETWORK record says 0x7F), EmberZNet forms at 8 dBm. Other stacks' backups (bellows, zigpy-znp, the ZRHP adapters of Z2M and ZHA, which write `zigbee_rs` too) bring their `tx_power` |
 | `network/import/preview` | the import document (`zigbee-rs-hub/import` v1: an OCB network part, the devices and groups of a Zigbee2MQTT or ZHA network) in requests of a few kilobytes: `document`, then `network_devices`, `devices`, `groups` batches with `more`; options as `network/import` ([`docs/migration.md`](migration.md#api)) | per request the rows of its devices (`status` `new`/`replace`/`keep`/`skip`, the resolved `definition`, `entities`); the first the `network` summary (`action` `restore`/`same`, `coordinator` `same`/`differs`, `needs`); the last `summary`, `groups`, `not_imported`, `restore_check` (the backend's check, as a job). Changes nothing. An API token is needed |
 | `network/import` | as the preview; `force`, `confirm`, `confirm_ieee_write_once`, `allow_ieee_change`, `skip_backup`, `remove_missing`, `reconfigure` (`auto`, `always`, `never`) | a migration without pairing again ([`docs/migration.md`](migration.md)): the restore check, the running network kept as `network/backup/replaced` before the leave, the restore (NWK margin 2²⁰, APS 2¹⁶, 2²⁰ without a TCLK counter), then the devices (`interview: imported`, verified when they are next heard from, configured again only when the coordinator IEEE changed) and groups; over the network the hub runs already the restore is skipped (its registry must be this network's: `owned` or `untagged`). Result: `network`, `coordinator_changed`, `reconfigure`, `devices` {`new`, `replace`, `keep`, `skip`}, `failed`, `removed`, `groups`, `stored` (`false`: not written, the clients report an error), `pending_verification`, `previous_network_backed_up`, `previous_backup` (as `network/reset`'s). Errors `unauthorized`, `network_required`, `registry_read_only`, `too_large`, `backup_incomplete`, `busy`, `timeout`, the restore's |
-| `network/reset` | `confirm` = `"RESET"`, `channel` or `channels` (default 11–26), `pan_id`, `ext_pan_id` (big-endian hex), `tx_power`, `skip_backup`, `leave` (default false) | `network` {`pan_id`, `ext_pan_id`, `channel`}, `previous_backup`: the automatic backup of the previous network summarised, or null: {`ext_pan_id`, `pan_id`, `channel`, `devices`, `link_keys`, `nwk_frame_counter`, `aps_frame_counter`, `kept`: the request that returns the file, `network/backup/replaced` (with this `ext_pan_id`) or `network/backup/last`}. No key is in the answer, nor in those of `network/restore` and `network/import`: keys leave the hub only through the backup requests, with an API token (the web UI fetches the kept file and offers it). Backup first, kept as `network/backup/replaced` before the leave (a failed or incomplete backup, `backup_incomplete`, changes nothing unless `skip_backup`; a forming failure after the leave answers the error with `previous_backup`, as `network/restore`), `NWK_LEAVE_RESET` (IEEE override and host endpoints kept; a local wipe, nothing on air, unless `leave`: flags bit2, the coordinator broadcasts a NWK Leave first and its routers drop it, for an explicit "leave network" only; the replaced network stays restorable from its kept backup without; zigbee-rs NCPs before 0.1.3 always broadcast it, EmberZNet's `leaveNetwork` always does), then forming with hub-chosen key and the given parameters. A network the radio stores that is not the records' (`ownership` `mismatch` or `unknown`) is left first too, also while it is down. Also forms a network on an empty NCP. Devices stay in the registry and must join again (also `foreign` ones: the new network takes them); devices known only from the replaced network's NCP tables (imported, never stored, e.g. while the records were another backend's) are dropped with it, not interviewed on the new network |
+| `network/reset` | `confirm` = `"RESET"`, `channel` or `channels` (default 11–26), `pan_id`, `ext_pan_id` (big-endian hex), `tx_power`, `skip_backup`, `leave` (default false) | `network` {`pan_id`, `ext_pan_id`, `channel`}, `previous_backup`: the automatic backup of the previous network summarised, or null: {`ext_pan_id`, `pan_id`, `channel`, `devices`, `link_keys`, `nwk_frame_counter`, `aps_frame_counter`, `kept`: the request that returns the file, `network/backup/replaced` (with this `ext_pan_id`) or `network/backup/last`}. No key is in the answer, nor in those of `network/restore` and `network/import`: keys leave the hub only through the backup requests, with an API token (the web UI fetches the kept file and offers it). Backup first, kept as `network/backup/replaced` before the leave (a failed or incomplete backup, `backup_incomplete`, changes nothing unless `skip_backup`; a forming failure after the leave answers the error with `previous_backup`, as `network/restore`), `NWK_LEAVE_RESET` (IEEE override and host endpoints kept; a local wipe, nothing on air, unless `leave`: flags bit2, the coordinator broadcasts a NWK Leave first and its routers drop it, for an explicit "leave network" only; the replaced network stays restorable from its kept backup without; zigbee-rs NCPs before 0.1.3 always broadcast it, EmberZNet's `leaveNetwork` always does), then forming with hub-chosen key and the given parameters. A network the radio stores that is not the records' (`ownership` `mismatch` or `unknown`) is left first too, also while it is down. Also forms a network on an empty NCP. Devices stay in the registry and must join again (also `foreign` ones: the new network takes them); devices known only from the replaced network's NCP tables (imported, never stored, e.g. while the records were another backend's) are dropped with it, not interviewed on the new network API 1.15: `network/reset`, `network/form`, `network/adopt`, `network/restore` and `network/import` are refused with `ncp_layout_mismatch` (nothing changed, no backup taken) while `network/info` has `fault`; a formation the NCP refuses leaves the hub's stored network as it was (a stored network the NCP never confirmed is dropped at the next session) |
 | `network/adopt` | `confirm` = `"ADOPT"` | `network` {`pan_id`, `ext_pan_id`, `channel`}, `previous_backup` (null), as `network/reset`'s. EZSP: brings up the network the radio stores and the session held down because the hub's records do not own it (`network/info` `held`: a stick moved from another coordinator, which must not run that network any more), and makes it the hub's: the records are tagged with it and this radio as its coordinator (records of unknown origin or another backend's become the hub's, as `network/reset` would take them), the radio's devices are imported, the next starts bring it up (while the radio stores that network: another one stored later is held). Nothing on the radio is changed. An adopt that fails (no NETWORK_UP: `timeout`; the hub's record of it not saved: `failed`) answers an error and the network stays held: the radio's session restarts with it down, and `network/adopt` may be sent again. `invalid_state` when nothing is held; `invalid_value` without the confirmation. `network/reset` replaces a held network instead (not backed up: it is not the hub's), `network/restore` too |
 | `network/registry/adopt` | `confirm` = `true` | `restored` (devices loaded), `registry`. The hub's network records (below) become this hub's, of the network it runs, and are loaded. Nothing is deleted. ZRHP refuses it (`registry_read_only`) while the NCP is not the store's (`ownership` `mismatch`: a swapped or remote radio with another network): the host store holds the network a zigbee-rs NCP runs (keys, frame counters), so only `network/restore` or `network/reset` replaces it |
 | `network/registry/clear` | `confirm` = `true` | `deleted` (records), `forgotten` (devices), `registry`. Deletes the network records and drops the devices, groups, bindings and automations from the hub without network traffic (no leave, no removal on the NCP); the NCP's devices are imported again. User definitions and the hub's settings stay. Refused, deleting nothing, as `network/registry/adopt` while a ZRHP NCP is not the store's |
@@ -4096,10 +4125,10 @@ Differences of the Thread BR board's H2:
 
 | | Dongle Max (MG24) | Thread BR board (H2) |
 |---|---|---|
-| File | the release's GBL (`gecko_images`, e.g. `efr32mg24-ncp-sonoff-dongle-m.gbl`) | the release board `thread-br-h2-ncp`'s `files.app` (`zrhp-ncp-h2-br-<ver>-app.bin`, an ESP app image; on the ZBBridge-PR2 the board `sonoff-zbbridge-pr2-h2-ncp`, its 2 MB H2's build: `ncp/update/status` `release_board` names it); optionally `bootloader`, `partition_table`, `otadata` as further parts |
+| File | the release's GBL (`gecko_images`, e.g. `efr32mg24-ncp-sonoff-dongle-m.gbl`) | the release board `thread-br-h2-ncp`'s `files.app` (`zrhp-ncp-h2-br-<ver>-app.bin`, an ESP app image; on the ZBBridge-PR2 the board `sonoff-zbbridge-pr2-h2-ncp`, its 2 MB H2's build; a Thread BR board whose H2 has 2 MB: `thread-br-h2-ncp-2mb`, from zigbee-rs NCP 0.1.11: `ncp/update/status` `release_board` names the one for the flash the NCP reports); optionally `bootloader`, `partition_table`, `otadata` as further parts |
 | `ncp/update/begin` | `size`, `sha256`; optional `online` (added within 1.12: a pinned image's `id` from `ncp/update/status` `online`, SONOFF's stock EmberZNet; the size must be its and the upload's SHA-256 the pinned one) | also `part` (`app` default, `bootloader`, `partition_table`, `otadata`; the app first: it starts a new set; a refused part, or `ncp/update/abort`, drops the whole set, so the flash never writes part of one) and optionally `offset` (must be the layout's: 0x0, 0x8000, 0x9000, 0x10000) |
 | Kept until the flash | the claimed `files` region (survives a reboot) | RAM (PSRAM): a reboot drops it |
-| Checks while it arrives | GBL tags (no bootloader or SE upgrade, the application base, the end tag's CRC) | an ESP32-H2 image (header chip id 16); a zigbee-rs NCP (`esp32-ncp`, `zigbee-rs-ncp`) must be the Thread BR board's build (`esp-thread-br-zigbee-gw`: the H2 DevKit's build talks over USB) else it is refused; any other app is `kind: other` (needs `foreign`); at most the H2's `ota_0` (1 920 KiB with 4 MB flash, 896 KiB with 2 MB); a partition table must keep `otadata` at 0x9000 and `ota_0` at 0x10000 |
+| Checks while it arrives | GBL tags (no bootloader or SE upgrade, the application base, the end tag's CRC) | an ESP32-H2 image (header chip id 16); a zigbee-rs NCP (`esp32-ncp`, `zigbee-rs-ncp`) must be the Thread BR board's build (`esp-thread-br-zigbee-gw`: the H2 DevKit's build talks over USB) else it is refused; any other app is `kind: other` (needs `foreign`); at most the H2's `ota_0` (1 920 KiB with 4 MB flash, 896 KiB with 2 MB); an image whose header names more flash than the H2 reports, or a partition table that ends beyond it, is refused (a 4 MB build on a 2 MB H2 would keep its Zigbee stack off); a partition table must keep `otadata` at 0x9000 and `ota_0` at 0x10000 |
 | Flash | XMODEM through the Gecko bootloader, 3 attempts | the ROM loader (BOOT low across an EN pulse; `SYNC`, chip check by `GET_SECURITY_INFO`, `SPI_ATTACH`, 460 800 Bd), bootloader and partition table only when uploaded and different from the H2's flash (MD5), then the app at 0x10000 and `otadata` (blank unless uploaded: the H2 boots `ota_0`), each verified by MD5, 3 attempts; the H2's `zbnv` (network, keys, identity) is never written |
 | After it | the firmware asked (ZRHP or EZSP), the hub restarts, the kept network restored onto the new NCP | the new firmware's ZRHP session awaited (its version must be the image's: `verified`), the hub restarts; the network stays in `zbnv`, so the restore normally finds it running (`restore: done`, "the NCP runs the kept network already") |
 | A failed flash | the MG24 waits in its bootloader | nothing written: the H2 reset into its old application; else the H2 waits in its ROM loader with the hub's link parked: `ncp/update/start` again (the files are still in RAM) or `ncp/update/reset` |
@@ -4655,9 +4684,36 @@ count.
   action (their definitions write event mode at configure);
   `lumi_set_event_mode` (configure writes 0xFCC0 0x0009 = 1),
   `lumi_prevent_reset` (a Basic 0xFFF0 reset announcement is answered),
-  `lumi_prevent_leave` (0x00FC false is written true). Not implemented:
-  cubes, lights, curtains, locks, alarms, the settings old models write as
-  Basic 0xFFF0 frames, the old wall switches' hold and release
+  `lumi_prevent_leave` (0x00FC false is written true);
+  the vibration sensor DJT11LM (`lumi_vibration_analog`: Door Lock 0x0055
+  `action` `vibration`/`tilt`/`drop`, `vibration` on and off 90 s after
+  the last vibration, `strength` from 0x0505 — its bytes 1 and 2 swapped —,
+  `x_axis`/`y_axis`/`z_axis` from 0x0508 and `angle_x`/`_y`/`_z`, zhc's
+  `round(atan(a / sqrt(b² + c²)))` in whole degrees computed in integers
+  (squares compared with a table of tan², no float trigonometry);
+  `lumi_vibration_sensitivity`: `sensitivity` 1–21 written to Basic
+  0xFF0D with the manufacturer code, queued for the sleepy sensor until
+  it is next heard from), the T1 vibration sensor DJT12LM
+  (`lumi_vibration`: `shake`/`triple_strike` from IAS Zone 0x002D,
+  `triple_strike` from presentValue 1, `movement` from 0xFCC0 0x0118;
+  `lumi_battery`: battery and voltage from the 0x00F7 struct on the
+  `voltageToPercentage` curve), the cubes MFKZQ01LM and CTP-R01
+  (`lumi_action_multistate`: zhc's presentValue actions — `shake`,
+  `throw`, `wakeup`/`1_min_inactivity`, `fall`/`hold`, `tap`, `slide`,
+  `flip180`, `flip90`, `flip_to_side` — with `side`, `action_from_side`,
+  `action_to_side`, `action_side` as event attributes and the side up as
+  the `side` sensor (endpoint 2, kept by actions without a side);
+  `lumi_action_analog`: `rotate_left`/`rotate_right` with `action_angle`
+  floored to 0.01; `lumi_cube_operation_mode`: 0xFCC0 0x0148
+  `action_mode`/`scene_mode`, sent when the cube is next heard from — zhc
+  waits for its hourly 0x00F7 report, so throw it or press LINK). A value
+  a report does not carry (a tilt for `vibration`, a zero strength, a
+  shake for `side`) leaves the state as it was, as in zhc. These
+  (`templates/lumi/motion.rs`, 4.2 KB of the `zrh-gw03` image) are left out of
+  `zrh-gw03` (hub-devices `no-lumi-motion`, for its 128 KiB of free slot):
+  there their definitions are refused and the devices run generic. Not
+  implemented: lights, curtains, locks, alarms, the settings old models
+  write as Basic 0xFFF0 frames, the old wall switches' hold and release
   (QBKG03/04/11/21/22LM).
 
 Event triggers of these templates may listen to an attribute of Report
@@ -4675,8 +4731,8 @@ Coverage of zhc 26.143.0's generated definitions (hub-devices test
 `template_coverage`): of the 224 using `tuya`, 50 fully translated and 8
 partial run (166 refused: Tuya lights `tuya_light` 44, the legacy EF00
 helpers, covers, breakers' value converters, thermostats); of the 181
-using `lumi`, 94 and 6 run (81 refused: lights, curtains, TRVs, presence
-sensors, locks, alarms, cubes). App image cost (8 MB S3 image):
+using `lumi`, 98 and 6 run (77 refused: lights, curtains, TRVs, presence
+sensors, locks, alarms; 94 before the vibration and cube helpers). App image cost (8 MB S3 image):
 `tuya` with the template machinery ~14 KiB, `lumi` ~16 KiB more. A
 refusal of `template.tuya.<item>` or `template.lumi.<item>` saved by a hub
 whose templates had another revision (helper, argument and model names, by
@@ -4696,7 +4752,16 @@ per hub release):
 - A hub with the family refuses at load what the definition's template
   needs beyond its helpers (`template.<family>.<item>`), with the same
   outcome. Hubs 0.4.3 to 0.7.1 implement the same helpers
-  (`templates/lumi.rs` and `tuya.rs` have not changed since).
+  (`templates/lumi.rs` and `tuya.rs` did not change in between). The
+  next release adds `lumi_vibration_analog`, `lumi_vibration_sensitivity`,
+  `lumi_vibration`, `lumi_battery`, `lumi_action_analog`,
+  `lumi_cube_operation_mode` and the cubes' `lumi_action_multistate`
+  (DJT11LM, DJT12LM, MFKZQ01LM, CTP-R01): 0.4.3–0.7.1 refuse these four
+  definitions this way (`template.lumi.lumi_vibration_analog`, …, the
+  cubes' `template.lumi.lumi_action_multistate`) and keep their devices
+  where they were. No per-helper `requires` bit is needed for a new
+  helper: the family's bit gates hubs without the family, the load-time
+  check every hub with it.
 - The catalog build (faronov/zigbee-rs-definitions,
   `tools/catalog/build.py`) puts a fully translated template definition
   into the banks only if every helper it uses is in `catalog.yaml`

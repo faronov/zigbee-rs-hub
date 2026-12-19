@@ -175,7 +175,7 @@ fn devices(items: &[BackupItem]) -> Vec<hub_coord::BackupDevice> {
 #[test]
 fn a_backup_restores_onto_another_ncp_in_every_verified_version() {
     capture_logs();
-    for version in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18] {
+    for version in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19] {
         // EZSP 8 has no token interface: the IEEE goes to the one-time
         // custom EUI64 token (confirmed), the NWK update ID stays as
         // `formNetwork` sets it, the child table flags as `setChildData`
@@ -743,7 +743,7 @@ fn a_tx_power_the_ncp_refuses_forms_at_the_default() {
             *tx_power = Some(20);
         }
     }
-    for version in [13, 18] {
+    for version in [13, 19] {
         let mut b = Rig::new(SimConfig {
             max_tx_power: Some(8),
             ..target(version)

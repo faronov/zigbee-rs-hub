@@ -188,6 +188,11 @@ pub trait Expression: Send + Sync + fmt::Debug {
     fn identity(&self) -> Option<(&'static str, u64)> {
         None
     }
+    /// Whether a `null` result means the report does not carry the value
+    /// (the state stays as it was), not an error.
+    fn keeps(&self) -> bool {
+        false
+    }
 }
 
 /// Expressions compare as the same function: the same object, or the same

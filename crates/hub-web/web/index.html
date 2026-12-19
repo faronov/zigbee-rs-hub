@@ -89,7 +89,7 @@ progress{width:12em}
 </div>
 <nav id="tabs"></nav><div id="mnx"></div>
 <main id="app" class="hide">
-<p id="full" class="card hide"><b class="warn">The hub keeps closing this page's connection.</b> Too many hub tabs or clients? It serves a few at once, Home Assistant included, and drops the least recently used one for a new one. Or a weak link. Close the tabs you do not need; retrying every minute. <button id="rc">Reconnect</button></p>
+<p id="full" class="card hide"><b class="warn">The hub keeps closing this page's connection.</b> Too many tabs or clients (Home Assistant included: the least recently used is dropped for a new one), or a weak link. Close unneeded tabs; retrying every minute. <button id="rc">Reconnect</button></p>
 <!-- gateway:start -->
 <p id="gsban" class="card hide" style="color:var(--bad)"></p>
 <!-- gateway:end -->
@@ -99,6 +99,7 @@ progress{width:12em}
 <div id="dash" class="tab">
 <section class="card"><h2>Network</h2>
 <dl class="kv" id="net"></dl>
+<div class="row acts hide" id="nnw"><span class="warn" id="nnt"></span><button class="p" id="nnb">Create network</button></div>
 <div class="row acts">
 <select id="pjd"><option value="60">1 min</option><option value="180" selected>3 min</option><option value="254">254 s</option></select>
 <button class="p" id="pj">Permit join</button><button id="pjc" class="hide">Close</button><button id="iqb" class="f-install_codes">Install code…</button><span id="pjt" class="mut"></span>
@@ -113,7 +114,7 @@ progress{width:12em}
 </div>
 <div data-tab="groups" data-title="Groups" class="tab">
 <section class="card"><h2>Groups</h2><form id="gcf" class="row"><input id="gcn" placeholder="name" required><input id="gci" class="num" placeholder="ID: auto"><button class="p">Create</button></form>
-<p class="mut">Members join with ZCL Add Group; a group with lights or switches gets its own device and entity, one groupcast per command. A sleepy device is asked when it next wakes: press one of its buttons.</p></section>
+<p class="mut">Members join with ZCL Add Group; a group of lights or switches gets its own device and entity, one groupcast per command. Sleepy members are asked when they wake: press a button.</p></section>
 <section class="devs" id="grps"></section>
 </div>
 <div data-tab="gp" data-title="Green Power" data-feat="green_power" class="tab">
@@ -145,7 +146,7 @@ progress{width:12em}
 <div data-tab="catalog" data-title="Catalog" data-mod="catalog" class="tab"></div>
 <div data-tab="map" data-title="Map" class="tab">
 <section class="card"><div class="row"><h2 style="flex:1;margin:0">Network map</h2><label class="mut"><input type="checkbox" id="mprt"> Actual routes</label><span id="mpt" class="mut"></span><button class="p" id="mpb">Scan</button></div>
-<p class="mut">The coordinator's tables, then every router asked for its neighbours (Mgmt_Lqi) and routes. Lines: LQI as each side reports it (A/B when they differ), green ≥ 150, orange ≥ 80, red below, thicker is better; dashed: an end device and its parent. Actual routes: the path each device's frames took to the coordinator, from the traffic (Route Records, last hops; no scan): a wide band, strong when learned in the last 15 min, faint when older, dotted where hops between are unknown. Tap a device for its links and routes.</p>
+<p class="mut">Every router asked for its neighbours (Mgmt_Lqi) and routes. Lines: LQI as each side reports it (A/B), green ≥ 150, orange ≥ 80, red below; dashed: an end device and its parent. Actual routes (from traffic, no scan): wide bands, strong when learned in the last 15 min, dotted where hops are unknown. Tap a device for its links.</p>
 <div id="mp"></div><div id="mpd"></div><div id="mpl"></div></section>
 </div>
 <div data-tab="health" data-title="Health" data-mod="health" class="tab"></div>
@@ -182,7 +183,7 @@ progress{width:12em}
 <div class="row acts f-restore"><label>Restore from a file <input id="rsf" type="file" accept=".json,application/json"></label></div><div id="bks" class="mut"></div></section>
 <section class="card f-restore"><h2>Migrate from Zigbee2MQTT or ZHA</h2><p class="mut">Moves their network and devices to this hub without pairing again; names and groups come along.</p><button id="mgo">Start</button><div data-mod="mig"></div></section>
 <section class="card"><h2>New network</h2>
-<p class="mut">Leaves the current network and forms a new one; every device must then be paired again. The current network is backed up and the file offered first.</p>
+<p class="mut">Replaces the network: every device must pair again. The current one is backed up and its file offered first.</p>
 <div class="row"><label>Channel <select id="nch"><option value="">quietest</option></select></label><label>PAN ID <input id="npan" placeholder="random" size="6"></label><label>Ext. PAN ID <input id="nepid" placeholder="random" size="17"></label><label>TX power <input id="ntx" type="number" class="num" placeholder="keep"></label><label><input id="nlv" type="checkbox"> announce the leave on air</label></div>
 <div class="row acts"><input id="nconf" placeholder="type RESET" size="11"><button class="d" id="nrb">Back up and reset</button></div></section>
 <section class="card f-radio"><h2>Zigbee radio</h2><div data-mod="radio"></div></section>
@@ -200,7 +201,7 @@ progress{width:12em}
 <button class="p" id="gfb">Update</button><span id="gfp" class="mut"></span></div>
 <div class="row acts"><button id="gfc">Check for update</button><span id="gfo" class="mut"></span><button class="p hide" id="gfi">Install</button></div></section>
 <section class="card f-ncp_update"><h2 id="gnt">Zigbee radio firmware</h2><dl class="kv" id="gnc"></dl>
-<p class="mut">The network is backed up and kept first. A zigbee-rs radio takes its signed …-fw-signed.bin over its own link and keeps it once the network is back; other files go through its bootloader and the hub restarts on the new firmware.</p>
+<p class="mut">The network is backed up first. A zigbee-rs radio takes its …-fw-signed.bin over its own link; other files go through its bootloader (the hub restarts).</p>
 <!-- tiup:start -->
 <i data-mod="tiup"></i>
 <!-- tiup:end -->
@@ -362,7 +363,7 @@ function onMsg(m,tok){
   // A scan started before (by this page or another client) is still running?
   call("network/events").then(r=>{nlog=r;nlDraw()}).catch(()=>{});
   for(const k in JOB)delete JOB[k];call("network/jobs").then(j=>{for(const r of j.running)if(KINDS.includes(r.kind)){JOB[r.kind]=r.job;jobProg(r)}jobUi()}).catch(()=>{});return}
- if(m.type=="result"){const p=pend[m.id];if(!p)return;if(p.q&&m.success&&m.result&&m.result.status=="queued"){p.q(m.result);return}delete pend[m.id];kept(m.previous_backup);if(m.success)p.ok(m.result);else p.no(new Error((m.error&&(m.error.message||m.error.code))||"failed"));return}
+ if(m.type=="result"){const p=pend[m.id];if(!p)return;if(p.q&&m.success&&m.result&&m.result.status=="queued"){p.q(m.result);return}delete pend[m.id];kept(m.previous_backup);if(m.success)p.ok(m.result);else{const e=m.error||{};p.no(new Error((e.message||e.code||"failed")+(e.hint?" ("+e.hint+")":"")))}return}
  if(m.type=="job_result"){jobRes(m);return}
 // ota:start
  if(m.type=="ota/block_needed"){uiDo("ota",()=>otNeed(m));return}
@@ -417,8 +418,11 @@ function cnt(){renderNet();clearTimeout(cnt.h);cnt.h=setTimeout(()=>{if($("#ssys
 function setNet(n){net=n||{};if(net.time)skew=net.time-Date.now()/1000;if(net.permit_join_s)pjEnd=Date.now()+net.permit_join_s*1000;renderNet();renderSNet();pjTick()}
 // The NCP's firmware and its protocol, named by its backend (Z-Stack's MT version is in its firmware text).
 const ncpFw=c=>c.fw&&c.fw+((p=>p?" · "+p:"")(c.protocol&&{zrhp:"ZRHP "+c.protocol,ezsp:"EZSP "+parseInt(c.protocol)}[c.backend]));
+// No Zigbee stack on the radio (network/info fault, API 1.15), or no network yet.
+$("#nnb").onclick=e=>confirm("Create a Zigbee network?")&&busy(e.target,act("network/form",esBest?{channel:esBest}:{}).then(()=>call("network/info").then(setNet))).catch(()=>{});
 function renderNet(){
- const n=net,c=n.ncp||{};
+ const n=net,c=n.ncp||{},f=n.fault,nn=!f&&n.ownership=="no_network"&&n.session=="ready";
+ $("#nnw").classList.toggle("hide",!f&&!nn);$("#nnt").textContent=f?f.message+" ("+f.hint+")":"No Zigbee network yet";$("#nnb").classList.toggle("hide",!nn);
  kv($("#net"),[["State",n.state+(n.ownership&&n.ownership!="owned"?" ("+n.ownership+")":"")],["PAN ID",n.pan_id!=null&&hex(n.pan_id,4)],["Coordinator",hub.coordinator_ieee],["Channel",n.channel],["Extended PAN ID",n.ext_pan_id],
   ["NCP firmware",ncpFw(c)],["NCP IEEE",c.ieee],["NCP board",c.board],["NCP link",c.baud&&c.baud+" baud"+(c.flow_control?", RTS/CTS":"")],
   ["Hub API",hub.api_version&&hub.api_version+" · "+Object.keys(devs).length+" devices, "+Object.values(ents).filter(x=>!x.orphaned).length+" entities"]]);
@@ -770,13 +774,13 @@ $("#chb").onclick=e=>{const c=+$("#ch").value;if(c==net.channel)return toast("Al
 // TX power: antenna-referred; the NCP clamps and rounds down to its steps.
 const TXR={1:[-24,20,"ESP32-H2"],2:[-15,20,"ESP32-C6"]};
 function txHint(){const n=net,m=n.tx_power_max!=null,r=m?[n.tx_power_min,n.tx_power_max,"This NCP"]:TXR[(n.ncp||{}).chip],i=$("#txp");if(r){i.min=r[0];i.max=r[1]}
- $("#txh").textContent=(r?r[2]+": "+r[0]+"…+"+r[1]+(m?" dBm (the NCP rounds down to a step of its radio). ":" dBm in 3 dB steps (the NCP rounds down). "):"")+"Antenna-referred; re-applied after every NCP restart. Rules differ by country: in the EU, ETSI EN 300 328 caps the power density at 10 dBm/MHz EIRP, so more than about +10 dBm with a gain antenna may exceed it. More power helps the hub send, not hear."}
-$("#txb").onclick=e=>{const d=+$("#txp").value;busy(e.target,act("network/set_tx_power",{dbm:d}).then(r=>{$("#txi").textContent="requested "+r.requested_dbm+" dBm → applied "+r.applied_dbm+" dBm";net.tx_power=r.applied_dbm;net.tx_power_requested=d;renderSNet()})).catch(()=>{})};
+ $("#txh").textContent=(r?r[2]+": "+r[0]+"…+"+r[1]+(m?" dBm":" dBm in 3 dB steps")+", rounded down. ":"")+"Antenna-referred, re-applied after NCP restarts. Mind your country's limit (EU: about +10 dBm EIRP with a gain antenna); more power helps sending, not hearing."}
+$("#txb").onclick=e=>{if(!$("#txp").value)return toast("Enter dBm");const d=+$("#txp").value;busy(e.target,act("network/set_tx_power",{dbm:d}).then(r=>{$("#txi").textContent="requested "+r.requested_dbm+" dBm → applied "+r.applied_dbm+" dBm";net.tx_power=r.applied_dbm;net.tx_power_requested=d;renderSNet()})).catch(()=>{})};
 // Energy scan: the hub averages the passes and keeps the peak; the
 // recommendation mirrors its scoring (4 × energy, +1000 under Wi-Fi, +120
 // next to it, +160 for 26, +30 off the Light Link primaries 11/15/20/25,
 // +20 per other Zigbee network), here with the Wi-Fi channels listed too.
-let esAgg={},esMeta={},asNets=null;
+let esAgg={},esMeta={},asNets=null,esBest=0;
 const zMHz=c=>2405+5*(c-11),wMHz=w=>w==14?2484:2407+5*w;
 const wifiList=()=>[...new Set([esMeta.wifi,...$("#eswf").value.split(/[ ,;]+/).map(Number)].filter(w=>w>=1&&w<=14))];
 $("#eswf").value=localStorage.getItem("zrhWifi")||"";$("#eswf").onchange=()=>{localStorage.setItem("zrhWifi",$("#eswf").value);drawScan()};$("#esm").onchange=()=>drawScan();
@@ -805,7 +809,7 @@ function esShow(r,partial){esAgg={};for(const c of r.channels)esAgg[c.channel]={
 function drawScan(){
  const W=wifiList(),mx=$("#esm").value=="max",L=Object.keys(esAgg).map(Number).map(ch=>{const a=esAgg[ch],en=mx?a.max:a.avg,d=W.map(w=>Math.abs(zMHz(ch)-wMHz(w))),ov=d.some(x=>x<12),zb=asNets?asNets.filter(x=>x.channel==ch&&!x.own).length:0;
   return{ch,en,ov,zb,rssi:a.rssi,s:4*en+(ov?1000:d.some(x=>x<17)?120:0)+(ch==26?160:0)+([11,15,20,25].includes(ch)?0:30)+20*zb}});
- if(!L.length)return;const best=L.reduce((a,b)=>b.s<a.s?b:a).ch,cur=esMeta.current;
+ if(!L.length)return;const best=esBest=L.reduce((a,b)=>b.s<a.s?b:a).ch,cur=esMeta.current;
  const svg=mkSvg(640,170),ns=svg.namespaceURI,bw=40;
  const add=(t,a,txt)=>{const x=document.createElementNS(ns,t);for(const k in a)x.setAttribute(k,a[k]);if(txt!=null)x.textContent=txt;svg.append(x);return x};
  L.forEach((c,i)=>{const h=Math.max(2,c.en/255*120),x=i*bw+4;
@@ -998,13 +1002,25 @@ function relFw(d,board){const p=d.products.find(p=>p.product=="zrhp-ncp");for(co
 const relBytes=o=>fetch(o.url).then(r=>r.arrayBuffer()).then(b=>{if(b.byteLength!=o.f.size)throw Error(o.f.name+": "+b.byteLength+" B, the release says "+o.f.size);return new Uint8Array(b)});
 $("#gfc").onclick=e=>busy(e.target,fetch(REL+"releases.json",{cache:"no-store"}).then(r=>r.json()).then(d=>{const h=rel.hub=relFind(d,"zigbee-rs-hub",gfw.board),hv=verOf(gfw.version),hn=h&&newer(h.v,hv);
  $("#gfo").textContent=h?(hn?h.tag+" is out (running "+hv+")"+(gfw.method=="usb"?": install it with the web flasher":""):"up to date ("+h.tag+")"):"no release for "+gfw.board;$("#gfi").classList.toggle("hide",!hn||gfw.method=="usb");
- const n=rel.ncp=/H2|C6/.test(gnChip())&&relFind(d,"zrhp-ncp",gnc.release_board||"thread-br-h2-ncp"),nv=verOf(gnc.backend&&gnc.backend.found),nn=n&&nv&&newer(n.v,nv);rel.fw=n&&relFw(d,gnc.release_board||"thread-br-h2-ncp");
- $("#gno").textContent=n?(nn?n.tag+" is out (running "+nv+")":"up to date ("+n.tag+")"):"";$("#gni").classList.toggle("hide",!nn)})).catch(x=>toast("Releases: "+x.message));
+ // The image for the radio's flash (ncp/update/status release_board; null: none known, release_board_why).
+ const rb=rel.rb=gnc.release_board===undefined?"thread-br-h2-ncp":gnc.release_board,n=rel.ncp=rb&&/H2|C6/.test(gnChip())&&relFind(d,"zrhp-ncp",rb),nv=verOf(gnc.backend&&gnc.backend.found),nn=n&&nv&&newer(n.v,nv);rel.fw=n&&relFw(d,rb);rel.d=d;
+ $("#gno").textContent=!rb?gnc.release_board_why:net.fault?net.fault.message:n?(nn?n.tag+" is out (running "+nv+")":"up to date ("+n.tag+")"):"";$("#gni").classList.toggle("hide",!nn&&!(net.fault&&n))})).catch(x=>toast("Releases: "+x.message));
 $("#gfi").onclick=e=>{const h=rel.hub;if(h&&confirm("Install "+h.tag+"? "+(gfw.method=="safeboot"?"The hub reboots into its updater, which downloads the signed release and checks it.":"The hub downloads it through this browser and reboots into it.")))
  busy(e.target,gfw.method=="safeboot"?sbRun({for:"online",tag:h.tag}):relBytes(h).then(u=>gfUp(u,h.f.sha256,h.release))).catch(gfErr)};
 // Over the radio's own link when it takes FW_*: the hub downloads the signed file itself (online), else this browser
 // does where the mirror has it; through the ROM loader with the app file otherwise.
+// hub:start
+// A firmware that does not fit the radio's flash (network/info fault): its partition table changes too, so the whole
+// set goes through the ROM loader, from the mirror where it has the app, bootloader and table (otadata: the hub's blank one).
+function relParts(d,board){const p=d&&d.products.find(p=>p.product=="zrhp-ncp");for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board);if(!b)continue;
+ const ps=["app","bootloader","partition_table","otadata"].map(role=>{const f=b.files.find(f=>f.role==role);return f&&f.site&&{role,f,url:REL+f.site,release:f.statement&&{statement:f.statement,signature:f.statement_signature}}});return ps.slice(0,3).every(Boolean)?ps.filter(Boolean):null}return null}
+async function gnSet(ps){for(const p of ps){const u=await relBytes(p);await gnUp(u,p.f.sha256,p.role,p.release)}return act("ncp/update/start",{confirm:true,method:"rom"})}
+// hub:end
 $("#gni").onclick=e=>{const n=rel.ncp,w=rel.fw,z=gnc.zrhp&&gnc.zrhp.supported,dl=z&&gnc.online,up=z&&!dl&&w&&w.url&&w.release;if(!n)return;
+// hub:start
+ if(net.fault){const ps=relParts(rel.d,rel.rb);if(!ps)return toast("Install "+n.tag+" ("+rel.rb+") with the web flasher on the radio's USB port, or upload its …-merged.bin here and Flash…: its partition table changes too");
+  if(confirm("Flash "+n.tag+" ("+rel.rb+", with its partition table) onto the "+gnChip()+" through its ROM loader? The hub restarts on the new firmware."))busy(e.target,gnSet(ps).then(()=>{toast("Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)});return}
+// hub:end
  if(!confirm(z&&(dl||up)?"Install "+n.tag+" over the "+gnChip()+"'s own link?":"Download "+n.tag+" and flash it onto the "+gnChip()+"? The network is backed up first; the hub restarts on the new firmware."))return;
  const go=dl?act("ncp/update/online",{confirm:true,tag:n.tag,method:"zrhp"}):up?relBytes(w).then(u=>gnUp(u,w.f.sha256,"fw_update",w.release)).then(gnStart):relBytes(n).then(u=>gnUp(u,n.f.sha256,void 0,n.release)).then(()=>act("ncp/update/start",{confirm:true,method:"rom"}));
  busy(e.target,go.then(()=>{toast(z?"Updating…":"Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
