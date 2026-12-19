@@ -26,7 +26,8 @@ use hub_coord::{
     Request, RequestId, SessionState,
 };
 use hub_store::{JournalStats, Kv, KvStore, Store};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 /// The coordinator without a radio, and why.
 struct Absent(&'static str);

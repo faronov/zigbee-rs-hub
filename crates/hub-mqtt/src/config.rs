@@ -240,7 +240,7 @@ impl SettingsStore for FileStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use hub_devices::json;
 
     #[test]
     fn apply_validate_and_round_trip() {

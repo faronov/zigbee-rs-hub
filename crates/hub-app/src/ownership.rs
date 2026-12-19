@@ -11,7 +11,8 @@ use hub_devices::hub::ApiError;
 use hub_coord::RegistryState;
 use hub_store::{Gate, kv};
 use log::info;
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use super::Runner;
 use crate::admin::{self, Head};

@@ -976,11 +976,11 @@ impl Runner {
         // them).
         self.load_network(now);
         let _ = self.api.connect_as(AUTOMATIONS_SESSION);
-        let auth = serde_json::json!({"type": "auth", "token": self.cfg.api_token}).to_string();
+        let auth = hub_devices::json!({"type": "auth", "token": self.cfg.api_token}).to_string();
         let _ = self.api.handle_text(&mut self.engine, AUTOMATIONS_SESSION, &auth, now);
         self.api.set_info(
             "automations",
-            serde_json::json!({"format": automations::rule::FORMAT, "max_rules": automations::rule::MAX_RULES}),
+            hub_devices::json!({"format": automations::rule::FORMAT, "max_rules": automations::rule::MAX_RULES}),
         );
         // What works without the NCP, until its session is up (the
         // platform's; the hooks' as they come).
@@ -1079,7 +1079,7 @@ impl Runner {
             }
             Input::ConnectTrusted(sid, mut sink) => {
                 let hello = self.api.connect_as(sid);
-                let auth = serde_json::json!({"type": "auth", "token": self.api.token()}).to_string();
+                let auth = hub_devices::json!({"type": "auth", "token": self.api.token()}).to_string();
                 let frames = self.api.handle_text(&mut self.engine, sid, &auth, now);
                 if sink.send(&hello) && frames.iter().all(|f| sink.send(f)) {
                     self.sinks.insert(sid, sink);

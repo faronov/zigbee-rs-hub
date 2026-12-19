@@ -31,7 +31,8 @@ use hub_devices::api::{ApiServer, SessionId};
 use hub_devices::hub::ApiError;
 use hub_store::{KvStore, kv};
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use crate::backend::Records;
 use crate::clock;

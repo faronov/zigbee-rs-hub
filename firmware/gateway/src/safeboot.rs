@@ -166,7 +166,7 @@ pub fn usb_only() -> serde_json::Value {
     let running = unsafe { sys::esp_ota_get_running_partition() };
     let factory = !running.is_null() && unsafe { (*running).subtype } == sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_FACTORY;
     let at = if running.is_null() { 0 } else { unsafe { (*running).address } };
-    let mut v = serde_json::json!({"method": "usb", "board": board(), "version": zrh_espapp::safeboot::version()});
+    let mut v = hub_devices::json!({"method": "usb", "board": board(), "version": zrh_espapp::safeboot::version()});
     if factory && !crate::esp::has_otadata() && at > 0x10000 {
         v["layout"] = "lite-interim".into();
         v["reserved_kib"] = ((at - 0x10000) / 1024).into();

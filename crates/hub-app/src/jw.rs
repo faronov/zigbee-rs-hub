@@ -237,7 +237,8 @@ pub fn oom() -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value as J, json};
+    use hub_devices::json;
+    use serde_json::Value as J;
 
     #[test]
     fn a_result_too_large_is_an_error_not_an_abort() {

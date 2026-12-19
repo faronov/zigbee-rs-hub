@@ -13,7 +13,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use hub_app::{App, SessionSink};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 use zrh_espapp::console;
 
 /// How long `api` waits for a result (formation and removals take seconds).

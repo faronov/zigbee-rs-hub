@@ -74,7 +74,8 @@ use hub_core::gecko::{self as core_gecko, xmodem};
 use hub_core::profile::{NcpChip, NcpLoader};
 use hub_devices::hub::ApiError;
 use log::{error, info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 use sha2::{Digest, Sha256};
 
 use crate::gecko::GeckoPort;

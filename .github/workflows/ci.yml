@@ -213,6 +213,9 @@ jobs:
       - name: The ESP-only crates read JSON with serde_json::from_slice only (no second reader)
         run: |
           if grep -rnE 'serde_json::(\{[^}]*)?\b(from_str|from_reader)\b' firmware/espapp/src firmware/hub/src firmware/gateway/src firmware/donglem/src firmware/slzb06/src; then exit 1; fi
+      - name: The ESP-only crates build JSON with hub_devices::json! (out-of-line members), not serde_json::json!
+        run: |
+          if grep -rnE 'serde_json::(\{[^}]*)?\bjson\b' firmware/espapp/src firmware/hub/src firmware/gateway/src firmware/donglem/src firmware/slzb06/src; then exit 1; fi
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)
@@ -233,10 +236,11 @@ jobs:
       # The images without PSRAM: device knowledge read from the records.
       - run: cargo clippy -p hub-devices --all-targets --features cold-data -- -D warnings
       - run: cargo clippy -p hub-vecmap --all-targets --all-features -- -D warnings
-      # One JSON deserializer per type in the images: tools/firmware-clippy.
-      - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader)
+      # One JSON deserializer per type in the images, one json! member
+      # insert: tools/firmware-clippy.
+      - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader) and builds it with hub_devices::json!
         run: |
-          CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods
+          CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods -D clippy::disallowed_macros
       - run: cargo test -p hub-vecmap --all-features
       - run: cargo test -p hub-devices
       - run: cargo test -p hub-devices --features advanced

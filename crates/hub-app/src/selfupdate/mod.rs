@@ -54,7 +54,8 @@ use hub_update::image::{Check, Rules};
 pub use hub_update::slot::{OtaSlot, Target, Trial};
 use hub_update::statement::{Authenticity, Provenance};
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 /// Largest decoded chunk.
 pub const CHUNK_MAX: usize = 4096;
