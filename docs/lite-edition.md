@@ -57,7 +57,10 @@ it that the hub does not own stays off the air until adopted
 ([zb-gw03.md](zb-gw03.md)). Its app image is 14 KB larger than `zrh-lite-znp`'s, its
 static RAM 0.3 KB smaller. An image with both EZSP and ZRHP (the Dongle
 Max's backend detection) would not fit the 2 880 KiB slot (3.12 MB
-measured).
+measured). To keep 128 KiB of its slot free it leaves out the `lumi`
+template's vibration sensors and cubes (hub-app `no-lumi-motion`:
+Aqara DJT11LM, DJT12LM, MFKZQ01LM, CTP-R01 run generic there;
+[device-support.md 17.4](device-support.md#174-vendor-templates-c-tier)).
 
 ## Two images: ZRHP or ZNP
 

@@ -355,9 +355,9 @@ host-tested):
 |---|---|---|---|
 | `claim` | 0x0 | 8 KiB | claim records, two blocks written alternately (`ZRHF`), where LittleFS keeps its superblock pair |
 | `hubdata` | 0x2000 | 1 920 KiB | the 8 MB `hubdata` map of `hub_core::layout`: host store journal (128 KiB, first), catalog state, manifest, banks, local definitions, web tools |
-| `ota_store` | 0x1E2000 | 1 MiB | Zigbee device images (format of `docs/ota.md`): 92 % of real images are ≤ 512 KiB; larger ones are streamed |
+| `ota_store` | 0x1E2000 | 1 MiB | Zigbee device images (format of `docs/ota.md`): 92 % of real images are ≤ 512 KiB; larger ones are streamed. Its last 512 KiB may hold spill slots of the copy (below): the store ends at the lowest one |
 | `radio` | 0x2E2000 | 640 KiB | one MG24 `.gbl` image, reserved for the Gecko updater (erased by the claim, not used yet) |
-| `stock_copy` | 0x382000 | 120 KiB | SONOFF's blocks in use at the claim: an index block and up to 29 blocks |
+| `stock_copy` | 0x382000 | 120 KiB | SONOFF's blocks in use at the claim: an index block and up to 29 blocks; up to 128 more go into free blocks at the end of `ota_store` (spill slots) |
 
 ### The first boot claims it
 
@@ -365,7 +365,9 @@ host-tested):
 boot**, before the application starts, when the claim's preconditions hold
 (below); SONOFF's files are copied first, as for every claim. The attempt
 is kept in NVS (`zrh/files_auto`: `claimed`, or `refused: <why>`): a
-refusal is not retried at every boot, an interrupted first claim is
+refusal is not retried at every boot (but for a "too many blocks"
+refusal of a firmware without spill slots, tried once more:
+`hub_store::files::attempted`), an interrupted first claim is
 resumed, a claim cut short after its commit is finished (any boot), a
 return to stock cut short is left for `stock confirm`
 (`hub_store::files::boot_action`, host-tested). Every boot that finds the
@@ -425,10 +427,13 @@ runs and before the first). Before the claim starts: `confirm_required`,
    relocation and checks that every file still reads the same with only
    the walked blocks kept. Blocks LittleFS freed are not counted (it
    does not erase them: an MG24 update staged and installed by SONOFF
-   leaves ~70 written blocks behind). If the walk fails (a CRC that never
+   leaves ~70 written blocks behind; SONOFF's firmware 2.x keeps the
+   update it staged, `/mg24_ota_file`, ~60 blocks in use). If the walk fails (a CRC that never
    matches, a pointer beyond the file system, a cycle, no superblock),
    every block that is not erased counts instead. Refused, writing
-   nothing, when more than 29 blocks are in use outside `stock_copy`, when
+   nothing, when more blocks are in use outside `stock_copy` than the copy
+   holds (29, and up to 128 spill slots: the free blocks of the last
+   512 KiB of `ota_store`, taken from its end down), when
    SONOFF's file system uses a block of `stock_copy` (without the walk:
    any written block there), or when the region holds neither LittleFS
    nor erased flash.
@@ -436,12 +441,26 @@ runs and before the first). Before the claim starts: `confirm_required`,
    are erased; the index (`ZRHS`: block numbers and CRC-32C of each block,
    and whether they came from the walk; its body first, its magic last)
    into the first block of `stock_copy`, the blocks into the slots after
-   it, each read back, then the index's `DONE` word. SONOFF's file system
-   is still intact.
+   it and, beyond 29, into the spill slots (written blocks SONOFF's file
+   system freed there are erased first; the index names them), each read
+   back, then the index's `DONE` word. SONOFF's file system is still
+   intact. While the region is claimed, the Zigbee OTA image store ends at
+   the lowest spill slot (`files` and `storage/status` `copy.spill` say
+   how many; ~244 KiB less with SONOFF's staged EmberZNet 9.1.0). Until
+   the commit SONOFF's file system is live: when a claim is made again or
+   undone, a spill slot is erased only while it still holds what the copy
+   put there (its CRC-32C, or a write of its block cut short), never a
+   block SONOFF's firmware wrote since. The claim records of a copy with
+   spill slots are of version 2: a hub image without spill slots (before
+   this change) reads no claim on such a region and keeps its data in RAM
+   there (it neither uses the region, whose full `ota_store` would
+   overwrite the spill slots, nor claims it again); go back to a newer
+   image.
 3. **Commit.** A claim record (`erasing`) over block 0, the LittleFS
    superblock: from here the region is the hub's. Block 1 and the hub's
    areas (`hubdata`, `ota_store`, `radio`; blocks already erased are only
-   read) are erased, a second record (`ready`) goes to block 1.
+   read; the spill slots stay) are erased, a second record (`ready`) goes
+   to block 1.
 
 **Power cuts**: the claim and the return are idempotent, every write and
 erase is a safe stopping point (host tests cut each one, with torn writes
@@ -463,7 +482,7 @@ fresh file system of this size, as the tests show).
 A record `restoring`; every block outside `stock_copy` is erased (if it is
 not) and the copied blocks are written back to their block numbers and read
 back, the claim blocks last (the one holding the newest record at the very
-end); then `stock_copy` is erased, its index last. Blocks SONOFF's file
+end); then the spill slots and `stock_copy` are erased, its index last. Blocks SONOFF's file
 system had freed come back erased. A power cut anywhere:
 `stock confirm` again finishes it (or `files claim confirm` claims the
 region again: the copy stays until the return is complete); the hub boots
@@ -728,34 +747,45 @@ after a completed flash; when that application is the stored ZRHP image
 
 ### Online install of SONOFF's EmberZNet
 
-**Untested on hardware**: the download and the pinned check. The flash
-after it is the one above, which ran on the lab unit with the same file.
+**On hardware** (2026-12-18, lab unit): SONOFF's 9.1.0 uploaded with
+`online` (the pinned check) and flashed, the hub on EZSP 19 with the kept
+network restored; the browser's download from SONOFF's server is not part
+of that run (the host answers pages with `access-control-allow-origin: *`).
 
 Settings › **Zigbee radio firmware** shows the firmware the MG24 runs
 (`Running`) and, while it runs another EmberZNet or does not answer,
-**Available online** with **Install**. The image is pinned in the hub
+**Available online** with **Install**: the first pinned image, unless it
+runs that version or a newer one. The images are pinned in the hub
 (`hub_core::gecko::pinned`):
 
 | Image | EmberZNet | EZSP | From | Size | SHA-256 |
 |---|---|---|---|---|---|
+| `donglem_mg24_zigbee_stable_9.1.0_115200.gbl` (SONOFF's current NCP, offered by its ESP32 firmware 2.x; offered first) | 9.1.0 | 19 | SONOFF's OTA server (`dongle-ota.sonoff.co`, `dongle-m-v2/firmwares/release_latest.json`) | 238 888 B | `d9fbd26be9790457e08bccc45e1b6d8d7ff1275059ba95be56e7f5ece440bc8c` |
 | `donglem_mg24_zigbee_stable_1.0.0_115200_7.4.5.gbl` (SONOFF's stock NCP, the same bytes as `zigbee_ncp_uart_hw_donglem_v7.4.5.gbl`) | 7.4.5 | 13 | [iHost flasher add-on](https://github.com/iHost-Open-Source-Project/hassio-ihost-sonoff-dongle-flasher/tree/136ab2fe736a1e5e9c880c2334d2c95adf1e2f25/firmware-build) at commit `136ab2fe736a`, through `raw.githubusercontent.com` | 251 808 B | `44b81c1ecf81032b98d625388ae44c10d7c8a6abd1dcea10b2e2d934d7a311fa` |
 
-Your browser downloads the file (the URL names a commit; the host allows
+Your browser downloads the file (the GitHub URL names a commit; SONOFF's
+server serves whatever it has under the name, so only the SHA-256 pins it:
+a file SONOFF replaced is refused, `verification_failed`; both hosts allow
 the page to read it). The page uploads it into the `radio` area with
 `online`: the hub takes the upload only if its length and SHA-256 are the
 pinned ones, then flashes it as above (`foreign`, the network backed up and
-kept first). The GBL's application version says only `1`; the version
-comes from the pin. The offer is hidden while the zigbee-rs NCP runs:
+kept first). The GBLs' application version says only `1`; the version
+comes from the pin. SONOFF's 9.1.0 also comes at 460 800 and 921 600 Bd
+(the same image, its UART rate changed): not pinned, the Dongle Max's UART
+has no RTS/CTS; the hub names them by their SHA-256 when uploaded, and its
+EZSP backend speaks EZSP 19 (`docs/ezsp-backend.md`). The offer is hidden while the zigbee-rs NCP runs:
 going back from it needs the NV clear first
 ([the way back](#the-way-back-to-sonoffs-firmware)).
 
-No other image is offered. The zigbee-rs ZRHP NCP
+No other image is offered (the 7.4.5 entry is the one named when
+uploaded; going back to it is not offered). The zigbee-rs ZRHP NCP
 (`efr32mg24-ncp-sonoff-dongle-m.gbl`) is not online yet: its release
 assets download from `github.com` through a redirect without CORS, so a
 page cannot read them, and the release mirror the page reads has no GBL.
 Upload it as a file (with its release statement it is `verified`).
 The add-on has no newer EmberZNet for the Dongle Max's MG24 (its 7.5
-and 8.0 images are for the Dongle Plus MG24, another board).
+and 8.0 images are for the Dongle Plus MG24, another board); SONOFF's OTA
+server has 9.1.0.
 
 ### Which backend runs
 
@@ -780,6 +810,16 @@ frames with bad CRCs (and the EZSP probe's reset restarts its link); the
 bootloader probe is a newline. `ncp/update/status` `backend` and `hub` on
 the console show the setting, what answered, every probe and why this
 backend.
+
+**EmberZNet at another rate.** SONOFF's firmware 2.x installs its MG24
+NCP at 115 200, 460 800 or 921 600 Bd. The EZSP probe starts at the rate
+an EmberZNet NCP last answered at (NVS `zrh/ezsp_baud`, else 115 200) and,
+when nothing answers there, sends one short reset at each other rate
+(115 200, 230 400, 460 800, 921 600; ~5 s); the rate that answers is kept
+and the EZSP backend runs at it (it tries the others too when its NCP
+stops answering: `docs/ezsp-backend.md`, "Line rate"). Settings shows it
+("NCP link"). There is no RTS/CTS on this board: SONOFF's 115 200 Bd build
+is the one to use (the hub's online install pins it).
 
 **Reset at boot.** As SONOFF's firmware, the hub resets the MG24 into its
 application before the probes (which also leaves a bootloader entered
@@ -1074,14 +1114,15 @@ stored network (the hub's backend calls it at every session start).
   12); one image at a time (640 KiB), so the way back takes two
   flashes; uploaded images are checked by their structure and write
   ranges and named when known by their SHA-256; only the online install
-  takes a pinned image (`hub_core::gecko::pinned`: SONOFF's 7.4.5), not a
+  takes a pinned image (`hub_core::gecko::pinned`: SONOFF's 9.1.0 and 7.4.5), not a
   per-version allow-list manifest (`coordinator-profiles.md`); the zigbee-rs MG24 NCP
   needs its 38.4 MHz radio (zigbee-rs PR #21) and keeps the IEEE EmberZNet
   used (the custom token, else DEVINFO), with no IEEE override from the
   host.
 - A SONOFF file system that the LittleFS walk cannot read is counted by
-  its written blocks (refused above 29); more than 29 blocks in use is
-  refused either way (RAM only, the reason in the banner).
+  its written blocks; more blocks in use than 29 plus the free spill slots
+  at the end of `ota_store` (at most 157) is refused either way (RAM only,
+  the reason in the banner).
 - No app rollback (SONOFF's bootloader): a hub image that does not start
   needs USB.
 - Sleepy devices on EZSP: a command queued for a sleeping device goes out

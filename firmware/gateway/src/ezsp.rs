@@ -126,6 +126,47 @@ impl hub_coord::watchdog::NcpLine for ResetLine {
     }
 }
 
+/// NVS key (`zrh`): the UART rate an EmberZNet NCP last answered at when
+/// it was not the board's (`EzspOptions::rates`).
+pub const RATE_KEY: &str = "ezsp_baud";
+
+/// The rate the EZSP backend and the boot's probe start at: the one kept
+/// in NVS, else the board's.
+pub fn start_rate(board: &hub_core::profile::BoardProfile) -> u32 {
+    let line = board.uart.line_for(hub_core::profile::Protocol::Ezsp).baud;
+    crate::settings::get(RATE_KEY).and_then(|s| s.parse::<u32>().ok()).filter(|b| (9_600..=4_000_000).contains(b)).unwrap_or(line)
+}
+
+/// The rates to try, in order ([`hub_ezsp::coord::candidate_rates`]).
+pub fn rates(board: &hub_core::profile::BoardProfile) -> Vec<u32> {
+    hub_ezsp::coord::candidate_rates(start_rate(board), board.uart.line_for(hub_core::profile::Protocol::Ezsp).baud)
+}
+
+/// An NCP answered at `baud`: kept for the next start.
+pub fn rate_found(baud: u32) {
+    if crate::settings::get(RATE_KEY).as_deref() != Some(baud.to_string().as_str())
+        && let Err(e) = crate::settings::set(RATE_KEY, Some(&baud.to_string()))
+    {
+        log::warn!("ezsp: {RATE_KEY} not stored: {e}");
+    }
+}
+
+/// The backend's UART rate ([`hub_ezsp::coord::LineRate`]): switched now,
+/// or when an NCP updater gives the UART back.
+#[derive(Debug)]
+pub struct UartRate;
+
+impl hub_ezsp::coord::LineRate for UartRate {
+    fn set(&self, baud: u32) -> bool {
+        uart::set_backend_baud(baud);
+        true
+    }
+
+    fn found(&self, baud: u32) {
+        rate_found(baud);
+    }
+}
+
 fn printable(b: &[u8]) -> String {
     let end = b.iter().position(|&c| c == 0 || c == 0xFF).unwrap_or(b.len());
     b[..end].iter().map(|&c| if (0x20..0x7F).contains(&c) { c as char } else { '.' }).collect()

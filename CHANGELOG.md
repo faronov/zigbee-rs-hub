@@ -10,6 +10,35 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **EZSP 19** (EmberZNet 9.1, Simplicity SDK 2026.6: SONOFF's Dongle Max
+  MG24 image 9.1.0) is a supported version: the host asks for 19 first,
+  and the simulator runs it through the session, the requests, backup and
+  restore. Its frames were compared against bellows' and
+  zigbee-herdsman's EZSP 19 support (`docs/ezsp-backend.md`, "Versions"),
+  and the hub ran on SONOFF's 9.1.0 on a Dongle Max.
+- **Dongle Max: SONOFF's EmberZNet 9.1.0 online.** Settings › Zigbee
+  radio firmware offers SONOFF's current MG24 NCP (9.1.0, EZSP 19,
+  115 200 Bd), downloaded by the browser from SONOFF's OTA server and taken
+  only with its pinned length and SHA-256; SONOFF's 460 800 and 921 600 Bd
+  builds are named when uploaded (`docs/dongle-max.md`, "Online install of
+  SONOFF's EmberZNet").
+- **EZSP: the NCP's UART rate is found.** An EmberZNet NCP that gives no
+  RSTACK at the rate the session starts at is tried at the rate kept last,
+  the board's, 115 200, 230 400, 460 800 and 921 600 Bd (one short reset
+  each, ~5 s); the rate that answers is kept (gateways: NVS
+  `zrh/ezsp_baud`) and shown as "NCP link". The Dongle Max's boot
+  detection probes EZSP the same way, so SONOFF's 460 800 / 921 600 Bd
+  MG24 builds run (`docs/ezsp-backend.md`, "Line rate"). Nothing changes
+  while the NCP answers at its rate.
+- **Dongle Max: the `files` claim takes SONOFF's staged MG24 update.**
+  SONOFF's ESP32 firmware 2.x keeps the MG24 image it installed
+  (`/mg24_ota_file`, ~60 blocks), so the first boot's claim was refused
+  ("SONOFF's file system has 65 blocks in use, the copy holds 29") and the
+  hub ran with its data in RAM. Blocks beyond `stock_copy`'s 29 now go into
+  up to 128 free blocks at the end of `ota_store` (the Zigbee OTA image
+  store is that much smaller while claimed); the return to stock writes
+  them back as well (`docs/dongle-max.md`, "The claim"). A unit whose
+  first boot refused for this reason claims at its next boot.
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,
@@ -53,6 +82,24 @@ install instructions and the list of merged pull requests. A pre-release
   work on older hubs. A device without a definition may ask the on-demand
   catalog for up to two more shards (its model's lowercase and uppercase
   keys).
+- **Aqara vibration sensors and cubes run their definitions**
+  ([docs/device-support.md 17.4](docs/device-support.md#174-vendor-templates-c-tier)):
+  the `lumi` template implements Zigbee2MQTT's vibration and cube helpers,
+  so the DJT11LM (vibration, tilt and drop actions, `vibration` cleared
+  90 s after the last one, strength, the three axes and their angles,
+  sensitivity 1–21 written when the sleepy sensor next wakes), the T1
+  DJT12LM (shake, triple strike, movement, battery), the cube MFKZQ01LM
+  and the Cube T1 Pro CTP-R01 (shake, throw, tap, slide, flips with their
+  sides, rotations with the angle, the side up as a sensor; the T1 Pro's
+  operation mode) resolve to their definitions instead of the generic
+  tier. Older hubs refuse these definitions and keep the devices generic,
+  as before; so does the ZB-GW03 image (`zrh-gw03`), which leaves these
+  helpers out for lack of flash.
+- **No more `jammed` lock on Xiaomi sensors**: the generic tier makes a
+  lock from Door Lock only if the device's lock state is not refused, and
+  for a Xiaomi device only if it answered it; otherwise the cluster is
+  listed under `support_gaps` (the DJT11LM reports its vibrations on Door
+  Lock).
 - **Catalog banks can hold the Lumi and Tuya definitions the hub runs**
   ([docs/device-support.md 17.4](docs/device-support.md#174-vendor-templates-c-tier),
   "Catalog banks and older hubs"): `hub-devices` gets the example
