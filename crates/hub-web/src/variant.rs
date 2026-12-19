@@ -21,7 +21,25 @@ use std::vec::Vec;
 /// `gstore` (`gateway` without `tiup`: the radio image stored before it is
 /// flashed, the Dongle Max's MG24: the zigbee-rs NCP from the release
 /// mirror).
-pub const SECTIONS: [&str; 14] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode", "hx", "tiup", "report", "hub", "matter", "linux", "gstore"];
+// Sorted, one entry per line: additions from parallel pull requests merge
+// without conflicts (CONTRIBUTING.md, "Registries and lists").
+#[rustfmt::skip]
+pub const SECTIONS: &[&str] = &[
+    "advanced",
+    "dev",
+    "devmode",
+    "gateway",
+    "gstore",
+    "hub",
+    "hx",
+    "linux",
+    "matter",
+    "ota",
+    "report",
+    "store",
+    "stream",
+    "tiup",
+];
 
 /// The page features of a build (the crate's cargo features).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,24 +92,24 @@ impl Features {
     }
 
     /// The sections a build includes.
-    pub fn sections(self) -> [(&'static str, bool); 14] {
+    pub fn sections(self) -> [(&'static str, bool); SECTIONS.len()] {
         let ota = self.ota || self.ota_store;
         let advanced = self.advanced || self.dev;
         [
             ("advanced", advanced),
-            ("ota", ota),
-            ("store", self.ota_store),
-            ("stream", ota && !self.ota_store),
-            ("gateway", self.gateway),
             ("dev", self.dev),
             ("devmode", advanced && !self.dev),
-            ("hx", self.health_extras),
-            ("tiup", self.ti_update),
-            ("report", self.report),
-            ("hub", !self.gateway),
-            ("matter", self.matter),
-            ("linux", self.linux),
+            ("gateway", self.gateway),
             ("gstore", self.gateway && !self.ti_update),
+            ("hub", !self.gateway),
+            ("hx", self.health_extras),
+            ("linux", self.linux),
+            ("matter", self.matter),
+            ("ota", ota),
+            ("report", self.report),
+            ("store", self.ota_store),
+            ("stream", ota && !self.ota_store),
+            ("tiup", self.ti_update),
         ]
     }
 }

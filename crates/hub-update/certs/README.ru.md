@@ -1,7 +1,8 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:e3b51fdffb0e -->
+<!-- source: README.md sha256:e3b0c44298fc -->
 
 # Закреплённые корневые сертификаты TLS
+<!-- source: #the-pinned-tls-roots sha256:2a8e6eaaf273 -->
 
 Программа обновления (safeboot) и собственная загрузка каталога хабом
 (`hub_app::catalog::sync`, образы с TLS) доверяют только этим корневым
