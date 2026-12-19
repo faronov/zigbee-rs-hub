@@ -189,6 +189,8 @@ pub fn stack_usage() -> StackUsage {
 /// Ends the session after the current pass with a reset (`why`).
 fn request_reset(why: String) {
     *RESET.lock().unwrap_or_else(|p| p.into_inner()) = Some(why);
+    // The loop sees it at its next pass: end an idle receive window now.
+    ncp_coordinator_app::host_wake::signal();
     if let Some(t) = THREAD.get() {
         t.unpark();
     }
