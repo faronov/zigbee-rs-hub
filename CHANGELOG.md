@@ -10,6 +10,12 @@ install instructions and the list of merged pull requests. A pre-release
 
 ### Changes
 
+- **EZSP 19** (EmberZNet 9.1, Simplicity SDK 2026.6: SONOFF's Dongle Max
+  MG24 image 9.1.0) is a supported version: the host asks for 19 first,
+  and the simulator runs it through the session, the requests, backup and
+  restore. Its frames were compared against bellows' and
+  zigbee-herdsman's EZSP 19 support (`docs/ezsp-backend.md`, "Versions"),
+  and the hub ran on SONOFF's 9.1.0 on a Dongle Max.
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,
