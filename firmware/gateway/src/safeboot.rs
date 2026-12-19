@@ -73,6 +73,21 @@ fn set_streak(n: u32) {
 
 unsafe extern "C" fn healthy_uptime(_: *mut core::ffi::c_void) {
     set_streak(0);
+    set_waits(0);
+}
+
+/// Recovery waits in a row of a crash loop with the updater broken (RTC
+/// memory, [`STREAK_MAGIC`] `| n`; `hub_update::handoff::after_crash`).
+#[unsafe(link_section = ".rtc_noinit")]
+static mut RECOVERY_WAITS: u32 = 0;
+
+fn waits() -> u32 {
+    let v = unsafe { (&raw const RECOVERY_WAITS).read_volatile() };
+    if v >> 16 == STREAK_MAGIC >> 16 { v & 0xFFFF } else { 0 }
+}
+
+fn set_waits(n: u32) {
+    unsafe { (&raw mut RECOVERY_WAITS).write_volatile(STREAK_MAGIC | n.min(0xFFFF)) };
 }
 
 /// At boot, after [`at_boot`]: a crashed boot counts; after
@@ -93,11 +108,29 @@ pub fn crash_loop() {
             set_streak(n);
         } else {
             set_streak(0);
-            if to_safeboot(None, "crash loop").is_ok() {
-                add_failed_run();
-                crate::restart();
+            let broken = zrh_espapp::safeboot::updater_unavailable();
+            match zrh_espapp::safeboot::after_crash(n, MAX_CRASH_RESTARTS, !broken, waits()) {
+                zrh_espapp::safeboot::AfterCrash::Wait(s) => {
+                    // The updater broken: not every few seconds a start that
+                    // crashes; a wait (the ROM loader over the UART stays
+                    // reachable for esptool), twice as long each time, then
+                    // the hub again, whose API can install the updater.
+                    set_waits(waits() + 1);
+                    warn!("crash loop with the updater broken: waiting {s} s, then the hub again (install the updater: Settings › Firmware, or esptool)");
+                    std::thread::sleep(std::time::Duration::from_secs(u64::from(s)));
+                    crate::restart();
+                }
+                _ => {
+                    if to_safeboot(None, "crash loop").is_ok() {
+                        add_failed_run();
+                        crate::restart();
+                    }
+                }
             }
         }
+    }
+    if !zrh_espapp::safeboot::updater_unavailable() {
+        set_waits(0);
     }
     let args = sys::esp_timer_create_args_t {
         callback: Some(healthy_uptime),
@@ -127,7 +160,8 @@ pub fn healthy() -> bool {
 /// web UI's check for a newer release). On 0.5.0's interim table (the app in `factory`
 /// at 0xF0000, no `otadata`) `layout` `lite-interim` and the region before
 /// the app kept free for the updater (`reserved_kib`, 896): one USB install
-/// of a release with the updater moves the board to the safeboot table.
+/// of a release with the updater moves the board to the safeboot table, as
+/// `note` (API 1.14) says for the web UI.
 pub fn usb_only() -> serde_json::Value {
     let running = unsafe { sys::esp_ota_get_running_partition() };
     let factory = !running.is_null() && unsafe { (*running).subtype } == sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_FACTORY;
@@ -136,6 +170,7 @@ pub fn usb_only() -> serde_json::Value {
     if factory && !crate::esp::has_otadata() && at > 0x10000 {
         v["layout"] = "lite-interim".into();
         v["reserved_kib"] = ((at - 0x10000) / 1024).into();
+        v["note"] = hub_core::layout::lite::INTERIM_NOTE.into();
     }
     v
 }

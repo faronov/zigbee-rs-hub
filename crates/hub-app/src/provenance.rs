@@ -87,6 +87,9 @@ pub fn trust() -> J {
 ///   reflash of the updater changes that (docs/release-signing.md);
 /// - `other_keys`: it has keys, none of this image's (a rotation it
 ///   predates): it refuses releases signed with the new key; reflash it.
+///
+/// [`updater_trust_now`] adds `unknown`, for an updater whose marker cannot
+/// be read now.
 pub fn updater_trust(marker: Option<[Option<[u8; 32]>; 2]>, ours: &[[u8; 32]]) -> J {
     let theirs: Vec<[u8; 32]> = marker.map(|m| m.into_iter().flatten().collect()).unwrap_or_default();
     let state = if theirs.is_empty() {
@@ -103,6 +106,31 @@ pub fn updater_trust(marker: Option<[Option<[u8; 32]>; 2]>, ours: &[[u8; 32]]) -
         "updater": state,
         "reflash": state != "keyed",
     })
+}
+
+/// [`updater_trust`] of an updater in `state` (`firmware/status` `updater.state`):
+/// while it is being installed (`installing`) or `broken` its partition's
+/// head, where the marker is, may be erased or half written, so it says
+/// nothing of the keys: `updater` is `unknown` and `reflash` false (an
+/// install of the updater, not a USB reflash, ends it). `ok`: as read.
+/// `note`: what to do, in words (the web UI's Settings › Firmware shows it;
+/// none for `keyed`).
+pub fn updater_trust_now(marker: Option<[Option<[u8; 32]>; 2]>, ours: &[[u8; 32]], state: &str) -> J {
+    let ok = state == "ok";
+    let mut t = updater_trust(if ok { marker } else { None }, ours);
+    if !ok {
+        t["updater"] = "unknown".into();
+        t["reflash"] = false.into();
+    }
+    let note = match (state, t["updater"].as_str()) {
+        ("installing", _) => "being installed: app updates wait until it is done",
+        ("broken", _) => "broken: install a release's updater (zrh-safeboot) again before an app update",
+        (_, Some("keyless")) => "no release key, installs releases unchecked: install a release's updater (zrh-safeboot)",
+        (_, Some("other_keys")) => "keys of an older release, refuses this one's: install a release's updater (zrh-safeboot)",
+        _ => return t,
+    };
+    t["note"] = note.into();
+    t
 }
 
 /// The weakest of several files' authenticity (a set is only as
@@ -198,6 +226,24 @@ mod tests {
         let t = updater_trust(Some([Some(a), None]), &[b, c]);
         assert_eq!((t["updater"].as_str(), t["reflash"].as_bool()), (Some("other_keys"), Some(true)));
         assert_eq!(t["updater_keys"][0], hub_update::hex(&release::key_id(&a)));
+    }
+
+    #[test]
+    fn an_updater_being_installed_or_broken_is_unknown_not_keyless() {
+        let a = [1; 32];
+        // Its first sector erased: no marker, which an idle updater would report as keyless.
+        for state in ["installing", "broken"] {
+            let t = updater_trust_now(None, &[a], state);
+            assert_eq!((t["updater"].as_str(), t["reflash"].as_bool()), (Some("unknown"), Some(false)), "{state}");
+            assert!(t["note"].as_str().unwrap().starts_with(if state == "broken" { "broken" } else { "being installed" }));
+        }
+        let t = updater_trust_now(None, &[a], "ok");
+        assert_eq!(t["updater"], "keyless");
+        assert!(t["note"].as_str().unwrap().contains("install a release's updater"));
+        assert!(updater_trust_now(Some([Some([2; 32]), None]), &[a], "ok")["note"].as_str().unwrap().contains("install a release's updater"));
+        let t = updater_trust_now(Some([Some(a), None]), &[a], "ok");
+        assert_eq!(t["updater"], "keyed");
+        assert!(t.get("note").is_none());
     }
 
     #[test]

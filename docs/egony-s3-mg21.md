@@ -134,6 +134,16 @@ with at least 64 KiB left, the updater within its 832 KiB slot, and the
 stacks of the main task, the hub's start, the app, the EZSP worker, the
 network thread, the HTTP server and the radio's flasher.
 
+CI's numbers (ESP-IDF v5.5.6): the app image is 2 888 224 B, 126 432 B left in
+its slot; the updater (`zrh-safeboot`, `board-s3mg21`) is 827 824 B of
+832 KiB. To keep the 64 KiB with the updater's own install
+([safeboot.md](safeboot.md#updating-the-updater)), the image is built
+without panic locations (`-Zlocation-detail=none` in
+`firmware/s3mg21/.cargo/config.toml`, about 56 KB, as `zrh-gw03`): a
+crash report's panic message names no file and line
+([crash-reports.md](crash-reports.md)); its backtrace and the release's ELF
+archive still locate the panic.
+
 ## Questions for the first run
 
 - Do the radio's UART, RTS/CTS, reset and bootloader entry work on the

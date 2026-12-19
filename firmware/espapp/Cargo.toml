@@ -43,13 +43,15 @@ hub-web = { workspace = true, optional = true }
 hub-mqtt = { workspace = true, optional = true }
 embedded-svc = { version = "0.29", optional = true }
 serde_json = { version = "1", optional = true }
+# The updater's own install (`firmware/updater/chunk`: base64 chunks).
+base64 = { version = "0.22", optional = true }
 
 [features]
 default = []
 # The application's side: HTTP server with the web UI and the WebSocket
 # API, the log ring and SNTP, the catalog store on a flash region, the
 # hub's side of the safeboot layout's updater.
-app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:zrh-espupdate", "dep:hub-update", "dep:hub-devices", "dep:hub-coord"]
+app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:base64", "dep:zrh-espupdate", "dep:hub-update", "dep:hub-devices", "dep:hub-coord"]
 # The full catalog (hub-app `catalog-full`: bank slots and web tools in
 # `hubdata`) and the web tools' routes (`/zdefc/…`): the images whose
 # `hubdata` has them (the 8 MB S3, the gateways' `files` window).

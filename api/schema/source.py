@@ -315,6 +315,37 @@ DEFS: dict[str, Any] = {
                 "upload_url": S,
                 "status_url": S,
                 "offline_s": U,
+                "updater": desc(
+                    opt(
+                        obj(
+                            {
+                                "state": desc(
+                                    enum("ok", "installing", "broken"),
+                                    "`installing`: `factory` being written; `broken`: an install did not finish (or no updater image): nothing starts the updater, app updates are refused, the hub runs on",
+                                ),
+                                "message": opt(S),
+                                "install": opt(
+                                    obj(
+                                        {
+                                            "pass": enum("verify", "write"),
+                                            "done": U,
+                                            "total": U,
+                                            "version": opt(S),
+                                            "release": S,
+                                            "keys": arr(S),
+                                        },
+                                        ("pass", "done", "total"),
+                                    )
+                                ),
+                                "chunk": U,
+                                "passes": U,
+                                "factory_size": U,
+                            },
+                            ("state",),
+                        )
+                    ),
+                    "API 1.14: the updater itself and its install through `firmware/updater/*` (docs/safeboot.md, \"Updating the updater\")",
+                ),
             },
             ("method",),
         ),
@@ -803,6 +834,58 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "firmware/safeboot": R(
         "Restarts into the updater (safeboot layouts)",
         {"for": desc(enum("upload", "online", "idle"), "What the updater does (default upload)"), "tag": desc(S, "`online`: the release tag (hub-v…)")},
+        provider="platform",
+    ),
+    "firmware/updater/begin": R(
+        "Starts an install of the updater itself (safeboot layouts, a confirmed hub): the release statement of the board's updater file (`image-signatures.json`, role `safeboot`), checked against the hub's release keys; the file then goes up twice (`pass` verify, then write). Refused (`busy`) while another client's install runs",
+        {
+            "size": desc(U, "The file's size"),
+            "sha256": desc(S, "The file's SHA-256 (hex), if known: it must be the statement's"),
+            "release": desc(
+                obj(
+                    {
+                        "statement": desc(S, "The file's statement text (`zigbee-rs-release-image 1` …)"),
+                        "signature": desc({"anyOf": [O, S]}, "Its detached signature object (`alg`, `key_id`, `signature`), or that object as text"),
+                    },
+                    ("statement", "signature"),
+                ),
+                "The file's entry of the release's `image-signatures.json`",
+            ),
+        },
+        ("size", "release"),
+        result=obj(
+            {
+                "install": desc(U, "This install's id: `chunk`, `end` and `abort` name it"),
+                "chunk": U,
+                "pass": enum("verify"),
+                "release": S,
+                "key_id": S,
+                "current": opt(S),
+            },
+            ("install", "chunk", "pass"),
+        ),
+        since="1.14",
+        provider="platform",
+    ),
+    "firmware/updater/chunk": R(
+        "A piece of the updater file: in order, 4096 B each but the last (the second pass sends the same pieces)",
+        {"install": desc(U, "begin's `install`"), **CHUNK},
+        ("install", "offset", "data"),
+        since="1.14",
+        provider="platform",
+    ),
+    "firmware/updater/end": R(
+        "Ends a pass: the first checks the file against its statement (`pass` write: send it again), the second writes the first sector and reads the updater back (`installed`)",
+        {"install": desc(U, "begin's `install`")},
+        ("install",),
+        since="1.14",
+        provider="platform",
+    ),
+    "firmware/updater/abort": R(
+        "Drops this client's updater install (the updater is broken if its second pass had begun); another client's is refused",
+        {"install": desc(U, "begin's `install`")},
+        ("install",),
+        since="1.14",
         provider="platform",
     ),
     "storage/status": R("The gateway's file storage (the hub's `files` window)", provider="platform"),
