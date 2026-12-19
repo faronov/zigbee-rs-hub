@@ -1083,6 +1083,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(p) = self.take_pending(id, tsn) else {
             return;
         };
+        if p.purpose == Purpose::Recheck {
+            self.recheck_reporting(id, payload, now);
+            return;
+        }
         let Purpose::Reporting { read, .. } = p.purpose else {
             return;
         };

@@ -508,3 +508,206 @@ fn sim_door_snapshot() -> crate::persist::DeviceSnapshot {
     s.configure_done.retain(|k, _| !k.starts_with("zone:"));
     s
 }
+
+/// What the hub sent since the log was cleared: (CIE writes, Zone Enroll
+/// Responses, binds, Configure Reporting).
+fn rewrites(sim: &Sim) -> (usize, usize, usize, usize) {
+    let n = |f: &dyn Fn(&ApsRequest) -> bool| {
+        sim.log
+            .iter()
+            .filter(|s| matches!(s, Sent::Aps(a) if f(a)))
+            .count()
+    };
+    (
+        n(&cie_write),
+        n(&enroll_rsp),
+        n(&|a| a.profile == 0 && a.cluster == 0x0021),
+        n(&reporting),
+    )
+}
+
+/// The zone forgets everything (a factory reset): not enrolled, no CIE
+/// address, no binds nor reporting.
+fn reset(sim: &mut Sim) {
+    let s = sim.dev(MOTION);
+    s.attrs.remove(&(1, 0x0500, 0x0010, None));
+    s.attrs.insert(
+        (1, 0x0500, 0x0000, None),
+        TypedValue::uint(ZclType::ENUM8, 0),
+    );
+    s.binds.clear();
+    s.reporting.clear();
+}
+
+fn announce(sim: &mut Sim, nwk: u16) -> crate::transport::ApsIndication {
+    sim.dev(MOTION).nwk = nwk;
+    sim.dev(MOTION)
+        .ind(0, 0, 0x0013, crate::zdo::device_annce(1, nwk, MOTION, 0x80))
+}
+
+/// #343: a configured zone that joins again or announces itself without a
+/// leave the hub saw is checked, not rewritten: its ZoneState and CIE
+/// address, and the first reporting the hub configured. One that kept
+/// them gets nothing more (same address or a new one); one that lost them
+/// (reset meanwhile) is enrolled again first, then gets its binds and
+/// reporting again.
+#[test]
+fn a_zone_that_lost_its_configuration_unseen_is_configured_again() {
+    for (how, lost) in [
+        ("join", false),
+        ("join", true),
+        ("announce", false),
+        ("announce", true),
+    ] {
+        let mut hub = hub();
+        let mut sim = Sim::default();
+        sim.devices.push(motion());
+        sim.join(&mut hub, MOTION, T0);
+        assert!(enrolled(&mut sim));
+        if lost {
+            reset(&mut sim);
+        }
+        sim.log.clear();
+        let t = T0 + 600_000;
+        if how == "join" {
+            hub.on_device_joined(MOTION, 0x71BE, t);
+        } else {
+            let a = announce(&mut sim, 0x71C0);
+            hub.on_aps_indication(a, t);
+        }
+        sim.run(&mut hub, t);
+        let checks = sim
+            .log
+            .iter()
+            .filter(|s| {
+                matches!(s, Sent::Aps(a) if a.cluster == 0x0500 && a.payload.get(2) == Some(&0x00)
+                    && a.payload[0] & 0x03 == 0x00)
+            })
+            .count();
+        assert_eq!(checks, 1, "{how} {lost}: one ZoneState/CIE read");
+        let (cie, enroll, binds, reports) = rewrites(&sim);
+        if lost {
+            assert!(
+                cie == 1 && enroll == 1,
+                "{how}: enrolled again ({cie}, {enroll})"
+            );
+            assert!(
+                binds > 0 && reports > 0,
+                "{how}: binds {binds}, reporting {reports}"
+            );
+            assert!(enrolled(&mut sim));
+            let first_bind = first(&sim, |a| a.profile == 0 && a.cluster == 0x0021).unwrap();
+            assert!(
+                first(&sim, enroll_rsp).unwrap() < first_bind,
+                "{how}: enrollment first"
+            );
+            assert_eq!(
+                hub.device(ID)
+                    .unwrap()
+                    .diag
+                    .counters
+                    .get("configuration_lost")
+                    .copied(),
+                Some(2)
+            );
+        } else {
+            assert_eq!(
+                (cie, enroll, binds, reports),
+                (0, 0, 0, 0),
+                "{how}: nothing rewritten"
+            );
+        }
+        // Nothing is left to do.
+        let d = hub.device(ID).unwrap();
+        assert_eq!(
+            d.interview,
+            crate::device::InterviewStep::Done,
+            "{how} {lost}"
+        );
+    }
+}
+
+/// #343 after a restart: the zone's first frame (no join, no
+/// announcement) has its enrollment checked; nothing else is read. An NCP
+/// restored with the same IEEE address: nothing rewritten. With another
+/// one: the CIE address names the old coordinator and so do the binds to
+/// the hub: both go out again, without asking the zone.
+#[test]
+fn a_zones_first_frame_after_a_restart_checks_its_enrollment() {
+    let mut first_hub = hub();
+    let mut sim = Sim::default();
+    sim.devices.push(motion());
+    sim.join(&mut first_hub, MOTION, T0);
+    let snap = first_hub.snapshot_device(ID).unwrap();
+    let report = |sim: &mut Sim| {
+        sim.dev(MOTION).report(
+            1,
+            0x0402,
+            None,
+            &[(0x0000, TypedValue::int(ZclType::I16, 2140))],
+        )
+    };
+    for (coordinator, moved) in [
+        (HubConfig::default().coordinator_ieee, false),
+        (0x00124b00000000aa, true),
+    ] {
+        let mut again = hub();
+        again.cfg.coordinator_ieee = coordinator;
+        again.restore_device(snap.clone(), None, T0 + 1000).unwrap();
+        again.assign_zones();
+        sim.log.clear();
+        let r = report(&mut sim);
+        again.on_aps_indication(r, T0 + 2000);
+        sim.run(&mut again, T0 + 2000);
+        let (cie, enroll, binds, reports) = rewrites(&sim);
+        let rrc = sim
+            .log
+            .iter()
+            .filter(|s| matches!(s, Sent::Aps(a) if a.payload.get(2) == Some(&0x08)))
+            .count();
+        assert_eq!(rrc, 0, "no reporting read on a first frame");
+        if moved {
+            assert_eq!((cie, enroll), (1, 1), "the new CIE address, enrolled");
+            assert!(binds > 0, "binds to the new coordinator");
+            assert_eq!(reports, 0, "reporting stays");
+            assert_eq!(
+                sim.dev(MOTION).attrs.get(&(1, 0x0500, 0x0010, None)),
+                Some(&TypedValue::uint(ZclType::IEEE, coordinator))
+            );
+        } else {
+            assert_eq!((cie, enroll, binds, reports), (0, 0, 0, 0));
+            let checks = sim
+                .log
+                .iter()
+                .filter(|s| matches!(s, Sent::Aps(a) if a.cluster == 0x0500 && a.payload.get(2) == Some(&0x00)))
+                .count();
+            assert_eq!(checks, 1, "the zone's enrollment read");
+        }
+    }
+}
+
+/// An NCP whose coordinator changes while the hub runs (a restore onto a
+/// stick that could not take the backup's IEEE address): every configured
+/// device's binds to the hub and enrollment go out again at its next
+/// frame; group binds and reporting stay.
+#[test]
+fn a_coordinator_change_rebinds_to_the_hub_at_the_next_frame() {
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    sim.devices.push(motion());
+    sim.join(&mut hub, MOTION, T0);
+    hub.cfg.coordinator_ieee = 0x00124b00000000bb;
+    hub.coordinator_changed();
+    sim.log.clear();
+    let r = sim.dev(MOTION).report(
+        1,
+        0x0402,
+        None,
+        &[(0x0000, TypedValue::int(ZclType::I16, 2140))],
+    );
+    hub.on_aps_indication(r, T0 + 60_000);
+    sim.run(&mut hub, T0 + 60_000);
+    let (cie, enroll, binds, reports) = rewrites(&sim);
+    assert_eq!((cie, enroll, reports), (1, 1, 0));
+    assert!(binds > 0);
+}

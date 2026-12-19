@@ -845,7 +845,7 @@ fn joins_refusals_rejoins_announcements_and_leaves_are_logged() {
         let mut rig = Rig::new(kind, true);
         let answered = Arc::new(Mutex::new(Vec::new()));
         let devs = Arc::new(Mutex::new(vec![plug()]));
-        rig.devices_shared(devs.clone(), answered);
+        rig.devices_shared(devs.clone(), answered.clone());
         let (sid, rx) = session(&rig.app);
         let (esid, erx) = session(&rig.app);
         ok(&call(&rig.app, esid, &erx, 1, json!({"type": "subscribe", "topics": ["network"]})));
@@ -863,6 +863,13 @@ fn joins_refusals_rejoins_announcements_and_leaves_are_logged() {
         let mut p = plug();
         p.nwk = 0x5A11;
         wait(&format!("{kind:?}: announced"), || log().len() == 4);
+        // What the rejoin asks the plug (its configuration checked, #343)
+        // is answered before it leaves.
+        wait(&format!("{kind:?}: quiet"), || {
+            let n = answered.lock().unwrap().len();
+            thread::sleep(Duration::from_millis(300));
+            answered.lock().unwrap().len() == n
+        });
         rig.link.leave(PLUG, 0x5A11);
         wait(&format!("{kind:?}: five entries"), || log().len() == 5);
 
@@ -1288,6 +1295,52 @@ fn a_tuya_frame_that_asks_gets_one_default_response() {
         rig.link.indicate(&silent);
         thread::sleep(Duration::from_millis(500));
         assert!(drs().is_empty(), "{kind:?}: no Default Response asked for");
+        rig.finish();
+    }
+}
+
+/// #343 on every backend: an enrolled zone reset without a leave the hub
+/// saw (not enrolled, no CIE address) rejoins secured at its address: the
+/// hub reads its ZoneState and CIE address and enrolls it again; a rejoin
+/// of a zone that kept them writes nothing.
+#[test]
+fn a_zone_reset_unseen_is_enrolled_again_when_it_rejoins() {
+    for &kind in ALL {
+        let mut rig = Rig::new(kind, true);
+        let answered = Arc::new(Mutex::new(Vec::new()));
+        let devs = Arc::new(Mutex::new(vec![ias_motion()]));
+        rig.devices_shared(devs.clone(), answered.clone());
+        let (sid, rx) = session(&rig.app);
+        rig.link.join(IAS_MOTION, IAS_MOTION_NWK);
+        let enrolled = || devs.lock().unwrap()[0].attrs.get(&(1, 0x0500, 0x0000, None)) == Some(&TypedValue::uint(ZclType::ENUM8, 1));
+        wait(&format!("{kind:?}: enrolled"), enrolled);
+        let get = || ok(&call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": IAS_MOTION_ID}))).clone();
+        wait(&format!("{kind:?}: interviewed"), || get()["interview"] == "complete");
+        let cie_write = |r: &ApsRequest| r.cluster == 0x0500 && r.payload.get(2) == Some(&0x02);
+        let writes = || answered.lock().unwrap().iter().filter(|r| cie_write(r)).count();
+        // A rejoin of the zone as it is: checked, nothing written.
+        let before = writes();
+        let check = |r: &ApsRequest| r.cluster == 0x0500 && r.payload.get(2) == Some(&0x00) && r.payload[0] & 0x03 == 0;
+        let checks = || answered.lock().unwrap().iter().filter(|r| check(r)).count();
+        let c0 = checks();
+        rig.link.join_as(IAS_MOTION, IAS_MOTION_NWK, 1, false);
+        wait(&format!("{kind:?}: checked"), || checks() > c0);
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(writes(), before, "{kind:?}: a zone that kept its enrollment");
+        // Reset meanwhile: enrolled again.
+        {
+            let mut d = devs.lock().unwrap();
+            d[0].attrs.remove(&(1, 0x0500, 0x0010, None));
+            d[0].attrs.insert((1, 0x0500, 0x0000, None), TypedValue::uint(ZclType::ENUM8, 0));
+        }
+        let c1 = checks();
+        rig.link.join_as(IAS_MOTION, IAS_MOTION_NWK, 1, false);
+        let t = Instant::now();
+        while !(enrolled() && writes() > before) {
+            assert!(t.elapsed() < T * 3, "{kind:?}: enrolled again");
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(checks() > c1);
         rig.finish();
     }
 }

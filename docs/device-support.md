@@ -969,6 +969,29 @@ Every step is idempotent and its result is recorded per attribute, so a
 failed configure is retried (mains: after 60 s, then exponential up to 1 h;
 sleepy: on the next contact) without repeating what worked.
 
+**Lost configuration.** A device can lose what configure gave it without
+a leave the hub sees (a factory reset that rejoins at once, a reset while
+the hub was down, an NCP restored with another IEEE address), while its
+results stay recorded as done. The hub checks on evidence instead of
+rewriting (zigbee-herdsman's interview check of ZoneState and the CIE
+address): when an interviewed, configured device joins again without an
+observed leave (any join kind) or announces itself (Device_annce), it
+reads ZoneState (0x0000) and IAS_CIE_Address (0x0010) of each enrolled
+zone endpoint and Read Reporting Configuration of the first attribute
+whose reporting it configured; on the device's first frame since the hub
+started, only the zone read. A zone not enrolled or enrolled to another
+CIE address is enrolled again (first); a reporting configuration the
+device does not have (`NOT_FOUND`) or has with another maximum interval
+(its default after a reset) makes the device's binds and reporting go out
+again. An answer that shows nothing lost changes nothing, so an ordinary
+rejoin or announcement costs at most two reads; none is sent while the
+device's configure runs or a check of it waits, and `devices/diagnostics`
+counts `configuration_lost`. A coordinator with another IEEE address
+(the NCP's address changed while the hub runs, or a zone's recorded CIE
+write names another coordinator after a restart) makes every device's
+binds to the hub and IAS enrollment go out again at its next frame (group
+binds and reporting stay). An explicit leave keeps its own path (above).
+
 Reporting settings (5.2) are part of the Configure Reporting op keys, so
 changing a global default or an override changes the configure hash, and
 the changed configuration is sent at once (mains) or at the next contact

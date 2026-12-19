@@ -199,6 +199,10 @@ impl Runner {
         if let Some(ieee) = info.ieee.map(u64::from_le_bytes) {
             if self.registered && ieee != self.engine.cfg.coordinator_ieee {
                 warn!("app: coordinator now {ieee:016X} (was {:016X})", self.engine.cfg.coordinator_ieee);
+                // Binds to the hub and IAS CIE addresses name the old one.
+                if self.engine.cfg.coordinator_ieee != 0 {
+                    self.engine.coordinator_changed();
+                }
             }
             self.engine.cfg.coordinator_ieee = ieee;
             self.status.lock().unwrap().coordinator_ieee = Some(ieee);
