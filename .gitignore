@@ -33,6 +33,9 @@ __pycache__/
 # The Egony S3-MG21's build and its updater (hub-release.yml, tools/release-images.py --s3mg21)
 /target-s3mg21
 /target-safeboot-s3mg21
+# The LilyGO T-ETH-Lite's and T-Internet-POE's updaters (tools/build-hub-firmware.sh --layout safeboot-teth, safeboot-tipoe)
+/target-safeboot-teth
+/target-safeboot-tipoe
 # The SONOFF ZBBridge-PR2's build and its updater (hub-release.yml, tools/release-images.py --pr2)
 /target-pr2
 /target-safeboot-pr2

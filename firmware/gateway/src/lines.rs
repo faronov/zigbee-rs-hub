@@ -1,6 +1,7 @@
 //! NCP reset and serial-loader lines from the board profile.
 //!
-//! [`init`] configures every line released before anything else runs: on
+//! [`init`] configures every line released before anything else runs (a
+//! PHY line on MTDI, the T-ETH-Lite's power, pulled down: [`configure_phy_line`]); on
 //! the Dongle-M that drives GPIO12 (MG24 bootloader entry, the ESP32's MTDI
 //! flash-voltage strap) low and keeps GPIO15 (MG24 nRESET) high. GPIO12 is
 //! high only inside [`enter_bootloader`], never across an ESP32 reset the
@@ -22,7 +23,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use esp_idf_svc::sys::{self, EspError, esp};
-use hub_core::profile::{BoardProfile, NcpControl, NcpLoader, Output};
+use hub_core::profile::{BoardProfile, Ethernet, NcpControl, NcpLoader, Output};
 
 static LINES: OnceLock<Mutex<NcpControl>> = OnceLock::new();
 
@@ -110,6 +111,51 @@ fn drive(o: &Output, asserted: bool) {
     set_level(o.gpio, o.level(asserted));
 }
 
+/// The classic ESP32's MTDI, the flash-voltage strap (low at reset: 3.3 V).
+const MTDI: u8 = 12;
+
+/// An Ethernet PHY's power or reset line as a push-pull output at `level`:
+/// the level first, then the pad, with its pull-up off and, on the MTDI
+/// strap, its pull-down on (as after a power-on reset). Never
+/// `gpio_reset_pin`: it enables the pull-up, and on the ESP32's RTC pads
+/// (GPIO12 among them) that pull-up is an RTC IO register bit that outlives
+/// the core-level resets (watchdogs, a software restart): MTDI would then
+/// fight the board's pull-down at the next boot, with the T-ETH-Lite's PHY
+/// (and its 50 MHz clock into GPIO0) powered and the flash voltage at risk.
+pub fn configure_phy_line(gpio: u8, level: bool) -> Result<(), EspError> {
+    unsafe {
+        esp!(sys::gpio_set_level(gpio.into(), level.into()))?;
+        let mut cfg: sys::gpio_config_t = core::mem::zeroed();
+        cfg.pin_bit_mask = 1u64 << gpio;
+        cfg.mode = sys::gpio_mode_t_GPIO_MODE_OUTPUT;
+        cfg.pull_up_en = sys::gpio_pullup_t_GPIO_PULLUP_DISABLE;
+        cfg.pull_down_en = if gpio == MTDI {
+            sys::gpio_pulldown_t_GPIO_PULLDOWN_ENABLE
+        } else {
+            sys::gpio_pulldown_t_GPIO_PULLDOWN_DISABLE
+        };
+        cfg.intr_type = sys::gpio_int_type_t_GPIO_INTR_DISABLE;
+        esp!(sys::gpio_config(&cfg))?;
+        esp!(sys::gpio_set_level(gpio.into(), level.into()))
+    }
+}
+
+/// A PHY line on MTDI (the T-ETH-Lite's power line) back to its reset
+/// state before anything else: pull-up off, pull-down on (on the ESP32's
+/// RTC pad, `gpio_pullup_dis`/`gpio_pulldown_en` write the RTC IO
+/// register), so the PHY stays off until Ethernet starts even after a
+/// core-level reset that left an earlier pull-up set.
+fn release_mtdi(board: &BoardProfile) {
+    if let Ethernet::Rmii { power, reset, .. } = board.ethernet
+        && [power, reset].into_iter().flatten().any(|o| o.gpio == MTDI)
+    {
+        unsafe {
+            sys::gpio_pullup_dis(MTDI.into());
+            sys::gpio_pulldown_en(MTDI.into());
+        }
+    }
+}
+
 fn ms(n: u32) {
     sleep(Duration::from_millis(n.into()));
 }
@@ -118,6 +164,7 @@ fn ms(n: u32) {
 /// switch towards the host and its buzzer silent. Call first in `main`;
 /// again if overrides changed them.
 pub fn init(board: &BoardProfile) -> Result<(), EspError> {
+    release_mtdi(board);
     let cs = board.psram_cs_line(unsafe { sys::esp_efuse_get_pkg_ver() });
     PSRAM_CS.store(cs.unwrap_or(NO_LINE), Ordering::Relaxed);
     let c = board.control;

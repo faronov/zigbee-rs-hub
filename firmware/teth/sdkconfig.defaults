@@ -1,0 +1,40 @@
+# zigbee-rs-hub for the LilyGO T-ETH-Lite ESP32 (docs/lilygo-t-eth-lite.md):
+# zrh-gw90's settings with PSRAM support, applied after
+# firmware/gateway/sdkconfig.defaults (PSRAM support: CONFIG_SPIRAM with
+# SPIRAM_IGNORE_NOTFOUND, malloc and Wi-Fi/lwIP buffers in PSRAM) and
+# firmware/lite/sdkconfig.defaults (DIO 40 MHz, app rollback, no TLS, the
+# setup access point, the internal EMAC; the RTL8201 is chosen at run time
+# from the board profile, hub_core::profile::T_ETH_LITE).
+#
+# The image boots from its own bootloader (built with it): 16 MB in its
+# header, flash DIO at 40 MHz (LilyGO's examples use QIO 80 MHz; DIO
+# 40 MHz works on any module), the boards/boards/lilygo/t-eth-lite.toml
+# board's settings. No image file of its own yet (boards/images): CI builds
+# and sizes it, it is not released.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
+
+# The WROVER-E's 8 MB PSRAM on ESP-IDF's pins of a D0WD with a separate
+# PSRAM chip (chip select GPIO16, clock GPIO17: the defaults), at the
+# flash's 40 MHz; ESP-IDF maps 4 MiB of it. The WROVER-E's chip is an
+# ESP32-D0WD-V3 (revision 3): no PSRAM cache workaround, as on the Dongle
+# Max and the Zigbee Bridge Pro; the image refuses an older chip.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_SPEED_40M=y
+CONFIG_ESP32_REV_MIN_3=y
+
+# The partition table is firmware/gw90/partitions.csv (the classic ESP32
+# gateways' 16 MB safeboot table, tools/make-partition-table.sh): the
+# updater (firmware/safeboot, feature board-teth) in `factory`, the hub in
+# `ota_0` at 0x200000, hubdata of 8 MiB at 0x800000.
+
+# The PSRAM profile's seven HTTP sockets (hub_core::resources::Resources::PSRAM)
+# with the listener, esp_http_server's control socket, SNTP and DNS: the
+# gateway's 16 sockets, not the lite's 10 (as zrh-zbbp).
+CONFIG_LWIP_MAX_SOCKETS=16
+
+# ESP-IDF's error names (the 6 MiB slot has room for them, as zrh-gw90).
+CONFIG_ESP_ERR_TO_NAME_LOOKUP=y
+
+CONFIG_APP_PROJECT_VER="zrh-teth-0.7.1"

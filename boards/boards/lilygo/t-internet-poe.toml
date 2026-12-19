@@ -1,0 +1,56 @@
+#:schema ../../schema/board.schema.json
+# LilyGO T-Internet-POE: ESP32-WROOM-32E (4 MB flash, no PSRAM), LAN8720 with
+# PoE (its 50 MHz clock out of GPIO17, its reset/power on GPIO5), TF card, a
+# 2x8 header. It has no Zigbee radio: an external CC2652 module (Z-Stack
+# ZNP coordinator) goes on the header, on the UART LilyGO's schematic marks
+# (GPIO4 U1TXD, GPIO36 U1RXD) with XZG's 'LilyZig' reset and BSL lines.
+# docs/lilygo-t-eth.md. hub_core::profile::T_INTERNET_POE.
+schema = 1
+id = "t-internet-poe"
+name = "LilyGO T-Internet-POE"
+vendor = "lilygo"
+model = "T-Internet-POE"
+revisions = ["V2"]
+status = "untested"
+sources = [
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series examples/*/utilities.h (060292e3), LILYGO_T_INTERNET_POE: ETH_CLOCK_GPIO17_OUT, LAN8720 at address 0, ETH_RESET_PIN 5, MDC 23, MDIO 18; SD MISO 2, MOSI 15, SCLK 14, CS 13",
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series schematic/T-Internet-POE V2.pdf (499e2918): ESP32-WROOM-32E N4, LAN8720A, IO5_RST, IO17_RCLK; 'GPIO36/U1RXD GPIO4/U1TXD' (the serial port for communication); the 2x8 header P2: IO36, IO39, IO34, IO35, IO32, IO33, IO4, IO16, IO12, GPIO2/MISO, GPIO14/CLK, GPIO15/MOSI, 3V3, GND; the download header P1 (EN, IO0, U0TXD, U0RXD); only a RST button",
+  "xyzroe/XZG src/const/hw.cpp (dd742192), board 'LilyZig' (T-Internet-POE with ZigStar's CC2652 shield): Ethernet config 2 (LAN8720 at 0, pin 5, MDC 23, MDIO 18, ETH_CLOCK_GPIO17_OUT), radio config 0 (TX 4, RX 36, reset 16, BSL 32)",
+  "the radio's wiring follows LilyZig and is the hub's recommendation (header pins free of Ethernet, the TF card and the strapping pins): TX GPIO4 -> module RX, RX GPIO36 (input only) <- module TX, reset GPIO16, BSL GPIO32; 10 kOhm pull-ups to 3V3 on nRESET and DIO_15 (GPIO16 and GPIO32 float at reset). The LilyZig shield's button on GPIO14 is the TF card's SCLK: not in this profile",
+]
+
+[host]
+chip = "esp32"
+package = "ESP32-WROOM-32E (N4)"
+console = "uart0"
+flash = { size_mb = 4, mode = "dio", freq_mhz = 40 }
+layout = "safeboot-lite-4mb"
+
+[ncp]
+chip = "cc2652"
+part = "external CC2652 module (CC2652P, CC2652P7, CC2652R, CC2652RB) with a Z-Stack 3.x.0 ZNP coordinator; ZigStar's LilyZig shield"
+reset = { gpio = 16, active = "low", pulse_ms = 100 }
+loader = { kind = "ti-rom", boot = { gpio = 32, active = "low" }, dio = 15, hold_ms = 200 }
+
+[link]
+host_uart = 1
+host = { tx = 4, rx = 36 }
+protocol = "znp"
+line = { baud = 115200, flow = false }
+
+# GPIO5 is the PHY's reset (a power switch on V2): pulsed before the EMAC
+# starts and again by ESP-IDF once the clock runs, as on the HMG-01 Plus.
+[ethernet]
+kind = "rmii"
+phy = "lan8720"
+mdc = 23
+mdio = 18
+clock = "out-gpio17"
+reset = { gpio = 5, active = "low" }
+phy_addr = 0
+
+[[present]]
+kind = "tf-card"
+bus = "spi"
+pins = [2, 13, 14, 15]
+note = "MISO GPIO2, CS GPIO13, SCLK GPIO14, MOSI GPIO15"

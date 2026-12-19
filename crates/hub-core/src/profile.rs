@@ -16,6 +16,11 @@
 //! | [`ZBBRIDGE_PR2`] | ESP32-S3 | ESP32-H2 | Wi-Fi | TinyUSB CDC (the USB-C port) | 16 MB / 8 MB octal (`zrh-pr2`) |
 //! | [`ZB_GW03`] (field-tested) | ESP32-D0WDQ6-V3 | EFR32MG21 (CoolKit SM-011, EmberZNet ≥ 7.4 NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (debug pads, no USB bridge) | 4 MB / none (lite edition's `zrh-gw03`) |
 //! | [`S3_MG21`] (untested, no image) | ESP32-S3 | EFR32MG21 (Ebyte E104, EZSP) | Wi-Fi | UART0 (CH340C) | 4 MB / 2 MB quad |
+//! | [`T_ETH_LITE`] (untested) | ESP32-WROVER-E (D0WD-V3) | an external CC2652 module (Z-Stack ZNP) | RTL8201 RMII Ethernet (PoE shield), Wi-Fi | UART0 (header, no USB bridge) | 16 MB / 8 MB quad on GPIO16/17 (`zrh-teth`, built in CI, not released) |
+//! | [`T_ETH_LITE_S3`] (untested, no image) | ESP32-S3-WROOM-1 | an external CC2652 module (ZNP; suggested wiring) | W5500 SPI Ethernet (not driven), Wi-Fi | UART0 (header) | 16 MB / 8 MB octal |
+//! | [`T_ETH_ELITE`] (untested, no image) | ESP32-S3-WROOM-1 | an external CC2652 module (ZNP) on the 40-pin header | W5500 SPI Ethernet without a reset line (not driven), PoE, Wi-Fi | UART0 (header) | 16 MB / 8 MB octal |
+//! | [`T_INTERNET_POE`] (untested) | ESP32-WROOM-32E | an external CC2652 module (ZNP; XZG's LilyZig wiring) | LAN8720 RMII Ethernet (PoE), Wi-Fi | UART0 (download header) | 4 MB / none (lite edition's `zrh-tipoe`, built in CI, not released) |
+//! | [`T_POE_PRO`], [`T_INTERNET_COM`] (untested, no image) | ESP32-WROVER(-E) | an external CC2652 module (ZNP) on the TFT / TF lines | LAN8720 RMII Ethernet, its clock out on GPIO0 (PoE on the T-POE-Pro), Wi-Fi | UART0 | 16 MB / 8 MB quad |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
 //! still uses those constants directly). SONOFF Dongle Max (Dongle-M): the
@@ -88,7 +93,15 @@
 //! TX PB01, RX PB00, CTS/RTS PD03/PD04 unused, Gecko Bootloader 1.9.1 that
 //! takes signed and encrypted images only, `ncp-uart-sw` at 115 200 with
 //! XON/XOFF); the owner's esptool report (ESP32-D0WDQ6-V3 rev v3.0, 4 MB
-//! Zbit flash, no PSRAM). Not run on a unit.
+//! Zbit flash, no PSRAM). Not run on a unit. LilyGO T-ETH-Lite (ESP32 and
+//! ESP32-S3 models) and the rest of LilyGO's T-ETH series (T-ETH-ELite,
+//! T-Internet-POE, T-POE-Pro, T-Internet-COM): Xinyuan-LilyGO/LilyGO-T-ETH-Series
+//! `utilities.h` (Ethernet, TF card, LEDs), its ESPHome files, its
+//! schematics (header pins) and LilyGO's pinout images; none has a Zigbee
+//! radio, and each external CC2652's wiring is the hub's recommendation
+//! (header pins clear of Ethernet, PSRAM, the TF card, the LEDs and
+//! buttons, reset and BSL off the strapping pins; the T-Internet-POE's is
+//! XZG's LilyZig wiring; docs/lilygo-t-eth.md). Not run on a unit.
 
 use core::fmt;
 
@@ -403,6 +416,8 @@ pub enum Phy {
     Ip101,
     /// Microchip LAN8720A.
     Lan8720,
+    /// Realtek RTL8201F (LilyGO T-ETH-Lite).
+    Rtl8201,
 }
 
 /// The RMII 50 MHz reference clock.
@@ -413,6 +428,10 @@ pub enum RmiiClock {
     /// From the ESP32's APLL, inverted, out on GPIO17 into the PHY's
     /// REF_CLK (`EMAC_CLK_OUT_180_GPIO`, Arduino `ETH_CLOCK_GPIO17_OUT`).
     OutGpio17,
+    /// From the ESP32's APLL out on GPIO0 (`EMAC_APPL_CLK_OUT_GPIO`,
+    /// Arduino `ETH_CLOCK_GPIO0_OUT`: the LilyGO T-POE-Pro and
+    /// T-Internet-COM).
+    OutGpio0,
 }
 
 impl RmiiClock {
@@ -421,6 +440,7 @@ impl RmiiClock {
         match self {
             RmiiClock::InGpio0 => (0, false),
             RmiiClock::OutGpio17 => (17, true),
+            RmiiClock::OutGpio0 => (0, true),
         }
     }
 }
@@ -456,6 +476,13 @@ pub enum Ethernet {
     W5500 {
         /// Pins.
         pins: [u8; 6],
+    },
+    /// W5500 on SPI whose RSTn the host does not drive (the LilyGO
+    /// T-ETH-ELite: its reset resistor is not fitted): SCLK, MOSI, MISO,
+    /// CS, INT.
+    W5500NoReset {
+        /// Pins.
+        pins: [u8; 5],
     },
 }
 
@@ -642,7 +669,7 @@ const MIB: u32 = 1024 * 1024;
 include!("generated/profiles.rs");
 
 /// All profiles.
-pub const ALL: [&BoardProfile; 12] = [
+pub const ALL: [&BoardProfile; 18] = [
     &THREAD_BR,
     &DONGLE_M,
     &SLZB_06M,
@@ -655,6 +682,12 @@ pub const ALL: [&BoardProfile; 12] = [
     &ZBBRIDGE_PR2,
     &ZB_GW03,
     &S3_MG21,
+    &T_ETH_LITE,
+    &T_ETH_LITE_S3,
+    &T_ETH_ELITE,
+    &T_INTERNET_POE,
+    &T_POE_PRO,
+    &T_INTERNET_COM,
 ];
 
 /// Look a profile up by [`BoardProfile::id`].
@@ -793,6 +826,11 @@ impl BoardProfile {
             Ethernet::W5500 { pins } => {
                 for (i, p) in pins.into_iter().enumerate() {
                     // MISO and INT are inputs.
+                    f(p, !matches!(i, 2 | 4));
+                }
+            }
+            Ethernet::W5500NoReset { pins } => {
+                for (i, p) in pins.into_iter().enumerate() {
                     f(p, !matches!(i, 2 | 4));
                 }
             }
@@ -1358,6 +1396,96 @@ mod tests {
         for b in [DONGLE_M, SLZB_06M] {
             assert!(matches!(b.ethernet, Ethernet::Rmii { power: Some(_), reset: None, .. }), "{}", b.id);
         }
+    }
+
+    /// The T-ETH-Lite's Ethernet pins are LilyGO's `utilities.h`; its WROVER-E's
+    /// PSRAM takes GPIO16 and GPIO17, and the PHY's power is the MTDI strap.
+    /// The CC2652's lines leave the TF card (GPIO5/13/14/34) free.
+    #[test]
+    fn the_t_eth_lite_has_lilygos_ethernet_and_a_radio_clear_of_the_tf_card() {
+        const UTILITIES_H: &str = "\
+            #define ETH_ADDR                        0\n\
+            #define ETH_RESET_PIN                   -1\n\
+            #define ETH_MDC_PIN                     23\n\
+            #define ETH_POWER_PIN                   12\n\
+            #define ETH_MDIO_PIN                    18\n\
+            #define SD_MISO_PIN                     34\n\
+            #define SD_MOSI_PIN                     13\n\
+            #define SD_SCLK_PIN                     14\n\
+            #define SD_CS_PIN                       5\n";
+        let def = |name: &str| -> u8 {
+            UTILITIES_H
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("#define ")?.strip_prefix(name)?.trim().parse().ok())
+                .expect(name)
+        };
+        let p = T_ETH_LITE;
+        assert!(p.untested && p.check().is_ok());
+        assert_eq!(
+            p.ethernet,
+            Ethernet::Rmii {
+                phy: Phy::Rtl8201,
+                mdc: def("ETH_MDC_PIN"),
+                mdio: def("ETH_MDIO_PIN"),
+                clock: RmiiClock::InGpio0,
+                power: Some(Output::high(def("ETH_POWER_PIN"))),
+                reset: None,
+                phy_addr: def("ETH_ADDR"),
+            }
+        );
+        assert_eq!((p.ncp, p.uart.port, p.uart.tx, p.uart.rx, p.uart.protocol), (NcpChip::Cc2652, 1, 4, 35, Protocol::Znp));
+        assert!(!p.uart.flow_wired());
+        assert_eq!(p.control.reset, Some(Output::low(33)));
+        assert_eq!(p.control.loader, NcpLoader::TiRom { boot: Output::low(32), dio: 15, hold_ms: 200 });
+        let mut used = 0u64;
+        p.pins(|g, _| used |= 1 << g);
+        for sd in ["SD_MISO_PIN", "SD_MOSI_PIN", "SD_SCLK_PIN", "SD_CS_PIN"] {
+            assert_eq!(used & 1 << def(sd), 0, "{sd}");
+        }
+        assert!(p.straps().any(|s| s == Strap::FlashVoltage(12)) && p.straps().any(|s| s == Strap::DownloadMode(0)));
+        assert_eq!((p.memory.flash, p.memory.psram, p.memory.layout), (16 * MIB, 8 * MIB, FlashLayout::Safeboot16));
+        assert!(p.is_reserved(16) && p.is_reserved(17) && !AVATTO_GW90.is_reserved(17));
+        let mut t = p;
+        assert_eq!(t.apply("tx=17"), Err(OverrideError::Wiring(Issue::Reserved(17))));
+        assert_eq!(by_id("t-eth-lite"), Some(&T_ETH_LITE));
+    }
+
+    /// Every LilyGO T-ETH board's external CC2652: reset and BSL are
+    /// outputs off the strapping pins and off the ESP32's pins pulled down
+    /// at reset (GPIO4 is; a radio there would sit in reset or in its
+    /// bootloader while the host restarts), so with their pull-ups the
+    /// radio keeps running across a host reset; the boards' Ethernet as
+    /// LilyGO's `utilities.h` has it.
+    #[test]
+    fn the_lilygo_t_eth_series_radios_keep_reset_and_bsl_off_the_straps() {
+        let series = [T_ETH_LITE, T_ETH_LITE_S3, T_ETH_ELITE, T_INTERNET_POE, T_POE_PRO, T_INTERNET_COM];
+        for p in series {
+            assert!(p.untested && p.check().is_ok(), "{}", p.id);
+            assert_eq!((p.ncp, p.uart.protocol, p.uart.line.baud), (NcpChip::Cc2652, Protocol::Znp, 115_200), "{}", p.id);
+            let pulled_down: &[u8] = if p.host == HostChip::Esp32 { &[2, 4, 12] } else { &[] };
+            for line in [p.control.reset.unwrap(), p.control.boot()] {
+                assert!(!line.active_high, "{}", p.id);
+                assert!(!p.host.strapping_pins().contains(&line.gpio), "{}: GPIO{} is a strap", p.id, line.gpio);
+                assert!(!pulled_down.contains(&line.gpio), "{}: GPIO{} is pulled down at reset", p.id, line.gpio);
+            }
+            assert_eq!(by_id(p.id), Some(&p));
+        }
+        assert_eq!(T_ETH_LITE_S3.ethernet, Ethernet::W5500 { pins: [10, 12, 11, 9, 13, 14] });
+        assert_eq!(T_ETH_ELITE.ethernet, Ethernet::W5500NoReset { pins: [48, 21, 47, 45, 14] });
+        assert!((33..=37).all(|g| T_ETH_LITE_S3.is_reserved(g) && T_ETH_ELITE.is_reserved(g)));
+        // T-Internet-POE: the UZG-01 design's Ethernet and XZG's LilyZig radio
+        // lines, the HMG-01 Plus's; 4 MB, no PSRAM.
+        assert_eq!(T_INTERNET_POE.ethernet, HMG01_PLUS.ethernet);
+        assert_eq!((T_INTERNET_POE.uart.tx, T_INTERNET_POE.uart.rx), (4, 36));
+        assert_eq!(T_INTERNET_POE.control, HMG01_PLUS.control);
+        assert_eq!((T_INTERNET_POE.memory.flash, T_INTERNET_POE.memory.psram), (4 * MIB, 0));
+        // T-POE-Pro and T-Internet-COM: the clock out of GPIO0, which the
+        // host drives (the download strap).
+        for p in [T_POE_PRO, T_INTERNET_COM] {
+            assert!(matches!(p.ethernet, Ethernet::Rmii { clock: RmiiClock::OutGpio0, phy: Phy::Lan8720, phy_addr: 0, .. }), "{}", p.id);
+            assert!(p.straps().any(|s| s == Strap::DownloadMode(0)), "{}", p.id);
+        }
+        assert_eq!(RmiiClock::OutGpio0.pin(), (0, true));
     }
 
     /// The ZBBridge-PR2 is the Thread BR board's design with the UART

@@ -161,6 +161,11 @@ static HEAP: alloc::PreferPsram = alloc::PreferPsram;
 /// The board as running (profile + overrides).
 pub static BOARD: OnceLock<BoardProfile> = OnceLock::new();
 
+/// The image's own profile, without overrides (`board set` checks against
+/// it). Kept here rather than looked up in `hub_core::profile::ALL`, which
+/// would link every board's profile into every image.
+pub static SHIPPED: OnceLock<&'static BoardProfile> = OnceLock::new();
+
 /// The running board.
 pub fn board() -> &'static BoardProfile {
     BOARD.get().expect("board set at boot")
@@ -225,6 +230,7 @@ fn start(profile: &'static BoardProfile) {
     }
     settings::open();
 
+    let _ = SHIPPED.set(profile);
     let mut board = *profile;
     if let Some(o) = settings::get("board") {
         // Escape hatch: the button held at power-up or reset boots with the

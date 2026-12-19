@@ -1,0 +1,55 @@
+#:schema ../../schema/board.schema.json
+# LilyGO T-POE-Pro: ESP32-WROVER-E (16 MB flash, 8 MB PSRAM), LAN8720 with
+# PoE (its 50 MHz clock out of GPIO0, its reset on GPIO5), a CP2104 USB
+# bridge with auto-reset, two isolated RS485 ports, a TFT/touch connector.
+# It has no Zigbee radio. Every free output GPIO is on the TFT connector:
+# the recommended wiring for an external CC2652 module uses it, so no TFT
+# can be fitted with the radio (docs/lilygo-t-eth.md). No image is built
+# for it yet. hub_core::profile::T_POE_PRO.
+schema = 1
+id = "t-poe-pro"
+name = "LilyGO T-POE-Pro"
+vendor = "lilygo"
+model = "T-POE-Pro"
+revisions = ["V3.3"]
+status = "untested"
+sources = [
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series examples/*/utilities.h (060292e3), LILYGO_T_ETH_POE_PRO: LAN8720 at address 0, ETH_CLOCK_GPIO0_OUT, ETH_RESET_PIN 5, MDC 23, MDIO 18; SD MISO 12, MOSI 13, SCLK 14, CS 15; TFT_DC 2; RS485_TX 32, RS485_RX 33",
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series schematic/T_POE_Pro(Final).pdf (499e2918, V3.3): ESP32-WROVER-E, LAN8720A with IO5_RST and the clock out of IO0 through a buffer, CP2104 with DTR/RTS auto-reset, two MAX13487E RS485 ports behind isolators (IO32/IO33), the TFT connector (SPI on IO12/IO13/IO14, TFT_CS IO15, DC IO2, touch CS IO4), IO35 'BAK'",
+  "the radio's wiring is the hub's recommendation (the TFT connector's lines, without a TFT; RST and BSL off the strapping pins): TX GPIO4 (touch CS) -> module RX, RX GPIO15 (TFT CS; MTDO, pulled up at reset like the module's idle TX) <- module TX, reset GPIO14 (SPI CLK), BSL GPIO13 (SPI MISO/MOSI); 10 kOhm pull-ups to 3V3 on nRESET and DIO_15",
+]
+
+[host]
+chip = "esp32"
+package = "ESP32-WROVER-E (ESP32-D0WD-V3)"
+# UART0 on the CP2104 (USB-C), with DTR/RTS auto-reset.
+console = "uart0"
+flash = { size_mb = 16, mode = "dio", freq_mhz = 40 }
+psram = { size_mb = 8, mode = "quad", pins = { cs = 16, clk = 17 }, usable = true }
+layout = "safeboot-16mb"
+
+[ncp]
+chip = "cc2652"
+part = "external CC2652 module (CC2652P, CC2652P7, CC2652R, CC2652RB) with a Z-Stack 3.x.0 ZNP coordinator"
+reset = { gpio = 14, active = "low", pulse_ms = 100 }
+loader = { kind = "ti-rom", boot = { gpio = 13, active = "low" }, dio = 15, hold_ms = 200 }
+
+[link]
+host_uart = 1
+host = { tx = 4, rx = 15 }
+protocol = "znp"
+line = { baud = 115200, flow = false }
+
+[ethernet]
+kind = "rmii"
+phy = "lan8720"
+mdc = 23
+mdio = 18
+clock = "out-gpio0"
+reset = { gpio = 5, active = "low" }
+phy_addr = 0
+
+[[present]]
+kind = "rs485"
+part = "two MAX13487E ports behind isolators"
+pins = [32, 33]

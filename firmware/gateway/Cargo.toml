@@ -120,6 +120,11 @@ ota = ["hub-app/ota", "hub-web/ota"]
 # ... and its image store (in the files region; with `hubdata`, in the 16 MB
 # table's `hubdata`: `zrh-gw90`).
 ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
+# ESP-IDF's RTL8201 PHY driver for a board profile with `Phy::Rtl8201`
+# (`zrh-teth`, the LilyGO T-ETH-Lite); without it such a board's Ethernet
+# reports ESP_ERR_NOT_SUPPORTED, and the other images do not link the driver
+# (about 1.1 KB).
+phy-rtl8201 = []
 # A TI radio's ROM serial bootloader (CC2652 BSL lines, `ncp bsl` on the
 # console), and the radio's firmware streamed onto it (`ncp/update/*`, the
 # web UI's module for it).

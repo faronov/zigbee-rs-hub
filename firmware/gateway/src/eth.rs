@@ -6,7 +6,9 @@
 //! powered by GPIO16; HMG-01 Plus and AVATTO GW90-TI: LAN8720 at address
 //! 0, its nRST on GPIO5, its 50 MHz clock from the ESP32's APLL out on
 //! GPIO17; eWeLink ZB-GW03: LAN8720 at address 1 powered by GPIO16, its
-//! clock out on GPIO17, as Tasmota and ESPHome power it before the EMAC).
+//! clock out on GPIO17, as Tasmota and ESPHome power it before the EMAC;
+//! LilyGO T-ETH-Lite: RTL8201 at address 0, it and its oscillator (into
+//! GPIO0) powered by GPIO12).
 //!
 //! A power line is switched off and on right before the EMAC starts. A
 //! reset line is pulsed there too (the GW90-TI's vendor firmware does so
@@ -16,8 +18,8 @@
 //! (esp-idf-svc creates the MAC, which starts the clock on GPIO17, before
 //! it installs the driver), so a PHY clocked from the ESP32 never leaves
 //! reset without its clock. Power lines (the Dongle Max's GPIO5, the
-//! SLZB-06's GPIO16: the PHY's oscillator; the ZB-GW03's GPIO16) never go
-//! to ESP-IDF; our own
+//! SLZB-06's GPIO16: the PHY's oscillator; the ZB-GW03's GPIO16; the
+//! T-ETH-Lite's GPIO12) never go to ESP-IDF; our own
 //! writes go through `lines::set_level` (a power line on an unused
 //! in-package PSRAM's chip select falls only with the flash bus idle), and
 //! a reset line there is refused by the profile check (ESP-IDF's pulse is
@@ -25,6 +27,10 @@
 //!
 //! GPIO0 is also the ESP32's download-mode strap. The PHY power line is
 //! driven high only here, after boot, as in SONOFF's ESPHome configuration.
+//! The T-ETH-Lite's power line GPIO12 is the MTDI (flash-voltage) strap:
+//! high only after boot, so it never selects the flash voltage; its pad
+//! keeps the pull-down and never gets a pull-up (`lines::configure_phy_line`,
+//! and `lines::init` pulls it down first at every boot).
 //!
 //! The Ethernet interface gets a higher route priority than the Wi-Fi
 //! station, so it is the default route whenever it has an address.
@@ -54,6 +60,7 @@ pub type RmiiPins = (Gpio19<'static>, Gpio21<'static>, Gpio22<'static>, Gpio25<'
 enum ClockPin {
     In0(Gpio0<'static>),
     Out17(Gpio17<'static>),
+    Out0(Gpio0<'static>),
 }
 
 /// The running driver: the EMAC driver and its interface, joined by
@@ -128,6 +135,7 @@ impl EthParts {
                 let clk = match clock {
                     RmiiClock::InGpio0 => ClockPin::In0(gpio0),
                     RmiiClock::OutGpio17 => ClockPin::Out17(gpio17),
+                    RmiiClock::OutGpio0 => ClockPin::Out0(gpio0),
                 };
                 Some(Self { mac, pins, clk, mdc, mdio, phy_addr, power, reset, phy })
             }
@@ -141,23 +149,33 @@ impl EthParts {
 /// the oscillator to start and the PHY to leave reset (IP101: 10 ms). The
 /// output starts at the idle level (`!first`, latched before the pin
 /// drives), so its only edges are the two written through
-/// `lines::set_level`.
+/// `lines::set_level`. The pad is configured by `lines::configure_phy_line`
+/// (no `gpio_reset_pin`: its pull-up would outlive a reset on MTDI).
 fn toggle(o: &Output, first: bool) {
-    unsafe {
-        let g = i32::from(o.gpio);
-        sys::gpio_reset_pin(g);
-        sys::gpio_set_level(g, o.level(!first).into());
-        sys::gpio_set_direction(g, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
-    }
+    let _ = crate::lines::configure_phy_line(o.gpio, o.level(!first));
     crate::lines::set_level(o.gpio, o.level(first));
     std::thread::sleep(Duration::from_millis(10));
     crate::lines::set_level(o.gpio, o.level(!first));
     std::thread::sleep(Duration::from_millis(20));
 }
 
+/// ESP-IDF's driver for the PHY. The RTL8201's only with the feature
+/// `phy-rtl8201` (`zrh-teth`): the other images do not link it.
+fn chipset(phy: Phy) -> Result<RmiiEthChipset, EspError> {
+    Ok(match phy {
+        Phy::Ip101 => RmiiEthChipset::IP101,
+        Phy::Lan8720 => RmiiEthChipset::LAN87XX,
+        #[cfg(feature = "phy-rtl8201")]
+        Phy::Rtl8201 => RmiiEthChipset::RTL8201,
+        #[cfg(not(feature = "phy-rtl8201"))]
+        Phy::Rtl8201 => return Err(EspError::from_infallible::<{ sys::ESP_ERR_NOT_SUPPORTED }>()),
+    })
+}
+
 /// Power the PHY, reset it and start the EMAC (and ESP-IDF resets the PHY
 /// again once the clock runs: module docs).
 pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, EspError> {
+    let chipset = chipset(parts.phy)?;
     if let Some(p) = &parts.power {
         toggle(p, false);
     }
@@ -179,12 +197,10 @@ pub fn install(parts: EthParts, sys_loop: EspSystemEventLoop) -> Result<Driver, 
             match parts.clk {
                 ClockPin::In0(p) => RmiiClockConfig::Input(p),
                 ClockPin::Out17(p) => RmiiClockConfig::OutputInvertedGpio17(p),
+                ClockPin::Out0(p) => RmiiClockConfig::OutputGpio0(p),
             },
             parts.reset.map(|r| unsafe { AnyOutputPin::steal(r.gpio) }),
-            match parts.phy {
-                Phy::Ip101 => RmiiEthChipset::IP101,
-                Phy::Lan8720 => RmiiEthChipset::LAN87XX,
-            },
+            chipset,
             Some(parts.phy_addr.into()),
             &EthConfiguration::new(),
             sys_loop,

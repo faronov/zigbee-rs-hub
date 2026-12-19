@@ -1,0 +1,28 @@
+[package]
+name = "zrh-tipoe"
+version = "0.7.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub lite edition with the ZNP backend for the LilyGO T-Internet-POE (ESP32-WROOM-32E: 4 MB flash, no PSRAM; LAN8720 Ethernet with PoE; an external CC2652 module with a Z-Stack ZNP coordinator on XZG's LilyZig wiring; untested board profile): zrh-lite-znp on this board's profile"
+publish = false
+
+[[bin]]
+name = "zrh-tipoe"
+harness = false
+test = false
+
+[dependencies]
+# Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
+esp-idf-svc = "=0.54.2"
+hub-core = { workspace = true }
+zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp"] }
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+# zrh-lite-znp's settings (the gateway's, the no-PSRAM profile's, the lite
+# edition's), then this image's name.
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/tipoe/sdkconfig.defaults", "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"]

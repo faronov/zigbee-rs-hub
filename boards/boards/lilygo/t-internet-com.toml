@@ -1,0 +1,59 @@
+#:schema ../../schema/board.schema.json
+# LilyGO T-Internet-COM: ESP32-WROVER (16 MB flash, 8 MB PSRAM), LAN8720
+# (its 50 MHz clock out of GPIO0, its reset on GPIO4), a mini-PCIe slot for
+# an LTE modem, TF card, a WS2812 LED. It has no Zigbee radio. Its 2x15
+# header carries only 3V3, GND and the TF card's four lines (GPIO2, 13, 14,
+# 15): the recommended wiring for an external CC2652 module uses them, so
+# the TF card cannot be used with the radio (docs/lilygo-t-eth.md). No image
+# is built for it yet. hub_core::profile::T_INTERNET_COM.
+schema = 1
+id = "t-internet-com"
+name = "LilyGO T-Internet-COM"
+vendor = "lilygo"
+model = "T-Internet-COM"
+status = "untested"
+sources = [
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series examples/*/utilities.h (060292e3), LILYGO_T_INTER_COM: LAN8720 at address 0, ETH_CLOCK_GPIO0_OUT, ETH_RESET_PIN 4, MDC 23, MDIO 18; SD MISO 2, MOSI 15, SCLK 14, CS 13; modem RX 35, TX 33, PWRKEY 32; RGB LED 12",
+  "Xinyuan-LilyGO/T-Internet-COM Schematic/LAN8720.pdf (f53f1c54): ESP32-WROVER, LAN8720 with its clock buffered from the ESP32, the TF card, the WS2812B, the mini-PCIe modem's UART and reset, the 2x15 header H1 (GND, 3V3, GPIO2/MISO, GPIO13/CS, GPIO14/CLK, GPIO15/MOSI; the other pins not connected)",
+  "the radio's wiring is the hub's recommendation (the header's four GPIOs; RST and BSL off the strapping pins): TX GPIO2 (driven by the ESP32; the module's RX has no pull, so GPIO2 stays low at reset for the ROM loader) -> module RX, RX GPIO15 (MTDO, pulled up at reset like the module's idle TX) <- module TX, reset GPIO14, BSL GPIO13; 10 kOhm pull-ups to 3V3 on nRESET and DIO_15",
+]
+
+[host]
+chip = "esp32"
+package = "ESP32-WROVER"
+console = "uart0"
+flash = { size_mb = 16, mode = "dio", freq_mhz = 40 }
+psram = { size_mb = 8, mode = "quad", pins = { cs = 16, clk = 17 }, usable = true }
+layout = "safeboot-16mb"
+
+[ncp]
+chip = "cc2652"
+part = "external CC2652 module (CC2652P, CC2652P7, CC2652R, CC2652RB) with a Z-Stack 3.x.0 ZNP coordinator"
+reset = { gpio = 14, active = "low", pulse_ms = 100 }
+loader = { kind = "ti-rom", boot = { gpio = 13, active = "low" }, dio = 15, hold_ms = 200 }
+
+[link]
+host_uart = 1
+host = { tx = 2, rx = 15 }
+protocol = "znp"
+line = { baud = 115200, flow = false }
+
+[ethernet]
+kind = "rmii"
+phy = "lan8720"
+mdc = 23
+mdio = 18
+clock = "out-gpio0"
+reset = { gpio = 4, active = "low" }
+phy_addr = 0
+
+[[present]]
+kind = "modem"
+part = "mini-PCIe LTE modem: TX GPIO33, RX GPIO35, PWRKEY GPIO32"
+pins = [32, 33, 35]
+
+[[present]]
+kind = "led"
+part = "WS2812B"
+pins = [12]
+note = "on the MTDI strap: not driven"

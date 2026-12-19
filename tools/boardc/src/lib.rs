@@ -225,12 +225,14 @@ impl Defs {
                 phy: match phy {
                     Phy::Ip101 => hp::Phy::Ip101,
                     Phy::Lan8720 => hp::Phy::Lan8720,
+                    Phy::Rtl8201 => hp::Phy::Rtl8201,
                 },
                 mdc: *mdc,
                 mdio: *mdio,
                 clock: match clock {
                     RmiiClock::InGpio0 => hp::RmiiClock::InGpio0,
                     RmiiClock::OutGpio17 => hp::RmiiClock::OutGpio17,
+                    RmiiClock::OutGpio0 => hp::RmiiClock::OutGpio0,
                 },
                 power: power.as_ref().map(out),
                 reset: reset.as_ref().map(out),
@@ -243,8 +245,13 @@ impl Defs {
                 cs,
                 int,
                 reset,
-            }) => hp::Ethernet::W5500 {
-                pins: [*sclk, *mosi, *miso, *cs, *int, *reset],
+            }) => match reset {
+                Some(reset) => hp::Ethernet::W5500 {
+                    pins: [*sclk, *mosi, *miso, *cs, *int, *reset],
+                },
+                None => hp::Ethernet::W5500NoReset {
+                    pins: [*sclk, *mosi, *miso, *cs, *int],
+                },
             },
         };
         let led_out = |l: &Led| hp::Output {
@@ -741,6 +748,7 @@ pub fn collect_pins(p: &hp::BoardProfile, s: &mut BTreeSet<u8>) {
             s.extend(hp::RMII_DATA_PINS);
         }
         hp::Ethernet::W5500 { pins } => s.extend(pins),
+        hp::Ethernet::W5500NoReset { pins } => s.extend(pins),
     }
     match p.led {
         hp::Led::None => {}
@@ -1032,6 +1040,9 @@ pub fn gen_profiles(defs: &Defs) -> Result<String, String> {
                 rs_opt(&reset, rs_out)
             ),
             hp::Ethernet::W5500 { pins } => format!("Ethernet::W5500 {{ pins: {pins:?} }}"),
+            hp::Ethernet::W5500NoReset { pins } => {
+                format!("Ethernet::W5500NoReset {{ pins: {pins:?} }}")
+            }
         };
         let led = match p.led {
             hp::Led::None => "Led::None".into(),

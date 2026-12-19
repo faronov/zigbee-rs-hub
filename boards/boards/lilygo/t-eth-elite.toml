@@ -1,0 +1,75 @@
+#:schema ../../schema/board.schema.json
+# LilyGO T-ETH-ELite (ESP32-S3): ESP32-S3-WROOM-1 (N16R8: 16 MB flash, 8 MB
+# octal PSRAM), a W5500 on SPI with PoE, TF card, a Raspberry Pi style
+# 40-pin header for LilyGO's LoRa / LTE / GPS shields, BOOT and RESET
+# buttons, a green LED. It has no Zigbee radio: an external CC2652 module
+# (Z-Stack ZNP coordinator) goes on the 40-pin header, in place of a shield,
+# on the hub's recommended wiring (docs/lilygo-t-eth.md). No image is built
+# for it: the hub's gateway firmware drives no W5500 yet.
+# hub_core::profile::T_ETH_ELITE.
+schema = 1
+id = "t-eth-elite"
+name = "LilyGO T-ETH-ELite ESP32-S3"
+vendor = "lilygo"
+model = "T-ETH-ELite"
+revisions = ["2421"]
+status = "untested"
+sources = [
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series examples/*/utilities.h (060292e3), LILYGO_T_ETH_ELITE_ESP32S3: W5500 MISO 47, MOSI 21, SCLK 48, CS 45, INT 14, no reset pin; SPI 9/11/10 with SD_CS 12; I2C 17/18; the shields' LoRa (CS 40, RST 46, IRQ 8, BUSY 16), modem (RX 4, TX 6, DTR 5, RI 1, PWRKEY 3), GPS (39, 42); ADC_BUTTONS 7; LED 38",
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series esphome/lilygo-eth-elite.yaml (060292e3): W5500 clk GPIO48, mosi GPIO21, miso GPIO47, cs GPIO45, interrupt GPIO14",
+  "Xinyuan-LilyGO/LilyGO-T-ETH-Series schematic/T-ETH-ELite.pdf (499e2918, rev 2421): W5500 RST through R11, not fitted; the 40-pin header J1 (odd: 3V3, IO17, IO18, IO2, GND, IO41, IO40, IO42, 3V3, IO11, IO9, IO10, GND, IO8, IO16, IO7, IO6, USB_DN, USB_DP, GND; even: 5V, 5V, GND, TXD0, RXD0, IO1, GND, IO39, IO38, GND, IO12, BOOT, IO3, IO46, GND, IO15, GND, IO5, IO4, IO13); the green LED1 on IO38 through 4.7 kOhm to ground; BOOT (IO0) and EN buttons with 10 kOhm pull-ups",
+  "the radio's wiring is the hub's recommendation (header pins free of the W5500, PSRAM, the TF card, the LED and the buttons, off the strapping pins 0/3/45/46; the shields' lines, unused without a shield): TX GPIO4 (J1 pin 38) -> module RX, RX GPIO13 (J1 pin 40) <- module TX, reset GPIO5 (J1 pin 36), BSL GPIO15 (J1 pin 32); 10 kOhm pull-ups to 3V3 on nRESET and DIO_15",
+]
+
+[host]
+chip = "esp32s3"
+package = "ESP32-S3-WROOM-1 (N16R8)"
+# UART0: TXD0 GPIO43 / RXD0 GPIO44 on J1 pins 8 / 10.
+console = "uart0"
+flash = { size_mb = 16, mode = "dio", freq_mhz = 80 }
+psram = { size_mb = 8, mode = "octal", usable = true }
+layout = "safeboot-16mb"
+
+[ncp]
+chip = "cc2652"
+part = "external CC2652 module (CC2652P, CC2652P7, CC2652R, CC2652RB) with a Z-Stack 3.x.0 ZNP coordinator"
+reset = { gpio = 5, active = "low", pulse_ms = 100 }
+loader = { kind = "ti-rom", boot = { gpio = 15, active = "low" }, dio = 15, hold_ms = 200 }
+
+[link]
+host_uart = 1
+host = { tx = 4, rx = 13 }
+protocol = "znp"
+line = { baud = 115200, flow = false }
+
+# RSTn is not driven (R11 not fitted).
+[ethernet]
+kind = "w5500-spi"
+sclk = 48
+mosi = 21
+miso = 47
+cs = 45
+int = 14
+
+[[leds]]
+role = "status"
+gpio = 38
+active = "high"
+colour = "green"
+
+# BOOT (GPIO0, 10 kOhm pull-up on the board). RESET is the chip's EN.
+[button]
+gpio = 0
+active = "low"
+pull = "board"
+
+[[present]]
+kind = "tf-card"
+bus = "spi"
+pins = [9, 10, 11, 12]
+note = "MISO GPIO9, SCLK GPIO10, MOSI GPIO11, CS GPIO12 (the header's SPI)"
+
+[[present]]
+kind = "button"
+part = "the shields' ADC buttons"
+pins = [7]

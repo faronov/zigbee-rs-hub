@@ -1,5 +1,5 @@
 [English](hardware.md) | **Русский**
-<!-- source: hardware.md sha256:c4cb5a5c8ed7 -->
+<!-- source: hardware.md sha256:7632598c8c7f -->
 
 # Поддерживаемое оборудование
 
@@ -22,6 +22,10 @@
 | HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | классический ESP32 (4 или 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) или NCP zigbee-rs (ZRHP, HMG-01 Plus) | lite-редакция: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: веб-прошивальщик (установка со стиранием) для HMG-01 Plus и GW90-TI; esptool через UART-адаптер для Bridge Pro | экспериментально: HMG-01 Plus запускал `zrh-lite-znp`; есть отчёт (0.7.x): у тестировщика хаб работает на Bridge Pro и GW90-TI, без полной проверки (сбой PSRAM Bridge Pro на 0.6.0 после программного сброса исправлен в #201) ([docs/lite-edition.md](lite-edition.ru.md)) |
 | eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x) или 7.4.x (V1.4, 1.9.x) | `zrh-gw03` (lite-редакция с бэкендом EZSP) | USB (отладочные площадки) | есть отчёт (0.7.x): у тестировщика хаб работает, без полной проверки ([docs/zb-gw03.md](zb-gw03.ru.md)) |
 | Координатор Egony S3-MG21 (V5LAN с ESP32-S3FH4R2 Super Mini) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | EFR32MG21 (Ebyte E104): NCP EmberZNet (EZSP 8–18) с RTS/CTS на 115 200 бод | `zrh-s3-mg21` (бэкенд EZSP, MQTT, Zigbee OTA для передаваемых образов, прошивка радио через его загрузчик Gecko) | USB (CH340C несущей платы): веб-прошивальщик или esptool, для ROM-загрузчика удерживать BOOT | на оборудовании не проверен ([docs/egony-s3-mg21.md](egony-s3-mg21.ru.md)) |
+| LilyGO T-ETH-Lite ESP32 | ESP32-WROVER-E, 16 MB flash, 8 MB quad PSRAM, Ethernet RTL8201 (PoE-модуль по желанию) + Wi-Fi | внешний модуль CC2652: Z-Stack 3.x.0 (ZNP) на 115 200 бод | `zrh-teth` (ZNP-образ lite-редакции с поддержкой PSRAM на 16-мегабайтной safeboot-таблице; собирается в CI, не выпущен) | USB-UART-адаптер на гребёнке (моста USB нет), esptool | на оборудовании не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-eth-lite-esp32)) |
+| LilyGO T-Internet-POE | ESP32-WROOM-32E, 4 MB flash, без PSRAM, Ethernet LAN8720 (PoE) + Wi-Fi | внешний модуль CC2652 (подключение LilyZig из XZG): Z-Stack 3.x.0 (ZNP) | `zrh-tipoe` (`zrh-lite-znp` на её профиле; собирается в CI, не выпущен) | USB-UART-адаптер на разъёме прошивки, esptool | на оборудовании не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-internet-poe)) |
+| LilyGO T-POE-Pro, T-Internet-COM | ESP32-WROVER(-E), 16 MB flash, 8 MB quad PSRAM, Ethernet LAN8720 (такт с GPIO0; PoE у T-POE-Pro) + Wi-Fi | внешний модуль CC2652 на линиях TFT / TF | пока нет (только файлы плат) | | не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-poe-pro)) |
+| LilyGO T-ETH-Lite ESP32-S3, T-ETH-ELite | ESP32-S3-WROOM-1, 16 MB flash, 8 MB octal PSRAM, Ethernet W5500 (PoE) | внешний модуль CC2652 | нет (драйвера W5500 пока нет; только файлы плат) | | не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-eth-lite-esp32-s3)) |
 
 **Радио EmberZNet (EZSP).** Каждый хост EZSP (Linux, Dongle Max, ZB-GW03,
 USB-порт S31, `hubctl`) принимает EmberZNet 6.7 или новее, EZSP от 8 до 18;
@@ -125,7 +129,13 @@ Ethernet: 4 МБ flash, без PSRAM, LAN8720, EFR32MG21 с EmberZNet 6.7.8 на
 S3-MG21 (ESP32-S3FH4R2 Super Mini с 4 МБ flash и 2 МБ quad PSRAM на несущей
 плате Egony V5LAN, только Wi-Fi, EFR32MG21 с NCP EmberZNet; не проверен)
 получает `zrh-s3-mg21` — прошивку шлюза только с бэкендом EZSP на таблице
-safeboot 4 МБ для S3, с MQTT и Zigbee OTA (`docs/egony-s3-mg21.md`). SONOFF Zigbee Bridge
+safeboot 4 МБ для S3, с MQTT и Zigbee OTA (`docs/egony-s3-mg21.md`). LilyGO
+T-ETH-Lite ESP32 (ESP32-WROVER-E с 16 МБ flash и 8 МБ PSRAM, Ethernet RTL8201,
+внешний модуль CC2652 на гребёнках; не проверена) получает `zrh-teth` — ZNP-образ
+`zrh-gw90`, собранный с поддержкой PSRAM, а LilyGO T-Internet-POE (4 МБ, без
+PSRAM, LAN8720) — `zrh-tipoe`, `zrh-lite-znp` на её профиле; оба пока только из
+CI, до выпуска. Остальные платы серии LilyGO T-ETH пока имеют только файлы плат
+без образа (`docs/lilygo-t-eth.md`). SONOFF Zigbee Bridge
 Pro Gen2 (ZBBridge-PR2: ESP32-S3 с 16 МБ flash и 8 МБ octal PSRAM, ESP32-H2,
 только Wi-Fi; экспериментально) получает `tbr-hub`, собранный под его пины,
 `zrh-pr2`, на той же таблице 16 МБ, с NCP zigbee-rs на H2

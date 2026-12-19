@@ -1,5 +1,5 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:b5a60589e202 -->
+<!-- source: README.md sha256:a67ce859bc95 -->
 
 # zigbee-rs-hub
 
@@ -38,6 +38,7 @@ Zigbee2MQTT для Node-RED, ioBroker, openHAB и похожих програм�
 | AVATTO GW90-TI | Веб-прошивальщик, USB | 🟡 Есть отчёты | [инструкция](docs/avatto-gw90.ru.md) |
 | eWeLink ZB-GW03 | USB-UART-адаптер, пайка | 🟡 Есть отчёты | [инструкция](docs/zb-gw03.ru.md) |
 | Egony S3-MG21 | Веб-прошивальщик, USB | ⚪ Не проверено | [инструкция](docs/egony-s3-mg21.ru.md) |
+| Серия LilyGO T-ETH (T-ETH-Lite, T-Internet-POE, T-POE-Pro, T-Internet-COM, T-ETH-ELite) с внешним модулем CC2652 | USB-UART-адаптер, сборка из CI (ещё не выпущена; T-ETH-Lite ESP32 и T-Internet-POE) | ⚪ Не проверено | [инструкция](docs/lilygo-t-eth.ru.md) |
 | Плата Espressif ESP32-S31 | Сборка из исходников | 🧪 Экспериментально | [инструкция](docs/esp32-s31.ru.md) |
 | ПК с Linux, Raspberry Pi, дополнение Home Assistant | Скачать или Docker, плюс USB- или сетевой Zigbee-адаптер | 🔵 В симуляции | [инструкция](docs/linux.ru.md) |
 

@@ -37,6 +37,7 @@ The web interface, shown with demo data.
 | AVATTO GW90-TI | Web flasher, USB | 🟡 Reported | [guide](docs/avatto-gw90.md) |
 | eWeLink ZB-GW03 | USB-UART adapter, soldering | 🟡 Reported | [guide](docs/zb-gw03.md) |
 | Egony S3-MG21 | Web flasher, USB | ⚪ Untested | [guide](docs/egony-s3-mg21.md) |
+| LilyGO T-ETH series (T-ETH-Lite, T-Internet-POE, T-POE-Pro, T-Internet-COM, T-ETH-ELite) + an external CC2652 module | USB-UART adapter, a CI build (not released yet; T-ETH-Lite ESP32 and T-Internet-POE) | ⚪ Untested | [guide](docs/lilygo-t-eth.md) |
 | Espressif ESP32-S31 board | Build from source | 🧪 Experimental | [guide](docs/esp32-s31.md) |
 | Linux PC, Raspberry Pi, Home Assistant add-on | Download or Docker, plus a USB or network Zigbee adapter | 🔵 Simulated | [guide](docs/linux.md) |
 

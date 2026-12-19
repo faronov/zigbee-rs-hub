@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # ci.yml: the host Rust jobs (one key) and each ESP image's job.
 RUST = "rust"
-IMAGES = ("tbr", "pr2", "donglem", "slzb06", "lite", "zbbp", "gw90", "gw03", "s3mg21")
+IMAGES = ("tbr", "pr2", "donglem", "slzb06", "lite", "zbbp", "gw90", "gw03", "s3mg21", "teth")
 S31 = "s31hub"
 CI_KEYS = (RUST, *IMAGES, S31)
 ALL = frozenset((RUST, *IMAGES))
@@ -69,12 +69,19 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     # One image's own crate (its sdkconfig, sources, build script).
     (("firmware/donglem/**",), frozenset({"donglem"})),
     (("firmware/slzb06/**",), frozenset({"slzb06"})),
-    # zrh-gw03's job builds with firmware/lite's files too.
+    # The lite edition's settings: in the sdkconfig list of every lite image's
+    # crate (tools/test_ci_changes.py checks each job against its crates' lists).
+    (("firmware/lite/sdkconfig.defaults",), frozenset({"lite", "gw03", "gw90", "teth", "zbbp"})),
+    # zrh-gw03's job builds with firmware/lite's files too; the lite job also
+    # builds zrh-tipoe.
     (("firmware/lite/**", "firmware/lite-znp/**"), frozenset({"lite", "gw03"})),
+    (("firmware/tipoe/**",), frozenset({"lite"})),
     (("firmware/zbbp/**",), frozenset({"zbbp"})),
-    (("firmware/gw90/**",), frozenset({"gw90"})),
+    # zrh-teth's job uses zrh-gw90's partition table.
+    (("firmware/gw90/**",), frozenset({"gw90", "teth"})),
     (("firmware/gw03/**",), frozenset({"gw03"})),
     (("firmware/s3mg21/**",), frozenset({"s3mg21"})),
+    (("firmware/teth/**",), frozenset({"teth"})),
 )
 
 # zrh-s31hub (its own workspace and Cargo.lock): what it is built from, the

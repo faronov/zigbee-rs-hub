@@ -7,7 +7,7 @@ use esp_idf_svc::sys;
 #[cfg(feature = "files")]
 use hub_core::layout::dongle_files;
 use hub_core::layout::{self, Part, Verdict};
-use hub_core::profile::{BoardProfile, HostChip, Strap};
+use hub_core::profile::{BoardProfile, Ethernet, HostChip, Strap};
 use hub_core::resources::Resources;
 
 /// Where the ESP32's VDD_SDIO (flash and PSRAM supply) voltage comes from.
@@ -41,9 +41,17 @@ pub fn vdd_sdio(chip: HostChip) -> SdioVoltage {
 /// The strapping pins the board uses and what protects them.
 pub fn strapping_report(board: &BoardProfile) -> Vec<String> {
     let sdio = vdd_sdio(board.host);
+    let phy_power = match board.ethernet {
+        Ethernet::Rmii { power: Some(o), .. } => Some(o.gpio),
+        _ => None,
+    };
     board
         .straps()
         .map(|s| match s {
+            Strap::FlashVoltage(g) if sdio == SdioVoltage::Strap && phy_power == Some(g) => format!(
+                "GPIO{g} (MTDI) selects the flash/PSRAM voltage at reset (no eFuse override): the Ethernet PHY's \
+                 power, high from the Ethernet start on; it must be low at every reset (docs/lilygo-t-eth.md)"
+            ),
             Strap::FlashVoltage(g) if sdio == SdioVoltage::Strap => format!(
                 "GPIO{g} (MTDI) selects the flash/PSRAM voltage at reset (no eFuse override): driven low from \
                  the first instructions, high only during an NCP bootloader entry"

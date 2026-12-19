@@ -19,6 +19,7 @@ docs/dongle-max.md
 docs/egony-s3-mg21.md
 docs/esp32-s31.md
 docs/hmg01-plus.md
+docs/lilygo-t-eth.md
 docs/lite-edition.md
 docs/linux.md
 docs/no-psram.md
