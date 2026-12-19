@@ -68,6 +68,14 @@ install instructions and the list of merged pull requests. A pre-release
   sensor gets no remote `action` from the client clusters its descriptor
   lists. An RTCGQ01LM that answers no interview request completes from
   zhaquirks' layout.
+- **Devices of one model keep their entity definitions once, also with
+  expressions** (LUMI devices' `action`, `battery`, Tuya datapoints with a
+  `from:`): a definition fetched on demand is decoded again for each
+  device, and its expressions now compare equal when they are the same
+  code of the same definition (its content hash), so the engine keeps one
+  copy per model instead of one per device. The lite benchmark's 30
+  devices of six models take ~2.3 KB less each on the ESP32 (5.7 → 3.4 KB
+  per device, docs/lite-edition.md "Retained RAM per device").
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,
