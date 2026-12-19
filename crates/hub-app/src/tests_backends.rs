@@ -107,7 +107,16 @@ impl SimLink for Zrhp {
     fn requests(&self) -> Vec<ApsRequest> {
         use zigbee_zrhp::codec::{Reader, Wire};
         use zigbee_zrhp::msg::data::{ApsDataRequest, ApsDst as Dst};
-        let raw = self.sim.with(|s| std::mem::take(&mut s.aps));
+        let (raw, zdo) = self.sim.with(|s| (std::mem::take(&mut s.aps), std::mem::take(&mut s.zdo_answers)));
+        let answers = zdo.into_iter().map(|(dst, cluster, payload)| ApsRequest {
+            dst: ApsDst::Nwk(dst),
+            dst_ep: 0,
+            src_ep: 0,
+            profile: 0,
+            cluster,
+            payload,
+            options: TxOptions::default(),
+        });
         raw.iter()
             .filter_map(|p| {
                 let r = ApsDataRequest::read(&mut Reader::new(p)).ok()?;
@@ -122,6 +131,7 @@ impl SimLink for Zrhp {
                     options: TxOptions::default(),
                 })
             })
+            .chain(answers)
             .collect()
     }
 
@@ -212,10 +222,12 @@ impl SimLink for Ezsp {
         let mut seen = self.seen.lock().unwrap();
         self.sim.ncp(|n| {
             // On the air: a sleepy child's once it polled for them.
+            let answers = n.take_zdo_answers();
             let sent = n.delivered();
             let new = sent.get(*seen..).unwrap_or_default();
             *seen = sent.len();
             new.iter()
+                .chain(&answers)
                 .filter_map(|m| match &m.command {
                     Command::SendUnicast { kind, index_or_destination, aps, message, .. } if *kind == OutgoingMessageType::DIRECT => {
                         Some(ApsRequest {
@@ -255,7 +267,7 @@ impl SimLink for Ezsp {
             if let Callback::IncomingMessage { info, .. } = &mut cb {
                 (info.last_hop_lqi, info.last_hop_rssi) = (i.lqi, i.rssi);
             }
-            n.callback(cb);
+            n.receive(cb);
         });
     }
 
@@ -326,10 +338,12 @@ impl SimLink for Znp {
         use hub_znp::types::addr_mode;
         let mut seen = self.seen.lock().unwrap();
         self.sim.ncp(|n| {
+            let answers = n.take_zdo_answers();
             let sent = n.sent();
             let new = sent.get(*seen..).unwrap_or_default();
             *seen = sent.len();
             new.iter()
+                .chain(&answers)
                 .filter(|d| d.mode == addr_mode::NWK || d.mode == addr_mode::IEEE)
                 .map(|d| ApsRequest {
                     dst: ApsDst::Nwk(d.nwk),
@@ -1157,6 +1171,70 @@ fn a_sleepy_devices_poll_sends_its_queued_identify() {
         wait(&format!("{kind:?}: Identify delivered"), || answered.lock().unwrap().iter().any(identify_to_sensor));
         let sent = answered.lock().unwrap().iter().filter(|r| identify_to_sensor(r)).count();
         assert_eq!(sent, 1, "{kind:?}: once");
+        rig.finish();
+    }
+}
+
+const IAS_MOTION: u64 = 0x5A52_5300_0000_0004;
+const IAS_MOTION_NWK: u16 = 0x5A04;
+const IAS_MOTION_ID: &str = "zb:5a52530000000004";
+
+/// A sleepy IAS motion sensor that waits for an unsolicited Zone Enroll
+/// Response (it sends no Zone Enroll Request), as the OSRAM SMART+ Motion
+/// Sensor.
+fn ias_motion() -> SimDevice {
+    SimDevice::new(IAS_MOTION, IAS_MOTION_NWK, LogicalType::EndDevice, false, 0x104E)
+        .endpoint(1, 0x0104, 0x0402, &[0x0000, 0x0001, 0x0003, 0x0500], &[0x0019])
+        .basic("zigbee-rs", "SIM-IAS-MOTION", 3)
+        .attr(1, 0x0500, 0x0000, TypedValue::uint(ZclType::ENUM8, 0))
+        .attr(1, 0x0500, 0x0001, TypedValue::uint(ZclType::ENUM16, 0x000D))
+        .attr(1, 0x0500, 0x0002, TypedValue::uint(ZclType::MAP16, 0))
+}
+
+/// The sensor's broadcast `Match_Desc_req` (HA profile) for the output
+/// cluster `cluster`.
+fn match_desc_req(tsn: u8, cluster: u16) -> ApsIndication {
+    let mut p = vec![tsn, 0xFD, 0xFF, 0x04, 0x01, 0x00, 0x01];
+    p.extend_from_slice(&cluster.to_le_bytes());
+    let mut i = ias_motion().ind(0, 0, 0x0006, p);
+    i.dst_ep = 0;
+    i.broadcast = true;
+    i
+}
+
+/// An IAS zone looks for its CIE (`Match_Desc_req` for an IAS Zone client)
+/// and for a manufacturer cluster, as the OSRAM SMART+ Motion Sensor does
+/// until it is enrolled (it leaves the network when it is not soon after
+/// joining). On every backend the NCP's ZDO server answers the first with
+/// the hub endpoint (the CIE lookup only: no endpoint has the other), the
+/// hub enrolls the zone without being asked, the interview completes and
+/// the zone's alarm becomes the motion entity's state.
+#[test]
+fn an_ias_zone_finds_the_hub_and_is_enrolled() {
+    for &kind in ALL {
+        let mut rig = Rig::new(kind, true);
+        let answered = Arc::new(Mutex::new(Vec::new()));
+        let devs = Arc::new(Mutex::new(vec![ias_motion()]));
+        rig.devices_shared(devs.clone(), answered.clone());
+        let (sid, rx) = session(&rig.app);
+        rig.link.join(IAS_MOTION, IAS_MOTION_NWK);
+        rig.link.indicate(&match_desc_req(0x10, 0xFC46));
+        rig.link.indicate(&match_desc_req(0x11, 0x0500));
+        let match_rsp = |r: &ApsRequest| r.profile == 0 && r.cluster == 0x8006 && r.dst == ApsDst::Nwk(IAS_MOTION_NWK);
+        wait(&format!("{kind:?}: Match_Desc_rsp"), || answered.lock().unwrap().iter().any(match_rsp));
+        let rsps: Vec<Vec<u8>> = answered.lock().unwrap().iter().filter(|r| match_rsp(r)).map(|r| r.payload.clone()).collect();
+        // TSN, SUCCESS, the coordinator, one endpoint: the hub's.
+        assert_eq!(rsps, vec![vec![0x11, 0x00, 0x00, 0x00, 0x01, 0x01]], "{kind:?}");
+        let enrolled = || devs.lock().unwrap()[0].attrs.get(&(1, 0x0500, 0x0000, None)) == Some(&TypedValue::uint(ZclType::ENUM8, 1));
+        wait(&format!("{kind:?}: enrolled"), enrolled);
+        let get = || ok(&call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": IAS_MOTION_ID}))).clone();
+        wait(&format!("{kind:?}: interviewed"), || get()["interview"] == "complete");
+        // Zone Status Change Notification: Alarm1 (ZoneStatus reads it too).
+        devs.lock().unwrap()[0].attrs.insert((1, 0x0500, 0x0002, None), TypedValue::uint(ZclType::MAP16, 1));
+        let n = ias_motion().zcl(1, 0x0500, hub_devices::zcl::FrameType::Cluster, None, 0x40, 0x00, vec![0x01, 0x00, 0x00, 0x01, 0x00, 0x00]);
+        rig.link.indicate(&n);
+        let uid = format!("{IAS_MOTION_ID}:1:motion");
+        wait(&format!("{kind:?}: motion"), || state(&rig.app, sid, &rx, &uid) == json!(true));
         rig.finish();
     }
 }
@@ -2274,11 +2352,16 @@ fn requests_refused_at_once_answer_after_the_input() {
         n.spontaneous_reset(hub_ezsp::ResetCode::WATCHDOG);
     });
     wait("no network", || info(&rig.app, sid, &rx)["ownership"] == "no_network");
+    // Joining is refused before the transport: there is no network (API 1.15).
     let permit_join = json!({"type": "network/permit_join", "duration_s": 30});
-    let r = call(&rig.app, sid, &rx, 1, permit_join.clone());
+    let r = call(&rig.app, sid, &rx, 1, permit_join);
+    assert_eq!((&r["error"]["code"], &r["error"]["reason"]), (&json!("network_not_up"), &json!("no_network")), "{r}");
+    // Closing goes to the transport, which refuses it at once.
+    let command = json!({"type": "network/permit_join", "duration_s": 0});
+    let r = call(&rig.app, sid, &rx, 5, command.clone());
     assert_eq!(r["error"]["code"], "busy", "{r}");
     assert!(r["error"]["message"].as_str().unwrap().contains("not verified"), "{r}");
-    let action = json!({"type": "request", "request": permit_join});
+    let action = json!({"type": "request", "request": command});
     let rule = json!({"id": "pj", "actions": [action, action]});
     ok(&call(&rig.app, sid, &rx, 2, json!({"type": "automations/create", "rule": rule})));
     let c = call(&rig.app, sid, &rx, 3, json!({"type": "automations/run", "automation": "pj"}));

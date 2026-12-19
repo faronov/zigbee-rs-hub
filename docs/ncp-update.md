@@ -19,7 +19,22 @@ on the S3 boards, the H2's ROM loader
 - the radio does not offer `FW_*` (no `NCP_FW_UPDATE`);
 - it is another product, or is built for another board or chip;
 - the staged file is the app, not the in-band update file;
-- the radio has not answered the hub for 30 seconds.
+- the radio has not answered the hub for 30 seconds;
+- the layout changes: the radio's running firmware does not fit its flash
+  (`network/info` `fault` `ncp_layout_mismatch`);
+- the image or its partition table is laid out for more flash than the
+  radio reports (refused on any path). The radio reports its chip's flash,
+  not its running layout's: the 4 MB release image on an 8 or 16 MB H2 or
+  C6 is no layout change and goes over `FW_*` as on a 4 MB one.
+
+A layout change never goes over `FW_*` (it would write into the running
+layout's slot), and through the ROM loader only with the bootloader and the
+partition table staged with the app (the release's merged image, or all its
+parts): an app alone would run under the old partition table and later
+updates would not agree with it. `ncp/update/start` and `ncp/update/online`
+answer `ncp_layout_mismatch` otherwise; a staged partition table must be laid
+out for the app's flash too. The radio's running layout is known only by its
+fault (the hub does not read the radio's partition table before flashing).
 
 A session that is only resynchronising or resuming, or a radio that is
 restarting, is waited for (up to 30 seconds). The web UI asks for `zrhp`
@@ -124,7 +139,7 @@ If something fails:
 
 | Request | Fields | Result |
 |---|---|---|
-| `ncp/update/status` | | `zrhp`: `supported`, `why_not`, `running`, `release_board`, `job` (`running`, `phase`, `sent`, `total`, `result`: `confirmed`, `rolled_back` or `failed`, `message`, `timings`); `online`: the hub downloads releases itself |
+| `ncp/update/status` | | `release_board`: the zigbee-rs NCP release board whose image fits the radio's flash as it reports it (the Thread BR board's 2 MB H2: `thread-br-h2-ncp-2mb`, from NCP 0.1.11; null with `release_board_why` when this hub knows none for that flash); `zrhp`: `supported`, `why_not`, `running`, `release_board`, `job` (`running`, `phase`, `sent`, `total`, `result`: `confirmed`, `rolled_back` or `failed`, `message`, `timings`); `online`: the hub downloads releases itself |
 | `ncp/update/begin` | `part` `fw_update`, `size`, `sha256`, `release` | as for the app |
 | `ncp/update/chunk`, `ncp/update/end`, `ncp/update/abort` | | as for the app |
 | `ncp/update/start` | `confirm`, `method` (`auto`, `zrhp`, `rom`), `allow_downgrade`, `reinstall`, `force` (no backup when it fails) | `method` taken |

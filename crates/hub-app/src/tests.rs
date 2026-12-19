@@ -612,6 +612,91 @@ fn network_info_and_permit_join_events() {
     r.sim.stop();
 }
 
+/// `network/info` until `ok` holds for it.
+fn info_until(app: &App, sid: u64, rx: &Receiver<String>, ok: impl Fn(&J) -> bool) -> J {
+    let t = std::time::Instant::now();
+    let mut id = 1000;
+    loop {
+        id += 1;
+        let i = call(app, sid, rx, id, json!({"type": "network/info"}));
+        if ok(&i["result"]) {
+            return i["result"].clone();
+        }
+        assert!(t.elapsed() < T, "{i}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn permit_join_without_a_network_says_why_and_what_to_do() {
+    let r = rig(Store::volatile());
+    let app = App::start(r.ncp.clone(), cfg());
+    let (sid, rx) = session(&app);
+    info_until(&app, sid, &rx, |n| n["ownership"] == "no_network");
+    let pj = call(&app, sid, &rx, 1, json!({"type": "network/permit_join", "duration_s": 60}));
+    let e = &pj["error"];
+    assert_eq!((&e["code"], &e["reason"]), (&json!("network_not_up"), &json!("no_network")), "{pj}");
+    assert_eq!(e["message"], "there is no Zigbee network yet");
+    assert!(e["hint"].as_str().unwrap().contains("Create network"), "{pj}");
+    assert!(r.sim.state().requests.iter().all(|(id, _)| *id != ids::NWK_PERMIT_JOIN), "nothing sent");
+    // Closing still goes to the NCP.
+    let pj = call(&app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 0}));
+    assert_eq!(pj["success"], true, "{pj}");
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// The NCP finds its network not up when the hub's facts said it was: the
+/// error says so instead of a raw status.
+#[test]
+fn permit_join_refused_by_the_ncp_as_not_up_is_network_not_up() {
+    let r = rig(Store::volatile());
+    r.ncp.form(hub_ncp::FormRequest::default()).unwrap();
+    let app = App::start(r.ncp.clone(), cfg());
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    // NWK_PERMIT_JOIN answered INVALID_STATE (before: "busy", "ZRHP status 0x05").
+    r.sim.with(|s| s.refusals.push((ids::NWK_PERMIT_JOIN, zigbee_zrhp::types::Status::InvalidState)));
+    let pj = call(&app, sid, &rx, 1, json!({"type": "network/permit_join", "duration_s": 60}));
+    let e = &pj["error"];
+    assert_eq!((&e["code"], &e["reason"]), (&json!("network_not_up"), &json!("not_up")), "{pj}");
+    assert_eq!(e["message"], "the radio says the Zigbee network is not up");
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// A 4 MB NCP image on a 2 MB H2: `network/info.fault`, and every request
+/// that needs the network says so, with the image to install.
+#[test]
+fn a_layout_mismatch_radio_is_reported_and_refuses_with_its_fix() {
+    let r = rig_with(Store::volatile(), |s| s.with(|s| s.layout_mismatch = true));
+    let app = App::start(r.ncp.clone(), cfg());
+    let (sid, rx) = session(&app);
+    let n = info_until(&app, sid, &rx, |n| n["fault"].is_object());
+    let f = &n["fault"];
+    assert_eq!((&f["code"], &f["flash_kib"]), (&json!("ncp_layout_mismatch"), &json!(2048)), "{n}");
+    assert!(f["message"].as_str().unwrap().contains("built for a 4 MB chip but this radio has 2 MB"), "{n}");
+    assert!(f["hint"].as_str().unwrap().contains("Settings › Zigbee radio firmware"), "{n}");
+    for (i, req) in [
+        json!({"type": "network/permit_join", "duration_s": 60}),
+        json!({"type": "network/form"}),
+        json!({"type": "network/reset", "confirm": "RESET"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let a = call(&app, sid, &rx, 10 + i as u64, req.clone());
+        assert_eq!(a["error"]["code"], "ncp_layout_mismatch", "{req}: {a}");
+        assert_eq!(a["error"]["hint"], f["hint"], "{a}");
+    }
+    assert_eq!(r.ncp.store_state().network, None, "nothing stored");
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 #[test]
 fn refused_control_requests_answer_as_before() {
     let r = rig(Store::volatile());
@@ -620,9 +705,9 @@ fn refused_control_requests_answer_as_before() {
     let app = App::start(r.ncp.clone(), cfg());
     assert!(app.wait(T, |s| s.endpoint_registered));
     let (sid, rx) = session(&app);
-    // The result follows the NCP's answer, worded as it always was.
+    // The result follows the NCP's answer: the code as before, its status in words.
     let c = call(&app, sid, &rx, 1, json!({"type": "gp/config", "security_level": 1}));
-    assert_eq!(c["error"], json!({"code": "busy", "message": "ZRHP status 0x04"}), "{c}");
+    assert_eq!(c["error"], json!({"code": "busy", "message": "the radio refused: not supported by this NCP firmware (ZRHP status 0x04)"}), "{c}");
     let c = call(&app, sid, &rx, 2, json!({"type": "gp/config/get"}));
     assert_eq!(c["result"]["security_level"], 0, "{c}");
     // An automation's request action has its result in place.
@@ -632,7 +717,7 @@ fn refused_control_requests_answer_as_before() {
     let c = call(&app, sid, &rx, 4, json!({"type": "automations/run", "automation": "pj"}));
     let a = &c["result"]["trace"]["actions"][0];
     assert_eq!(a["result"], "error", "{c}");
-    assert_eq!(a["error"], json!({"code": "busy", "message": "ZRHP status 0x04"}), "{c}");
+    assert_eq!(a["error"], json!({"code": "busy", "message": "the radio refused: not supported by this NCP firmware (ZRHP status 0x04)"}), "{c}");
     app.shutdown();
     r.ncp.shutdown();
     r.sim.stop();

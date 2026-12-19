@@ -1,5 +1,5 @@
 [English](hardware.md) | **Русский**
-<!-- source: hardware.md sha256:1738a1d39374 -->
+<!-- source: hardware.md sha256:c4cb5a5c8ed7 -->
 
 # Поддерживаемое оборудование
 
@@ -13,7 +13,7 @@
 
 | Оборудование | Хост | Радио / бэкенд | Образ | Установка | Состояние |
 |---|---|---|---|---|---|
-| Плата Espressif Thread BR / Zigbee Gateway, S3 на 8 MB | ESP32-S3, PSRAM quad или octal | ESP32-H2, NCP zigbee-rs / ZRHP | `tbr-hub` 8 MB (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | веб-прошивальщик | выпущен |
+| Плата Espressif Thread BR / Zigbee Gateway, S3 на 8 MB | ESP32-S3, PSRAM quad или octal | ESP32-H2 (флеш 2 МБ или 4 МБ: [образ NCP для каждого](thread-br-board.ru.md#флеш-h2-2-мб-или-4-мб)), NCP zigbee-rs / ZRHP | `tbr-hub` 8 MB (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | веб-прошивальщик | выпущен |
 | та же плата, образец S3 на 4 MB | ESP32-S3, 4 MB flash | то же | `tbr-hub` 4 MB (MQTT, Zigbee OTA для потоковых образов) | веб-прошивальщик | выпущен |
 | Хост Linux (x86_64, aarch64, armv7, mips, mipsel) | ПК, Raspberry Pi, NAS, роутер с OpenWrt, Home Assistant OS | USB-адаптер или TCP-радио: EmberZNet (EZSP 8–18, 6.7 или новее; проверены на оборудовании EZSP 9 и 13), NCP zigbee-rs (ZRHP) или TI Z-Stack 3.x.0 (ZNP, экспериментально) | `zigbee-rs-hub` (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | статический бинарник + systemd, образ контейнера, дополнение Home Assistant ([docs/linux.md](linux.ru.md)) | новое в хабе 0.5.0 (mips, mipsel — по возможности); проверено на симулированных радио (CI, сквозные тесты интеграции) |
 | Espressif ESP32-S31-Function-CoreBoard-1 | ESP32-S31 (RISC-V), 16 MB flash, 16 MB PSRAM, гигабитный Ethernet (RGMII, YT8531) + станция Wi-Fi 6 | собственное радио 802.15.4 в S31: NCP ZRHP zigbee-rs внутри процесса (ядро 1, состояние в PSRAM), хост ZRHP хаба через канал в памяти; или донгл в порту USB-A (NCP zigbee-rs на nRF52840 по CDC-ACM, стик EmberZNet ZBT-1/CP210x с RTS/CTS) | `zrh-s31hub` (ESP-IDF v6.1.1, свой workspace) | USB (артефакт сборки CI) | **bring-up**: на одной плате NCP внутри процесса создал сеть, а роутер подключился, прошёл интервью и был удалён через API консоли; в USB-порту донгл zigbee-rs на nRF52840 вёл спящее конечное устройство, а ZBT-1 (EmberZNet 7.1.1, EZSP 9) прошёл удержание сети, сброс, подключение и интервью спящего конечного устройства и команды из очереди при его poll, сканирования, бэкап с ключами, перезапуск чипа и отключение/подключение; связь Ethernet, веб-интерфейс и API ещё не запускались ([docs/esp32-s31.md](esp32-s31.ru.md)) |

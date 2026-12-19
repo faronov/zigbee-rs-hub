@@ -232,7 +232,7 @@ fn tc_join(nwk: u16, ieee: u64, status: DeviceUpdate, decision: JoinDecision) ->
 // ------------------------------------------------------------ session
 
 /// EZSP 13 (EmberZNet 7.4, the SONOFF Dongle Max image): reset, version
-/// (twice: the host asks for 18 first), configuration before policies,
+/// (twice: the host asks for 19 first), configuration before policies,
 /// endpoints after both, networkInit last; then ownership with the key
 /// ID, `Up` and the network state.
 #[test]
@@ -321,7 +321,7 @@ fn ezsp_13_session_starts_in_order_and_reports_identity_and_capabilities() {
 
 #[test]
 fn every_verified_version_comes_up_and_delivers() {
-    for v in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18] {
+    for v in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19] {
         let mut rig = Rig::new(sim(v));
         rig.next_up();
         let id = rig.submit(unicast(0x1234));
@@ -379,7 +379,7 @@ fn polls(log: &[CoordEvent]) -> Vec<(Option<u64>, u16, bool)> {
 /// waits in the NCP until it polls and is delivered then.
 #[test]
 fn a_sleepy_child_s_polls_are_reported_and_release_its_frames_in_every_version() {
-    for v in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18] {
+    for v in [8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19] {
         let mut rig = Rig::new(with_sleepy_child(v));
         rig.next_up();
         rig.sim.ncp(|n| {
@@ -841,7 +841,7 @@ fn the_node_data_token_says_which_network_is_stored() {
 /// them (EZSP 13+); a blank NCP and one that refuses the value too.
 #[test]
 fn the_gate_learns_the_stored_network_in_every_ezsp_version() {
-    for v in [8, 9, 12, 13, 14, 16, 18] {
+    for v in [8, 9, 12, 13, 14, 16, 18, 19] {
         let mut cfg = SimConfig {
             network_formed: true,
             token_interface: v >= 13,
@@ -1763,7 +1763,7 @@ fn a_kept_tx_power_is_applied_from_the_first_session() {
 /// reset, which gives the image's back (the hub sets it again).
 #[test]
 fn the_manufacturer_code_is_set_until_the_next_reset() {
-    for v in [13, 18] {
+    for v in [13, 18, 19] {
         let mut rig = Rig::new(sim(v));
         rig.next_up();
         assert!(rig.coord().status().caps.unwrap().manufacturer_code);

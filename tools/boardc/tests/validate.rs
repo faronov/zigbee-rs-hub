@@ -1021,3 +1021,31 @@ fn resources_json_is_hub_cores() {
     assert_eq!(lite["app_stack"], r.app_stack);
     assert_eq!(lite["http_stack"], r.http_stack);
 }
+
+#[test]
+fn ncp_flash_variants_name_their_firmware() {
+    let errs = |edit: &dyn Fn(String) -> String| {
+        errors_of(&with_board("espressif/thread-br.toml", edit), "thread-br")
+    };
+    assert!(errs(&|t| t).is_empty());
+    let e = errs(&|t| {
+        t.replace(
+            "firmware_target = \"thread-br-h2-ncp-2mb\"",
+            "firmware_target = \"thread-br-h2-ncp-1mb\"",
+        )
+    });
+    assert!(
+        e.iter()
+            .any(|m| m.contains("not one of its firmware_targets")),
+        "{e:?}"
+    );
+    let e = errs(&|t| {
+        t.replace(
+            "flash_mb = 2\nfirmware_target",
+            "flash_mb = 4\nfirmware_target",
+        )
+    });
+    assert!(e.iter().any(|m| m.contains("4 MB twice")), "{e:?}");
+    let e = errs(&|t| t.replace("[ncp]\n", "[ncp]\nflash_mb = 4\n"));
+    assert!(e.iter().any(|m| m.contains("one size or several")), "{e:?}");
+}

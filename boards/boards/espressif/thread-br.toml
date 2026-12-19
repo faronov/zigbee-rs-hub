@@ -23,13 +23,26 @@ flash = { size_mb = 8, mode = "dio", freq_mhz = 80 }
 psram = { size_mb = 2, mode = "quad", usable = true }
 layout = "safeboot-8mb"
 
+# The ESP32-H2-MINI-1 comes with 2 MB or 4 MB of flash: the early sample on
+# hwlab has 4 MB, a retail board with an 8 MB S3 has 2 MB. Each needs the NCP
+# image built for its flash (a 4 MB image on 2 MB keeps its Zigbee stack
+# off: layout mismatch); the hub reads the size from SYS_GET_INFO.
 [ncp]
 chip = "esp32h2"
-part = "ESP32-H2-MINI-1 (H4S, 4 MB)"
-flash_mb = 4
-firmware_targets = ["thread-br-h2-ncp"]
+part = "ESP32-H2-MINI-1 (2 MB or 4 MB flash)"
+firmware_targets = ["thread-br-h2-ncp", "thread-br-h2-ncp-2mb"]
 reset = { gpio = 7, active = "low", drive = "open-drain", pulse_ms = 20 }
 loader = { kind = "esp-rom", boot = { gpio = 8, active = "low", drive = "open-drain" }, hold_ms = 100 }
+
+[[ncp.flash_variants]]
+flash_mb = 4
+firmware_target = "thread-br-h2-ncp"
+note = "early samples (the hwlab board)"
+
+[[ncp.flash_variants]]
+flash_mb = 2
+firmware_target = "thread-br-h2-ncp-2mb"
+note = "retail boards seen with an 8 MB S3; the image comes with zigbee-rs NCP 0.1.11"
 
 [link]
 host_uart = 1

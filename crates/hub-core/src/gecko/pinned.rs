@@ -13,7 +13,11 @@
 //! 1.9.x CoolKit's 7.4.x) has an entry per bootloader ([`Pinned::fits`]):
 //! the web UI offers the first entry the radio's known bootloader takes, or
 //! the first with a note when its version is unknown; the hub refuses an
-//! entry a known bootloader does not take. The zigbee-rs ZRHP NCP for the Dongle-M is not
+//! entry a known bootloader does not take. Online images come from
+//! raw.githubusercontent.com at a commit, or from a vendor's own server
+//! that lets pages read it ([`VENDOR_HOSTS`]: SONOFF's OTA server for the
+//! Dongle Max), where only the SHA-256 pins the file (a file replaced
+//! there is refused, `verification_failed`). The zigbee-rs ZRHP NCP for the Dongle-M is not
 //! here: its release assets have no CORS-open host the browser can read.
 //!
 //! An entry may be **manual** ([`Pinned::online`] `false`): a GitHub
@@ -58,6 +62,10 @@ pub struct Pinned {
     /// downloads it and uploads the file (module docs).
     pub online: bool,
 }
+
+/// Vendor servers an online entry may name besides
+/// raw.githubusercontent.com (CORS open; checked 2026-12-18).
+pub const VENDOR_HOSTS: &[&str] = &["https://dongle-ota.sonoff.co/"];
 
 /// Every bootloader.
 pub const ANY: ((u8, u8), (u8, u8)) = ((0, 0), (255, 255));
@@ -111,6 +119,24 @@ pub const PINNED: &[Pinned] = &[
         bootloader: ((2, 0), (255, 255)),
         needs: "an SM-011 reflashed with an open Gecko bootloader (2.0 or newer)",
         online: false,
+    },
+    // SONOFF's current NCP for the Dongle Max (its ESP32 firmware 2.x
+    // offers it): EmberZNet 9.1.0, EZSP 19, the 115 200 Bd build (SONOFF
+    // also has 460 800 and 921 600: no RTS/CTS on this board). From
+    // SONOFF's OTA server (`dongle-m-v2/firmwares/release_latest.json`,
+    // CORS open), pinned by its SHA-256: first, the one offered.
+    Pinned {
+        board: "dongle-m",
+        id: "donglem-ezsp-9.1.0",
+        label: "EmberZNet 9.1.0 (SONOFF's NCP for the Dongle Max, EZSP 19, 115 200 Bd)",
+        version: "9.1.0",
+        url: "https://dongle-ota.sonoff.co/dongle-m-v2/firmwares/mg24/zigbee/donglem_mg24_zigbee_stable_9.1.0_115200.gbl",
+        size: 238_888,
+        sha256: "d9fbd26be9790457e08bccc45e1b6d8d7ff1275059ba95be56e7f5ece440bc8c",
+        policy: Policy::mg24_1536k(RADIO.size),
+        bootloader: ANY,
+        needs: "",
+        online: true,
     },
     Pinned {
         board: "dongle-m",

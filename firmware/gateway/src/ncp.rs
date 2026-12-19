@@ -131,7 +131,19 @@ const ATTEMPTS: u32 = 3;
 /// Images known by their SHA-256 (the files of `docs/dongle-max.md`,
 /// "Replacing the MG24 firmware"): named in the status; any image but a
 /// ZRHP NCP application is flashed only with `foreign` too.
-const KNOWN_IMAGES: [(&str, &str); 3] = [
+const KNOWN_IMAGES: [(&str, &str); 6] = [
+    (
+        "d9fbd26be9790457e08bccc45e1b6d8d7ff1275059ba95be56e7f5ece440bc8c",
+        "SONOFF's EmberZNet 9.1.0 NCP for the Dongle-M, 115 200 Bd (donglem_mg24_zigbee_stable_9.1.0_115200.gbl)",
+    ),
+    (
+        "e3cab33e20284b48846d512e55cd9cdda304d82418aadd529e02ddc80404d8b3",
+        "SONOFF's EmberZNet 9.1.0 NCP for the Dongle-M, 460 800 Bd (donglem_mg24_zigbee_stable_9.1.0_460800.gbl)",
+    ),
+    (
+        "985d63ac35b30c0c4bf3294377fb5a4738d9c0b35c5bc602ad732d06af48001c",
+        "SONOFF's EmberZNet 9.1.0 NCP for the Dongle-M, 921 600 Bd (donglem_mg24_zigbee_stable_9.1.0_921600.gbl)",
+    ),
     (
         "44b81c1ecf81032b98d625388ae44c10d7c8a6abd1dcea10b2e2d934d7a311fa",
         "SONOFF's stock EmberZNet 7.4.5 NCP for the Dongle-M (zigbee_ncp_uart_hw_donglem_v7.4.5.gbl)",
