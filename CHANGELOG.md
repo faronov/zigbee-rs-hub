@@ -16,6 +16,12 @@ install instructions and the list of merged pull requests. A pre-release
   restore. Its frames were compared against bellows' and
   zigbee-herdsman's EZSP 19 support (`docs/ezsp-backend.md`, "Versions"),
   and the hub ran on SONOFF's 9.1.0 on a Dongle Max.
+- **Dongle Max: SONOFF's EmberZNet 9.1.0 online.** Settings › Zigbee
+  radio firmware offers SONOFF's current MG24 NCP (9.1.0, EZSP 19,
+  115 200 Bd), downloaded by the browser from SONOFF's OTA server and taken
+  only with its pinned length and SHA-256; SONOFF's 460 800 and 921 600 Bd
+  builds are named when uploaded (`docs/dongle-max.md`, "Online install of
+  SONOFF's EmberZNet").
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,

@@ -1640,7 +1640,9 @@ fn pinned_images_are_taken_only_as_pinned() {
     use super::pinned::{self, PinError};
     for p in pinned::PINNED {
         assert!(crate::profile::by_id(p.board).is_some(), "{}: board {}", p.id, p.board);
-        if p.online {
+        if p.online && pinned::VENDOR_HOSTS.iter().any(|h| p.url.starts_with(h)) {
+            assert!(p.url.ends_with(".gbl"), "{}", p.url);
+        } else if p.online {
             let commit = p.url.strip_prefix("https://raw.githubusercontent.com/").unwrap_or_else(|| panic!("{}", p.url)).split('/').nth(2);
             assert!(commit.is_some_and(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit())), "{}: not at a commit", p.url);
         } else {
@@ -1700,6 +1702,8 @@ fn pinned_images_follow_the_radios_bootloader() {
     assert_eq!(pinned::for_board("eachen-zb-gw03").next(), Some(coolkit));
     let dongle = pinned::find("dongle-m", "donglem-ezsp-7.4.5").unwrap();
     assert_eq!((dongle.bootloader, dongle.fits(None), dongle.fits(v12)), (ANY, Some(true), Some(true)));
+    // SONOFF's current NCP is the one the Dongle Max is offered.
+    assert_eq!(pinned::for_board("dongle-m").next().map(|p| p.id), Some("donglem-ezsp-9.1.0"));
     for p in pinned::PINNED {
         assert_eq!(p.bootloader == ANY, p.needs.is_empty(), "{}", p.id);
     }

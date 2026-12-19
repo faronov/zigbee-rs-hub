@@ -728,34 +728,45 @@ after a completed flash; when that application is the stored ZRHP image
 
 ### Online install of SONOFF's EmberZNet
 
-**Untested on hardware**: the download and the pinned check. The flash
-after it is the one above, which ran on the lab unit with the same file.
+**On hardware** (2026-12-18, lab unit): SONOFF's 9.1.0 uploaded with
+`online` (the pinned check) and flashed, the hub on EZSP 19 with the kept
+network restored; the browser's download from SONOFF's server is not part
+of that run (the host answers pages with `access-control-allow-origin: *`).
 
 Settings › **Zigbee radio firmware** shows the firmware the MG24 runs
 (`Running`) and, while it runs another EmberZNet or does not answer,
-**Available online** with **Install**. The image is pinned in the hub
+**Available online** with **Install**: the first pinned image, unless it
+runs that version or a newer one. The images are pinned in the hub
 (`hub_core::gecko::pinned`):
 
 | Image | EmberZNet | EZSP | From | Size | SHA-256 |
 |---|---|---|---|---|---|
+| `donglem_mg24_zigbee_stable_9.1.0_115200.gbl` (SONOFF's current NCP, offered by its ESP32 firmware 2.x; offered first) | 9.1.0 | 19 | SONOFF's OTA server (`dongle-ota.sonoff.co`, `dongle-m-v2/firmwares/release_latest.json`) | 238 888 B | `d9fbd26be9790457e08bccc45e1b6d8d7ff1275059ba95be56e7f5ece440bc8c` |
 | `donglem_mg24_zigbee_stable_1.0.0_115200_7.4.5.gbl` (SONOFF's stock NCP, the same bytes as `zigbee_ncp_uart_hw_donglem_v7.4.5.gbl`) | 7.4.5 | 13 | [iHost flasher add-on](https://github.com/iHost-Open-Source-Project/hassio-ihost-sonoff-dongle-flasher/tree/136ab2fe736a1e5e9c880c2334d2c95adf1e2f25/firmware-build) at commit `136ab2fe736a`, through `raw.githubusercontent.com` | 251 808 B | `44b81c1ecf81032b98d625388ae44c10d7c8a6abd1dcea10b2e2d934d7a311fa` |
 
-Your browser downloads the file (the URL names a commit; the host allows
+Your browser downloads the file (the GitHub URL names a commit; SONOFF's
+server serves whatever it has under the name, so only the SHA-256 pins it:
+a file SONOFF replaced is refused, `verification_failed`; both hosts allow
 the page to read it). The page uploads it into the `radio` area with
 `online`: the hub takes the upload only if its length and SHA-256 are the
 pinned ones, then flashes it as above (`foreign`, the network backed up and
-kept first). The GBL's application version says only `1`; the version
-comes from the pin. The offer is hidden while the zigbee-rs NCP runs:
+kept first). The GBLs' application version says only `1`; the version
+comes from the pin. SONOFF's 9.1.0 also comes at 460 800 and 921 600 Bd
+(the same image, its UART rate changed): not pinned, the Dongle Max's UART
+has no RTS/CTS; the hub names them by their SHA-256 when uploaded, and its
+EZSP backend speaks EZSP 19 (`docs/ezsp-backend.md`). The offer is hidden while the zigbee-rs NCP runs:
 going back from it needs the NV clear first
 ([the way back](#the-way-back-to-sonoffs-firmware)).
 
-No other image is offered. The zigbee-rs ZRHP NCP
+No other image is offered (the 7.4.5 entry is the one named when
+uploaded; going back to it is not offered). The zigbee-rs ZRHP NCP
 (`efr32mg24-ncp-sonoff-dongle-m.gbl`) is not online yet: its release
 assets download from `github.com` through a redirect without CORS, so a
 page cannot read them, and the release mirror the page reads has no GBL.
 Upload it as a file (with its release statement it is `verified`).
 The add-on has no newer EmberZNet for the Dongle Max's MG24 (its 7.5
-and 8.0 images are for the Dongle Plus MG24, another board).
+and 8.0 images are for the Dongle Plus MG24, another board); SONOFF's OTA
+server has 9.1.0.
 
 ### Which backend runs
 
@@ -1074,7 +1085,7 @@ stored network (the hub's backend calls it at every session start).
   12); one image at a time (640 KiB), so the way back takes two
   flashes; uploaded images are checked by their structure and write
   ranges and named when known by their SHA-256; only the online install
-  takes a pinned image (`hub_core::gecko::pinned`: SONOFF's 7.4.5), not a
+  takes a pinned image (`hub_core::gecko::pinned`: SONOFF's 9.1.0 and 7.4.5), not a
   per-version allow-list manifest (`coordinator-profiles.md`); the zigbee-rs MG24 NCP
   needs its 38.4 MHz radio (zigbee-rs PR #21) and keeps the IEEE EmberZNet
   used (the custom token, else DEVINFO), with no IEEE override from the
