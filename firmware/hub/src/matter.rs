@@ -75,6 +75,15 @@ impl Store for NvsStore {
             None => nvs.remove(key).map(|_| ()).map_err(|e| e.to_string()),
         }
     }
+
+    /// The stack's namespace (`matter_stack`) erased: no Matter thread
+    /// holds it then (the bridge is off or its stack failed).
+    fn erase_stack(&self) -> Result<(), String> {
+        let p = crate::mode::partition().ok_or("NVS unavailable")?;
+        EspNvs::<NvsDefault>::new(p, KV_NS, true)
+            .and_then(|n| n.erase_all())
+            .map_err(|e| format!("NVS {KV_NS}: {e}"))
+    }
 }
 
 /// The stack's blobs (rs-matter-espidf's store, keys `<hex>`); the

@@ -19,6 +19,8 @@ pub const DEFAULT_DATA_DIR: &str = "/var/lib/zigbee-rs-hub";
 pub const DEFAULT_PORT: u16 = 8080;
 /// How long a serial radio may stay lost before the daemon exits.
 pub const DEFAULT_RADIO_LOSS_S: u64 = 60;
+/// The Matter bridge's default UDP port.
+pub const DEFAULT_MATTER_PORT: u16 = 5540;
 
 pub const USAGE: &str = "\
 usage: zigbee-rs-hub [OPTIONS]
@@ -71,6 +73,13 @@ serial-over-TCP bridge. Every option is also a configuration file key
   --ha-discovery B     announce the hub to Home Assistant (add-on only;
                        default true)
   --catalog-key HEX    an extra trusted catalog signing key (Ed25519, hex)
+  --matter B           the Matter bridge (default true in builds with it):
+                       the hub's devices in Matter controllers; false: no
+                       Matter at all
+  --matter-port N      the Matter bridge's UDP port (default 5540)
+  --matter-interface IF
+                       the interface Matter runs on (default: the host's
+                       best LAN interface)
   --check-config       print the configuration and exit
   --probe              ask the radio what it runs (EZSP, ZRHP, then Z-Stack,
                        as auto; nothing written), print it as JSON (backend,
@@ -240,6 +249,10 @@ pub struct Config {
     pub trusted_proxy: Option<IpAddr>,
     pub ha_discovery: bool,
     pub catalog_key: Option<[u8; 32]>,
+    /// The Matter bridge (builds with `matter`).
+    pub matter: bool,
+    pub matter_port: u16,
+    pub matter_interface: Option<String>,
     pub sim: SimOptions,
     /// `--check-config`.
     pub check: bool,
@@ -271,6 +284,9 @@ impl Default for Config {
             trusted_proxy: None,
             ha_discovery: true,
             catalog_key: None,
+            matter: cfg!(feature = "matter"),
+            matter_port: DEFAULT_MATTER_PORT,
+            matter_interface: None,
             sim: SimOptions::default(),
             check: false,
             probe: false,
@@ -307,6 +323,9 @@ const KEYS: &[&str] = &[
     "trusted_proxy",
     "ha_discovery",
     "catalog_key",
+    "matter",
+    "matter_port",
+    "matter_interface",
 ];
 
 /// A value read from a source, with where it came from (for errors).
@@ -633,6 +652,24 @@ impl Config {
             "catalog_key" => {
                 self.catalog_key = Some(unhex32(v).ok_or_else(|| bad("64 hex digits"))?)
             }
+            "matter" => {
+                // A build without the bridge (MIPS) has it off either way.
+                self.matter =
+                    boolean(v).ok_or_else(|| bad("true or false"))? && cfg!(feature = "matter");
+            }
+            "matter_port" => {
+                self.matter_port = v
+                    .parse()
+                    .ok()
+                    .filter(|p| *p != 0)
+                    .ok_or_else(|| bad("a port 1-65535"))?
+            }
+            "matter_interface" => {
+                if v.len() > 15 || v.contains(['/', ' ']) {
+                    return Err(bad("an interface name (eth0)"));
+                }
+                self.matter_interface = Some(v.to_string());
+            }
             other => return Err(format!("unknown key {other:?} (keys: {})", KEYS.join(", "))),
         }
         Ok(())
@@ -677,10 +714,15 @@ impl Config {
 
     /// The HTTP bind address.
     pub fn bind_addr(&self) -> String {
+        self.bind_addr_on(self.port)
+    }
+
+    /// The bind address `listen` with `port`.
+    pub fn bind_addr_on(&self, port: u16) -> String {
         if self.listen.contains(':') {
-            format!("[{}]:{}", self.listen, self.port)
+            format!("[{}]:{port}", self.listen)
         } else {
-            format!("{}:{}", self.listen, self.port)
+            format!("{}:{port}", self.listen)
         }
     }
 
@@ -696,7 +738,7 @@ impl Config {
             (_, w) => w.to_string(),
         };
         format!(
-            "config file: {}\ndata_dir: {}\nlisten: {}\nradio: {radio}\nbackend: {}\nbaud: {}\nflow: {}\nwrite_chunk: {write_chunk}\nreset: {}\nserial_reopen: {}\nexit_on_radio_loss: {}\ntoken: {}\nlog_level: {}\nota_store_mb: {}\ntrusted_proxy: {}\nha_discovery: {}\n",
+            "config file: {}\ndata_dir: {}\nlisten: {}\nradio: {radio}\nbackend: {}\nbaud: {}\nflow: {}\nwrite_chunk: {write_chunk}\nreset: {}\nserial_reopen: {}\nexit_on_radio_loss: {}\ntoken: {}\nlog_level: {}\nota_store_mb: {}\ntrusted_proxy: {}\nha_discovery: {}\nmatter: {}\n",
             self.file
                 .as_ref()
                 .map_or("none".into(), |p| p.display().to_string()),
@@ -718,6 +760,15 @@ impl Config {
             self.ota_store_mb,
             self.trusted_proxy.map_or("none".into(), |p| p.to_string()),
             self.ha_discovery,
+            match (self.matter, &self.matter_interface) {
+                _ if !cfg!(feature = "matter") => "off (not in this build)".to_string(),
+                (false, _) => "off".to_string(),
+                (true, i) => format!(
+                    "UDP {}, interface {}",
+                    self.matter_port,
+                    i.as_deref().unwrap_or("auto")
+                ),
+            },
         )
     }
 }
@@ -808,6 +859,33 @@ mod tests {
             .unwrap_err()
             .contains("unknown key")
         );
+    }
+
+    #[test]
+    fn matter_keys() {
+        let c = load("--radio sim", &[], None).unwrap();
+        assert_eq!(
+            (c.matter, c.matter_port, c.matter_interface.as_deref()),
+            (cfg!(feature = "matter"), 5540, None)
+        );
+        let json =
+            r#"{"radio": "sim", "matter": false, "matter_port": 5541, "matter_interface": "eth0"}"#;
+        let c = load("--config /o.json", &[], Some(("/o.json", json))).unwrap();
+        assert_eq!(
+            (c.matter, c.matter_port, c.matter_interface.as_deref()),
+            (false, 5541, Some("eth0"))
+        );
+        assert!(c.describe().contains("matter: off"));
+        let c = load(
+            "--radio sim --matter true",
+            &[("ZRH_MATTER_PORT", "5550")],
+            None,
+        )
+        .unwrap();
+        assert_eq!((c.matter, c.matter_port), (cfg!(feature = "matter"), 5550));
+        assert!(load("--radio sim --matter-port 0", &[], None).is_err());
+        assert!(load("--radio sim --matter-interface ../eth0", &[], None).is_err());
+        assert!(load("--radio sim --matter maybe", &[], None).is_err());
     }
 
     #[test]
