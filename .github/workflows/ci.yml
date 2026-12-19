@@ -158,6 +158,11 @@ jobs:
       # Errors fail (a missing pair, header lines, broken links); a stale
       # translation is a warning annotation (docs/TRANSLATING.md).
       - run: python3 tools/docs_i18n_check.py
+      # Changelog fragments (changelog.d/, CONTRIBUTING.md): each one's format;
+      # CHANGELOG.md itself only changes in a release pull request.
+      - run: |
+          python3 -m unittest tools/test_changelog.py
+          python3 tools/changelog.py check
       # The board registry (boards/, tools/boardc, RFC 0001): the compiler's
       # tests, the registry valid (errors fail, warnings are listed), its
       # JSON Schemas and hub-core's profile constants the generated ones.
