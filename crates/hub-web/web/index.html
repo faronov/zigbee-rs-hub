@@ -200,6 +200,9 @@ progress{width:12em}
 <!-- gateway:end -->
 <button class="p" id="gfb">Update</button><span id="gfp" class="mut"></span></div>
 <div class="row acts"><button id="gfc">Check for update</button><span id="gfo" class="mut"></span><button class="p hide" id="gfi">Install</button></div></section>
+<!-- linux:start -->
+<section class="card f-updates"><h2>Updates and downloads</h2><div data-mod="upd"></div></section>
+<!-- linux:end -->
 <section class="card f-ncp_update"><h2 id="gnt">Zigbee radio firmware</h2><dl class="kv" id="gnc"></dl>
 <p class="mut">The network is backed up first. A zigbee-rs radio takes its …-fw-signed.bin over its own link; other files go through its bootloader (the hub restarts).</p>
 <!-- tiup:start -->
@@ -207,7 +210,11 @@ progress{width:12em}
 <!-- tiup:end -->
 <div class="row acts"><input id="gnf" type="file" accept=".gbl,.ota,.bin,.hex"><button id="gnu">Upload</button><button class="d" id="gnb">Flash…</button><button id="gnr" class="hide">Restore network</button><span id="gnp" class="mut"></span></div>
 <div class="row acts"><span id="gnv" class="mut"></span><button class="p hide" id="gnn">Install</button></div>
-<div class="row acts"><span id="gno" class="mut"></span><button class="hide" id="gni">Install from GitHub</button></div></section>
+<div class="row acts"><span id="gno" class="mut"></span><button class="hide" id="gni">Install from GitHub</button>
+<!-- gstore:start -->
+<button class="hide" id="gnw">Back to EmberZNet…</button>
+<!-- gstore:end -->
+</div></section>
 <section class="card"><h2>Hub</h2><dl class="kv" id="ssys"></dl>
 <div class="row acts f-wifi"><input id="wss" placeholder="Wi-Fi SSID" maxlength="32"><input id="wpw" type="password" placeholder="Wi-Fi password"><button id="wb">Save Wi-Fi</button></div>
 <div class="row acts" id="tzr"><label>Time zone <input id="tzn" list="tzl" size="20" placeholder="e.g. Europe/Berlin"></label><button id="tzu">Use this browser's zone</button><datalist id="tzl"></datalist></div>
@@ -926,7 +933,7 @@ const gnAhead=(fw,v)=>{const w=fw.split(" ").find(w=>/^\d+\.\d/.test(w)),a=w?w.s
 // gnPick: [the entry offered, a first entry the bootloader does not take].
 const gnPick=os=>[os.find(x=>x.fits!==false),os[0]&&os[0].fits===false&&os[0]];
 function loadNcp(){if(has("ncp_update"))call("ncp/update/status").then(n=>{gnc=n;const b=n.backend||{},u=n.update||{},i=n.image,j=n.job||{};$("#gnt").textContent="Zigbee radio firmware ("+gnChip()+")";
- const[o,x]=gnPick(n.online||[]),fw=net.ncp&&net.ncp.fw||hub.ncp_fw||"",same=o&&gnAhead(fw,o.version),off=!o||same||/zigbee-rs/.test(fw);
+ const[o,x]=gnPick(n.online||[]),fw=net.ncp&&net.ncp.fw||hub.ncp_fw||"",same=o&&gnAhead(fw,o.version),off=!o||same||/zigbee-rs/.test(fw)&&u.restore!="held";
  $("#gnv").textContent=(x?"This radio's Gecko bootloader (v"+u.bootloader+") does not take "+x.label+": it needs "+x.needs+". ":"")+(o?same?"Up to date: "+o.label:off?"":"Available"+(o.online?" online: ":": ")+o.label+(o.fits==null?" (needs "+o.needs+")":"")+(o.online?"":". Download "+o.url+" and upload it here (its host lets no page download it)"):"");$("#gnn").classList.toggle("hide",off||!o.online||!!j.running);
  const z=n.zrhp,zj=z&&z.job||{},zt=zj.timings||{};
  kv($("#gnc"),[["Backend",b.running&&b.running+" ("+b.why+")"],["NCP",b.found],["Running",o&&(fw||"unknown (the radio does not answer the hub)")],["Stored image",i&&(i.kind=="zrhp"?"zigbee-rs "+i.fw+(i.format=="fw_update"?" (signed)":""):i.kind+(i.app_version?" "+i.app_version:""))+", "+i.size+" B"+(i.known?" ("+i.known+")":"")+", "+(i.authenticity||"unauthenticated")],["Flashing",j.running&&j!=zj&&j.phase+", "+Math.round(j.sent*100/(j.total||1))+" %"],["Last update",u.message],["Network",u.restore&&u.restore!="none"&&u.restore+(u.restore_message?": "+u.restore_message:"")],
@@ -1010,6 +1017,11 @@ const REL="https://faronov.github.io/zigbee-rs/flasher/",verOf=v=>(/\d+\.\d+\.\d
 let rel={};
 // n: the size of the board's updater file (role safeboot) instead of its app.
 function relFind(d,prod,board,n){const p=d.products.find(p=>p.product==prod);for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),f=b&&b.files.find(f=>n?f.role=="safeboot"&&f.size==n:f.role=="app");if(f)return{tag:r.tag,v:r.version,f,url:REL+(f.site||"releases/"+r.tag+"/"+f.name),release:f.statement&&{statement:f.statement,signature:f.statement_signature}}}}
+// gstore:start
+// The MG24's zigbee-rs NCP or its NV clear (ncp/update/status release_images) among a zrhp-ncp release's gecko_images
+// the mirror has (site), with the file's signed statement.
+function relGk(d,id){const p=d.products.find(p=>p.product=="zrhp-ncp");for(const r of p?p.releases:[]){const g=!r.prerelease&&(r.gecko_images||[]).find(g=>g.id==id&&g.site);if(g)return{tag:r.tag,v:r.version,f:g.file,url:REL+g.site,release:g.statement&&{statement:g.statement,signature:g.statement_signature}}}}
+// gstore:end
 // A board's in-band update file in releases.json: downloadable by this browser only where the mirror has it (site).
 function relFw(d,board){const p=d.products.find(p=>p.product=="zrhp-ncp");for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),w=b&&b.fw_update;if(w)return{tag:r.tag,v:r.version,f:w.file,url:w.site&&REL+w.site,release:w.statement&&{statement:w.statement,signature:w.statement_signature}}}}
 const relBytes=o=>fetch(o.url).then(r=>r.arrayBuffer()).then(b=>{if(b.byteLength!=o.f.size)throw Error(o.f.name+": "+b.byteLength+" B, the release says "+o.f.size);return new Uint8Array(b)});
@@ -1017,7 +1029,14 @@ $("#gfc").onclick=e=>busy(e.target,fetch(REL+"releases.json",{cache:"no-store"})
  $("#gfo").textContent=h?(hn?h.tag+" is out (running "+hv+")"+(gfw.method=="usb"?": install it with the web flasher":""):"up to date ("+h.tag+")"):"no release for "+gfw.board;$("#gfi").classList.toggle("hide",!hn||gfw.method=="usb");
  // The image for the radio's flash (ncp/update/status release_board; null: none known, release_board_why).
  const rb=rel.rb=gnc.release_board===undefined?"thread-br-h2-ncp":gnc.release_board,n=rel.ncp=rb&&/H2|C6/.test(gnChip())&&relFind(d,"zrhp-ncp",rb),nv=verOf(gnc.backend&&gnc.backend.found),nn=n&&nv&&newer(n.v,nv);rel.fw=n&&relFw(d,rb);rel.d=d;
- $("#gno").textContent=!rb?gnc.release_board_why:net.fault?net.fault.message:n?(nn?n.tag+" is out (running "+nv+")":"up to date ("+n.tag+")"):"";$("#gni").classList.toggle("hide",!nn&&!(net.fault&&n))})).catch(x=>toast("Releases: "+x.message));
+ $("#gno").textContent=!rb?gnc.release_board_why:net.fault?net.fault.message:n?(nn?n.tag+" is out (running "+nv+")":"up to date ("+n.tag+")"):"";$("#gni").classList.toggle("hide",!nn&&!(net.fault&&n));
+// gstore:start
+ // The MG24: the zigbee-rs NCP replaces EmberZNet or updates itself; from it, the way back starts with the NV clear.
+ const k=gnc.release_images,g=rel.gk=k&&relGk(d,k[0]),fw=net.ncp&&net.ncp.fw||hub.ncp_fw||"",z=/zigbee-rs/.test(fw),gn=g&&(!z||newer(g.v,verOf(fw)));rel.nv=z&&k&&relGk(d,k[1]);
+ if(g){$("#gno").textContent=z?gn?g.tag+" is out (running "+verOf(fw)+")":"up to date ("+g.tag+")":"zigbee-rs NCP "+g.v+" can replace "+(fw||"the radio's firmware")+": the network is backed up and moves with it";$("#gni").classList.toggle("hide",!gn)}
+ $("#gnw").classList.toggle("hide",!rel.nv);
+// gstore:end
+ })).catch(x=>toast("Releases: "+x.message));
 $("#gfi").onclick=e=>{const h=rel.hub;if(h&&confirm("Install "+h.tag+"? "+(gfw.method=="safeboot"?"The hub reboots into its updater, which downloads the signed release and checks it.":"The hub downloads it through this browser and reboots into it.")))
  busy(e.target,gfw.method=="safeboot"?sbRun({for:"online",tag:h.tag}):relBytes(h).then(u=>gfUp(u,h.f.sha256,h.release))).catch(gfErr)};
 // Over the radio's own link when it takes FW_*: the hub downloads the signed file itself (online), else this browser
@@ -1029,7 +1048,15 @@ function relParts(d,board){const p=d&&d.products.find(p=>p.product=="zrhp-ncp");
  const ps=["app","bootloader","partition_table","otadata"].map(role=>{const f=b.files.find(f=>f.role==role);return f&&f.site&&{role,f,url:REL+f.site,release:f.statement&&{statement:f.statement,signature:f.statement_signature}}});return ps.slice(0,3).every(Boolean)?ps.filter(Boolean):null}return null}
 async function gnSet(ps){for(const p of ps){const u=await relBytes(p);await gnUp(u,p.f.sha256,p.role,p.release)}return act("ncp/update/start",{confirm:true,method:"rom"})}
 // hub:end
-$("#gni").onclick=e=>{const n=rel.ncp,w=rel.fw,z=gnc.zrhp&&gnc.zrhp.supported,dl=z&&gnc.online,up=z&&!dl&&w&&w.url&&w.release;if(!n)return;
+// gstore:start
+const gkFlash=(o,foreign)=>relBytes(o).then(u=>gnUp(u,o.f.sha256,void 0,o.release)).then(()=>act("ncp/update/start",{confirm:true,foreign})).then(()=>{toast("Flashing…");loadNcp()});
+$("#gnw").onclick=e=>{const o=rel.nv;if(o&&confirm("Back to SONOFF's EmberZNet, step 1 of 2: erase the zigbee-rs NCP's NV ("+o.f.name+"). The network is backed up and kept; after the restart install SONOFF's EmberZNet here (step 2), which gets it back."))busy(e.target,gkFlash(o,true)).catch(x=>toast(x.message))};
+// gstore:end
+$("#gni").onclick=e=>{
+// gstore:start
+const g=rel.gk;if(g&&!rel.ncp){if(confirm("Download zigbee-rs NCP "+g.tag+" and flash it onto the MG24? The network is backed up first and goes onto the new firmware; the hub restarts on it."))busy(e.target,gkFlash(g,false)).catch(x=>{$("#gnp").textContent="";toast(x.message)});return}
+// gstore:end
+const n=rel.ncp,w=rel.fw,z=gnc.zrhp&&gnc.zrhp.supported,dl=z&&gnc.online,up=z&&!dl&&w&&w.url&&w.release;if(!n)return;
 // hub:start
  if(net.fault){const ps=relParts(rel.d,rel.rb);if(!ps)return toast("Install "+n.tag+" ("+rel.rb+") with the web flasher on the radio's USB port, or upload its …-merged.bin here and Flash…: its partition table changes too");
   if(confirm("Flash "+n.tag+" ("+rel.rb+", with its partition table) onto the "+gnChip()+" through its ROM loader? The hub restarts on the new firmware."))busy(e.target,gnSet(ps).then(()=>{toast("Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)});return}
@@ -1038,6 +1065,10 @@ $("#gni").onclick=e=>{const n=rel.ncp,w=rel.fw,z=gnc.zrhp&&gnc.zrhp.supported,dl
  const go=dl?act("ncp/update/online",{confirm:true,tag:n.tag,method:"zrhp"}):up?relBytes(w).then(u=>gnUp(u,w.f.sha256,"fw_update",w.release)).then(gnStart):relBytes(n).then(u=>gnUp(u,n.f.sha256,void 0,n.release)).then(()=>act("ncp/update/start",{confirm:true,method:"rom"}));
  busy(e.target,go.then(()=>{toast(z?"Updating…":"Flashing…");loadNcp()})).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
 const fwOn=onTab.settings;onTab.settings=()=>{fwOn();if(authed){loadFw();loadNcp()}};
+// linux:start
+// The Linux hub (maintenance feature `updates`): its update settings and its own binary's card (module upd).
+const fwEsp=loadFw;loadFw=()=>has("updates")?ui("upd",1).then(()=>{upLoad();return lxLoad()}).catch(()=>{}):fwEsp();
+// linux:end
 // gateway:start
 // Gateway (Dongle-M): the files partition claim; SONOFF's application in the other slot.
 gfB=n=>({size:n,replace_stock:$("#gfs").checked});

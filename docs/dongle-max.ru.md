@@ -1,5 +1,5 @@
 [English](dongle-max.md) | **Русский**
-<!-- source: dongle-max.md sha256:e79919a578d0 -->
+<!-- source: dongle-max.md sha256:d9a12ee0756b -->
 
 # SONOFF Dongle Max (Dongle-M)
 
@@ -787,12 +787,23 @@ SHA-256, а его бэкенд EZSP говорит на EZSP 19 (`docs/ezsp-bac
 пока работает NCP zigbee-rs: путь обратно от него сначала требует очистки NV
 ([путь назад](#путь-назад-к-прошивке-sonoff)).
 
-Других образов не предлагается (запись 7.4.5 называет его при загрузке;
-возврат к нему не предлагается). NCP ZRHP zigbee-rs
-(`efr32mg24-ncp-sonoff-dongle-m.gbl`) онлайн пока нет: его релизные файлы
-скачиваются с `github.com` через перенаправление без CORS, так что страница
-не может их прочитать, а в зеркале релизов, которое читает страница, GBL нет.
-Загрузите его файлом (с заявлением его релиза он `verified`). Более нового
+Других закреплённых образов не предлагается. **NCP ZRHP zigbee-rs** берётся
+из зеркала релизов zigbee-rs, которое читает страница
+(`faronov.github.io/zigbee-rs/flasher/releases.json`, CORS открыт; релизные
+файлы на `github.com` перенаправляются без CORS): Settings › Firmware ›
+**Check for update** находит самый новый стабильный релиз `zrhp-ncp`, в
+`gecko_images` которого есть NCP для Dongle-M (`ncp/update/status`
+`release_images`: `sonoff-dongle-m-mg24-ncp`, `efr32mg24-nv-clear`) с копией
+в зеркале, и предлагает **Install from GitHub**: пока работает EmberZNet —
+чтобы перейти на него; пока работает NCP zigbee-rs — если он новее. Браузер
+скачивает GBL и загружает его с подписанным заявлением релиза (`verified`,
+иначе отказ), затем идёт прошивка выше (сеть сохраняется в бэкап и
+переносится на новую прошивку). Пока работает NCP zigbee-rs, **Back to
+EmberZNet…** — шаг 1 пути назад: очистка NV из того же релиза (образ
+обслуживания; сеть сохраняется и ждёт, `held`); после перезапуска снова
+предлагается закреплённый EmberZNet (шаг 2), прошивка которого
+восстанавливает сеть. Зеркало перечисляет `gecko_images` начиная с
+faronov/zigbee-rs#123 (NCP zigbee-rs 0.1.11 и новее). Более нового
 EmberZNet для MG24 в Dongle Max в дополнении нет (его образы 7.5 и 8.0 — для
 Dongle Plus MG24, другой платы); на OTA-сервере SONOFF есть 9.1.0.
 
@@ -929,7 +940,7 @@ EmberZNet (`0x0817_6000..0x0817_E000`, 32 KiB), который их там не 
 
 | Запрос | Поля | Результат |
 |---|---|---|
-| `ncp/update/status` | | `online` (закреплённые образы, которые веб-интерфейс устанавливает онлайн: `id`, `label`, `version`, `url`, `size`), `backend` (`setting`, `running`, `found`, `why`, `bootloader`, `probes`, `seen`, `next_boot`, `uart_parked`), `zrhp_guard` (`crashes`, `armed`, `skipped`, `retry_next_boot`), `image` (сохранённый образ: `size`, `sha256`, `crc32`, `kind` `zrhp`/`other`/`maintenance`, `fw`, `build_id`, `app_type`, `app_version`, `program`, `signed`, `known`), `store`, `upload`, `job` (`running`, `phase`, `attempt`, `sent`, `total`, `message`), `update` (сохранённое состояние: `phase` `flashing`/`failed`/`interrupted`/`done`, `message`, `in_bootloader`, `found`, `verified`, `from`, `backup_epid`, `restore` `wanted`/`pending`/`held`/`done`/`failed`/`none`, `restore_message`, `attempts`), `restoring`, `restore_offered`; также в `hub/system` `ncp_update` |
+| `ncp/update/status` | | `online` (закреплённые образы, которые веб-интерфейс устанавливает онлайн: `id`, `label`, `version`, `url`, `size`), `release_images` (id из `gecko_images` релиза zigbee-rs, которые он устанавливает: NCP, очистка NV), `backend` (`setting`, `running`, `found`, `why`, `bootloader`, `probes`, `seen`, `next_boot`, `uart_parked`), `zrhp_guard` (`crashes`, `armed`, `skipped`, `retry_next_boot`), `image` (сохранённый образ: `size`, `sha256`, `crc32`, `kind` `zrhp`/`other`/`maintenance`, `fw`, `build_id`, `app_type`, `app_version`, `program`, `signed`, `known`), `store`, `upload`, `job` (`running`, `phase`, `attempt`, `sent`, `total`, `message`), `update` (сохранённое состояние: `phase` `flashing`/`failed`/`interrupted`/`done`, `message`, `in_bootloader`, `found`, `verified`, `from`, `backup_epid`, `restore` `wanted`/`pending`/`held`/`done`/`failed`/`none`, `restore_message`, `attempts`), `restoring`, `restore_offered`; также в `hub/system` `ncp_update` |
 | `ncp/update/begin` | `size`, `sha256` (hex, необязательно), `online` (необязательно: `id` закреплённого образа; размер должен быть его, а `end` отвергает другой SHA-256: `verification_failed`) | `chunk` (4096), `store`; отклоняется, пока данные хаба в RAM (до занятия область принадлежит SONOFF) |
 | `ncp/update/chunk` | `offset`, `data` (base64, не больше 4096 байт) | `written`; недействительный образ отклоняется (и загрузка прерывается), как только это видно по его байтам |
 | `ncp/update/end` | | образ (как `image` выше) и `note` |

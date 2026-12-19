@@ -80,6 +80,28 @@ serial-over-TCP bridge. Every option is also a configuration file key
   --matter-interface IF
                        the interface Matter runs on (default: the host's
                        best LAN interface)
+updates and downloads (docs/linux.md):
+  --updates-preset P   default, or small-flash (every automatic download off:
+                       catalog_updates false, ota_images stream, ncp_updates
+                       manual); the keys below override it
+  --catalog-updates B  automatic catalog updates (default true; by hand they
+                       stay possible)
+  --ota-images M       store (default: uploaded device images kept in
+                       ota.bin), stream (none kept: Home Assistant serves
+                       them) or off (no device OTA)
+  --ncp-updates M      online (default), manual (uploads only) or off
+  --self-update B      the hub replaces its own binary (default false; not
+                       in a container or for a packaged binary)
+  --self-update-unsigned B
+                       also take an upload without its release statement
+  --self-update-stage-dir DIR
+                       where a new binary waits for the restart when the
+                       binary's file system has no room for two (default /tmp)
+  --space-reserve-kib N
+                       free space kept on the data directory's (and the
+                       binary's) file system: N KiB (default 1024) or
+  --space-reserve-percent N
+                       N % of it (default 5, at most 64 MiB), the larger
   --check-config       print the configuration and exit
   --probe              ask the radio what it runs (EZSP, ZRHP, then Z-Stack,
                        as auto; nothing written), print it as JSON (backend,
@@ -253,6 +275,12 @@ pub struct Config {
     pub matter: bool,
     pub matter_port: u16,
     pub matter_interface: Option<String>,
+    /// What the hub downloads and updates on its own, as configured.
+    pub updates: crate::updates::Configured,
+    /// The hub's own update.
+    pub self_update: crate::selfupdate::Settings,
+    /// Free space kept on the file systems the hub writes to.
+    pub space_reserve: crate::space::Reserve,
     pub sim: SimOptions,
     /// `--check-config`.
     pub check: bool,
@@ -287,6 +315,9 @@ impl Default for Config {
             matter: cfg!(feature = "matter"),
             matter_port: DEFAULT_MATTER_PORT,
             matter_interface: None,
+            updates: Default::default(),
+            self_update: Default::default(),
+            space_reserve: Default::default(),
             sim: SimOptions::default(),
             check: false,
             probe: false,
@@ -326,6 +357,15 @@ const KEYS: &[&str] = &[
     "matter",
     "matter_port",
     "matter_interface",
+    "updates_preset",
+    "catalog_updates",
+    "ota_images",
+    "ncp_updates",
+    "self_update",
+    "self_update_unsigned",
+    "self_update_stage_dir",
+    "space_reserve_kib",
+    "space_reserve_percent",
 ];
 
 /// A value read from a source, with where it came from (for errors).
@@ -534,12 +574,28 @@ impl Config {
         settings.extend(env_settings(env));
         settings.extend(cli.settings);
         let mut serial_port = None;
+        let mut preset = None;
         for s in &settings {
+            if s.key == "updates_preset" && !s.value.trim().is_empty() {
+                preset = Some(
+                    crate::updates::Policy::preset(s.value.trim()).ok_or_else(|| {
+                        format!("{}: updates_preset: default or small-flash", s.from)
+                    })?,
+                );
+                continue;
+            }
             cfg.set(s, &mut serial_port)
                 .map_err(|e| format!("{}: {e}", s.from))?;
         }
         if cfg.radio.is_none() {
             cfg.radio = serial_port;
+        }
+        // The preset fills what no key set.
+        if let Some(p) = preset {
+            let u = &mut cfg.updates;
+            u.catalog = u.catalog.or(Some(p.catalog));
+            u.ota = u.ota.or(Some(p.ota));
+            u.ncp = u.ncp.or(Some(p.ncp));
         }
         cfg.sim = cli.sim;
         cfg.check = cli.check;
@@ -670,6 +726,39 @@ impl Config {
                 }
                 self.matter_interface = Some(v.to_string());
             }
+            "catalog_updates" => {
+                self.updates.catalog = Some(boolean(v).ok_or_else(|| bad("true or false"))?)
+            }
+            "ota_images" => {
+                self.updates.ota =
+                    Some(crate::updates::Ota::parse(v).ok_or_else(|| bad("store, stream or off"))?)
+            }
+            "ncp_updates" => {
+                self.updates.ncp = Some(
+                    crate::updates::Ncp::parse(v).ok_or_else(|| bad("online, manual or off"))?,
+                )
+            }
+            "self_update" => {
+                self.self_update.enabled = boolean(v).ok_or_else(|| bad("true or false"))?
+            }
+            "self_update_unsigned" => {
+                self.self_update.unsigned = boolean(v).ok_or_else(|| bad("true or false"))?
+            }
+            "self_update_stage_dir" => self.self_update.stage_dir = v.into(),
+            "space_reserve_kib" => {
+                self.space_reserve.kib = v
+                    .parse()
+                    .ok()
+                    .filter(|k| *k <= 1 << 30)
+                    .ok_or_else(|| bad("KiB"))?
+            }
+            "space_reserve_percent" => {
+                self.space_reserve.percent = v
+                    .parse()
+                    .ok()
+                    .filter(|p| *p <= 50)
+                    .ok_or_else(|| bad("0 to 50"))?
+            }
             other => return Err(format!("unknown key {other:?} (keys: {})", KEYS.join(", "))),
         }
         Ok(())
@@ -738,7 +827,7 @@ impl Config {
             (_, w) => w.to_string(),
         };
         format!(
-            "config file: {}\ndata_dir: {}\nlisten: {}\nradio: {radio}\nbackend: {}\nbaud: {}\nflow: {}\nwrite_chunk: {write_chunk}\nreset: {}\nserial_reopen: {}\nexit_on_radio_loss: {}\ntoken: {}\nlog_level: {}\nota_store_mb: {}\ntrusted_proxy: {}\nha_discovery: {}\nmatter: {}\n",
+            "config file: {}\ndata_dir: {}\nlisten: {}\nradio: {radio}\nbackend: {}\nbaud: {}\nflow: {}\nwrite_chunk: {write_chunk}\nreset: {}\nserial_reopen: {}\nexit_on_radio_loss: {}\ntoken: {}\nlog_level: {}\nota_store_mb: {}\ntrusted_proxy: {}\nha_discovery: {}\nmatter: {}\ncatalog_updates: {}\nota_images: {}\nncp_updates: {}\nself_update: {}\nspace_reserve: {} KiB or {} %\n",
             self.file
                 .as_ref()
                 .map_or("none".into(), |p| p.display().to_string()),
@@ -769,8 +858,19 @@ impl Config {
                     i.as_deref().unwrap_or("auto")
                 ),
             },
+            fixed(self.updates.catalog.map(|c| c.to_string())),
+            fixed(self.updates.ota.map(|o| o.as_str().to_string())),
+            fixed(self.updates.ncp.map(|n| n.as_str().to_string())),
+            self.self_update.enabled,
+            self.space_reserve.kib,
+            self.space_reserve.percent,
         )
     }
+}
+
+/// A setting the API may change when the configuration does not set it.
+fn fixed(v: Option<String>) -> String {
+    v.unwrap_or_else(|| "not set (the web UI's setting, else the default)".into())
 }
 
 #[cfg(test)]
@@ -1072,5 +1172,56 @@ mod tests {
         );
         let help = Config::load(&args("--radio sim --help"), &[], |_| Ok(None)).unwrap();
         assert_eq!(help, Err(Early::Help));
+    }
+
+    #[test]
+    fn update_settings_and_the_small_flash_preset() {
+        use crate::updates::{Configured, Ncp, Ota};
+        let c = load("--radio sim", &[], None).unwrap();
+        assert_eq!(c.updates, Configured::default());
+        assert!(!c.self_update.enabled);
+        assert_eq!(c.space_reserve, crate::space::Reserve::default());
+        // The preset fills what the keys leave, whatever their order.
+        let toml = "radio = \"sim\"\nncp_updates = \"off\"\nupdates_preset = \"small-flash\"\nself_update = true\n\
+                    self_update_stage_dir = \"/run/zrh\"\nspace_reserve_kib = 2048\nspace_reserve_percent = 0\n";
+        let c = load("--config /c.toml", &[], Some(("/c.toml", toml))).unwrap();
+        assert_eq!(
+            c.updates,
+            Configured {
+                catalog: Some(false),
+                ota: Some(Ota::Stream),
+                ncp: Some(Ncp::Off)
+            }
+        );
+        assert!(c.self_update.enabled && !c.self_update.unsigned);
+        assert_eq!(c.self_update.stage_dir, Path::new("/run/zrh"));
+        assert_eq!((c.space_reserve.kib, c.space_reserve.percent), (2048, 0));
+        assert!(
+            c.describe().contains("\nota_images: stream\n"),
+            "{}",
+            c.describe()
+        );
+        let c = load(
+            "--radio sim --ota-images off --catalog-updates false",
+            &[("ZRH_NCP_UPDATES", "manual")],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            c.updates,
+            Configured {
+                catalog: Some(false),
+                ota: Some(Ota::Off),
+                ncp: Some(Ncp::Manual)
+            }
+        );
+        for (bad, why) in [
+            ("--ota-images maybe", "store, stream or off"),
+            ("--updates-preset tiny", "default or small-flash"),
+            ("--space-reserve-percent 90", "0 to 50"),
+        ] {
+            let e = load(&format!("--radio sim {bad}"), &[], None).unwrap_err();
+            assert!(e.contains(why), "{bad}: {e}");
+        }
     }
 }

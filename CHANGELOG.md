@@ -91,6 +91,36 @@ install instructions and the list of merged pull requests. A pre-release
   copy per model instead of one per device. The lite benchmark's 30
   devices of six models take ~2.3 KB less each on the ESP32 (5.7 → 3.4 KB
   per device, docs/lite-edition.md "Retained RAM per device").
+- **Dongle Max: the zigbee-rs NCP online.** Settings › Firmware › Check
+  for update offers the newest zigbee-rs ZRHP NCP for the MG24 from the
+  release mirror (signed statement checked by the hub), to replace
+  EmberZNet with the network carried over, or to update it; while it runs,
+  "Back to EmberZNet…" flashes its NV clear, after which the pinned
+  EmberZNet is offered again (`docs/dongle-max.md`).
+- **The Linux hub on a small flash** (OpenWrt): switches for what it
+  downloads and writes on its own, in the configuration or Settings ›
+  Updates and downloads (`updates/get`, `updates/set`): automatic catalog
+  updates (`catalog_updates`), the device OTA image store (`ota_images`:
+  `store`, `stream` with no image file, `off`), the radio's firmware
+  (`ncp_updates`: `online`, `manual`, `off`); `updates_preset =
+  "small-flash"` turns every automatic download off. Before a download or
+  an upload is written (a catalog bank, an OTA image, the hub's binary) the
+  file system must have room for it and a reserve (1 MiB or 5 %, the
+  larger, at most 64 MiB; `space_reserve_kib`, `space_reserve_percent`),
+  else it is refused with the new error `insufficient_space` (needed and
+  available); the previous catalog bank's slot is erased once a new one is
+  active, `ota.bin` deleted when no store is configured. `hub/system` has
+  the data directory's file system (`disk`) and the settings (`updates`).
+  With `self_update = true` a standalone install updates itself
+  (`firmware/check`, `firmware/update`, or an upload with its release
+  statement): the signed manifest and the binary's statement checked with
+  the release keys, no downgrade by default, the binary replaced
+  atomically (the old one kept as `.bak` when there is room), staged in a
+  private directory under `/tmp` when the flash has no room for two, the
+  open file checked again (owner, mode, SHA-256) before it is installed or
+  run, then the hub restarts. Never in
+  a container, the Home Assistant add-on or for a packaged binary
+  ([docs/linux.md](docs/linux.md#updates-and-downloads)).
 - **Report a problem from the web UI**: Settings › Diagnostics › Report a
   problem and a device page's Report device support open GitHub's bug
   report or device support form filled in with what the hub knows (version,

@@ -52,3 +52,20 @@ reset = "none"
 # matter = true
 # matter_port = 5540
 # matter_interface = "eth0"
+
+# Updates and downloads (docs/linux.md, "Updates and downloads"). Set here,
+# a switch is fixed; otherwise Settings › Updates and downloads changes it.
+# small-flash: every automatic download off (an OpenWrt router).
+# updates_preset = "small-flash"
+# catalog_updates = true          # automatic catalog updates
+# ota_images = "store"            # store, stream (Home Assistant serves the image) or off
+# ncp_updates = "online"          # online, manual (uploads only) or off
+# Free space kept on the data directory's and the binary's file system:
+# 1024 KiB or 5 %, whichever is larger (at most 64 MiB).
+# space_reserve_kib = 1024
+# space_reserve_percent = 5
+# The hub replaces its own binary with a signed release (a binary installed
+# by hand, not a package, not in a container); restart by exec, systemd's
+# Restart=on-failure or procd's respawn as the fallback.
+# self_update = false
+# self_update_stage_dir = "/tmp"

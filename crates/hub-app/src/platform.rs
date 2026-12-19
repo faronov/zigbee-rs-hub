@@ -169,6 +169,38 @@ pub trait Platform: Send + Sync {
     fn boot_id(&self) -> Option<u32> {
         None
     }
+
+    /// Room for `bytes` of `what` (a catalog bank, an OTA image) about to
+    /// be written to the hub's storage: `Err` says why not (needed and
+    /// available), and the request or download is refused with
+    /// [`INSUFFICIENT_SPACE`] before anything is written. Platforms whose
+    /// storage is fixed flash regions have nothing to check (the default);
+    /// the Linux hub checks its data directory's file system (feature
+    /// `host-storage`).
+    #[cfg(feature = "host-storage")]
+    fn storage_room(&self, _what: &str, _bytes: u64) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// The error code of a refusal by [`Platform::storage_room`].
+#[cfg(feature = "host-storage")]
+pub const INSUFFICIENT_SPACE: &str = "insufficient_space";
+
+/// [`Platform::storage_room`] of `platform` (none: room) as an API error.
+#[cfg(feature = "host-storage")]
+pub fn storage_room(
+    platform: Option<&std::sync::Arc<dyn Platform>>,
+    what: &str,
+    bytes: u64,
+) -> Result<(), hub_devices::hub::ApiError> {
+    match platform.map(|p| p.storage_room(what, bytes)) {
+        Some(Err(m)) => {
+            log::warn!("{m}");
+            Err(hub_devices::hub::ApiError::new(INSUFFICIENT_SPACE, m))
+        }
+        _ => Ok(()),
+    }
 }
 
 impl std::fmt::Debug for dyn Platform {

@@ -65,8 +65,9 @@ pub const PAGE_BUDGET: usize = 46 * 1024;
 /// diagnostics again from 3 KiB for the crash reports' text, some 1 KiB),
 /// the Zigbee radio card, the install codes (Network), the Health tab, the
 /// TI radio's streamed update (feature `ti-update`), the join workarounds
-/// (Settings), the problem reports (`rep`: Diagnostics, a device page).
-pub const MODULE_BUDGETS: [(&str, usize); 13] = [
+/// (Settings), the problem reports (`rep`: Diagnostics, a device page), the
+/// Linux hub's update settings and own update (`upd`, feature `linux`).
+pub const MODULE_BUDGETS: [(&str, usize); 14] = [
     ("defs", 4 * 1024),
     ("catalog", 5 * 1024),
     ("zcl", 5 * 1024),
@@ -80,6 +81,7 @@ pub const MODULE_BUDGETS: [(&str, usize); 13] = [
     ("held", 1024),
     ("mfr", 1024),
     ("rep", 4 * 1024),
+    ("upd", 2 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -238,6 +240,7 @@ mod tests {
             "ui/held.html" => include_str!("../web/ui/held.html"),
             "ui/mfr.html" => include_str!("../web/ui/mfr.html"),
             "ui/rep.html" => include_str!("../web/ui/rep.html"),
+            "ui/upd.html" => include_str!("../web/ui/upd.html"),
             _ => panic!("no web/{name}"),
         }
         .to_string()
@@ -267,6 +270,7 @@ mod tests {
         ti_update: cfg!(feature = "ti-update"),
         report: cfg!(feature = "report"),
         matter: cfg!(feature = "matter"),
+        linux: cfg!(feature = "linux"),
     };
 
     const PLAIN: Features = Features {
@@ -279,6 +283,7 @@ mod tests {
         ti_update: false,
         report: false,
         matter: false,
+        linux: false,
     };
 
     fn gunzip(gz: &[u8]) -> String {
@@ -361,7 +366,7 @@ mod tests {
     /// sizes. The same for every feature selection: CI runs it once
     /// (`cargo test -p hub-web -- --ignored`), not in each selection's run.
     #[test]
-    #[ignore = "all 162 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
+    #[ignore = "all 163 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
     fn every_variant_fits_its_budgets() {
         let sizes: Vec<(Features, usize, Vec<(&str, usize)>)> = std::thread::scope(|s| {
             let jobs: Vec<_> = Features::all()

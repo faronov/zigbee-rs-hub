@@ -15,8 +15,13 @@ use std::vec::Vec;
 /// `report` (the problem reports' buttons and their module's loader);
 /// `hub` (not `gateway`: the S3 hub, ZBBridge-PR2 and Linux images, whose
 /// zigbee-rs ESP radio can need the whole image set for its flash);
-/// `matter` (Settings › Matter: the Matter bridge's card).
-pub const SECTIONS: [&str; 12] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode", "hx", "tiup", "report", "hub", "matter"];
+/// `matter` (Settings › Matter: the Matter bridge's card); `linux` (the
+/// Linux hub's update settings and own update: the loaders of their module
+/// `upd`);
+/// `gstore` (`gateway` without `tiup`: the radio image stored before it is
+/// flashed, the Dongle Max's MG24: the zigbee-rs NCP from the release
+/// mirror).
+pub const SECTIONS: [&str; 14] = ["advanced", "ota", "store", "stream", "gateway", "dev", "devmode", "hx", "tiup", "report", "hub", "matter", "linux", "gstore"];
 
 /// The page features of a build (the crate's cargo features).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,12 +43,16 @@ pub struct Features {
     /// The Matter bridge's card (the builds with `hub-matter`: the Linux
     /// hub, zrh-pr2-matter; both have `report`).
     pub matter: bool,
+    /// The Linux hub (firmware/linux): its update settings and own update
+    /// (module `upd`).
+    pub linux: bool,
 }
 
 impl Features {
     /// Every distinct combination: `ota_store` implies `ota`, `dev`
     /// implies `advanced`, `ti_update` implies `gateway`; `matter` only
-    /// with `report` (the builds with the bridge have room for both).
+    /// with `report` (the builds with the bridge have room for both);
+    /// `linux` only as the Linux hub builds it.
     #[allow(dead_code)]
     pub fn all() -> Vec<Features> {
         let mut v = Vec::new();
@@ -53,16 +62,19 @@ impl Features {
             for (gateway, ti_update) in [(false, false), (true, false), (true, true)] {
                 for (advanced, dev) in [(false, false), (true, false), (true, true)] {
                     for (ota, ota_store) in [(false, false), (true, false), (true, true)] {
-                        v.push(Features { advanced, ota, ota_store, gateway, dev, health_extras, ti_update, report, matter });
+                        v.push(Features { advanced, ota, ota_store, gateway, dev, health_extras, ti_update, report, matter, linux: false });
                     }
                 }
             }
         }
+        // The Linux hub's (firmware/linux).
+        let linux = Features { advanced: true, ota: true, ota_store: true, health_extras: true, report: true, matter: true, ..Default::default() };
+        v.push(Features { linux: true, ..linux });
         v
     }
 
     /// The sections a build includes.
-    pub fn sections(self) -> [(&'static str, bool); 12] {
+    pub fn sections(self) -> [(&'static str, bool); 14] {
         let ota = self.ota || self.ota_store;
         let advanced = self.advanced || self.dev;
         [
@@ -78,6 +90,8 @@ impl Features {
             ("report", self.report),
             ("hub", !self.gateway),
             ("matter", self.matter),
+            ("linux", self.linux),
+            ("gstore", self.gateway && !self.ti_update),
         ]
     }
 }

@@ -836,7 +836,12 @@ impl Runner {
         };
         status.lock().unwrap().catalog_unavailable = unavailable.clone();
         let (catalog, service): (Box<dyn Catalog>, Option<CatalogService>) = match opened {
-            Some(Ok((mut c, svc))) => {
+            #[allow(unused_mut)]
+            Some(Ok((mut c, mut svc))) => {
+                #[cfg(feature = "host-storage")]
+                {
+                    svc.room = cfg.platform.clone();
+                }
                 // The examples stand in until a bank is installed.
                 stand_in(&mut c, || examples(cfg.builtin_catalog));
                 (Box::new(c), Some(svc))

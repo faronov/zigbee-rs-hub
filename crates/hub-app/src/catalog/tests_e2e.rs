@@ -1163,3 +1163,77 @@ fn an_upload_into_a_held_area_is_busy() {
     r.ncp.shutdown();
     r.sim.stop();
 }
+
+/// The Linux hub's settings: automatic updates off for good, the platform
+/// asked for room before an upload is written, the previous bank's slot
+/// erased once a new bank is active.
+#[cfg(all(feature = "catalog-full", feature = "host-storage"))]
+#[test]
+fn automatic_off_room_and_the_previous_bank_pruned() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    struct Room(AtomicU64);
+    impl crate::Platform for Room {
+        fn random(&self, buf: &mut [u8]) {
+            buf.fill(5);
+        }
+        fn storage_room(&self, what: &str, bytes: u64) -> Result<(), String> {
+            let have = self.0.load(Ordering::Relaxed);
+            if bytes > have { Err(format!("{what}: {bytes} B needed, {have} B available")) } else { Ok(()) }
+        }
+    }
+    let room = Arc::new(Room(AtomicU64::new(3000)));
+    let r = rig(Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap());
+    let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(1 << 20)) as Box<dyn DataFlash>));
+    let setup = CatalogSetup { extra_keys: vec![key().public()], automatic: false, prune: true, ..CatalogSetup::new(flash.clone()) };
+    let platform: Arc<dyn crate::Platform> = room.clone();
+    let app = App::start_with(
+        r.ncp.clone(),
+        crate::AppConfig { builtin_catalog: false, platform: Some(platform), ..cfg() },
+        Some(setup),
+    );
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    let st = call(&app, sid, &rx, 1, json!({"type": "catalog/status"}));
+    assert_eq!(st["result"]["automatic_off"], true, "{st}");
+    assert_eq!((st["result"]["config"]["auto_update"].clone(), st["result"]["config"]["auto_fetch"].clone()), (json!(false), json!(false)));
+    let on = call(&app, sid, &rx, 2, json!({"type": "catalog/config", "auto_update": true}));
+    assert_eq!(on["error"]["code"], "invalid_value", "{on}");
+    assert_eq!(call(&app, sid, &rx, 3, json!({"type": "catalog/config", "auto_fetch": false}))["success"], true);
+
+    let mut id = 10;
+    let gen3 = release_files(3);
+    let m = upload(&app, sid, &rx, &mut id, "manifest", &gen3["manifest.cose"][..], 0, json!({}));
+    assert_eq!(m["success"], true, "{m}");
+    // The bank does not fit: refused at its first chunk, nothing written.
+    let first = &gen3["bank-4m.zdb"][..1024];
+    let no = call(&app, sid, &rx, 100, json!({"type": "catalog/upload_chunk", "target": "bank", "offset": 0,
+        "size": gen3["bank-4m.zdb"].len(), "data": base64::engine::general_purpose::STANDARD.encode(first)}));
+    assert_eq!(no["error"]["code"], "insufficient_space", "{no}");
+    let st = call(&app, sid, &rx, 101, json!({"type": "catalog/status"}));
+    assert!(st["result"]["upload"].is_null(), "{st}");
+
+    room.0.store(u64::MAX, Ordering::Relaxed);
+    let b = upload(&app, sid, &rx, &mut id, "bank", &gen3["bank-4m.zdb"][..], 0, json!({}));
+    assert_eq!(b["result"]["generation"], 3, "{b}");
+    let first_slot = st_slot(&app, sid, &rx, 102);
+    let gen4 = release_files(4);
+    upload(&app, sid, &rx, &mut id, "manifest", &gen4["manifest.cose"][..], 0, json!({}));
+    let b = upload(&app, sid, &rx, &mut id, "bank", &gen4["bank-4m.zdb"][..], 0, json!({}));
+    assert_eq!(b["result"]["generation"], 4, "{b}");
+    assert_ne!(st_slot(&app, sid, &rx, 103), first_slot);
+    // Generation 3's slot is erased.
+    let map = hub_core::layout::HubdataMap::for_size(1 << 20).unwrap();
+    let old = map.bank(first_slot);
+    assert!(flash.lock().unwrap().view(old.offset, old.size).iter().all(|b| *b == 0xFF), "the previous bank stays");
+    app.shutdown();
+}
+
+#[cfg(all(feature = "catalog-full", feature = "host-storage"))]
+fn st_slot(app: &App, sid: u64, rx: &Rx, id: u64) -> u8 {
+    let st = call(app, sid, rx, id, json!({"type": "catalog/status"}));
+    match st["result"]["active_slot"].as_str() {
+        Some("a") => 0,
+        Some("b") => 1,
+        _ => panic!("{st}"),
+    }
+}

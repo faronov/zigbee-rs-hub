@@ -311,6 +311,11 @@ pub fn request<T: ZigbeeTransport>(ota: &mut Ota, engine: &mut Engine<T>, ty: &s
                 max_file_version: fv("max_file_version"),
                 replace: v.get("replace").and_then(J::as_bool).unwrap_or(false),
             };
+            #[cfg(feature = "host-storage")]
+            {
+                ota.store.get()?;
+                crate::platform::storage_room(ota.platform.as_ref(), "the OTA image", size.into())?;
+            }
             let (id, offset) = ota.store.get()?.begin(size, meta, (now / 1000) as u32).map_err(store_err)?;
             Ok(format!("{{\"chunk_max\":{CHUNK_MAX},\"offset\":{offset},\"upload\":{id}}}"))
         }

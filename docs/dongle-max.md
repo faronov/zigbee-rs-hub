@@ -777,12 +777,22 @@ EZSP backend speaks EZSP 19 (`docs/ezsp-backend.md`). The offer is hidden while 
 going back from it needs the NV clear first
 ([the way back](#the-way-back-to-sonoffs-firmware)).
 
-No other image is offered (the 7.4.5 entry is the one named when
-uploaded; going back to it is not offered). The zigbee-rs ZRHP NCP
-(`efr32mg24-ncp-sonoff-dongle-m.gbl`) is not online yet: its release
-assets download from `github.com` through a redirect without CORS, so a
-page cannot read them, and the release mirror the page reads has no GBL.
-Upload it as a file (with its release statement it is `verified`).
+No other pinned image is offered. **The zigbee-rs ZRHP NCP** comes from
+the zigbee-rs release mirror the page reads (`faronov.github.io/zigbee-rs/flasher/releases.json`,
+CORS open; its release assets on `github.com` redirect without CORS): Settings ›
+Firmware › **Check for update** finds the newest stable `zrhp-ncp` release
+whose `gecko_images` hold the Dongle-M's NCP (`ncp/update/status`
+`release_images`: `sonoff-dongle-m-mg24-ncp`, `efr32mg24-nv-clear`) with
+a copy on the mirror, and offers **Install from GitHub**: while EmberZNet
+runs, to switch to it; while the zigbee-rs NCP runs, when it is newer. The
+browser downloads the GBL and uploads it with its signed release
+statement (`verified`, refused otherwise), then the flash above runs (the
+network backed up, kept and restored onto the new firmware). While the
+zigbee-rs NCP runs, **Back to EmberZNet…** is step 1 of the way back: the
+NV clear from the same release (a maintenance image; the network kept and
+`held`); after its restart the pinned EmberZNet is offered again (step 2),
+whose flash restores the network. The mirror lists the `gecko_images`
+since faronov/zigbee-rs#123 (zigbee-rs NCP 0.1.11 and later).
 The add-on has no newer EmberZNet for the Dongle Max's MG24 (its 7.5
 and 8.0 images are for the Dongle Plus MG24, another board); SONOFF's OTA
 server has 9.1.0.
@@ -922,7 +932,7 @@ the MG24 runs EmberZNet again.
 
 | Request | Fields | Result |
 |---|---|---|
-| `ncp/update/status` | | `online` (the pinned images the web UI installs online: `id`, `label`, `version`, `url`, `size`), `backend` (`setting`, `running`, `found`, `why`, `bootloader`, `probes`, `seen`, `next_boot`, `uart_parked`), `zrhp_guard` (`crashes`, `armed`, `skipped`, `retry_next_boot`), `image` (the stored image: `size`, `sha256`, `crc32`, `kind` `zrhp`/`other`/`maintenance`, `fw`, `build_id`, `app_type`, `app_version`, `program`, `signed`, `known`), `store`, `upload`, `job` (`running`, `phase`, `attempt`, `sent`, `total`, `message`), `update` (the stored state: `phase` `flashing`/`failed`/`interrupted`/`done`, `message`, `in_bootloader`, `found`, `verified`, `from`, `backup_epid`, `restore` `wanted`/`pending`/`held`/`done`/`failed`/`none`, `restore_message`, `attempts`), `restoring`, `restore_offered`; also in `hub/system` `ncp_update` |
+| `ncp/update/status` | | `online` (the pinned images the web UI installs online: `id`, `label`, `version`, `url`, `size`), `release_images` (the zigbee-rs release's `gecko_images` ids it installs: the NCP, the NV clear), `backend` (`setting`, `running`, `found`, `why`, `bootloader`, `probes`, `seen`, `next_boot`, `uart_parked`), `zrhp_guard` (`crashes`, `armed`, `skipped`, `retry_next_boot`), `image` (the stored image: `size`, `sha256`, `crc32`, `kind` `zrhp`/`other`/`maintenance`, `fw`, `build_id`, `app_type`, `app_version`, `program`, `signed`, `known`), `store`, `upload`, `job` (`running`, `phase`, `attempt`, `sent`, `total`, `message`), `update` (the stored state: `phase` `flashing`/`failed`/`interrupted`/`done`, `message`, `in_bootloader`, `found`, `verified`, `from`, `backup_epid`, `restore` `wanted`/`pending`/`held`/`done`/`failed`/`none`, `restore_message`, `attempts`), `restoring`, `restore_offered`; also in `hub/system` `ncp_update` |
 | `ncp/update/begin` | `size`, `sha256` (hex, optional), `online` (optional: a pinned image's `id`; the size must be its, and `end` refuses another SHA-256: `verification_failed`) | `chunk` (4096), `store`; refused while the hub's data are in RAM (the area is SONOFF's until the claim) |
 | `ncp/update/chunk` | `offset`, `data` (base64, at most 4096 bytes) | `written`; an invalid image is refused (and the upload aborted) as soon as its bytes show it |
 | `ncp/update/end` | | the image (as `image` above) and a `note` |
