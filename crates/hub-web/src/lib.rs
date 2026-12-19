@@ -745,6 +745,28 @@ eq(pick(gkPlan(undefined,false,o)),[false,false,true,false,false],"no NCP");
         assert!(node(&js, ""), "the radio card's choices");
     }
 
+    /// `ncp/update/status` of a ZRHP hub (TBR, PR2) sends `online` as a
+    /// bool, of an EZSP hub as the pinned images: the radio card's pick
+    /// takes both (a throw leaves the card and the flash progress unrendered).
+    #[test]
+    fn the_radio_card_takes_online_as_a_flag_or_a_list() {
+        let page = include_str!("../web/index.html");
+        let a = page.find("const gnPick=").expect("gnPick");
+        let pick = &page[a..a + page[a..].find('\n').unwrap()];
+        let l = page.find("function loadNcp(){").expect("loadNcp()");
+        let s = l + page[l..].find("const[o,x]=gnPick(").expect("its pick");
+        let call = &page[s..s + page[s..].find("),").unwrap() + 1];
+        let js = format!(
+            "{pick}\nconst t=n=>{{{call};return[o&&o.version,x&&x.version]}};\n{}",
+            r#"
+const eq=(a,b,m)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(m+": "+a+" != "+b)};
+for(const online of [true,false,undefined])eq(t({online}),[undefined,undefined],"online: "+online);
+eq(t({online:[{version:"9.1.0",fits:false},{version:"8.0.2"}]}),["8.0.2","9.1.0"],"list");
+"#
+        );
+        assert!(node(&js, ""), "online as a flag or a list");
+    }
+
     /// The TI radio's image as the page streams it (run in Node when it is
     /// installed): an Intel HEX file's records (extended linear and segment
     /// addresses) at their addresses, 0xFF between them, up to the last
