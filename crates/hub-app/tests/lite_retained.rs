@@ -75,7 +75,7 @@ use zigbee_zrhp::types::Ieee;
 /// amortized over the 30 devices included). Lower them with a change that
 /// saves memory; a change that needs more raises them in its own commit,
 /// with its reason.
-const BASELINE: [(&str, isize, isize); 3] = [("znp", 16_876, 3_255), ("ezsp", 17_898, 3_283), ("zrhp", 25_078, 3_194)];
+const BASELINE: [(&str, isize, isize); 3] = [("znp", 16_876, 2_777), ("ezsp", 17_898, 2_796), ("zrhp", 25_078, 2_711)];
 
 /// Above the baseline by more than 1 % and `slack` fails (threads and
 /// timing move a few allocations: ±50 B per device run to run).

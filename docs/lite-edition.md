@@ -692,11 +692,11 @@ kind of memory at a time, each cut's freed bytes counted:
 | Kind, bytes (32-bit) | ZNP | EZSP | ZRHP | Per device | |
 |---|---:|---:|---:|---:|---|
 | App started (no device) | 16 876 | 17 898 | 25 078 | | fixed |
-| **30 devices, all of it** | 97 639 | 98 505 | 95 829 | **3 194–3 283** | gated |
-| Interview knowledge cache (2 devices) | 1 186 | 1 186 | 1 266 | | budget |
+| **30 devices, all of it** | 83 323 | 83 878 | 81 350 | **2 711–2 795** | gated |
+| Interview knowledge cache (2 devices) | 1 186 | 1 186 | 1 236 | | budget |
 | Diagnostics frames (1 KiB budget) | 1 005 | 1 005 | 1 005 | | budget |
 | Configure results | 1 920 | 1 920 | 1 920 | 64 | |
-| Diagnostics counters | 4 668 | 4 900 | 4 660 | 155–163 | |
+| Diagnostics counters | 4 660 | 4 900 | 4 660 | 155–163 | |
 | Attribute cache | 6 720 | 6 720 | 6 720 | 224 | |
 | Entity states | 4 640 | 4 640 | 4 640 | 154 | text values out of line |
 | Entities | 11 600 | 11 600 | 11 600 | 386 | 40 B each, the value packed in 8 |
@@ -707,24 +707,36 @@ kind of memory at a time, each cut's freed bytes counted:
 | Host store index (`dev/`, `st/`) | 2 325 | 2 325 | 2 257 | 75–77 | the keys as IEEEs |
 | Device shell (`Device`, id, maps, notes) | 14 978 | 14 978 | 14 978 | 499 | |
 | Shared resolutions, dispatch tables | 2 056 | 2 056 | 2 056 | | per model |
-| Shared entity definitions | 31 790 | 31 790 | 31 790 | | per model |
-| Backend, not reached by the cuts | 9 623 | 10 257 | 7 809 | 260–341 | |
+| Shared entity definitions | 17 322 | 17 322 | 17 322 | | per model |
+| Backend, not reached by the cuts | 9 783 | 10 098 | 7 828 | 260–336 | |
 
 So per device: **~2.0–2.1 KB** without the budgets and the definitions,
-38–39 heap blocks; the six models' definitions take **~5.6 KB each**
-(33.8 KB), 1.13 KB per device of this mix. A definition fetched on
+33–34 heap blocks; the six models' definitions take **~3.2 KB each**
+(19.4 KB), 0.65 KB per device of this mix. A definition fetched on
 demand is decoded again for every device it resolves; its entity
 definitions are still kept once per model: expressions made separately
 compare equal when they are the same code of the same definition
-(`Expression::same`, by its content hash). Before that the entity
-definitions with an expression (the LUMI switch's `action`, `battery`,
-`power_outage_count`, the valve's `battery_low`) were kept once per
-device (5 copies each): 102.7 KB for the six models, 5.61–5.69 KB per
-device. A zone's IAS zone ID is a `u16` in the device shell, in
+(`Expression::same`, by its content hash), and an expression keeps its
+definition's constant pool, not the whole decoded definition (its
+matches, white labels). Before that the entity definitions with an
+expression (the LUMI switch's `action`, `battery`, `power_outage_count`,
+the valve's `battery_low`) were kept once per device (5 copies each) and
+each kept its decoded definition: 102.7 KB for the six models, 5.61–5.69
+KB per device. A zone's IAS zone ID is a `u16` in the device shell, in
 bytes its padding had free (the shell is as large as without it): a
 zone keeps no cold part for it (kept there, it cost 296 B per zone,
 1 480 B for the five). The figures and the gate: `BASELINE` in the test (1 % and
 24 B per device over it fail, 1 % and 512 B at the start).
+
+What it means for the caps (an estimate: the ESP32's heap adds about 8 B
+per block, ~0.26 KB per device here): this mix takes ~2.9 KB per device
+on the ESP32 without the budgets (5.7 KB before the savings above), so
+the room at peak of [Device caps](#device-caps) (less the 5.0 KB fixed)
+holds about 23 such devices on `zrh-lite` (Ethernet; 15 on Wi-Fi), 31 on
+`zrh-lite-znp` / `zrh-gw90` (23) and 30 on `zrh-gw03` (22) — fewer than
+the caps (25, 33, 33) for a network of LUMI and Tuya devices like this
+one, more for generic devices (~2.3 KB each). The caps stay until a unit
+is measured with such a network.
 
 Run it (wasmtime 36, the last release with WASI threads; one backend a
 process, the string interner being the process's):
