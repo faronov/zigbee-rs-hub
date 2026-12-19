@@ -4125,7 +4125,7 @@ dependencies = [
 
 [[package]]
 name = "tbr-hub"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "async-io-mini",
  "base64 0.22.1",
@@ -5089,7 +5089,7 @@ dependencies = [
 
 [[package]]
 name = "zigbee-rs-hub"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "async-io",
  "base64 0.22.1",
@@ -5154,7 +5154,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-donglem"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -5220,7 +5220,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-gw03"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -5230,7 +5230,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-gw90"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -5240,7 +5240,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-lite"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -5250,7 +5250,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-lite-znp"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -5260,7 +5260,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-s3-mg21"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -5270,7 +5270,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-safeboot"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "embedded-svc",
  "embuild",
@@ -5283,7 +5283,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-slzb06"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -5293,7 +5293,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-teth"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -5303,7 +5303,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-tipoe"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embuild",
  "esp-idf-svc",
@@ -5313,7 +5313,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-zbbp"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embuild",
  "esp-idf-svc",

@@ -1,5 +1,5 @@
 [English](network-health.md) | **Русский**
-<!-- source: network-health.md sha256:914cb08ee2ad -->
+<!-- source: network-health.md sha256:fab33a9689b2 -->
 
 # Здоровье сети
 

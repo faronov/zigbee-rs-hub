@@ -1,5 +1,5 @@
 [English](release-signing.md) | **Русский**
-<!-- source: release-signing.md sha256:72f10bc1c291 -->
+<!-- source: release-signing.md sha256:1423b22266a9 -->
 
 # Подпись релизов
 
