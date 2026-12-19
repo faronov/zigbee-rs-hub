@@ -62,4 +62,5 @@ Start with the [README](../README.md). This page lists everything else.
 - [EZSP backend](ezsp-backend.md) and [ZNP backend](znp-backend.md)
 - RFCs: [0001 declarative board definitions](rfc/0001-declarative-board-definitions.md),
   [0002 device migration between hubs](rfc/0002-device-migration-between-hubs.md)
+- [Contributing: changelog fragments, registries, merge conflicts](../CONTRIBUTING.md)
 - [Translating the documentation](TRANSLATING.md)

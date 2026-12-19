@@ -1,7 +1,8 @@
 [English](ncp-update.md) | **Русский**
-<!-- source: ncp-update.md sha256:88c672e86ba8 -->
+<!-- source: ncp-update.md sha256:e3b0c44298fc -->
 
 # Обновление радио zigbee-rs по его собственному каналу (`FW_*`)
+<!-- source: #updating-a-zigbee-rs-radio-over-its-own-link-fw_ sha256:3b4968c3bb30 -->
 
 NCP zigbee-rs, который сообщает `NCP_FW_UPDATE` (NCP на ESP32-H2 и
 ESP32-C6), принимает новую прошивку по своему каналу ZRHP. Образ
@@ -46,6 +47,7 @@ ROM-загрузчик H2
 `hubctl serve`.
 
 ## Файл
+<!-- source: #the-file sha256:f09c337b3e63 -->
 
 Файл обновления по каналу из релиза —
 `zrhp-ncp-<board>-<version>-fw-signed.bin` (в манифесте `fw_update.file`,
@@ -79,6 +81,7 @@ ROM-загрузчик H2
    выполняется. У радио, которое не отвечает, сравнивать нечего.
 
 ## Обновление
+<!-- source: #the-update sha256:338de5f12ea5 -->
 
 1. `FW_GET_SLOTS`: отказ, пока радио работает на пробном образе, который
    ещё не подтверждён (его второй слот — цель отката).
@@ -120,6 +123,7 @@ ROM-загрузчик H2
   радио возвращается к прежнему образу, а задача сообщает `rolled_back`.
 
 ## Как пользоваться
+<!-- source: #using-it sha256:7c338da13f25 -->
 
 **Веб-интерфейс, Settings › Zigbee radio firmware.**
 
@@ -169,6 +173,7 @@ ROM-загрузчик H2
 - **`hubctl serve`.** Так же, как хаб на Linux.
 
 ## На железе
+<!-- source: #on-hardware sha256:f4483c1ae758 -->
 
 Измерено с NCP zigbee-rs 0.1.9 и отладочной сборкой 0.1.10 через
 `hubctl serve` и S3 в режиме моста на 921 600 бод, на обеих платах

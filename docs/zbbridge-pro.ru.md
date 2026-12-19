@@ -1,7 +1,8 @@
 [English](zbbridge-pro.md) | **Русский**
-<!-- source: zbbridge-pro.md sha256:0675b72aa5ae -->
+<!-- source: zbbridge-pro.md sha256:e3b0c44298fc -->
 
 # SONOFF Zigbee Bridge Pro: установка lite-редакции
+<!-- source: #sonoff-zigbee-bridge-pro-installing-the-lite-edition sha256:c39691d92aae -->
 
 **Состояние: есть отчёт (0.7.x).** У тестировщика на плате работает хаб
 (`zrh-zbbp` 0.7.x); полной проверки пока нет, поэтому релиз по-прежнему
@@ -38,6 +39,7 @@ PSRAM**, `zrh-zbbp`:
 страница ([hmg01-plus.md](hmg01-plus.ru.md)).
 
 ## Почему отдельный образ
+<!-- source: #why-an-image-of-its-own sha256:06b55d11668d -->
 
 `zrh-lite-znp` для HMG-01 Plus собран без поддержки PSRAM. Планировался один
 образ на обе платы, но так не получается по следующим причинам:
@@ -88,6 +90,7 @@ factory на 896 KiB; у HMG-01 Plus — около 875 KB.
 измеренные размеры для работы без PSRAM.
 
 ## Профиль платы
+<!-- source: #board-profile sha256:7f3634815854 -->
 
 `hub_core::profile::ZBBRIDGE_PRO` (консоль `board`). Шаблон Tasmota (ниже)
 перечисляет компоненты в своём порядке GPIO: позиции 0–5 — GPIO0–5, затем
@@ -132,6 +135,7 @@ GPIO9, 10, 12–27, 6–8, 11 и 32–39. Компонент — это его �
 они игнорируются в этой загрузке. Пины PSRAM там отклоняются.
 
 ## Что понадобится
+<!-- source: #what-you-need sha256:ef1e776d0a16 -->
 
 - **Адаптер USB–UART на 3,3 В**: CH340, CP210x, FTDI или похожий. Консоль
   веб-прошивальщика тоже их видит.
@@ -172,6 +176,7 @@ GPIO9, 10, 12–27, 6–8, 11 и 32–39. Компонент — это его �
 адаптера.
 
 ## 1. Определение и бэкап (ничего не записывается)
+<!-- source: #1-identify-and-back-up-nothing-is-written sha256:b5410726d57c -->
 
 ```sh
 esptool --chip esp32 -p PORT chip-id          # ESP32-D0WD-V3 (revision v3.x)
@@ -192,6 +197,7 @@ Wi-Fi, привязка eWeLink), это личные данные, никому
 путь назад для ESP32.
 
 ## 2. Радио
+<!-- source: #2-the-radio sha256:69a89fbea092 -->
 
 **Собственной прошивкой радио SONOFF пользоваться нельзя.** Она отвечает по
 протоколу MT Z-Stack на 115 200 Бд. В логе Tasmota (#14419) её `SYS_VERSION`
@@ -279,6 +285,7 @@ SONOFF (шаг 4):
 (`NcpNv`), и сеть сохраняет свой канал, PAN ID и ключ.
 
 ## 3. ESP32: lite-редакция хаба
+<!-- source: #3-the-esp32-the-hubs-lite-edition sha256:b817d93f57a4 -->
 
 Через J3 с esptool, GPIO0 в низком уровне при подаче питания перед каждой
 командой:
@@ -330,6 +337,7 @@ Plus) он отклоняет; updater HMG-01 Plus так же отклоняе�
 образ через J3 устанавливает всё заново.
 
 ## 4. Первая загрузка
+<!-- source: #4-first-boot sha256:01c0c84c79a6 -->
 
 Уберите провод GPIO0 **и 3V3 адаптера**, оставьте его RX/TX/GND, подайте
 питание на плату через **micro-USB** (блок 5 В на 1 А или больше) и откройте
@@ -408,8 +416,10 @@ Wi-Fi: выполните `wifi set <ssid> <password>`, или через 30 с 
    `zbbp_psram:` и `SPI SRAM memory test OK`.
 
 ## Известные проблемы
+<!-- source: #known-issues sha256:4cecb6da2e40 -->
 
 ### 0.6.0: PSRAM сбоит после программного сброса
+<!-- source: #060-the-psram-fails-after-a-software-reset sha256:540dc356e4a5 -->
 
 Замечено на экземпляре с `zrh-zbbp` 0.6.0 и его updater 0.1.1. После каждого
 включения питания хаб проходил тест памяти PSRAM от ESP-IDF
@@ -501,6 +511,7 @@ J3, затем переподайте питание на плату. Прило
 0x10000; обновление приложения оставляет updater как есть).
 
 ## Возврат к исходной прошивке
+<!-- source: #back-to-the-original-firmware sha256:5d068a895392 -->
 
 ```sh
 esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 zbbp-esp32-a.bin

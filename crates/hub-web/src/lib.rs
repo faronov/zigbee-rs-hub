@@ -67,21 +67,23 @@ pub const PAGE_BUDGET: usize = 46 * 1024;
 /// TI radio's streamed update (feature `ti-update`), the join workarounds
 /// (Settings), the problem reports (`rep`: Diagnostics, a device page), the
 /// Linux hub's update settings and own update (`upd`, feature `linux`).
-pub const MODULE_BUDGETS: [(&str, usize); 14] = [
-    ("defs", 4 * 1024),
+// Sorted, one entry per line: additions from parallel pull requests merge
+// without conflicts (CONTRIBUTING.md, "Registries and lists").
+pub const MODULE_BUDGETS: &[(&str, usize)] = &[
     ("catalog", 5 * 1024),
-    ("zcl", 5 * 1024),
-    ("ota", 4 * 1024),
-    ("mig", 5 * 1024),
+    ("defs", 4 * 1024),
     ("diag", 4 * 1024),
-    ("radio", 3 * 1024),
-    ("icode", 3 * 1024),
     ("health", 6 * 1024),
-    ("tiup", 2 * 1024),
     ("held", 1024),
+    ("icode", 3 * 1024),
     ("mfr", 1024),
+    ("mig", 5 * 1024),
+    ("ota", 4 * 1024),
+    ("radio", 3 * 1024),
     ("rep", 4 * 1024),
+    ("tiup", 2 * 1024),
     ("upd", 2 * 1024),
+    ("zcl", 5 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant

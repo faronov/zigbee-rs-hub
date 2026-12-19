@@ -1,7 +1,8 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:cc3eb5913efb -->
+<!-- source: README.md sha256:e3b0c44298fc -->
 
 # Цели фаззинга
+<!-- source: #fuzz-targets sha256:d42b82a948e8 -->
 
 Цели [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) (libFuzzer) для
 парсеров, принимающих данные, которые хаб не контролирует: кадры от NCP,
@@ -48,6 +49,7 @@ cargo +nightly-2026-11-01 fuzz run ws_api corpus/ws_api -- -dict=dict/ws_api.dic
 | `device_record` | Снимки устройств (JSON и компактные записи, последние — с проверкой туда-обратно), последние значения, умолчания отчётов, настройки OTA, метка владельца, память watchdog — в том виде, как они читаются из хранилища при старте | флеш-память |
 
 ## Затравки
+<!-- source: #seeds sha256:6de02e1a554e -->
 
 `seeds/<target>/` (коммитятся, небольшие) взяты из кодировщиков крейтов,
 их тестовых векторов и golden-файлов; `examples/seeds.rs` пишет их заново:
@@ -63,6 +65,7 @@ cargo +nightly-2026-11-01 run --manifest-path fuzz/Cargo.toml --example seeds
 libFuzzer (типы и поля API, ключи бэкапа).
 
 ## Сборки
+<!-- source: #builds sha256:aa935c0dc3c5 -->
 
 `cfg(fuzzing)` (его выставляет cargo-fuzz) открывает несколько точек входа,
 которые иначе не публичны (`hub_ezsp::coord::fuzz_restore_plan`,
@@ -78,6 +81,7 @@ export CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1"
 ```
 
 ## CI
+<!-- source: #ci sha256:f73546cfb590 -->
 
 `.github/workflows/fuzz.yml`: на pull requests, затрагивающих парсер, —
 цели, достающие до изменённого кода (`tools/ci-changes.py fuzz`: крейты,

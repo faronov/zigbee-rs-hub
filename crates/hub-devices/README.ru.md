@@ -1,7 +1,8 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:92a9e65923ec -->
+<!-- source: README.md sha256:e3b0c44298fc -->
 
 # hub-devices
+<!-- source: #hub-devices sha256:ce50eae94852 -->
 
 Движок устройств и сущностей zigbee-rs-hub по спецификации
 [`docs/device-support.md`](../../docs/device-support.ru.md): опрос
@@ -14,6 +15,7 @@
 без оборудования.
 
 ## Модули
+<!-- source: #modules sha256:12b7576aa2f8 -->
 
 | Модуль | Содержимое | Раздел спецификации |
 |---|---|---|
@@ -46,6 +48,7 @@
 | `vecmap`, `num` | словари и множества с малым объёмом кода (`hub-vecmap`); перевод десятичного текста в `f64` без парсера из core | — |
 
 ## Граница с бэкендом координатора (`hub-coord`; адаптер: `crates/hub-app`)
+<!-- source: #boundary-to-the-coordinator-backend-hub-coord-adapter-crateshub-app sha256:85ae8e72fd4e -->
 
 Движок никогда не блокируется. Исходящий трафик идёт через
 `ZigbeeTransport::submit(Request)`, который сразу возвращает `RequestId`
@@ -98,6 +101,7 @@
 APS (раздел 13.8; движок отсчитывает 5 с от отправки).
 
 ## zdef: что используется и запросы к API
+<!-- source: #zdef-what-is-used-and-the-api-requests sha256:8043180cb998 -->
 
 Используются: `zdef::load` (каноническое декодирование, проверка,
 верификатор, `requires`), модель, `expr::Vm` с `Host`,
@@ -137,6 +141,7 @@ zigbee-herdsman-converters), и движок загружает определе
 `HubFeatures::v1()`; `fp.manufacturer`/`fp.model` в `present_if`.
 
 ## Решения, которые стоит знать
+<!-- source: #decisions-worth-knowing sha256:96c426020c2c -->
 
 - **Кодек ZCL — свой.** `zigbee-zcl` из zigbee-rs оценивался и не
   используется: это код для стороны устройства (сервера) с буферами
@@ -165,6 +170,7 @@ zigbee-herdsman-converters), и движок загружает определе
   herdsman), единственное чтение сверх правила пяти атрибутов.
 
 ## Тесты
+<!-- source: #tests sha256:48422c6fd7f2 -->
 
 `cargo test -p hub-devices`: модульные тесты по модулям, golden-сценарии в
 `src/scenarios/` (простой датчик ZCL и цветная лампа, настройки Efekta,

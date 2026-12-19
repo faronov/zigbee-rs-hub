@@ -1,7 +1,8 @@
 [English](hardware.md) | **Русский**
-<!-- source: hardware.md sha256:7632598c8c7f -->
+<!-- source: hardware.md sha256:e3b0c44298fc -->
 
 # Поддерживаемое оборудование
+<!-- source: #supported-hardware sha256:a85ccb3f14ac -->
 
 Здесь перечислены все платы и хосты, на которых работает хаб: чипы, радио и
 его прошивка, какой образ прошивать, как его установить и что проверено.
@@ -10,6 +11,7 @@
 на странице [Compatibility and recovery](compatibility.md) (на английском).
 
 ## Платы и хосты
+<!-- source: #boards-and-hosts sha256:6b22d420c4a0 -->
 
 | Оборудование | Хост | Радио / бэкенд | Образ | Установка | Состояние |
 |---|---|---|---|---|---|
@@ -40,6 +42,7 @@ network* с вводом `ADOPT` или новая сеть; `network/adopt`, `n
 ([docs/ezsp-backend.md](ezsp-backend.ru.md)).
 
 ## Удалённое радио
+<!-- source: #remote-radio sha256:67c04c81f11e -->
 
 Обе платы могут работать и на **удалённом радио**: Zigbee-радио за мостом
 serial-over-TCP в локальной сети (ESPHome `stream_server`, XZG/ZigStar,
@@ -50,6 +53,7 @@ radio**; радио ZRHP на обеих платах, EmberZNet (EZSP) на Don
 Ethernet, мосты — открытый TCP без аутентификации).
 
 ## Варианты образов и память (после релиза 0.2.0)
+<!-- source: #image-variants-and-memory-after-release-020 sha256:a8da5535da69 -->
 
 Требования к оборудованию и бэкендам, матрица возможностей и готовности:
 [Firmware profiles and coordinator backends](coordinator-profiles.ru.md);

@@ -1,7 +1,8 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:ee16c2e64ea5 -->
+<!-- source: README.md sha256:e3b0c44298fc -->
 
 # Ключи подписи каталога
+<!-- source: #catalog-signing-keys sha256:9d0853898051 -->
 
 `zdef-catalog-ed25519.pub.pem` — открытая часть ключа Ed25519, которым
 подписывается каталог определений устройств из
@@ -20,6 +21,7 @@ ff931767df347a7bccd14b69602d4eb7841ef8503f771248b717f4554f63c6a2
 слот ключа в прошивке зарезервирован для смены ключа.
 
 # Ключи релизов
+<!-- source: #release-keys sha256:635a4dc0271d -->
 
 `release-manifest-ed25519.pub.pem` (слот 0, текущий ключ) и
 `release-manifest-ed25519-2.pub.pem` (слот 1, следующий ключ, хранится офлайн

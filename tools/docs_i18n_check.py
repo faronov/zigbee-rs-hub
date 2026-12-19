@@ -6,10 +6,20 @@ to it. For every pair the checker verifies:
 
 - the language switch on the first line of both files
   (`**English** | [Русский](X.ru.md)` and `[English](X.md) | **Русский**);
-- the source stamp on the second line of `X.ru.md`
-  (`<!-- source: X.md sha256:<first 12 hex of sha256(X.md)> -->`); a stamp
-  that no longer matches `X.md` is a warning (the translation is stale),
-  not an error;
+- the source stamps of `X.ru.md`, one per section, so that pull requests
+  that translate different sections of one document change different
+  lines and merge without conflicts:
+  - the second line, `<!-- source: X.md sha256:<12 hex> -->`, stamps the
+    text above the first heading (without the language switch);
+  - each heading is followed by `<!-- source: #<anchor> sha256:<12 hex> -->`:
+    the English section (heading to the next heading of any level, named
+    by its GitHub anchor) the Russian one translates, and the first 12 hex
+    of the SHA-256 of that English section's text when it was translated.
+    A Russian section may carry several stamps (one per English section it
+    combines);
+  a missing stamp is an error; a stamp that no longer matches the English
+  section, a stamp of a section `X.md` no longer has, or an English section
+  no stamp names, is a warning (the translation is stale), not an error;
 - relative links (and `#anchors`) in both files resolve.
 
 Which files are checked:
@@ -25,12 +35,14 @@ Which files are checked:
 Errors exit 1; warnings use GitHub's `::warning::` annotations under CI.
 
     tools/docs_i18n_check.py                 # check the repository
-    tools/docs_i18n_check.py --stamp FILE.ru.md ...   # write the current source hash
+    tools/docs_i18n_check.py --stamp FILE.ru.md ...   # stamp every section as translated
+    tools/docs_i18n_check.py --stamp FILE.ru.md --only '#anchor' ...   # only these sections
 """
 
 from __future__ import annotations
 
 import argparse
+import difflib
 import fnmatch
 import hashlib
 import os
@@ -48,6 +60,7 @@ EXCLUDE_FILE = "docs/i18n-exclude.txt"
 EN_SWITCH = "**English** | [Русский]({ru})"
 RU_SWITCH = "[English]({en}) | **Русский**"
 STAMP_RE = re.compile(r"^<!-- source: (?P<src>\S+) sha256:(?P<hash>[0-9a-f]{12}) -->$")
+SECTION_STAMP_RE = re.compile(r"^<!-- source: #(?P<slug>\S*) sha256:(?P<hash>[0-9a-f]{12}) -->$")
 
 FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)+?\1")
@@ -58,10 +71,6 @@ HTML_LINK_RE = re.compile(r"""<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*["']([^"']+
 HTML_ID_RE = re.compile(r"""<[a-z]+\b[^>]*?\b(?:id|name)\s*=\s*["']([^"']+)["']""", re.I)
 HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 SETEXT_RE = re.compile(r"^\s{0,3}(=+|-+)\s*$")
-
-
-def sha12(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
 
 
 def read_patterns(path: Path) -> list[str]:
@@ -176,6 +185,65 @@ def anchors(text: str) -> set[str]:
     return found
 
 
+def fence_mask(lines: list[str]) -> list[bool]:
+    """Whether each line is inside (or opens/closes) a fenced code block."""
+    out, fence = [], None
+    for line in lines:
+        m = FENCE_RE.match(line)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                fence = None
+            out.append(True)
+        elif m:
+            fence = m.group(1)
+            out.append(True)
+        else:
+            out.append(False)
+    return out
+
+
+def headings(lines: list[str]) -> list[tuple[int, str]]:
+    """(line index, GitHub anchor) of each ATX heading outside code, anchors made unique as GitHub does."""
+    out, seen = [], {}
+    for i, (line, code) in enumerate(zip(lines, fence_mask(lines))):
+        m = None if code else HEADING_RE.match(line)
+        if m:
+            slug = slugify(m.group(2).replace("`", ""))
+            n = seen.get(slug, 0)
+            seen[slug] = n + 1
+            out.append((i, slug if n == 0 else f"{slug}-{n}"))
+    return out
+
+
+def text_hash(lines: list[str]) -> str:
+    text = "\n".join(l.rstrip() for l in lines).strip("\n")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def en_sections(text: str) -> dict[str, str]:
+    """An English file's sections -> their hash: "" the text above the first heading (without the
+    language switch), then each heading's anchor (its section ends at the next heading of any level)."""
+    lines = text.splitlines()
+    heads = headings(lines)
+    out = {"": text_hash(lines[1:heads[0][0] if heads else len(lines)])}
+    for k, (i, slug) in enumerate(heads):
+        end = heads[k + 1][0] if k + 1 < len(heads) else len(lines)
+        out[slug] = text_hash(lines[i:end])
+    return out
+
+
+def ru_stamps(lines: list[str]) -> list[tuple[int, int, list[tuple[int, str, str]]]]:
+    """Each Russian heading: (its line index, its position, [(line index, anchor, hash)] of the stamps under it)."""
+    out = []
+    for pos, (i, _) in enumerate(headings(lines)):
+        stamps, j = [], i + 1
+        while j < len(lines) and (m := SECTION_STAMP_RE.match(lines[j].rstrip())):
+            stamps.append((j, m.group("slug"), m.group("hash")))
+            j += 1
+        out.append((i, pos, stamps))
+    return out
+
+
 def links(text: str) -> list[tuple[int, str]]:
     """(line, target) of every link; inline links and HTML attributes may wrap across lines."""
     lines = strip_code(text.splitlines())
@@ -241,6 +309,38 @@ def check_links(root: Path, rel: str, text: str, rep: Report, cache: dict[str, s
                 rep.error(rel, f"broken anchor: {target}", line)
 
 
+def check_stamps(en: str, ru: str, en_text: str, ru_text: str, rep: Report) -> bool:
+    """Errors for missing or malformed stamps; one warning listing the stale sections. True when stale."""
+    want = en_sections(en_text)
+    lines = ru_text.splitlines()
+    stale: list[str] = []
+    first_line = None
+    m = STAMP_RE.match(first_lines(ru_text, 2)[1])
+    if not m or m.group("src") != Path(en).name:
+        rep.error(ru, f"second line must be <!-- source: {Path(en).name} sha256:<12 hex> -->", 2)
+        return False
+    if m.group("hash") != want[""]:
+        stale.append("the introduction")
+        first_line = 2
+    named = {""}
+    for i, _, stamps in ru_stamps(lines):
+        if not stamps:
+            rep.error(ru, "a heading must be followed by <!-- source: #<anchor> sha256:<12 hex> --> "
+                          f"(the {Path(en).name} section it translates; tools/docs_i18n_check.py --stamp {ru})", i + 1)
+        for j, slug, h in stamps:
+            named.add(slug)
+            if want.get(slug) != h:
+                stale.append(f"#{slug}" + ("" if slug in want else f" (no longer in {Path(en).name})"))
+                first_line = first_line or j + 1
+    stale += [f"#{s} (untranslated)" for s in want if s not in named]
+    if stale:
+        shown = ", ".join(stale[:8]) + (f" and {len(stale) - 8} more" if len(stale) > 8 else "")
+        rep.warning(ru, f"translation may be stale: {en} changed in {shown}; update {ru}, then run "
+                        f"tools/docs_i18n_check.py --stamp {ru} --only '#<anchor>' ... for what you translated",
+                    first_line)
+    return bool(stale)
+
+
 def first_lines(text: str, n: int) -> list[str]:
     lines = text.splitlines()
     return [l.rstrip() for l in lines[:n]] + [""] * (n - len(lines[:n]))
@@ -286,13 +386,8 @@ def check(root: Path, ci: bool = False) -> Report:
         head = first_lines(ru_text, 2)
         if head[0] != want_ru:
             rep.error(ru, f"first line must be the language switch: {want_ru}", 1)
-        m = STAMP_RE.match(head[1])
-        if not m or m.group("src") != Path(en).name:
-            rep.error(ru, f"second line must be <!-- source: {Path(en).name} sha256:<12 hex> -->", 2)
-        elif m.group("hash") != sha12(root / en):
+        if check_stamps(en, ru, en_text, ru_text, rep):
             stale.append(ru)
-            rep.warning(ru, f"translation may be stale: {en} changed since sha256:{m.group('hash')} "
-                            f"(now {sha12(root / en)}); update {ru}, then run tools/docs_i18n_check.py --stamp {ru}", 2)
         check_links(root, en, en_text, rep, cache)
         check_links(root, ru, ru_text, rep, cache)
 
@@ -302,8 +397,53 @@ def check(root: Path, ci: bool = False) -> Report:
     return rep
 
 
-def stamp(root: Path, paths: list[str]) -> int:
+def stamp_text(en_text: str, ru_text: str, only: set[str] | None = None, en_name: str = "") -> tuple[str, list[str]]:
+    """`ru_text` with its stamps set to `en_text`'s sections (all, or the anchors in `only`; "" the
+    introduction); a heading without a usable stamp is paired with the English heading at its position
+    when both files have as many headings. Returns the text and the problems (headings left unpaired)."""
+    want = en_sections(en_text)
+    en_heads = [s for _, s in headings(en_text.splitlines())]
+    lines = ru_text.splitlines(keepends=True)
+    plain = [l.rstrip("\n") for l in lines]
+    problems = []
+
+    def line(slug: str) -> str:
+        return f"<!-- source: #{slug} sha256:{want[slug]} -->\n"
+
+    heads = ru_stamps(plain)
+    # Edit from the end: the line numbers of the headings above stay valid.
+    for i, pos, stamps in reversed(heads):
+        if any(s in want for _, s, _ in stamps):
+            for j, s, _ in reversed(stamps):
+                if s not in want:
+                    if only is None:
+                        del lines[j]
+                elif only is None or s in only:
+                    lines[j] = line(s)
+            continue
+        if len(heads) != len(en_heads):
+            problems.append(f"line {i + 1}: {plain[i].strip()!r} has no stamp of a section {en_name or 'the source'} "
+                            "has, and the files' headings differ in number: add "
+                            "<!-- source: #<anchor> sha256:000000000000 --> under it, then stamp again")
+            continue
+        slug = en_heads[pos]
+        if only is not None and slug not in only:
+            continue
+        for j, _, _ in reversed(stamps):
+            del lines[j]
+        lines.insert(i + 1, line(slug))
+    intro = f"<!-- source: {en_name} sha256:{want['']} -->\n"
+    if len(plain) > 1 and STAMP_RE.match(plain[1]):
+        if only is None or "" in only:
+            lines[1] = intro
+    else:
+        lines.insert(1, intro)
+    return "".join(lines), problems
+
+
+def stamp(root: Path, paths: list[str], only: list[str] | None = None) -> int:
     rc = 0
+    wanted = None if only is None else {s.lstrip("#") for s in only}
     for p in paths:
         ru = Path(p).resolve()
         if not ru.name.endswith(".ru.md"):
@@ -315,14 +455,14 @@ def stamp(root: Path, paths: list[str]) -> int:
             print(f"no source for {p}: {en.name}", file=sys.stderr)
             rc = 1
             continue
-        lines = ru.read_text(encoding="utf-8").splitlines(keepends=True)
-        line = f"<!-- source: {en.name} sha256:{sha12(en)} -->\n"
-        if len(lines) > 1 and STAMP_RE.match(lines[1].rstrip("\n")):
-            lines[1] = line
-        else:
-            lines.insert(1, line)
-        ru.write_text("".join(lines), encoding="utf-8")
-        print(f"{p}: {line.strip()}")
+        before = ru.read_text(encoding="utf-8")
+        text, problems = stamp_text(en.read_text(encoding="utf-8"), before, wanted, en.name)
+        for problem in problems:
+            print(f"{p}: {problem}", file=sys.stderr)
+            rc = 1
+        ru.write_text(text, encoding="utf-8")
+        changed = sum(1 for l in difflib.ndiff(before.splitlines(), text.splitlines()) if l.startswith("+ "))
+        print(f"{p}: stamped from {en.name} ({changed} stamp line{'' if changed == 1 else 's'} written)")
     return rc
 
 
@@ -330,13 +470,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--root", type=Path, default=ROOT)
     ap.add_argument("--stamp", nargs="+", metavar="FILE.ru.md",
-                    help="write the current source hash into these translations")
+                    help="stamp these translations' sections as translated from the current source")
+    ap.add_argument("--only", nargs="+", metavar="#ANCHOR",
+                    help="with --stamp: only these English sections (# alone: the introduction)")
     ap.add_argument("--list-untranslated", action="store_true",
                     help="list English files outside the scope that have no translation")
     args = ap.parse_args(argv)
     root = args.root.resolve()
     if args.stamp:
-        return stamp(root, args.stamp)
+        return stamp(root, args.stamp, args.only)
     rep = check(root, ci=bool(os.environ.get("GITHUB_ACTIONS")))
     for w in rep.warnings:
         print(w)

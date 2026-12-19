@@ -1,7 +1,8 @@
 [English](lite-edition.md) | **Русский**
-<!-- source: lite-edition.md sha256:4c0cd5dfe5c4 -->
+<!-- source: lite-edition.md sha256:e3b0c44298fc -->
 
 # Lite-редакция (классический ESP32 с 4 MB без PSRAM)
+<!-- source: #lite-edition-4-mb-classic-esp32-without-psram sha256:fad07471fe14 -->
 
 **Состояние: экспериментально.** Оба образа и их updater собираются в CI с
 проверками размера, профиль платы и раскладка проверены хостовыми тестами,
@@ -64,6 +65,7 @@ ESP32-D0WDR2-V3, чья PSRAM непригодна, 16 MB flash, PoE; есть �
 DJT12LM, MFKZQ01LM, CTP-R01 работают там на общем уровне).
 
 ## Два образа: ZRHP или ZNP
+<!-- source: #two-images-zrhp-or-znp sha256:34d0c80e83b2 -->
 
 Два образа lite отличаются только бэкендом координатора, то есть тем, что
 работает на радио:
@@ -104,6 +106,7 @@ Z-Stack от TI: без прошивки радио, способ запусти
 | Релизные файлы (веб-прошивальщик устанавливает полный образ HMG-01 Plus и GW90-TI по 0x0 со стиранием после бэкапа, о котором спрашивает, затем предлагает настройку Wi-Fi через Improv Serial; Bridge Pro и ZB-GW03 он показывает без кнопки установки: esptool через UART-адаптер) | на образ: `<image>-<version>-full.bin` (все 4 MB, пишется по 0x0) и `<image>-<version>-app.bin` (`ota_0` по 0xF0000; также файл обновления); общие: `zrh-lite-<version>-bootloader.bin` (0x1000, откат приложения), `zrh-lite-<version>-partitions.bin` (0x8000), `zrh-lite-<version>-otadata.bin` (0xE000: выбирает хаб), `zrh-safeboot-<version>-lite.bin` (updater, 0x10000). Артефакт CI `lite-firmware`: те же файлы (`release-dryrun-lite/`), ELF и отчёты о размере |
 
 ## Что есть и чего нет
+<!-- source: #what-it-has-and-what-it-leaves-out sha256:0425f72d2428 -->
 
 | Часть | Lite | Шлюзы на 16 MB (Dongle Max, SLZB-06) |
 |---|---|---|
@@ -128,8 +131,10 @@ Z-Stack от TI: без прошивки радио, способ запусти
 прошивки хаба устанавливает через updater, как на S3 платы Thread BR.
 
 ## Flash
+<!-- source: #flash sha256:886a1aa7a1ec -->
 
 ### Раскладка
+<!-- source: #layout sha256:9aed83e7a348 -->
 
 Таблица установки — раскладка safeboot
 (`firmware/lite/partitions-safeboot.csv`,
@@ -167,6 +172,7 @@ capacity») и намного больше компактных (~0,3 KB каж�
 теряются при каждом перезапуске) и сообщает об этом.
 
 ### Размер
+<!-- source: #size sha256:cbe8f92e4a7c -->
 
 Задание CI `lite` собирает оба образа и их updater и падает, если любой
 образ приложения превышает **2 949 120 B** (слот 2 880 KiB урезанной
@@ -250,6 +256,7 @@ Enterprise, WPA3, GCMP, роуминга, MBO и 802.11k/v (WPA2-Personal ост
 по тегам (никто их не использует).
 
 ## Сеть: Ethernet или Wi-Fi
+<!-- source: #network-ethernet-or-wi-fi sha256:c8085ba3e383 -->
 
 В lite-редакции один поток ведёт оба интерфейса, но никогда одновременно
 (образ SLZB-06 без PSRAM оставляет только Ethernet: его станция с WPA3
@@ -355,8 +362,10 @@ CH340C): *Connect to Wi-Fi* в веб-прошивальщике сразу по
 сохраняет учётные данные; затем станция стартует, как описано выше.
 
 ## Память
+<!-- source: #memory sha256:243c0297e356 -->
 
 ### Пределы (`Resources::LITE`, `Resources::LITE_ZNP`)
+<!-- source: #limits-resourceslite-resourceslite_znp sha256:c64bedb4bf09 -->
 
 | Предел | Профиль без PSRAM (SLZB-06) | Lite | Почему |
 |---|---|---|---|
@@ -381,6 +390,7 @@ CH340C): *Connect to Wi-Fi* в веб-прошивальщике сразу по
 | Хранилище только в RAM (без области данных) | 32 KiB (было 128) | 32 KiB | в куче без PSRAM нет блока 128 KiB: загрузка аварийно завершалась |
 
 ### Измерения
+<!-- source: #measurements sha256:9c010ed576aa -->
 
 На замене: SONOFF Dongle Max (ESP32-D0WDR2-V3) с образами lite, собранными
 под его пины и без поддержки PSRAM (`firmware/lite` и `firmware/lite-znp`,
@@ -427,6 +437,7 @@ Ethernet).
   (17 348 B) и `.dram0.bss` (16 520 B); шаблон связи хостового ядра во flash.
 
 #### Куда уходит куча хостового ядра ZRHP
+<!-- source: #where-the-zrhp-host-cores-heap-goes sha256:d3a422233f45 -->
 
 `crates/hub-app/tests/backend_heap.rs` запускает приложение с пределами lite
 на симуляторе каждого бэкенда с поднятой сессией, затем подключает и
@@ -510,6 +521,7 @@ Wi-Fi 376 из 3 072 (собственный размер ESP-IDF для сбо�
 поток).
 
 #### Пики образа ZNP при сопряжении устройств
+<!-- source: #peaks-of-the-znp-image-with-devices-pairing sha256:6032c3c3a096 -->
 
 Отчёт с поля (`zrh-lite-znp` 0.7.1 на HMG-01 Plus, Z-Stack от Koenkk на его
 CC2652P7, пять сопряжённых устройств, подключён Home Assistant): свободно
@@ -538,6 +550,7 @@ CC2652P7, пять сопряжённых устройств, подключён
 разрешается заново; остальные — 4–33 КБ.
 
 ### Пределы устройств
+<!-- source: #device-caps sha256:f28b4e04b366 -->
 
 На устройство на ESP32: движок 1,84–2,26 KB без кадров диагностики (от
 обычных устройств до устройств каталога, знания интервью всех, кроме 2
@@ -660,6 +673,7 @@ Plus. Защита подключения (48 KiB свободно) — друг
 — из измерения на хосте и 32-битных раскладок).
 
 ### Удерживаемая RAM на устройство
+<!-- source: #retained-ram-per-device sha256:b877ecfa36bb -->
 
 `crates/hub-app/tests/lite_retained.rs` измеряет, что приложение держит на
 устройство на 32-битной цели (`wasm32-wasip1-threads` под wasmtime: размеры
@@ -750,6 +764,7 @@ CARGO_TARGET_WASM32_WASIP1_THREADS_RUNNER="wasmtime run -W threads=y -S threads=
 коду, который это выделил.
 
 ## Светодиод и кнопка
+<!-- source: #led-and-button sha256:7d50ac7e7650 -->
 
 Светодиод HMG-01 Plus на GPIO14 (профиль управляет одним светодиодом; GPIO12,
 strap MTDI, не трогается):
@@ -787,6 +802,7 @@ HMG-01 Plus: синий светодиод на GPIO14, кнопка на GPIO35
 светодиод на GPIO12 (strap MTDI) никогда не управляется.
 
 ## Прошивка радио
+<!-- source: #radio-firmware sha256:03011b0065db -->
 
 `zrh-lite` нужен NCP ZRHP zigbee-rs на радио (вариант `rf-bm-2652p4i`, NCP
 0.1.7 или новее): прошейте его до замены собственной прошивки шлюза (XZG
@@ -816,6 +832,7 @@ V1.4, 6.7.8 от Tasmota как образ для восстановления V
 прошивку (`hub/system` `ncp_bsl` хранит результат). Только чтение.
 
 ### Прошивка радио из хаба
+<!-- source: #flashing-the-radio-from-the-hub sha256:aa9adffbb045 -->
 
 **Settings › Zigbee radio firmware** записывает новую прошивку радио через тот
 же ROM-загрузчик (`ncp/update/*` в потоковом режиме,
@@ -870,6 +887,7 @@ V1.4, 6.7.8 от Tasmota как образ для восстановления V
 zigbee-rs для `zrh-lite`.
 
 ## Обновления
+<!-- source: #updates sha256:fac5a7cf0ab2 -->
 
 У приложения lite нет TLS и есть один слот приложения: хаб устанавливает его
 **updater** (`firmware/safeboot`, updater S3, собранный для классического

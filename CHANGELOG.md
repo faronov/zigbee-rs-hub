@@ -6,7 +6,9 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
-## Unreleased
+Changes not released yet are fragments in [changelog.d/](changelog.d/), one
+file per pull request; the release pull request assembles them into its
+section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
 ## 0.7.2 (2026-12-19)
 

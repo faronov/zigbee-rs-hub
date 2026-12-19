@@ -669,30 +669,32 @@ const MIB: u32 = 1024 * 1024;
 include!("generated/profiles.rs");
 
 /// All profiles.
-pub const ALL: [&BoardProfile; 18] = [
-    &THREAD_BR,
+// Sorted, one entry per line: additions from parallel pull requests merge
+// without conflicts (CONTRIBUTING.md, "Registries and lists").
+pub const ALL: &[&BoardProfile] = &[
+    &AVATTO_GW90,
     &DONGLE_M,
+    &HMG01_PLUS,
+    &S3_MG21,
     &SLZB_06M,
     &SLZB_06MG24,
     &SLZB_06P7,
     &SLZB_06_CC2652P,
-    &HMG01_PLUS,
-    &ZBBRIDGE_PRO,
-    &AVATTO_GW90,
-    &ZBBRIDGE_PR2,
-    &ZB_GW03,
-    &S3_MG21,
+    &THREAD_BR,
+    &T_ETH_ELITE,
     &T_ETH_LITE,
     &T_ETH_LITE_S3,
-    &T_ETH_ELITE,
+    &T_INTERNET_COM,
     &T_INTERNET_POE,
     &T_POE_PRO,
-    &T_INTERNET_COM,
+    &ZBBRIDGE_PR2,
+    &ZBBRIDGE_PRO,
+    &ZB_GW03,
 ];
 
 /// Look a profile up by [`BoardProfile::id`].
 pub fn by_id(id: &str) -> Option<&'static BoardProfile> {
-    ALL.into_iter().find(|p| p.id == id)
+    ALL.iter().copied().find(|p| p.id == id)
 }
 
 /// A wiring problem found by [`BoardProfile::check`].
@@ -1093,7 +1095,7 @@ mod tests {
         // PTA comes from a board's `[pta]` wiring, not from its host chip:
         // an S3 board may leave the lines unwired. Only the zigbee-rs H2 NCP
         // answers on them.
-        for p in ALL {
+        for &p in ALL {
             assert!(!p.pta.enabled, "{}", p.id);
             assert!(!p.pta.wired() || p.ncp == NcpChip::Esp32H2, "{}", p.id);
         }
@@ -1111,7 +1113,7 @@ mod tests {
 
     #[test]
     fn shipped_profiles_pass_the_wiring_check() {
-        for p in ALL {
+        for &p in ALL {
             assert_eq!(p.check(), Ok(()), "{}", p.id);
             assert_eq!(by_id(p.id), Some(p));
         }
@@ -1592,7 +1594,7 @@ mod tests {
         assert_eq!(ezsp, [LineSpec { baud: 115_200, flow: false }]);
         assert_eq!(zrhp, [LineSpec { baud: 460_800, flow: false }, LineSpec { baud: 115_200, flow: false }]);
         assert_eq!(DONGLE_M.uart.link(Protocol::Zrhp).boost, None);
-        for p in ALL.into_iter().filter(|p| p.id != DONGLE_M.id) {
+        for p in ALL.iter().copied().filter(|p| p.id != DONGLE_M.id) {
             assert_eq!(p.uart.other, None, "{}", p.id);
             for proto in [Protocol::Ezsp, Protocol::Zrhp, Protocol::Znp] {
                 assert!(p.uart.lines_for(proto).eq(p.uart.lines()), "{}", p.id);

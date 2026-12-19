@@ -1,7 +1,8 @@
 [English](api.md) | **Русский**
-<!-- source: api.md sha256:facef3d1b66f -->
+<!-- source: api.md sha256:e3b0c44298fc -->
 
 # RFC 0002, приложение A: эскиз API и документа переноса
+<!-- source: #rfc-0002-appendix-a-api-and-transfer-document-sketch sha256:0bf45822e65c -->
 
 > **Статус: черновик, ненормативный документ.** Эскиз для обсуждения, а не
 > контракт API. Имена, поля и ошибки могут измениться; реализующие pull
@@ -16,8 +17,10 @@
 события по подпискам. Новая тема: `migration`. Всё здесь — **[P]**.
 
 ## A.1 Фаза 1
+<!-- source: #a1-phase-1 sha256:8feb011f18fd -->
 
 ### Идентичность и возможности
+<!-- source: #identity-and-capabilities sha256:8c495a562b1a -->
 
 | Тип | Изменение |
 |---|---|
@@ -27,6 +30,7 @@
 | событие `device_added` | добавляет `migrated_from: {hub_id, job}` |
 
 ### Хаб-источник (A)
+<!-- source: #source-hub-a sha256:b7213bd93d3c -->
 
 | Тип | Параметры | Результат |
 |---|---|---|
@@ -40,6 +44,7 @@
 | `migration/status` | `job` | состояния устройств (RFC §5.4) |
 
 ### Хаб-цель (B)
+<!-- source: #target-hub-b sha256:22035438a537 -->
 
 | Тип | Параметры | Результат |
 |---|---|---|
@@ -58,6 +63,7 @@ state, detail}`; `migration_prompt {job, device, text, deadline}` для
 `readback_mismatch`, `blocked`, `timeout`.
 
 ## A.2 Документ переноса `zigbee-rs-hub/device-transfer` v1 (фаза 1)
+<!-- source: #a2-transfer-document-zigbee-rs-hubdevice-transfer-v1-phase-1 sha256:131e57e7d7ea -->
 
 Запись устройства — как в документе импорта (`docs/migration.md:240-290`)
 плюс блок `hub`; части `network` и `secrets` нет. Неизвестные поля
@@ -91,6 +97,7 @@ state, detail}`; `migration_prompt {job, device, text, deadline}` для
 `reason: "definition"`.
 
 ## A.3 Интеграция Home Assistant (фаза 1)
+<!-- source: #a3-home-assistant-integration-phase-1 sha256:010319c18e47 -->
 
 | Где | Изменение |
 |---|---|
@@ -101,6 +108,7 @@ state, detail}`; `migration_prompt {job, device, text, deadline}` для
 | Диагностика | состояние задания и устройств |
 
 ## A.4 Отложено (RFC §6)
+<!-- source: #a4-deferred-rfc-6 sha256:c463477cc114 -->
 
 Набросано в первой редакции (история этого файла,
 [#251](https://github.com/faronov/zigbee-rs-hub/pull/251)), не входит в

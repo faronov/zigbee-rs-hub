@@ -1,5 +1,5 @@
 [English](device-support.md) | **Русский**
-<!-- source: device-support.md sha256:7c246889b9cd -->
+<!-- source: device-support.md sha256:e3b0c44298fc -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Исходный
 > документ — спецификация на ~370 КБ. Здесь сохранены все разделы,
@@ -9,6 +9,7 @@
 > команды и значения не переводятся.
 
 # Поддержка устройств: общий ZCL, декларативные описания, самоописание, Green Power
+<!-- source: #device-support-generic-zcl-declarative-definitions-self-description-green-power sha256:9be733bcd615 -->
 
 Проектная спецификация от 2026-11-19 с решениями пользователя D1–D25 (D24
 и D25 добавлены позже). Все открытые вопросы черновиков решены. Большая
@@ -37,6 +38,7 @@ Zigbee Cluster Library, ревизия 8; zhc — zigbee-herdsman-converters (MI
 реализации хаба.
 
 ## Содержание
+<!-- source: #contents sha256:42a38a8cca7a -->
 
 1. [Решения и цели](#1-решения-и-цели)
 2. [Архитектура](#2-архитектура)
@@ -62,6 +64,7 @@ Zigbee Cluster Library, ревизия 8; zhc — zigbee-herdsman-converters (MI
 ---
 
 ## 1. Решения и цели
+<!-- source: #1-decisions-and-goals sha256:9c4291188af9 -->
 
 | # | Решение (кратко) |
 |---|---|
@@ -103,6 +106,7 @@ Zigbee Cluster Library, ревизия 8; zhc — zigbee-herdsman-converters (MI
 интеграция Home Assistant (собственный репозиторий, 15).
 
 ## 2. Архитектура
+<!-- source: #2-architecture sha256:212167116e6e -->
 
 Компоненты приложения: WebSocket API, менеджер устройств (реестр, опрос,
 доступность), резолвер слоёв, хранилище описаний, среда выполнения
@@ -123,8 +127,10 @@ CBOR отбрасывается; диспетчеризация кадров —
 `(ieee, endpoint, cluster, attribute или command)`.
 
 ## 3. Жизненный цикл устройства: опрос, сопоставление, сущности
+<!-- source: #3-device-lifecycle-interview-match-entities sha256:f9a2f9b72c00 -->
 
 ### 3.1 Подключение и опрос (устройства Zigbee)
+<!-- source: #31-join-and-interview-zigbee-devices sha256:f7d826bdfa36 -->
 
 Запускается подключением, неизвестным Device_annce или запросом
 пользователя. На ZRHP новое устройство опрашивается после того, как Trust
@@ -143,6 +149,7 @@ Device_annce или через 5 с); на EZSP и ZNP — по их событ
 `UNSUPPORTED_ATTRIBUTE`, не заставляя устройство ждать тайм-аута.
 
 ### 3.2 Отпечаток
+<!-- source: #32-fingerprint sha256:df37d454f913 -->
 
 Канонический хешируемый результат опроса: имя производителя, модель, код
 производителя, логический тип, источник питания, версии, конечные точки
@@ -151,6 +158,7 @@ SHA-256 канонического CBOR; другой хеш после повт
 повторное разрешение. У устройств GP свой отпечаток (13.2).
 
 ### 3.3 Разрешение: слои и приоритет
+<!-- source: #33-resolution-layers-and-precedence sha256:442eeb29f16f -->
 
 | Порядок | Слой | Источник |
 |---:|---|---|
@@ -171,6 +179,7 @@ zhc измеряется тестом `zhc_parity` по векторам реп�
 пропускается.
 
 ### 3.4 Материализация и стабильность
+<!-- source: #34-materialization-and-stability sha256:5efd50350f32 -->
 
 Слитый набор компилируется в таблицы устройства и хранится в журнале как
 **запись разрешения** (источники слоёв, хеши, хеш настройки, таблица
@@ -181,8 +190,10 @@ zhc измеряется тестом `zhc_parity` по векторам реп�
 удаляются молча).
 
 ## 4. Модель сущностей и отображение в Home Assistant
+<!-- source: #4-entity-model-and-the-home-assistant-mapping sha256:1728e41b7634 -->
 
 ### 4.1 Запись устройства
+<!-- source: #41-device-record sha256:52304f387978 -->
 
 `id` (`zb:<ieee>` или `gp:<srcid>`), `ieee`/`src_id`, `nwk`,
 `manufacturer`, `model`, `model_id`, `definition_model`, источник питания,
@@ -192,12 +203,14 @@ zhc измеряется тестом `zhc_parity` по векторам реп�
 (5.6).
 
 ### 4.2 Запись сущности
+<!-- source: #42-entity-record sha256:4c79c405b932 -->
 
 `uid` = `<device id>:<endpoint>:<key>` — это `unique_id` в HA (у GP —
 конечная точка 242); `key` — snake_case; `name: null` — имя выводит HA;
 `capabilities` — статические данные платформы; `source` — слой.
 
 ### 4.3 Платформы
+<!-- source: #43-platforms sha256:3bb92eafbedc -->
 
 `sensor`, `binary_sensor`, `number`, `select`, `switch`, `button`, `text`,
 `light`, `cover`, `climate`, `lock`, `fan`, `event`, `siren`, `valve`,
@@ -206,11 +219,13 @@ zhc измеряется тестом `zhc_parity` по векторам реп�
 `capabilities`.
 
 ### 4.4 Классы устройств, единицы, классы состояний, категории
+<!-- source: #44-device-classes-units-state-classes-categories sha256:9f20d3ac91b4 -->
 
 Используются **собственные строки HA**, в CBOR — малые целые; компилятор
 проверяет допустимые пары «класс устройства — единица».
 
 ### 4.5 Обновления состояния и команды
+<!-- source: #45-state-updates-and-commands sha256:1db58d79228c -->
 
 `state` — нативное значение после преобразований или `null`;
 `last_reported` меняется при каждом отчёте, `last_changed` — при смене
@@ -219,6 +234,7 @@ zhc измеряется тестом `zhc_parity` по векторам реп�
 сохранённые значения с пометкой `restored`.
 
 ### 4.6 Доступность
+<!-- source: #46-availability sha256:3d13a09deed1 -->
 
 | Устройство | Правило по умолчанию |
 |---|---|
@@ -232,12 +248,14 @@ zhc измеряется тестом `zhc_parity` по векторам реп�
 | Подключившееся устройство | сразу доступно |
 
 ### 4.7 События
+<!-- source: #47-events sha256:29ea23468d27 -->
 
 Сущности `event` публикуют `{event_type, attributes}`; полный список
 `event_types` объявляется (описания) или выводится (общие правила, GP),
 потому что HA требует его при создании сущности.
 
 ## 5. Уровень a: общий ZCL
+<!-- source: #5-tier-a-generic-zcl sha256:3858160a8f52 -->
 
 Работает для каждого устройства без данных: правила по серверным
 (входным) или клиентским (выходным) кластерам конечной точки дают
@@ -245,6 +263,7 @@ zhc измеряется тестом `zhc_parity` по векторам реп�
 только после успешного чтения или отчёта.
 
 ### 5.1 Правила серверных кластеров
+<!-- source: #51-server-cluster-rules sha256:93d380085b9e -->
 
 Таблица охватывает Power Configuration, Device Temperature, Identify,
 On/Off (свет или `switch`, `power_on_behavior`), Level, Binary/Analog/
@@ -257,6 +276,7 @@ IAS WD, Metering, Electrical Measurement и Diagnostics, а также
 таблица условий и ключей — в английской версии.
 
 ### 5.2 Умолчания отчётов
+<!-- source: #52-reporting-defaults sha256:cdbc96a7824b -->
 
 Для каждого отчётного атрибута — `min`/`max`/`change` по образцу ZHA и
 herdsman (например, температура 30/900/50, влажность 30/900/100, On/Off
@@ -264,6 +284,7 @@ herdsman (например, температура 30/900/50, влажность
 переопределения по сущностям — `entities/update` `report`.
 
 ### 5.3 Configure: привязки, отчёты, регистрация, спящие устройства
+<!-- source: #53-configure-binds-reporting-enrollment-sleepy-devices sha256:c62fc524b8a1 -->
 
 1. **Регистрация в IAS Zone** — первой (zigbee-herdsman регистрирует
    зону ещё во время опроса, а многие зоны покидают сеть, если их не
@@ -305,6 +326,7 @@ herdsman (например, температура 30/900/50, влажность
 Для спящих устройств команды ждут окна бодрствования.
 
 ### 5.4 Клиентские кластеры → события (пульты)
+<!-- source: #54-client-clusters--events-remotes sha256:be8f587a3e1a -->
 
 Команды On/Off, Level, Scenes, Color Control, Window Covering и IAS ACE от
 привязанных пультов становятся сущностью события `action` (`on`, `off`,
@@ -328,11 +350,13 @@ herdsman (например, температура 30/900/50, влажность
 после последнего (как `occupancy_with_timeout` в zhc).
 
 ### 5.5 Настройки для описаний
+<!-- source: #55-knobs-for-definitions sha256:127978e70119 -->
 
 Описание может исправлять общие сущности по ключу (`generic.patch`,
 `exclude`, `disable`, `only_endpoints`) без их переопределения.
 
 ### 5.6 Полнота поддержки
+<!-- source: #56-support-coverage sha256:98b8d91a6e49 -->
 
 Устройству без описания не обязательно чего-то не хватает: стандартный
 датчик ZCL (температура, влажность, батарея) полностью обслуживается
@@ -371,8 +395,10 @@ Configuration устройства не на батарее.
 своей проблеме (repair) только устройства `generic_partial` (15).
 
 ## 6. Уровень b: декларативные описания
+<!-- source: #6-tier-b-declarative-definitions sha256:a67c5db77089 -->
 
 ### 6.1 Файл и структура верхнего уровня
+<!-- source: #61-file-and-top-level-structure sha256:3d8bbe2c3188 -->
 
 Один документ YAML 1.2 (или JSON/JSONC/JSON5) на описание: `zdef`, `id`,
 `revision`, `vendor`, `model`, `description`, `match`, `white_label`,
@@ -382,6 +408,7 @@ Configuration устройства не на батарее.
 (`on`/`off`/`yes`/`no` без кавычек).
 
 ### 6.2 Условия сопоставления
+<!-- source: #62-match-clauses sha256:c893b27814ee -->
 
 Все поля условия должны совпасть (И), описание совпадает при любом
 условии (ИЛИ): `manufacturer`, `model` (строка, `{any: [...]}`,
@@ -407,6 +434,7 @@ zigbee-herdsman-converters 26.143.0: условие только из имён �
 нормализованный (6 векторов, Paulmann `RGBW light `).
 
 ### 6.3 Сущности
+<!-- source: #63-entities sha256:4928d5964bd0 -->
 
 Общие поля (`key`, `platform`, класс, единица, `ep`, `access`, `report`)
 и **ровно одна привязка**: `zcl` (кластер/атрибут/тип/код производителя),
@@ -414,6 +442,7 @@ zigbee-herdsman-converters 26.143.0: условие только из имён �
 (параметр хаба) или составные `parts` (свет, климат, шторы).
 
 ### 6.4 Преобразования значений и их порядок
+<!-- source: #64-value-transforms-and-their-order sha256:a148e894d021 -->
 
 Декодирование: кодек или нативный тип → `invalid` → `map` →
 `value_on`/`value_off` → выражение `from` → `mul`/`div`/`offset` →
@@ -421,18 +450,21 @@ zigbee-herdsman-converters 26.143.0: условие только из имён �
 обратное масштабирование, проверка `min`/`max`/`step`).
 
 ### 6.5 Пример: одна настройка
+<!-- source: #65-example-one-setting sha256:9a7e6c1b83f3 -->
 
 Смещение температуры как `number` на атрибуте 0x0402/0x0410 int16 с
 `div: 10`: 56 байт CBOR; отчёт −15 даёт состояние −1,5, `set_value 2.3`
 пишет 23.
 
 ### 6.6 Именованные кодеки и встроенное поведение
+<!-- source: #66-named-codecs-and-built-in-behaviours sha256:82add67c015b -->
 
 Закрытый версионированный набор (новый — только с релизом хаба, через
 `requires`): `zcl_tagged`, `tuya_schedule_day`, `tuya_schedule_week`,
 `bcd_time`, `hhmm`, `ascii`, `utf16be_hex`, `bitmap_flags` и др.
 
 ### 6.7 События и кнопки
+<!-- source: #67-events-and-buttons sha256:3bd21557d1d7 -->
 
 Триггеры `cmd` (кластер, команда, код производителя, конечная точка),
 выражения `when` и `event`, атрибуты события; встроенное устранение дублей
@@ -440,17 +472,20 @@ zigbee-herdsman-converters 26.143.0: условие только из имён �
 атрибута или команда.
 
 ### 6.8 Операции configure
+<!-- source: #68-configure-ops sha256:48e2193a97de -->
 
 Закрытый набор: `bind`, `report`, `read`, `write`, `cmd` (с необязательным
 выражением `payload`), `group`, `checkin`; выполняются по порядку после
 общей настройки, каждая идемпотентна.
 
 ### 6.9 Зарезервировано: хук WASM
+<!-- source: #69-reserved-wasm-hook sha256:4604a5ac2afb -->
 
 `x-wasm` и привязка `wasm` зарезервированы; хаб без WASM считает описание
 с `requires: [wasm]` несовпадающим.
 
 ### 6.10 Инструменты
+<!-- source: #610-tools sha256:de21a024e7bb -->
 
 Кроме `zdefc` и редактора описаний в веб-интерфейсе (14.4), описания
 экспортирует
@@ -469,6 +504,7 @@ zigbee-herdsman-converters 26.143.0: условие только из имён �
 веб-интерфейса.
 
 ## 7. Язык выражений
+<!-- source: #7-expression-language sha256:d61678a729ca -->
 
 Маленький чистый язык для преобразований, выбора событий, таймеров,
 полезной нагрузки и условий по отпечатку: без циклов, рекурсии,
@@ -476,24 +512,28 @@ zigbee-herdsman-converters 26.143.0: условие только из имён �
 только вперёд; программы проверяются до использования.
 
 ### 7.1 Типы и семантика
+<!-- source: #71-types-and-semantics sha256:d1f1c05e93d7 -->
 
 `int` (i64, переполнение → `null`), `float` (f64), `bool`, `str` (≤ 64 Б),
 `bytes`, `null` (распространяется через арифметику; проверяется `??` и
 `isnull()`). `/` всегда даёт `float`, `//` — целочисленное деление.
 
 ### 7.2 Грамматика
+<!-- source: #72-grammar sha256:f34426324ded -->
 
 Приоритеты как в Rust (битовые операции сильнее сравнений), `?:`, `??`,
 `let` (до 8 имён), индексация байтов, вызовы, литералы словарей для
 `lookup`.
 
 ### 7.3 Переменные по контексту
+<!-- source: #73-variables-by-context sha256:9dfcb37633f8 -->
 
 `x` (значение привязки), `payload` (байты кадра), `state.<key>` (другая
 сущность устройства), `opt.<key>` (параметр хаба), `last` (предыдущее
 событие), `gpd.*`, `fp.*` (поля отпечатка в `present_if`).
 
 ### 7.4 Встроенные функции
+<!-- source: #74-built-in-functions sha256:6028ff89e00b -->
 
 Байты (`u8`, `i16le`, `u24be`, `f32le`, `ascii`, `pack` …), биты (`bit`,
 `bits`, `sext`, `bcd`), математика (`min`, `max`, `clamp`, `round`,
@@ -501,6 +541,7 @@ zigbee-herdsman-converters 26.143.0: условие только из имён �
 `battery_percent`, `now()` и `tz_offset()` (только при кодировании).
 
 ### 7.5 Байт-код
+<!-- source: #75-bytecode sha256:a9918074ff64 -->
 
 Программа стековой машины в байтовой строке CBOR; непосредственные
 значения LEB128 (zig-zag для знаковых); общий пул констант описания (ключ
@@ -508,6 +549,7 @@ zigbee-herdsman-converters 26.143.0: условие только из имён �
 опкодов — в английской версии.
 
 ### 7.6 Примеры
+<!-- source: #76-examples sha256:1333463431ea -->
 
 | Исходник | Байт-код (hex) | Байт |
 |---|---|---:|
@@ -516,8 +558,10 @@ zigbee-herdsman-converters 26.143.0: условие только из имён �
 | `u16le(payload, 2)` | `0c 02 02 70 07 02` | 6 |
 
 ## 8. Кодирование CBOR, версии и хеши
+<!-- source: #8-cbor-encoding-versioning-and-hashing sha256:2b664ea6d893 -->
 
 ### 8.1 Правила
+<!-- source: #81-rules sha256:ec2c03f9f9fd -->
 
 CBOR (RFC 8949) с **базовым детерминированным кодированием**: кратчайшие
 целые и длины, только определённые длины, ключи отсортированы, без
@@ -526,6 +570,7 @@ CBOR (RFC 8949) с **базовым детерминированным коди�
 десятичной дроби.
 
 ### 8.2 Таблицы ключей (v1)
+<!-- source: #82-key-tables-v1 sha256:b413ad95cee6 -->
 
 Все ключи — малые целые (верхний уровень 0–23, сущность, вложенные
 словари с 128); диапазон 64–127 — необязательные расширения (верхний
@@ -536,31 +581,37 @@ CBOR (RFC 8949) с **базовым детерминированным коди�
 Полные таблицы — в английской версии и `crates/zdef/src/keys.rs`.
 
 ### 8.3 Перечисления
+<!-- source: #83-enumerations sha256:df65afb15e53 -->
 
 Платформа, класс устройства и единица (индексы в таблицах строк HA, только
 добавление), класс состояния, категория, доступ (битовая маска), тип ZCL,
 тип DP Tuya, закрытые множества (`power`, `mode` и др.) — целыми числами.
 
 ### 8.4 Строки: автономная форма и форма каталога
+<!-- source: #84-strings-standalone-and-catalog-form sha256:77e36aabe4d9 -->
 
 Имена производителей Tuya вида `_TZxxxx_` + 8 символов всегда кодируются
 7 байтами (индекс префикса + base-36 суффикс); списки white-label — по
 индексам; в банке строки вынесены в общую таблицу.
 
 ### 8.5 Версионирование
+<!-- source: #85-versioning sha256:988ebec47498 -->
 
 `zdef` (ключ 0) — основная версия схемы; `requires` (ключ 8) — ID функций
 (`expr-v1`, `tuya`, `gp`, кодеки, `match.date_code` …), только по
 возрастанию; хаб пропускает описание с неизвестной функцией.
 
 ### 8.6 Хеширование
+<!-- source: #86-hashing sha256:0041c0b35703 -->
 
 `content_hash = SHA-256(канонического автономного CBOR)`; первые 8 байт в
 hex — короткая форма в интерфейсе.
 
 ## 9. Каталог: банки, подписи, загрузка по запросу, OTA, пользовательские описания
+<!-- source: #9-catalog-banks-signatures-on-demand-fetch-ota-user-definitions sha256:a1e262606b72 -->
 
 ### 9.1 Формат банка
+<!-- source: #91-bank-format sha256:28084f0d32f9 -->
 
 Банк — файл в `hubdata`: заголовок, отделённая подпись COSE_Sign1
 (Ed25519), секция таблицы строк, индекс (ключи `[0, manufacturer,
@@ -570,12 +621,14 @@ model]`, `[1, model]`, `[2, mfr_code, profile, device_id]`, ключи GP
 ищет как есть, строчными и прописными (6.2).
 
 ### 9.2 Локальные описания
+<!-- source: #92-local-definitions sha256:4a3fd616a055 -->
 
 Пользовательские описания — в журнале хоста (`udef/<id>`); загруженные по
 запросу — в локальной области `hubdata` (две половины, пишутся по
 очереди, записи с CRC, оборванная запись завершает журнал).
 
 ### 9.3 Загрузка по запросу
+<!-- source: #93-on-demand-fetch sha256:e8de456dea07 -->
 
 Если устройство разрешилось «только общим» и есть Интернет (настройка,
 по умолчанию включена), клиент или хаб запрашивает каталог: подписанный
@@ -586,6 +639,7 @@ HTTPS доверяет только закреплённым корневым с
 `hub_update::roots` ([crates/hub-update/certs/README.md](../crates/hub-update/certs/README.ru.md)).
 
 ### 9.4 OTA каталога
+<!-- source: #94-catalog-ota sha256:27a983b1a324 -->
 
 Клиент (веб-интерфейс, Home Assistant, `hubctl`) проверяет манифест,
 загружает его, банк (если `catalog/status` его `wants`) и веб-инструменты;
@@ -593,12 +647,14 @@ HTTPS доверяет только закреплённым корневым с
 описание и атомарно переключает активный банк; неудача оставляет прежний.
 
 ### 9.5 Приоритет источников (сводка)
+<!-- source: #95-precedence-of-sources-summary sha256:5f456e96e0e0 -->
 
 Пользовательское описание > самоописание (если каталог не говорит
 `ignore/under`) > банк каталога = загруженный кеш (выше оценка; при
 равной — загруженное, оно новее) > общий уровень.
 
 ### 9.6 Режимы каталога и собственная загрузка хаба
+<!-- source: #96-catalog-modes-and-the-hubs-own-download sha256:7344e874b370 -->
 
 Режимы `full` (весь каталог как банк) и `on_demand` (только описания
 присутствующих устройств):
@@ -615,11 +671,13 @@ HTTPS доверяет только закреплённым корневым с
 | lite-редакция | 256 КиБ, без банков | `on_demand` | нет | нет |
 
 ## 10. Tuya EF00
+<!-- source: #10-tuya-ef00 sha256:16b3a1843811 -->
 
 Протокол Tuya реализован в хабе один раз; описания несут только таблицы
 DP и флаги.
 
 ### 10.1 Кадры
+<!-- source: #101-frames sha256:5d657fb85d93 -->
 
 Кластер 0xEF00, команды: dataRequest 0x00, dataResponse 0x01, dataReport
 0x02, dataQuery 0x03, sendData 0x04, activeStatusReport 0x05/0x06,
@@ -628,6 +686,7 @@ mcuVersionRequest 0x10, mcuSyncTime 0x24, mcuGatewayConnectionStatus 0x25
 `bitmap`), длина, значение (big-endian).
 
 ### 10.2 Поведение хаба
+<!-- source: #102-hub-behaviour sha256:47dabd78058b -->
 
 Декодирование по `(dp, type)`; кодирование одной записью DP (несколько DP
 одной командой — одним кадром); порядковые номера по устройству;
@@ -637,6 +696,7 @@ mcuVersionRequest 0x10, mcuSyncTime 0x24, mcuGatewayConnectionStatus 0x25
 0x25 перед статусом «подключён» (1) он повторяет два байта номера запроса.
 
 ### 10.3 Флаги (блок `tuya:`)
+<!-- source: #103-flags-tuya-block sha256:b57cc936a423 -->
 
 `time_sync` (`off`, `1970`, `2000`), `force_time_sync_s`, `magic_packet`,
 `query` (`configure`, `announce`, `interval_s`), `bind_basic`,
@@ -644,18 +704,21 @@ mcuVersionRequest 0x10, mcuSyncTime 0x24, mcuGatewayConnectionStatus 0x25
 `optimistic` — эквиваленты флагов herdsman.
 
 ### 10.4 Tuya на стандартных кластерах
+<!-- source: #104-tuya-on-standard-clusters sha256:6b1ab2642601 -->
 
 Многие устройства Tuya — стандартный ZCL с особенностями (атрибуты
 производителя на стандартных кластерах): обычные привязки `zcl`, иногда
 нужен `magic_packet`.
 
 ### 10.5 Пример
+<!-- source: #105-example sha256:d636413751e5 -->
 
 `tuya-ts0601-trv-me167.yaml`: климат из DP 2/3/4/5, настройки, общий DP
 для двух сущностей и семь DP расписания через `tuya_schedule_day`;
 18 сущностей, 1 054 Б CBOR.
 
 ## 11. Пример: устройство с настройками в стиле Efekta
+<!-- source: #11-example-an-efekta-style-settings-device sha256:0837af2b021b -->
 
 `efekta-co2-smart-monitor.yaml` (по `EFEKTA_CO2_Smart_Monitor` из zhc):
 CO2, температура и влажность — из общего уровня, плюс 14 настроек как
@@ -664,11 +727,13 @@ CO2, температура и влажность — из общего уров
 808 Б CBOR.
 
 ## 12. Самоописание устройств zigbee-rs
+<!-- source: #12-self-description-for-zigbee-rs-devices sha256:459b08c910ba -->
 
 Устройства zigbee-rs публикуют схему своих сущностей, поэтому каталог им
 не нужен, а новая настройка появляется в интерфейсе без релиза каталога.
 
 ### 12.1 Что описывается
+<!-- source: #121-what-is-described sha256:42c2ff99a457 -->
 
 **Фрагмент описания** (`zdef_fragment: 1`) в той же схеме CBOR, с
 ограничениями: только привязки `zcl`, операции configure `report`/`read`/
@@ -676,6 +741,7 @@ CO2, температура и влажность — из общего уров
 Стандартные кластеры покрывает общий уровень.
 
 ### 12.2 Кластер Device Schema (ZRDS)
+<!-- source: #122-device-schema-cluster-zrds sha256:091bf52bc974 -->
 
 | Кластер | ID | Назначение |
 |---|---|---|
@@ -694,6 +760,7 @@ CO2, температура и влажность — из общего уров
 Все кадры несут код производителя 0x6D6B.
 
 ### 12.3 Процедура хаба
+<!-- source: #123-hub-procedure sha256:76095c9860bf -->
 
 Опрос видит кластер 0xFC6B → чтение 0x0000–0x0003 (неизвестный формат —
 схема игнорируется) → если схема с этим хешем есть в кеше, она
@@ -702,6 +769,7 @@ CO2, температура и влажность — из общего уров
 слой 3. Отчёт о смене SchemaHash запускает повторное чтение.
 
 ### 12.4 Как устройства zigbee-rs её объявляют (набросок на Rust)
+<!-- source: #124-how-zigbee-rs-devices-declare-it-rust-sketch sha256:42865db27157 -->
 
 Одна структура настроек генерирует и кластер ZCL, и блоб схемы при
 компиляции (`#[derive(ZclSettings)]`, `schema!`): детерминированный CBOR,
@@ -709,14 +777,17 @@ CO2, температура и влажность — из общего уров
 сборке тем же верификатором, что и в хабе (общий крейт `zdef`).
 
 ### 12.5 Взаимодействие с уровнями a и b
+<!-- source: #125-interaction-with-tiers-a-and-b sha256:8ab41b95ded7 -->
 
 Схема — слой 3: выше общего уровня и каталога (D11), ниже пользователя и
 переопределений; каталог нужен только для исправления прошивки
 (`self_description: ignore`/`under`). Хаб никогда не пишет схему.
 
 ## 13. Устройства Green Power
+<!-- source: #13-green-power-devices sha256:82681d0c02ac -->
 
 ### 13.1 Разделение работы с NCP
+<!-- source: #131-division-of-work-with-the-ncp sha256:76d557ee4c71 -->
 
 NCP — единственный sink сети (`NCP_SINK`): ввод GPD (в том числе
 двунаправленный), проверка безопасности и счётчиков кадров, устранение
@@ -725,6 +796,7 @@ NCP — единственный sink сети (`NCP_SINK`): ввод GPD (в т
 предупреждением `gp_unsecured`. Хаб разбирает команды GPD.
 
 ### 13.2 Идентичность и данные ввода
+<!-- source: #132-identity-and-commissioning-data sha256:17fe245e37c5 -->
 
 GPD ID (`app_id` 0 + SrcID или `app_id` 2 + IEEE + конечная точка),
 DeviceID, полезная нагрузка commissioning (опции, расширенные опции,
@@ -732,6 +804,7 @@ Manufacturer ID, Model ID, список команд, кластеры, инфо
 переключателе); всё хранится в реестре GP хаба.
 
 ### 13.3 Сопоставление
+<!-- source: #133-matching sha256:04a0f9b76b7b -->
 
 Поля: `device_id`, `manufacturer_id`, `model_id` (с маской), диапазон
 `src_id`, префикс `ieee`, `commands`, `clusters`. Оценки: производитель +
@@ -753,6 +826,7 @@ BGT1 GP, 0xF300 датчик GP zigbee-rs, 0xF400 выключатель GP zigb
 0xF500–0xFEFF свободно для новых моделей zigbee-rs.
 
 ### 13.4 Общий уровень GP
+<!-- source: #134-generic-gp-tier sha256:876c17f5890b -->
 
 Без описания каждый GPD получает сущности из DeviceID, списка команд и
 кадров: команды On/Off/Toggle, сцены, уровень, цвет, замок, нажатия
@@ -760,18 +834,21 @@ BGT1 GP, 0xF300 датчик GP zigbee-rs, 0xF400 выключатель GP zigb
 (температура, влажность и т. д.), плюс диагностика.
 
 ### 13.5 Декларативные описания GP
+<!-- source: #135-declarative-gp-definitions sha256:36d4595be894 -->
 
 Та же модель сущностей с привязками `gp: {report: …}` и `gp: {cmd: …}`,
 триггеры `gp_cmd`, блок устройства `gp:` (`report_interval_s`,
 `security_min`, `ignore_commands`), `device.power: energy_harvesting`.
 
 ### 13.6 Батарея и сбор энергии
+<!-- source: #136-battery-and-energy-harvesting-semantics sha256:4530ce05edc0 -->
 
 GPD не опрашиваются; доступность только пассивная (4.6); **каждый
 принятый отчёт** обновляет `last_seen` и публикует состояние (D16);
 у выключателей доступности нет.
 
 ### 13.7 Ввод в эксплуатацию (WebSocket)
+<!-- source: #137-commissioning-ux-websocket sha256:097d31aca103 -->
 
 `gp/commissioning/open` (до 600 с, с прокси, выход после первого
 сопряжения), `gp/commissioning/close`, `gp/commissioning/status`, события
@@ -779,6 +856,7 @@ GPD не опрашиваются; доступность только пасс�
 `gp/devices/list|remove`, `gp/config`.
 
 ### 13.8 Привязки GP (D23)
+<!-- source: #138-gp-bindings-d23 sha256:9fe566319d83 -->
 
 ZHA не умеет привязать выключатель GP к свету; хаб умеет. **Запись
 привязки**: триггер (GPD и команда, например Toggle 0x22 или нажатие с
@@ -803,6 +881,7 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe`.
 Бюджет задержки «нажатие → свет» — 150 мс.
 
 ## 14. WebSocket API
+<!-- source: #14-websocket-api-surface sha256:e24365d4dd2e -->
 
 Устройства, сущности, описания и (14.6) обслуживание сети и хаба.
 Текущая версия API — 1.15 (1.14 добавила установку самой программы обновления на safeboot-раскладках: `firmware/updater/*`, `firmware/status` `updater`; 14.12).
@@ -810,6 +889,7 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe`.
 и со схемой последнего релиза) и правила версий: [api.ru.md](api.ru.md).
 
 ### 14.1 Конверт
+<!-- source: #141-envelope sha256:1e34866295bd -->
 
 Текстовые кадры JSON по образцу WebSocket API Home Assistant: сначала
 `auth_required` от хаба (с `link`, если есть кнопка привязки), затем
@@ -830,6 +910,7 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe`.
 нет в очереди, всегда принимает кадр в пределах своего бюджета.
 
 ### 14.2 Устройства и сеть
+<!-- source: #142-devices-and-network sha256:9d6ce517d3a7 -->
 
 `hub/info`, `network/info`, `network/permit_join`, `network/events`,
 `devices/list`, `devices/get`, `devices/update`, `devices/remove`,
@@ -860,12 +941,14 @@ NCP тогда называет `starting`; раньше был `busy` с
 **Remove**; в консоли платы — `api {"type":"devices/remove","device":"<id>","force":true}`.
 
 ### 14.3 Сущности
+<!-- source: #143-entities sha256:30b91952f41d -->
 
 `entities/list`, `entities/states`, `entities/command` (имена сервисов
 HA), `entities/refresh`, `entities/update`, `entities/delete` (только
 осиротевшие), `entities/reporting`, `reporting/defaults/get|set`.
 
 ### 14.4 Описания и каталог
+<!-- source: #144-definitions-and-catalog sha256:d5c90d14f06a -->
 
 Хаб хранит и принимает **только CBOR** (D15); YAML/JSON компилирует
 `zdefc` на клиенте (WebAssembly-сборка `zdefc-wasm`: `compile`, `check`,
@@ -874,11 +957,13 @@ delete|list|get|preview|scaffold|fetch`, `catalog/status|upload_chunk|
 commit|abort|config|mode/get|mode/set|missing|update|keys`.
 
 ### 14.5 Green Power
+<!-- source: #145-green-power sha256:246077591f6c -->
 
 См. 13.7 и 13.8; с API 1.2 — `gp/commissioning/status` и снимки для
 вкладки Green Power веб-интерфейса.
 
 ### 14.6 Обслуживание сети и хаба (API 1.2)
+<!-- source: #146-network-and-hub-maintenance-api-12 sha256:e0b411a6058a -->
 
 Запросы к NCP выполняются как задания в двух очередях: **тяжёлые**
 (сканирования, карта, смена канала, бэкап, восстановление, сброс) и
@@ -904,6 +989,7 @@ API 1.12), `hub/reboot`, `hub/identify`, `hub/mode/set`, `hub/radio*`.
 подтверждений (`confirm`) — в английской версии.
 
 ### 14.7 Консоль ZCL (API 1.3)
+<!-- source: #147-zcl-console-api-13 sha256:d3dc35ee0c1e -->
 
 Функция прошивки `advanced` (в стандартном образе 4 МБ её нет): `zcl/read`,
 `write`, `configure_reporting`, `read_reporting`, `discover`, `command`,
@@ -911,6 +997,7 @@ API 1.12), `hub/reboot`, `hub/identify`, `hub/mode/set`, `hub/radio*`.
 разработчика или редакция devtools).
 
 ### 14.8 Локальные автоматизации (API 1.3)
+<!-- source: #148-local-automations-api-13 sha256:3706a1d3c255 -->
 
 Правила **триггеры → условия → действия** на самом хабе, без Home
 Assistant и Интернета, включая расписания; вычисляются в потоке приложения
@@ -918,6 +1005,7 @@ Assistant и Интернета, включая расписания; вычис
 delete|enable|run|traces`.
 
 ### 14.9 Группы, сцены и привязки (API 1.3)
+<!-- source: #149-groups-scenes-and-bindings-api-13 sha256:687339ace604 -->
 
 Группы Zigbee хаба (ID 0x0001–0xFFF7, кроме группы GP 0x0B84; конечная
 точка хаба может входить в группу), сцены по группам, привязки
@@ -925,6 +1013,7 @@ delete|enable|run|traces`.
 `scenes/*`, `bindings/*`.
 
 ### 14.10 Мост MQTT (совместимый с Zigbee2MQTT; API 1.3)
+<!-- source: #1410-mqtt-bridge-zigbee2mqtt-compatible-api-13 sha256:203ef4f8f1d0 -->
 
 `crates/hub-mqtt` публикует устройства хаба с темами и полезной нагрузкой
 Zigbee2MQTT (Node-RED, ioBroker, openHAB, MQTT discovery HA); это
@@ -932,12 +1021,14 @@ Zigbee2MQTT (Node-RED, ioBroker, openHAB, MQTT discovery HA); это
 `mqtt/config/get|set`, `mqtt/status`.
 
 ### 14.11 OTA Upgrade
+<!-- source: #1411-ota-upgrade sha256:6a39ac09efee -->
 
 Zigbee OTA-сервер хаба (кластер 0x0019); поведение — в [ota.md](ota.ru.md).
 Запросы: `ota/status`, `settings/set`, `images/*`, `stream/*`,
 `block_data`, `upload/*`, `store/format`, `devices/*`, `start`, `abort`.
 
 ### 14.12 Прошивка хаба и его NCP
+<!-- source: #1412-firmware-of-the-hub-and-of-its-ncp sha256:64fbb512c297 -->
 
 Функции обслуживания `firmware` (сам хаб: через программу обновления
 safeboot или второй слот) и `ncp_update` (его NCP); одно обновление за
@@ -949,6 +1040,7 @@ safeboot или второй слот) и `ncp_update` (его NCP); одно о
 Подписи и утверждения релизов — [release-signing.md](release-signing.ru.md).
 
 ### 14.13 Мост Matter (в разработке)
+<!-- source: #1413-matter-bridge-development sha256:82e9f20fb044 -->
 
 Устройства хаба как мостовые конечные точки Matter Aggregator по Wi-Fi или
 по сети хоста Linux ([matter-bridge.md](matter-bridge.ru.md)); функция
@@ -958,6 +1050,7 @@ safeboot или второй слот) и `ncp_update` (его NCP); одно о
 `matter/status|pairing|commissioning/open|reset|config/set`.
 
 ## 15. Граница с интеграцией Home Assistant
+<!-- source: #15-boundary-to-a-home-assistant-integration sha256:9833e3c94996 -->
 
 Интеграция Home Assistant
 ([faronov/ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub))
@@ -1008,8 +1101,10 @@ IEEE-адрес координатора виден в локальной сет
 [docs/linux.ru.md](linux.ru.md#обнаружение-home-assistant-avahi)).
 
 ## 16. Бюджеты флеш-памяти и RAM
+<!-- source: #16-storage-and-ram-budgets sha256:a1ab340abffb -->
 
 ### 16.1 Флеш-память: S3 4 МБ (разметка safeboot, D25)
+<!-- source: #161-flash-4-mb-s3-the-safeboot-layout-d25 sha256:8a8fe17fdea6 -->
 
 `hubdata` 256 КиБ: журнал 128 КиБ, состояние каталога 8, манифест 24,
 локальные описания 64, рабочая область 32 КиБ; без банков (каталог только
@@ -1028,6 +1123,7 @@ IEEE-адрес координатора виден в локальной сет
 | Веб-инструменты | 0x0C0000 | 256 КиБ |
 
 ### 16.2 Флеш-память: S3 8 МБ (`hubdata` 2 944 КиБ; D20, D24, D25)
+<!-- source: #162-flash-8-mb-s3-hubdata-2-944-kib-approved-d20-d24-d25 sha256:2bc61a513cb2 -->
 
 Программа обновления, слот приложения 4 МиБ, `hubdata` 2 944 КиБ: карта
 1 920 КиБ (банки 2 × 576 КиБ, локальные описания 128 КиБ,
@@ -1035,6 +1131,7 @@ IEEE-адрес координатора виден в локальной сет
 журнала 192 КиБ и хранилище образов OTA устройств (1 МиБ с 0x1E0000).
 
 ### 16.3 Что помещается в банк
+<!-- source: #163-what-fits-in-a-bank sha256:38d8dc0f9d15 -->
 
 | Содержимое | Описаний | Итого |
 |---|---:|---:|
@@ -1044,6 +1141,7 @@ IEEE-адрес координатора виден в локальной сет
 | Всё, включая частичные D | 4 664 | ~572 КиБ |
 
 ### 16.4 RAM (PSRAM, если не сказано иное)
+<!-- source: #164-ram-psram-unless-noted sha256:b38f12565dd2 -->
 
 Индекс банка — во флеш-памяти (memory-mapped); таблица строк (формат 2 —
 во флеш-памяти); буфер распаковки 8 КиБ; на устройство — таблица
@@ -1052,13 +1150,16 @@ IEEE-адрес координатора виден в локальной сет
 кучи. Описания загружаются лениво.
 
 ### 16.5 Код приложения (оценка)
+<!-- source: #165-app-code-estimate sha256:0c6fafd39284 -->
 
 Оценка движка описаний — около 110–130 КБ до шаблонов производителей;
 измерения реализованной части — в [zdef.md](zdef.ru.md).
 
 ## 17. Генератор из herdsman и измеренное покрытие
+<!-- source: #17-herdsman-generator-and-measured-coverage sha256:6e98c55fab38 -->
 
 ### 17.1 Метод
+<!-- source: #171-method-how-the-numbers-were-measured sha256:4abdd1c1ddfc -->
 
 zhc 26.130.0 загружается в Node 22 с инструментированием
 `tools/herdsman-coverage/measure.cjs`
@@ -1067,6 +1168,7 @@ zhc 26.130.0 загружается в Node 22 с инструментиров�
 `configure` на записывающем mock, классификация по уровням A–D.
 
 ### 17.2 Устройство генератора (`zhc-gen`)
+<!-- source: #172-generator-design-zhc-gen sha256:4fa2830b6476 -->
 
 Инструмент Node в репозитории описаний, закреплённый на версии zhc: ключи
 сущностей — имена свойств zhc, отображение в HA — по правилам discovery
@@ -1074,6 +1176,7 @@ Zigbee2MQTT, частичный перевод помечается `x-partial`,
 отбора — по issues (D18).
 
 ### 17.3 Измеренные результаты (zhc 26.130.0)
+<!-- source: #173-measured-results-zhc-261300 sha256:fb83f4ee6272 -->
 
 | Уровень | Описаний | Доля |
 |---|---:|---:|
@@ -1084,6 +1187,7 @@ Zigbee2MQTT, частичный перевод помечается `x-partial`,
 | D — собственный JavaScript | 876 | 18,8 % |
 
 ### 17.4 Шаблоны производителей (уровень C)
+<!-- source: #174-vendor-templates-c-tier sha256:f0014b388faf -->
 
 Код хаба, параметризуемый данными описания (`templates`, ключ 21). Порядок
 (D13): свет Hue (583 описания), Lumi, особенности Tuya; каждый шаблон
@@ -1138,6 +1242,7 @@ zhc 26.143.0 с 143 такими описаниями (`lumi` 93, `tuya` 50; 241
 общем уровне).
 
 ### 17.5 Результаты генератора (herdsman-gen, zhc 26.130.0)
+<!-- source: #175-generator-results-herdsman-gen-zhc-261300 sha256:155decd66480 -->
 
 Генератор реализован в `faronov/zigbee-rs-definitions` (`generator/`,
 TypeScript); полностью переведённым описание считается, только если
@@ -1146,19 +1251,23 @@ B — 421 (9,0 %), плюс описания с шаблонами (`hue_light`
 каталог из 4 669 описаний собирается `zdefc catalog build`.
 
 ## 18. Стратегия тестирования
+<!-- source: #18-testing-strategy sha256:7fe7398e27b2 -->
 
 ### 18.1 Golden-тесты из herdsman
+<!-- source: #181-golden-tests-from-herdsman sha256:62ab4bbbfac1 -->
 
 Для каждого сгенерированного описания — векторы декодирования и
 кодирования, сверяемые с конвертерами zhc в Node; в банк попадают только
 описания с прошедшими векторами.
 
 ### 18.2 Воспроизведение кадров
+<!-- source: #182-frame-replay sha256:559881fc0775 -->
 
 Корпус индикаций с ожидаемыми состояниями, воспроизводимый в тестах на
 хосте против полного менеджера устройств.
 
 ### 18.3 Формат и язык
+<!-- source: #183-format-and-language sha256:076ac1799299 -->
 
 Общий крейт `zdef`, побайтовые проходы туда и обратно, property-тесты
 выражений против эталонного интерпретатора, фаззинг декодера,
@@ -1166,12 +1275,14 @@ B — 421 (9,0 %), плюс описания с шаблонами (`hue_light`
 `zcl_engine` в `fuzz/` ([fuzz/README.md](../fuzz/README.ru.md)).
 
 ### 18.4 Самоописание и GP
+<!-- source: #184-self-description-and-gp sha256:060eb69a5aca -->
 
 Чтение фрагментов, ошибки хеша и размера, будущие форматы; сценарии
 ввода GP, общий уровень, FlowerX, BGT1, предупреждение `gp_unsecured`,
 привязки GP на устройстве и на стороне хаба.
 
 ### 18.5 Бюджеты в CI
+<!-- source: #185-budgets-in-ci sha256:e0ebd05a29b6 -->
 
 Сборщик банков проверяет размеры; CI хаба — размер приложения против
 слотов (4 МиБ и 2 944 КиБ) и программы обновления (832 КиБ); веб-страница
@@ -1180,6 +1291,7 @@ B — 421 (9,0 %), плюс описания с шаблонами (`hue_light`
 функция `report`, которой нет в образах на 4 МБ, — 77 и 78 КиБ).
 
 ### 18.6 Оборудование
+<!-- source: #186-hardware sha256:c285aa1afb41 -->
 
 План (что запускалось, записано в [compatibility.md](compatibility.md) и
 CHANGELOG): по устройству каждого класса на плате Thread BR с NCP на H2,
@@ -1187,11 +1299,13 @@ OTA каталога с принудительным сбоем и откато�
 задержки.
 
 ## 19. Открытые вопросы
+<!-- source: #19-open-questions sha256:262763e629cd -->
 
 Нет. Вопросы черновиков решены 2026-11-19 (D8–D21); новые отслеживаются
 как issues `faronov/zigbee-rs-hub` и `faronov/zigbee-rs-definitions`.
 
 ## 20. Приложение: размеры примеров
+<!-- source: #20-appendix-measured-sizes-of-the-examples sha256:76b5d7ede0a8 -->
 
 Измерено `zdefc measure definitions/examples` (2026-11-20): 13 примеров
 от `innr-sp120.yaml` (156 Б CBOR) до `tuya-ts0601-trv-me167.yaml`

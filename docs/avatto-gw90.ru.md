@@ -1,7 +1,8 @@
 [English](avatto-gw90.md) | **Русский**
-<!-- source: avatto-gw90.md sha256:7f4e6822188a -->
+<!-- source: avatto-gw90.md sha256:e3b0c44298fc -->
 
 # AVATTO GW90-TI: установка хаба
+<!-- source: #avatto-gw90-ti-installing-the-hub sha256:4c921c95f767 -->
 
 **Состояние: есть отчёт (0.7.x).** У тестировщика на GW90-TI работает
 хаб: он был установлен в версии 0.7.0 и обновлён онлайн через свой
@@ -33,6 +34,7 @@ GW90-TI — шлюз с PoE: **ESP32-D0WDR2-V3** с **16 MB** flash, Ethernet PH
 | Zigbee OTA устройств | образы передаются потоком от клиента | потоком или **хранятся в хранилище образов хаба** |
 
 ## Почему без PSRAM
+<!-- source: #why-no-psram sha256:2a00fa435f11 -->
 
 У D0WDR2-V3 в корпусе есть 2 MB PSRAM. ESP-IDF управляет ей с тактовой
 частотой flash (GPIO6) и **GPIO16 как выбором кристалла (chip select)**
@@ -46,6 +48,7 @@ Ethernet, которую он выдаёт. Атомики Rust сохраняю
 внутренняя).
 
 ### Сброс радио — это chip select PSRAM
+<!-- source: #the-radio-reset-is-the-psrams-chip-select sha256:0a073739dc8c -->
 
 Сброс радио (GPIO16 в низком уровне) заодно выбирает неиспользуемую PSRAM,
 которая сидит на тактовой линии flash (GPIO6) и линиях данных (GPIO7–10).
@@ -78,6 +81,7 @@ PSRAM класса APS1604 в этом корпусе; на экземпляре
 чтение PSRAM) и не читает ID flash во время работы (0x9F).
 
 ## Профиль платы
+<!-- source: #board-profile sha256:2f6bf5aaef12 -->
 
 `hub_core::profile::AVATTO_GW90` (консоль `board`). Источники: открытая
 прошивка производителя, AVATTO-smart/avatto-gw90-firmware `src/config.h`
@@ -105,6 +109,7 @@ reset=… baud=…`) применяются при следующей загру
 старте шлюза, они игнорируются в этой загрузке.
 
 ## Раскладка flash
+<!-- source: #flash-layout sha256:14599e42f649 -->
 
 `firmware/gw90/partitions.csv`, `hub_core::layout::safeboot16`: начало — как у
 lite-редакции, затем место, которого нет в таблицах на 4 MB.
@@ -133,6 +138,7 @@ Dongle Max и SLZB-06, карта S3 на 8 MB), затем хранилище O
 раскладка хаба: установка стирает чип и пишет эту, а бэкап — путь назад.
 
 ## Размер и память
+<!-- source: #size-and-memory sha256:0336ba42a5a3 -->
 
 Локальная сборка этого изменения (`firmware/gw90`, Xtensa Rust 1.90, ESP-IDF
 v5.5.1):
@@ -167,6 +173,7 @@ HTTP-сервер 3 520 B из 4 096 B (5 KiB: POST страницы настр�
 блоки оттуда.
 
 ## Что понадобится
+<!-- source: #what-you-need sha256:7e8c24f73856 -->
 
 - Компьютер с Python 3 и esptool 5 (`pip install "esptool>=5,<6"`).
   **В esptool 4.x** команды пишутся через подчёркивание: `read_flash`,
@@ -188,6 +195,7 @@ HTTP-сервер 3 520 B из 4 096 B (5 KiB: POST страницы настр�
 В командах ниже `PORT` — порт моста.
 
 ## 1. Определение и бэкап (ничего не записывается)
+<!-- source: #1-identify-and-back-up-nothing-is-written sha256:43aba521580c -->
 
 ```sh
 esptool --chip esp32 -p PORT chip-id          # ESP32-D0WDR2-V3, revision v3.x
@@ -212,6 +220,7 @@ cmp gw90-esp32-a.bin gw90-esp32-b.bin && echo same    # Windows: fc /b
 во flash самого радио, которую установка не трогает: хаб стартует на ней.
 
 ## 2. Радио
+<!-- source: #2-the-radio sha256:531d09810b18 -->
 
 Обычно ничего делать не нужно: GW90-TI поставляется с координатором Z-Stack
 3.x.0 ZNP (сборка 20240710) на CC2652P, с которым `zrh-gw90` работает как
@@ -230,6 +239,7 @@ ROM-загрузчик радио (GPIO32 → DIO_15, сброс на GPIO16), �
 [lite-edition.md](lite-edition.ru.md#прошивка-радио-из-хаба).
 
 ## 3. Установка
+<!-- source: #3-install sha256:5e241878e320 -->
 
 **Из браузера:** запись AVATTO GW90-TI в веб-прошивальщике
 (<https://faronov.github.io/zigbee-rs/flasher/>, Chrome или Edge)
@@ -256,6 +266,7 @@ zrh-gw90-<version>-otadata.bin 0x10000 zrh-safeboot-<version>-gw90.bin
 ([установлено только приложение](#установлено-только-приложение-страница-обновления-стоковой-прошивки)).
 
 ## 4. Первая загрузка
+<!-- source: #4-first-boot sha256:d9c51ee8046f -->
 
 Откройте консоль на 115 200 Бд (`screen PORT 115200`, `picocom -b 115200
 PORT`, PuTTY) и нажмите сброс (или переподключите кабель). Ожидайте строки
@@ -320,6 +331,7 @@ Wi-Fi-станция не подключена: пробует снова каж
 последней нормальной минуты покажут причину.
 
 ### Установлено только приложение (страница обновления стоковой прошивки)
+<!-- source: #only-the-app-installed-the-stock-firmwares-update-page sha256:fddedb353fc9 -->
 
 Загрузка `zrh-gw90-<version>-app.bin` через собственное обновление стоковой
 прошивки (или запись только его по USB) запускает хаб из `app1` стоковой
@@ -348,6 +360,7 @@ Catalog сообщает `Catalog: none: hubdata not used: …`), а веб-ин
 приложив лог загрузки.
 
 ## Обновления
+<!-- source: #updates sha256:1a1ffed52dad -->
 
 Как у lite-редакции ([lite-edition.md](lite-edition.ru.md#обновления)):
 **Settings › Firmware** в веб-интерфейсе (**Check for update**, **Install**:
@@ -365,6 +378,7 @@ zrh-gw90-<version>-app.bin` (без стирания) заменяет прил�
 настроек и данных.
 
 ## Возврат к стоковой прошивке
+<!-- source: #back-to-the-stock-firmware sha256:d993f80a379f -->
 
 ```sh
 esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 gw90-esp32-a.bin
@@ -377,6 +391,7 @@ esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 gw90-esp32-a.bin
 прошивке. Если сеть переезжала, восстановите бэкап координатора в Z2M/ZHA.
 
 ## Известные ограничения
+<!-- source: #known-limitations sha256:a772e53194e2 -->
 
 - **Нет полной проверки**: пины и уровни взяты из исходников
   производителя; у тестировщика хаб работает, но не все функции на нём
@@ -391,6 +406,7 @@ esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 gw90-esp32-a.bin
   радио в этом образе нет).
 
 ## Вопросы для первого запуска
+<!-- source: #questions-for-the-first-run sha256:b62d2c016d9f -->
 
 Пришлите, пожалуйста, ответы текстом, убрав адреса, MAC- и IEEE-адреса и
 имена сетей:

@@ -1,9 +1,11 @@
 [English](updating.md) | **Русский**
-<!-- source: updating.md sha256:ed4b85f979aa -->
+<!-- source: updating.md sha256:e3b0c44298fc -->
 
 # Обновление хаба, его радио и устройств
+<!-- source: #updating-the-hub-its-radio-and-your-devices sha256:1f38c9fdc54f -->
 
 ## Обновление хаба и его радио
+<!-- source: #updating-the-hub-and-its-radio sha256:bb4262ebf3c7 -->
 
 Настройки › **Firmware** и **Zigbee radio firmware** в веб-интерфейсе или
 любой клиент API (device-support 14.12): сущности обновления Home
@@ -67,6 +69,7 @@ Assistant, `hubctl`, скрипт. *Check for update* читает релизы 
 оставшееся в загрузчике): тогда это путь наружу.
 
 ## Обновление прошивок устройств (Zigbee OTA)
+<!-- source: #device-firmware-updates-zigbee-ota sha256:f4295d759bb1 -->
 
 [docs/ota.md](ota.ru.md), API — раздел 14.11 device-support: хаб —
 OTA-сервер (кластер 0x0019) своей сети и сам ничего не скачивает. Два

@@ -1,7 +1,8 @@
 [English](home-assistant.md) | **Русский**
-<!-- source: home-assistant.md sha256:d1d3b6ba7731 -->
+<!-- source: home-assistant.md sha256:e3b0c44298fc -->
 
 # Интеграция с Home Assistant
+<!-- source: #home-assistant-integration sha256:7381c60ee560 -->
 
 У пользовательской интеграции `zigbee_rs_hub` свой репозиторий —
 **[faronov/ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)**
