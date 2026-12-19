@@ -1,7 +1,8 @@
 [English](api.md) | **Русский**
-<!-- source: api.md sha256:e4cea3290834 -->
+<!-- source: api.md sha256:e3b0c44298fc -->
 
 # WebSocket API: схема и версии
+<!-- source: #websocket-api-schema-and-versioning sha256:42177f8b9f1d -->
 
 У WebSocket JSON API хаба (device-support §14: `auth`, `id` запросов,
 которые выбирает клиент, кадры `result`, подписки со снимком и дельтами с
@@ -15,6 +16,7 @@ JSON Schema (2020-12) всех кадров в обе стороны. Её `x-ap
 Схема — инструмент разработки: в прошивку из неё ничего не попадает.
 
 ## Что она описывает
+<!-- source: #what-it-covers sha256:366ef507ef9b -->
 
 | Часть | `$defs` | Описывает |
 |---|---|---|
@@ -32,6 +34,7 @@ JSON Schema (2020-12) всех кадров в обе стороны. Её `x-ap
 знают.
 
 ## Как она делается и проверяется
+<!-- source: #how-it-is-made-and-checked sha256:78ae8f09f412 -->
 
 - `api/schema/inventory.json` **генерируется из кода** тестами hub-app
   (`crates/hub-app/src/tests_api_schema.rs`): версия API, темы подписки,
@@ -83,6 +86,7 @@ python3 tools/api_schema.py check
 ```
 
 ## Версии
+<!-- source: #versioning sha256:976b90378829 -->
 
 `api_version` — это `major.minor`. Клиенты проверяют мажорную версию, а
 дополнения определяют по минорной (или по наличию поля).
@@ -126,6 +130,7 @@ compat OLD NEW` (`check` запускает её против самого но�
 отправляет.
 
 ## Клиенты
+<!-- source: #clients sha256:48fed8e0a1e1 -->
 
 - Интеграция Home Assistant
   ([faronov/ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub))

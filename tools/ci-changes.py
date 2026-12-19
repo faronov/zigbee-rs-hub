@@ -39,18 +39,37 @@ CI_KEYS = (RUST, *IMAGES, S31)
 ALL = frozenset((RUST, *IMAGES))
 
 # No job builds or reads these (the always-run checks job reads the docs).
+# One pattern per line (here and below): parallel pull requests that add
+# entries merge without conflicts.
 NO_BUILD = (
-    "docs/**", "research/**", "*.md", "LICENSE-*", ".gitignore",
+    "docs/**",
+    "research/**",
+    "*.md",
+    "LICENSE-*",
+    ".gitignore",
     ".github/ISSUE_TEMPLATE/**",
     # Their own workflows (hub-release.yml, fuzz.yml) and the fuzz workspace.
-    ".github/workflows/hub-release.yml", ".github/workflows/fuzz.yml", "fuzz/**",
+    ".github/workflows/hub-release.yml",
+    ".github/workflows/fuzz.yml",
+    "fuzz/**",
     # Python tools and tests the always-run checks job runs; no build reads them.
-    "tools/test_*.py", "tools/flow/**", "tools/docs_i18n_check.py", "tools/api_schema.py",
-    "tools/passport.py", "tools/passport-evidence.json", "tools/screenshots.py",
-    "tools/release-notes.py", "tools/release-gates.py", "tools/sign-manifest.py",
-    "tools/flasher_site.py", "tools/ci-changes.py", "tools/ci-main-report.sh",
+    "tools/test_*.py",
+    "tools/flow/**",
+    "tools/docs_i18n_check.py",
+    "tools/api_schema.py",
+    "tools/passport.py",
+    "tools/passport-evidence.json",
+    "tools/screenshots.py",
+    "tools/release-notes.py",
+    "tools/release-gates.py",
+    "tools/sign-manifest.py",
+    "tools/flasher_site.py",
+    "tools/ci-changes.py",
+    "tools/ci-main-report.sh",
+    "tools/changelog.py",
     # The board registry's compiler: its tests and checks run in the always-run job.
-    "tools/boardc/src/**", "tools/boardc/tests/**",
+    "tools/boardc/src/**",
+    "tools/boardc/tests/**",
 )
 
 # First match wins; a path no rule matches selects every job (ALL).
@@ -103,17 +122,41 @@ S31_INPUTS = (
 # that changes them, with release-images.py's dry run per board.)
 RELEASE_LABEL = "release-dry-run"
 RELEASE_INPUTS = (
-    ".github/workflows/hub-release.yml", ".github/actions/**", "boards/**", "keys/**",
-    "tools/release-images.py", "tools/release-notes.py", "tools/release-gates.py",
-    "tools/passport.py", "tools/passport-evidence.json", "tools/flasher_site.py",
-    "tools/test_release_*.py", "tools/build-hub-firmware.sh", "tools/make-app-image.sh",
-    "tools/make-otadata.py", "tools/sign-manifest.py", "tools/test_sign_manifest.py",
-    "tools/make-partition-table.sh", "tools/manifest-golden.py", "tools/golden/**",
-    "tools/save-sdkconfig.sh", "tools/check-s32c1i.sh", "tools/s32c1i-control/**",
-    "tools/ci-retry-download.sh", "tools/ci-retry-registry.sh", "tools/build-linux.sh",
-    "tools/boardc/**", "tools/ci-changes.py", "tools/ci-main-report.sh", "firmware/*/Cargo.toml", "firmware/linux/Dockerfile",
-    "firmware/*/.cargo/config.toml", "firmware/*/sdkconfig.*", "firmware/*/partitions*.csv",
-    "firmware/safeboot/**", "Cargo.lock",
+    ".github/workflows/hub-release.yml",
+    ".github/actions/**",
+    "boards/**",
+    "keys/**",
+    "tools/release-images.py",
+    "tools/release-notes.py",
+    "tools/release-gates.py",
+    "tools/passport.py",
+    "tools/passport-evidence.json",
+    "tools/flasher_site.py",
+    "tools/test_release_*.py",
+    "tools/build-hub-firmware.sh",
+    "tools/make-app-image.sh",
+    "tools/make-otadata.py",
+    "tools/sign-manifest.py",
+    "tools/test_sign_manifest.py",
+    "tools/make-partition-table.sh",
+    "tools/manifest-golden.py",
+    "tools/golden/**",
+    "tools/save-sdkconfig.sh",
+    "tools/check-s32c1i.sh",
+    "tools/s32c1i-control/**",
+    "tools/ci-retry-download.sh",
+    "tools/ci-retry-registry.sh",
+    "tools/build-linux.sh",
+    "tools/boardc/**",
+    "tools/ci-changes.py",
+    "tools/ci-main-report.sh",
+    "firmware/*/Cargo.toml",
+    "firmware/linux/Dockerfile",
+    "firmware/*/.cargo/config.toml",
+    "firmware/*/sdkconfig.*",
+    "firmware/*/partitions*.csv",
+    "firmware/safeboot/**",
+    "Cargo.lock",
 )
 # Not in any release (docs/esp32-s31.md).
 RELEASE_EXCLUDE = ("firmware/s31hub/**",)

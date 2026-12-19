@@ -1,13 +1,15 @@
 [English](building.md) | **Русский**
-<!-- source: building.md sha256:25335cbc3d32 -->
+<!-- source: building.md sha256:e3b0c44298fc -->
 
 # Сборка и выпуск релизов
+<!-- source: #building-and-releasing sha256:b5dd3236892c -->
 
 Как собрать прошивки и инструменты для компьютера, какие cargo features
 выбирают бэкенд координатора и как выпускается релиз. Устройство и
 история проекта — в [Архитектуре](architecture.ru.md).
 
 ## Тулчейн
+<!-- source: #toolchain sha256:5f15268a6122 -->
 
 Xtensa Rust 1.97.0.0 из espup (`rust-version` воркспейса). macOS Intel:
 у esp-rs/rust-build нет сборок `x86_64-apple-darwin` после 1.90.0.0;
@@ -25,6 +27,7 @@ cargo test                                       # host tests: hub-core, hub-ncp
 ```
 
 ## Прошивка хаба (`tbr-hub`)
+<!-- source: #the-hub-firmware-tbr-hub sha256:3376fa8b31cd -->
 
 ```sh
 cargo test                                        # host: hub-core, hub-ncp (11 tests), hubctl
@@ -36,6 +39,7 @@ CI собирает обе прошивки и проверяет `tbr-hub` на
 продукт, 2 944 КиБ разработка).
 
 ## Бэкенды координатора (cargo features)
+<!-- source: #coordinator-backends-cargo-features sha256:134d0d09e579 -->
 
 Приложение работает на бэкенде координатора, выбранном при сборке
 (`docs/coordinator-boundary.md` §6, `docs/ezsp-backend.md`,
@@ -75,13 +79,19 @@ hubctl --backend znp --serial /dev/ttyUSB0 serve                            # th
 ```
 
 ## Как выпустить релиз
+<!-- source: #making-a-release sha256:11e3e071bfbc -->
 
 **Как выпустить релиз:** выставить версию в `firmware/hub/Cargo.toml` и
 `CONFIG_APP_PROJECT_VER` (`firmware/hub/sdkconfig.defaults`) и ту же версию
 в `firmware/donglem` (`zrh-donglem`: образы хаба одного релиза имеют его
 версию), обновить `Cargo.lock` (`cargo update -p tbr-hub -p zrh-donglem`),
-добавить раздел релиза в [CHANGELOG.md](../CHANGELOG.md), закоммитить, затем
-`git tag hub-vX.Y.Z && git push origin hub-vX.Y.Z`. `hub-release.yml`
+собрать раздел релиза в [CHANGELOG.md](../CHANGELOG.md) из фрагментов
+журнала (`python3 tools/changelog.py build --version X.Y.Z`: записывает
+`## X.Y.Z (дата)` с записями фрагментов по категориям и удаляет
+`changelog.d/*.md`; `preview` сначала покажет его), вручную написать над
+категориями сводку релиза (и Highlights, Upgrading, …)
+([CONTRIBUTING.ru.md](../CONTRIBUTING.ru.md#журнал-изменений)),
+закоммитить, затем `git tag hub-vX.Y.Z && git push origin hub-vX.Y.Z`. `hub-release.yml`
 проверяет версии (и те, что в собранных приложениях) и раздел журнала
 изменений, собирает закреплёнными версиями инструментов и прикладывает для
 каждой разметки полный образ флеша (`…-merged.bin`, смещение 0, дополнен до
@@ -117,6 +127,7 @@ Dongle Max он показывает без кнопки установки (`"w
 живую страницу и иначе падает.
 
 ## Снимки экрана
+<!-- source: #screenshots sha256:a9a6f429b9b5 -->
 
 Снимки экрана в README и в `docs/images/ui/` показывают веб-интерфейс на
 симулированном хабе. Их пересобирает `tools/screenshots.py` (демон Linux с `--radio sim`, демонстрационные имена,

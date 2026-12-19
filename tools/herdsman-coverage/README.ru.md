@@ -1,7 +1,8 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:9f5409deadc8 -->
+<!-- source: README.md sha256:e3b0c44298fc -->
 
 # herdsman-coverage
+<!-- source: #herdsman-coverage sha256:d55115cbdc5b -->
 
 Измеряет, какую часть
 [zigbee-herdsman-converters](https://github.com/Koenkk/zigbee-herdsman-converters)
@@ -17,6 +18,7 @@
 | `popularity.py` | Ранжирует определения по числу issues Zigbee2MQTT / ZHA на GitHub, в которых упоминаются их идентификаторы (популярность для банка 4 МБ, решение D18); кеширует тексты issues в JSONL |
 
 ## Запуск
+<!-- source: #run sha256:4687b6e50185 -->
 
 Нужны Node 22 или новее (zhc 26.x требует `^22.2`) и Python 3 с `cbor2`.
 
@@ -60,6 +62,7 @@ router» — 187, донглы Sonoff, прошивки роутеров CC2530/
 | D — собственный JS | 876 | 18,8 % |
 
 ## Как он классифицирует
+<!-- source: #how-it-classifies sha256:71d66851af4b -->
 
 1. До загрузки любого файла устройства оборачивается каждая экспортируемая
    функция `lib/modernExtend` (`m.*`), библиотек производителей
@@ -83,6 +86,7 @@ router» — 187, донглы Sonoff, прошивки роутеров CC2530/
    производителя; иначе B, если что-то специфично для Tuya; иначе A.
 
 ## Ограничения
+<!-- source: #limits sha256:302a54fc4684 -->
 
 - Именованный стандартный конвертер считается переводимым; хаб должен
   реализовать его как общее поведение. `stats.json` → `abWithTopStd`

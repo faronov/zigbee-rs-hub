@@ -23,7 +23,25 @@ pub const BUILD_PLACEHOLDER: &str = "__UI_BUILD__";
 
 /// Every module source, `web/ui/<name>.html`.
 #[allow(dead_code)]
-pub const SOURCES: [&str; 14] = ["defs", "catalog", "zcl", "ota", "mig", "diag", "radio", "icode", "health", "tiup", "held", "mfr", "rep", "upd"];
+// Sorted, one entry per line: additions from parallel pull requests merge
+// without conflicts (CONTRIBUTING.md, "Registries and lists").
+#[rustfmt::skip]
+pub const SOURCES: &[&str] = &[
+    "catalog",
+    "defs",
+    "diag",
+    "health",
+    "held",
+    "icode",
+    "mfr",
+    "mig",
+    "ota",
+    "radio",
+    "rep",
+    "tiup",
+    "upd",
+    "zcl",
+];
 
 /// The modules of a build: name (the `data-mod` of its tab, or of its place
 /// in another module: `defs` in the Catalog's) and whether the hub's
@@ -39,7 +57,17 @@ pub const SOURCES: [&str; 14] = ["defs", "catalog", "zcl", "ota", "mig", "diag",
 /// Dongle Max, whose radio is an MG24); the Linux hub's update settings and
 /// own update (`upd`, Settings) with `linux`.
 pub fn modules(f: Features) -> Vec<(&'static str, bool)> {
-    let mut m = std::vec![("defs", false), ("catalog", false), ("mig", false), ("diag", false), ("radio", false), ("icode", false), ("health", false), ("held", false), ("mfr", false)];
+    let mut m = std::vec![
+        ("defs", false),
+        ("catalog", false),
+        ("mig", false),
+        ("diag", false),
+        ("radio", false),
+        ("icode", false),
+        ("health", false),
+        ("held", false),
+        ("mfr", false),
+    ];
     if f.advanced || f.dev {
         m.push(("zcl", !f.dev));
     }

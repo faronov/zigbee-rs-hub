@@ -1,7 +1,8 @@
 [English](no-psram.md) | **Русский**
-<!-- source: no-psram.md sha256:743bb9b1616a -->
+<!-- source: no-psram.md sha256:e3b0c44298fc -->
 
 # Профиль без PSRAM (классические шлюзы на ESP32)
+<!-- source: #no-psram-profile-classic-esp32-gateways sha256:a3360920dbed -->
 
 **Состояние: экспериментально.** Профиль и профиль платы SMLIGHT SLZB-06
 собираются и проверены хостовыми тестами; образ SLZB-06 на реальном
@@ -25,6 +26,7 @@ RAM ESP32 с пределами `hub_core::resources::Resources::NO_PSRAM`. Об
 запускает.
 
 ## Профиль
+<!-- source: #the-profile sha256:49ee7af42eaf -->
 
 | Предел | С PSRAM | Без PSRAM | Почему |
 |---|---|---|---|
@@ -89,6 +91,7 @@ ESP32 включает ещё 30–55 KB IRAM, доступной только 3
 внутреннюю кучу в байтах.
 
 ## SMLIGHT SLZB-06 (не проверено)
+<!-- source: #smlight-slzb-06-untested sha256:4e17cbf60ad7 -->
 
 `firmware/slzb06` (`zrh-slzb06-<version>`) запускает прошивку шлюза с
 `hub_core::profile::SLZB_06M` (профиль SLZB-06M: EFR32MG21, EZSP; у других
@@ -133,6 +136,7 @@ SLZB-06Mg24; моделям TI (SLZB-06, -06p7) нужен бэкенд ZNP, к�
 сеть на EZSP, измерьте кучу с подключённым Home Assistant.
 
 ## Измерения
+<!-- source: #measurements sha256:d10a14026990 -->
 
 SONOFF Dongle Max (ESP32-D0WDR2-V3) без использования PSRAM: образ donglem,
 собранный с `sdkconfig.no-psram` (замена ESP32 из SLZB-06), NCP ZRHP
@@ -195,6 +199,7 @@ RAM: теперь 150 B); реестр и последние значения п
 фиксированные 3 KiB.
 
 ## Холодные данные устройств
+<!-- source: #cold-device-data sha256:336e8a7f23ff -->
 
 То, что интервью узнало об устройстве и что читают только интервью,
 configure, разрешение и диагностика, — это его **знания**
@@ -287,6 +292,7 @@ reconfigure — на ~6 мс, а повторное разрешение 30 ус
 базовой линии приложения).
 
 ## Чего не хватает
+<!-- source: #what-is-missing sha256:f3ec43aa4f45 -->
 
 - **Запас в 40 KB.** На замене (Wi-Fi, ZRHP) он не выдерживается даже с
   одним устройством. SLZB-06 на Ethernet без Wi-Fi и на EZSP (один рабочий

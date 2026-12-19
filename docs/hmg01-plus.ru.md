@@ -1,7 +1,8 @@
 [English](hmg01-plus.md) | **Русский**
-<!-- source: hmg01-plus.md sha256:c0174fccf0da -->
+<!-- source: hmg01-plus.md sha256:e3b0c44298fc -->
 
 # HamGeek HMG-01 Plus: установка lite-редакции
+<!-- source: #hamgeek-hmg-01-plus-installing-the-lite-edition sha256:4ffea78fef5f -->
 
 **Состояние: экспериментально.** Первый экземпляр запускал `zrh-lite-znp`
 0.5.0 ([ниже](#что-показал-первый-экземпляр)); остальное не проверено. Пины
@@ -29,6 +30,7 @@ LAN8720, мост USB–UART CH340C на USB-C и радиомодуль RF-star
 CC2652P7 на оборудовании ещё не запускался.
 
 ## Что показал первый экземпляр
+<!-- source: #what-the-first-unit-showed sha256:6ce854ff5666 -->
 
 Экземпляр в заводском состоянии (идентификаторы здесь опущены), прочитанный
 esptool и espefuse и осмотренный на плате, под стоковой прошивкой:
@@ -61,6 +63,7 @@ Serial ([Первая загрузка](#4-первая-загрузка)).
 ([вопросы](#вопросы-для-первого-запуска-хаба)).
 
 ## Профиль платы
+<!-- source: #board-profile sha256:cc28e569a18b -->
 
 `hub_core::profile::HMG01_PLUS` (консоль `board`):
 
@@ -82,6 +85,7 @@ Serial ([Первая загрузка](#4-первая-загрузка)).
 они игнорируются в этой загрузке.
 
 ## Что понадобится
+<!-- source: #what-you-need sha256:1c2f7eff7a4f -->
 
 - Компьютер с Python 3 и esptool 5 (`pip install "esptool>=5,<6"`).
   **В esptool 4.x** команды пишутся через подчёркивание: `read_flash`,
@@ -108,6 +112,7 @@ ROM-загрузчик через линии DTR/RTS CH340C (на первом �
 кнопка BOOT не нужна).
 
 ## 1. Определение и бэкап (ничего не записывается)
+<!-- source: #1-identify-and-back-up-nothing-is-written sha256:57be711c4e0f -->
 
 ```sh
 esptool --chip esp32 -p PORT chip-id
@@ -137,6 +142,7 @@ zigbee-rs по CC26x2, «RF-BM-2652P4I gateways › Flashing», шаги 1–2
 [migration.md](migration.ru.md)).
 
 ## 2. Радио
+<!-- source: #2-the-radio sha256:8c69a3ef5659 -->
 
 Делайте это, **пока шлюз ещё работает на XZG** (или на прошивке
 производителя с режимом USB): его ESP32 переводит радио в загрузчик, а
@@ -168,6 +174,7 @@ flash) через ROM-загрузчик радио (GPIO32 → DIO_15). Ни XZ
 [lite-edition.md](lite-edition.ru.md#прошивка-радио-из-хаба).
 
 ## 3. ESP32: lite-редакция хаба
+<!-- source: #3-the-esp32-the-hubs-lite-edition sha256:22ad93291ca8 -->
 
 **Из браузера:** записи HMG-01 Plus в веб-прошивальщике
 (<https://faronov.github.io/zigbee-rs/flasher/>, Chrome или Edge)
@@ -189,6 +196,7 @@ zrh-lite-<version>-otadata.bin 0x10000 zrh-safeboot-<version>-lite.bin
 первой загрузке создаёт свой API-токен и данные.
 
 ### Раскладка flash
+<!-- source: #flash-layout sha256:6833942c97ce -->
 
 Таблица safeboot lite-редакции (`firmware/lite/partitions-safeboot.csv`,
 [safeboot.md](safeboot.ru.md#классический-esp32-lite-редакция)):
@@ -204,6 +212,7 @@ zrh-lite-<version>-otadata.bin 0x10000 zrh-safeboot-<version>-lite.bin
 | `hubdata` | 0x3C0000 | 256 KiB | данные хаба (журнал, каталог) |
 
 ### Обновления
+<!-- source: #updates sha256:fed37399b4ae -->
 
 Когда хаб работает, он обновляется через свой updater и сохраняет настройки,
 сеть и устройства ([safeboot.md](safeboot.ru.md)):
@@ -236,6 +245,7 @@ zrh-lite-<version>-otadata.bin 0x10000 zrh-safeboot-<version>-lite.bin
 устанавливает всё заново.
 
 ### С временной таблицы 0.5.0
+<!-- source: #from-050s-interim-table sha256:1f9409ff24da -->
 
 Хаб 0.5.0 устанавливал образы lite с таблицей без updater (приложение в
 `factory` по 0xF0000). Чтобы перевести такой экземпляр, не потеряв
@@ -252,6 +262,7 @@ esptool --chip esp32 -p PORT -b 460800 write-flash 0x1000 zrh-lite-<version>-boo
 ```
 
 ## 4. Первая загрузка
+<!-- source: #4-first-boot sha256:fd8146fe8ca9 -->
 
 Откройте консоль на 115 200 Бд (`screen PORT 115200`, `picocom -b 115200
 PORT`, PuTTY) и нажмите сброс (или переподключите кабель). Ожидайте строки
@@ -306,6 +317,7 @@ Assistant (интеграция zigbee-rs-hub, тот же адрес и ток�
 настройки устройств.
 
 ## Возврат к исходной прошивке
+<!-- source: #back-to-the-original-firmware sha256:34d8256bf29e -->
 
 ```sh
 esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 hmg01-esp32-a.bin
@@ -316,6 +328,7 @@ esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 hmg01-esp32-a.bin
 затем восстановите бэкап координатора в Z2M/ZHA.
 
 ## Вопросы для первого запуска хаба
+<!-- source: #questions-for-the-first-run-of-the-hub sha256:6670b5641b9e -->
 
 Вопросы до первой прошивки закрыты ([Что показал первый
 экземпляр](#что-показал-первый-экземпляр)). Для первого запуска хаба

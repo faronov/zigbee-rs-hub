@@ -1,7 +1,8 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:79f2552bf9fb -->
+<!-- source: README.md sha256:e3b0c44298fc -->
 
 # boardc: прототип RFC 0001
+<!-- source: #boardc-rfc-0001-proof-of-concept sha256:cde21e0c0583 -->
 
 Исследовательский код для [RFC 0001: декларативные описания плат](../../docs/rfc/0001-declarative-board-definitions.ru.md).
 **Это не рабочий код, и он заморожен:** поддерживаемые компилятор плат и
@@ -31,6 +32,7 @@ cargo run -- schema                 # defs/schema/*.schema.json (generated)
 Прототип проверен на 1.98.
 
 ## Что он показывает
+<!-- source: #what-it-shows sha256:ae877e177ecb -->
 
 | Утверждение | Тест (`tests/equivalence.rs`) |
 |---|---|
@@ -45,6 +47,7 @@ cargo run -- schema                 # defs/schema/*.schema.json (generated)
 | Закоммиченные JSON Schema совпадают со сгенерированными (Taplo/VS Code читают их через `#:schema`) | `committed_schemas_are_generated` |
 
 ## Чего он не делает
+<!-- source: #what-it-does-not-do sha256:54c50c69b065 -->
 
 - Не генерирует фрагменты sdkconfig, `release-manifest.json`, матрицу CI и
   метаданные веб-прошивальщика.

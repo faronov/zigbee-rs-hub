@@ -1,11 +1,12 @@
 [English](ezsp-backend.md) | **Русский**
-<!-- source: ezsp-backend.md sha256:4d90fb947e1c -->
+<!-- source: ezsp-backend.md sha256:e3b0c44298fc -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Здесь
 > сохранены все разделы, ключевые решения, таблицы и команды; длинные
 > журналы проверок и перечни тестов пересказаны кратко.
 
 # Бэкенд координатора EZSP
+<!-- source: #ezsp-coordinator-backend sha256:f00ba5e45fe5 -->
 
 `hub_ezsp::coord` (функция `coord`, включена по умолчанию) — бэкенд
 координатора хаба для NCP Silicon Labs EmberZNet: `Coordinator` и
@@ -43,6 +44,7 @@ ZB-GW03 (`zrh-gw03`) использует только этот бэкенд и 
 [Дальнейшие шаги](#дальнейшие-шаги) · [Источники](#источники)
 
 ## Цель
+<!-- source: #target sha256:77ffd3db730c -->
 
 SONOFF Dongle Max: хост на классическом ESP32 и EFR32MG24 со штатной
 прошивкой NCP SONOFF «1.0.0». Штатная прошивка ESP32 содержит хост EZSP из
@@ -52,6 +54,7 @@ RTS/CTS; в образе NCP есть строки XON/XOFF, поэтому пр
 потоком считается возможным.
 
 ### Проверено на оборудовании
+<!-- source: #verified-on-hardware sha256:835d0cf7f2fc -->
 
 Отладочный образ на Dongle Max (штатный NCP, ядро хоста `hub-ezsp`)
 подтвердил: ASH версии 2 (RSTACK с кодом сброса 0x0B), EZSP 13 после двух
@@ -61,6 +64,7 @@ RTS/CTS; в образе NCP есть строки XON/XOFF, поэтому пр
 Gecko Bootloader v2.04.02.
 
 ### На Dongle Max (бэкенд в `zrh-donglem`)
+<!-- source: #on-the-dongle-max-the-backend-in-zrh-donglem sha256:6a9174ee1fce -->
 
 - **Начало сессии: 2,6 с** (сброс 2,2 с, версия 10 мс, конфигурация
   0,2 с, политики и конечные точки 30 мс, `networkInit` 20 мс). Сначала
@@ -83,6 +87,7 @@ Gecko Bootloader v2.04.02.
   ни переполнений UART за начало сессии, подключения и опросы.
 
 ## Версии
+<!-- source: #versions sha256:a08d9abf72d3 -->
 
 | SDK | EmberZNet | EZSP | Хаб | Проверено на оборудовании |
 |---|---|---|---|---|
@@ -160,6 +165,7 @@ SDK 2025.12 (EmberZNet 9.0) не опубликованы на GitHub; они с
 | `getCurrentSecurityState`, `setMfgToken`, `get`/`setTokenData`, `setChildData`, `clearKeyTable` | `EmberStatus` (u8) | `sl_status_t` |
 
 ## Потоки
+<!-- source: #threading sha256:ed72258e8738 -->
 
 Один поток `ezsp-worker` владеет хостом и UART; `submit` только проверяет
 и ставит в очередь. События идут в `EventQueue` приложения через
@@ -170,6 +176,7 @@ NCP придержать их. Блокироваться на полной оч
 порциями по 10 мс.
 
 ## Начало сессии
+<!-- source: #session-start sha256:786fa13dd1b3 -->
 
 Каждая сессия начинается со сброса NCP (EmberZNet держит состояние EZSP в
 RAM):
@@ -201,6 +208,7 @@ EZSP сообщается как `Session::Incompatible` и опрашивает
 начинается новая сессия.
 
 ## Параметры конфигурации
+<!-- source: #configuration-values sha256:cfd75aa2a663 -->
 
 Задаются до `networkInit` (`DEFAULT_CONFIG`). Таблицы — **ёмкости**: хаб
 просит не меньше указанного и никогда не уменьшает большее собственное
@@ -231,6 +239,7 @@ EZSP сообщается как `Session::Incompatible` и опрашивает
 `PACKET_BUFFER_COUNT` не задаётся: EmberZNet 7.4 задаёт буферы при сборке.
 
 ## Политики
+<!-- source: #policies sha256:3a73c0404010 -->
 
 | Политика | Решение | Зачем |
 |---|---|---|
@@ -243,6 +252,7 @@ EZSP сообщается как `Session::Incompatible` и опрашивает
 Выбор для Trust Center следует плагину Silabs `network-creator-security`.
 
 ## Безопасность при создании сети
+<!-- source: #security-when-forming sha256:7e45be09f3ec -->
 
 `NetworkAdmin::form` задаёт начальное состояние безопасности
 централизованной сети Zigbee 3.0, как `network-creator-security`: 0x1B84
@@ -268,6 +278,7 @@ install codes»: без общего ключа, политика 0x13
 (`JOINS_USE_INSTALL_CODE_KEY`). Подключение устройства расходует его код.
 
 ## Запросы
+<!-- source: #requests sha256:0c72030f8b93 -->
 
 Тег ↔ `RequestId`; `Accepted` — по ответу на отправку;
 `messageSentHandler` решает `Delivered` (подтверждённый unicast) / `Sent`
@@ -291,6 +302,7 @@ install codes»: без общего ключа, политика 0x13
 называет последний хоп (`last_hop` = `None`).
 
 ## Управление потоком
+<!-- source: #flow-control sha256:d9f06341f068 -->
 
 RTS/CTS на Dongle Max нет; ASH nRdy покрывает только колбэки. XON/XOFF
 (UG101 §4): сырые 0x11/0x13 от NCP — не данные кадра; XOFF задерживает
@@ -298,6 +310,7 @@ RTS/CTS на Dongle Max нет; ASH nRdy покрывает только кол�
 XON/XOFF не шлёт и экранирует 0x11/0x13 в своих кадрах.
 
 ## Скорость линии
+<!-- source: #line-rate sha256:19e1053152bf -->
 
 Образы NCP EmberZNet собираются под одну скорость UART (9.1.0 от SONOFF для
 Dongle Max — на 115 200, 460 800 и 921 600 Bd; сборки Nerivec — на 115 200
@@ -317,6 +330,7 @@ Dongle Max — на 115 200, 460 800 и 921 600 Bd; сборки Nerivec — н�
 настроенную `baud`.
 
 ## Возможности
+<!-- source: #capabilities sha256:69a6251f585c -->
 
 `backend: Ezsp`, `ownership: NcpNv`, `max_in_flight` =
 `APS_UNICAST_MESSAGE_COUNT`, `max_asdu` = `maximumPayloadLength`, размеры
@@ -339,6 +353,7 @@ Dongle Max — на 115 200, 460 800 и 921 600 Bd; сборки Nerivec — н�
 устройств тоже учитываются.
 
 ## Идентичность и владение
+<!-- source: #identity-and-ownership sha256:24d3a3f5b95c -->
 
 Сетью владеет NCP (`NcpNv`): бэкенд сообщает идентичность NCP и никогда
 не решает вопрос владения. Он сообщает `Ownership(Observed(identity))`
@@ -348,6 +363,7 @@ security manager экспортирует ключ), `NoNetwork` при `NOT_JOI
 `hub/owner`.
 
 ### Сохранённые сети
+<!-- source: #stored-networks sha256:7ff323507620 -->
 
 `networkInit` поднимает в эфире сеть из NVM NCP. Радио может прийти от
 другого хоста (стик из ZHA, Zigbee2MQTT, другого хаба). Без защиты новый
@@ -393,6 +409,7 @@ Max, ZB-GW03, хаб на Linux) с тем же стиком поднимают�
 13, 14, 16, 18) и `hub-app` (полный список — в английской версии).
 
 ## В приложении хаба
+<!-- source: #in-the-hub-app sha256:e1184c4afeb1 -->
 
 Бэкенд есть в двух семействах образов шлюзов: 16-мегабайтные шлюзы
 (`zrh-donglem`, `zrh-slzb06`: функция `ezsp`) спрашивают NCP, какой бэкенд
@@ -430,6 +447,7 @@ Max, ZB-GW03, хаб на Linux) с тем же стиком поднимают�
 удаление — `devices/remove`.
 
 ## Бэкап и восстановление
+<!-- source: #backup-and-restore sha256:4d998b8a95fd -->
 
 Хаб пишет и читает Open Coordinator Backup (OCB) в форме bellows
 (zigpy/ZHA) и адаптера ember zigbee-herdsman (Z2M), поэтому сеть
@@ -489,6 +507,7 @@ Max, ZB-GW03, хаб на Linux) с тем же стиком поднимают�
 текст ошибки (это проверяет тест).
 
 ## Диагностика
+<!-- source: #diagnostics sha256:b8140dc50630 -->
 
 Счётчики EmberZNet (`readCounters` / `readAndClearCounters`) по именам,
 счётчик кадров NWK и счётчики хоста (кадры ASH, повторы, ACK, NAK, CRC,
@@ -499,6 +518,7 @@ RSTACK, XOFF; команды EZSP, тайм-ауты, колбэки, колбэ
 `EzspOptions::link` для консоли прошивки (`hub` на Dongle Max).
 
 ## Спящие устройства
+<!-- source: #sleepy-devices sha256:ce387ce1543a -->
 
 Движок ставит команду для спящего конечного устройства (SED) в очередь и
 отправляет её, когда устройство даёт о себе знать: любым кадром или
@@ -531,6 +551,7 @@ zigbee-rs с длинным опросом ровно раз в 30 с) Identify
 команды ждут кадра от него, как до #259.
 
 ## Что не проверено, известные пробелы
+<!-- source: #not-verified-known-gaps sha256:79869c1a5365 -->
 
 - Кроме того, что запускалось на Dongle Max (начало сессии, ёмкости,
   разрешение подключения, подключения и опросы, бэкап и восстановление в
@@ -556,6 +577,7 @@ zigbee-rs с длинным опросом ровно раз в 30 с) Identify
   проверялось.
 
 ## Дальнейшие шаги
+<!-- source: #follow-ups sha256:d53f990d8fe4 -->
 
 1. Сделано: бэкап и восстановление сети (OCB).
 2. **Green Power через EZSP** (в рамках продукта): конечная точка 242,
@@ -575,6 +597,7 @@ zigbee-rs с длинным опросом ровно раз в 30 с) Identify
    подключение и опрос спящего устройства).
 
 ## Источники
+<!-- source: #sources sha256:722bbe8ba7a6 -->
 
 UG101 (ASH), справочник EZSP Simplicity SDK (преемник UG100) и AN706 на
 docs.silabs.com; Gecko SDK 4.0.2–4.4.6 и Simplicity SDK 2024.6.0–2025.6.3

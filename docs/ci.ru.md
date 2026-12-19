@@ -1,7 +1,8 @@
 [English](ci.md) | **Русский**
-<!-- source: ci.md sha256:b31c00679a1b -->
+<!-- source: ci.md sha256:e3b0c44298fc -->
 
 # Непрерывная интеграция
+<!-- source: #continuous-integration sha256:b274daca34c7 -->
 
 Хаб проверяют три workflow: **CI** (`.github/workflows/ci.yml`: тесты на
 хосте, демон для Linux, все образы ESP), **Hub release**
@@ -11,6 +12,7 @@
 его изменения, а `main` после слияния запускает их все.
 
 ## Pull request
+<!-- source: #a-pull-request sha256:19514d72e677 -->
 
 Первая задача, *Changed paths*, читает, что меняет pull request (`git diff`
 его merge-коммита относительно базы), и выбирает задачи через
@@ -32,7 +34,9 @@
 заведомо не читает, а `tools/test_ci_changes.py` сверяет правила с
 workflow (каждый путь `tools/` и `firmware/`, названный задачей, должен её
 выбирать). Изменения только документации (`docs/`, `*.md`,
-`CHANGELOG.md`) запускают лишь задачу проверок. `api/` (схема WebSocket,
+`CHANGELOG.md`, фрагменты журнала `changelog.d/`) запускают лишь задачу
+проверок, которая проверяет и фрагменты (`tools/changelog.py check`,
+[CONTRIBUTING.ru.md](../CONTRIBUTING.ru.md#журнал-изменений)). `api/` (схема WebSocket,
 которую читает интеграция Home Assistant) запускает задачи Rust на хосте,
 сравнивающие её с кодом, и `tools/api_schema.py check` задачи проверок.
 
@@ -46,6 +50,7 @@ release, Fuzz). Метки не запускают прогонов: метка 
 событие, кроме pull request, запускает все задачи.
 
 ## main
+<!-- source: #main sha256:27417f224d65 -->
 
 Каждый push в `main` запускает **все задачи** CI и пробный прогон Hub
 release и никогда не отменяется (как и релиз по тегу, ночной фаззинг и
@@ -55,6 +60,7 @@ release и никогда не отменяется (как и релиз по �
 Сначала чините `main`: pull request мог пропустить упавшую задачу.
 
 ## Размеры образов
+<!-- source: #image-sizes sha256:4c7d6c965a6d -->
 
 Каждая задача образа пишет запись размера для каждого образа
 (`tools/size-report.py --record`: байты образа приложения, его слот,
@@ -71,6 +77,7 @@ against the base* сравнивает его записи с записями �
 Пропущенная задача образа оставляет его образ вне таблицы.
 
 ## Изменение правил
+<!-- source: #changing-the-rules sha256:a729d489928d -->
 
 Правила — в `tools/ci-changes.py` (`CI_RULES`, `S31_INPUTS`,
 `RELEASE_INPUTS`, граф крейтов для фаззинга, прочитанный из `Cargo.toml`);
@@ -79,6 +86,7 @@ against the base* сравнивает его записи с записями �
 образу нужен ключ в `IMAGES` и в выходах задачи `changes`.
 
 ## Время раннеров
+<!-- source: #runner-time sha256:90a26ff7027c -->
 
 По задачам недавних запусков (медианы времени задач; один push в pull
 request):

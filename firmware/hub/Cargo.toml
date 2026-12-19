@@ -54,7 +54,14 @@ tbr-bridge = { path = "../bridge" }
 zrh-espapp = { path = "../espapp" }
 
 [features]
-default = ["zrhp", "app", "remote-radio", "health-extras", "catalog-full", "report"]
+default = [
+    "app",
+    "catalog-full",
+    "health-extras",
+    "remote-radio",
+    "report",
+    "zrhp",
+]
 # The coordinator backend; exactly one (`compile_error!` otherwise). The
 # Thread BR board's H2 NCP speaks ZRHP: the only one this firmware has.
 # Implied like `app`: build.rs does not mark it in the image.
@@ -62,7 +69,19 @@ zrhp = ["dep:hub-ncp", "hub-app?/zrhp"]
 # The application (device engine, registry) with its WebSocket JSON API over
 # Wi-Fi and JSON lines on CDC 0. Without it (`--no-default-features`): the
 # phase-1 hub (ZRHP host core only).
-app = ["dep:hub-app", "hub-app/examples", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:hub-devices", "dep:hub-update", "dep:base64", "dep:sha2", "zrh-espapp/app", "zrh-espapp/api-mdns"]
+app = [
+    "dep:base64",
+    "dep:embedded-svc",
+    "dep:hub-app",
+    "dep:hub-devices",
+    "dep:hub-update",
+    "dep:hub-web",
+    "dep:serde_json",
+    "dep:sha2",
+    "hub-app/examples",
+    "zrh-espapp/api-mdns",
+    "zrh-espapp/app",
+]
 # A remote radio over TCP instead of the H2 (`docs/remote-radio.md`,
 # Settings › Zigbee radio): in every image, implied like `app` (build.rs
 # does not mark it); about 45 KB. A build without it (a smaller edition):

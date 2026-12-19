@@ -1,7 +1,8 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:30022b57f8ae -->
+<!-- source: README.md sha256:e3b0c44298fc -->
 
 # zdef
+<!-- source: #zdef sha256:3a0664e64832 -->
 
 Описания устройств для zigbee-rs-hub: модель данных, её канонический CBOR,
 виртуальная машина выражений, сопоставление, разрешение слоёв, банки
@@ -15,8 +16,10 @@
 осознанно и перечислены в истории этого файла.
 
 ## Обзор API
+<!-- source: #api-overview sha256:84a7558feb2d -->
 
 ### Загрузка определения
+<!-- source: #loading-a-definition sha256:c3b83eb5c8e3 -->
 
 ```rust
 use zdef::{load, HubFeatures, Definition};
@@ -37,6 +40,7 @@ let bytes = def.encode()?;                         // canonical standalone CBOR
 `CborEncode`.
 
 ### Модель (`zdef::model`)
+<!-- source: #model-zdefmodel sha256:f7f2371e88b7 -->
 
 `Definition { kind: Definition|Fragment, major, id, revision, vendor, model,
 description, match_, white_label, requires, device, generic, endpoints,
@@ -66,6 +70,7 @@ self_description, templates, x_wasm, ext }`. Закрытые множества
 `expr::Site`.
 
 ### Выражения (`zdef::expr`)
+<!-- source: #expressions-zdefexpr sha256:78938e6f7f3f -->
 
 ```rust
 let ctx = zdef::validate::context_for(entity, Site::From, is_gp);
@@ -87,6 +92,7 @@ let v = vm.eval_or_null(expr.code(), &def.consts, &Inputs::x(Value::Int(raw)), &
 вызывают панику.
 
 ### Сопоставление (`zdef::matching`)
+<!-- source: #matching-zdefmatching sha256:c01e204462ea -->
 
 ```rust
 let fp = Fingerprint { manufacturer_name, model_id, mfr_code, endpoints, .. };
@@ -105,6 +111,7 @@ zhc): она сравнивается без учёта регистра ASCII; 
 хеш отпечатка из раздела 3.2 спецификации.
 
 ### Разрешение (`zdef::resolve`)
+<!-- source: #resolution-zdefresolve sha256:bc3fe320d6bb -->
 
 ```rust
 let res = resolve(&Layers { generic: &tier_a_entities, generic_consts: &[],
@@ -124,6 +131,7 @@ for e in &res.entities { /* e.ep, e.entity, e.source, e.consts, e.patched */ }
 спецификации (GP: 242).
 
 ### Банки и подписи (`zdef::bank`, `zdef::sign`)
+<!-- source: #banks-and-signatures-zdefbank-zdefsign sha256:592320b60d95 -->
 
 ```rust
 let bank = Bank::parse(&bytes)?;
@@ -144,6 +152,7 @@ let manifest = Manifest::verify(&manifest_cose, &keys)?;
 `generation`; оба реализуют `Default`.
 
 ### Функции (features)
+<!-- source: #features sha256:58ddac76fc41 -->
 
 `default = ["bank", "sign", "miniz", "soft-sha256"]`. Сборка хаба может
 использовать `default-features = false, features = ["bank", "sign"]` и сама
@@ -153,12 +162,14 @@ mbedTLS) и распаковку (`bank::Inflate`, например ROM `tinfl`)
 `std::error::Error`.
 
 ## Размеры
+<!-- source: #sizes sha256:72ccdf0752d3 -->
 
 См. [`docs/zdef.md`](../../docs/zdef.ru.md): размер кода по точкам входа
 на xtensa-esp32s3 (`tools/zdef-size/measure.sh`) и RAM на одно загруженное
 определение.
 
 ## История API
+<!-- source: #api-history sha256:574bd606d5c0 -->
 
 - 2026-11-20: первая версия (`2344439`).
 - 2026-11-20: `load` больше не кодирует повторно (образ хаба меньше);

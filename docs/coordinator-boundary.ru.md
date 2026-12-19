@@ -1,5 +1,5 @@
 [English](coordinator-boundary.md) | **Русский**
-<!-- source: coordinator-boundary.md sha256:9301959532a1 -->
+<!-- source: coordinator-boundary.md sha256:e3b0c44298fc -->
 
 > **Сокращённый перевод; полный текст — в английской версии.** Здесь
 > сохранены все разделы, ключевые решения, типы, таблицы и команды;
@@ -7,6 +7,7 @@
 > кратко.
 
 # Граница бэкенда координатора (фаза плана 4)
+<!-- source: #coordinator-backend-boundary-plan-phase-4 sha256:b8ddf8895a81 -->
 
 **Состояние:** PR A–G, I, H1 (выбор бэкенда, §6) и H2 (прошивка Dongle-M
 на бэкенде EZSP, [dongle-max.md](dongle-max.ru.md)) реализованы; J открыт.
@@ -35,6 +36,7 @@ implemented» фиксируют, где код отличается. С тех 
 если не перечисляет видимое пользователю изменение.
 
 ## 1. Текущие связи
+<!-- source: #1-current-coupling-inventory sha256:3afc549345c2 -->
 
 Исходная таблица (в английской версии — с номерами строк) перечисляла
 места, где hub-app, hub-devices, hub-ncp, hub-core и прошивка зависели от
@@ -51,8 +53,10 @@ ZRHP напрямую. По категориям:
 | сборка | безусловный `zigbee-zrhp` в hub-core | функция Cargo |
 
 ## 2. Предлагаемая граница
+<!-- source: #2-proposed-boundary sha256:5ac0c3c27b25 -->
 
 ### 2.1 Крейты
+<!-- source: #21-crates sha256:7147c9d0028f -->
 
 ```text
 hub-store   Flash, Journal, Store (moved unchanged), crc32c (one-shot + streaming), KvStore    no zigbee-zrhp
@@ -68,6 +72,7 @@ firmware    features zrhp | ezsp | znp, exactly one
 Адаптер ZRHP живёт в hub-ncp: знание ZRHP остаётся в одном крейте.
 
 ### 2.2 Запросы, исходы, события
+<!-- source: #22-requests-outcomes-events sha256:0c2ee9be3465 -->
 
 ```rust
 pub struct RequestId(pub u32);              // allocated by the adapter, no rendezvous
@@ -114,6 +119,7 @@ pub trait Coordinator: Send {
 `RadioControl::set_coex`, вызываемый из колбэков Wi-Fi.
 
 ### 2.3 Ошибки
+<!-- source: #23-errors sha256:e11daa2d5e82 -->
 
 ```rust
 pub enum CoordError {
@@ -131,6 +137,7 @@ pub enum CoordError {
 `CoordError::meaning()`.
 
 ### 2.4 Возможности
+<!-- source: #24-capabilities sha256:8b7be4cc2231 -->
 
 Одно значение `Capabilities` на сессию (у ZRHP может меняться после
 перезапуска NCP): бэкенд, модель владения, `max_in_flight`, `max_asdu`,
@@ -140,6 +147,7 @@ pub enum CoordError {
 `manufacturer_code` (`Request::ManufacturerCode`, §2.8).
 
 ### 2.5 Идентичность сети и владение
+<!-- source: #25-network-identity-and-ownership sha256:ff742ca2b46d -->
 
 `OwnershipModel { HostStore /* ZRHP */, NcpNv /* EZSP, ZNP */ }`;
 `NetworkIdentity` — EPID, `key_id` (SHA-256 с доменной меткой от ключа,
@@ -152,6 +160,7 @@ pub enum CoordError {
 и PAN ID из списка идентичности (сделано).
 
 ### 2.6 Администрирование (только рабочие потоки; по умолчанию `Err(Unsupported)`)
+<!-- source: #26-administration-job-threads-only-defaults-errunsupported sha256:a3b96104e078 -->
 
 Трейт `NetworkAdmin`: `form`, `leave_reset`, `energy_scan`, `active_scan`,
 `change_channel`, `set_tx_power`, `tx_power_setting`,
@@ -168,6 +177,7 @@ Watchdog здоровья NCP (`hub_coord::watchdog`, device-support 14.6) — �
 одноразовую запись IEEE (EZSP).
 
 ### 2.7 Хранилище хаба и метка hubdata
+<!-- source: #27-hub-owned-storage-and-hubdata-tagging sha256:3b6aa91f2382 -->
 
 Трейты `Kv` / `KvStore` (одна блокировка на вызов, без копирования); один
 журнал остаётся общим, поэтому хранение не меняется.
@@ -202,6 +212,7 @@ Watchdog здоровья NCP (`hub_coord::watchdog`, device-support 14.6) — �
 показывает состояние. Рост образа — около +4,7 КБ.
 
 ### 2.8 Код производителя координатора при подключении устройств LUMI
+<!-- source: #28-coordinator-manufacturer-code-while-lumi-devices-join sha256:0876b0877394 -->
 
 Некоторые устройства Xiaomi/Aqara (LUMI) при подключении читают node
 descriptor координатора (`Node_Desc_req` к 0x0000) и ждут код
@@ -342,6 +353,7 @@ E1 `0x115F`.
 устройство и каким кодом отвечает NCP.
 
 ### 2.9 Набор контрактных тестов (`hub_coord::testkit`)
+<!-- source: #29-contract-suite-hub_coordtestkit sha256:a1faa3a52b7f -->
 
 Каждый бэкенд прогоняет один общий набор на своём симуляторе NCP:
 функция `testkit` крейта `hub-coord` (только для тестов, dev-зависимость
@@ -401,6 +413,7 @@ conformance`.
 а не копировать.
 
 ## 3. Модель потоков
+<!-- source: #3-threading-model sha256:1b5beaa33ec4 -->
 
 **Было:** поток приложения блокировался до 10 с на управляющих вызовах и
 ждал сопоставления TID для каждой APS-отправки; входной канал и
@@ -428,6 +441,7 @@ admin job threads ─► NetworkAdmin (blocking allowed)
    раз; EZSP и ZNP держат излишек в FIFO worker.
 
 ## 4. Отображение ZRHP (`hub_ncp::coord`)
+<!-- source: #4-zrhp-mapping-hub_ncpcoord sha256:8ee9729b02fa -->
 
 - **Насос в потоке `hub-lifecycle`** заменяет прежний форвардер: команды
   приложения и события NCP идут через одну очередь; управляющие запросы —
@@ -471,6 +485,7 @@ admin job threads ─► NetworkAdmin (blocking allowed)
 возвращено).
 
 ## 5. Отображение EZSP и ZNP (проверка абстракции)
+<!-- source: #5-ezsp-and-znp-mapping-validates-the-abstraction sha256:40b20f05b608 -->
 
 Столбец ZNP реализован в `hub_znp::coord` для Z-Stack 3.x.0 (проверен на
 стике CC2652P со сборкой 20250321). Столбец EZSP был закреплён для EZSP 13
@@ -501,6 +516,7 @@ Dongle Max запускались начало сессии, ёмкости, р�
 контракта для всех бэкендов.
 
 ## 6. Функции Cargo и размер
+<!-- source: #6-cargo-features-and-size sha256:656b56591a56 -->
 
 ```toml
 # hub-app
@@ -546,6 +562,7 @@ zrhp = ["dep:hub-ncp"]
   исправления ревью).
 
 ## 7. План миграции (небольшие PR, по порядку)
+<!-- source: #7-migration-plan-small-prs-in-order sha256:fae3606f9483 -->
 
 Порядок слияния: **#54 → #56 → #55**, затем этот план.
 
@@ -563,6 +580,7 @@ zrhp = ["dep:hub-ncp"]
 | **J** Отображение | возможности в `hub/info` и `network/info.capabilities`, исход доставки в результатах команд, testkit, документация | golden-файлы меняются только добавлениями |
 
 ## 8. Риски и нужные решения
+<!-- source: #8-risks-and-decisions-needed sha256:60dc73382ab1 -->
 
 1. Расширение таксономии ошибок (`Backend{code, kind}`) с сохранением кодов
    API.

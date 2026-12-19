@@ -1,7 +1,8 @@
 [English](zb-gw03.md) | **Русский**
-<!-- source: zb-gw03.md sha256:73aebe5a6c37 -->
+<!-- source: zb-gw03.md sha256:e3b0c44298fc -->
 
 # eWeLink ZB-GW03: установка хаба
+<!-- source: #ewelink-zb-gw03-installing-the-hub sha256:1e2a60394648 -->
 
 **Состояние: есть отчёт (0.7.x).** У тестировщика на ZB-GW03 работает
 хаб (0.7.x); радио на его плате перепрошито по SWD открытым загрузчиком
@@ -42,6 +43,7 @@ SmartWise Zigbee Bridge Pro; эта страница написана для п�
 - обновления через свой updater на таблице safeboot для lite.
 
 ## Сначала радио: EmberZNet 6.7 или новее
+<!-- source: #the-radio-first-emberznet-67-or-newer sha256:87a72fc3b703 -->
 
 Бэкенд EZSP хаба говорит на **EZSP 8 и новее** (EmberZNet 6.7 и новее;
 `hub_ezsp::ezsp::version`, docs/ezsp-backend.md). EZSP 13 (EmberZNet 7.4) и
@@ -60,6 +62,7 @@ bootloader принимает только образы, подписанные 
 своими рисками.
 
 ### Ревизии платы и прошивка радио
+<!-- source: #board-revisions-and-the-radios-firmware sha256:ed4f45aa9ddd -->
 
 | Плата | Загрузчик SM-011 | Какие образы принимает | С хабом |
 |---|---|---|---|
@@ -116,6 +119,7 @@ Tasmota (в EEPROM) хаб не читает: устройства появят�
 файл. Это же и путь, если Tasmota уже нет.
 
 ### Открытый загрузчик (перепрошит по SWD)
+<!-- source: #open-bootloader-reflashed-over-swd sha256:0512ba73cd1c -->
 
 Третье состояние радио: ключевой загрузчик SM-011 заменён по SWD на открытый
 Gecko bootloader, который принимает обычные (незашифрованные и
@@ -229,6 +233,7 @@ Zigbee radio firmware** принимает обычный
 пишет загрузчик: более новый загрузчик снова ставится по SWD.
 
 ## Прошивка радио из хаба
+<!-- source: #the-radios-firmware-from-the-hub sha256:989c7fc0de9f -->
 
 **На оборудовании не проверено**: оба прохода и передача проверены только на
 симулированном Gecko bootloader из `hub_core::gecko`.
@@ -306,6 +311,7 @@ ZB-GW03 V1.2 имеет Gecko bootloader 1.3.x и принимает тольк�
 загрузчика радио и нужный образ.
 
 ### Онлайн-установка: закреплённый образ
+<!-- source: #online-install-the-pinned-image sha256:0f2e87094cff -->
 
 **На оборудовании не проверено**, как и загрузка выше.
 
@@ -366,6 +372,7 @@ SM-011 у ZB-GW03 бывает двух ревизий, загрузчики Gec
 файл — один из закреплённых, проверка его называет (`known`).
 
 ## Профиль платы
+<!-- source: #board-profile sha256:fc9a1308b7c7 -->
 
 `hub_core::profile::ZB_GW03` (консоль `board`, id `eachen-zb-gw03`),
 сгенерирован из файла реестра плат
@@ -420,6 +427,7 @@ Tasmota в порядке GPIO Tasmota (позиции 0–5 — GPIO0–5, за
   4 MB.
 
 ## Размер и память
+<!-- source: #size-and-memory sha256:a6c2e0b5d9ea -->
 
 Числа CI (задания `gw03` и `lite`, ESP-IDF v5.5.6, с установкой самого
 updater и без мест паники, ниже):
@@ -466,6 +474,7 @@ Ethernet** и **25 / 31 на Wi-Fi**. Предел удерживается на
 (48 KiB свободно) останавливается примерно на 23 устройствах каталога.
 
 ## Что понадобится
+<!-- source: #what-you-need sha256:f02dbbfae27d -->
 
 - **Адаптер USB–UART на 3,3 В**: CH340, CP210x, FTDI или похожий.
 - Провода, припаянные (или пого-пины) к **отладочным площадкам** ESP32: GND,
@@ -503,6 +512,7 @@ Ethernet** и **25 / 31 на Wi-Fi**. Предел удерживается на
 с GPIO0 в низком уровне.
 
 ## 1. Бэкап (ничего не записывается)
+<!-- source: #1-back-up-nothing-is-written sha256:251a46e5a177 -->
 
 ```sh
 esptool --chip esp32 -p PORT chip-id     # ESP32-D0WDQ6-V3 (revision v3.0)
@@ -517,6 +527,7 @@ cmp gw03-esp32-a.bin gw03-esp32-b.bin    # Windows: fc /b gw03-esp32-a.bin gw03-
 никому их не передавайте. Это путь назад для ESP32.
 
 ## 2. Радио
+<!-- source: #2-the-radio sha256:d93e4aefb900 -->
 
 Образ для вашей платы через Tasmota (V1.2: 6.7.8 от Tasmota, обычно уже
 стоит; V1.4: 7.4.5 от CoolKit), как в разделе
@@ -525,6 +536,7 @@ cmp gw03-esp32-a.bin gw03-esp32-b.bin    # Windows: fc /b gw03-esp32-a.bin gw03-
 [прошивка радио из хаба](#прошивка-радио-из-хаба).
 
 ## 3. Установка
+<!-- source: #3-install sha256:6ac0be4a2229 -->
 
 ```sh
 esptool --chip esp32 -p PORT erase-flash
@@ -549,6 +561,7 @@ API-токен и данные.
 | `hubdata` | 0x3C0000 | 256 KiB |
 
 ## 4. Первая загрузка и API-токен
+<!-- source: #4-first-boot-and-the-api-token sha256:7f717e67f5f7 -->
 
 Уберите провод GPIO0 и 3V3 адаптера, но оставьте его RX/TX/GND для лога.
 Подключите Ethernet и подайте питание на плату через USB-C. На порту
@@ -619,6 +632,7 @@ zigbee-rs-hub, тот же адрес и токен). Короткое нажа�
    загружает хаб.
 
 ## Обновления
+<!-- source: #updates sha256:418cfa7f026e -->
 
 Как у lite-редакции ([lite-edition.md](lite-edition.ru.md#обновления)):
 
@@ -633,6 +647,7 @@ Updater принимает только образы `zrh-gw03-` для 4 MB. В
 стирания) заменяет приложение с сохранением настроек и данных.
 
 ## Возврат к Tasmota
+<!-- source: #back-to-tasmota sha256:81cdbd08606c -->
 
 ```sh
 esptool --chip esp32 -p PORT -b 460800 write-flash 0x0 gw03-esp32-a.bin
@@ -646,6 +661,7 @@ Upgrade, если загрузчик его примет, или оставьт�
 Zigbee2MQTT через TCP-мост Tasmota.
 
 ## Известные ограничения
+<!-- source: #known-limitations sha256:6dd03d5715c2 -->
 
 - **Нет полной проверки**: пины и уровни взяты из шаблона Tasmota и
   конфигурации ESPHome; у тестировщика хаб работает, но не все функции на
@@ -669,6 +685,7 @@ Zigbee2MQTT через TCP-мост Tasmota.
   хаба — отдельный, более рискованный шаг.
 
 ## Вопросы для первого запуска
+<!-- source: #questions-for-the-first-run sha256:22f6f591e4e4 -->
 
 Пришлите, пожалуйста, ответы текстом, убрав MAC-адреса, IEEE-адреса, имена
 сетей и тому подобное:

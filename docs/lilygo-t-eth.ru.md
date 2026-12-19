@@ -1,7 +1,8 @@
 [English](lilygo-t-eth.md) | **Русский**
-<!-- source: lilygo-t-eth.md sha256:60ffe4514ca0 -->
+<!-- source: lilygo-t-eth.md sha256:e3b0c44298fc -->
 
 # Серия LilyGO T-ETH: установка хаба
+<!-- source: #lilygo-t-eth-series-installing-the-hub sha256:d2b05162860b -->
 
 **Состояние: на оборудовании не проверено.** Ни одна плата серии ещё не
 запускала хаб. Ни на одной нет радио Zigbee: к гребёнке платы вы
@@ -26,6 +27,7 @@ T-Internet-COM нет свободных выходов вне линий TFT / 
 подключение подтвердят на экземпляре.
 
 ## Рекомендуемое подключение: правила
+<!-- source: #the-recommended-wiring-the-rules sha256:06f55f9ca308 -->
 
 - **Только пины гребёнки**, ни одного пина Ethernet (данные RMII
   GPIO19/21/22/25/26/27, MDC, MDIO, такт, питание или сброс PHY; SPI, INT
@@ -51,8 +53,10 @@ UART работает на **115 200 бод без управления пото
 в загрузчик — **DIO_15, активный низкий**.
 
 ## Подключение по платам
+<!-- source: #wiring-per-board sha256:4ae654bca011 -->
 
 ### T-ETH-Lite ESP32
+<!-- source: #t-eth-lite-esp32 sha256:2b77b848161e -->
 
 ESP32-WROVER-E, RTL8201 по адресу PHY 0 (питание и генератор 50 МГц от
 GPIO12, такт на GPIO0, MDC 23, MDIO 18), TF-карта (CS 5, MOSI 13, SCLK 14,
@@ -75,6 +79,7 @@ GPIO39 — «IO38») и strapping-пины 2 и 15.
 [`zrh-teth`](#t-eth-lite-esp32-zrh-teth).
 
 ### T-Internet-POE
+<!-- source: #t-internet-poe sha256:0fd701ca190f -->
 
 ESP32-WROOM-32E (4 МБ, без PSRAM), LAN8720 по адресу PHY 0 (такт с
 GPIO17, сброс/питание GPIO5, MDC 23, MDIO 18), PoE, TF-карта (MISO 2, CS
@@ -95,6 +100,7 @@ U1RXD), со сбросом и BSL как у «LilyZig» в XZG: шилд LilyZi
 Её образ — [`zrh-tipoe`](#t-internet-poe-zrh-tipoe).
 
 ### T-POE-Pro
+<!-- source: #t-poe-pro sha256:0c1a6e2d41c8 -->
 
 ESP32-WROVER-E, LAN8720 по адресу PHY 0 (такт с GPIO0, сброс GPIO5), PoE,
 мост USB CP2104 с автосбросом, два изолированных порта RS485 (GPIO32/33),
@@ -111,6 +117,7 @@ TFT: **с радио TFT не ставится.**
 | VCC / GND | 3V3 / GND | разъём TFT |
 
 ### T-Internet-COM
+<!-- source: #t-internet-com sha256:4588e12c594c -->
 
 ESP32-WROVER, LAN8720 по адресу PHY 0 (такт с GPIO0, сброс GPIO4), слот
 mini-PCIe для LTE-модема (TX 33, RX 35, PWRKEY 32), TF-карта (MISO 2, CS
@@ -126,6 +133,7 @@ mini-PCIe для LTE-модема (TX 33, RX 35, PWRKEY 32), TF-карта (MISO
 | VCC / GND | 3V3 / GND | H1 |
 
 ### T-ETH-Lite ESP32-S3
+<!-- source: #t-eth-lite-esp32-s3 sha256:9c1312d7adf4 -->
 
 ESP32-S3-WROOM-1 N16R8, W5500 (SCLK 10, MOSI 12, MISO 11, CS 9, INT 13,
 RST 14), TF-карта (MISO 5, MOSI 6, SCLK 7, CS 42), кнопки BOOT и RESET,
@@ -141,6 +149,7 @@ GPIO17/18 подписаны «U1 TXD / U1 RXD».
 | VCC / GND | 3V3 / GND | |
 
 ### T-ETH-ELite
+<!-- source: #t-eth-elite sha256:015f0f3a2fc2 -->
 
 ESP32-S3-WROOM-1 N16R8, W5500 (SCLK 48, MOSI 21, MISO 47, CS 45, INT 14;
 его RSTn не управляется: R11 не установлен), PoE, TF-карта на SPI
@@ -158,6 +167,7 @@ ESP32-S3-WROOM-1 N16R8, W5500 (SCLK 48, MOSI 21, MISO 47, CS 45, INT 14;
 | VCC / GND | 3V3 / GND | 1 или 17 / 34 или 39 |
 
 ## Прошивка радио
+<!-- source: #the-radios-firmware sha256:03041b0627ce -->
 
 Хабу нужен **координатор Z-Stack 3.x.0 ZNP** на модуле (сборка Koenkk
 20240710 или новее; более старая сборка 3.x.0 работает с
@@ -181,6 +191,7 @@ ESP32-S3-WROOM-1 N16R8, W5500 (SCLK 48, MOSI 21, MISO 47, CS 45, INT 14;
   ([lite-edition.md](lite-edition.ru.md#прошивка-радио-из-хаба)).
 
 ## T-ETH-Lite ESP32: `zrh-teth`
+<!-- source: #t-eth-lite-esp32-zrh-teth sha256:cdc2ebe3c692 -->
 
 `zrh-teth` (`firmware/teth`) — прошивка шлюза только с **бэкендом ZNP**
 lite-редакции ([lite-edition.md](lite-edition.ru.md)), с возможностями
@@ -285,6 +296,7 @@ set-flash-voltage 3.3V`) делает страп неважным; это нео
 (куча Rust — в PSRAM).
 
 ## T-Internet-POE: `zrh-tipoe`
+<!-- source: #t-internet-poe-zrh-tipoe sha256:9abacaed5641 -->
 
 `zrh-tipoe` (`firmware/tipoe`) — это `zrh-lite-znp`, ZNP-образ
 lite-редакции для плат на 4 МБ без PSRAM, на профиле этой платы: линии
@@ -307,6 +319,7 @@ T-ETH-Lite: `esptool --chip esp32 -p PORT erase-flash`, затем `write-flash
 кнопку заменяют `setup confirm` и `link confirm` в консоли.
 
 ## Вопросы для первого запуска
+<!-- source: #questions-for-the-first-run sha256:d9c56ea46ea2 -->
 
 - Поднимается ли Ethernet после включения питания и после программного
   перезапуска (RTL8201 у T-ETH-Lite с питанием на GPIO12; LAN8720 у
@@ -323,6 +336,7 @@ T-ETH-Lite: `esptool --chip esp32 -p PORT erase-flash`, затем `write-flash
 - С PoE: грузится и работает ли плата только от PoE?
 
 ## Источники
+<!-- source: #sources sha256:269f8fd88b97 -->
 
 - Xinyuan-LilyGO/LilyGO-T-ETH-Series (коммит 060292e3):
   `examples/*/utilities.h` (пины Ethernet, TF-карты, светодиодов, модема и

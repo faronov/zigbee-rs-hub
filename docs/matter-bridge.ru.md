@@ -1,7 +1,8 @@
 [English](matter-bridge.md) | **Русский**
-<!-- source: matter-bridge.md sha256:71375b627334 -->
+<!-- source: matter-bridge.md sha256:e3b0c44298fc -->
 
 # Мост Matter (экспериментально)
+<!-- source: #matter-bridge-experimental sha256:fec55e76b888 -->
 
 Устройства Zigbee хаба в контроллерах Matter (интеграция Matter в Home
 Assistant, Apple Home, Google Home, …) как **мостовые устройства**: хаб —
@@ -39,6 +40,7 @@ DAC от PAA, декларация сертификации и сертифик�
 | Веб-интерфейс | **Settings › Matter**: состояние, контроллеры, код сопряжения, QR-код, «Open pairing», «Turn off»/«Turn on» (хаб перезапускается), «Reset Matter» |
 
 ## Установка zrh-pr2-matter
+<!-- source: #installing-zrh-pr2-matter sha256:b3b9f8fb5820 -->
 
 Каждый релиз хаба (`hub-v*`) содержит рядом с файлами zrh-pr2
 `zrh-pr2-matter-<version>-app.bin` и `zrh-pr2-matter-<version>-full.bin`
@@ -86,6 +88,7 @@ updater PR2 принимает оба образа (образы `zrh-pr2-`). М
 есть в других ELF или его нет в ELF zrh-pr2-matter.
 
 ## В Linux
+<!-- source: #on-linux sha256:822f779e006f -->
 
 Тот же мост (`crates/hub-matter`) в демоне для Linux
 ([linux.md](linux.ru.md#мост-matter)), feature `matter` (во всех релизных
@@ -121,6 +124,7 @@ updater PR2 принимает оба образа (образы `zrh-pr2-`). М
   неподписанных бинарников: для ввода в сеть его нужно разрешить.
 
 ## Контроллеры
+<!-- source: #controllers sha256:a72d5587c9e1 -->
 
 Мост вводится в сеть по сети кодом настройки (ручной код или QR-код:
 **Settings › Matter**, консоль `matter`); хаб открывает своё окно ввода в
@@ -152,6 +156,7 @@ updater PR2 принимает оба образа (образы `zrh-pr2-`). М
 контроллера.
 
 ## Почему rs-matter
+<!-- source: #why-rs-matter sha256:ee94f1adb62b -->
 
 Рассматривались три пути:
 
@@ -175,6 +180,7 @@ Ethernet» (`run_eth` с `PreexistingEthernet`), а `firmware/hub/src/matter.rs`
 mDNS-ответчиком хаба на 5353; сокеты rs-matter-espidf его не ставят).
 
 ## Как это работает
+<!-- source: #how-it-works sha256:29c0397065c5 -->
 
 ```text
  app thread (hub-app)            Matter thread (rs-matter, block_on)
@@ -202,6 +208,7 @@ mDNS-ответчиком хаба на 5353; сокеты rs-matter-espidf ег
   endpoint сообщаются целиком.
 
 ### Устройства → endpoint
+<!-- source: #devices--endpoints sha256:836cb3cee086 -->
 
 Функции устройства делят один мостовой endpoint, пока их кластеры
 различаются; функция, чьи кластеры уже заняты (второе реле, вторая
@@ -259,6 +266,7 @@ Bridged Device Basic Information: `NodeLabel` — имя в хабе (тольк
 изменении).
 
 ### ID endpoint
+<!-- source: #endpoint-ids sha256:7f3b581409e2 -->
 
 Контроллер знает мостовое устройство по его endpoint, поэтому ID хранятся в
 NVS (`matter/epmap`: `<device>#<index> <shape> <endpoint>` по строке):
@@ -268,6 +276,7 @@ NVS (`matter/epmap`: `<device>#<index> <shape> <endpoint>` по строке):
 начинаются заново с первого свободного).
 
 ### Состояние и сброс
+<!-- source: #state-and-reset sha256:b451d9328e6b -->
 
 | NVS | Содержимое |
 |---|---|
@@ -282,6 +291,7 @@ NVS (`matter/epmap`: `<device>#<index> <shape> <endpoint>` по строке):
 устройства, имена и настройки хаба остаются.
 
 ### Ввод в сеть
+<!-- source: #commissioning sha256:4ded8cc14e87 -->
 
 По сети: хаб объявляет `_matterc._udp` (дискриминатор, vendor и product),
 пока его окно ввода в сеть открыто: при старте, пока его нет ни у одного
@@ -308,6 +318,7 @@ rs-matter-espidf) и кластер ввода в сеть Wi-Fi, сообщаю
 подключена.
 
 ## Ресурсы (измерено)
+<!-- source: #resources-measured sha256:1ea46b04a078 -->
 
 `--layout pr2` против `--layout pr2-matter` из этой ветки (main с Xtensa Rust
 1.97, esp-idf-svc 0.54.2, ESP-IDF 5.5.6; `tools/make-app-image.sh`,
@@ -356,6 +367,7 @@ mbedTLS (по умолчанию в rs-matter-espidf, аппаратные AES/S
 потом.
 
 ### На плате
+<!-- source: #on-the-board sha256:be8bae2da000 -->
 
 Лабораторный PR2 (режим hub, сеть Zigbee поднята, NCP 0.1.8 на 2 Мбод с
 RTS/CTS), образ установлен updater PR2 (сеть, устройства и токен
@@ -419,6 +431,7 @@ the session`): за 2 ч во введённом состоянии (53 мин, 
   fabric и снова открывает окно (`commissionable`).
 
 ### Более редкие виды, с «зоопарком устройств»
+<!-- source: #the-rarer-kinds-with-a-device-zoo sha256:521c9f0b3601 -->
 
 «Зоопарк устройств» zigbee-rs (`examples/efr32mg24-device-zoo`,
 `apps/device-zoo`: симулированные устройства на endpoint одного роутера,
@@ -464,6 +477,7 @@ IAS зоопарка не регистрировались (zigbee-rs #69: ро�
 неизвестным IEEE-адресом).
 
 ## Ограничения, открытые вопросы
+<!-- source: #limitations-open-questions sha256:6764c18a0086 -->
 
 - Только тестовая аттестация, сертификация не планируется; тестовые VID/PID
   DCL (0xFFF1/0x8001). Matter Server в Home Assistant отвергает тестовые
@@ -511,6 +525,7 @@ IAS зоопарка не регистрировались (zigbee-rs #69: ро�
   перезапускает хаб).
 
 ## План HIL
+<!-- source: #hil-plan sha256:a74b41a8308c -->
 
 См. описание pull request прототипа, #204 (шаги, ожидаемые логи, вызов
 ввода в сеть по сети из Home Assistant).

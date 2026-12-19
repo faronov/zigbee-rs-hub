@@ -1,7 +1,8 @@
 [English](mqtt.md) | **Русский**
-<!-- source: mqtt.md sha256:37d955d38e5b -->
+<!-- source: mqtt.md sha256:e3b0c44298fc -->
 
 # MQTT (совместимо с Zigbee2MQTT)
+<!-- source: #mqtt-zigbee2mqtt-compatible sha256:df5cbff18b93 -->
 
 Для Home Assistant MQTT не нужен:
 [интеграция Home Assistant](home-assistant.ru.md) работает с хабом напрямую.
