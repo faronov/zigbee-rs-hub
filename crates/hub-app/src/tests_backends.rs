@@ -3772,6 +3772,70 @@ fn the_network_and_its_devices_move_from_the_ezsp_ncp_to_the_zrhp_ncp() {
     rig.finish();
 }
 
+/// Issue #376: a sleepy sensor polls the EmberZNet NCP, whose child table
+/// lacks it (as SONOFF's EmberZNet 9.1.0 exported one): after a hub
+/// restart the NCP knows it only by its link key, without a short address.
+/// The backup kept before the switch to the zigbee-rs NCP takes its address
+/// from the registry and, with no router in the network, makes it the
+/// coordinator's child; the zigbee-rs NCP then serves its polls, and an
+/// Identify queued for it goes out at its next poll.
+#[test]
+fn a_sleepy_child_the_ezsp_ncp_did_not_list_keeps_polling_after_the_switch_to_zrhp() {
+    use hub_ezsp::ezsp::types::{ApsKeyMetadata, key_bitmask};
+    const CHIP_EUI64: [u8; 8] = [0x5A, 0x51, 0, 0, 0, 0, 1, 2];
+    let flash = SharedFlash::new();
+    let mut c = ezsp_sim(true, 0xDD);
+    c.eui64 = Eui64(CHIP_EUI64);
+    let mut rig = Rig::ezsp(c, flash.store());
+    let answered = Arc::new(Mutex::new(Vec::new()));
+    let devs = Arc::new(Mutex::new(vec![sleepy_sensor()]));
+    rig.devices_shared(devs.clone(), answered.clone());
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    rig.link.join(SLEEPY_SENSOR, SLEEPY_SENSOR_NWK);
+    wait("interviewed", || state(&rig.app, sid, &rx, &format!("{SLEEPY_SENSOR_ID}:1:temperature")) == json!(21.37));
+    let mut stick = rig.ezsp.as_ref().unwrap().ncp(|n| n.config().clone());
+    rig.finish();
+    assert!(stick.children.is_empty(), "not in the stick's child table");
+    stick.key_table_size = 2;
+    let metadata = ApsKeyMetadata {
+        bitmask: key_bitmask::IS_AUTHORIZED | key_bitmask::HAS_PARTNER_EUI64,
+        outgoing_frame_counter: 33,
+        incoming_frame_counter: 44,
+        ttl_in_seconds: 0,
+    };
+    stick.key_table = vec![Some((Eui64::from_u64(SLEEPY_SENSOR), [0x5C; 16], metadata))];
+    let mut rig = Rig::ezsp_fresh(stick, flash.store());
+    rig.devices_shared(devs.clone(), answered.clone());
+    let (sid, rx) = session(&rig.app);
+    wait("restored", || rig.app.status().restored == 1);
+    let backup = ok(&call(&rig.app, sid, &rx, 1, json!({"type": "network/backup", "keep": true}))).clone();
+    let d = &backup["devices"][0];
+    assert_eq!((&d["ieee_address"], &d["nwk_address"], &d["is_child"]), (&json!("5a52530000000003"), &json!("5a03"), &json!(true)), "{backup}");
+    assert_eq!(d["link_key"]["key"], "5c".repeat(16));
+    rig.finish();
+
+    // The zigbee-rs NCP, empty; it reports its children's polls.
+    let mut rig = Rig::zrhp_prepared(flash.store(), false, |n| n.with(|s| s.child_polls = true));
+    devs.lock().unwrap()[0].silent_attrs.insert((0x0000, 0x0006));
+    rig.devices_shared(devs, answered.clone());
+    let (sid, rx) = session(&rig.app);
+    let kept = ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/backup/replaced", "ext_pan_id": "dddddddddddddddd"})))["backup"].clone();
+    ok(&call(&rig.app, sid, &rx, 3, json!({"type": "network/restore", "backup": kept, "confirm": true})));
+    let zsim = rig.zsim.clone().unwrap();
+    assert_eq!(zsim.with(|s| s.sleepy.clone()), [(SLEEPY_SENSOR.to_le_bytes(), SLEEPY_SENSOR_NWK)], "restored as its sleepy child");
+    wait("the restored network owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
+    wait("the registry loaded", || devices_list(&rig.app, sid, &rx).len() == 1);
+    answered.lock().unwrap().clear();
+    let c = call(&rig.app, sid, &rx, 4, json!({"type": "entities/command", "uid": format!("{SLEEPY_SENSOR_ID}:1:identify"), "command": "press"}));
+    assert_eq!(ok(&c)["status"], "queued", "{c}");
+    thread::sleep(Duration::from_millis(300));
+    assert!(!answered.lock().unwrap().iter().any(identify_to_sensor), "queued while it sleeps");
+    zsim.child_poll(SLEEPY_SENSOR_NWK);
+    wait("Identify delivered at its poll", || answered.lock().unwrap().iter().any(identify_to_sensor));
+    rig.finish();
+}
+
 /// `tx_power` of the NETWORK records of the simulated ZRHP NCP's last restore.
 fn restored_tx_power(rig: &Rig) -> Vec<i8> {
     let stream = rig.zsim.as_ref().unwrap().with(|s| s.restored.clone()).unwrap();

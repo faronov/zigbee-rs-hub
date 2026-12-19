@@ -40,6 +40,8 @@ pub struct Known {
     pub router: bool,
     /// The node descriptor says end device.
     pub end_device: bool,
+    /// Node descriptor RxOnWhenIdle.
+    pub rx_on: Option<bool>,
 }
 
 /// Scan limits.

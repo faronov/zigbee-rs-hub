@@ -94,6 +94,7 @@ fn known() -> Vec<Known> {
             name: Some(format!("Device {i}")),
             router: i < ROUTERS,
             end_device: i >= ROUTERS,
+            rx_on: Some(i < ROUTERS),
         })
         .collect()
 }
