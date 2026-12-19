@@ -36,6 +36,8 @@ const OPTIONAL_SERVICES: &[(&str, &str)] = &[
     ("ncp/", "this hub has no NCP firmware updater"),
     #[cfg(not(feature = "ota"))]
     ("ota/", "Zigbee device OTA is not in this firmware build"),
+    #[cfg(feature = "no-ias-ace")]
+    ("alarm/", "the alarm panel is not in this firmware build (zrh-gw03)"),
 ];
 
 /// The `unsupported` result of a request for an optional service this

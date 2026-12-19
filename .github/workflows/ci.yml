@@ -248,6 +248,9 @@ jobs:
       # As zrh-gw03: without the Lumi vibration sensors and cubes, whose
       # definitions are then refused (feature no-lumi-motion).
       - run: cargo test -p hub-devices --features cold-data,no-lumi-motion --lib templates
+      # As zrh-gw03: without the alarm panel (feature no-ias-ace), its
+      # requests answer `unsupported`.
+      - run: cargo test -p hub-app --no-default-features --features zrhp,no-ias-ace --lib alarm_requests
       # ZRHP alone: no Zigbee device OTA, no remote radio, no JSON migration
       # reader (as the lite edition and the 4 MB images: records of releases
       # before 0.5.0 are kept unread; the no-default ZRHP runs above too),
@@ -1691,7 +1694,8 @@ jobs:
           elf=target/xtensa-esp32-espidf/release/zrh-gw03
           syms=$("$nm" -C "$elf")
           for s in mbedtls_ssl_handshake esp_mqtt_client_init esp_psram_init 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' \
-                   'hub_znp::' 'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::'; do
+                   'hub_znp::' 'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::' \
+                   'hub_devices::hub::ace::'; do
             if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-gw03"; exit 1; fi
           done
           # The EFR32's streamed flasher (geckoflash: the sealed-GBL check, the pinned images' SHA-256 and the Gecko
