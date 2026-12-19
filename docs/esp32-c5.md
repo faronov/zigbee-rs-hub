@@ -343,6 +343,7 @@ the same gates.
 | C7. CPU, network idle (`cpu 5000`) | **`zrhp-ncp` 79.8 % of the only core**, `esp_timer` 4.6 %, idle 13.2 % (the same with the Wi-Fi station started) | on core 1 (its own) |
 | C7. CPU, network idle, event-driven radio (zigbee-rs #111, 7e296611) | `zrhp-ncp` 76.2 %, idle 20.0 %; `ncp echo` median 24.9 ms (37 ms apart), 31.8 ms (back to back) | 76.2 % of core 1 |
 | C7. CPU, network idle, idle wake-up and maintenance (zigbee-rs #125) | **`zrhp-ncp` 4.2–4.4 %, idle 93.9–94.2 %**; `ncp echo` median 8.3 ms (37 ms apart), 12.0 ms (back to back); RX 100/100 (50 ms), 200/200 (10 ms) ACKed | not measured |
+| C7. The same after the #125 review (zigbee-rs 60acef5a) | `zrhp-ncp` 4.5–4.7 %, idle 93.4–93.8 %; `ncp echo` median 9.3 ms (37 ms apart), 13.0 ms (back to back); RX 100/100 (50 ms), 100/100 (10 ms) ACKed; Beacon Requests 20/20 answered, median 2.8 ms (at most 4.4 ms) | not measured |
 | C8. Wi-Fi off, 100 × 50 ms | 100/100 ACKed and received | 96–99 |
 | C8. Wi-Fi off, 100 × 10 ms | 99/100 ACKed and received | 97/97 |
 | C8. Wi-Fi scanning, 50 ms | 98/100 and 58/60 ACKed and received | 95 |
