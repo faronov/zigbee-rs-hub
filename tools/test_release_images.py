@@ -500,6 +500,13 @@ class ImagesJsonTests(unittest.TestCase):
                                      "min_rev_full": 0, "build": m.build_s3mg21},
                           m.s3mg21_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(s3),
                                          f("app.bin", s3["app_offset"]), "0.1.0"))
+        mp = i["sonoff-dongle-mp10"]
+        out["sonoff-dongle-mp10"] = (m.MP10, {"target_dir": m.MP10_TARGET, "updater_target": m.MP10_SAFEBOOT_TARGET,
+                                              "csv": m.MP10_CSV, "app_partition": m.MP10_APP_PARTITION,
+                                              "header": m.MP10_HEADER, "hardware_status": m.MP10_HARDWARE_STATUS,
+                                              "min_rev_full": 0, "build": m.build_mp10},
+                                     m.mp10_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(mp),
+                                                  f("app.bin", mp["app_offset"]), "0.1.0"))
         zb = i["zbbridge-pro"]
         out["zbbridge-pro"] = (m.ZBBP, {"target_dir": m.ZBBP_TARGET, "updater_target": m.ZBBP_SAFEBOOT_TARGET,
                                         "csv": m.LITE_CSV, "app_partition": m.LITE_APP_PARTITION, "header": m.LITE_HEADER,
@@ -737,7 +744,7 @@ class TablesTests(unittest.TestCase):
         boards/images must be acknowledged here too (with tools/golden, the manifests)."""
         self.assertEqual([i["id"] for i in release_images.load_images()], [
             "avatto-gw90", "eachen-zb-gw03", "hmg01-plus", "hmg01-plus-znp", "s3-mg21", "sonoff-dongle-max",
-            "sonoff-dongle-max-devtools",
+            "sonoff-dongle-max-devtools", "sonoff-dongle-mp10",
             "sonoff-zbbridge-pr2", "sonoff-zbbridge-pr2-matter", "thread-br-s3-hub-4mb", "thread-br-s3-hub-4mb-opi",
             "thread-br-s3-hub-8mb", "thread-br-s3-hub-8mb-devtools", "thread-br-s3-hub-8mb-devtools-opi",
             "thread-br-s3-hub-8mb-opi", "zbbridge-pro"])
@@ -867,6 +874,61 @@ class S3Mg21ImageTests(unittest.TestCase):
         elfs = release_images.hub_elfs(False, False, s3mg21_target="target-s3mg21")
         self.assertEqual([(c, e.relative_to(release_images.ROOT).as_posix()) for c, e in elfs],
                          [("esp32s3", "target-s3mg21/xtensa-esp32s3-espidf/release/zrh-s3-mg21")])
+
+
+class Mp10ImageTests(unittest.TestCase):
+    GOOD = ('CONFIG_SPIRAM=y\nCONFIG_SPIRAM_MODE_OCT=y\nCONFIG_SPIRAM_IGNORE_NOTFOUND=y\n'
+            'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n'
+            'CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y\nCONFIG_ETH_USE_SPI_ETHERNET=y\n')
+
+    def test_entry_is_installed_with_an_erase_and_gated_as_untested(self):
+        parts = release_images.partitions(release_images.ROOT / release_images.MP10_CSV)
+        app_off, _ = parts[release_images.MP10_APP_PARTITION]
+        f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
+        files = {"bootloader": f("zrh-mp10-0.7.3-bootloader.bin", 0x0, 20_000),
+                 "partition_table": f("zrh-mp10-0.7.3-partitions.bin", 0x8000, 3072),
+                 "otadata": f("zrh-mp10-0.7.3-otadata.bin", 0xE000, 0x2000),
+                 "safeboot": f("zrh-safeboot-0.2.2-mp10.bin", 0x10000, 1_400_000)}
+        e = release_images.mp10_entry("0.7.3", f("zrh-mp10-0.7.3-full.bin", 0, 16 << 20), files,
+                                      f("zrh-mp10-0.7.3-app.bin", app_off, 3_000_000), "0.2.2")
+        self.assertEqual((e["id"], e["firmware"], e["app_version"]),
+                         ("sonoff-dongle-mp10", "zrh-mp10", "zrh-mp10-0.7.3"))
+        self.assertNotIn("edition", e)  # the full edition
+        self.assertEqual((e["chip"], e["layout"], e["psram"], e["flash_size"]),
+                         ("esp32s3", "safeboot-16mb", "octal", "16MB"))
+        self.assertEqual(e["features"], ["znp", "mqtt", "advanced", "ota", "ota-store", "catalog-fetch"])
+        self.assertIs(e["experimental"], True)
+        self.assertIs(e["hardware_tested"], False)
+        self.assertIn("untested", e["hardware_status"])
+        # The web flasher's erase-only install over the S3's USB-Serial-JTAG (the full image alone at 0x0); no
+        # Improv (the port re-enumerates at the reset).
+        self.assertIs(e["web_install"], True)
+        self.assertIs(e["usb_erase"], True)
+        self.assertNotIn("improv", e)
+        self.assertEqual((e["flash"], e["files"]["full"]["offset"]), (["full"], 0))
+        self.assertEqual(app_off, 0x200000)
+        steps = " ".join(e["install_steps"])
+        for want in ("hold the button", "read-flash 0 ALL mp10-a.bin", "erase-flash", "SONOFF Dongle Flasher",
+                     "write-flash 0x0 zrh-mp10-0.7.3-full.bin", "0x0 zrh-mp10-0.7.3-bootloader.bin",
+                     "0x10000 zrh-safeboot-0.2.2-mp10.bin", "0x200000 zrh-mp10-0.7.3-app.bin", "DIO_15",
+                     "zrh-sonoff-dongle-mp10-XXXX", "docs/sonoff-dongle-mp10.md"):
+            self.assertIn(want, steps)
+        self.assertIn("CC2674P10", e["radio"])
+
+    def test_its_sdkconfig_is_checked(self):
+        release_images.check_mp10_sdkconfig(self.GOOD)
+        for line in self.GOOD.splitlines():
+            with self.subTest(missing=line), self.assertRaises(release_images.ReleaseError):
+                release_images.check_mp10_sdkconfig(self.GOOD.replace(line + "\n", ""))
+
+    def test_its_bootloader_comes_from_its_own_build(self):
+        with self.assertRaises(release_images.ReleaseError):
+            release_images.mp10_bootloader("target-does-not-exist")
+
+    def test_its_elf_is_checked_for_s32c1i(self):
+        elfs = release_images.hub_elfs(False, False, mp10_target="target-mp10")
+        self.assertEqual([(c, e.relative_to(release_images.ROOT).as_posix()) for c, e in elfs],
+                         [("esp32s3", "target-mp10/xtensa-esp32s3-espidf/release/zrh-mp10")])
 
 
 class Pr2ImageTests(unittest.TestCase):

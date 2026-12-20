@@ -38,6 +38,23 @@
 //! CRC32 is compared with the chip's, and only then is the last sector
 //! written, CCFG last, over TI's defaults (flash only clears bits), and
 //! its CRC32 checked: a CCFG that did not land as the image's is caught.
+//!
+//! **The CC13x4/CC26x4** ([`Family::Cc26x4`]: the CC2674P10 of the SONOFF
+//! Dongle Max CC2674P10; Cortex-M33) keeps the same commands on another
+//! memory map (TI's `cc13x4_cc26x4` `hw_memmap.h`, `hw_ccfg.h`,
+//! `hw_fcfg1.h`, `hw_flash.h`; xyzroe/XZG-MT `ti.ts`, its CC2674P10 flasher):
+//! 2 KiB sectors, the CCFG (124 bytes, `BL_CONFIG` at 0x28,
+//! `IMAGE_VALID_CONF` at 0x40) in a sector of its own at 0x5000_0000, FCFG1
+//! at 0x5000_0800, the flash controller (`FLASH_SIZE`, the CCFG's write
+//! protection) at 0x5803_0000. Its image is the main flash's bytes from 0
+//! (up to the chip's flash) and the CCFG apart; the chip's main bank is
+//! erased (`BANK_ERASE`: the Z-Stack NV pages too) while the old CCFG stays,
+//! the image goes in, its CRC32 is checked, and only then is the CCFG's
+//! sector erased, written and checked (XZG-MT's order). Until then the old
+//! CCFG keeps the bootloader and its backdoor: the host enters it with the
+//! pin held, as for any update. The exposure is the CCFG sector's erase and
+//! write (milliseconds): an erased CCFG's image address is not valid, which
+//! sends the ROM to its bootloader (`hw_ccfg.h`, `IMAGE_VALID_CONF`).
 /// Automatic baud-rate detection.
 pub const SYNC: [u8; 2] = [0x55, 0x55];
 /// Acknowledge.
@@ -52,9 +69,18 @@ pub const MAX_PACKET: usize = 255;
 pub const MAX_DATA: usize = MAX_PACKET - 3;
 /// Flash sector (erase unit) of the CC13x2/CC26x2.
 pub const SECTOR: u32 = 8 * 1024;
+/// Flash sector of the CC13x4/CC26x4.
+pub const SECTOR_X4: u32 = 2 * 1024;
 
-/// The CCFG at the end of the flash.
+/// The CCFG at the end of the flash (CC13x2/CC26x2).
 pub const CCFG_LEN: usize = 0x58;
+/// The CC13x4/CC26x4's CCFG (`SIZE_AND_DIS_FLAGS`' size, 0x7C), at the
+/// start of its own sector at [`CCFG_X4`].
+pub const CCFG_LEN_X4: usize = 0x7C;
+/// The longest CCFG of a family.
+pub const CCFG_MAX: usize = CCFG_LEN_X4;
+/// The CC13x4/CC26x4's CCFG sector (`CCFG_BASE`).
+pub const CCFG_X4: u32 = 0x5000_0000;
 /// Largest flash the writer takes (the 1 MiB CC2674/CC1354).
 pub const MAX_FLASH: u32 = 1024 * 1024;
 /// `SEND_DATA` payload the writer uses (a multiple of 4, as cc2538-bsl).
@@ -71,6 +97,7 @@ pub mod cmd {
     pub const CRC32: u8 = 0x27;
     pub const GET_CHIP_ID: u8 = 0x28;
     pub const MEMORY_READ: u8 = 0x2A;
+    pub const BANK_ERASE: u8 = 0x2C;
 }
 
 /// Registers the identification reads.
@@ -83,6 +110,69 @@ pub mod reg {
     pub const ICEPICK_DEVICE_ID: u32 = 0x5000_1318;
     /// FCFG1:USER_ID: package and protocols.
     pub const USER_ID: u32 = 0x5000_1294;
+
+    /// The CC13x4/CC26x4's (FCFG1 at 0x5000_0800, FLASH at 0x5803_0000).
+    pub mod x4 {
+        /// FLASH:FLASH_SIZE, bits 9:7 (driverlib `FlashSizeGet`: the
+        /// field in place times the 2 KiB sector).
+        pub const FLASH_SIZE: u32 = 0x5803_002C;
+        /// FLASH:WEPROT_AUX_BY1, bit 0: the CCFG sector write-protected.
+        pub const WEPROT_AUX: u32 = 0x5803_0004;
+        /// FCFG1:MAC_15_4_0/1.
+        pub const IEEE_PRIMARY: u32 = 0x5000_0AF0;
+        /// FCFG1:ICEPICK_DEVICE_ID.
+        pub const ICEPICK_DEVICE_ID: u32 = 0x5000_0B18;
+        /// FCFG1:USER_ID.
+        pub const USER_ID: u32 = 0x5000_0A94;
+    }
+}
+
+/// A TI radio's family: its flash's sectors, where the CCFG is and the
+/// registers the identification reads. The board's NCP chip names it
+/// (`profile::NcpChip::ti_family`); the bootloader's commands are the
+/// same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    /// CC13x2/CC26x2 (CC2652P, CC2652P7, CC1352P7): 8 KiB sectors, the
+    /// CCFG the last [`CCFG_LEN`] bytes of the flash.
+    Cc26x2,
+    /// CC13x4/CC26x4 (CC2674P10): 2 KiB sectors, the CCFG
+    /// ([`CCFG_LEN_X4`]) in its own sector at [`CCFG_X4`].
+    Cc26x4,
+}
+
+impl Family {
+    /// The erase unit.
+    pub const fn sector(self) -> u32 {
+        match self {
+            Family::Cc26x2 => SECTOR,
+            Family::Cc26x4 => SECTOR_X4,
+        }
+    }
+
+    /// The CCFG's length.
+    pub const fn ccfg_len(self) -> usize {
+        match self {
+            Family::Cc26x2 => CCFG_LEN,
+            Family::Cc26x4 => CCFG_LEN_X4,
+        }
+    }
+
+    /// The CCFG's offsets of this family.
+    pub const fn ccfg(self) -> ccfg::Offsets {
+        match self {
+            Family::Cc26x2 => ccfg::X2,
+            Family::Cc26x4 => ccfg::X4,
+        }
+    }
+
+    /// The family's name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Family::Cc26x2 => "CC13x2/CC26x2",
+            Family::Cc26x4 => "CC13x4/CC26x4",
+        }
+    }
 }
 
 /// A packet to send.
@@ -156,6 +246,10 @@ impl Packet {
     /// Erase the sector holding `addr`.
     pub fn sector_erase(addr: u32) -> Packet {
         Self::new(cmd::SECTOR_ERASE, &[&addr.to_be_bytes()]).unwrap()
+    }
+    /// Erase the main flash bank.
+    pub fn bank_erase() -> Packet {
+        Self::new(cmd::BANK_ERASE, &[]).unwrap()
     }
     /// Start writing `size` bytes at `addr` (`SEND_DATA` follows).
     pub fn download(addr: u32, size: u32) -> Packet {
@@ -253,24 +347,29 @@ pub struct ChipInfo {
     pub user_id: u32,
     /// The primary IEEE address, most significant byte first.
     pub ieee: [u8; 8],
+    /// The family whose registers were read.
+    pub series: Family,
 }
 
 impl ChipInfo {
-    /// From `GET_CHIP_ID`'s data and the words read at
+    /// A CC13x2/CC26x2's: from `GET_CHIP_ID`'s data and the words read at
     /// [`reg::FLASH_SIZE`], [`reg::ICEPICK_DEVICE_ID`], [`reg::USER_ID`]
     /// and the two at [`reg::IEEE_PRIMARY`].
     pub fn new(chip_id: &[u8], flash_size: u32, device_id: u32, user_id: u32, ieee_lo: u32, ieee_hi: u32) -> Option<ChipInfo> {
+        Self::of(Family::Cc26x2, chip_id, flash_size, device_id, user_id, ieee_lo, ieee_hi)
+    }
+
+    /// A `family` chip's (its registers: [`reg`], [`reg::x4`]).
+    pub fn of(family: Family, chip_id: &[u8], flash_size: u32, device_id: u32, user_id: u32, ieee_lo: u32, ieee_hi: u32) -> Option<ChipInfo> {
         let c = chip_id.get(..4)?;
         let mut ieee = [0u8; 8];
         ieee[..4].copy_from_slice(&ieee_hi.to_be_bytes());
         ieee[4..].copy_from_slice(&ieee_lo.to_be_bytes());
-        Some(ChipInfo {
-            chip_id: u32::from_be_bytes([c[0], c[1], c[2], c[3]]),
-            flash: (flash_size & 0xFF) * SECTOR,
-            device_id,
-            user_id,
-            ieee,
-        })
+        let flash = match family {
+            Family::Cc26x2 => (flash_size & 0xFF) * SECTOR,
+            Family::Cc26x4 => (flash_size & 0x380) * SECTOR_X4,
+        };
+        Some(ChipInfo { chip_id: u32::from_be_bytes([c[0], c[1], c[2], c[3]]), flash, device_id, user_id, ieee, series: family })
     }
 
     /// The wafer ID (the chip family) of the ICEPICK device ID.
@@ -286,14 +385,18 @@ impl ChipInfo {
     /// The family by flash size: a zigbee-rs ZRHP NCP needs the 704 KiB
     /// parts (CC2652P7/R7, CC1352P7).
     pub fn family(&self) -> &'static str {
-        match self.flash / 1024 {
-            704 => "CC26x2/CC13x2 with 704 KiB flash (P7/R7)",
-            352 => "CC26x2/CC13x2 with 352 KiB flash (CC2652P/R, CC1352P)",
-            1024 => "CC2674/CC1354 with 1 MiB flash",
+        match (self.series, self.flash / 1024) {
+            (Family::Cc26x2, 704) => "CC26x2/CC13x2 with 704 KiB flash (P7/R7)",
+            (Family::Cc26x2, 352) => "CC26x2/CC13x2 with 352 KiB flash (CC2652P/R, CC1352P)",
+            (Family::Cc26x4, 1024) if self.wafer_id() == WAFER_X4 => "CC2674/CC1354 with 1 MiB flash",
             _ => "unknown",
         }
     }
 }
+
+/// The CC13x4/CC26x4's wafer ID (ICEPICK_DEVICE_ID; the CC2674P10's,
+/// XZG-MT's `CC2674P10_PROFILE`).
+pub const WAFER_X4: u32 = 0xBB78;
 
 /// The CRC-32 of `CRC32` (IEEE 802.3, reflected, as zlib's).
 #[derive(Debug, Clone, Copy)]
@@ -414,6 +517,7 @@ impl core::fmt::Display for Error {
 /// Answer waits (ms): a command, a sector erase, a CRC32 over the flash.
 const ANSWER_MS: u32 = 1000;
 const ERASE_MS: u32 = 3000;
+const BANK_ERASE_MS: u32 = 15_000;
 const CRC_MS: u32 = 10_000;
 /// What the session keeps of the input.
 const RX_MAX: usize = 2 * MAX_PACKET;
@@ -547,24 +651,35 @@ impl<'p, P: Port + ?Sized> Bsl<'p, P> {
         Ok(())
     }
 
-    /// The chip's identity (after [`Self::sync`]).
-    pub fn identify(&mut self) -> Result<ChipInfo, Error> {
+    /// The identity of a `family` chip (after [`Self::sync`]): its
+    /// family's registers (another family's addresses may not exist).
+    pub fn identify(&mut self, family: Family) -> Result<ChipInfo, Error> {
+        let (flash_size, device_id, user_id, ieee) = match family {
+            Family::Cc26x2 => (reg::FLASH_SIZE, reg::ICEPICK_DEVICE_ID, reg::USER_ID, reg::IEEE_PRIMARY),
+            Family::Cc26x4 => (reg::x4::FLASH_SIZE, reg::x4::ICEPICK_DEVICE_ID, reg::x4::USER_ID, reg::x4::IEEE_PRIMARY),
+        };
         let mut id = [0; MAX_PACKET];
         let n = self.call(&Packet::get_chip_id(), &mut id, ANSWER_MS)?;
         let mut w = [0u32; 2];
-        self.read_words(reg::FLASH_SIZE, 1, &mut w)?;
+        self.read_words(flash_size, 1, &mut w)?;
         let flash = w[0];
-        self.read_words(reg::ICEPICK_DEVICE_ID, 1, &mut w)?;
+        self.read_words(device_id, 1, &mut w)?;
         let device = w[0];
-        self.read_words(reg::USER_ID, 1, &mut w)?;
+        self.read_words(user_id, 1, &mut w)?;
         let user = w[0];
-        self.read_words(reg::IEEE_PRIMARY, 2, &mut w)?;
-        ChipInfo::new(&id[..n], flash, device, user, w[0], w[1]).ok_or(Error::BadReply(cmd::GET_CHIP_ID))
+        self.read_words(ieee, 2, &mut w)?;
+        ChipInfo::of(family, &id[..n], flash, device, user, w[0], w[1]).ok_or(Error::BadReply(cmd::GET_CHIP_ID))
     }
 
     /// Erases the sector holding `addr`.
     pub fn sector_erase(&mut self, addr: u32) -> Result<(), Error> {
         self.checked(&Packet::sector_erase(addr), ERASE_MS)
+    }
+
+    /// Erases the main flash bank (the CC13x4/CC26x4's CCFG sector is not
+    /// in it).
+    pub fn bank_erase(&mut self) -> Result<(), Error> {
+        self.checked(&Packet::bank_erase(), BANK_ERASE_MS)
     }
 
     /// Writes `data` at `addr` (both multiples of 4): `DOWNLOAD` and
@@ -625,13 +740,39 @@ pub struct Backdoor {
     pub active_high: bool,
 }
 
-/// The CCFG's words the checks read (offsets in the 88 bytes).
+/// The CCFG's words the checks read: offsets in a family's CCFG
+/// ([`Family::ccfg`]).
 pub mod ccfg {
+    /// The CC13x2/CC26x2's offsets (in its 88 bytes).
     pub const BL_CONFIG: usize = 0x30;
     pub const ERASE_CONF: usize = 0x34;
     pub const IMAGE_VALID_CONF: usize = 0x44;
     /// `CCFG_PROT_31_0` … `CCFG_PROT_127_96`: write protection by sector.
     pub const PROT: usize = 0x48;
+
+    /// Where a family's CCFG keeps the words the checks read.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Offsets {
+        pub bl_config: usize,
+        pub image_valid: usize,
+        /// The write protection words (all ones: nothing protected).
+        pub prot: usize,
+        pub prot_words: usize,
+        /// `ERASE_CONF_1` (bit 0 `WEPROT_CCFG_N`: the CCFG sector not
+        /// protected), the CC13x4/CC26x4's.
+        pub erase_conf_1: Option<usize>,
+        /// `ERASE_CONF` (bit 0 `BANK_ERASE_DIS_N`: the ROM bootloader's
+        /// bank erase enabled), where an update erases the main bank (the
+        /// CC13x4/CC26x4's; a CC13x2/CC26x2's is erased by sector).
+        pub erase_conf: Option<usize>,
+    }
+
+    pub const X2: Offsets = Offsets { bl_config: BL_CONFIG, image_valid: IMAGE_VALID_CONF, prot: PROT, prot_words: 4, erase_conf_1: None, erase_conf: None };
+    /// TI's `cc13x4_cc26x4` `hw_ccfg.h`: `ERASE_CONF` 0x2C, `BL_CONFIG`
+    /// 0x28, `ERASE_CONF_1` 0x30, `IMAGE_VALID_CONF` 0x40,
+    /// `CCFG_WEPROT_31_0_BY2K` 0x44 and its three spares.
+    pub const X4: Offsets =
+        Offsets { bl_config: 0x28, image_valid: 0x40, prot: 0x44, prot_words: 4, erase_conf_1: Some(0x30), erase_conf: Some(0x2C) };
 }
 
 /// The bootloader settings of a CCFG (`BL_CONFIG`).
@@ -663,7 +804,7 @@ pub enum ImageError {
     /// Not whole sectors, none, or more than [`MAX_FLASH`].
     Size(u32),
     /// The chip's flash is another size: the image's CCFG would not land
-    /// at its end.
+    /// at its end (a CC13x4/CC26x4's: the image is larger than the flash).
     Flash { image: u32, chip: u32 },
     /// The vector table does not point into RAM (stack) and the image
     /// (reset handler, Thumb).
@@ -679,8 +820,22 @@ pub enum ImageError {
     /// `IMAGE_VALID_CONF` is not 0 (the vector table at the flash's
     /// start): the chip would never start the image.
     NotValid(u32),
-    /// Sectors write-protected: the next flash could not erase them.
+    /// Sectors (or the CCFG) write-protected: the next flash could not
+    /// erase them.
     Protected,
+    /// The ROM bootloader's bank erase disabled (a CC13x4/CC26x4's
+    /// `ERASE_CONF`): the next update could not erase the flash.
+    BankEraseDisabled,
+    /// The radio's current CCFG write-protects sectors (or its own sector)
+    /// or disables the bank erase: a bank erase would leave the protected
+    /// sectors, and only a new CCFG, written last, could lift that. Nothing
+    /// is erased; TI's tools (a debugger's chip erase) unlock it.
+    ChipLocked,
+    /// An image for another family than the board's radio (a CC13x2/CC26x2
+    /// image on a CC13x4/CC26x4, or the other way round).
+    Family { image: Family, chip: Family },
+    /// The chip is not of the board's family (its wafer ID).
+    Chip { wafer: u32 },
     /// The stream's bytes differ from its plan (the vector table, the
     /// CCFG), or come out of order.
     Stream(&'static str),
@@ -689,7 +844,7 @@ pub enum ImageError {
 impl core::fmt::Display for ImageError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match *self {
-            ImageError::Size(n) => write!(f, "an image of {n} B: whole 8 KiB sectors up to 1 MiB, the radio's whole flash"),
+            ImageError::Size(n) => write!(f, "an image of {n} B: whole sectors (8 KiB; 2 KiB on a CC26x4) up to 1 MiB, the radio's flash"),
             ImageError::Flash { image, chip } => {
                 write!(f, "the image is {} KiB, the radio's flash {} KiB: an image for another chip", image / 1024, chip / 1024)
             }
@@ -713,23 +868,47 @@ impl core::fmt::Display for ImageError {
             ),
             ImageError::NotValid(v) => write!(f, "the image's CCFG IMAGE_VALID_CONF is 0x{v:08X}, not 0: the chip would not start it"),
             ImageError::Protected => write!(f, "the image's CCFG write-protects sectors: the next update could not erase them"),
+            ImageError::BankEraseDisabled => {
+                write!(f, "the image's CCFG disables the bootloader's bank erase: the next update could not erase the flash")
+            }
+            ImageError::ChipLocked => write!(
+                f,
+                "the radio's current firmware write-protects flash sectors or disables the bank erase: nothing was erased; \
+                 unlock it with TI's tools (a chip erase over JTAG) first"
+            ),
+            ImageError::Family { image, chip } => write!(
+                f,
+                "an image for a {} radio, this board's is a {} (its CCFG {})",
+                image.name(),
+                chip.name(),
+                match chip {
+                    Family::Cc26x2 => "ends the flash: a whole-flash image",
+                    Family::Cc26x4 => "is in its own sector at 0x50000000: an Intel HEX file with it",
+                }
+            ),
+            ImageError::Chip { wafer } => write!(f, "the radio's wafer ID is 0x{wafer:04X}, not the CC13x4/CC26x4's 0x{WAFER_X4:04X}"),
             ImageError::Stream(why) => write!(f, "{why}"),
         }
     }
 }
 
-/// What a stream will write: its size, the first 8 bytes (stack pointer
-/// and reset vector) and the last [`CCFG_LEN`] (the CCFG), known before
-/// anything is erased.
+/// What a stream will write, known before anything is erased: the
+/// family, the size, the first 8 bytes (stack pointer and reset vector)
+/// and the CCFG. A CC13x2/CC26x2's stream is the whole flash, its last
+/// [`CCFG_LEN`] bytes the CCFG; a CC13x4/CC26x4's is the main flash from
+/// 0, its CCFG ([`CCFG_LEN_X4`]) not in the stream (it goes to its own
+/// sector at the end).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plan {
+    pub family: Family,
     pub size: u32,
     pub head: [u8; 8],
-    pub ccfg: [u8; CCFG_LEN],
+    /// The CCFG, its family's length ([`Plan::ccfg`]), padded with 0xFF.
+    pub ccfg: [u8; CCFG_MAX],
 }
 
 impl Plan {
-    /// The plan of a whole image.
+    /// The plan of a whole CC13x2/CC26x2 image.
     pub fn of(image: &[u8]) -> Option<Plan> {
         let n = image.len();
         if n < 8 + CCFG_LEN {
@@ -737,21 +916,55 @@ impl Plan {
         }
         let mut head = [0; 8];
         head.copy_from_slice(&image[..8]);
-        let mut ccfg = [0; CCFG_LEN];
-        ccfg.copy_from_slice(&image[n - CCFG_LEN..]);
-        Some(Plan { size: n as u32, head, ccfg })
+        let mut ccfg = [0xFF; CCFG_MAX];
+        ccfg[..CCFG_LEN].copy_from_slice(&image[n - CCFG_LEN..]);
+        Some(Plan { family: Family::Cc26x2, size: n as u32, head, ccfg })
+    }
+
+    /// A plan from its parts (the API's `ncp/update/begin`): `ccfg` must be
+    /// `family`'s length.
+    pub fn new(family: Family, size: u32, head: [u8; 8], ccfg: &[u8]) -> Option<Plan> {
+        if ccfg.len() != family.ccfg_len() {
+            return None;
+        }
+        let mut c = [0xFF; CCFG_MAX];
+        c[..ccfg.len()].copy_from_slice(ccfg);
+        Some(Plan { family, size, head, ccfg: c })
+    }
+
+    /// The plan of a CC13x4/CC26x4 image: the main flash's bytes from 0
+    /// and the CCFG.
+    pub fn of_x4(main: &[u8], ccfg: &[u8]) -> Option<Plan> {
+        let mut head = [0; 8];
+        head.copy_from_slice(main.get(..8)?);
+        Plan::new(Family::Cc26x4, main.len() as u32, head, ccfg)
+    }
+
+    /// The CCFG's bytes.
+    pub fn ccfg(&self) -> &[u8] {
+        &self.ccfg[..self.family.ccfg_len()]
     }
 
     /// The CCFG's bootloader settings.
     pub fn bl_config(&self) -> BlConfig {
-        BlConfig::from_word(le(&self.ccfg, ccfg::BL_CONFIG))
+        BlConfig::from_word(le(&self.ccfg, self.family.ccfg().bl_config))
     }
 
-    /// Whether the image may go onto a board with `board`'s backdoor:
-    /// whole sectors, an application at the start, and a CCFG that keeps
-    /// the ROM bootloader reachable from the host.
+    /// Whether the image may go onto a board whose radio is of `family`
+    /// with `board`'s backdoor: whole sectors, an application at the
+    /// start, and a CCFG that keeps the ROM bootloader reachable from the
+    /// host.
+    pub fn check_for(&self, family: Family, board: Backdoor) -> Result<(), ImageError> {
+        if self.family != family {
+            return Err(ImageError::Family { image: self.family, chip: family });
+        }
+        self.check(board)
+    }
+
+    /// [`Plan::check_for`] the plan's own family.
     pub fn check(&self, board: Backdoor) -> Result<(), ImageError> {
-        if self.size == 0 || !self.size.is_multiple_of(SECTOR) || self.size > MAX_FLASH {
+        let sector = self.family.sector();
+        if self.size == 0 || !self.size.is_multiple_of(sector) || self.size > MAX_FLASH {
             return Err(ImageError::Size(self.size));
         }
         let (sp, reset) = (le(&self.head, 0), le(&self.head, 4));
@@ -768,34 +981,77 @@ impl Plan {
         if bl.pin != board.dio || bl.active_high != board.active_high {
             return Err(ImageError::Backdoor { image: bl, board });
         }
-        let valid = le(&self.ccfg, ccfg::IMAGE_VALID_CONF);
+        let at = self.family.ccfg();
+        let valid = le(&self.ccfg, at.image_valid);
         if valid != 0 {
             return Err(ImageError::NotValid(valid));
         }
-        if (0..4).any(|i| le(&self.ccfg, ccfg::PROT + 4 * i) != 0xFFFF_FFFF) {
+        if (0..at.prot_words).any(|i| le(&self.ccfg, at.prot + 4 * i) != 0xFFFF_FFFF) {
             return Err(ImageError::Protected);
+        }
+        if at.erase_conf_1.is_some_and(|o| le(&self.ccfg, o) & 1 == 0) {
+            return Err(ImageError::Protected);
+        }
+        if at.erase_conf.is_some_and(|o| le(&self.ccfg, o) & 1 == 0) {
+            return Err(ImageError::BankEraseDisabled);
         }
         Ok(())
     }
 }
 
-/// Before a stream, nothing written yet: sync, identify, and the chip's
-/// flash must be the image's size. The caller has reset the radio into its
-/// ROM bootloader and checked the plan ([`Plan::check`]).
+/// Before a stream, nothing written yet: sync, identify, and the chip must
+/// take the image (a CC13x2/CC26x2's flash the image's size; a
+/// CC13x4/CC26x4's wafer ID that family's, its flash at least the image's
+/// size, and its current CCFG neither write-protecting a sector nor its
+/// own nor disabling the bank erase: a bank erase skips protected sectors,
+/// and the CCFG that could lift the protection is written last). The
+/// caller has reset the radio into its ROM bootloader and checked the plan
+/// ([`Plan::check`]).
 pub fn prepare<P: Port + ?Sized>(bsl: &mut Bsl<'_, P>, plan: &Plan) -> Result<ChipInfo, Error> {
     bsl.sync(3)?;
-    let chip = bsl.identify()?;
-    if chip.flash != plan.size {
-        return Err(ImageError::Flash { image: plan.size, chip: chip.flash }.into());
+    let chip = bsl.identify(plan.family)?;
+    match plan.family {
+        Family::Cc26x2 if chip.flash != plan.size => Err(ImageError::Flash { image: plan.size, chip: chip.flash }.into()),
+        Family::Cc26x2 => Ok(chip),
+        Family::Cc26x4 => {
+            if chip.wafer_id() != WAFER_X4 {
+                return Err(ImageError::Chip { wafer: chip.wafer_id() }.into());
+            }
+            if chip.flash < plan.size {
+                return Err(ImageError::Flash { image: plan.size, chip: chip.flash }.into());
+            }
+            let mut w = [0u32; 1];
+            bsl.read_words(reg::x4::WEPROT_AUX, 1, &mut w)?;
+            let at = ccfg::X4;
+            let mut erase = [0u32; 1];
+            bsl.read_words(CCFG_X4 + at.erase_conf.unwrap_or_default() as u32, 1, &mut erase)?;
+            let mut prot = [0u32; 4];
+            bsl.read_words(CCFG_X4 + at.prot as u32, at.prot_words as u8, &mut prot)?;
+            if w[0] & 1 != 0 || erase[0] & 1 == 0 || prot.iter().any(|&p| p != 0xFFFF_FFFF) {
+                return Err(ImageError::ChipLocked.into());
+            }
+            Ok(chip)
+        }
     }
-    Ok(chip)
 }
 
-/// Every sector of `size` bytes erased, the CCFG's first. The ROM puts
-/// TI's default CCFG back (the bootloader enabled, the image invalid), so
-/// from then on the chip starts its ROM bootloader at every reset, until
-/// [`Writer::finish`] (`progress(done, total)` per sector).
-pub fn erase<P: Port + ?Sized>(bsl: &mut Bsl<'_, P>, size: u32, progress: &mut dyn FnMut(u32, u32)) -> Result<(), Error> {
+/// The flash erased for the stream (`progress(done, total)`).
+///
+/// A CC13x2/CC26x2: every sector of `plan.size` bytes, the CCFG's first.
+/// The ROM puts TI's default CCFG back (the bootloader enabled, the image
+/// invalid), so from then on the chip starts its ROM bootloader at every
+/// reset, until [`Writer::finish`].
+///
+/// A CC13x4/CC26x4: the main bank (`BANK_ERASE`); the CCFG's sector, apart,
+/// keeps the old CCFG (the bootloader and its backdoor) until
+/// [`Writer::finish`].
+pub fn erase<P: Port + ?Sized>(bsl: &mut Bsl<'_, P>, plan: &Plan, progress: &mut dyn FnMut(u32, u32)) -> Result<(), Error> {
+    if plan.family == Family::Cc26x4 {
+        bsl.bank_erase()?;
+        progress(1, 1);
+        return Ok(());
+    }
+    let size = plan.size;
     let sectors = size / SECTOR;
     bsl.sector_erase(size - SECTOR)?;
     progress(1, sectors);
@@ -809,12 +1065,13 @@ pub fn erase<P: Port + ?Sized>(bsl: &mut Bsl<'_, P>, size: u32, progress: &mut d
 /// [`prepare`] and [`erase`].
 pub fn start<P: Port + ?Sized>(bsl: &mut Bsl<'_, P>, plan: &Plan, progress: &mut dyn FnMut(u32, u32)) -> Result<ChipInfo, Error> {
     let chip = prepare(bsl, plan)?;
-    erase(bsl, plan.size, progress)?;
+    erase(bsl, plan, progress)?;
     Ok(chip)
 }
 
 /// The image's bytes as they arrive (after [`start`]): in order, the body
-/// written at once, the last sector (the CCFG's) held until [`Writer::finish`].
+/// written at once; a CC13x2/CC26x2's last sector (the CCFG's) held until
+/// [`Writer::finish`], a CC13x4/CC26x4's CCFG written there from the plan.
 pub struct Writer {
     plan: Plan,
     received: u32,
@@ -836,6 +1093,15 @@ impl Writer {
         &self.plan
     }
 
+    /// The stream's bytes written before the end: a CC13x2/CC26x2's all
+    /// but the last sector, a CC13x4/CC26x4's all.
+    fn body_len(&self) -> u32 {
+        match self.plan.family {
+            Family::Cc26x2 => self.plan.size - SECTOR,
+            Family::Cc26x4 => self.plan.size,
+        }
+    }
+
     /// `data` at `offset` (the next byte, a multiple of 4).
     pub fn write<P: Port + ?Sized>(&mut self, bsl: &mut Bsl<'_, P>, offset: u32, data: &[u8]) -> Result<(), Error> {
         if offset != self.received || !offset.is_multiple_of(4) || !data.len().is_multiple_of(4) {
@@ -848,7 +1114,7 @@ impl Writer {
         if offset < 8 && data.len() >= 8 - offset as usize && data[..8 - offset as usize] != self.plan.head[offset as usize..] {
             return Err(ImageError::Stream("the image's start differs from what was checked").into());
         }
-        let body_end = (self.plan.size - SECTOR) as usize;
+        let body_end = self.body_len() as usize;
         let split = end.min(body_end).saturating_sub(offset as usize).min(data.len());
         if split > 0 {
             bsl.write(offset, &data[..split])?;
@@ -863,24 +1129,32 @@ impl Writer {
     }
 
     /// Once every byte came: the body's CRC32 checked against the chip's,
-    /// then the last sector written (the CCFG last) and checked.
+    /// then the CCFG written and checked: a CC13x2/CC26x2's last sector
+    /// (the CCFG last), a CC13x4/CC26x4's CCFG sector erased and written.
     pub fn finish<P: Port + ?Sized>(&mut self, bsl: &mut Bsl<'_, P>) -> Result<(), Error> {
         if self.received != self.plan.size {
             return Err(ImageError::Stream("the image is incomplete").into());
         }
-        if self.last[SECTOR as usize - CCFG_LEN..] != self.plan.ccfg {
+        if self.plan.family == Family::Cc26x2 && self.last[SECTOR as usize - CCFG_LEN..] != *self.plan.ccfg() {
             return Err(ImageError::Stream("the image's CCFG differs from what was checked").into());
         }
-        let body = self.plan.size - SECTOR;
+        let body = self.body_len();
         let chip = bsl.crc32(0, body)?;
         if chip != self.body.value() {
             return Err(Error::Crc { addr: 0, size: body, image: self.body.value(), chip });
         }
-        bsl.write(body, &self.last)?;
-        let want = Crc32::of(&self.last);
-        let chip = bsl.crc32(body, SECTOR)?;
+        let (at, bytes): (u32, &[u8]) = match self.plan.family {
+            Family::Cc26x2 => (body, &self.last),
+            Family::Cc26x4 => {
+                bsl.sector_erase(CCFG_X4)?;
+                (CCFG_X4, self.plan.ccfg())
+            }
+        };
+        bsl.write(at, bytes)?;
+        let want = Crc32::of(bytes);
+        let chip = bsl.crc32(at, bytes.len() as u32)?;
         if chip != want {
-            return Err(Error::Crc { addr: body, size: SECTOR, image: want, chip });
+            return Err(Error::Crc { addr: at, size: bytes.len() as u32, image: want, chip });
         }
         Ok(())
     }

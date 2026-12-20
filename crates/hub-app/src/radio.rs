@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use hub_coord::BackendKind;
 use hub_link::{LinkStatus, Radio, TcpAddr};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use crate::backend::select::{Found, Setting};
 

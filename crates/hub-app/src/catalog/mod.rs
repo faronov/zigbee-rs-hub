@@ -11,7 +11,7 @@
 //! the first 8 bytes of SHA-256 of the public key — selects it).
 
 /// A JSON object from `{"key": expression, …}` through `Value::from`:
-/// much less code than `serde_json::json!`, which serializes every value
+/// much less code than `hub_devices::json!`, which serializes every value
 /// through serde (kilobytes of flash on the S3).
 macro_rules! obj {
     ({ $($k:literal : $v:expr),* $(,)? }) => {{

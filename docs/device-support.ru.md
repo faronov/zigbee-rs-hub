@@ -364,7 +364,7 @@ herdsman (например, температура 30/900/50, влажность
 снимается после их успеха; устройство работает.
 
 ### 5.4 Клиентские кластеры → события (пульты)
-<!-- source: #54-client-clusters--events-remotes sha256:be8f587a3e1a -->
+<!-- source: #54-client-clusters--events-remotes sha256:22152f0707c1 -->
 
 Команды On/Off, Level, Scenes, Color Control, Window Covering и IAS ACE от
 привязанных пультов становятся сущностью события `action` (`on`, `off`,
@@ -386,6 +386,49 @@ herdsman (например, температура 30/900/50, влажность
 такого устройства присланный кластер 0x0400–0x0406 считается серверным, а
 присутствие (`occupancy`) берётся только из отчётов и гаснет через 90 с
 после последнего (как `occupancy_with_timeout` в zhc).
+
+**Клавиатуры (IAS ACE).** Команды IAS ACE клавиатуры (0x0501, от клиента
+к серверу) — события `action`: Arm — `arm_disarm`, `arm_day`, `arm_night`,
+`arm_all` (ArmMode 0–3), Emergency, Fire, Panic — `emergency`, `fire`,
+`panic`. Кроме того, у хаба есть одна охранная панель — сервер IAS ACE,
+с которым говорят клавиатуры (ZCL r8 §8.3; zigbee-herdsman-converters
+отвечает клавиатуре из автоматизаций пользователя, `arm_mode`, ZHA — из
+собственной панели, как и здесь). Панель выключена, пока оператор не
+задаст код и не включит её (`alarm/config`, 14.3). Выключенная, на
+запросы, у которых есть собственный ответ, она отвечает Default Response
+UNSUP_COMMAND (0x81), даже если клавиатура отключила Default Response:
+ни одной клавиатуре не сообщается, что охрана включена. Включённая,
+отвечает на каждый запрос его собственным ответом с TSN запроса, от
+сервера к клиенту, без Default Response: Arm — Arm Response (0x00 снято
+кодом, 0x01/0x02/0x03 под охраной день-дом / ночь / все зоны — начинается
+постановка, 0x04 неверный код — снятие без кода или постановка при
+`arm_requires_code`, 0x05 не готова — тревога или задержка на вход,
+0x06 уже снято); Bypass — Bypass Response (каждая зона 0x02, обход не
+поддерживается); Get Zone ID Map — 16 битовых карт номеров зон хаба;
+Get Zone Information — номер, ZoneType, IEEE-адрес, метка (имя
+устройства, до 32 байт; неизвестный номер — тип 0xFFFF, адрес из единиц,
+без метки); Get Panel Status — PanelStatus, оставшиеся секунды, звук 0x01,
+AlarmStatus; Get Bypassed Zone List — пустой Set Bypassed Zone List;
+Get Zone Status — зоны начиная с указанного номера (не больше
+запрошенного числа, с флагом маски — те, у которых в ZoneStatus есть бит
+маски), признак полноты.
+
+Emergency, Fire и Panic включают тревогу (AlarmStatus emergency panic,
+fire panic, police panic) и получают Default Response, если просят.
+Состояния панели: `disarmed`, `armed_home`, `armed_night`, `armed_away`
+(PanelStatus 0x00–0x03), `arming` (задержка на выход, 0x04, с
+оставшимися секундами), `pending` (задержка на вход, 0x05), `triggered`
+(тревога, 0x07). Постановка (с клавиатуры или `alarm/set`) идёт через
+`exit_delay_s`, `pending` — через `entry_delay_s` к `triggered` (burglar);
+снятие с клавиатуры требует код (`alarm/set` — запрос авторизованной
+сессии; переданный `code` должен быть верным). Каждая клавиатура,
+услышанная после запуска (до 16), получает Panel Status Changed (0x04)
+при смене состояния. Сама по зонам панель тревогу не включает — это
+делают автоматизации (`alarm/set` `pending` или `triggered`). Настройки и
+состояние хранятся в хранилище хоста (`cfg/alarm`; задержка, шедшая при
+перезапуске, сразу заканчивается своим состоянием). В zrh-gw03 панели
+нет (функция `no-ias-ace`, мало flash): там клавиатуры получают события и
+обычный Default Response, а `alarm/*` отвечает `unsupported`.
 
 ### 5.5 Настройки для описаний
 <!-- source: #55-knobs-for-definitions sha256:127978e70119 -->
@@ -1000,11 +1043,15 @@ NCP тогда называет `starting`; раньше был `busy` с
 **Remove**; в консоли платы — `api {"type":"devices/remove","device":"<id>","force":true}`.
 
 ### 14.3 Сущности
-<!-- source: #143-entities sha256:30b91952f41d -->
+<!-- source: #143-entities sha256:bc6c5ef69b22 -->
 
 `entities/list`, `entities/states`, `entities/command` (имена сервисов
 HA), `entities/refresh`, `entities/update`, `entities/delete` (только
-осиротевшие), `entities/reporting`, `reporting/defaults/get|set`.
+осиротевшие), `entities/reporting`, `reporting/defaults/get|set`;
+охранная панель (5.4, API 1.16): `alarm/get` (состояние и настройки, но
+не код; событие `alarm_panel` темы `network` при изменении), `alarm/set`
+(`state`, необязательный `code`), `alarm/config` (`enabled`, `code`,
+`arm_requires_code`, `exit_delay_s`, `entry_delay_s`).
 
 ### 14.4 Описания и каталог
 <!-- source: #144-definitions-and-catalog sha256:d5c90d14f06a -->
@@ -1087,7 +1134,7 @@ Zigbee OTA-сервер хаба (кластер 0x0019); поведение —
 `block_data`, `upload/*`, `store/format`, `devices/*`, `start`, `abort`.
 
 ### 14.12 Прошивка хаба и его NCP
-<!-- source: #1412-firmware-of-the-hub-and-of-its-ncp sha256:64fbb512c297 -->
+<!-- source: #1412-firmware-of-the-hub-and-of-its-ncp sha256:5735293c4b53 -->
 
 Функции обслуживания `firmware` (сам хаб: через программу обновления
 safeboot или второй слот) и `ncp_update` (его NCP); одно обновление за
@@ -1097,6 +1144,11 @@ safeboot или второй слот) и `ncp_update` (его NCP); одно о
 [safeboot.md](safeboot.ru.md#обновление-updater)),
 `ncp/update/begin|chunk|end|abort|start|restore`, `ncp/backend/set`.
 Подписи и утверждения релизов — [release-signing.md](release-signing.ru.md).
+Радио CC13x4/CC26x4 (CC2674P10 донгла SONOFF Dongle-MP10): `ncp/update/status`
+сообщает `family: "cc26x4"` (на платах с CC2652 — `"cc26x2"`); образ — файл
+Intel HEX, CCFG на 124 байта по 0x50000000 передаётся в `begin` (`ccfg`) и
+записывается последним, после проверки CRC32 основного образа
+([sonoff-dongle-mp10.md](sonoff-dongle-mp10.ru.md)).
 
 ### 14.13 Мост Matter (в разработке)
 <!-- source: #1413-matter-bridge-development sha256:82e9f20fb044 -->

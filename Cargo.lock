@@ -5153,6 +5153,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "zrh-ch390"
+version = "0.1.0"
+dependencies = [
+ "embuild",
+ "esp-idf-svc",
+ "log",
+]
+
+[[package]]
 name = "zrh-donglem"
 version = "0.7.2"
 dependencies = [
@@ -5215,6 +5224,7 @@ dependencies = [
  "log",
  "serde_json",
  "sha2 0.10.9",
+ "zrh-ch390",
  "zrh-espapp",
 ]
 
@@ -5259,6 +5269,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "zrh-mp10"
+version = "0.7.2"
+dependencies = [
+ "embuild",
+ "esp-idf-svc",
+ "hub-core",
+ "zrh-ch390",
+ "zrh-gateway",
+]
+
+[[package]]
 name = "zrh-s3-mg21"
 version = "0.7.2"
 dependencies = [
@@ -5278,6 +5299,7 @@ dependencies = [
  "hub-core",
  "hub-update",
  "log",
+ "zrh-ch390",
  "zrh-espupdate",
 ]
 

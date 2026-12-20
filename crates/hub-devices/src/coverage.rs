@@ -284,9 +284,9 @@ mod tests {
     use super::*;
     use crate::fingerprint::EndpointFp;
     use crate::generic::{GenericInput, generic_entities};
+    use crate::json;
     use crate::model::{LayerSource, PowerKind};
     use crate::zcl::{PROFILE_HA, ZclValue};
-    use serde_json::json;
     use std::sync::Arc;
 
     fn fp(ins: &[u16], outs: &[u16]) -> Fingerprint {

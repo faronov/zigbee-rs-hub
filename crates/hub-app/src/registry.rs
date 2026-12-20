@@ -116,6 +116,10 @@ pub struct Registry {
     report_gen: u64,
     /// Their write failed: when it is tried again, and the wait before.
     report_retry: Option<(Millis, Millis)>,
+    /// Generation of the alarm panel in the store, and when its write
+    /// failed last.
+    #[cfg(not(feature = "no-ias-ace"))]
+    alarm_gen: (u32, Option<Millis>),
     /// Keys whose last write or delete failed (the sweep starts the list
     /// again: it writes and deletes everything).
     failed: VecSet<String>,
@@ -157,6 +161,16 @@ impl Registry {
             warn!("registry: {DEFAULTS_KEY}: {e}");
         }
         self.report_gen = engine.reporting_defaults().generation;
+        #[cfg(not(feature = "no-ias-ace"))]
+        {
+            use hub_devices::hub::ace::ALARM_KEY;
+            if let Some(b) = kv::get(kv, ALARM_KEY)
+                && let Err(e) = engine.alarm_load(&b)
+            {
+                warn!("registry: {ALARM_KEY}: {e}");
+            }
+            self.alarm_gen = (engine.alarm_panel().generation, None);
+        }
         let (udefs, srcs) = kv::with(kv, |s| (s.keys(UDEF), s.keys(USRC)));
         // `<format>\n<text>`.
         for key in srcs {
@@ -298,6 +312,30 @@ impl Registry {
         }
     }
 
+    /// The alarm panel (`cfg/alarm`) when it changed; a failed write is
+    /// tried again after [`FLUSH_MS`].
+    #[cfg(not(feature = "no-ias-ace"))]
+    fn flush_alarm<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &Engine<T>, now: Millis) {
+        use hub_devices::hub::ace::ALARM_KEY;
+        let p = engine.alarm_panel();
+        if p.generation == self.alarm_gen.0 || self.alarm_gen.1.is_some_and(|t| now < t + FLUSH_MS) {
+            return;
+        }
+        match kv::with(kv, |s| s.put(ALARM_KEY, &p.to_bytes())) {
+            Ok(()) => {
+                self.alarm_gen = (p.generation, None);
+                self.failed.remove(ALARM_KEY);
+                self.writes += 1;
+            }
+            Err(e) => {
+                self.alarm_gen.1 = Some(now);
+                self.failed.insert(ALARM_KEY.to_string());
+                self.errors += 1;
+                warn!("registry: {ALARM_KEY}: {e}");
+            }
+        }
+    }
+
     /// User definitions changed (upload, delete): written with the next
     /// flush, [`FLUSH_MS`] from now, instead of at the sweep (a reboot
     /// right after an upload lost it on the BR board).
@@ -343,6 +381,8 @@ impl Registry {
                 }
             }
         }
+        #[cfg(not(feature = "no-ias-ace"))]
+        self.flush_alarm(kv, engine, now);
         if !sweep && !due {
             return false;
         }
@@ -568,7 +608,7 @@ pub(crate) mod tests {
     use hub_devices::resolve::MemoryCatalog;
     use hub_devices::transport::MockTransport;
     use hub_store::Store;
-    use serde_json::json;
+    use hub_devices::json;
 
     use super::*;
 
@@ -1241,7 +1281,7 @@ mod cold_tests {
             let uid = format!("{id}:1:temperature");
             assert_eq!(
                 e2.state_of(&uid).unwrap()["state"],
-                serde_json::json!(19.99),
+                hub_devices::json!(19.99),
                 "budget {budget}"
             );
             if !cut {

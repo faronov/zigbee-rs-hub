@@ -105,7 +105,7 @@ impl Runner {
         self.engine.transport.nwk.insert(ieee, nwk);
         self.engine.ask_to_leave(ieee, nwk, now);
         let device = hub_devices::hub::zigbee_id(ieee);
-        self.engine.network_event(serde_json::json!({"topic": "removed_device_back", "device": device, "nwk": nwk, "via": via}));
+        self.engine.network_event(hub_devices::json!({"topic": "removed_device_back", "device": device, "nwk": nwk, "via": via}));
     }
 
     /// A device created other than by the NCP device import (a device
@@ -210,7 +210,7 @@ impl Runner {
     pub(super) fn observe_permit(&mut self) {
         let left = self.engine.transport.permit_join_s();
         if permit_changed(self.permit_left, left) {
-            self.engine.network_event(serde_json::json!({"topic": "permit_join", "remaining_s": left}));
+            self.engine.network_event(hub_devices::json!({"topic": "permit_join", "remaining_s": left}));
         }
         if self.permit_left > 0 && left == 0 {
             self.permit_closed_at = Some(self.now());

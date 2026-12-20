@@ -416,7 +416,8 @@ pub fn base64(data: &[u8]) -> String {
 mod tests {
     use super::*;
     use hub_store::Store;
-    use serde_json::{Value as J, json};
+    use hub_devices::json;
+    use serde_json::Value as J;
 
     fn sample() -> Report {
         Report {

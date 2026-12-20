@@ -1377,7 +1377,7 @@ impl<T: ZigbeeTransport> ApiExtension<T> for Unavailable {
     fn request(&mut self, hub: &mut Hub<T>, kind: &str, _req: &J, _now: Millis) -> Option<Result<J, ApiError>> {
         use hub_devices::resolve::Catalog as _;
         match kind {
-            "catalog/status" => Some(Ok(serde_json::json!({
+            "catalog/status" => Some(Ok(hub_devices::json!({
                 "definitions": hub.catalog().all().len(),
                 "user_definitions": hub.user_definitions().all().len(),
                 "features": hub.features,

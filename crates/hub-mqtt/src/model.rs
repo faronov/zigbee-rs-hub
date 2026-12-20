@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn records() {
-        let d = Device::from_record(&serde_json::json!({
+        let d = Device::from_record(&hub_devices::json!({
             "id": "gp:017171f8", "ieee": null, "src_id": "017171f8", "name": "BGT1", "power": "battery",
             "definition": [{"source": "generic"}], "available": false, "lqi": 300
         }))
@@ -472,7 +472,7 @@ mod tests {
             ("gp:017171f8:242:temperature", "temperature"),
             ("gp:017171f9:242:x", "x"),
         ] {
-            let e = Entity::from_record(&serde_json::json!({"uid": uid, "device": &uid[..11], "key": key, "platform": "sensor", "endpoint": 242})).unwrap();
+            let e = Entity::from_record(&hub_devices::json!({"uid": uid, "device": &uid[..11], "key": key, "platform": "sensor", "endpoint": 242})).unwrap();
             m.entities.insert(uid.into(), Box::new(e));
         }
         assert_eq!(m.entities_of("gp:017171f8").count(), 1);

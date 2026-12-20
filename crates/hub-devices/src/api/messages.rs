@@ -9,7 +9,7 @@ use crate::gp::bindings::{BindAction, BindTrigger, CreateBinding, ExecutorChoice
 use crate::hub::ApiError;
 
 /// API version (`major.minor`; minors only add fields and types).
-pub const API_VERSION: &str = "1.15";
+pub const API_VERSION: &str = "1.16";
 
 /// Topics of `subscribe`.
 pub const TOPICS: &[&str] = &[
@@ -181,6 +181,31 @@ pub enum Request {
     ReportingDefaultsGet,
     #[serde(rename = "reporting/defaults/set")]
     ReportingDefaultsSet { defaults: J },
+    #[cfg(not(feature = "no-ias-ace"))]
+    #[serde(rename = "alarm/get")]
+    AlarmGet,
+    #[cfg(not(feature = "no-ias-ace"))]
+    #[serde(rename = "alarm/set")]
+    AlarmSet {
+        state: String,
+        #[serde(default)]
+        code: Option<String>,
+    },
+    /// `alarm/config`: the given settings (`code` null: removed).
+    #[cfg(not(feature = "no-ias-ace"))]
+    #[serde(rename = "alarm/config")]
+    AlarmConfig {
+        #[serde(default)]
+        enabled: Option<bool>,
+        #[serde(default)]
+        code: Option<J>,
+        #[serde(default)]
+        arm_requires_code: Option<bool>,
+        #[serde(default)]
+        exit_delay_s: Option<u8>,
+        #[serde(default)]
+        entry_delay_s: Option<u8>,
+    },
 
     #[serde(rename = "definitions/validate")]
     DefinitionsValidate { cbor: String },
@@ -429,6 +454,21 @@ impl Request {
                 read: or_default(m, "read")?,
             },
             "reporting/defaults/get" => R::ReportingDefaultsGet,
+            #[cfg(not(feature = "no-ias-ace"))]
+            "alarm/get" => R::AlarmGet,
+            #[cfg(not(feature = "no-ias-ace"))]
+            "alarm/set" => R::AlarmSet {
+                state: take(m, "state")?,
+                code: opt(m, "code")?,
+            },
+            #[cfg(not(feature = "no-ias-ace"))]
+            "alarm/config" => R::AlarmConfig {
+                enabled: opt(m, "enabled")?,
+                code: m.remove("code"),
+                arm_requires_code: opt(m, "arm_requires_code")?,
+                exit_delay_s: opt(m, "exit_delay_s")?,
+                entry_delay_s: opt(m, "entry_delay_s")?,
+            },
             "reporting/defaults/set" => R::ReportingDefaultsSet {
                 defaults: take(m, "defaults")?,
             },

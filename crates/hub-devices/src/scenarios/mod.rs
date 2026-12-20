@@ -1,6 +1,8 @@
 //! Golden scenarios: captured/synthesized frames through the full engine
 //! (interview → resolution → entities → configure → states → commands).
 
+#[cfg(not(feature = "no-ias-ace"))]
+mod ace;
 mod api_heap;
 mod app_frames;
 #[cfg(feature = "bank")]

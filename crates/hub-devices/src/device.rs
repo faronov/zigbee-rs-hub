@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use serde_json::{Map, Value as J, json};
+use crate::json;
+use serde_json::{Map, Value as J};
 
 use crate::cold::{Cold, ColdData};
 use crate::expr::Value;

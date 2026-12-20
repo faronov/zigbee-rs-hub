@@ -227,7 +227,7 @@ impl Found {
     /// hex, as the API shows IEEE addresses) and the protocol's own
     /// details (Z-Stack: `SYS_VERSION`'s fields).
     pub fn to_json(&self) -> J {
-        let mut o = serde_json::json!({
+        let mut o = hub_devices::json!({
             "backend": self.backend().map(BackendKind::as_str),
             "ieee": self.ieee().map(|e| be_hex(&e)),
         });
@@ -242,7 +242,7 @@ impl Found {
             Found::Bootloader { version } => o["bootloader"] = version.clone().into(),
             Found::Znp { product, transport, major, minor, maint, revision, .. } => {
                 o["firmware"] = self.firmware().into();
-                o["version"] = serde_json::json!({
+                o["version"] = hub_devices::json!({
                     "product": product,
                     "product_name": znp_product(*product),
                     "transport": transport,
@@ -338,14 +338,14 @@ pub struct Detection {
 impl Detection {
     /// `ncp/status` `backend` object.
     pub fn to_json(&self) -> J {
-        serde_json::json!({
+        hub_devices::json!({
             "setting": self.setting.as_str(),
             "running": self.backend.as_str(),
             "found": self.found.as_ref().map(Found::describe),
             "identity": self.found.as_ref().map(Found::to_json),
             "why": self.why,
             "bootloader": self.park,
-            "probes": self.tried.iter().map(|(p, e)| serde_json::json!({"probe": p.as_str(), "error": e})).collect::<Vec<_>>(),
+            "probes": self.tried.iter().map(|(p, e)| hub_devices::json!({"probe": p.as_str(), "error": e})).collect::<Vec<_>>(),
         })
     }
 }
@@ -661,7 +661,7 @@ impl ZrhpGuard {
 
     /// Its stored form.
     pub fn to_json(&self) -> J {
-        serde_json::json!({"armed": self.armed, "crashes": self.crashes, "firmware": self.firmware, "retry": self.retry})
+        hub_devices::json!({"armed": self.armed, "crashes": self.crashes, "firmware": self.firmware, "retry": self.retry})
     }
 
     /// At [`ZRHP_CRASH_LIMIT`].
@@ -938,7 +938,7 @@ pub fn stored_json(text: &str) -> J {
 /// kept for it ([`carried`]) and what follows for it
 /// ([`restore_at_start`]). The flasher adds its own words.
 pub fn flashing_state(image: &J, backup_epid: Option<String>, restore: &str) -> J {
-    serde_json::json!({"phase": "flashing", "image": summary(image), "backup_epid": backup_epid, "restore": restore})
+    hub_devices::json!({"phase": "flashing", "image": summary(image), "backup_epid": backup_epid, "restore": restore})
 }
 
 /// An object's numbers, words and flags (`null` for anything else); by
@@ -1173,7 +1173,7 @@ fn checked(state: &mut J, found: Option<&Found>, d: &Detection, note: Option<&st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use hub_devices::json;
 
     /// Answers from a script; records the order asked and the resets
     /// (the probes asked before each).

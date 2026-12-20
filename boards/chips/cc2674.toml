@@ -1,0 +1,15 @@
+#:schema ../schema/chip.schema.json
+# TI CC2674P10 (the exact part is the board's `ncp.part`): a CC13x4/CC26x4
+# (Cortex-M33), its ROM bootloader's memory map not the CC2652's
+# (hub_core::tibsl::Family::Cc26x4: 2 KiB sectors, the CCFG in its own
+# sector at 0x50000000).
+schema = 1
+id = "cc2674"
+name = "TI CC2674P10"
+vendor = "ti"
+roles = ["ncp"]
+arch = "thumbv8m.main"
+sources = [
+  "CC2674P10 datasheet (1 MB flash, 256 KB SRAM, Cortex-M33)",
+  "TexasInstruments/simplelink-lowpower-f2-sdk source/ti/devices/cc13x4_cc26x4/inc: hw_memmap.h (CCFG_BASE 0x50000000, FCFG1_BASE 0x50000800, FLASH_BASE 0x58030000), hw_ccfg.h (BL_CONFIG 0x28, IMAGE_VALID_CONF 0x40), hw_flash.h (FLASH_SIZE.SECTORS bits 9:7)",
+]

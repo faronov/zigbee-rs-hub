@@ -16,7 +16,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
-use serde_json::{Map, Value as J, json};
+use crate::json;
+use serde_json::{Map, Value as J};
 
 use crate::device::*;
 use crate::expr::{ExprCtx, ExprEnv, Value};
@@ -39,6 +40,8 @@ use crate::zcl::{
 };
 use crate::zdo::{self, ZdoMessage};
 
+#[cfg(not(feature = "no-ias-ace"))]
+pub mod ace;
 mod availability;
 pub(crate) mod control;
 mod dispatch;
@@ -623,6 +626,9 @@ pub struct Hub<T: ZigbeeTransport> {
     pub zg: zgroups::ZgState,
     /// Global reporting defaults (5.2).
     pub(crate) report_defaults: crate::reporting::ReportDefaults,
+    /// The alarm panel keypads talk to ([`ace`]).
+    #[cfg(not(feature = "no-ias-ace"))]
+    pub(crate) ace: ace::AcePanel,
     /// Reporting readbacks in progress.
     pub(crate) reporting_reads: crate::vecmap::VecMap<u64, crate::reporting::ReportingRead>,
     /// Last readback number.
@@ -825,6 +831,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             catalog_on_demand: None,
             zg: Default::default(),
             report_defaults: Default::default(),
+            #[cfg(not(feature = "no-ias-ace"))]
+            ace: Default::default(),
             reporting_reads: Default::default(),
             reporting_seq: 0,
             app_clusters: Vec::new(),

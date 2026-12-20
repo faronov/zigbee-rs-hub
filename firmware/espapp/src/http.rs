@@ -129,7 +129,7 @@ pub fn wrong_image_server(error: &'static str, message: String) -> Result<EspHtt
         let headers = [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store"), ("Connection", "close")];
         req.into_response(200, None, &headers)?.write_all(page.as_bytes()).map(|_| ())
     })?;
-    let body = serde_json::json!({"error": error, "message": message}).to_string();
+    let body = hub_devices::json!({"error": error, "message": message}).to_string();
     server.fn_handler("/api", Method::Get, move |mut req| {
         close_after(req.connection().handle());
         let headers = [("Content-Type", "application/json"), ("Connection", "close")];

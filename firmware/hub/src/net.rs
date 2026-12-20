@@ -99,7 +99,7 @@ pub fn clear() -> Result<(), String> {
 /// connected, and the open setup access point (`setup_ap`: SSID, IP).
 pub fn info() -> serde_json::Value {
     let (ssid, ip) = LINK.lock().unwrap().clone();
-    let mut v = serde_json::json!({"state": STATE.lock().unwrap().clone()});
+    let mut v = hub_devices::json!({"state": STATE.lock().unwrap().clone()});
     if !ssid.is_empty() {
         v["ssid"] = ssid.into();
     }
@@ -111,7 +111,7 @@ pub fn info() -> serde_json::Value {
         v["rssi"] = rssi.into();
     }
     if let Some((ssid, ip)) = SETUP_AP.lock().unwrap().clone() {
-        v["setup_ap"] = serde_json::json!({"ssid": ssid, "ip": ip});
+        v["setup_ap"] = hub_devices::json!({"ssid": ssid, "ip": ip});
     }
     v
 }
@@ -262,7 +262,7 @@ fn press_permit_join(app: Option<App>, ms: u64) {
     let Some(app) = app else { return };
     let spawned = hub_coord::thread::spawn("btn-join", 6144, move || {
         let r = zrh_espapp::local::Local::open(&app)
-            .and_then(|mut l| l.call("network/permit_join", serde_json::json!({"duration_s": BUTTON_PERMIT_S}), Duration::from_secs(10)));
+            .and_then(|mut l| l.call("network/permit_join", hub_devices::json!({"duration_s": BUTTON_PERMIT_S}), Duration::from_secs(10)));
         match r {
             Ok(_) => info!("button: pressed for {ms} ms: joining open for {BUTTON_PERMIT_S} s"),
             Err(e) => warn!("button: pressed for {ms} ms: permit join: {e}"),

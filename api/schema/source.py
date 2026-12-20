@@ -232,6 +232,22 @@ DEFS: dict[str, Any] = {
         ),
         "State message (spec 4.5): the entity's state as Home Assistant takes it",
     ),
+    "alarm_panel": desc(
+        obj(
+            {
+                "enabled": B,
+                "state": enum("disarmed", "armed_home", "armed_night", "armed_away", "arming", "pending", "triggered"),
+                "alarm": enum("none", "burglar", "fire", "emergency", "police_panic", "fire_panic", "emergency_panic"),
+                "seconds_remaining": U,
+                "code_set": B,
+                "arm_requires_code": B,
+                "exit_delay_s": U,
+                "entry_delay_s": U,
+            },
+            ("enabled", "state", "alarm", "seconds_remaining", "code_set"),
+        ),
+        "The alarm panel keypads talk to (device-support 5.4, API 1.16)",
+    ),
     "network": desc(
         obj(
             {
@@ -723,6 +739,31 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "entities/reporting": R("Reporting settings of an entity or device", {"uid": opt(UID), "device": opt(DEVICE_ID), "read": B}, complete=True),
     "reporting/defaults/get": R("The default reporting per class", complete=True, result=obj({"classes": A})),
     "reporting/defaults/set": R("Sets the default reporting", {"defaults": ANY}, complete=True),
+    # The alarm panel keypads talk to (device-support 5.4, API 1.16)
+    "alarm/get": R("The alarm panel: its state and settings (never the code)", complete=True, result=ref("alarm_panel"), since="1.16"),
+    "alarm/set": R(
+        "Sets the alarm panel's state (arming through the exit delay, `pending` through the entry delay); `code`, when "
+        "given, must be the panel's",
+        {"state": enum("disarmed", "armed_home", "armed_night", "armed_away", "pending", "triggered"), "code": opt(S)},
+        ("state",),
+        complete=True,
+        result=ref("alarm_panel"),
+        since="1.16",
+    ),
+    "alarm/config": R(
+        "Changes the alarm panel's settings (what is missing stays): `enabled` needs a `code` (1 to 16 characters; null "
+        "removes it and disables the panel)",
+        {
+            "enabled": opt(B),
+            "code": opt(S),
+            "arm_requires_code": opt(B),
+            "exit_delay_s": opt({"type": "integer", "minimum": 0, "maximum": 255}),
+            "entry_delay_s": opt({"type": "integer", "minimum": 0, "maximum": 255}),
+        },
+        complete=True,
+        result=ref("alarm_panel"),
+        since="1.16",
+    ),
     # Definitions and catalog (14.4, 9.3)
     "definitions/validate": R("Checks a definition (CBOR, base64)", {"cbor": S}, complete=True),
     "definitions/upload": R(
@@ -1062,6 +1103,7 @@ EVENTS: dict[str, dict[str, Any]] = {
     "store": {"on": "network", "schema": obj({"state": S, "fill_pct": N}, ("state",)), "summary": "The host store's state changed"},
     "store_refused": {"on": "network", "schema": obj({"device": DEVICE_ID}, ("device",)), "summary": "A device record the store could not save"},
     "health": {"on": "network", "schema": O, "summary": "Network health changed (API 1.11)"},
+    "alarm_panel": {"on": "network", "schema": ref("alarm_panel"), "summary": "The alarm panel's state or settings changed (API 1.16)"},
 }
 
 # Results of background jobs (`job_result` `result`) by `kind`.

@@ -155,6 +155,7 @@ impl Defs {
             "efr32mg24" => hp::NcpChip::Efr32Mg24,
             "efr32mg21" => hp::NcpChip::Efr32Mg21,
             "cc2652" => hp::NcpChip::Cc2652,
+            "cc2674" => hp::NcpChip::Cc2674,
             c => return Err(format!("NCP chip {c:?} has no hub_core::profile::NcpChip")),
         };
         let line = |l: &Line| hp::LineSpec {
@@ -253,6 +254,15 @@ impl Defs {
                     pins: [*sclk, *mosi, *miso, *cs, *int],
                 },
             },
+            Some(Ethernet::Ch390Spi {
+                sclk,
+                mosi,
+                miso,
+                cs,
+                int,
+            }) => hp::Ethernet::Ch390 {
+                pins: [*sclk, *mosi, *miso, *cs, *int],
+            },
         };
         let led_out = |l: &Led| hp::Output {
             gpio: l.gpio,
@@ -312,6 +322,7 @@ impl Defs {
             console: match b.host.console {
                 Console::Uart0 => hp::Console::Uart0,
                 Console::TinyusbCdc => hp::Console::TinyUsbCdc,
+                Console::UsbSerialJtag => hp::Console::UsbSerialJtag,
             },
             memory,
             pta: hp::Pta {
@@ -748,7 +759,7 @@ pub fn collect_pins(p: &hp::BoardProfile, s: &mut BTreeSet<u8>) {
             s.extend(hp::RMII_DATA_PINS);
         }
         hp::Ethernet::W5500 { pins } => s.extend(pins),
-        hp::Ethernet::W5500NoReset { pins } => s.extend(pins),
+        hp::Ethernet::W5500NoReset { pins } | hp::Ethernet::Ch390 { pins } => s.extend(pins),
     }
     match p.led {
         hp::Led::None => {}
@@ -815,7 +826,9 @@ fn unusable_pin(chip: &Chip, b: &Board, gpio: u8) -> Option<String> {
         Some("the PSRAM chip's chip select or clock".into())
     } else if b.host.console == Console::Uart0 && g.uart0.contains(&gpio) {
         Some("the UART0 console".into())
-    } else if b.host.console == Console::TinyusbCdc && g.usb.is_some_and(|u| u.contains(&gpio)) {
+    } else if matches!(b.host.console, Console::TinyusbCdc | Console::UsbSerialJtag)
+        && g.usb.is_some_and(|u| u.contains(&gpio))
+    {
         Some("the USB console".into())
     } else {
         None
@@ -1043,6 +1056,7 @@ pub fn gen_profiles(defs: &Defs) -> Result<String, String> {
             hp::Ethernet::W5500NoReset { pins } => {
                 format!("Ethernet::W5500NoReset {{ pins: {pins:?} }}")
             }
+            hp::Ethernet::Ch390 { pins } => format!("Ethernet::Ch390 {{ pins: {pins:?} }}"),
         };
         let led = match p.led {
             hp::Led::None => "Led::None".into(),

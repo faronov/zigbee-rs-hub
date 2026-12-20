@@ -166,6 +166,8 @@ pub struct Host {
 pub enum Console {
     Uart0,
     TinyusbCdc,
+    /// The ESP32-S3's USB-Serial-JTAG (GPIO19/20).
+    UsbSerialJtag,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -422,6 +424,14 @@ pub enum Ethernet {
         /// RSTn, where the host drives it.
         #[serde(default)]
         reset: Option<u8>,
+    },
+    /// A WCH CH390 (MAC and PHY) on SPI; its reset is not the host's.
+    Ch390Spi {
+        sclk: u8,
+        mosi: u8,
+        miso: u8,
+        cs: u8,
+        int: u8,
     },
 }
 
