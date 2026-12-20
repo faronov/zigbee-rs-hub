@@ -347,9 +347,11 @@ pub struct ExportInfo {
     pub ncp_chip: u8,
     /// Build ID (hex).
     pub ncp_build_id: String,
-    /// Devices the hub knows (IEEE in wire order, NWK) that the NCP did not
-    /// export; added without keys.
-    pub host_devices: Vec<([u8; 8], Option<u16>)>,
+    /// Devices the hub's registry knows: added without keys where the NCP
+    /// did not export them, their short address where it exported none, and
+    /// the sleepy end devices made the coordinator's children where it can
+    /// be their only parent ([`adopt_end_devices`]).
+    pub host_devices: Vec<HostDevice>,
     /// The hub's groups, a JSON array (`metadata.internal.zigbee_rs.groups`);
     /// empty: none written.
     pub groups: String,
@@ -383,6 +385,20 @@ fn js(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
+/// A device of the hub's registry (backup export).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostDevice {
+    /// IEEE (wire order).
+    pub ieee: [u8; 8],
+    /// Short address.
+    pub nwk: Option<u16>,
+    /// Node descriptor logical type: end device (`Some(true)`), router
+    /// (`Some(false)`), unknown (`None`).
+    pub end_device: Option<bool>,
+    /// Node descriptor RxOnWhenIdle.
+    pub rx_on: Option<bool>,
+}
+
 /// Summary of an export (no keys), for logs and the UI.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExportSummary {
@@ -402,6 +418,8 @@ pub struct ExportSummary {
     pub nwk_fc: u32,
     /// The Trust Center link key's outgoing (APS) frame counter.
     pub aps_fc: u32,
+    /// End devices made the coordinator's children ([`adopt_end_devices`]).
+    pub adopted: usize,
 }
 
 /// Why [`from_export`] failed.
@@ -471,6 +489,38 @@ fn ocb_is_child(d: &BackupDevice) -> bool {
     d.is_child && d.child.is_none_or(|c| c.capability & 0x02 == 0)
 }
 
+/// Sleepy end devices (the registry's node descriptor says RxOnWhenIdle
+/// clear) the NCP did not list as its children become the coordinator's
+/// (rx-off children, 256 min) when it is the only parent they can have:
+/// every other device of the export and of the registry is an end device
+/// (the registry's node descriptor, or the NCP's child entry without the
+/// FFD bit). An EmberZNet NCP's child table can lack a sleepy device that
+/// still polls it (issue #376): exported as a plain device, it got no child
+/// entry on the next NCP, which then served none of its polls. Where a
+/// router could be its parent the device stays as the NCP exported it: a
+/// coordinator that claims another router's child holds its frames for
+/// polls that never come. An end device whose receiver stays on (or is not
+/// known to sleep) is not adopted either: OCB's `is_child` carries no
+/// capability, so every restore writes a child as rx-off, and its unicasts
+/// would wait for polls it never sends. Returns how many were adopted.
+fn adopt_end_devices(devices: &mut [BackupDevice], hosts: &[HostDevice]) -> usize {
+    let host = |ieee: &[u8; 8]| hosts.iter().find(|h| h.ieee == *ieee);
+    let end_device = |d: &BackupDevice| {
+        host(&d.ieee).map_or(d.is_child && d.child.is_some_and(|c| c.capability & 0x02 == 0), |h| h.end_device == Some(true))
+    };
+    if !devices.iter().all(end_device) {
+        return 0;
+    }
+    let mut adopted = 0;
+    let sleepy = |d: &BackupDevice| host(&d.ieee).and_then(|h| h.rx_on) == Some(false);
+    for d in devices.iter_mut().filter(|d| !d.is_child && d.nwk.is_some() && sleepy(d)) {
+        d.is_child = true;
+        d.child = Some(BackupChild { capability: 0x80, timeout_exp: 8 });
+        adopted += 1;
+    }
+    adopted
+}
+
 /// Append the backup file for an export to `out` (its room is reserved
 /// fallibly first).
 pub fn from_export(export: Export, info: &ExportInfo, out: &mut String) -> Result<ExportSummary, ExportError> {
@@ -481,11 +531,16 @@ pub fn from_export(export: Export, info: &ExportInfo, out: &mut String) -> Resul
     let Some(BackupItem::Network { pan_id, ext_pan_id, channel, channel_mask, nwk_update_id, security_level, tx_power, .. }) = network else {
         return Err("no NETWORK record".into());
     };
-    for &(ieee, nwk) in &info.host_devices {
-        if ieee != node_ieee && !devices.iter().any(|d| d.ieee == ieee) {
-            devices.push(BackupDevice { ieee, nwk, is_child: false, child: None, link: None });
+    for h in info.host_devices.iter().filter(|h| h.ieee != node_ieee) {
+        match devices.iter_mut().find(|d| d.ieee == h.ieee) {
+            Some(d) => d.nwk = d.nwk.or(h.nwk),
+            None => {
+                devices.try_reserve(1).map_err(|_| ExportError::NoMemory)?;
+                devices.push(BackupDevice { ieee: h.ieee, nwk: h.nwk, is_child: false, child: None, link: None });
+            }
         }
     }
+    let adopted = adopt_end_devices(&mut devices, &info.host_devices);
     out.try_reserve(1200 + 230 * devices.len()).map_err(|_| ExportError::NoMemory)?;
     let coord = be_hex(&node_ieee);
     *out += "{\"metadata\":{\"format\":";
@@ -589,7 +644,7 @@ pub fn from_export(export: Export, info: &ExportInfo, out: &mut String) -> Resul
         Some(BackupItem::TcLinkKey { tx_counter, .. }) => *tx_counter,
         _ => 0,
     };
-    let mut summary = ExportSummary { devices: devices.len(), link_keys: 0, complete: nkey.is_some(), key_id, pan_id, channel, nwk_fc, aps_fc };
+    let mut summary = ExportSummary { devices: devices.len(), link_keys: 0, complete: nkey.is_some(), key_id, pan_id, channel, nwk_fc, aps_fc, adopted };
     for (i, d) in devices.iter().enumerate() {
         if i > 0 {
             out.push(',');
@@ -839,6 +894,69 @@ mod tests {
         Ok((r, list))
     }
 
+    fn host(ieee: [u8; 8], nwk: Option<u16>, end_device: Option<bool>) -> HostDevice {
+        HostDevice { ieee, nwk, end_device, rx_on: end_device.map(|e| !e) }
+    }
+
+    /// Issue #376: an EmberZNet NCP exported a sleepy device that polled it
+    /// from its key table only (no short address, no child). The registry's
+    /// address goes in; where the coordinator is the only parent it can
+    /// have (no router, no device of unknown type), it becomes its child,
+    /// and the restore gives it a child entry.
+    #[test]
+    fn end_devices_become_the_coordinators_children_where_it_is_their_only_parent() {
+        const SED: [u8; 8] = [0x31; 8];
+        const OTHER: [u8; 8] = [0x32; 8];
+        let (_, items) = import(&serde_json::from_str(ZIGPY).unwrap()).unwrap();
+        let mut items: Vec<BackupItem> = items.into_iter().filter(|i| !matches!(i, BackupItem::Device(_))).collect();
+        let link = BackupLinkKey { key: [7; 16], key_seq: 0, attrs: 2, origin: 2, tx_counter: 5, rx_floor: 0 };
+        items.push(BackupItem::Device(BackupDevice { ieee: SED, nwk: None, is_child: false, child: None, link: Some(link) }));
+        let devices = |hosts: Vec<HostDevice>, extra: Option<BackupDevice>| {
+            let mut items = items.clone();
+            items.extend(extra.map(BackupItem::Device));
+            let info = ExportInfo { host_devices: hosts, ..ExportInfo::default() };
+            let (summary, text) = export(&items, &info);
+            let v: J = serde_json::from_str(&text).unwrap();
+            let (_, back) = import(&v).unwrap();
+            let back: Vec<BackupDevice> = back.into_iter().filter_map(|i| if let BackupItem::Device(d) = i { Some(d) } else { None }).collect();
+            (summary.adopted, back)
+        };
+        let sed = host(SED, Some(0x4D32), Some(true));
+        let (adopted, back) = devices(vec![sed], None);
+        assert_eq!(adopted, 1);
+        assert_eq!((back[0].nwk, back[0].is_child, back[0].link.map(|l| l.key)), (Some(0x4D32), true, Some([7; 16])), "{back:?}");
+        assert!(back[0].child.is_some(), "a child entry on the next NCP");
+        // Another end device, the NCP's own sleepy child: adopted too.
+        let child = BackupDevice { ieee: OTHER, nwk: Some(0x1111), is_child: true, child: Some(BackupChild { capability: 0x80, timeout_exp: 8 }), link: None };
+        assert_eq!(devices(vec![sed], Some(child)).0, 1);
+        // A router could be its parent: as the NCP exported it, the
+        // registry's address filled in.
+        for others in [
+            vec![host(OTHER, Some(0x2222), Some(false))],
+            vec![host(OTHER, Some(0x2222), None)],
+        ] {
+            let (adopted, back) = devices([vec![sed], others.clone()].concat(), None);
+            assert_eq!((adopted, back[0].nwk, back[0].is_child), (0, Some(0x4D32), false), "{others:?}");
+        }
+        let ffd = BackupDevice { child: Some(BackupChild { capability: 0x8E, timeout_exp: 8 }), ..child };
+        assert_eq!(devices(vec![sed], Some(ffd)).0, 0, "the NCP's router child");
+        let unknown = BackupDevice { ieee: OTHER, nwk: Some(0x2222), is_child: false, child: None, link: None };
+        assert_eq!(devices(vec![sed], Some(unknown)).0, 0, "a device the hub does not know");
+        // No address anywhere: stays as it was.
+        assert_eq!(devices(vec![host(SED, None, Some(true))], None).0, 0);
+        // An end device whose receiver stays on, or that is not known to
+        // sleep, is not: every restore writes a child as rx-off, and its
+        // unicasts would wait for polls it never sends.
+        for rx_on in [Some(true), None] {
+            let (adopted, back) = devices(vec![HostDevice { rx_on, ..sed }], None);
+            assert_eq!((adopted, back[0].nwk, back[0].is_child, back[0].child), (0, Some(0x4D32), false, None), "{rx_on:?}");
+        }
+        let listening = HostDevice { rx_on: Some(true), ..host(OTHER, Some(0x2222), Some(true)) };
+        let (adopted, back) = devices(vec![sed, listening], None);
+        let child = |ieee| back.iter().find(|d| d.ieee == ieee).map(|d| d.is_child);
+        assert_eq!((adopted, child(SED), child(OTHER)), (1, Some(true), Some(false)), "{back:?}");
+    }
+
     fn export(items: &[BackupItem], info: &ExportInfo) -> (ExportSummary, String) {
         let mut e = Export::default();
         for i in items {
@@ -925,7 +1043,7 @@ mod tests {
             ncp_fw: "0.1.0".into(),
             ncp_chip: 1,
             ncp_build_id: "5151515151515151".into(),
-            host_devices: vec![([9; 8], Some(0x1234)), (r.devices[0].0, Some(0x4D32))],
+            host_devices: vec![host([9; 8], Some(0x1234), None), host(r.devices[0].0, Some(0x4D32), None)],
             groups: r#"[{"id":1,"name":"Kitchen","members":[]}]"#.into(),
             ezsp_version: None,
             znp_version: None,
@@ -933,7 +1051,7 @@ mod tests {
         };
         let (summary, text) = export(&a, &info);
         let (pan_id, channel, nwk_fc, aps_fc) = (r.pan_id, r.channel, 112_233, 4096);
-        assert_eq!(summary, ExportSummary { devices: 4, link_keys: 1, complete: true, key_id: Some(r.key_id), pan_id, channel, nwk_fc, aps_fc });
+        assert_eq!(summary, ExportSummary { devices: 4, link_keys: 1, complete: true, key_id: Some(r.key_id), pan_id, channel, nwk_fc, aps_fc, adopted: 0 });
         let v: J = serde_json::from_str(&text).unwrap();
         assert_eq!(v["metadata"]["internal"]["creation_time"], "2023-11-14T22:13:20+00:00");
         assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["groups"][0]["name"], "Kitchen");
@@ -961,8 +1079,8 @@ mod tests {
     fn kept_backups_pack_their_devices() {
         let (r, a) = import(&serde_json::from_str(ZIGPY).unwrap()).unwrap();
         let mut info = ExportInfo::default();
-        info.host_devices = (0..50u8).map(|i| ([i; 8], (i % 3 != 0).then_some(u16::from(i) * 257))).collect();
-        info.host_devices.push((r.devices[0].0, Some(0x4D32)));
+        info.host_devices = (0..50u8).map(|i| host([i; 8], (i % 3 != 0).then_some(u16::from(i) * 257), None)).collect();
+        info.host_devices.push(host(r.devices[0].0, Some(0x4D32), None));
         let (_, text) = export(&a, &info);
         let packed = pack(&text);
         assert_eq!(packed[0], PACKED);

@@ -618,17 +618,20 @@ impl SimNcp {
     /// Sleepy child `nwk` ([`SimState::sleepy`]) polls: `EVT_CHILD_POLL`
     /// (when [`SimState::child_polls`] is advertised), Frame Pending set
     /// when a frame waits for it; then the frames waiting for it go out and
-    /// are confirmed, oldest first.
+    /// are confirmed, oldest first. A device that is not its child polls in
+    /// vain: nothing is reported, nothing goes out.
     pub fn child_poll(&self, nwk: u16) {
-        let (ieee, notify, frames) = self.with(|s| {
-            let ieee = s.sleepy.iter().find(|c| c.1 == nwk).map(|c| Ieee(c.0));
+        let Some((ieee, notify, frames)) = self.with(|s| {
+            let ieee = s.sleepy.iter().find(|c| c.1 == nwk).map(|c| Ieee(c.0))?;
             let (mine, rest) = std::mem::take(&mut s.indirect).into_iter().partition(|f| f.0 == nwk);
             s.indirect = rest;
-            (ieee, s.child_polls, mine)
-        });
+            Some((ieee, s.child_polls, mine))
+        }) else {
+            return;
+        };
         if notify {
             let pending = if frames.is_empty() { AckFramePending::Clear } else { AckFramePending::Set };
-            if let Action::Event(id, p) = event(&EvtChildPoll::new(nwk, ieee, pending, 0)) {
+            if let Action::Event(id, p) = event(&EvtChildPoll::new(nwk, Some(ieee), pending, 0)) {
                 self.inject_event(id, p);
             }
         }
@@ -1379,6 +1382,12 @@ impl SimNcp {
                         let mut children = 0u16;
                         let mut keys = 0u16;
                         s.table_devices.clear();
+                        // The restored rx-off children are the NCP's sleepy
+                        // children: it serves their polls.
+                        s.sleepy.clear();
+                        if let Some(c) = &mut s.children {
+                            c.clear();
+                        }
                         for (_, tlv) in RawRecords::new(&stream).flatten() {
                             match zigbee_zrhp::codec::Reader::new(tlv).read::<Record>() {
                                 Ok(Record::Network(n)) => {
@@ -1402,7 +1411,15 @@ impl SimNcp {
                                         keys += 1;
                                         aps_fc = aps_fc.max(l.tx_counter);
                                     }
-                                    s.table_devices.push((d.ieee.0, d.nwk, d.child.map(|c| c.capability)));
+                                    s.table_devices.push((d.ieee.0, d.nwk, d.child.as_ref().map(|c| c.capability)));
+                                    if let Some(c) = d.child.as_ref().filter(|_| d.nwk != 0xFFFF) {
+                                        if let Some(children) = &mut s.children {
+                                            children.push((d.ieee.0, d.nwk, c.capability));
+                                        }
+                                        if c.capability & 0x08 == 0 {
+                                            s.sleepy.push((d.ieee.0, d.nwk));
+                                        }
+                                    }
                                 }
                                 _ => {}
                             }

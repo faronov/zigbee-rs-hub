@@ -703,7 +703,7 @@ token interface in 8, table "Versions" above.
 | `stack_specific.ezsp.hashed_tclk` | `exportKey` (TC link key context; EZSP 8–12: `getKey(TRUST_CENTER_LINK_KEY)`): the root key the trust center hashes per device, when `getCurrentSecurityState` reports `TRUST_CENTER_USES_HASHED_LINK_KEY` |
 | `metadata.internal.network.tc_link_key` {`key`, `frame_counter`}, `tc_address` | `ZigBeeAlliance09` (hashed link keys, as bellows writes it; else the exported key), `getValue(APS_FRAME_COUNTER)`, the coordinator. Without a readable APS counter the section is left out: a restore then adds 2²⁰ |
 | `metadata.internal.ezspVersion` | the negotiated EZSP version (Z2M's ember adapter loads no EmberZNet backup without it and `stack_specific.ezsp`) |
-| `devices[]` with `is_child` | the child table (`getChildData` up to `MAX_END_DEVICE_CHILDREN`) |
+| `devices[]` with `is_child` | the child table (`getChildData` up to `MAX_END_DEVICE_CHILDREN`). The hub's registry adds what the NCP lacks: its devices, a short address the NCP had none for, and, when the coordinator is the only parent they can have (no router or device of unknown type in the registry or the export), its sleepy end devices (node descriptor RxOnWhenIdle clear) as children: an EmberZNet NCP's child table can lack a sleepy device that still polls it (issue #376). An end device whose receiver stays on, or not known to sleep, is not made a child: a restored child is rx-off |
 | `devices[].link_key` {`key`, `tx_counter`, `rx_counter`} | the key table (`exportLinkKeyByIndex` up to `KEY_TABLE_SIZE`; usually empty with hashed link keys); a device's short address from the joins seen or `lookupNodeIdByEui64` |
 
 Without `keys`, or when the security manager does not export the network
