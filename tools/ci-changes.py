@@ -123,6 +123,8 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     (("firmware/gw90/**",), frozenset({"gw90", "teth"})),
     (("firmware/gw03/**",), frozenset({"gw03"})),
     (("firmware/s3mg21/**",), frozenset({"s3mg21"})),
+    # zrh-s3-mg21-usj: the s3mg21 job builds it too.
+    (("firmware/s3mg21-usj/**",), frozenset({"s3mg21"})),
     (("firmware/mp10/**",), frozenset({"mp10"})),
     # The CH390 driver: zrh-mp10's, and a dependency of every S3 updater (firmware/safeboot's S3 builds: the
     # Thread BR board's, the ZBBridge-PR2's, the S3-MG21's, the Dongle-MP10's).

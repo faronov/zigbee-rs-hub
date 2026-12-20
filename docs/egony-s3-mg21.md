@@ -7,7 +7,10 @@ image (`zrh-s3-mg21`) and its updater build in CI with size and stack
 gates. The pins come from Egony's V5LAN schematic and from the board
 file's planned harness (sources below). The release lists the image as
 experimental and untested, and the web flasher asks before it installs
-it. Keep the backup this page makes: it is the way back.
+it. Keep the backup this page makes: it is the way back. A V5LAN rev1.1S,
+which has no CH340C, has run the hub with this harness and its console on
+the Super Mini's USB-C: its image is `zrh-s3-mg21-usj`
+([below](#v5lan-rev11s-without-the-ch340c)).
 
 The S3-MG21 is Egony's V5LAN coordinator carrier with an **ESP32-S3FH4R2
 Super Mini** as its network module, in place of the Ebyte NT1 or a
@@ -126,6 +129,50 @@ V5LAN unpowered or the Super Mini off the carrier**, never while the
 carrier feeds the module (two supplies on one rail, especially with the
 3.3 V wiring). With the board assembled, recover over the CH340C with
 esptool through the ROM loader (hold BOOT, press RESET) instead.
+
+## V5LAN rev1.1S without the CH340C
+
+On the **V5LAN rev1.1S** the CH340C is not fitted (its 16-pin footprint
+is empty): the carrier's USB-C is power only and nothing reaches the S3's
+UART0. The console is the S3's own **USB-Serial-JTAG**, the Super Mini's
+USB-C. ESP-IDF fixes its console when the image is built, so this
+revision has an image of its own, **`zrh-s3-mg21-usj`**
+(`firmware/s3mg21-usj`): `zrh-s3-mg21` with the same features, table and
+radio side, its console, logs and USB install on the Super Mini's USB-C.
+Its board file is `boards/boards/egony/s3-mg21-usj.toml`, its board id
+`s3-mg21-usj` (host name and setup access point `zrh-s3-mg21-usj-xxxx`),
+its updater `zrh-safeboot-<updater version>-s3mg21-usj.bin` (the feature
+`board-s3mg21-usj`: its console and the USB upload on the same port).
+
+**Status: field-reported.** kirovilya's V5LAN rev1.1S with an
+ESP32-S3FH4R2 Super Mini ran an equivalent build, `zrh-s3-mg21` with
+ESP-IDF's console on USB-Serial-JTAG (zigbee-rs-hub#351): the hub works,
+and the console enumerates on the Super Mini's USB-C and takes commands.
+No full checklist yet ([questions](#questions-for-the-first-run)); the
+release image itself and the radio's update from the hub are not yet
+confirmed on it.
+
+- **Wiring**: the table [above](#wiring) without the two console rows
+  (no UART0 wire).
+- **Power**: the 5 V wiring (the Super Mini's 5V pin to ESP_IO pin 12,
+  not 3.3 V into 3V3(OUT)) and one USB-C at a time. While the Super
+  Mini's port is connected to a computer (the console, an install), leave
+  the V5LAN's USB-C unplugged: the 5 V wire joins the two supplies.
+- **Install**: the same steps as [above](#install) on the Super Mini's
+  USB-C port. esptool resets the S3 into its ROM loader through it; if the
+  port does not show up (another firmware turned it off), hold BOOT, press
+  and release RESET, then release BOOT. The web flasher lists the image as
+  the S3-MG21 on a V5LAN rev1.1S; it writes
+  `zrh-s3-mg21-usj-<version>-full.bin` (or esptool the parts at the same
+  offsets as above). It offers no Improv Wi-Fi setup: the port
+  re-enumerates when the S3 resets.
+- **First boot**: the console on the Super Mini's USB-C (any serial
+  terminal; `wifi set <ssid> <password>`, `token`), or the setup access
+  point `zrh-s3-mg21-usj-XXXX`, then `http://zrh-s3-mg21-usj-xxxx.local/`.
+- **Updates**: as [above](#updates); the updater logs and takes the USB
+  upload on the same USB-C. Both updaters take `zrh-s3-mg21-` images, so
+  an app file of the other image installs too: the two differ only in
+  their console port.
 
 ## Size
 

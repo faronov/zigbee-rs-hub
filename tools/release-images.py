@@ -35,7 +35,9 @@ bridge on the board, an adapter on its debug pads). With --s3mg21, the Egony S3-
 gateway firmware with the EZSP backend alone for its ESP32-S3 Super Mini (4 MB, quad PSRAM) and EFR32MG21, on the
 S3's 4 MB safeboot table with its own bootloader and updater (`zrh-s3-mg21-` images only, its console on UART0); a
 full flash image padded to 4 MB and its parts, installed by the web flasher over the V5LAN's CH340C with an erase,
-after the backup; then Improv. With --pr2, the SONOFF Zigbee Bridge Pro Gen2
+after the backup; then Improv. With it `zrh-s3-mg21-usj` for the S3-MG21 on a V5LAN rev1.1S without the CH340C
+(field-reported): the same image with its console, and its updater's, on the S3's USB-Serial-JTAG (the Super
+Mini's USB-C), installed by the web flasher over that port with an erase, after the backup. With --pr2, the SONOFF Zigbee Bridge Pro Gen2
 (docs/sonoff-zbbridge-pr2.md): `zrh-pr2`, tbr-hub built for its ESP32-S3 (feature board-pr2: its pins, octal
 PSRAM) on the 16 MB safeboot table with its own bootloader and updater (`zrh-pr2-` images only); a full flash
 image padded to 16 MB and its parts, installed by the web flasher over the S3's USB-Serial-JTAG with an erase,
@@ -77,8 +79,9 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py ... --boards gw90     # the AVATTO GW90-TI only (CI's dry run)
     tools/release-images.py ... --gw03            # also the eWeLink ZB-GW03 (built into target-gw03/, its updater into target-safeboot-gw03/)
     tools/release-images.py ... --boards gw03     # the eWeLink ZB-GW03 only (CI's dry run)
-    tools/release-images.py ... --s3mg21          # also the Egony S3-MG21 (built into target-s3mg21/, its updater into target-safeboot-s3mg21/)
-    tools/release-images.py ... --boards s3mg21   # the Egony S3-MG21 only (CI's dry run)
+    tools/release-images.py ... --s3mg21          # also the Egony S3-MG21 (built into target-s3mg21/, its updater into target-safeboot-s3mg21/;
+                                                  # zrh-s3-mg21-usj into target-s3mg21-usj/, its updater into target-safeboot-s3mg21-usj/)
+    tools/release-images.py ... --boards s3mg21   # the Egony S3-MG21's two images only (CI's dry run)
     tools/release-images.py ... --mp10            # also the SONOFF Dongle-MP10 (built into target-mp10/, its updater into target-safeboot-mp10/)
     tools/release-images.py ... --boards mp10     # the SONOFF Dongle-MP10 only (CI's dry run)
     tools/release-images.py ... --pr2             # also the ZBBridge-PR2 (built into target-pr2/, its updater into target-safeboot-pr2/)
@@ -197,7 +200,12 @@ DONGLE_TABLE_SIZE = 0xC00
 # UART0) and its own updater (firmware/safeboot with board-s3mg21: `zrh-s3-mg21-` images for 4 MB;
 # tools/build-hub-firmware.sh --layout safeboot-s3mg21). Installed by the web flasher over the V5LAN's CH340C
 # (the full image with an erase, after the backup; the BOOT button by hand: no DTR/RTS reset on the harness),
-# then Improv Serial. hub-release.yml builds it into target-s3mg21/.
+# then Improv Serial. hub-release.yml builds it into target-s3mg21/. Released with it, `zrh-s3-mg21-usj`
+# (firmware/s3mg21-usj) for the S3-MG21 on a V5LAN rev1.1S, which has no CH340C: the same image but ESP-IDF's
+# console on the S3's USB-Serial-JTAG (the Super Mini's USB-C), its own bootloader (that console) and updater
+# (board-s3mg21-usj: the board id s3-mg21-usj, the console on USB-Serial-JTAG; --layout safeboot-s3mg21-usj),
+# installed by the web flasher over that port with an erase, after the backup (no Improv: the port
+# re-enumerates when the S3 resets). hub-release.yml builds it into target-s3mg21-usj/.
 
 
 # The SONOFF Dongle Max CC2674P10 (Dongle-MP10, docs/sonoff-dongle-mp10.md): `zrh-mp10`, the gateway firmware
@@ -1563,33 +1571,50 @@ def build_gw03(version: str, out: Path, target: str | None = None) -> tuple[dict
     return entry, (f"zrh-safeboot-{sb_version}-{spec['updater_suffix']}.elf", sb_elf)
 
 
-def check_s3mg21_sdkconfig(text: str) -> None:
+def s3mg21_tables(spec: dict) -> tuple[str, str, str]:
+    """(target dir, updater target dir, hardware status) of one of the S3-MG21's images: zrh-s3-mg21's or, for
+    S3MG21_USJ, zrh-s3-mg21-usj's (at call time: --tables may replace them)."""
+    if spec["id"] == S3MG21_USJ["id"]:
+        return S3MG21_USJ_TARGET, S3MG21_USJ_SAFEBOOT_TARGET, S3MG21_USJ_HARDWARE_STATUS
+    return S3MG21_TARGET, S3MG21_SAFEBOOT_TARGET, S3MG21_HARDWARE_STATUS
+
+
+def check_s3mg21_sdkconfig(text: str, spec: dict | None = None) -> None:
     """The Egony S3-MG21's ESP-IDF build: quad PSRAM support (found or not), no TLS, 4 MB flash, a bootloader
-    with app rollback (the updater's trial), the console on UART0 (the V5LAN's CH340C), no ESP-IDF error
-    name table."""
+    with app rollback (the updater's trial), the console on UART0 (the V5LAN's CH340C; zrh-s3-mg21-usj, `spec`
+    S3MG21_USJ: on the S3's USB-Serial-JTAG), no ESP-IDF error name table."""
+    spec = spec or S3MG21
+    usj = spec["id"] == S3MG21_USJ["id"]
+    console = "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" if usj else "CONFIG_ESP_CONSOLE_UART_DEFAULT=y"
     lines = set(text.splitlines())
     for want in ("CONFIG_SPIRAM=y", "CONFIG_SPIRAM_MODE_QUAD=y", "CONFIG_SPIRAM_IGNORE_NOTFOUND=y",
                  "CONFIG_MBEDTLS_TLS_DISABLED=y", 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"',
-                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_ESP_CONSOLE_UART_DEFAULT=y",
+                 "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", console,
                  "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set"):
         if want not in lines:
-            raise ReleaseError(f"the zrh-s3-mg21 build's sdkconfig lacks {want}")
+            raise ReleaseError(f"the {spec['firmware']} build's sdkconfig lacks {want}")
+    if usj and "CONFIG_ESP_CONSOLE_UART_DEFAULT=y" in lines:
+        raise ReleaseError(f"the {spec['firmware']} build's console is on UART0: the V5LAN rev1.1S has no CH340C")
 
 
-def s3mg21_bootloader(target: str | None = None) -> Path:
-    """The bootloader of the Egony S3-MG21's ESP-IDF build."""
-    target = target if target is not None else S3MG21_TARGET  # at call time: --tables may replace it
-    for out in glob.glob(str(ROOT / target / f"{S3MG21['rust_target']}/release/build/esp-idf-sys-*/out")):
+def s3mg21_bootloader(target: str | None = None, spec: dict | None = None) -> Path:
+    """The bootloader of the Egony S3-MG21's ESP-IDF build (zrh-s3-mg21's, or `spec`'s: S3MG21_USJ)."""
+    spec = spec or S3MG21
+    target = target if target is not None else s3mg21_tables(spec)[0]  # at call time: --tables may replace it
+    for out in glob.glob(str(ROOT / target / f"{spec['rust_target']}/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
         boot = Path(out, "build/bootloader/bootloader.bin")
-        if boot.is_file() and sdkconfig.is_file() and f'CONFIG_APP_PROJECT_VER="{S3MG21["firmware"]}-' in sdkconfig.read_text():
-            check_s3mg21_sdkconfig(sdkconfig.read_text())
+        if boot.is_file() and sdkconfig.is_file() and f'CONFIG_APP_PROJECT_VER="{spec["firmware"]}-' in sdkconfig.read_text():
+            check_s3mg21_sdkconfig(sdkconfig.read_text(), spec)
             return boot
-    raise ReleaseError(f"no zrh-s3-mg21 ESP-IDF bootloader in {target}/ (build firmware/s3mg21 first, see hub-release.yml)")
+    raise ReleaseError(f"no {spec['firmware']} ESP-IDF bootloader in {target}/ (build {spec['crate']} first, see "
+                       "hub-release.yml)")
 
 
-def s3mg21_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
+def s3mg21_install_steps(full: str, parts: list[tuple[int, str]], spec: dict | None = None) -> list[str]:
     """Shown by the web flasher with its erase-only install (docs/egony-s3-mg21.md has the whole procedure)."""
+    if spec is not None and spec["id"] == S3MG21_USJ["id"]:
+        return s3mg21_usj_install_steps(full, parts)
     return [
         "Untested on hardware: no S3-MG21 has run the hub yet. Follow docs/egony-s3-mg21.md (the wiring, the "
         "radio's firmware, the first boot). esptool 5; esptool 4.x spells the commands with underscores "
@@ -1613,9 +1638,40 @@ def s3mg21_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
     ]
 
 
-def s3mg21_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeboot_version: str) -> dict:
-    """`parts`: the bootloader, partition_table, otadata and safeboot files."""
-    spec = S3MG21
+def s3mg21_usj_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
+    """zrh-s3-mg21-usj's: the V5LAN rev1.1S has no CH340C, the Super Mini's USB-C is the port."""
+    return [
+        "Field-reported: a tester's V5LAN rev1.1S ran this build (the hub, and its console on the Super Mini's "
+        "USB-C); no full checklist yet. Follow docs/egony-s3-mg21.md (the wiring, the radio's firmware, the first "
+        "boot; the V5LAN rev1.1S section). esptool 5; esptool 4.x spells the commands with underscores "
+        "(read_flash, erase_flash, write_flash).",
+        "The radio keeps its firmware: an EmberZNet NCP (EZSP 8 to 18) with hardware flow control at 115 200 Bd, "
+        "as Egony's images for the board; the hub replaces it later from its web UI (Settings › Zigbee radio "
+        "firmware) through the EFR32MG21's Gecko bootloader.",
+        "Connect the Super Mini's own USB-C port (the S3's USB-Serial-JTAG): the V5LAN rev1.1S has no CH340C, its "
+        "USB-C is power only. Power the unit from one USB-C at a time: while the Super Mini's port is connected, "
+        "leave the V5LAN's USB-C unplugged. esptool resets the S3 into its ROM loader through the port; if the "
+        "port does not show up, hold the Super Mini's BOOT button, press and release its RESET button, then "
+        "release BOOT. First: back up the whole flash twice and compare the copies (esptool --chip esp32s3 -p "
+        "PORT -b 460800 read-flash 0 ALL s3mg21-a.bin, then -b.bin); the backup is the way back.",
+        f"Install: the web flasher erases the flash and writes {full} at 0x0 (the whole 4 MB: bootloader, "
+        f"partition table, otadata, the updater and the hub), or esptool --chip esp32s3 -p PORT erase-flash, then "
+        f"esptool --chip esp32s3 -p PORT -b 460800 write-flash 0x0 {full} (or the parts: write-flash "
+        + " ".join(f"0x{off:X} {name}" for off, name in parts) + "). Press RESET afterwards: the port "
+        "re-enumerates.",
+        "First boot: the console on the same USB port (wifi set <ssid> <password>; token prints the API token), "
+        "or the setup access point zrh-s3-mg21-usj-XXXX; then the web UI at http://zrh-s3-mg21-usj-xxxx.local/ "
+        "or the address your router shows. Updates then come from the web UI or Home Assistant (the hub reboots "
+        "into its updater).",
+    ]
+
+
+def s3mg21_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeboot_version: str,
+                 spec: dict | None = None) -> dict:
+    """`parts`: the bootloader, partition_table, otadata and safeboot files; `spec`: S3MG21 (the default) or
+    S3MG21_USJ."""
+    spec = spec or S3MG21
+    hardware_status = s3mg21_tables(spec)[2]
     offsets = sorted((f["offset"], f["name"]) for f in [*parts.values(), app])
     return {
         "id": spec["id"],
@@ -1632,15 +1688,16 @@ def s3mg21_entry(version: str, full: dict, parts: dict[str, dict], app: dict, sa
         "experimental": spec["experimental"],
         # RFC 0001 decision Q2: the web flasher asks before installing an image no unit has run.
         "hardware_tested": spec["hardware_tested"],
-        "hardware_status": S3MG21_HARDWARE_STATUS,
-        # Installed by the web flasher over the V5LAN's CH340C: the full image with an erase only, after the
-        # backup its page asks for; then Improv Serial's Wi-Fi setup on the console (UART0).
+        "hardware_status": hardware_status,
+        # Installed by the web flasher over the V5LAN's CH340C (zrh-s3-mg21-usj: the Super Mini's USB-Serial-JTAG):
+        # the full image with an erase only, after the backup its page asks for; then (on UART0) Improv Serial's
+        # Wi-Fi setup on the console.
         "web_install": spec["web_install"],
         **usb_erase_field(spec),
         **improv_field(spec),
         "note": spec["note"],
         "connect": spec["connect"],
-        "install_steps": s3mg21_install_steps(full["name"], offsets),
+        "install_steps": s3mg21_install_steps(full["name"], offsets, spec),
         "radio": spec["radio"],
         "app_version": f"{spec['firmware']}-{version}",
         "safeboot_version": f"zrh-safeboot-{safeboot_version}",
@@ -1662,11 +1719,14 @@ def s3mg21_entry(version: str, full: dict, parts: dict[str, dict], app: dict, sa
     }
 
 
-def build_s3mg21(version: str, out: Path, target: str | None = None) -> tuple[dict, tuple[str, Path]]:
+def build_s3mg21(version: str, out: Path, target: str | None = None,
+                 spec: dict | None = None) -> tuple[dict, tuple[str, Path]]:
     """The Egony S3-MG21's entry (`zrh-s3-mg21`, built into `target`, target-s3mg21/ by default; its updater in
-    target-safeboot-s3mg21/) and the updater's ELF for the archive."""
-    target = target if target is not None else S3MG21_TARGET  # at call time: --tables may replace it
-    spec = S3MG21
+    target-safeboot-s3mg21/), or with `spec` S3MG21_USJ zrh-s3-mg21-usj's (target-s3mg21-usj/,
+    target-safeboot-s3mg21-usj/), and the updater's ELF for the archive."""
+    spec = spec or S3MG21
+    own_target, sb_target, _ = s3mg21_tables(spec)  # at call time: --tables may replace them
+    target = target if target is not None else own_target
     if cargo_version(f"{spec['crate']}/Cargo.toml") != version:
         raise ReleaseError(f"{spec['crate']}/Cargo.toml is at {cargo_version(spec['crate'] + '/Cargo.toml')}, "
                            f"the release is {version} (the hub images of one release share its version)")
@@ -1679,9 +1739,9 @@ def build_s3mg21(version: str, out: Path, target: str | None = None) -> tuple[di
     stem = f"{fw}-{version}"
     # The S3's bootloader is at 0x0.
     boot = out / f"{stem}-bootloader.bin"
-    boot.write_bytes(s3mg21_bootloader(target).read_bytes())
+    boot.write_bytes(s3mg21_bootloader(target, spec).read_bytes())
     if {k: v for k, v in image_header(boot.read_bytes()).items() if k in S3MG21_HEADER} != S3MG21_HEADER:
-        raise ReleaseError(f"the zrh-s3-mg21 bootloader's header {image_header(boot.read_bytes())}, "
+        raise ReleaseError(f"the {fw} bootloader's header {image_header(boot.read_bytes())}, "
                            f"expected {S3MG21_HEADER}")
     table = out / f"{stem}-partitions.bin"
     run("tools/make-partition-table.sh", S3MG21_CSV, str(table), size)
@@ -1689,16 +1749,18 @@ def build_s3mg21(version: str, out: Path, target: str | None = None) -> tuple[di
     otadata.write_bytes(otadata_ota0(otadata_size))
     sb_version = cargo_version("firmware/safeboot/Cargo.toml")
     safeboot = out / f"zrh-safeboot-{sb_version}-{spec['updater_suffix']}.bin"
-    sb_elf = ROOT / S3MG21_SAFEBOOT_TARGET / spec["rust_target"] / "release" / "zrh-safeboot"
+    sb_elf = ROOT / sb_target / spec["rust_target"] / "release" / "zrh-safeboot"
     if not sb_elf.is_file():
-        raise ReleaseError(f"{sb_elf.relative_to(ROOT)} missing (tools/build-hub-firmware.sh --layout safeboot-s3mg21)")
+        raise ReleaseError(f"{sb_elf.relative_to(ROOT)} missing (tools/build-hub-firmware.sh --layout "
+                           f"safeboot-{spec['updater_suffix']})")
     image_env = {"CHIP": spec["chip"], "FLASH_SIZE": size, "FLASH_FREQ": S3MG21_HEADER["flash_freq"]}
     run("tools/make-app-image.sh", "release", str(safeboot), "zrh-safeboot",
-        env={**image_env, "MAX_APP_BYTES": str(sb_slot), "TARGET_DIR": str(ROOT / S3MG21_SAFEBOOT_TARGET)})
+        env={**image_env, "MAX_APP_BYTES": str(sb_slot), "TARGET_DIR": str(ROOT / sb_target)})
     check_lite_app(safeboot.read_bytes(), "zrh-safeboot", sb_version, flash=S3MG21_HEADER)
     check_trust(safeboot.name, safeboot.read_bytes(), release_keys())
     if app_build_time(safeboot.read_bytes()):
-        raise ReleaseError("zrh-safeboot (s3mg21) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
+        raise ReleaseError(f"zrh-safeboot ({spec['updater_suffix']}) carries a build time: CONFIG_APP_COMPILE_TIME_DATE "
+                           "must stay off")
     app = out / f"{stem}-app.bin"
     full = out / f"{stem}-full.bin"
     run("tools/make-app-image.sh", "release", str(app), spec["package"],
@@ -1717,7 +1779,7 @@ def build_s3mg21(version: str, out: Path, target: str | None = None) -> tuple[di
             raise ReleaseError(f"{fw}: {piece.name} differs inside {full.name}")
     files = {"bootloader": file_entry(boot, 0), "partition_table": file_entry(table, 0x8000),
              "otadata": file_entry(otadata, otadata_off), "safeboot": file_entry(safeboot, sb_off)}
-    entry = s3mg21_entry(version, file_entry(full, 0), files, file_entry(app, app_off), sb_version)
+    entry = s3mg21_entry(version, file_entry(full, 0), files, file_entry(app, app_off), sb_version, spec)
     elf = ROOT / target / spec["rust_target"] / "release" / spec["package"]
     entry["elf_sha256"] = check_elf(spec["id"], app.read_bytes(), elf)
     entry["safeboot_elf_sha256"] = check_elf(spec["id"] + " updater", safeboot.read_bytes(), sb_elf)
@@ -2153,10 +2215,12 @@ def zrhp_protocol(rev: str) -> str | None:
 
 def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None,
              pr2_target: str | None = None, pr2_matter_target: str | None = None,
-             s3mg21_target: str | None = None, mp10_target: str | None = None) -> list[tuple[str, Path]]:
+             s3mg21_target: str | None = None, mp10_target: str | None = None,
+             s3mg21_usj_target: str | None = None) -> list[tuple[str, Path]]:
     """(chip, ELF) of every hub image the selected boards release: the tbr-hub, zrh-donglem,
-    zrh-zbbp, zrh-pr2, zrh-pr2-matter, zrh-s3-mg21 and zrh-mp10 builds (`zbbp_target`, `pr2_target`,
-    `pr2_matter_target`, `s3mg21_target`, `mp10_target`: their target dirs, when released), whose Rust heap is in
+    zrh-zbbp, zrh-pr2, zrh-pr2-matter, zrh-s3-mg21, zrh-s3-mg21-usj and zrh-mp10 builds (`zbbp_target`, `pr2_target`,
+    `pr2_matter_target`, `s3mg21_target`, `s3mg21_usj_target`, `mp10_target`: their target dirs, when released), whose
+    Rust heap is in
     PSRAM, so
     their Rust code must not use S32C1I (tools/check-s32c1i.sh). tbr-bridge keeps no Rust data in
     PSRAM and is not listed, nor the lite images (no PSRAM support: S32C1I is atomic there)."""
@@ -2178,6 +2242,9 @@ def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None,
                     / PR2_MATTER["package"]))
     if s3mg21_target is not None:
         out.append((S3MG21["chip"], ROOT / s3mg21_target / S3MG21["rust_target"] / "release" / S3MG21["package"]))
+    if s3mg21_usj_target is not None:
+        out.append((S3MG21_USJ["chip"], ROOT / s3mg21_usj_target / S3MG21_USJ["rust_target"] / "release"
+                    / S3MG21_USJ["package"]))
     if mp10_target is not None:
         out.append((MP10["chip"], ROOT / mp10_target / MP10["rust_target"] / "release" / MP10["package"]))
     return out
@@ -2196,6 +2263,7 @@ TABLES = ("BOARDS", "TARGET", "CONNECT", "CONNECT_STEPS", "SAFEBOOT_TARGET",
           "GW03_APP_PARTITION",
           "S3MG21", "S3MG21_TARGET", "S3MG21_SAFEBOOT_TARGET", "S3MG21_HARDWARE_STATUS", "S3MG21_HEADER", "S3MG21_CSV",
           "S3MG21_APP_PARTITION",
+          "S3MG21_USJ", "S3MG21_USJ_TARGET", "S3MG21_USJ_SAFEBOOT_TARGET", "S3MG21_USJ_HARDWARE_STATUS",
           "MP10", "MP10_TARGET", "MP10_SAFEBOOT_TARGET", "MP10_HARDWARE_STATUS", "MP10_HEADER", "MP10_CSV",
           "MP10_APP_PARTITION",
           "PR2", "PR2_TARGET", "PR2_SAFEBOOT_TARGET", "PR2_CSV", "PR2_APP_PARTITION", "PR2_HEADER", "PR2_HARDWARE_STATUS",
@@ -2269,6 +2337,11 @@ def tables_from_images(images: list[dict]) -> dict:
     # The lite images: the one whose files the other ships first.
     lite = sorted(pick("hmg01-plus"), key=lambda i: i["shares"] is not None)
     zbbp, gw90, gw03, s3mg21 = one("zbbridge-pro"), one("avatto-gw90"), one("eachen-zb-gw03"), one("s3-mg21")
+    s3mg21_usj = one("s3-mg21-usj")
+    # One flash layout for the S3-MG21's two images (build_s3mg21 makes both with S3MG21's).
+    if (header(s3mg21_usj), s3mg21_usj["csv"], s3mg21_usj["app_partition"]) != (header(s3mg21), s3mg21["csv"],
+                                                                               s3mg21["app_partition"]):
+        raise ReleaseError("zrh-s3-mg21-usj's flash, table or app partition differs from zrh-s3-mg21's")
     mp10 = one("sonoff-dongle-mp10")
     pr2, pr2m = one("sonoff-zbbridge-pr2", "full"), one("sonoff-zbbridge-pr2", "matter")
     pr2_spec = {"id": pr2["id"], "firmware": pr2["firmware"], "layout": pr2["layout"], "csv": pr2["csv"],
@@ -2324,6 +2397,10 @@ def tables_from_images(images: list[dict]) -> dict:
         "S3MG21_HEADER": header(s3mg21),
         "S3MG21_CSV": s3mg21["csv"],
         "S3MG21_APP_PARTITION": s3mg21["app_partition"],
+        "S3MG21_USJ": gateway(s3mg21_usj),
+        "S3MG21_USJ_TARGET": s3mg21_usj["target_dir"],
+        "S3MG21_USJ_SAFEBOOT_TARGET": s3mg21_usj["updater"]["target_dir"],
+        "S3MG21_USJ_HARDWARE_STATUS": s3mg21_usj["hardware_status"],
         "MP10": gateway(mp10),
         "MP10_TARGET": mp10["target_dir"],
         "MP10_SAFEBOOT_TARGET": mp10["updater"]["target_dir"],
@@ -2382,7 +2459,7 @@ def main() -> None:
                         default="all",
                         help="tbr: the S3 images and tbr-bridge; donglem: the SONOFF Dongle Max; lite: the lite "
                         "edition only; zbbp: the Zigbee Bridge Pro only; gw90: the AVATTO GW90-TI only; gw03: the "
-                        "eWeLink ZB-GW03 only; s3mg21: the Egony S3-MG21 only; mp10: the SONOFF Dongle-MP10 only; "
+                        "eWeLink ZB-GW03 only; s3mg21: the Egony S3-MG21's two images only; mp10: the SONOFF Dongle-MP10 only; "
                         "pr2: the SONOFF ZBBridge-PR2 only "
                         "(default: all)")
     parser.add_argument("--elf-archive", action="store_true",
@@ -2409,7 +2486,8 @@ def main() -> None:
                         help=f"the cargo target dir of the zrh-gw03 build (default {GW03_TARGET}/; ci.yml: target/)")
     parser.add_argument("--s3mg21", action="store_true",
                         help="also the Egony S3-MG21 (zrh-s3-mg21, built into target-s3mg21/; its updater, "
-                        "tools/build-hub-firmware.sh --layout safeboot-s3mg21)")
+                        "tools/build-hub-firmware.sh --layout safeboot-s3mg21; and zrh-s3-mg21-usj for the V5LAN "
+                        f"rev1.1S, built into {S3MG21_USJ_TARGET}/; its updater, --layout safeboot-s3mg21-usj)")
     parser.add_argument("--s3mg21-target", default=S3MG21_TARGET,
                         help=f"the cargo target dir of the zrh-s3-mg21 build (default {S3MG21_TARGET}/; ci.yml: target/)")
     parser.add_argument("--mp10", action="store_true",
@@ -2448,7 +2526,8 @@ def main() -> None:
     if args.list_elfs:
         for chip, elf in hub_elfs(tbr, donglem, args.zbbp_target if zbbp else None, args.pr2_target if pr2 else None,
                                   args.pr2_matter_target if args.pr2_matter else None,
-                                  args.s3mg21_target if s3mg21 else None, args.mp10_target if mp10 else None):
+                                  args.s3mg21_target if s3mg21 else None, args.mp10_target if mp10 else None,
+                                  S3MG21_USJ_TARGET if s3mg21 else None):
             print(chip, elf.relative_to(ROOT))
         return
     if args.add_linux:
@@ -2512,6 +2591,9 @@ def main() -> None:
             s3mg21_board, s3mg21_updater = build_s3mg21(args.version, out, args.s3mg21_target)
             boards.append(s3mg21_board)
             lite_elfs.append(s3mg21_updater)
+            usj_board, usj_updater = build_s3mg21(args.version, out, spec=S3MG21_USJ)
+            boards.append(usj_board)
+            lite_elfs.append(usj_updater)
             components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
         if mp10:
             mp10_board, mp10_updater = build_mp10(args.version, out, args.mp10_target)

@@ -1049,6 +1049,16 @@ jobs:
         run: tools/ci/s3mg21.sh stacks
       - name: Check and size zrh-s3-mg21 and its updater
         run: tools/ci/s3mg21.sh check-size
+      - name: Build zrh-s3-mg21-usj (the V5LAN rev1.1S without the CH340C, the console on USB-Serial-JTAG)
+        run: tools/ci/s3mg21.sh build-usj
+      - name: Build its updater (zrh-safeboot with board-s3mg21-usj)
+        run: tools/ci/s3mg21.sh build-updater-usj
+      - name: No S32C1I compare-and-set in zrh-s3-mg21-usj's Rust code
+        run: tools/ci/s3mg21.sh s32c1i-usj
+      - name: Stacks of zrh-s3-mg21-usj
+        run: tools/ci/s3mg21.sh stacks-usj
+      - name: Check and size zrh-s3-mg21-usj and its updater
+        run: tools/ci/s3mg21.sh check-size-usj
       - name: Release images of the Egony S3-MG21 (dry run)
         run: tools/ci/s3mg21.sh release-images
       - uses: actions/upload-artifact@v4
@@ -1063,6 +1073,8 @@ jobs:
             target/release-dryrun-s3mg21/
             target/zrh-s3-mg21-size.txt
             target/zrh-s3-mg21.elf
+            target/zrh-s3-mg21-usj-size.txt
+            target/zrh-s3-mg21-usj.elf
 
   mp10:
     name: zrh-mp10 and its updater (the gateway firmware on ZNP for the SONOFF Dongle-MP10's ESP32-S3, 16 MB + 8 MB octal PSRAM, CH390 Ethernet; untested board profile)

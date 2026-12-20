@@ -43,7 +43,10 @@ name: Hub release
 # docs/egony-s3-mg21.md): zrh-s3-mg21's full flash image (padded to 4 MB),
 # app, bootloader, partition table and otadata (zrh-s3-mg21-<version>-*,
 # built into target-s3mg21/) and its updater
-# (zrh-safeboot-<version>-s3mg21.bin, target-safeboot-s3mg21/); for the SONOFF
+# (zrh-safeboot-<version>-s3mg21.bin, target-safeboot-s3mg21/), and the same
+# for its V5LAN rev1.1S without the CH340C (the console on USB-Serial-JTAG,
+# field-reported): zrh-s3-mg21-usj-<version>-* (target-s3mg21-usj/) and
+# zrh-safeboot-<version>-s3mg21-usj.bin (target-safeboot-s3mg21-usj/); for the SONOFF
 # Dongle Max CC2674P10 (the gateway firmware on ZNP for its ESP32-S3 with octal
 # PSRAM and CH390 Ethernet, untested on hardware, installed by the web
 # flasher with an erase, docs/sonoff-dongle-mp10.md): zrh-mp10's full flash
@@ -444,6 +447,17 @@ jobs:
                   set -euo pipefail
                   (cd firmware/s3mg21 && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-s3mg21" ../../tools/ci-retry-download.sh cargo build --release --locked)
                   tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-s3mg21 --locked
+            # zrh-s3-mg21-usj for the S3-MG21 on a V5LAN rev1.1S (no CH340C): the console on USB-Serial-JTAG, in
+            # target-s3mg21-usj/, and its updater (feature board-s3mg21-usj) in target-safeboot-s3mg21-usj/.
+            - name: Build zrh-s3-mg21-usj and its updater (Egony S3-MG21 on a V5LAN rev1.1S, the console on USB-Serial-JTAG)
+              env:
+                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+                  CMAKE_C_COMPILER_LAUNCHER: ccache
+                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+              run: |
+                  set -euo pipefail
+                  (cd firmware/s3mg21-usj && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-s3mg21-usj" ../../tools/ci-retry-download.sh cargo build --release --locked)
+                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-s3mg21-usj --locked
             # The SONOFF Dongle-MP10 (untested on hardware): the gateway firmware with the ZNP backend for its
             # ESP32-S3 (octal PSRAM, the CH390 SPI Ethernet), in target-mp10/, and its updater (feature
             # board-mp10, the CH390 too) in target-safeboot-mp10/: neither touches the Thread BR board's target dirs.

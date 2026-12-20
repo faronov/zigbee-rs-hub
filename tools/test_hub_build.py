@@ -162,6 +162,7 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
             ("safeboot-teth", "zrh-safeboot-teth", "zrh-safeboot-0.0.0"),
             ("safeboot-tipoe", "zrh-safeboot-tipoe", "zrh-safeboot-0.0.0"),
             ("safeboot-s3mg21", "zrh-safeboot-s3mg21", "zrh-safeboot-0.0.0"),
+            ("safeboot-s3mg21-usj", "zrh-safeboot-s3mg21-usj", "zrh-safeboot-0.0.0"),
             ("safeboot-mp10", "zrh-safeboot-mp10", "zrh-safeboot-0.0.0"),
         ):
             with self.subTest(layout=layout):
@@ -311,6 +312,17 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
         self.assertNotIn("--target", c["args"])
         self.assertEqual(c["sdkconfig"], "firmware/safeboot/sdkconfig.defaults;firmware/safeboot/sdkconfig.s3mg21")
         self.assertFalse((self.root / "target-safeboot").exists(), "the Thread BR board's updater stays apart")
+
+    def test_safeboot_s3mg21_usj_layout_builds_its_updater_with_the_usb_console_in_its_own_target_dir(self):
+        calls = self.run_build("--layout", "safeboot-s3mg21-usj", "--locked")
+        self.assertEqual(len(calls), 1)
+        c = calls[0]
+        # The V5LAN rev1.1S has no CH340C: the updater's own sdkconfig (the console on USB-Serial-JTAG), not
+        # firmware/safeboot/sdkconfig.s3mg21's UART0; its board feature, its own target dir.
+        self.assertEqual((Path(c["target"]).name, c["mcu"], c["sdkconfig"], self.features(c)),
+                         ("target-safeboot-s3mg21-usj", None, None, "board-s3mg21-usj"))
+        self.assertNotIn("--target", c["args"])
+        self.assertFalse((self.root / "target-safeboot-s3mg21").exists(), "the S3-MG21's UART0 updater stays apart")
 
     def test_safeboot_mp10_layout_builds_its_updater_in_its_own_target_dir(self):
         calls = self.run_build("--layout", "safeboot-mp10", "--locked")

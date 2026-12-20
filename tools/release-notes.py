@@ -73,12 +73,14 @@ def changelog_section(text: str, version: str) -> str | None:
     return None
 
 
-# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90, GW03, S3MG21, MP10, PR2, PR2_MATTER).
+# Board ids of the release manifest (tools/release-images.py LITE, ZBBP, GW90, GW03, S3MG21, S3MG21_USJ, MP10, PR2,
+# PR2_MATTER).
 HMG01_IDS = ("hmg01-plus", "hmg01-plus-znp")
 ZBBP_ID = "zbbridge-pro"
 GW90_ID = "avatto-gw90"
 GW03_ID = "eachen-zb-gw03"
 S3MG21_ID = "s3-mg21"
+S3MG21_USJ_ID = "s3-mg21-usj"
 MP10_ID = "sonoff-dongle-mp10"
 PR2_ID = "sonoff-zbbridge-pr2"
 PR2_MATTER_ID = "sonoff-zbbridge-pr2-matter"
@@ -267,6 +269,27 @@ def install_notes(m: dict) -> list[str]:
                    "reset: hold BOOT and press RESET for the ROM loader), after a backup of the whole flash "
                    f"([docs/egony-s3-mg21.md]({doc})). Its bootloader and updater (`zrh-s3-mg21-` images only) are "
                    f"its own, never the Thread BR board's. Radio: {b['radio']}.\n")
+        out.append(f"Full flash image (0x0, after erase-flash): `{files['full']['name']}`; or the parts: "
+                   + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in parts) + ".")
+        out.append("```\n"
+                   "esptool --chip esp32s3 -p <PORT> -b 460800 read-flash 0 ALL s3mg21-a.bin   # twice, compare\n"
+                   "esptool --chip esp32s3 -p <PORT> erase-flash\n"
+                   f"esptool --chip esp32s3 -p <PORT> -b 460800 write-flash 0x0 {files['full']['name']}\n"
+                   "```")
+    for b in (b for b in m["boards"] if b["id"] == S3MG21_USJ_ID):
+        doc = f"https://github.com/{m['repository']}/blob/{m['tag']}/docs/egony-s3-mg21.md"
+        files = b["files"]
+        parts = [files[r] for r in ("bootloader", "partition_table", "otadata", "safeboot", "app") if r in files]
+        out.append("\n## Egony S3-MG21 on a V5LAN rev1.1S: the console on the Super Mini's USB-C (experimental, "
+                   "field-reported)\n")
+        out.append(f"`{b['firmware']}`: `zrh-s3-mg21` for the S3-MG21 on a V5LAN rev1.1S carrier, which has no "
+                   "CH340C (its USB-C is power only): the console, the logs and the USB install on the Super Mini's "
+                   "own USB-C (the S3's USB-Serial-JTAG), its updater's too. **Field-reported**: a tester's rev1.1S "
+                   "ran this build (the hub, and its console on the Super Mini's USB-C); no full checklist yet. The "
+                   "web flasher installs the full image with an erase over that port, after a backup of the whole "
+                   f"flash ([docs/egony-s3-mg21.md]({doc}#v5lan-rev11s-without-the-ch340c)). Its board id is "
+                   "`s3-mg21-usj` (host name `zrh-s3-mg21-usj-xxxx`), its bootloader and updater its own. "
+                   f"Radio: {b['radio']}.\n")
         out.append(f"Full flash image (0x0, after erase-flash): `{files['full']['name']}`; or the parts: "
                    + ", ".join(f"`{f['name']}` (0x{f['offset']:X})" for f in parts) + ".")
         out.append("```\n"

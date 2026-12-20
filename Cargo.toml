@@ -37,6 +37,7 @@ members = [
     "firmware/lite-znp",
     "firmware/mp10",
     "firmware/s3mg21",
+    "firmware/s3mg21-usj",
     "firmware/safeboot",
     "firmware/slzb06",
     "firmware/teth",
@@ -48,7 +49,7 @@ members = [
 # Host-side `cargo test` at the root only builds the portable crates, the
 # desktop tool, the board compiler (`tools/boardc`) and the Linux daemon (`firmware/linux`); the ESP firmware is
 # built from `firmware/bridge`, `firmware/hub`, `firmware/donglem`,
-# `firmware/slzb06`, `firmware/lite`, `firmware/lite-znp`, `firmware/zbbp`, `firmware/gw90`, `firmware/gw03`, `firmware/s3mg21`, `firmware/mp10`, `firmware/teth` and `firmware/tipoe` (Xtensa toolchain, see README; `firmware/espapp`,
+# `firmware/slzb06`, `firmware/lite`, `firmware/lite-znp`, `firmware/zbbp`, `firmware/gw90`, `firmware/gw03`, `firmware/s3mg21`, `firmware/s3mg21-usj`, `firmware/mp10`, `firmware/teth` and `firmware/tipoe` (Xtensa toolchain, see README; `firmware/espapp`,
 # `firmware/gateway` and `firmware/ch390` are their shared libraries).
 default-members = [
     "crates/hub-app",

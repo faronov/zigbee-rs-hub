@@ -208,6 +208,19 @@
       "recovery": "USB recovery over the V5LAN's CH340C (UART0; BOOT held while RESET is pressed starts the ROM loader): the way back is the full-flash backup made before the install (esptool write-flash 0x0, docs/egony-s3-mg21.md)."
     },
     {
+      "boards": ["s3-mg21-usj"],
+      "backends": {
+        "ezsp": {
+          "radio": "an EmberZNet NCP (EZSP 8 to 18) with hardware flow control (RTS/CTS) at 115200 on the V5LAN's Ebyte E104 EFR32MG21, as Egony's images for the board; replaced from the hub (ncp/update/*, streamed through its Gecko bootloader, untested)",
+          "level": "field-reported",
+          "as_of": "0.7.x",
+          "evidence": "kirovilya's V5LAN rev1.1S (no CH340C) with an ESP32-S3FH4R2 Super Mini ran the equivalent build (zrh-s3-mg21 with ESP-IDF's console on USB-Serial-JTAG, zigbee-rs-hub#351): the hub works and its console takes commands on the Super Mini's USB-C; no full checklist; the radio update not run",
+          "source": "docs/egony-s3-mg21.md"
+        }
+      },
+      "recovery": "USB recovery over the Super Mini's own USB-C (the S3's USB-Serial-JTAG; esptool's reset, or BOOT held while RESET is pressed, starts the ROM loader): the way back is the full-flash backup made before the install (esptool write-flash 0x0, docs/egony-s3-mg21.md)."
+    },
+    {
       "boards": ["sonoff-dongle-mp10"],
       "backends": {
         "znp": {

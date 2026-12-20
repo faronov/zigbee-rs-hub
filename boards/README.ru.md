@@ -57,7 +57,7 @@ CI запускает `validate`, `schema --check`, `gen --check` и тесты 
 - **Неизвестные ключи — ошибка.** Редакторы, которые читают строку `#:schema` (Taplo / Even Better TOML), показывают схему прямо при наборе.
 
 ## Состояние
-<!-- source: #status sha256:cf12dc3af18e -->
+<!-- source: #status sha256:dabc59496781 -->
 
 Никакая прошивка не читает эти файлы ни при сборке, ни во время работы: `boardc gen` записывает из них то, что использует прошивка, и сгенерированные файлы коммитятся. `tools/boardc/tests/equality.rs` проверяет, что реестр и поставляемые данные совпадают:
 - каждая плата превращается ровно в свою константу `hub_core::profile`;
@@ -66,7 +66,7 @@ CI запускает `validate`, `schema --check`, `gen --check` и тесты 
 
 Константы `hub_core::profile` генерируются из файлов плат (`crates/hub-core/src/generated/profiles.rs`).
 
-У каждого выпускаемого образа есть файл образа (шесть у платы Thread BR, два у ZBBridge-PR2, один у AVATTO GW90-TI, два у HMG-01 Plus, один у Zigbee Bridge Pro, один у eWeLink ZB-GW03, один у Egony S3-MG21, один у SONOFF Dongle-MP10 и два у Dongle Max). `tools/release-images.py` берёт релизные таблицы из `generated/images.json` (`tables_from_images`; `passport.py` и `release-notes.py` читают их через него). `tools/boardc/tests/images.rs` сверяет каждый образ с его крейтом (пакет, бинарник, список sdkconfig, профиль), его итоговым sdkconfig (версия приложения, размер, режим и частота flash, PSRAM и её режим, минимальная ревизия кристалла), с `tools/build-hub-firmware.sh` (`tools/test_hub_build.py` запускает его с подставным cargo для каждого собираемого образа и каждого updater) и с workflow (релизные сборки и их features, целевые каталоги, размеры слотов); `tools/test_release_images.py` проверяет таблицы, полученные из `generated/images.json`, и записи манифеста, которые `release-images.py` пишет по ним.
+У каждого выпускаемого образа есть файл образа (шесть у платы Thread BR, два у ZBBridge-PR2, один у AVATTO GW90-TI, два у HMG-01 Plus, один у Zigbee Bridge Pro, один у eWeLink ZB-GW03, два у Egony S3-MG21, один у SONOFF Dongle-MP10 и два у Dongle Max). `tools/release-images.py` берёт релизные таблицы из `generated/images.json` (`tables_from_images`; `passport.py` и `release-notes.py` читают их через него). `tools/boardc/tests/images.rs` сверяет каждый образ с его крейтом (пакет, бинарник, список sdkconfig, профиль), его итоговым sdkconfig (версия приложения, размер, режим и частота flash, PSRAM и её режим, минимальная ревизия кристалла), с `tools/build-hub-firmware.sh` (`tools/test_hub_build.py` запускает его с подставным cargo для каждого собираемого образа и каждого updater) и с workflow (релизные сборки и их features, целевые каталоги, размеры слотов); `tools/test_release_images.py` проверяет таблицы, полученные из `generated/images.json`, и записи манифеста, которые `release-images.py` пишет по ним.
 
 Меняете профиль, CSV разделов, файл платы или образа либо релизную таблицу — меняйте парный файл в том же PR. Следующие шаги перечислены в RFC 0001 §17.
 

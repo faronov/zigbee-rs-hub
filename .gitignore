@@ -30,9 +30,11 @@ __pycache__/
 # The eWeLink ZB-GW03's build and its updater (hub-release.yml, tools/release-images.py --gw03)
 /target-gw03
 /target-safeboot-gw03
-# The Egony S3-MG21's build and its updater (hub-release.yml, tools/release-images.py --s3mg21)
+# The Egony S3-MG21's builds and their updaters (hub-release.yml, tools/release-images.py --s3mg21)
 /target-s3mg21
 /target-safeboot-s3mg21
+/target-s3mg21-usj
+/target-safeboot-s3mg21-usj
 # The LilyGO T-ETH-Lite's and T-Internet-POE's updaters (tools/build-hub-firmware.sh --layout safeboot-teth, safeboot-tipoe)
 /target-safeboot-teth
 /target-safeboot-tipoe

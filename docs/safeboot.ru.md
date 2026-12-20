@@ -583,7 +583,7 @@ tools/release-images.py …                       # merged images (CI: hub-relea
 релизы их никогда не задают.
 
 ## Классический ESP32 (lite-редакция)
-<!-- source: #the-classic-esp32-lite-edition sha256:bc3edf08fe4b -->
+<!-- source: #the-classic-esp32-lite-edition sha256:a852e7cf7a15 -->
 
 Lite-редакция (HamGeek HMG-01 Plus, `zrh-lite` и `zrh-lite-znp`, классический
 ESP32 на 4 MB без PSRAM; updater lite работал на экземпляре Zigbee Bridge Pro,
@@ -709,7 +709,13 @@ CH340C платы; загрузка по USB остаётся на USB-Serial-JT
 Super Mini, и годится только при обесточенной плате-носителе:
 [egony-s3-mg21.ru.md](egony-s3-mg21.ru.md#обновления)). Его загрузчик
 берётся из сборки собственного образа (4 MB, quad PSRAM, откат приложения
-включён).
+включён). На V5LAN rev1.1S, где нет CH340C, у `zrh-s3-mg21-usj` свой
+updater — тот же с feature `board-s3mg21-usj` (`--layout
+safeboot-s3mg21-usj`, `target-safeboot-s3mg21-usj/`,
+`zrh-safeboot-<version>-s3mg21-usj.bin`): id платы `s3-mg21-usj`, консоль и
+загрузка на USB-Serial-JTAG (по умолчанию для updater S3). Оба принимают
+образы `zrh-s3-mg21-`: образы отличаются только портом консоли
+([egony-s3-mg21.ru.md](egony-s3-mg21.ru.md#v5lan-rev11s-без-ch340c)).
 
 **SONOFF Dongle Max CC2674P10** (`zrh-mp10`: прошивка шлюза с бэкендом ZNP
 для его ESP32-S3R8, на оборудовании не проверена,

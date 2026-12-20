@@ -1,0 +1,64 @@
+#:schema ../../schema/board.schema.json
+# Egony S3-MG21 coordinator on a V5LAN rev1.1S carrier: the S3-MG21's
+# ESP32-S3FH4R2 Super Mini and EFR32MG21 (Ebyte E104) with the same harness
+# (boards/boards/egony/s3-mg21.toml), but the rev1.1S has no CH340C: its
+# 16-pin footprint is empty, the carrier's USB-C is power only and nothing
+# reaches the S3's UART0. The console is the S3's own USB-Serial-JTAG, the
+# Super Mini's USB-C. Lowered, this file is hub_core::profile::S3_MG21_USJ
+# (generated); the image is zrh-s3-mg21-usj, built with ESP-IDF's console
+# on USB-Serial-JTAG (firmware/s3mg21-usj), and its updater with the
+# feature board-s3mg21-usj (docs/egony-s3-mg21.md#v5lan-rev11s-without-the-ch340c).
+schema = 1
+id = "s3-mg21-usj"
+name = "Egony S3-MG21 coordinator, V5LAN rev1.1S without the CH340C (ESP32-S3FH4R2 Super Mini + EFR32MG21, console on USB-Serial-JTAG)"
+vendor = "egony"
+model = "S3-MG21 coordinator (V5LAN rev1.1S)"
+revisions = ["V5LAN rev1.1S"]
+status = "field-tested"
+sources = [
+  "the S3-MG21's board file (boards/boards/egony/s3-mg21.toml) and its sources: Egony's V5LAN schematic (rev1.1), the WT32-ETH01 configuration of the same board, the ESP32-S3FH4R2 Super Mini's pinout; the radio side of the harness is that file's",
+  "zigbee-rs-hub#351 (kirovilya): on the V5LAN rev1.1S the CH340C is not fitted (an empty 16-pin footprint), the carrier's USB-C is power only and nothing is wired to UART0; the Super Mini's own USB-C reaches the S3's USB-Serial-JTAG",
+  "field report (kirovilya, 0.7.x): a V5LAN rev1.1S with an ESP32-S3FH4R2 Super Mini ran zrh-s3-mg21 built with ESP-IDF's console on USB-Serial-JTAG (zigbee-rs-hub#351's sdkconfig.usbconsole: the build this image makes); the hub works, the console enumerates on the Super Mini's USB-C and takes commands; no full checklist",
+]
+
+[host]
+chip = "esp32s3"
+package = "ESP32-S3FH4R2 Super Mini (4 MB flash, 2 MB PSRAM)"
+# The S3's USB-Serial-JTAG (GPIO19/20, the Super Mini's USB-C): the
+# console, the ROM loader's port and the updater's upload. The carrier's
+# USB-C has no USB-serial bridge on this revision.
+console = "usb-serial-jtag"
+flash = { size_mb = 4, mode = "dio", freq_mhz = 80 }
+psram = { size_mb = 2, mode = "quad", usable = true }
+layout = "safeboot-4mb"
+
+[ncp]
+chip = "efr32mg21"
+part = "Ebyte E104 (EFR32MG21)"
+# The EFR32's nRST is the V5LAN's RST_Z net (ESP_IO pin 6), as on the
+# S3-MG21.
+reset = { gpio = 6, active = "low", pulse_ms = 100 }
+# PA00 (FLASH_Z, ESP_IO pin 5): the Gecko bootloader's entry, held low
+# across the reset pulse, at 115 200 Bd.
+loader = { kind = "gecko-uart", boot = { gpio = 7, active = "low" }, baud = 115200, setup_ms = 100, release_ms = 500 }
+
+[link]
+host_uart = 1
+# The S3-MG21's harness: GPIO4 (RTS) -> the radio's CTS input (NT1 pin 7),
+# GPIO5 (CTS) <- the radio's RTS output (NT1 pin 11).
+host = { tx = 1, rx = 2, rts = 4, cts = 5 }
+protocol = "ezsp"
+line = { baud = 115200, flow = true }
+
+# The Super Mini's BOOT button (GPIO0, active low, internal pull-up): the
+# hub's setup/link button. Its RESET button is the chip's EN, not a GPIO.
+[button]
+gpio = 0
+active = "low"
+pull = "internal-up"
+
+[[present]]
+kind = "led"
+part = "WS2812 on the Super Mini"
+pins = [48]
+note = "addressable RGB LED; no driver in the board profile, not driven"
