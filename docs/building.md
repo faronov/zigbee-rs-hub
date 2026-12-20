@@ -79,8 +79,14 @@ hubctl --backend znp --serial /dev/ttyUSB0 serve                            # th
 `CONFIG_APP_PROJECT_VER` (`firmware/hub/sdkconfig.defaults`), and the same
 version in `firmware/donglem` (`zrh-donglem`: the hub images of one release
 share its version), update `Cargo.lock` (`cargo update -p tbr-hub -p
-zrh-donglem`), add the release's section to [CHANGELOG.md](../CHANGELOG.md),
-commit, then `git tag hub-vX.Y.Z && git push origin hub-vX.Y.Z`.
+zrh-donglem`), assemble the release's section of
+[CHANGELOG.md](../CHANGELOG.md) from the changelog fragments
+(`python3 tools/changelog.py build --version X.Y.Z`: it writes
+`## X.Y.Z (date)` with the fragments' entries by category and deletes
+`changelog.d/*.md`; `preview` prints it first), write the release's summary
+(and Highlights, Upgrading, ...) above the categories by hand
+([CONTRIBUTING.md](../CONTRIBUTING.md#changelog)), commit, then
+`git tag hub-vX.Y.Z && git push origin hub-vX.Y.Z`.
 `hub-release.yml` checks the versions (also the ones in the built apps) and
 the changelog section, builds with pinned tools and attaches per layout the
 full flash image (`…-merged.bin`, offset 0, padded to the flash size),

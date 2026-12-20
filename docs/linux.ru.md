@@ -1,7 +1,8 @@
 [English](linux.md) | **Русский**
-<!-- source: linux.md sha256:d7428fe98874 -->
+<!-- source: linux.md sha256:e3b0c44298fc -->
 
 # zigbee-rs-hub в Linux
+<!-- source: #zigbee-rs-hub-on-linux sha256:ac625e051c55 -->
 
 `zigbee-rs-hub` — это приложение хаба из ESP-хабов в виде демона для Linux:
 тот же движок устройств, веб-интерфейс, WebSocket API (тот, что использует
@@ -26,6 +27,7 @@ serial-over-TCP в локальной сети. Это один статичес
 | `mips`, `mipsel` | да, по возможности (soft-float, без `--radio sim`; попадают в релиз, если их nightly-сборка прошла) | нет | роутеры с OpenWrt и RAM от 64 MB (ниже) |
 
 ## Радио
+<!-- source: #radios sha256:9a269fb0f1a4 -->
 
 | Радио | Чип, прошивка | `radio` | `backend` | `baud`, `flow`, `reset` |
 |---|---|---|---|---|
@@ -139,6 +141,7 @@ systemd-resolved хоста в Home Assistant OS); в контейнере в с
 используйте адрес или `--network host`.
 
 ## Установка бинарника (systemd)
+<!-- source: #install-the-binary-systemd sha256:a970e41bffad -->
 
 ```sh
 v=0.5.0 arch=aarch64   # hub 0.5.0 or later; x86_64, aarch64, armv7, mips, mipsel
@@ -169,6 +172,7 @@ Unit запускает демон от динамического пользо�
 затем войдите в систему заново.
 
 ### Последовательные порты
+<!-- source: #serial-ports sha256:75d16d84c929 -->
 
 Называйте радио через `/dev/serial/by-id/…`, а не `/dev/ttyUSB0`: номер
 зависит от порядка, в котором найдены адаптеры. `ls -l /dev/serial/by-id/`
@@ -183,6 +187,7 @@ ModemManager`) или исключите адаптер (`ENV{ID_MM_DEVICE_IGNOR
 правиле udev).
 
 ### OpenWrt (mips, mipsel)
+<!-- source: #openwrt-mips-mipsel sha256:e891ce0fb68c -->
 
 Цели MIPS в Rust — tier 3 (нет готовой стандартной библиотеки): релиз
 собирает их по возможности (неудачная сборка лишь выкидывает их из этого
@@ -219,6 +224,7 @@ start_service() {
 ```
 
 ## Docker
+<!-- source: #docker sha256:15a7eb521bdb -->
 
 ```sh
 radio=/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…
@@ -255,6 +261,7 @@ OS). Новый именованный том получает `/data` обра�
 (`--restart unless-stopped`), заново находя устройство.
 
 ## Home Assistant
+<!-- source: #home-assistant sha256:ad9838c1c601 -->
 
 - **Дополнение** ([faronov/ha-addons](https://github.com/faronov/ha-addons);
   amd64 и aarch64, как Home Assistant с 2025.12): **Settings › Add-ons ›
@@ -280,6 +287,7 @@ OS). Новый именованный том получает `/data` обра�
   Supervisor (`/addons/self/info` `ingress_port`), и демон слушает и его.
 
 ## Мост Matter
+<!-- source: #matter-bridge sha256:1bac6e9b7639 -->
 
 Устройства Zigbee хаба как мостовые устройства узла Matter
 ([matter-bridge.md](matter-bridge.ru.md): типы устройств, ввод в сеть,
@@ -321,6 +329,7 @@ OS). Новый именованный том получает `/data` обра�
   остальным, иначе контроллеры потеряют мост.
 
 ### Обнаружение Home Assistant (Avahi)
+<!-- source: #home-assistant-discovery-avahi sha256:9cc9687845e9 -->
 
 Демон сам не объявляет свой API через mDNS (на UDP 5353 отвечает только
 его мост Matter — за свои службы Matter). На хосте с Avahi файл службы объявляет API отдельного хаба так же,
@@ -351,6 +360,7 @@ OS). Новый именованный том получает `/data` обра�
 дополнения: его объявляет обнаружение через Supervisor.
 
 ## Конфигурация
+<!-- source: #configuration sha256:2fb466a85282 -->
 
 Каждый ключ можно задать в файле конфигурации (TOML; `.json` — JSON-объект,
 как `/data/options.json` у дополнения), переменной окружения `ZRH_<KEY>` и
@@ -404,6 +414,7 @@ OS). Новый именованный том получает `/data` обра�
 и пульт (ZRHP).
 
 ## Каталог данных
+<!-- source: #data-directory sha256:b8cdc3fb64b6 -->
 
 | Файл | Что | На ESP-хабах |
 |---|---|---|
@@ -425,6 +436,7 @@ OS). Новый именованный том получает `/data` обра�
 (`network/backup`), а не копированием файлов работающего хаба.
 
 ## Обновления и загрузки
+<!-- source: #updates-and-downloads sha256:7bc08aff559e -->
 
 Что хаб скачивает и записывает сам: каждый переключатель задаётся в
 конфигурации (тогда он зафиксирован, веб-интерфейс показывает его
@@ -448,6 +460,7 @@ Updates and downloads. В `hub/system` — действующие настрой
 `updates`.
 
 ### Свободное место
+<!-- source: #free-space sha256:3a08a86b37db -->
 
 Прежде чем записать скачанное или загруженное (банк каталога, его
 веб-инструменты, манифест или шарды, OTA-образ устройства Zigbee,
@@ -473,6 +486,7 @@ Updates and downloads. В `hub/system` — действующие настрой
 файлы заменяются атомарно.
 
 ### Самообновление
+<!-- source: #self-update sha256:1a19211a2929 -->
 
 С `self_update = true` самостоятельная установка обновляет сама себя:
 Settings › Firmware проверяет новейший релиз (`firmware/check`) и
@@ -523,6 +537,7 @@ Linux-хаб (`firmware/status` `method: linux`); до тех пор обнов�
 веб-интерфейса. Пакет, образ контейнера и дополнение обновляются как раньше.
 
 ### OpenWrt с маленькой flash
+<!-- source: #openwrt-with-little-flash sha256:49394e9b12ce -->
 
 Бинарник (около 7 MB с мостом Matter) обычно помещается на роутер с 16 MB flash, но
 свободного места на оверлее мало и оно общее с системой. Рекомендуется:
@@ -546,6 +561,7 @@ space_reserve_kib = 1024         # what stays free on the overlay
   устанавливается при перезапуске.
 
 ## Поведение
+<!-- source: #behaviour sha256:c3e53af7e1f2 -->
 
 - **Сигналы:** SIGTERM и SIGINT останавливают демон после сохранения реестра
   и закрытия сессии радио; SIGHUP перезапускает его на месте (конфигурация
@@ -612,6 +628,7 @@ space_reserve_kib = 1024         # what stays free on the overlay
   отвечает за свои службы Matter ([мост Matter](#мост-matter)).
 
 ## Сравнение с ESP-хабами
+<!-- source: #compared-with-the-esp-hubs sha256:037b02d06fce -->
 
 У хаба для Linux нет ограничений по flash и RAM, поэтому в его сборках есть
 все функции приложения, которые не зависят от платы ESP:
@@ -634,6 +651,7 @@ space_reserve_kib = 1024         # what stays free on the overlay
 | Wi-Fi, режимы загрузки, режим моста, сброс через GPIO, PTA-сосуществование, последовательная консоль | зависит от платы | неприменимо |
 
 ## Сборка
+<!-- source: #build sha256:0d03b59facae -->
 
 ```sh
 cargo build -p zigbee-rs-hub                       # this machine (macOS works too)

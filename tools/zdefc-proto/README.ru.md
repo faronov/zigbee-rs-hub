@@ -1,7 +1,8 @@
 [English](README.md) | **Русский**
-<!-- source: README.md sha256:42b8e021a9be -->
+<!-- source: README.md sha256:e3b0c44298fc -->
 
 # zdefc-proto
+<!-- source: #zdefc-proto sha256:3ea009b4cec0 -->
 
 Прототип `zdefc`, компилятора определений (YAML → CBOR), на Python. Формат
 описан в [`docs/device-support.md`](../../docs/device-support.ru.md).
@@ -14,6 +15,7 @@
 примеров; отличия перечислены в [`docs/zdef.md`](../../docs/zdef.ru.md)).
 
 ## Использование
+<!-- source: #use sha256:b565da17d94e -->
 
 Нужен Python 3 с `PyYAML` и `cbor2` (`pip install pyyaml cbor2`).
 
@@ -25,6 +27,7 @@ python3 tools/zdefc-proto/zdefc.py expr 'x > 130536 ? 0 : x - 65536'
 ```
 
 ## Что реализовано
+<!-- source: #what-it-implements sha256:36f958c2768a -->
 
 | Раздел спецификации | Реализовано |
 |---|---|
@@ -37,6 +40,7 @@ python3 tools/zdefc-proto/zdefc.py expr 'x > 130536 ? 0 : x - 65536'
 | 8.3 закрытые множества | `power`, `mode`, `self_description`, `time_sync`, `send`, `query` (битовая маска + `interval_s`), `logical_type`, кривые батареи, кодеки и варианты расписаний как целые числа (заморозка v1) |
 
 ## Чего в нём нет
+<!-- source: #what-it-leaves-out sha256:c6ac63a7d4f8 -->
 
 - `let`, статической проверки типов и верификатора байт-кода (7.5);
 - полных таблиц классов устройств и единиц HA и правил их сочетания (4.4);

@@ -49,7 +49,20 @@ log = "0.4"
 # The 16 MB gateways' image (Dongle-M, SLZB-06): EZSP and the MG24 tools,
 # data on a `files` region, A/B self-update, MQTT, the advanced console,
 # Zigbee OTA with its image store, the migration of JSON device records.
-default = ["zrhp", "ezsp", "files", "self-update", "mqtt", "advanced", "ota-store", "json-migration", "health-extras", "catalog-full", "api-mdns", "report"]
+default = [
+    "advanced",
+    "api-mdns",
+    "catalog-full",
+    "ezsp",
+    "files",
+    "health-extras",
+    "json-migration",
+    "mqtt",
+    "ota-store",
+    "report",
+    "self-update",
+    "zrhp",
+]
 # The WebSocket API offered by mDNS as `_zigbee-rs-hub._tcp` (Home
 # Assistant's discovery; zrh-espapp `api-mdns`): in every image but
 # zrh-gw03 (`lite-ezsp` leaves it out: about 2 KB it has not got).
@@ -143,17 +156,37 @@ gecko-stream = ["ezsp-backend", "hub-web/ti-update"]
 # host's ZRHP link (`minimal-link`).
 # The TI radio's ROM bootloader (`ti-bsl`) comes with the images whose
 # radio is a CC2652 (`zrh-lite` adds it, `lite-znp` has it).
-lite = ["hubdata", "ota", "safeboot", "health-extras", "cold-data", "minimal-link", "zrh-espapp/lite"]
+lite = [
+    "cold-data",
+    "health-extras",
+    "hubdata",
+    "minimal-link",
+    "ota",
+    "safeboot",
+    "zrh-espapp/lite",
+]
 # The lite edition's ZNP image (`zrh-lite-znp`): ZNP alone, with its own
 # device limit (`Resources::LITE_ZNP`: no ZRHP host core in RAM).
-lite-znp = ["lite", "znp", "ti-bsl", "api-mdns", "zrh-espapp/lite-znp"]
+lite-znp = [
+    "api-mdns",
+    "lite",
+    "ti-bsl",
+    "znp",
+    "zrh-espapp/lite-znp",
+]
 # The lite edition's EZSP image (`zrh-gw03`, the eWeLink ZB-GW03's
 # EFR32MG21 with EmberZNet ≥ 7.4): the EZSP backend alone, without the
 # ZRHP host core, the MG24's tools or a `files` region, with its own device
 # limit (`Resources::LITE_EZSP`); without the Lumi vibration sensors and
 # cubes (hub-app `no-lumi-motion`: the image keeps its 128 KiB of the slot
 # free).
-lite-ezsp = ["lite", "ezsp-backend", "gecko-stream", "zrh-espapp/lite-ezsp", "hub-app/no-lumi-motion"]
+lite-ezsp = [
+    "ezsp-backend",
+    "gecko-stream",
+    "hub-app/no-lumi-motion",
+    "lite",
+    "zrh-espapp/lite-ezsp",
+]
 # Measurement only (firmware/lite `proxy-dongle-m`): `hubdata` is a
 # 256 KiB window of the Dongle Max's claimed `files` region (its Zigbee OTA
 # image store's area), so the proxy keeps its journal in flash as the

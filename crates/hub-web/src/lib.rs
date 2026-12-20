@@ -67,21 +67,23 @@ pub const PAGE_BUDGET: usize = 46 * 1024;
 /// TI radio's streamed update (feature `ti-update`), the join workarounds
 /// (Settings), the problem reports (`rep`: Diagnostics, a device page), the
 /// Linux hub's update settings and own update (`upd`, feature `linux`).
-pub const MODULE_BUDGETS: [(&str, usize); 14] = [
-    ("defs", 4 * 1024),
+// Sorted, one entry per line: additions from parallel pull requests merge
+// without conflicts (CONTRIBUTING.md, "Registries and lists").
+pub const MODULE_BUDGETS: &[(&str, usize)] = &[
     ("catalog", 5 * 1024),
-    ("zcl", 5 * 1024),
-    ("ota", 4 * 1024),
-    ("mig", 5 * 1024),
+    ("defs", 4 * 1024),
     ("diag", 4 * 1024),
-    ("radio", 3 * 1024),
-    ("icode", 3 * 1024),
     ("health", 6 * 1024),
-    ("tiup", 2 * 1024),
     ("held", 1024),
+    ("icode", 3 * 1024),
     ("mfr", 1024),
+    ("mig", 5 * 1024),
+    ("ota", 4 * 1024),
+    ("radio", 3 * 1024),
     ("rep", 4 * 1024),
+    ("tiup", 2 * 1024),
     ("upd", 2 * 1024),
+    ("zcl", 5 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -743,6 +745,28 @@ eq(pick(gkPlan(undefined,false,o)),[false,false,true,false,false],"no NCP");
 "#
         );
         assert!(node(&js, ""), "the radio card's choices");
+    }
+
+    /// `ncp/update/status` of a ZRHP hub (TBR, PR2) sends `online` as a
+    /// bool, of an EZSP hub as the pinned images: the radio card's pick
+    /// takes both (a throw leaves the card and the flash progress unrendered).
+    #[test]
+    fn the_radio_card_takes_online_as_a_flag_or_a_list() {
+        let page = include_str!("../web/index.html");
+        let a = page.find("const gnPick=").expect("gnPick");
+        let pick = &page[a..a + page[a..].find('\n').unwrap()];
+        let l = page.find("function loadNcp(){").expect("loadNcp()");
+        let s = l + page[l..].find("const[o,x]=gnPick(").expect("its pick");
+        let call = &page[s..s + page[s..].find("),").unwrap() + 1];
+        let js = format!(
+            "{pick}\nconst t=n=>{{{call};return[o&&o.version,x&&x.version]}};\n{}",
+            r#"
+const eq=(a,b,m)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(m+": "+a+" != "+b)};
+for(const online of [true,false,undefined])eq(t({online}),[undefined,undefined],"online: "+online);
+eq(t({online:[{version:"9.1.0",fits:false},{version:"8.0.2"}]}),["8.0.2","9.1.0"],"list");
+"#
+        );
+        assert!(node(&js, ""), "online as a flag or a list");
     }
 
     /// The TI radio's image as the page streams it (run in Node when it is

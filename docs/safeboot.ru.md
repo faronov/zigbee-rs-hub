@@ -1,7 +1,8 @@
 [English](safeboot.md) | **Русский**
-<!-- source: safeboot.md sha256:f1ea3ef4d964 -->
+<!-- source: safeboot.md sha256:e3b0c44298fc -->
 
 # Safeboot: updater хаба на S3
+<!-- source: #safeboot-the-s3-hubs-updater sha256:c3c3e0dfb7bd -->
 
 У ESP32-S3 платы Thread BR один слот приложения для хаба. Путь обновления —
 вторая, небольшая прошивка в `factory`: **safeboot** (`firmware/safeboot`,
@@ -21,6 +22,7 @@ docs/device-support.md 14.12). Платы S3 с таблицами 0.4.x (одн
 «Переход с 0.4.x» ниже).
 
 ## Раскладки
+<!-- source: #layouts sha256:ce51b0e1cca5 -->
 
 Две таблицы, `firmware/hub/partitions-4mb.csv` и `partitions-8mb.csv`
 (`hub_core::layout`: `Layout::Safeboot4`, `Layout::Safeboot8`). Хаб при
@@ -28,6 +30,7 @@ docs/device-support.md 14.12). Платы S3 с таблицами 0.4.x (одн
 фатальная ошибка конфигурации.
 
 ### 4 MB (N4R8, N4R2: та плата Thread BR, что есть у людей)
+<!-- source: #4-mb-n4r8-n4r2-the-thread-br-board-people-have sha256:fe7c184daaa4 -->
 
 | Раздел | Смещение | Размер | Содержимое |
 |---|---|---|---|
@@ -82,6 +85,7 @@ docs/device-support.md 14.12). Платы S3 с таблицами 0.4.x (одн
   устройств это около 100 устройств.
 
 ### 8 MB (N8R8, N16R8: только сборка)
+<!-- source: #8-mb-n8r8-n16r8-build-only sha256:c6cfaa9ffa87 -->
 
 | Раздел | Смещение | Размер | Содержимое |
 |---|---|---|---|
@@ -96,6 +100,7 @@ docs/device-support.md 14.12). Платы S3 с таблицами 0.4.x (одн
 в начале `hubdata`, поэтому обновление прошивки сохраняет сеть и реестр.
 
 ## Размеры (кандидаты 0.5.0)
+<!-- source: #sizes-050-candidates sha256:a3fe106d761b -->
 
 | Образ | Размер | Слот | Свободно |
 |---|---|---|---|
@@ -108,6 +113,7 @@ docs/device-support.md 14.12). Платы S3 с таблицами 0.4.x (одн
 Релизный workflow отклоняет образ больше своего слота.
 
 ## Порядок работы
+<!-- source: #flow sha256:5419778c416f -->
 
 ```
 hub (ota_0)                       updater (factory)
@@ -176,6 +182,7 @@ Updater **никогда не пишет** в NVS, `hubdata`, загрузчик
 updater устанавливает хаб ([Обновление updater](#обновление-updater)).
 
 ### Онлайн-установка
+<!-- source: #online-install sha256:aa243b8dd79f -->
 
 `hub_update::release::check_direct` — только через URL загрузки релизов (без
 JSON API в RAM):
@@ -229,6 +236,7 @@ JSON API в RAM):
   ниже).
 
 ### Хаб 0.7.0 и программы обновления классического ESP32
+<!-- source: #hub-070-and-the-classic-esp32s-updaters sha256:461c9cc2dd55 -->
 
 `release-manifest.json` хаба 0.7.0 — 83 601 байт (у 0.6.0 — 55 164).
 Программы обновления на классическом ESP32 (платы lite-редакции: AVATTO
@@ -283,6 +291,7 @@ hub-v0.7.0 (running 0.6.0)» и идёт на пробный запуск. У п
 ([hmg01-plus.md](hmg01-plus.ru.md#с-временной-таблицы-050)).
 
 ### Обновление updater
+<!-- source: #updating-the-updater sha256:07e5e1b7d210 -->
 
 Хабы новее 0.7.1 сами устанавливают свой updater онлайн, поэтому плата,
 установленная со старым (0.1.x без ключей, 0.2.0, который держит манифест в
@@ -419,6 +428,7 @@ updater платы со страницы релиза (ассеты GitHub не 
 `keyed` его нет); он показан рядом с версией updater.
 
 ### Загрузка файла
+<!-- source: #upload sha256:ffd8b6a910f0 -->
 
 - **HTTP:** `POST http://<hub>/upload` с образом в теле, `Authorization:
   Bearer <API token>` (или `X-Token`), по желанию `X-Image-Sha256: <hex>`. Так
@@ -434,6 +444,7 @@ updater платы со страницы релиза (ассеты GitHub не 
   образ, `OK <version>` или `ERR <reason>`).
 
 ### HTTP API (порт 80)
+<!-- source: #http-api-port-80 sha256:240102f5da70 -->
 
 | Запрос | Токен | Что |
 |---|---|---|
@@ -447,6 +458,7 @@ updater платы со страницы релиза (ассеты GitHub не 
 ответ updater содержит `"mode": "safeboot"`).
 
 ## Восстановление
+<!-- source: #recovery sha256:7384f27316ca -->
 
 - **Цикл сбоев:** четвёртый сбой подряд (после трёх хаб перезапускается
   сам) загружает updater вместо безопасного режима моста.
@@ -487,6 +499,7 @@ updater платы со страницы релиза (ассеты GitHub не 
   до него достают.
 
 ## Отключение питания
+<!-- source: #power-loss sha256:5166cb9f057c -->
 
 | Отключение во время | После возвращения питания |
 |---|---|
@@ -501,6 +514,7 @@ Updater никогда не трогает `hubdata` и NVS, поэтому се
 свою запись в NVS.
 
 ## Home Assistant и веб-интерфейс
+<!-- source: #home-assistant-and-the-web-ui sha256:878dbf77bf83 -->
 
 - `firmware/status` (`method: safeboot`) даёт работающую версию, версию
   updater, пробное состояние, последний рабочий релиз, результат последнего
@@ -522,6 +536,7 @@ Updater никогда не трогает `hubdata` и NVS, поэтому се
   id платы из `firmware/status`.
 
 ## Переход с 0.4.x
+<!-- source: #migration-from-04x sha256:c0ccfbd86a41 -->
 
 В таблице 4 MB из 0.4.x (одно приложение `factory` 2 944 KiB, `hubdata`
 1 MiB по 0x300000, `coredump`) нет места для updater: устанавливайте 0.5.0
@@ -554,6 +569,7 @@ definitions**, из браузера с доступом в интернет (в
 Переразметке выше терять нечего: в таблице safeboot нет слотов банков.
 
 ## Сборка
+<!-- source: #building sha256:8adb956de5e1 -->
 
 ```sh
 tools/build-hub-firmware.sh --layout safeboot   # the updater (target-safeboot/)
@@ -567,6 +583,7 @@ tools/release-images.py …                       # merged images (CI: hub-relea
 релизы их никогда не задают.
 
 ## Классический ESP32 (lite-редакция)
+<!-- source: #the-classic-esp32-lite-edition sha256:89da85bd2217 -->
 
 Lite-редакция (HamGeek HMG-01 Plus, `zrh-lite` и `zrh-lite-znp`, классический
 ESP32 на 4 MB без PSRAM; updater lite работал на экземпляре Zigbee Bridge Pro,

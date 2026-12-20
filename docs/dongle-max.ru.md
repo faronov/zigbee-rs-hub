@@ -1,7 +1,8 @@
 [English](dongle-max.md) | **Русский**
-<!-- source: dongle-max.md sha256:d9a12ee0756b -->
+<!-- source: dongle-max.md sha256:e3b0c44298fc -->
 
 # SONOFF Dongle Max (Dongle-M)
+<!-- source: #sonoff-dongle-max-dongle-m sha256:dbbd813f79dc -->
 
 **Состояние: образ хаба (`zrh-donglem`; публикуется как экспериментальный
 файл релизов хаба начиная с 0.3.0, с версией релиза) работает на одном
@@ -68,6 +69,7 @@ hwlab esprom, загрузчик SONOFF и `ota_0` сохранены):
   применены, устройства `complete` и доступны.
 
 ## Возможности
+<!-- source: #features sha256:64e4d32be456 -->
 
 Решено 2026-11-24; `zrh-donglem` 0.2.0 (0.3.0: версия релиза хаба):
 
@@ -88,6 +90,7 @@ hwlab esprom, загрузчик SONOFF и `ota_0` сохранены):
 | Bluetooth / BLE | **нет** (`CONFIG_BT_ENABLED=n`, его RAM остаётся куче) |
 
 ## Оборудование
+<!-- source: #hardware sha256:ce6fcdc1c817 -->
 
 | Элемент | Значение |
 |---|---|
@@ -128,6 +131,7 @@ Gecko bootloader (`mg24 bootloader`); сброс ESP32 отпускает пин
 flash — проверяется на оборудовании (список HIL ниже).
 
 ## Слоты, установка и путь назад
+<!-- source: #slots-installation-and-the-way-back sha256:bd9eac65f6ab -->
 
 Стоковая таблица разделов SONOFF — это раскладка продукта
 (`firmware/donglem/partitions.csv` генерирует её байт в байт; CI проверяет её
@@ -145,6 +149,7 @@ SHA-256):
 | `files` | 0xC60000 | 3 712 KiB | LittleFS от SONOFF: `config.json`, `device_info.json`, `indicator.json`, информация о MG24 и заводская конфигурация IEEE, промежуточное хранение обновлений MG24 | только чтение до занятия; затем область данных хаба (следующий раздел) |
 
 ### Установка
+<!-- source: #installation sha256:85d39a57c75f -->
 
 **Продукт: веб-консоль SONOFF**, Firmware → ESP32-D0WDR2-V3 → Upload & Flash
 Firmware, с `zrh-donglem-<version>-app.bin` из релиза хаба (`hub-v*`,
@@ -255,6 +260,7 @@ MQTT). Поэтому:
   не объясняя причины.
 
 ### Самообновление
+<!-- source: #self-update sha256:14fdeaf72333 -->
 
 **Settings › Firmware** в веб-интерфейсе или клиент через API
 (`firmware/*`, maintenance-feature `firmware`):
@@ -286,6 +292,7 @@ Thread BR отклоняется сразу, приложение SONOFF в сл
 (`hub/system` `store.journal_extended`), требует стирания хранилища.
 
 ### Назад к прошивке SONOFF
+<!-- source: #back-to-sonoffs-firmware sha256:d55b90bf6bae -->
 
 `stock` в консоли говорит, что произойдёт, `stock confirm` это делает, пока в
 `ota_0` лежит приложение SONOFF (проект `Dongle-M`):
@@ -309,6 +316,7 @@ confirm` или `restart`: тогда хаб работает с данными 
 Flasher (USB или web serial) или бэкап esprom; консоль так и говорит.
 
 ### 0.5.0 на NCP EmberZNet от SONOFF: цикл загрузки (переполнение стека в задаче main)
+<!-- source: #050-on-sonoffs-emberznet-ncp-boot-loop-stack-overflow-in-task-main sha256:453447a87741 -->
 
 0.5.0 перезапускается при каждой загрузке, когда MG24 работает на NCP
 EmberZNet от SONOFF (бэкенд EZSP): лог заканчивается на `catalog: files at
@@ -348,6 +356,7 @@ esptool --chip esp32 -p PORT -b 460800 write-flash 0x660000 zrh-donglem-app.bin 
 прошивку SONOFF на занятой области без этого: она переформатирует область.
 
 ## Область данных хаба: раздел `files` от SONOFF
+<!-- source: #the-hubs-data-region-sonoffs-files-partition sha256:d8a19f71085e -->
 
 Раз таблица не меняется, `files` — единственное место для данных хаба
 (`hub_core::layout::dongle_files`; занятие и возврат — в `hub_store::files`,
@@ -362,6 +371,7 @@ esptool --chip esp32 -p PORT -b 460800 write-flash 0x660000 zrh-donglem-app.bin 
 | `stock_copy` | 0x382000 | 120 KiB | блоки SONOFF, использовавшиеся на момент занятия: индексный блок и до 29 блоков; ещё до 128 — в свободные блоки в конце `ota_store` (дополнительные слоты) |
 
 ### Первая загрузка его занимает
+<!-- source: #the-first-boot-claims-it sha256:01d5478f15c1 -->
 
 **Решение (2026-11-25): хаб сам занимает `files` при первой загрузке**, до
 старта приложения, когда выполнены условия занятия (ниже); файлы SONOFF
@@ -394,6 +404,7 @@ NCP) и то, что в NVS (`zrh`: Wi-Fi, API-токен, настройки MQ
 настройки SONOFF сброшены в его веб-консоли), занятие можно сделать вручную.
 
 ### Занятие
+<!-- source: #the-claim sha256:0d1468c0c5f8 -->
 
 При первой загрузке или вручную: консоль `files claim` (что оно сделало бы),
 `files claim confirm`; API `storage/claim` с `"confirm": true` (без этого:
@@ -481,6 +492,7 @@ NCP) и то, что в NVS (`zrh`: Wi-Fi, API-токен, настройки MQ
 411 на новой файловой системе такого размера, как показывают тесты).
 
 ### Возврат к стоку после занятия
+<!-- source: #return-to-stock-after-a-claim sha256:6dd36e9a589d -->
 
 Запись `restoring`; каждый блок вне `stock_copy` стирается (если не стёрт), и
 скопированные блоки записываются обратно по своим номерам с обратным
@@ -500,6 +512,7 @@ claim confirm` снова занимает область: копия остаё
 конфигурации IEEE больше нет).
 
 ### Восстановление после того, как прошивка SONOFF переформатировала `files`
+<!-- source: #recovery-after-sonoffs-firmware-reformatted-files sha256:f7e301dacf93 -->
 
 Прошивка SONOFF, запущенная запасным вариантом загрузчика (образ хаба,
 который не загружается, пока приложение SONOFF в `ota_0`, выше), форматирует
@@ -569,6 +582,7 @@ claim confirm` снова занимает область: копия остаё
    Zigbee2MQTT или ZHA, если сеть пришла оттуда: `docs/migration.md`).
 
 ## Хаб на донгле
+<!-- source: #the-hub-on-the-dongle sha256:ff785277e536 -->
 
 `firmware/gateway` (`zrh-gateway`, прошивка, общая для плат) с
 `firmware/donglem` (`zrh-donglem`: профиль, sdkconfig, стоковая таблица) и
@@ -613,6 +627,7 @@ Permit join в веб-интерфейсе; пока оно открыто, св
 | зелёный | сеть и сеть Zigbee подняты |
 
 ## Замена прошивки MG24 (zigbee-rs ZRHP)
+<!-- source: #replacing-the-mg24-firmware-zigbee-rs-zrhp sha256:e8960efdd118 -->
 
 **Состояние: реализовано, проверено хостовыми тестами и запускалось на
 лабораторном экземпляре в обе стороны** (0.4.2, 2026-11-28: EmberZNet от
@@ -630,6 +645,7 @@ USB: NCP EmberZNet от SONOFF на NCP ZRHP zigbee-rs и обратно. Сам
 радио на Dongle-M.
 
 ### До: что есть у MG24
+<!-- source: #before-what-the-mg24-has sha256:d88d79218398 -->
 
 В загрузке bring-up (`restart bringup`) `mg24 ezsp info` печатает помимо
 версии и состояния сети два производственных токена, которые важны при
@@ -656,6 +672,7 @@ Bootloader v2.04.02; при входе он сам печатает баннер
 ещё раз после перевода строки).
 
 ### Образ
+<!-- source: #the-image sha256:0afe5242191e -->
 
 Файл GBL (GBL3) NCP zigbee-rs для Dongle-M: zigbee-rs `products/efr32mg24` с
 features `sonoff-dongle-m` и `ncp`, упакованный `tools/efr32-gbl app` (база
@@ -678,6 +695,7 @@ features `sonoff-dongle-m` и `ncp`, упакованный `tools/efr32-gbl app
 | любому образу, кроме приложения NCP ZRHP, нужен `foreign` | EmberZNet, другая прошивка, служебный образ: хаб тогда работает с тем, что ответит MG24 |
 
 ### Прошивка
+<!-- source: #flashing sha256:00f52b82a248 -->
 
 **Settings › Zigbee radio firmware** (MG24): выберите `.gbl`, **Upload**,
 затем **Flash…**; или API (`ncp/update/*`), или консоль (`ncp flash confirm`,
@@ -756,6 +774,7 @@ features `sonoff-dongle-m` и `ncp`, упакованный `tools/efr32-gbl app
 обновление — `done`, а не `interrupted`.
 
 ### Онлайн-установка EmberZNet от SONOFF
+<!-- source: #online-install-of-sonoffs-emberznet sha256:28676c61f2a6 -->
 
 **На оборудовании** (2026-12-18, лабораторный экземпляр): 9.1.0 от SONOFF
 загружен с `online` (проверка по закреплению) и прошит, хаб на EZSP 19,
@@ -808,6 +827,7 @@ EmberZNet для MG24 в Dongle Max в дополнении нет (его об�
 Dongle Plus MG24, другой платы); на OTA-сервере SONOFF есть 9.1.0.
 
 ### Какой бэкенд работает
+<!-- source: #which-backend-runs sha256:7a0cf35d3671 -->
 
 `ncp_backend` (NVS, `ncp/backend/set`, консоль `ncp backend`): `auto` (по
 умолчанию), `ezsp` или `zrhp`, со следующей загрузки (и `znp`, координатор TI
@@ -882,6 +902,7 @@ EZSP стартует с запаркованным UART (отвечающий N
 720 B, а проба запускает драйвер, как бэкенд, на его стеке 32 KiB.)
 
 ### Удалённое радио вместо MG24
+<!-- source: #a-remote-radio-instead-of-the-mg24 sha256:b6e54102fe85 -->
 
 **Settings › Zigbee radio** (`hub/radio/set`) может направить хаб на радио за
 мостом serial-over-TCP в локальной сети вместо MG24
@@ -894,6 +915,7 @@ EZSP стартует с запаркованным UART (отвечающий N
 остаётся за MG24.
 
 ### Путь назад к прошивке SONOFF
+<!-- source: #the-way-back-to-sonoffs-firmware sha256:bd59b91a8c65 -->
 
 Журналы NV NCP zigbee-rs (`0x0815_8000..0x0818_0000`) перекрываются с NVM3
 EmberZNet (`0x0817_6000..0x0817_E000`, 32 KiB), который их там не ожидает
@@ -937,6 +959,7 @@ EmberZNet (`0x0817_6000..0x0817_E000`, 32 KiB), который их там не 
 на EmberZNet.
 
 ### API (`ncp/*`, maintenance-feature `ncp_update`)
+<!-- source: #api-ncp-maintenance-feature-ncp_update sha256:455b79cf8431 -->
 
 | Запрос | Поля | Результат |
 |---|---|---|
@@ -951,6 +974,7 @@ EmberZNet (`0x0817_6000..0x0817_E000`, 32 KiB), который их там не 
 | `ncp/backend/set` | `backend`: `auto`, `ezsp`, `zrhp` | со следующей загрузки |
 
 ## Образ и sdkconfig
+<!-- source: #image-and-sdkconfig sha256:373bbc96f349 -->
 
 Цель `xtensa-esp32-espidf`, ESP-IDF v5.5.6, Xtensa Rust 1.97 (`esp`).
 
@@ -988,6 +1012,7 @@ python3 tools/make-otadata.py --seq 2 -o target/otadata-donglem-ota1.bin
 101,5 KB из 128 KB, DRAM `.data` + `.bss` 33,2 KB (bring-up 30,9 KB).
 
 ## Бюджет RAM (PSRAM 2 MB)
+<!-- source: #ram-budget-2-mb-psram sha256:fbfcae7b76fa -->
 
 **Внутренняя (побайтно адресуемая DRAM)**: оценка по измерению bring-up и
 образу (стеки потоков и внутренние выделения посчитаны по коду); `info`,
@@ -1029,6 +1054,7 @@ A-MPDU на приёме, статических буферов приёма Wi-
 | **Худший случай** | **≈ 1 440 из 2 048** |
 
 ## Первая прошивка лабораторного экземпляра (esprom, USB)
+<!-- source: #first-flash-of-the-lab-unit-esprom-usb sha256:9dd3d947aef4 -->
 
 Лабораторный экземпляр получает образы по USB, а не через веб-консоль:
 записываются только две области, обе пустые до первой прошивки (последующие
@@ -1091,6 +1117,7 @@ confirm` (он пишет блоки SONOFF обратно) или восста�
 из бэкапа: прошивка SONOFF на занятой области её отформатирует.
 
 ## Консоль (UART0, 115 200 8N1, порт CP2102N)
+<!-- source: #console-uart0-115-200-8n1-the-cp2102n-port sha256:181f0ac91235 -->
 
 | Команда | Что делает |
 |---|---|
@@ -1119,6 +1146,7 @@ confirm` (он пишет блоки SONOFF обратно) или восста�
 сохранённой сети (бэкенд хаба вызывает его в начале каждой сессии).
 
 ## Чего нет в этом образе, ограничения
+<!-- source: #not-in-this-image-limits sha256:af6b3d950a7b -->
 
 - **Бэкап/восстановление сети через EZSP**: экспорт и восстановление в ту же
   сеть, а также импорт той же сети в формате Zigbee2MQTT выполнялись на
@@ -1152,6 +1180,7 @@ confirm` (он пишет блоки SONOFF обратно) или восста�
 - Профиль стенда ESP32-S3 SuperMini + MG24 из ветки `donglem`.
 
 ## Чек-лист HIL (с подтверждения пользователя, после свежей проверки бэкапа)
+<!-- source: #hil-checklist-with-the-users-confirmation-after-a-fresh-backup-check sha256:8bd754605c9b -->
 
 Сделано на лабораторном экземпляре: 1 (занято 4 блока), 2 (старт сессии
 2,6 с), часть 3 про Wi-Fi, создание сети, подключение и интервью спящего

@@ -30,7 +30,9 @@ The rules **fail open**: a path no rule names runs every job. A rule only
 leaves out what a job provably does not read, and
 `tools/test_ci_changes.py` checks them against the workflows (every
 `tools/` and `firmware/` path a job names must select that job). Docs-only
-changes (`docs/`, `*.md`, `CHANGELOG.md`) run just the checks job.
+changes (`docs/`, `*.md`, `CHANGELOG.md`, the changelog fragments
+`changelog.d/`) run just the checks job, which also checks the fragments
+(`tools/changelog.py check`, [CONTRIBUTING.md](../CONTRIBUTING.md#changelog)).
 `api/` (the WebSocket schema the Home Assistant integration reads) runs
 the host Rust jobs, which compare it with the code, and the checks job's
 `tools/api_schema.py check`.

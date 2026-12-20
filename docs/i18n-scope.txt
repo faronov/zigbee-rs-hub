@@ -10,6 +10,7 @@ boards/README.md
 docs/index.md
 keys/README.md
 docs/TRANSLATING.md
+CONTRIBUTING.md
 
 # User guides: boards and gateways
 docs/hardware.md

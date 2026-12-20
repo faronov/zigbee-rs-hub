@@ -1,0 +1,108 @@
+**English** | [Русский](CONTRIBUTING.ru.md)
+
+# Contributing
+
+Several pull requests are usually open at once and merged one after the
+other. The files every change used to touch (the changelog, the
+translations' source stamps, fixed-length registries) are laid out so that
+independent pull requests change different lines and merge without
+conflicts. This page is how to keep it that way.
+
+## Pull request checklist
+
+- One topic per pull request; CI green (`gh pr checks <n>`).
+- A user-visible change has a changelog fragment
+  (`changelog.d/<slug>.md`, [Changelog](#changelog)). Do not edit
+  `CHANGELOG.md`: only the release pull request does.
+- Documentation comes in pairs: change `X.md`, update `X.ru.md` when you
+  can and stamp only the sections you translated
+  (`python3 tools/docs_i18n_check.py --stamp X.ru.md --only '#anchor'`,
+  [docs/TRANSLATING.md](docs/TRANSLATING.md#section-stamps)).
+- An entry added to a registry or list goes on its own line, at its sorted
+  place ([Registries and lists](#registries-and-lists)).
+- Tests for the changed behaviour; the WebSocket API 1.x stays compatible
+  ([docs/api.md](docs/api.md)).
+
+## Changelog
+
+Each pull request with a user-visible change adds its own file,
+`changelog.d/<slug>.md` (lowercase letters, digits, `-`, `_`, `.`; the
+branch name is a good slug). It holds one or more categories, each a
+`### <Category>` heading and its bullet list, written as `CHANGELOG.md`'s
+entries are:
+
+```markdown
+### Fixes
+
+- **The radio card shows the update again** (#123). What was wrong, what
+  the user sees now, and where the details are
+  ([docs/ncp-update.md](docs/ncp-update.md)).
+```
+
+- Categories: `New`, `Experimental`, `Changes`, `Fixes`,
+  `Known limitations`. The release's summary, Highlights, "Upgrading
+  from ..." and "Tested on hardware" are written in the release pull
+  request.
+- Links are relative to the repository root, as in `CHANGELOG.md`.
+- `python3 tools/changelog.py check` (CI) checks the fragments' format and
+  that `CHANGELOG.md` has no Unreleased section.
+- A later pull request may edit or delete a fragment that has not been
+  released yet (for a follow-up fix of the same change).
+
+The release pull request runs
+`python3 tools/changelog.py build --version X.Y.Z`: it writes
+`## X.Y.Z (date)` above the previous release with every fragment's entries
+under their category (the most recently added first) and deletes the
+fragments; `python3 tools/changelog.py preview --version X.Y.Z` shows the
+section without writing anything. The rest of a release is in
+[docs/building.md](docs/building.md#making-a-release).
+
+## Registries and lists
+
+Lists that most features add to are slices (`&[T]`, not `[T; N]`: two pull
+requests that each add an entry would both raise `N` and break the build
+together) with one entry per line, a trailing comma and sorted order, so
+two additions land at different lines:
+
+- `crates/hub-web/src/variant.rs` (`SECTIONS` and `Features::sections`,
+  whose length is `SECTIONS.len()`), `crates/hub-web/src/bundle.rs`
+  (`SOURCES`, `modules`), `crates/hub-web/src/lib.rs` (`MODULE_BUDGETS`);
+- `crates/hub-core/src/profile.rs` (`ALL`);
+- `crates/hub-app/tests/lite_retained.rs` (`BASELINE`);
+- `tools/ci-changes.py` (`NO_BUILD`, `RELEASE_INPUTS`) and the Python
+  test list of `.github/workflows/ci.yml`'s checks job;
+- `Cargo.toml`'s `members` and `default-members`, and the feature lists
+  that change most (`default`, `app`, `lite*` of the firmware crates and
+  hub-app).
+
+Do the same for a new list of this kind.
+
+## Merge conflicts
+
+What can still conflict, and how to resolve it:
+
+- **Changelog**: nothing, unless two fragments have the same name: rename
+  one.
+- **Translation stamps**: only when both pull requests changed the same
+  section. Take either side of the stamp, merge the text, then run
+  `python3 tools/docs_i18n_check.py --stamp X.ru.md --only '#anchor'` for
+  that section if the merged translation covers both changes (else leave
+  it stale: CI only warns).
+- **Registries and lists**: keep both entries, each at its sorted place.
+- **Generated files**: take the base branch's version, then regenerate:
+  `Cargo.lock` (any `cargo` command), the API schema
+  (`UPDATE_GOLDENS=1 cargo test -p hub-app --features advanced --lib
+  tests_api_schema`, then `python3 tools/api_schema.py generate`), the
+  board profiles (`cargo run --bin boardc -- gen`), `docs/compatibility.md`
+  (`python3 tools/passport.py --docs docs/compatibility.md`), golden
+  baselines (the test that owns them, with `UPDATE_GOLDENS=1`).
+- **Semantic conflicts** git cannot see: two pull requests that each raise
+  the API minor version (`API_VERSION`) or a size or memory baseline. The
+  second to merge rebases and raises it again.
+
+A branch from before this layout (an entry under `## Unreleased`, a stamp
+of the whole file on line 2 of an `X.ru.md`): take the base branch's
+`CHANGELOG.md` (`git checkout origin/main -- CHANGELOG.md`) and move the
+entry into `changelog.d/<slug>.md`; for each translation, take the base
+branch's side of the stamps, then run `--stamp X.ru.md --only` with the
+sections the branch translated.

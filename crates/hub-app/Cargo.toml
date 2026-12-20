@@ -34,7 +34,17 @@ sha2 = "0.10"
 base64 = "0.22"
 
 [features]
-default = ["ota-store", "zrhp", "remote-radio", "json-migration", "catalog-full", "catalog-fetch", "health-extras", "examples", "host-storage"]
+default = [
+    "catalog-fetch",
+    "catalog-full",
+    "examples",
+    "health-extras",
+    "host-storage",
+    "json-migration",
+    "ota-store",
+    "remote-radio",
+    "zrhp",
+]
 # The ZRHP backend (`hub-ncp`): `Backend::zrhp`, `App::start`, `App::start_with`.
 zrhp = ["dep:hub-ncp", "hub-link?/zrhp"]
 # The EZSP backend (`hub-ezsp`, EmberZNet NCPs): `Backend::ezsp`.

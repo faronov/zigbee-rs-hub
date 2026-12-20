@@ -1,6 +1,6 @@
 [package]
 name = "zigbee-rs-hub"
-version = "0.7.1"
+version = "0.7.2"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -57,7 +57,11 @@ name = "tcp_radio"
 required-features = ["sim"]
 
 [features]
-default = ["sim", "https", "matter"]
+default = [
+    "https",
+    "matter",
+    "sim",
+]
 # The Matter bridge (docs/matter-bridge.md): the hub's devices as bridged
 # endpoints of a Matter Aggregator, on the host's network (UDP 5540, mDNS
 # on 5353 beside the host's responder). On unless `matter = false`.

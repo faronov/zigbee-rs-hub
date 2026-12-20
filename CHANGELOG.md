@@ -6,19 +6,120 @@ section at the top of its GitHub release notes, above the generated
 install instructions and the list of merged pull requests. A pre-release
 `X.Y.Z-rc.N` uses its own section if there is one, else `X.Y.Z`'s.
 
-## Unreleased
+Changes not released yet are fragments in [changelog.d/](changelog.d/), one
+file per pull request; the release pull request assembles them into its
+section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
+
+## 0.7.2 (2026-12-19)
+
+The updater now updates over the air, the Dongle Max runs SONOFF's
+EmberZNet 9.1 at any of its line rates, the lite edition keeps about half
+the RAM per device it did, and the hub takes on more of a coordinator's
+duties towards devices. Images in this release: `tbr-hub` (Thread BR
+board, 4 MB and 8 MB), `zrh-pr2`, `zrh-pr2-matter`, `zrh-donglem`,
+`zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90`, `zrh-gw03`, the new
+`zrh-s3-mg21` (Egony S3-MG21, untested on hardware) and the Linux hub
+(`zigbee-rs-hub`), all at 0.7.2; the updater is `zrh-safeboot` 0.2.2.
+API 1.15 (1.12 in 0.7.1): every addition is optional, so older clients
+keep working. An update keeps all data.
+
+### Highlights
+
+- **The updater updates over the air.** Settings › Firmware › Upload
+  firmware file with the release's `zrh-safeboot-0.2.2-<board>.bin`: the
+  running hub checks the release's signature, verifies the whole file,
+  then writes it power-cut safe (an install record in `sb/j0`/`sb/j1`; the
+  whole updater image verified at every boot). No USB needed to leave the
+  keyless 0.1.x or the 0.2.0 updaters (details below).
+- **Thread BR board:** H2 radios with 2 MB of flash get the matching
+  zigbee-rs NCP image (`thread-br-h2-ncp-2mb`, NCP 0.1.11); a radio
+  firmware built for more flash than the radio has is reported as such.
+  *Permit join* on a hub without a network says why and what to do (no
+  more "ZRHP status 0x05"), and a fresh hub offers **Create network**.
+- **SONOFF Dongle Max:** EZSP 19 (EmberZNet 9.1); SONOFF's EmberZNet
+  9.1.0 offered online; the NCP's UART rate is found (115 200 to
+  921 600 Bd); the `files` claim takes SONOFF's staged MG24 update
+  (spill blocks in `ota_store`); the zigbee-rs NCP installed online and
+  the way back to EmberZNet (NV clear first, #373).
+- **IAS zones:** zones that wait to be enrolled (OSRAM SMART+ Motion
+  Sensor and other CentraLite designs) are enrolled first, unasked, and
+  stay on the network; zone IDs are stable and unique per hub.
+- **Coordinator duties:** Poll Control check-ins answered before queued
+  work; Tuya gateway and time requests answered once; reads of the hub's
+  Basic and Time attributes answered; no Default Response to broadcasts.
+- **Aqara/Xiaomi:** the vibration sensors (DJT11LM, DJT12LM) and the
+  cubes (MFKZQ01LM, CTP-R01) run their definitions; the Mi motion sensor
+  RTCGQ01LM shows motion without one; no more fake `jammed` lock.
+- **Memory:** the lite edition keeps about half the RAM per device it did
+  (5.7 → 2.9 KB on the ESP32 in the lite benchmark's mix: one copy of a
+  model's definitions, 8-byte entity values, smaller index keys); no-PSRAM hubs (HMG-01 Plus / UZG-01 design, GW90-TI, ZBBridge
+  Pro) no longer run out of heap on a ZNP backup, a long device list or a
+  network map. The constrained images have 52 to 70 KB more flash
+  headroom (no panic locations, no ESP-IDF error names).
+- **Devices:** **Force remove** while a removal waits for a sleepy device,
+  and `api <json>` on every board's console; a model ID in another case
+  finds its definition (as in Zigbee2MQTT); support coverage says which
+  devices generic support covers completely; battery scene switches are
+  buttons.
+- **Home Assistant** discovers the ESP hubs on the LAN
+  (`_zigbee-rs-hub._tcp`; not the ZB-GW03); use integration 0.13.0.
+- **Report a problem** from the web UI: a prefilled, sanitized GitHub
+  issue (bug report or device support).
+- **Linux hub:** the Matter bridge (experimental, on by default); on a
+  small flash (OpenWrt) switches for every automatic download, a
+  free-space check before each write, and an optional signed self-update.
+- **LilyGO T-ETH series:** board files and CI-built `zrh-teth` and
+  `zrh-tipoe` images (untested, not released).
+- **Fixes:** the radio card on the Thread BR board and the ZBBridge-PR2
+  (#379); the way back from the zigbee-rs NCP on the Dongle Max (#373,
+  #375); the first visit of Catalog and Settings (#374, #377); a refused
+  network formation no longer leaves a "restore needed" network; a
+  replaced network's imported devices go with it; TX power *Apply* with an
+  empty field; battery entities for sleepy devices that declare a DC
+  source; and more below.
+
+### Known issues
+
+- **Switching the radio firmware can drop sleepy end devices** (#376):
+  moving a radio between EmberZNet and the zigbee-rs NCP (the Dongle
+  Max's online switch, or a backup restored onto the other firmware) may
+  carry a sleepy end device over without its child entry; it is then no
+  longer heard and has to be paired again. Routers and mains-powered
+  devices are not affected. To be fixed in 0.7.3; until then, keep the
+  radio firmware you run if you have sleepy devices.
+
+### Upgrading from 0.7.x or 0.6.x
+
+- **Data:** an update keeps the network, the devices and the settings.
+- **The hub:** Settings › Firmware › Check online and Install, or Home
+  Assistant's update entity (integration 0.13.0 or later recommended).
+  The Dongle Max and the Linux hub update as before.
+- **The updater (0.2.1 or older → 0.2.2), optional but recommended:**
+  once the hub runs 0.7.2 and has confirmed it, Settings › Firmware ›
+  Upload firmware file with this release's
+  `zrh-safeboot-0.2.2-<board>.bin` for your board. It keeps settings,
+  network and devices; avoid cutting the power while it is written (a cut
+  leaves the updater `broken`: the hub keeps running and asks to install
+  it again). Updaters 0.1.x stay
+  keyless (`unchecked`) until replaced this way
+  ([docs/safeboot.md](docs/safeboot.md#updating-the-updater)).
+- **A HMG-01 Plus still on 0.5.0** (its interim table, no updater): one
+  USB install of this release without an erase, as for 0.7.1
+  ([docs/hmg01-plus.md](docs/hmg01-plus.md#from-050s-interim-table)).
+- **zigbee-rs NCP:** 0.1.11 is recommended (the Thread BR board's 2 MB H2
+  needs it).
+- **Catalogs:** mixed-case model IDs (IKEA's `TRADFRI …`) are matched with
+  a catalog built by this release's `zdefc`; installed catalogs keep
+  working.
 
 ### Changes
 
-- **A radio swap keeps a sleepy device that the old radio didn't list as
-  its child** (#376). An EmberZNet NCP's child table can lack a sleepy
-  device that still polls it. The backup then had the device without a
-  short address and not as a child, so the zigbee-rs NCP that took the
-  network over served none of its polls. Backups now take a missing short
-  address from the hub's device list. Where the coordinator is the only
-  parent a device can have (no router, and no device of unknown type, in
-  the hub's list or the radio's), the hub's end devices are written as the
-  coordinator's children, and the next radio serves their polls at once.
+- **Updater 0.2.2** (`zrh-safeboot-0.2.2-<board>.bin`): the updater of
+  this release, with its own version so a hub and Settings › Firmware can
+  tell it from 0.2.1: the Egony S3-MG21's build (its console on UART0),
+  the LilyGO T-ETH boards' builds (CI only), and an app slot's version
+  read with the shared bounded reader. It installs over the air through a
+  hub of this release (below), or with USB as before.
 - **Dongle Max: the way back from the zigbee-rs NCP starts with the NV
   clear again** (#373). The radio card told the zigbee-rs NCP by its
   firmware string, which on the ZRHP backend is the bare version, so
@@ -269,12 +370,10 @@ install instructions and the list of merged pull requests. A pre-release
 - **Hardware reports**: a GitHub issue form,
   [Hardware report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml),
   asks for the board, the hub and radio firmware versions, how it was
-  installed and what works; the README links it under "Report your
-  board".
-- **Broadcast reports and commands** no longer elicit a ZCL Default
-  Response from the hub. Unicast behavior is unchanged.
   installed and what works; the README links it under "Report a
   problem".
+- **Broadcast reports and commands** no longer elicit a ZCL Default
+  Response from the hub. Unicast behavior is unchanged.
 - **The radio firmware update picks the image for the radio's flash.**
   `ncp/update/status` `release_board` is the zigbee-rs NCP release board
   whose image fits the flash the NCP reports: on a Thread BR board whose
@@ -442,8 +541,15 @@ install instructions and the list of merged pull requests. A pre-release
   (`0x105` instead of `ESP_ERR_NOT_FOUND`, `-0x1` for `ESP_FAIL`), not as
   `UNKNOWN ERROR`. The 8 MB and 16 MB images keep the names. No change to
   the API.
+
 ### Fixes
 
+- **The radio card works again on ZRHP hubs with a radio update** (the
+  Thread BR board, the ZBBridge-PR2; #379, since 0.7.0):
+  `ncp/update/status` sends `online` there as a flag, which the page took
+  for the list of online images. The card's details and its "Restore
+  network" button never showed, and the progress didn't refresh during a
+  flash.
 - **First visit of Catalog and Settings** (#374, since 0.6.0): the tab
   named a function of its module before the module was loaded, so the
   first visit threw "dfTab is not defined" (and `mfLoad`, `rdLoad`) and

@@ -19,4 +19,4 @@
 # gateway's 16 sockets, not the lite's 10.
 CONFIG_LWIP_MAX_SOCKETS=16
 
-CONFIG_APP_PROJECT_VER="zrh-zbbp-0.7.1"
+CONFIG_APP_PROJECT_VER="zrh-zbbp-0.7.2"

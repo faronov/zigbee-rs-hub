@@ -51,7 +51,17 @@ default = []
 # The application's side: HTTP server with the web UI and the WebSocket
 # API, the log ring and SNTP, the catalog store on a flash region, the
 # hub's side of the safeboot layout's updater.
-app = ["dep:hub-app", "dep:hub-web", "dep:embedded-svc", "dep:serde_json", "dep:base64", "dep:zrh-espupdate", "dep:hub-update", "dep:hub-devices", "dep:hub-coord"]
+app = [
+    "dep:base64",
+    "dep:embedded-svc",
+    "dep:hub-app",
+    "dep:hub-coord",
+    "dep:hub-devices",
+    "dep:hub-update",
+    "dep:hub-web",
+    "dep:serde_json",
+    "dep:zrh-espupdate",
+]
 # The full catalog (hub-app `catalog-full`: bank slots and web tools in
 # `hubdata`) and the web tools' routes (`/zdefc/…`): the images whose
 # `hubdata` has them (the 8 MB S3, the gateways' `files` window).
