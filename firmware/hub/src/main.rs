@@ -714,7 +714,7 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
         led: board::SETUP_LED,
         set_wifi: net::configure,
         ethernet_only: None,
-        net: || serde_json::json!({"wifi": net::info()}),
+        net: || hub_devices::json!({"wifi": net::info()}),
     });
     // The H2's firmware through its ROM loader.
     app.add_hook(Box::new(ncpflash::NcpHook));

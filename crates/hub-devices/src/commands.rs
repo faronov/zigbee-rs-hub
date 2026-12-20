@@ -1,7 +1,8 @@
 //! Entity commands (spec 4.5, 14.3): HA service names and parameters →
 //! ZCL commands, attribute writes, Tuya DP writes or hub options.
 
-use serde_json::{Value as J, json};
+use crate::json;
+use serde_json::Value as J;
 
 use crate::device::{Device, InterviewStep, Millis};
 use crate::expr::{ExprCtx, Value};

@@ -40,7 +40,8 @@ use hub_ota::stream::{CHUNK as STREAM_CHUNK, Streams};
 use hub_ota::{Device, Policy, Server, Settings};
 use hub_store::{Gate, KvStore, kv};
 use log::{debug, info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use crate::jw::Jw;
 

@@ -772,8 +772,9 @@ eq(t({online:[{version:"9.1.0",fits:false},{version:"8.0.2"}]}),["8.0.2","9.1.0"
     /// The TI radio's image as the page streams it (run in Node when it is
     /// installed): an Intel HEX file's records (extended linear and segment
     /// addresses) at their addresses, 0xFF between them, up to the last
-    /// 8 KiB sector; a bad checksum or a file without its end record
-    /// refused; the CRC-32 the hub checks (zlib's).
+    /// 8 KiB sector; a CC2674P10's CCFG records (0x50000000) apart, its
+    /// image to the last 2 KiB sector; a bad checksum or a file without its
+    /// end record refused; the CRC-32 the hub checks (zlib's).
     #[test]
     fn ti_hex_files_become_the_flash_image() {
         let m = src("ui/tiup.html");
@@ -792,6 +793,11 @@ if(!err(bad).includes("bad record"))throw Error("a bad checksum taken: "+err(bad
 if(!err(t.split("\r\n").slice(0,4).join("\n")).includes("no end record"))throw Error("a file cut short taken");
 if(!err("hello").includes("not an Intel HEX"))throw Error("text taken");
 eq(tiCrc(new TextEncoder().encode("123456789")),0xCBF43926);
+// A CC2674P10's file: its CCFG records at 0x50000000 apart (124 bytes, 0xFF between), the main image to its 2 KiB sector.
+let x=tiHex([rec(4,0,[0,0]),rec(0,0,[0x00,0xE0,0x03,0x20]),rec(0,0x0FFE,[1,2]),rec(4,0,[0x50,0]),rec(0,0,[0xFD,0xFF,0x7C,0]),rec(0,0x28,[0xC5,0x0F,0xFE,0xC5]),rec(1,0,[])].join("\n"));
+eq([x.length,x[0x0FFF],x.ccfg.length,x.ccfg[2],x.ccfg[4],x.ccfg[0x28],x.ccfg[0x2B]],[0x1000,2,124,0x7C,255,0xC5,0xC5]);
+eq(tiHex(t).ccfg,undefined);
+if(!err([rec(4,0,[0x50,0]),rec(0,0x7C,[1]),rec(1,0,[])].join("\n")).includes("past its 124"))throw Error("CCFG data past the CCFG taken");
 "#
         );
         assert!(node(&js, ""), "TI HEX images");

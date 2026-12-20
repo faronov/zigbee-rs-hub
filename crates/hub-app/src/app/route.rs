@@ -36,6 +36,8 @@ const OPTIONAL_SERVICES: &[(&str, &str)] = &[
     ("ncp/", "this hub has no NCP firmware updater"),
     #[cfg(not(feature = "ota"))]
     ("ota/", "Zigbee device OTA is not in this firmware build"),
+    #[cfg(feature = "no-ias-ace")]
+    ("alarm/", "the alarm panel is not in this firmware build (zrh-gw03)"),
 ];
 
 /// The `unsupported` result of a request for an optional service this
@@ -163,7 +165,7 @@ impl Runner {
                 if let Some(ieee) = device.strip_prefix("zb:").and_then(|h| u64::from_str_radix(h, 16).ok()) {
                     self.removed.add(ieee);
                 }
-                serde_json::json!({"status": "removed"})
+                hub_devices::json!({"status": "removed"})
             })
         };
         Some(match r {
@@ -231,7 +233,7 @@ impl Runner {
         let app_facts = || {
             let a = status.lock().unwrap().clone();
             #[cfg_attr(not(feature = "cold-data"), allow(unused_mut))]
-            let mut v = serde_json::json!({
+            let mut v = hub_devices::json!({
                 "devices": a.devices,
                 "sessions": sessions,
                 "restored": a.restored,
@@ -258,7 +260,7 @@ impl Runner {
             // in RAM, the cache, the records read back.
             #[cfg(feature = "cold-data")]
             if let Some(k) = a.knowledge {
-                v["knowledge"] = serde_json::json!({
+                v["knowledge"] = hub_devices::json!({
                     "in_ram": k.resident, "cache": k.cache, "loads": k.loads, "reads": k.reads,
                     "failed": k.failed, "evictions": k.evictions,
                 });
@@ -472,7 +474,7 @@ impl Runner {
                 self.link_request = Some((sid, id));
                 // The asking page knows the hub waits for its request (not
                 // another client's) before it says to hold the button.
-                self.send_owned(sid, serde_json::json!({"type": "link_waiting", "id": id, "left_s": left_ms / 1000}).to_string());
+                self.send_owned(sid, hub_devices::json!({"type": "link_waiting", "id": id, "left_s": left_ms / 1000}).to_string());
             }
             Start::Busy => {
                 let e = hub_devices::hub::ApiError::new("busy", "this connection waits for the hub's button already");
@@ -500,7 +502,7 @@ impl Runner {
         let r = match outcome {
             Outcome::Granted => {
                 warn!("api: the API token given to session {s} (the hub's button)");
-                Ok(serde_json::json!({"token": self.api.token()}))
+                Ok(hub_devices::json!({"token": self.api.token()}))
             }
             Outcome::TimedOut => Err(hub_devices::hub::ApiError::new("timeout", "nobody held the hub's button in time: ask again")),
             Outcome::Voided => {

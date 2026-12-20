@@ -486,7 +486,7 @@ pub fn run(
         // requester's `job_result`, would overrun a session's send budget).
         // One too large to keep went to the requester alone.
         if kept && kind == TOPOLOGY {
-            out(JobOut::Event(serde_json::json!({"topic": "topology_updated", "job": job})));
+            out(JobOut::Event(hub_devices::json!({"topic": "topology_updated", "job": job})));
         }
         out(JobOut::Event(ev.map_or(J::Null, |t| jv(&t))));
     });

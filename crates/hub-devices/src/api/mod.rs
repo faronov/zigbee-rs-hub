@@ -8,8 +8,9 @@
 pub mod messages;
 mod snapshot;
 
+use crate::json;
 use base64::Engine as _;
-use serde_json::{Value as J, json};
+use serde_json::Value as J;
 
 use crate::device::{DeviceKind, Millis};
 use crate::hub::control::GpRemoved;
@@ -841,6 +842,40 @@ impl ApiServer {
                 hub.entity_reporting(uid.as_deref(), device.as_deref(), read, now)?
             }
             R::ReportingDefaultsGet => hub.reporting_defaults().record(),
+            #[cfg(not(feature = "no-ias-ace"))]
+            R::AlarmGet => hub.alarm_panel().record(now),
+            #[cfg(not(feature = "no-ias-ace"))]
+            R::AlarmSet { state, code } => hub.alarm_set(&state, code.as_deref(), now)?,
+            #[cfg(not(feature = "no-ias-ace"))]
+            R::AlarmConfig {
+                enabled,
+                code,
+                arm_requires_code,
+                exit_delay_s,
+                entry_delay_s,
+            } => {
+                let mut v = serde_json::Map::new();
+                if let Some(c) = code {
+                    v.insert("code".into(), c);
+                }
+                for (k, x) in [
+                    ("enabled", enabled),
+                    ("arm_requires_code", arm_requires_code),
+                ] {
+                    if let Some(x) = x {
+                        v.insert(k.into(), x.into());
+                    }
+                }
+                for (k, x) in [
+                    ("exit_delay_s", exit_delay_s),
+                    ("entry_delay_s", entry_delay_s),
+                ] {
+                    if let Some(x) = x {
+                        v.insert(k.into(), x.into());
+                    }
+                }
+                hub.alarm_config(&J::Object(v), now)?
+            }
             R::ReportingDefaultsSet { defaults } => hub.set_reporting_defaults(&defaults, now)?,
             R::DefinitionsValidate { cbor } => Self::validate(hub, &b64(&cbor)?),
             R::DefinitionsUpload {

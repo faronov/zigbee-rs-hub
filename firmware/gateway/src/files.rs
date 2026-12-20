@@ -51,7 +51,8 @@ use hub_devices::hub::ApiError;
 use hub_store::files::{BootAction, CAPACITY, CLAIM_RECORD, Claimed, CopyState, FilesError, FilesRegion, Need, Restored, SLOTS, ScanMethod, Status};
 use hub_store::{Flash, Gated, Joined, WriteGate};
 use log::{error, info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 use zrh_espapp::flash::Region;
 
 use crate::settings;

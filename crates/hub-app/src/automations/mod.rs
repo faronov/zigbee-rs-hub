@@ -24,7 +24,8 @@ use std::collections::VecDeque;
 use hub_devices::device::{Millis, ts};
 use hub_devices::hub::{ApiError, HubEvent};
 use log::warn;
-use serde_json::{Map, Value as J, json};
+use hub_devices::json;
+use serde_json::{Map, Value as J};
 
 use cron::Local;
 use rule::{Action, Body, Cond, MAX_RULES, Mode, Op, Rule, StateRef, Trigger};

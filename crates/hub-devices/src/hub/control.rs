@@ -654,7 +654,7 @@ fn codes_only_error(e: CoordError) -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::network_not_up;
-    use serde_json::json;
+    use crate::json;
 
     #[test]
     fn network_not_up_names_the_reason() {

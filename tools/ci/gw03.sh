@@ -44,7 +44,8 @@ step_check_size() {
   elf=target/xtensa-esp32-espidf/release/zrh-gw03
   syms=$("$nm" -C "$elf")
   for s in mbedtls_ssl_handshake esp_mqtt_client_init esp_psram_init 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' \
-           'hub_znp::' 'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::'; do
+           'hub_znp::' 'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::' \
+           'hub_devices::hub::ace::'; do
     if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-gw03"; exit 1; fi
   done
   # The EFR32's streamed flasher (geckoflash: the sealed-GBL check, the pinned images' SHA-256 and the Gecko

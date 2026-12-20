@@ -11,7 +11,11 @@
 //! `docs/zbbridge-pro.md`) and, field-tested, the AVATTO GW90-TI (the HMG-01
 //! Plus's wiring on 16 MB, no usable PSRAM: `lite-znp` with `catalog-full`
 //! and `ota-store` on its 16 MB safeboot table, `firmware/gw90`,
-//! `docs/avatto-gw90.md`). The Thread BR board
+//! `docs/avatto-gw90.md`) and, untested, the SONOFF Dongle Max CC2674P10
+//! (Dongle-MP10: ESP32-S3R8 with 8 MB octal PSRAM, a CC2674P10 on Z-Stack,
+//! the WCH CH390 SPI Ethernet; `znp` and `ti-bsl` with `eth-ch390` on the
+//! 16 MB safeboot table, `firmware/mp10`, `docs/sonoff-dongle-mp10.md`).
+//! The Thread BR board
 //! keeps its own firmware (`firmware/hub`); what both need from ESP-IDF
 //! for the hub application is shared (`firmware/espapp`).
 //!
@@ -85,6 +89,10 @@ pub mod console;
 pub mod entropy;
 pub mod esp;
 #[cfg(esp32)]
+pub mod eth;
+// The S3 boards' SPI Ethernet under the same name (one Ethernet per image).
+#[cfg(all(not(esp32), feature = "eth-ch390"))]
+#[path = "eth_ch390.rs"]
 pub mod eth;
 #[cfg(feature = "ezsp-backend")]
 pub mod ezsp;
@@ -308,6 +316,8 @@ fn start(profile: &'static BoardProfile) {
                     p.pins.gpio0,
                     p.pins.gpio17,
                 ),
+                #[cfg(all(not(esp32), feature = "eth-ch390"))]
+                eth: eth::EthParts::from_profile(&board.ethernet),
             },
             move |up| on_network(up, app_allowed),
             move || on_setup_ap(app_allowed),

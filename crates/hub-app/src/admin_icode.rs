@@ -12,7 +12,8 @@ use hub_coord::install_code::{self, IcError, Secret};
 use hub_coord::{BackendKind, Capabilities, CoordError, Kind, NetState, NetworkAdmin};
 use hub_devices::api::SessionId;
 use hub_devices::hub::ApiError;
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use super::{Admin, Ctx, Head, Reply, bad, frame, ncp_error, num, text};
 

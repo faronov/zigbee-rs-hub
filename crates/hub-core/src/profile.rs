@@ -21,6 +21,7 @@
 //! | [`T_ETH_ELITE`] (untested, no image) | ESP32-S3-WROOM-1 | an external CC2652 module (ZNP) on the 40-pin header | W5500 SPI Ethernet without a reset line (not driven), PoE, Wi-Fi | UART0 (header) | 16 MB / 8 MB octal |
 //! | [`T_INTERNET_POE`] (untested) | ESP32-WROOM-32E | an external CC2652 module (ZNP; XZG's LilyZig wiring) | LAN8720 RMII Ethernet (PoE), Wi-Fi | UART0 (download header) | 4 MB / none (lite edition's `zrh-tipoe`, built in CI, not released) |
 //! | [`T_POE_PRO`], [`T_INTERNET_COM`] (untested, no image) | ESP32-WROVER(-E) | an external CC2652 module (ZNP) on the TFT / TF lines | LAN8720 RMII Ethernet, its clock out on GPIO0 (PoE on the T-POE-Pro), Wi-Fi | UART0 | 16 MB / 8 MB quad |
+//! | [`DONGLE_MP10`] (untested) | ESP32-S3R8 | CC2674P10 (Z-Stack ZNP) | WCH CH390 SPI Ethernet (PoE), Wi-Fi | USB-Serial-JTAG (the USB-C port) | 16 MB / 8 MB octal (`zrh-mp10`) |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
 //! still uses those constants directly). SONOFF Dongle Max (Dongle-M): the
@@ -101,7 +102,16 @@
 //! radio, and each external CC2652's wiring is the hub's recommendation
 //! (header pins clear of Ethernet, PSRAM, the TF card, the LEDs and
 //! buttons, reset and BSL off the strapping pins; the T-Internet-POE's is
-//! XZG's LilyZig wiring; docs/lilygo-t-eth.md). Not run on a unit.
+//! XZG's LilyZig wiring; docs/lilygo-t-eth.md). Not run on a unit. SONOFF
+//! Dongle Max CC2674P10 (Dongle-MP10): the GPIO table and the ESPHome
+//! configurations of SONOFF's guide "Running ESPHome firmware on
+//! Dongle-MP10" (dongle.sonoff.tech: the radio's UART RX 18 / TX 17 at
+//! 115 200, reset 21 and bootloader 16 both active low, the RGB LED on
+//! 10/11/12, the button on GPIO0, the CH390 on SPI with MOSI 41, MISO 39,
+//! CS 2, CLK 42 and its interrupt on 38) and SONOFF's stock image 2.0.0
+//! (its partition table and image headers: 16 MB, DIO 80 MHz) and ZNP
+//! build for the board (the CCFG's backdoor: DIO_15 active low;
+//! docs/sonoff-dongle-mp10.md). Not run on a unit.
 
 use core::fmt;
 
@@ -191,6 +201,20 @@ pub enum NcpChip {
     Efr32Mg21,
     /// TI CC2652P/P7 (Z-Stack ZNP).
     Cc2652,
+    /// TI CC2674P10 (Z-Stack ZNP; a CC13x4/CC26x4: its ROM bootloader's
+    /// memory map is another, `tibsl::Family::Cc26x4`).
+    Cc2674,
+}
+
+impl NcpChip {
+    /// A TI radio's family (`None`: not a TI radio).
+    pub const fn ti_family(self) -> Option<crate::tibsl::Family> {
+        match self {
+            NcpChip::Cc2652 => Some(crate::tibsl::Family::Cc26x2),
+            NcpChip::Cc2674 => Some(crate::tibsl::Family::Cc26x4),
+            NcpChip::Esp32H2 | NcpChip::Efr32Mg24 | NcpChip::Efr32Mg21 => None,
+        }
+    }
 }
 
 /// A host output driving a line of the board.
@@ -484,6 +508,24 @@ pub enum Ethernet {
         /// Pins.
         pins: [u8; 5],
     },
+    /// WCH CH390 (MAC and PHY) on SPI, its reset not wired to the host (the
+    /// SONOFF Dongle-MP10): SCLK, MOSI, MISO, CS, INT. Driven by the
+    /// gateway firmware with the feature `eth-ch390` (`zrh-mp10`).
+    Ch390 {
+        /// Pins.
+        pins: [u8; 5],
+    },
+}
+
+impl Ethernet {
+    /// The SPI Ethernet's pins (SCLK, MOSI, MISO, CS, INT), if it is one.
+    pub const fn spi_pins(&self) -> Option<[u8; 5]> {
+        match *self {
+            Ethernet::W5500 { pins: [sclk, mosi, miso, cs, int, _] } => Some([sclk, mosi, miso, cs, int]),
+            Ethernet::W5500NoReset { pins } | Ethernet::Ch390 { pins } => Some(pins),
+            Ethernet::None | Ethernet::Rmii { .. } => None,
+        }
+    }
 }
 
 /// ESP-IDF's eFuse package id of the ESP32-D0WDR2-V3
@@ -568,6 +610,9 @@ pub enum Console {
     Uart0,
     /// TinyUSB CDC-ACM 1 (the Thread BR firmware's console).
     TinyUsbCdc,
+    /// The ESP32-S3's USB-Serial-JTAG (its USB D-/D+ on GPIO19/20): the
+    /// board's only USB port (the SONOFF Dongle-MP10), the ROM loader's too.
+    UsbSerialJtag,
 }
 
 /// Partition table a board's firmware runs with.
@@ -662,7 +707,7 @@ const MIB: u32 = 1024 * 1024;
 
 // The board constants (THREAD_BR, DONGLE_M, SLZB_06M, SLZB_06MG24,
 // SLZB_06P7, SLZB_06_CC2652P, HMG01_PLUS, ZBBRIDGE_PRO, AVATTO_GW90,
-// ZBBRIDGE_PR2, ZB_GW03, S3_MG21), generated from the board
+// ZBBRIDGE_PR2, ZB_GW03, S3_MG21, DONGLE_MP10, …), generated from the board
 // registry: boards/boards/*.toml, `cargo run --bin boardc -- gen` (RFC 0001;
 // CI fails when the file is stale). Each board file carries the sources and
 // the reasons behind its pins.
@@ -674,6 +719,7 @@ include!("generated/profiles.rs");
 pub const ALL: &[&BoardProfile] = &[
     &AVATTO_GW90,
     &DONGLE_M,
+    &DONGLE_MP10,
     &HMG01_PLUS,
     &S3_MG21,
     &SLZB_06M,
@@ -831,7 +877,7 @@ impl BoardProfile {
                     f(p, !matches!(i, 2 | 4));
                 }
             }
-            Ethernet::W5500NoReset { pins } => {
+            Ethernet::W5500NoReset { pins } | Ethernet::Ch390 { pins } => {
                 for (i, p) in pins.into_iter().enumerate() {
                     f(p, !matches!(i, 2 | 4));
                 }
@@ -911,7 +957,7 @@ impl BoardProfile {
         let mut issue = None;
         // The console's pins: the S3's USB D-/D+, or UART0 TX/RX. An
         // override that took them would leave no console to undo it.
-        let usb = self.host == HostChip::Esp32S3 && self.console == Console::TinyUsbCdc;
+        let usb = self.host == HostChip::Esp32S3 && matches!(self.console, Console::TinyUsbCdc | Console::UsbSerialJtag);
         let uart0 = self.console == Console::Uart0;
         self.pins(|g, out| {
             if issue.is_some() {

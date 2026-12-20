@@ -208,7 +208,7 @@ impl Backend {
 /// quarantined, the compactions deferred and the wear since the start (RAM
 /// counters).
 pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::Value {
-    let mut v = serde_json::json!({
+    let mut v = hub_devices::json!({
         "volatile": volatile,
         "journal_sectors": j.sectors,
         "journal_live_sectors": j.live_sectors,

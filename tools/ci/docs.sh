@@ -82,4 +82,8 @@ step_esp_json_reader() {
   if grep -rnE 'serde_json::(\{[^}]*)?\b(from_str|from_reader)\b' firmware/espapp/src firmware/hub/src firmware/gateway/src firmware/donglem/src firmware/slzb06/src; then exit 1; fi
 }
 
+step_esp_json_builder() {
+  if grep -rnE 'serde_json::(\{[^}]*)?\bjson\b' firmware/espapp/src firmware/hub/src firmware/gateway/src firmware/donglem/src firmware/slzb06/src; then exit 1; fi
+}
+
 ci_main "$@"

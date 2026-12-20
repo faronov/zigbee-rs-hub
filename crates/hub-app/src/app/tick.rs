@@ -141,7 +141,7 @@ impl Runner {
     pub(super) fn note_unsaved(&mut self) {
         for (id, on) in self.registry.take_unsaved() {
             if self.engine.set_warning(&id, hub_devices::persist::NOT_SAVED, on) && on {
-                self.engine.network_event(serde_json::json!({"topic": "store_refused", "device": id}));
+                self.engine.network_event(hub_devices::json!({"topic": "store_refused", "device": id}));
             }
         }
     }
@@ -157,7 +157,7 @@ impl Runner {
         if was == Some(state) || (was.is_none() && state == "ok") {
             return;
         }
-        let mut ev = serde_json::json!({"topic": "store", "state": state, "fill_pct": j.fill_pct()});
+        let mut ev = hub_devices::json!({"topic": "store", "state": state, "fill_pct": j.fill_pct()});
         if let Some(e) = j.unavailable {
             warn!("host store unavailable ({e}): RAM only, what is paired now is lost at the next restart");
             ev["error"] = e.into();

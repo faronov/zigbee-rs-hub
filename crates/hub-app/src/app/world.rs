@@ -89,7 +89,7 @@ impl World for AppWorld<'_> {
         command: &str,
         params: &serde_json::Value,
     ) -> Result<(u64, &'static str), hub_devices::hub::ApiError> {
-        let req = serde_json::json!({"type": "entities/command", "uid": uid, "command": command, "params": params});
+        let req = hub_devices::json!({"type": "entities/command", "uid": uid, "command": command, "params": params});
         match self.call(req) {
             (id, None) => Ok((id, "pending")),
             (id, Some(Ok(r))) => Ok((id, if r["status"] == "queued" { "queued" } else { "ok" })),

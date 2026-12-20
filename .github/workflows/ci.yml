@@ -39,6 +39,7 @@ jobs:
       gw90: ${{ steps.select.outputs.gw90 }}
       gw03: ${{ steps.select.outputs.gw03 }}
       s3mg21: ${{ steps.select.outputs.s3mg21 }}
+      mp10: ${{ steps.select.outputs.mp10 }}
       teth: ${{ steps.select.outputs.teth }}
       s31hub: ${{ steps.select.outputs.s31hub }}
     steps:
@@ -123,6 +124,8 @@ jobs:
         run: tools/ci/docs.sh setup-ap-dns
       - name: The ESP-only crates read JSON with serde_json::from_slice only (no second reader)
         run: tools/ci/docs.sh esp-json-reader
+      - name: The ESP-only crates build JSON with hub_devices::json! (out-of-line members), not serde_json::json!
+        run: tools/ci/docs.sh esp-json-builder
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)
@@ -140,7 +143,7 @@ jobs:
       - run: tools/ci/hub-devices.sh clippy-hub-devices-nodefault
       - run: tools/ci/hub-devices.sh clippy-hub-devices-cold-data
       - run: tools/ci/hub-devices.sh clippy-hub-vecmap
-      - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader)
+      - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader) and builds it with hub_devices::json!
         run: tools/ci/hub-devices.sh firmware-json-reader
       - run: tools/ci/hub-devices.sh test-hub-vecmap
       - run: tools/ci/hub-devices.sh test-hub-devices
@@ -149,6 +152,7 @@ jobs:
       - run: tools/ci/hub-devices.sh test-hub-devices-cold-data-no-lumi-motion
       - name: Engine, EZSP backend and app tests with derived Debug shallow (as zrh-gw03)
         run: tools/ci/hub-devices.sh test-fmt-debug-shallow
+      - run: tools/ci/hub-devices.sh test-hub-app-no-ias-ace
       - run: tools/ci/hub-devices.sh test-hub-app-nodefault-zrhp
       - run: tools/ci/hub-devices.sh test-hub-app-lite
       - run: tools/ci/hub-devices.sh test-hub-app-cold-stress
@@ -1060,6 +1064,68 @@ jobs:
             target/zrh-s3-mg21-size.txt
             target/zrh-s3-mg21.elf
 
+  mp10:
+    name: zrh-mp10 and its updater (the gateway firmware on ZNP for the SONOFF Dongle-MP10's ESP32-S3, 16 MB + 8 MB octal PSRAM, CH390 Ethernet; untested board profile)
+    needs: changes
+    if: needs.changes.outputs.mp10 == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+    steps:
+      - uses: actions/checkout@v4
+      - name: ccache
+        # As the pr2 job: a runner image without ccache builds through a pass-through one.
+        run: |
+          sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; } || {
+            echo "::warning::ccache is not installable on this runner: building without it"
+            printf '#!/bin/sh\ncase "$1" in -*) echo "ccache: not installed (pass-through)"; exit 0;; esac\nexec "$@"\n' | sudo tee /usr/local/bin/ccache >/dev/null
+            sudo chmod +x /usr/local/bin/ccache
+          }
+      - uses: ./.github/actions/xtensa-toolchain
+        with:
+          default: true
+          version: "1.97.0.0"
+      - name: Restore ESP-IDF and its tools
+        uses: ./.github/actions/esp-idf-cache
+        with:
+          mode: restore
+      - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Rust atomics without S32C1I (firmware/mp10/.cargo/config.toml removes the feature)
+        run: tools/ci/mp10.sh s32c1i-flag
+      - name: Build zrh-mp10
+        run: tools/ci/mp10.sh build
+      - name: Build its updater (zrh-safeboot for the Dongle-MP10, the 16 MB table's factory slot)
+        run: tools/ci/mp10.sh build-updater
+      - name: No S32C1I compare-and-set in its Rust code
+        run: tools/ci/mp10.sh s32c1i
+      - name: Stacks (the main task, the hub's start thread with the ZNP coordinator's start, the app thread, the ZNP worker, the network thread with the CH390's start, the HTTP server, the radio's flasher)
+        run: tools/ci/mp10.sh stacks
+      - name: Check and size zrh-mp10 and its updater
+        run: tools/ci/mp10.sh check-size
+      - name: Release images of the SONOFF Dongle-MP10 (dry run)
+        run: tools/ci/mp10.sh release-images
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-mp10
+          path: target/size/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mp10-firmware
+          path: |
+            target/sdkconfig/
+            target/release-dryrun-mp10/
+            target/zrh-mp10-size.txt
+            target/zrh-mp10.elf
+
   pr2:
     name: zrh-pr2 and its updater (tbr-hub for the SONOFF ZBBridge-PR2's ESP32-S3, 16 MB, octal PSRAM, on the 16 MB safeboot table)
     needs: changes
@@ -1127,7 +1193,7 @@ jobs:
   # issue "main is failing: CI"; the next green run closes it.
   main-report:
     name: Report main's result (an issue while it fails)
-    needs: [changes, host, docs, hub-devices, miri, hub-app-ezsp, hub-app-znp, zrhp-skew, linux, linux-cross, zdef, zdef-nostd, zdefc-wasm, firmware, s31hub, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, teth, pr2]
+    needs: [changes, host, docs, hub-devices, miri, hub-app-ezsp, hub-app-znp, zrhp-skew, linux, linux-cross, zdef, zdef-nostd, zdefc-wasm, firmware, s31hub, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, mp10, teth, pr2]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
@@ -1149,7 +1215,7 @@ jobs:
   # request from this repository also one comment, updated on each run.
   size-summary:
     name: Firmware size against the base (job summary, pull request comment)
-    needs: [changes, firmware, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, teth, pr2]
+    needs: [changes, firmware, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, mp10, teth, pr2]
     # When this run builds an image (a skipped image job leaves its image out).
     if: >-
       ${{ !cancelled() && (
@@ -1162,6 +1228,7 @@ jobs:
       needs.changes.outputs.gw90 == 'true' ||
       needs.changes.outputs.gw03 == 'true' ||
       needs.changes.outputs.s3mg21 == 'true' ||
+      needs.changes.outputs.mp10 == 'true' ||
       needs.changes.outputs.teth == 'true') }}
     runs-on: ubuntu-latest
     permissions:
