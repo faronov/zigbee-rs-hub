@@ -1,0 +1,30 @@
+[package]
+name = "zrh-ch390"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub's WCH CH390 SPI Ethernet for ESP-IDF (the SONOFF Dongle-MP10): Espressif's CH390 driver (firmware/components/ch390, vendored) on SPI2, attached to a DHCP client netif; shared by the gateway firmware (feature eth-ch390) and the updater (board-mp10)"
+publish = false
+
+[lib]
+name = "zrh_ch390"
+harness = false
+test = false
+doctest = false
+
+[dependencies]
+# All firmware crates pin the same version (firmware/espapp/Cargo.toml).
+esp-idf-svc = "=0.54.2"
+log = "0.4"
+
+[build-dependencies]
+embuild = "0.33"
+
+# The driver as a local ESP-IDF component, built by every crate that
+# depends on this one directly (esp-idf-sys reads the root crate's direct
+# dependencies' metadata): firmware/mp10 and firmware/safeboot. No bindings:
+# its two constructors and its configuration are declared in src/lib.rs.
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["../components/ch390"]

@@ -181,14 +181,28 @@ pub fn route(console: Console) {
     }
 }
 
-/// Install the console driver and route stdout through it.
+/// Install the console driver and route stdout through it: UART0's, or
+/// the ESP32-S3's USB-Serial-JTAG (the SONOFF Dongle-MP10's only USB port;
+/// the image's ESP-IDF console is on it, `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`).
 pub fn init(console: Console) {
     let _ = PORT.set(console);
-    if console == Console::Uart0 {
-        unsafe {
+    match console {
+        Console::Uart0 => unsafe {
             sys::uart_driver_install(0, 512, 0, 0, core::ptr::null_mut(), 0);
             sys::uart_vfs_dev_use_driver(0);
-        }
+        },
+        #[cfg(esp_idf_esp_console_usb_serial_jtag)]
+        Console::UsbSerialJtag => unsafe {
+            let mut cfg = sys::usb_serial_jtag_driver_config_t { tx_buffer_size: 1024, rx_buffer_size: 512 };
+            if sys::usb_serial_jtag_driver_install(&mut cfg) == sys::ESP_OK {
+                sys::esp_vfs_usb_serial_jtag_use_driver();
+            } else {
+                log::warn!("console: no USB-Serial-JTAG driver: no console input");
+            }
+        },
+        #[cfg(not(esp_idf_esp_console_usb_serial_jtag))]
+        Console::UsbSerialJtag => log::warn!("console: USB-Serial-JTAG is not this image's ESP-IDF console: no console input"),
+        Console::TinyUsbCdc => {}
     }
 }
 
@@ -504,6 +518,8 @@ pub(crate) fn reply(s: &str) {
 fn read_byte(b: &mut [u8; 1]) -> bool {
     match PORT.get() {
         Some(Console::Uart0) => unsafe { sys::uart_read_bytes(0, b.as_mut_ptr().cast(), 1, 1000) == 1 },
+        #[cfg(esp_idf_esp_console_usb_serial_jtag)]
+        Some(Console::UsbSerialJtag) => unsafe { sys::usb_serial_jtag_read_bytes(b.as_mut_ptr().cast(), 1, 1000) == 1 },
         _ => {
             std::thread::sleep(Duration::from_secs(1));
             false
@@ -533,9 +549,17 @@ fn improv_send(ty: u8, data: &[u8]) {
 }
 
 fn improv_raw(b: &[u8]) {
-    if PORT.get() == Some(&Console::Uart0) {
-        let _ = std::io::stdout().flush();
-        unsafe { sys::uart_write_bytes(0, b.as_ptr().cast(), b.len()) };
+    match PORT.get() {
+        Some(Console::Uart0) => {
+            let _ = std::io::stdout().flush();
+            unsafe { sys::uart_write_bytes(0, b.as_ptr().cast(), b.len()) };
+        }
+        #[cfg(esp_idf_esp_console_usb_serial_jtag)]
+        Some(Console::UsbSerialJtag) => {
+            let _ = std::io::stdout().flush();
+            unsafe { sys::usb_serial_jtag_write_bytes(b.as_ptr().cast(), b.len(), 100) };
+        }
+        _ => {}
     }
 }
 

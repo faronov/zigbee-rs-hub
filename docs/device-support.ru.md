@@ -1044,7 +1044,7 @@ Zigbee OTA-сервер хаба (кластер 0x0019); поведение —
 `block_data`, `upload/*`, `store/format`, `devices/*`, `start`, `abort`.
 
 ### 14.12 Прошивка хаба и его NCP
-<!-- source: #1412-firmware-of-the-hub-and-of-its-ncp sha256:64fbb512c297 -->
+<!-- source: #1412-firmware-of-the-hub-and-of-its-ncp sha256:5735293c4b53 -->
 
 Функции обслуживания `firmware` (сам хаб: через программу обновления
 safeboot или второй слот) и `ncp_update` (его NCP); одно обновление за
@@ -1054,6 +1054,11 @@ safeboot или второй слот) и `ncp_update` (его NCP); одно о
 [safeboot.md](safeboot.ru.md#обновление-updater)),
 `ncp/update/begin|chunk|end|abort|start|restore`, `ncp/backend/set`.
 Подписи и утверждения релизов — [release-signing.md](release-signing.ru.md).
+Радио CC13x4/CC26x4 (CC2674P10 донгла SONOFF Dongle-MP10): `ncp/update/status`
+сообщает `family: "cc26x4"` (на платах с CC2652 — `"cc26x2"`); образ — файл
+Intel HEX, CCFG на 124 байта по 0x50000000 передаётся в `begin` (`ccfg`) и
+записывается последним, после проверки CRC32 основного образа
+([sonoff-dongle-mp10.md](sonoff-dongle-mp10.ru.md)).
 
 ### 14.13 Мост Matter (в разработке)
 <!-- source: #1413-matter-bridge-development sha256:82e9f20fb044 -->

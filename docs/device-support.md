@@ -4186,6 +4186,24 @@ restore; `update.phase` `interrupted` after a restart mid-flash). The NCP
 health watchdog leaves the radio alone while the job runs and during the
 restore. `ncp update` on the console prints the last update.
 
+**A CC13x4/CC26x4 radio** (the SONOFF Dongle-MP10's CC2674P10, `zrh-mp10`;
+untested on hardware, docs/sonoff-dongle-mp10.md; additive):
+`ncp/update/status` says `family: "cc26x4"` (`"cc26x2"` on the boards
+above) and `chip` `CC13x4/CC26x4`. Its CCFG (124 bytes) is in a sector of
+its own at 0x50000000, so its image is an Intel HEX file: `begin`'s `size`
+is the main flash's bytes from 0 (whole 2 KiB sectors, at most the chip's
+1 MiB), `crc32`/`sha256` theirs, `ccfg` the 124 bytes at 0x50000000 (hex;
+its length tells the family: an 88-byte CCFG on this board, or a 124-byte
+one on a CC2652 board, is refused as an image for another radio). The
+checks read that CCFG's own offsets (`BL_CONFIG` 0x28, `IMAGE_VALID_CONF`
+0x40, the write protection at 0x44 and `ERASE_CONF_1`); the job checks
+the chip (wafer ID 0xBB78, its flash at least `size`, the CCFG sector not
+write-protected), erases the main bank (`BANK_ERASE`) instead of the
+sectors, writes every chunk at once, and at `end` compares the CRC32 of
+the main image, then erases the CCFG's sector, writes the CCFG and
+compares its CRC32. Until then the old CCFG keeps the bootloader behind
+the board's backdoor: a stream that fails is uploaded again the same way.
+
 **The ZB-GW03's EFR32MG21** (`zrh-gw03`, gateway feature `gecko-stream`;
 untested on hardware, docs/zb-gw03.md; additive): `ncp/update/status`
 says `mode: "stream"`, `kind: "gecko"`, `chip` (`EFR32MG21`), `sealed`

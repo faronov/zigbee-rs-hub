@@ -24,6 +24,7 @@ docs/lilygo-t-eth.md
 docs/lite-edition.md
 docs/linux.md
 docs/no-psram.md
+docs/sonoff-dongle-mp10.md
 docs/sonoff-zbbridge-pr2.md
 docs/zb-gw03.md
 docs/zbbridge-pro.md

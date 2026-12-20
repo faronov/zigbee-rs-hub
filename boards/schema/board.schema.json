@@ -180,10 +180,21 @@
       "additionalProperties": false
     },
     "Console": {
-      "type": "string",
-      "enum": [
-        "uart0",
-        "tinyusb-cdc"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "uart0",
+            "tinyusb-cdc"
+          ]
+        },
+        {
+          "description": "The ESP32-S3's USB-Serial-JTAG (GPIO19/20).",
+          "type": "string",
+          "enum": [
+            "usb-serial-jtag"
+          ]
+        }
       ]
     },
     "Drive": {
@@ -312,6 +323,52 @@
                 "integer",
                 "null"
               ],
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "sclk": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "A WCH CH390 (MAC and PHY) on SPI; its reset is not the host's.",
+          "type": "object",
+          "required": [
+            "cs",
+            "int",
+            "kind",
+            "miso",
+            "mosi",
+            "sclk"
+          ],
+          "properties": {
+            "cs": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "int": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "ch390-spi"
+              ]
+            },
+            "miso": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0.0
+            },
+            "mosi": {
+              "type": "integer",
               "format": "uint8",
               "minimum": 0.0
             },
