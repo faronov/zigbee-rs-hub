@@ -632,6 +632,53 @@ fn a_zone_that_lost_its_configuration_unseen_is_configured_again() {
 }
 
 #[cfg(not(feature = "no-config-recheck"))]
+/// #343: the reporting check reads a configuration the device accepted.
+/// One it refused (here with INVALID_VALUE, so the device reads it as not
+/// configured) shows nothing lost: an announcement of a zone that kept
+/// its state rewrites nothing, however often it comes.
+#[test]
+fn a_refused_reporting_is_not_taken_for_a_lost_one() {
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    let mut dev = motion();
+    dev.invalid_reporting.insert((0x0001, 0x0020));
+    sim.devices.push(dev);
+    sim.join(&mut hub, MOTION, T0);
+    assert!(enrolled(&mut sim));
+    for (i, nwk) in [0x71C0, 0x71C1].into_iter().enumerate() {
+        sim.log.clear();
+        let t = T0 + 600_000 * (i as u64 + 1);
+        let a = announce(&mut sim, nwk);
+        hub.on_aps_indication(a, t);
+        sim.run(&mut hub, t);
+        // Read Reporting Configuration: [fc, tsn, 0x08, direction, attr].
+        let read = sim.log.iter().find_map(|s| match s {
+            Sent::Aps(a) if a.payload.get(2) == Some(&0x08) => {
+                Some((a.cluster, u16::from_le_bytes([a.payload[4], a.payload[5]])))
+            }
+            _ => None,
+        });
+        assert!(
+            read.is_some_and(|r| r != (0x0001, 0x0020)),
+            "announcement {i}: an accepted reporting read, not {read:x?}"
+        );
+        assert_eq!(
+            rewrites(&sim),
+            (0, 0, 0, 0),
+            "announcement {i}: nothing rewritten"
+        );
+    }
+    assert_eq!(
+        hub.device(ID)
+            .unwrap()
+            .diag
+            .counters
+            .get("configuration_lost"),
+        None
+    );
+}
+
+#[cfg(not(feature = "no-config-recheck"))]
 /// #343 after a restart: the zone's first frame (no join, no
 /// announcement) has its enrollment checked; nothing else is read. An NCP
 /// restored with the same IEEE address: nothing rewritten. With another
@@ -687,6 +734,81 @@ fn a_zones_first_frame_after_a_restart_checks_its_enrollment() {
                 .filter(|s| matches!(s, Sent::Aps(a) if a.cluster == 0x0500 && a.payload.get(2) == Some(&0x00)))
                 .count();
             assert_eq!(checks, 1, "the zone's enrollment read");
+        }
+    }
+}
+
+#[cfg(not(feature = "no-config-recheck"))]
+/// #343 after a restart onto an NCP with another IEEE address: the zone's
+/// recorded CIE address shows it, and the binds to the hub of every
+/// configured device name the old coordinator too: a plug (no IAS) is
+/// bound again at its next frame. With the same address: nothing.
+#[test]
+fn a_coordinator_change_seen_after_a_restart_rebinds_every_device() {
+    const PLUG: u64 = 0x5A52_5300_0000_0001;
+    let plug = SimDevice::new(PLUG, 0x1A2B, LogicalType::Router, true, 0x1234)
+        .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0006], &[])
+        .basic("zigbee-rs", "SIM-PLUG", 1)
+        .attr(
+            1,
+            0x0006,
+            0x0000,
+            TypedValue::new(ZclType::BOOL, crate::zcl::ZclValue::Bool(Some(true))),
+        );
+    let mut first_hub = hub();
+    let mut sim = Sim::default();
+    sim.devices.push(motion());
+    sim.devices.push(plug);
+    sim.join(&mut first_hub, MOTION, T0);
+    sim.join(&mut first_hub, PLUG, T0 + 1000);
+    let plug_id = format!("zb:{PLUG:016x}");
+    let snaps = [
+        first_hub.snapshot_device(ID).unwrap(),
+        first_hub.snapshot_device(&plug_id).unwrap(),
+    ];
+    for (coordinator, moved) in [
+        (HubConfig::default().coordinator_ieee, false),
+        (0x00124b00000000aa, true),
+    ] {
+        let mut again = hub();
+        again.cfg.coordinator_ieee = coordinator;
+        for s in &snaps {
+            again.restore_device(s.clone(), None, T0 + 2000).unwrap();
+        }
+        again.assign_zones();
+        let r = sim.dev(MOTION).report(
+            1,
+            0x0402,
+            None,
+            &[(0x0000, TypedValue::int(ZclType::I16, 2140))],
+        );
+        again.on_aps_indication(r, T0 + 3000);
+        sim.run(&mut again, T0 + 3000);
+        sim.log.clear();
+        let r = sim.dev(PLUG).report(
+            1,
+            0x0006,
+            None,
+            &[(
+                0x0000,
+                TypedValue::new(ZclType::BOOL, crate::zcl::ZclValue::Bool(Some(false))),
+            )],
+        );
+        again.on_aps_indication(r, T0 + 4000);
+        sim.run(&mut again, T0 + 4000);
+        let plug_binds = sim
+            .log
+            .iter()
+            // Bind_req: [TSN, source IEEE, ...].
+            .filter(|s| {
+                matches!(s, Sent::Aps(a) if a.profile == 0 && a.cluster == 0x0021
+                    && a.payload.get(1..9) == Some(&PLUG.to_le_bytes()[..]))
+            })
+            .count();
+        if moved {
+            assert!(plug_binds > 0, "the plug is bound to the new coordinator");
+        } else {
+            assert_eq!(plug_binds, 0, "same coordinator: nothing rewritten");
         }
     }
 }

@@ -26,6 +26,9 @@ pub struct SimDevice {
     pub attrs: BTreeMap<(u8, u16, u16, Option<u16>), TypedValue>,
     /// Attributes that refuse Configure Reporting.
     pub unreportable: BTreeSet<(u16, u16)>,
+    /// Attributes whose Configure Reporting fails with INVALID_VALUE
+    /// (then read as not configured: NOT_FOUND).
+    pub invalid_reporting: BTreeSet<(u16, u16)>,
     /// Received cluster commands `(ep, cluster, cmd, mfr, payload)`.
     pub commands: Vec<(u8, u16, u8, Option<u16>, Vec<u8>)>,
     /// Bind requests `(ep, cluster)`.
@@ -91,6 +94,7 @@ impl SimDevice {
             endpoints: Vec::new(),
             attrs: BTreeMap::new(),
             unreportable: BTreeSet::new(),
+            invalid_reporting: BTreeSet::new(),
             commands: Vec::new(),
             binds: Vec::new(),
             reporting: Vec::new(),
@@ -414,6 +418,8 @@ impl SimDevice {
                 for c in zf::parse_configure_reporting(&f.payload).unwrap_or_default() {
                     if self.unreportable.contains(&(req.cluster, c.attr)) {
                         fails.push((Status::UNREPORTABLE_ATTRIBUTE, c.attr));
+                    } else if self.invalid_reporting.contains(&(req.cluster, c.attr)) {
+                        fails.push((Status::INVALID_VALUE, c.attr));
                     } else {
                         self.reporting.push((ep, req.cluster, c));
                     }

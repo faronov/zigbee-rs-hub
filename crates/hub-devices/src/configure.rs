@@ -73,15 +73,17 @@ fn other_cie(d: &Device, coordinator: u64) -> bool {
 }
 
 #[cfg(not(feature = "no-config-recheck"))]
-/// The first reporting configuration the hub made on `d` that succeeded:
-/// `(ep, cluster, mfr, attribute, maximum interval)` of its key
-/// `report:<ep>:<cluster>:<mfr>:<attr>/<type>/<min>/<max>/…`.
+/// The first reporting configuration the hub made on `d` that the device
+/// accepted: `(ep, cluster, mfr, attribute, maximum interval)` of its key
+/// `report:<ep>:<cluster>:<mfr>:<attr>/<type>/<min>/<max>/…`. A Configure
+/// Reporting the device answered is done whatever its status; the ones it
+/// refused are its `unreportable` attributes (and read as not configured).
 fn first_report(d: &Device) -> Option<(u8, u16, Option<u16>, u16, u16)> {
     let k = d.k();
     k.configure_done
         .iter()
         .filter(|(key, done)| **done && key.starts_with("report:"))
-        .find_map(|(key, _)| {
+        .filter_map(|(key, _)| {
             let mut f = key.split(':').skip(1);
             let ep = f.next()?.parse().ok()?;
             let cluster = u16::from_str_radix(f.next()?, 16).ok()?;
@@ -91,6 +93,7 @@ fn first_report(d: &Device) -> Option<(u8, u16, Option<u16>, u16, u16)> {
             let max = rec.nth(2)?.parse().ok()?;
             Some((ep, cluster, mfr, attr, max))
         })
+        .find(|&(ep, cluster, _, attr, _)| !d.configure.unreportable.contains(&(ep, cluster, attr)))
 }
 
 #[cfg(not(feature = "no-config-recheck"))]
@@ -802,6 +805,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.cfg.hub_endpoint,
             self.cfg.tz_offset_s,
         );
+        // A zone's CIE address names another coordinator (a restore onto an
+        // NCP with another IEEE address, seen across a restart): so do every
+        // configured device's binds to the hub, which go out again at each
+        // one's next frame (as `coordinator_changed`).
+        #[cfg(not(feature = "no-config-recheck"))]
+        if coord != 0 && self.devices.get(id).is_some_and(|d| other_cie(d, coord)) {
+            self.forget_coordinator_all();
+        }
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
@@ -824,9 +835,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         // In RAM for the change (build_ops reads it too).
         d.k_mut();
-        // Its zones have another coordinator's CIE address (a restore onto
-        // an NCP with another IEEE address, seen across a restart): its
-        // binds to the hub name it too.
+        // The same for this device while it is configured (not yet one
+        // `forget_coordinator_all` covers).
         #[cfg(not(feature = "no-config-recheck"))]
         if coord != 0 && other_cie(d, coord) {
             forget_coordinator(d);
