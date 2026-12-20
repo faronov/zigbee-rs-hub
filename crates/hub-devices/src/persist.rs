@@ -137,7 +137,8 @@ pub struct DeviceSnapshot {
     pub node_desc: Option<NodeDescriptor>,
     /// Active endpoints.
     pub active_eps: Vec<u8>,
-    /// The interview finished (`Done`); otherwise it restarts on restore.
+    /// The interview finished (`Done`) or reached its configure; otherwise it
+    /// restarts on restore.
     pub interviewed: bool,
     /// Some interview step could not complete.
     pub interview_partial: bool,
@@ -307,8 +308,12 @@ impl DeviceSnapshot {
             node_desc: k.node_desc,
             active_eps: k.active_eps.clone(),
             // An imported device that is being configured again keeps its
-            // imported records: a restart verifies it again.
-            interviewed: d.interview == InterviewStep::Done || d.imported != 0,
+            // imported records: a restart verifies it again. One whose
+            // interview reached its configure has its fingerprint: after a
+            // restart it is done (a catalog fetch target), and its first
+            // frame queues the ops without a result and retries the failed
+            // ones.
+            interviewed: d.interview.fingerprint_ready() || d.imported != 0,
             interview_partial: d.interview_partial,
             attrs,
             user_name: d.user_name.clone(),

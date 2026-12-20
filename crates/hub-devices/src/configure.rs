@@ -131,14 +131,18 @@ pub fn build_ops(
     // binds and reporting only where a definition asks (hub::lumi).
     let lumi = crate::hub::lumi::is_lumi(fp);
     for e in d.entities.iter().filter(|e| !e.orphaned) {
-        // A generic entity a definition's `x-configure` leaves out gets no
-        // reporting and no binds (as with Xiaomi's).
-        let undeclared = e.r.source == LayerSource::Generic
-            && d.resolution
-                .generic_configure
-                .as_ref()
-                .is_some_and(|l| !l.split(',').any(|k| k == &*e.r.def.key));
-        let asked = (!lumi || e.r.source != LayerSource::Generic) && !undeclared;
+        let generic = e.r.source == LayerSource::Generic;
+        let asked = !lumi || !generic;
+        // A generic entity's own reporting and binds only for what a
+        // definition's `x-configure` lists (a user's reporting setting
+        // still goes out).
+        let listed = |cluster, attr| {
+            !generic
+                || d.resolution
+                    .generic_configure
+                    .as_deref()
+                    .is_none_or(|l| x_configure_lists(l, cluster, attr))
+        };
         for (_, v) in e.r.def.values() {
             let (cluster, attr, ty, mfr) = match &v.binding {
                 Binding::Zcl(z) => (z.cluster, z.attr, z.ty, z.mfr),
@@ -176,7 +180,9 @@ pub fn build_ops(
                 (_, Some(ReportSpec::Disable)) => Some((rec(0, 0xFFFF), false)),
                 _ => None,
             };
-            if let Some((rec, bind)) = rec.filter(|_| asked) {
+            let set = d.cold.report_overrides.contains_key(&key);
+            if let Some((rec, bind)) = rec.filter(|_| asked && (set || listed(cluster, Some(attr))))
+            {
                 let l = reports.entry((ep, cluster, mfr)).or_default();
                 if !l.iter().any(|r| r.attr == attr) {
                     l.push(rec);
@@ -193,8 +199,10 @@ pub fn build_ops(
             }
         }
         // Client clusters whose commands become events (5.4).
-        for t in e.r.def.triggers.iter().filter(|_| !lumi && !undeclared) {
-            if let TriggerSource::Cmd { ep, cluster, .. } = t.source {
+        for t in e.r.def.triggers.iter().filter(|_| !lumi) {
+            if let TriggerSource::Cmd { ep, cluster, .. } = t.source
+                && listed(cluster, None)
+            {
                 for epd in fp
                     .endpoints
                     .iter()
@@ -520,6 +528,17 @@ pub fn build_ops(
     ops
 }
 
+/// Whether an `x-configure` list (5.3: hex `cluster` or `cluster/attribute`
+/// entries, each followed by `,`) lists the attribute (with `attr` `None`:
+/// the cluster).
+fn x_configure_lists(list: &str, cluster: u16, attr: Option<u16>) -> bool {
+    let hex = |s: &str| u16::from_str_radix(s, 16).ok();
+    list.split(',').any(|e| {
+        let (c, a) = e.split_once('/').map_or((e, None), |(c, a)| (c, Some(a)));
+        hex(c) == Some(cluster) && (a.is_none() || attr.is_none() || a.and_then(hex) == attr)
+    })
+}
+
 /// Whether a configure write sets an attribute a setting entity of `d`
 /// writes (select, switch, number).
 fn sets_setting(d: &Device, k: &OpKind) -> bool {
@@ -584,7 +603,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         // device is configured by it (`DEFINITION_WAIT_MS` at most; a
         // sleepy device only while it is awake, so that its configure still
         // goes out before it sleeps).
-        let unchecked = self.catalog_on_demand != Some(self.devices[id].refused_version);
+        let d = &self.devices[id];
+        let unchecked = self.catalog_on_demand.is_some_and(|v| {
+            crate::bankcat::fingerprint_keys(&d.k().fp).iter().any(|k| {
+                d.refused_version != v || !d.refused_checked.contains(&zdef::bank::shard_of(*k))
+            })
+        });
         if unchecked && self.definition_awaited(id, now) {
             if let Some(d) = self.devices.get_mut(id) {
                 d.configure.held = true;
@@ -736,35 +760,15 @@ impl<T: ZigbeeTransport> Hub<T> {
             c.stale.retain(|k| !ops.iter().any(|o| o.key == *k));
             std::mem::take(&mut c.reports_changed)
         });
+        let in_plan = |k: &str| ops.iter().any(|o| o.key == k);
         if reports_changed {
             // Reporting settings changed: forget the results of superseded
             // Configure Reporting ops (so that going back re-sends the old
-            // one), drop them from the queue, and ignore the result of one
-            // already sent. An attribute that will be configured again
-            // learns anew whether the device refuses it.
-            let live = |k: &str| !k.starts_with("report:") || ops.iter().any(|o| o.key == k);
+            // one; their requests are dropped below). An attribute that
+            // will be configured again learns anew whether the device
+            // refuses it.
+            let live = |k: &str| !k.starts_with("report:") || in_plan(k);
             d.k_mut().configure_done.retain(|k, _| live(k));
-            let in_flight = d
-                .wait
-                .queue
-                .iter()
-                .map(|q| &q.purpose)
-                .chain(
-                    self.pending
-                        .values()
-                        .filter(|p| p.device == id)
-                        .map(|p| &p.purpose),
-                )
-                .filter_map(|p| match p {
-                    Purpose::Configure(k) if !live(k) => Some(k.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            for k in in_flight {
-                if !d.configure.stale.contains(&k) {
-                    d.configure.stale.push(k);
-                }
-            }
             let kn = d.know.get(&d.id);
             let done = &kn.configure_done;
             d.configure.unreportable.retain(|&(ep, c, a)| {
@@ -784,12 +788,62 @@ impl<T: ZigbeeTransport> Hub<T> {
                 })
             });
         }
-        // Queued ops the plan no longer has (superseded reporting, the
-        // generic plan's once the definition came) are dropped.
-        if let Some(c) = d.configure.if_set() {
-            c.queue.retain(|o| ops.iter().any(|p| p.key == o.key));
+        // Ops the plan no longer has (superseded reporting, the generic
+        // plan's once the definition came): their failures are forgotten
+        // (and `configure_failed` with the last of them), queued ones are
+        // dropped, one parked for a sleepy device is not sent, and the
+        // result of one sent already is ignored.
+        if d.k()
+            .configure_done
+            .iter()
+            .any(|(k, ok)| !*ok && !in_plan(k))
+        {
+            d.k_mut().configure_done.retain(|k, ok| *ok || in_plan(k));
+            if d.k().configure_done.values().all(|ok| *ok)
+                && let Some(c) = d.cold.if_set()
+            {
+                c.warnings.retain(|w| w != "configure_failed");
+            }
         }
-        let queued: Vec<String> = d.configure.queue.iter().map(|o| o.key.clone()).collect();
+        let obsolete = |p: &Purpose| matches!(p, Purpose::Configure(k) if !in_plan(k));
+        let mut parked = false;
+        if let Some(w) = d.wait.if_set() {
+            w.queue.retain(|q| {
+                parked |= obsolete(&q.purpose);
+                !obsolete(&q.purpose)
+            });
+        }
+        if let Some(c) = d.configure.if_set() {
+            c.queue.retain(|o| in_plan(&o.key));
+            // The op in flight was the parked one.
+            c.in_flight &= !parked;
+        }
+        for p in self.pending.values().filter(|p| p.device == id) {
+            if let Purpose::Configure(k) = &p.purpose
+                && !in_plan(k)
+                && !d.configure.stale.contains(k)
+            {
+                d.configure.stale.push(k.clone());
+            }
+        }
+        // What is queued, parked or sent already is not queued again.
+        let configuring = |p: &Purpose| match p {
+            Purpose::Configure(k) => Some(k.clone()),
+            _ => None,
+        };
+        let queued: Vec<String> = d
+            .configure
+            .queue
+            .iter()
+            .map(|o| o.key.clone())
+            .chain(d.wait.queue.iter().filter_map(|q| configuring(&q.purpose)))
+            .chain(
+                self.pending
+                    .values()
+                    .filter(|p| p.device == id)
+                    .filter_map(|p| configuring(&p.purpose)),
+            )
+            .collect();
         // IAS enrollment goes first, also when it is retried (a write the
         // sleeping zone never got) or redone (a zone that left): behind the
         // binds and reporting of a sleepy zone it would come minutes late,
@@ -800,9 +854,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             if done == Some(true) || queued.contains(&op.key) {
                 continue;
             }
-            // One pass during the interview: an op that failed is retried
-            // once it is done.
-            if done == Some(false) && d.interview == InterviewStep::Configure {
+            // An op that failed is retried when its retry is due: not
+            // during the interview (one pass), not before its backoff (the
+            // IAS enrollment at once: a zone not enrolled soon leaves).
+            if done == Some(false)
+                && !ias_enroll_key(&op.key)
+                && (d.interview == InterviewStep::Configure
+                    || d.configure.retry_at.get().is_some_and(|t| now < t))
+            {
                 continue;
             }
             // Never sent (a failed one is retried).
@@ -978,7 +1037,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         now: Millis,
     ) {
         self.configure_result(id, key, ok, status, now);
-        self.pump_configure(id, now);
+        if !ok && ias_enroll_key(key) {
+            // A zone not enrolled soon leaves: its enrollment goes again
+            // first.
+            self.redo_configure(id, now);
+        } else {
+            self.pump_configure(id, now);
+        }
     }
 
     /// Records an op result ([`Self::configure_done`] without the next op:

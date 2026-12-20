@@ -790,7 +790,8 @@
     "x-configure": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "string",
+        "pattern": "^[0-9a-fA-F]{4}(/[0-9a-fA-F]{4})?$"
       }
     },
     "x-join-workarounds": {

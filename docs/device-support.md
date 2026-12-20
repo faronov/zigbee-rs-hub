@@ -973,8 +973,8 @@ worked.
 **Configured by the definition (on demand).** In the on-demand catalog
 mode (9.3) the configure of an interview waits for the device's catalog
 definition when the device resolves generic only, has a model ID and has
-index keys in shards its manifest lists that were not checked for it
-under this catalog version: the device is a fetch target from its
+index keys in shards not checked for it under this catalog version (a
+published manifest lists every shard): the device is a fetch target from its
 configure on (`catalog/status` `missing`, `definition_needed`, the hub's
 own fetch), the shard is fetched and installed, and the device is
 configured by its definition. The wait ends when the definition comes,
@@ -982,31 +982,44 @@ when every such shard was checked without one, or after 60 s (nobody
 fetching); for a sleepy device already 2 s before it is taken to sleep
 (5 s after its last message, so that its configure goes out while it is
 awake — every message it sends extends the wait, up to the 60 s). The
-device is then configured generically, and again by its
-definition once that comes (queued ops of the generic plan are dropped
-then). While it waits, the interview's step stays `configure`. In
+device is then configured generically, and again by its definition once
+that comes. Whenever the plan changes (a new definition, other
+reporting settings), the ops it no longer has are reconciled: queued ones
+are dropped, one parked for a sleepy device is not sent, the result of
+one sent already is ignored, and their failures are forgotten (with
+`configure_failed` once none is left). While it waits, the interview's step stays `configure`. In
 full mode the bank resolves the device right after Basic: nothing waits.
 
-**`x-configure`.** A definition may list the generic entity keys it asks
-to configure (top-level extension `x-configure: [temperature, battery]`,
-key 68, a list of strings; zigbee-herdsman-converters configures what a
-definition's extends and `configure` ask for, nothing else): the other
-generic entities of the device get no Configure Reporting and their
-client clusters no binds (a `generic.patch` `report` of an entity the
-list leaves out has no effect: the generator lists such entities);
-the definition's own entities, its `configure:` ops and the IAS
-enrollment are unchanged. Without `x-configure` (hubs before it ignore the
-key) the whole generic layer is configured as above.
+**`x-configure`.** A definition may list the ZCL attributes (or clusters)
+whose generic configure it asks for (top-level extension
+`x-configure: ['0402/0000', '0001/0021']`, key 68: `cluster/attribute`
+or `cluster`, 4 hex digits each; zigbee-herdsman-converters configures
+what a definition's extends and `configure` ask for, nothing else): the
+generic entities get Configure Reporting only for the attributes it
+lists and binds only for the clusters it lists (the entities' naming and
+classification — `switch` or `light` — do not matter; a `generic.patch`
+`report` of an attribute the list leaves out has no effect: the
+generator lists such attributes). A reporting setting the user made
+(5.2) still goes out, and so does its removal. The definition's own
+entities, its `configure:` ops and the IAS enrollment are unchanged.
+Without `x-configure` (hubs before it ignore the key) the whole generic
+layer is configured as above.
 
 **The interview's configure never stalls.** One pass: an op that fails
-during the interview is not sent again before the interview is done (then
-as above). The interview is done when its ops drained or 15 min after its
-configure started at the latest (ops a device never answers, a sleepy
-device that stays silent): the ops left go on in the background, with the
-retry backoff above (a sleepy device that never takes an op is not sent
-it at every wake). A device whose interview is done with ops that failed
-has the warning `configure_failed` (the web UI's "configure partial"
-badge), cleared once they succeed; it keeps working.
+during the interview is not sent again before the interview is done (the
+IAS enrollment excepted: it goes again first). The interview is done
+when its ops drained or 15 min after its configure started at the latest
+(ops a device never answers, a sleepy device that stays silent): the ops
+left go on in the background, a failed one when its retry is due (the
+backoff above; no rebuild of the plan — a re-resolution, a new reading —
+sends it earlier, and a sleepy device that never takes an op is not sent
+it at every wake). An op queued, parked for a sleepy device or sent
+already is not queued again. A device whose interview reached its
+configure is stored as interviewed: after a restart it is done (a catalog
+fetch target), and its first frame queues the ops without a result and
+retries the failed ones. A device whose interview is done with ops that
+failed has the warning `configure_failed` (the web UI's "configure
+partial" badge), cleared once they succeed; it keeps working.
 
 Reporting settings (5.2) are part of the Configure Reporting op keys, so
 changing a global default or an override changes the configure hash, and
@@ -1736,9 +1749,9 @@ u16}]`, at most 32, in the catalog's record `hub/join-workarounds`; both
 `67 x-no-default-response` (the device's frames the hub sends no Default
 Response to, 10.2: `true` for all of them, zhc's `skipDefaultResponse()`,
 or `[{cluster: u16, cmd?: u8}]`, at most 16, for those cluster-specific
-commands of those clusters, every command without `cmd`) and `68 x-configure` (YAML: a list of generic entity keys, the generic
-entities the definition configures, 5.3; CBOR: one text, each key followed
-by `,`; a bank keeps top-level extension values as they are, without
+commands of those clusters, every command without `cmd`) and `68 x-configure` (YAML: a list of `cluster/attribute` or `cluster`,
+4 hex digits each, the generic configure the definition asks for, 5.3;
+CBOR: one text, each entry lowercase and followed by `,`; a bank keeps top-level extension values as they are, without
 shared string references), match clause `64 x-priority` (zhc's
 definition priority), `65 x-white-label` (`true`: the clause only lists
 white-label manufacturer names and scores as if it had none, 3.3) and

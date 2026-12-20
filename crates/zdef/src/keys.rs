@@ -98,9 +98,10 @@ table!(SUB, sub_key, sub_name, {
 /// Named optional extensions of the top-level map (source key `x-<name>`).
 /// `x-join-mfr-code` and `x-join-workarounds`: `crate::joinrule`;
 /// `x-no-default-response`: `crate::defrsp`.
-/// `x-configure` (68): the generic entity keys whose reporting and binds
-/// the definition asks for (one text, each key followed by `,`): no other
-/// generic entity of the device is configured (hubs before the key
+/// `x-configure` (68): the ZCL attributes (`cluster/attribute`, 4 hex
+/// digits each) or clusters whose generic reporting and binds the
+/// definition asks for (one text, each entry lowercase and followed by
+/// `,`): the generic layer configures nothing else (hubs before the key
 /// configure the whole generic layer).
 pub const TOP_EXT: &[(u16, &str)] = &[
     (64, "x-partial"),

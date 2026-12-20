@@ -1869,14 +1869,20 @@ pub fn lower(root: &Node, emit_requires: bool) -> Result<Lowered, Vec<Diag>> {
                     d.ext.push((zdef::defrsp::KEY, ext_value(v)));
                 }
             }
-            // One text, each key followed by `,` (what the hub reads).
+            // ZCL `cluster` or `cluster/attribute` (4 hex digits each): one
+            // text, each entry lowercase and followed by `,` (what the hub
+            // reads).
             "x-configure" => {
+                let hex4 = |s: &str| s.len() == 4 && s.bytes().all(|b| b.is_ascii_hexdigit());
                 let mut keys = Some(String::new());
                 if let Value::Seq(items) = &v.v {
                     for i in items {
                         match (&i.v, keys.as_mut()) {
-                            (Value::Str(s), Some(k)) if !s.contains(',') => {
-                                k.push_str(s);
+                            (Value::Str(s), Some(k))
+                                if s.split_once('/')
+                                    .map_or(hex4(s), |(c, a)| hex4(c) && hex4(a)) =>
+                            {
+                                k.push_str(&s.to_ascii_lowercase());
                                 k.push(',');
                             }
                             _ => keys = None,
@@ -1891,7 +1897,11 @@ pub fn lower(root: &Node, emit_requires: bool) -> Result<Lowered, Vec<Diag>> {
                         w.text(&k);
                         d.ext.push((keys::KEY_CONFIGURE, w.into_vec()));
                     }
-                    None => l.e(v, &p, "x-configure: a list of generic entity keys"),
+                    None => l.e(
+                        v,
+                        &p,
+                        "x-configure: a list of ZCL clusters or cluster/attribute pairs (4 hex digits each)",
+                    ),
                 }
             }
             "x-wasm" => {

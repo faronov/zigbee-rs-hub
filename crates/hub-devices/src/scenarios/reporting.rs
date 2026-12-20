@@ -541,8 +541,8 @@ fn superseded_config_sent_while_asleep_does_not_count_as_done() {
         t + 60_000,
     );
     sim.run(&mut hub, t + 60_000);
-    // The stale frame went out, then the default again: the device ends
-    // with the default.
+    // The superseded frame parked for the wake is not sent: only the
+    // default goes out.
     let hum: Vec<Vec<u8>> = configure_frames(&sim)
         .into_iter()
         .filter(|f| f.1 == 0x0405)
@@ -550,10 +550,7 @@ fn superseded_config_sent_while_asleep_does_not_count_as_done() {
         .collect();
     assert_eq!(
         hum,
-        [
-            vec![0x00, 0x00, 0x00, 0x21, 60, 0, 0x10, 0x0E, 50, 0],
-            vec![0x00, 0x00, 0x00, 0x21, 30, 0, 0x84, 0x03, 100, 0],
-        ]
+        [vec![0x00, 0x00, 0x00, 0x21, 30, 0, 0x84, 0x03, 100, 0]]
     );
     let last = sim
         .dev(SLEEPY)
@@ -1274,7 +1271,8 @@ fn a_setting_superseded_twice_while_asleep_counts_when_set_again() {
             .map(|f| f.2[4])
             .collect()
     };
-    assert_eq!(hum(&sim), [60, 62]);
+    // A, parked for the wake, is not sent once superseded.
+    assert_eq!(hum(&sim), [62]);
     assert!(hub.device(&d).unwrap().configure.stale.is_empty());
     // A again (awake): its result is recorded, so a rebuild sends nothing.
     sim.log.clear();

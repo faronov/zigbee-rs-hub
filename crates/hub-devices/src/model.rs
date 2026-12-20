@@ -1387,8 +1387,9 @@ impl Definition {
         self.ext(zdef::defrsp::KEY).and_then(zdef::defrsp::decode)
     }
 
-    /// `x-configure` (extension key 68, 5.3): the generic entity keys whose
-    /// reporting and binds the definition asks for, each followed by `,`;
+    /// `x-configure` (extension key 68, 5.3): the ZCL attributes
+    /// (`cluster/attribute`, hex) or clusters whose generic reporting and
+    /// binds the definition asks for, each followed by `,`;
     /// `None` when absent or malformed (the whole generic layer is
     /// configured).
     #[inline(never)]

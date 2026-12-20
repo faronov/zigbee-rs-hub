@@ -672,7 +672,16 @@ pub fn schema() -> Node {
         // Empty: no generic entity is configured.
         (
             "x-configure",
-            o(vec![("type", s("array")), ("items", ty("string"))]),
+            o(vec![
+                ("type", s("array")),
+                (
+                    "items",
+                    o(vec![
+                        ("type", s("string")),
+                        ("pattern", s("^[0-9a-fA-F]{4}(/[0-9a-fA-F]{4})?$")),
+                    ]),
+                ),
+            ]),
         ),
         (
             "x-join-workarounds",

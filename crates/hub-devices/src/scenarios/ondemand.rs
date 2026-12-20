@@ -5,7 +5,7 @@
 //! ops still reaches `Done`, with `configure_failed`).
 
 use super::*;
-use crate::device::InterviewStep;
+use crate::device::{InterviewStep, Millis};
 use crate::hub::{AWAKE_CONFIGURE_MS, CONFIGURE_DEADLINE_MS, DEFINITION_WAIT_MS};
 use crate::model::LayerSource;
 use crate::testutil::sim::{Sim, SimDevice};
@@ -103,7 +103,7 @@ fn configure_waits_for_the_definition_and_configures_by_it() {
 
     // The definition comes (a shard installed): the device is configured
     // by it; `x-configure` asks for the temperature only.
-    hub.set_catalog(catalog("x-configure: [temperature]\n"), T0 + 2_000);
+    hub.set_catalog(catalog("x-configure: ['0402/0000']\n"), T0 + 2_000);
     sim.run(&mut hub, T0 + 2_000);
     let d = hub.device(ID).unwrap();
     assert_eq!(
@@ -255,4 +255,191 @@ fn an_empty_x_configure_configures_no_generic_entity() {
     assert_eq!(d.interview, InterviewStep::Done);
     assert_eq!(configured(&mut sim), (vec![], vec![]));
     assert_eq!(d.resolution.generic_configure.as_deref(), Some(""));
+}
+
+/// Bind requests the hub sent for `cluster`.
+fn bind_reqs(sim: &Sim, cluster: u16) -> usize {
+    sim.log
+        .iter()
+        .filter(|s| match s {
+            crate::transport::Sent::Aps(a) => {
+                a.profile == 0
+                    && a.cluster == crate::zdo::cluster::BIND_REQ
+                    && a.payload.get(10..12) == Some(&cluster.to_le_bytes()[..])
+            }
+            _ => false,
+        })
+        .count()
+}
+
+/// The device wakes (a report).
+fn wake(hub: &mut Hub<MockTransport>, sim: &mut Sim, t: Millis) {
+    let r = sim.dev(SENSOR).report(
+        1,
+        0x0402,
+        None,
+        &[(0x0000, TypedValue::int(ZclType::I16, 2150))],
+    );
+    hub.on_aps_indication(r, t);
+    sim.run(hub, t);
+}
+
+/// Configure keys of the requests parked for the sleeping device.
+fn parked(hub: &Hub<MockTransport>) -> Vec<String> {
+    hub.device(ID)
+        .unwrap()
+        .wait
+        .queue
+        .iter()
+        .filter_map(|q| match &q.purpose {
+            crate::hub::Purpose::Configure(k) => Some(k.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Full mode, a sleepy device that never answers its binds: its interview
+/// is done with failed binds and `configure_failed`.
+fn binds_fail() -> (Hub<MockTransport>, Sim, Millis) {
+    let mut hub = hub_with(&[]);
+    let mut sim = Sim::default();
+    let mut dev = sensor();
+    dev.zdo_silent.insert(crate::zdo::cluster::BIND_REQ);
+    sim.devices.push(dev);
+    sim.join(&mut hub, SENSOR, T0);
+    let mut t = T0;
+    let failed = |hub: &Hub<MockTransport>| {
+        let d = hub.device(ID).unwrap();
+        d.interview == InterviewStep::Done && d.k().configure_done.values().any(|ok| !*ok)
+    };
+    while !failed(&hub) {
+        t += 30_000;
+        assert!(t < T0 + CONFIGURE_DEADLINE_MS * 2, "no bind failed");
+        hub.tick(t);
+        wake(&mut hub, &mut sim, t);
+    }
+    let d = hub.device(ID).unwrap();
+    assert!(d.cold.warnings.iter().any(|w| w == "configure_failed"));
+    (hub, sim, t)
+}
+
+/// A definition that configures nothing (`x-configure: []`) arriving while
+/// a failed generic bind is parked for the sleeping device: the bind is
+/// not sent at its next wake, the obsolete failures are forgotten and
+/// `configure_failed` goes with them.
+#[test]
+fn a_new_plan_drops_parked_requests_and_obsolete_failures() {
+    let (mut hub, mut sim, mut t) = binds_fail();
+    // Asleep; the retry parks the bind until the device is heard from.
+    while parked(&hub).is_empty() {
+        t += 60_000;
+        assert!(t < T0 + 4 * 3_600_000, "nothing parked");
+        hub.tick(t);
+        sim.run(&mut hub, t);
+    }
+    hub.set_catalog(catalog("x-configure: []\n"), t + 1_000);
+    sim.run(&mut hub, t + 1_000);
+    assert!(parked(&hub).is_empty(), "{:?}", parked(&hub));
+    let d = hub.device(ID).unwrap();
+    assert!(d.k().configure_done.values().all(|ok| *ok));
+    assert!(!d.cold.warnings.iter().any(|w| w == "configure_failed"));
+    let before = bind_reqs(&sim, 0x0402);
+    wake(&mut hub, &mut sim, t + 2_000);
+    hub.tick(t + 3_600_000);
+    wake(&mut hub, &mut sim, t + 3_600_000);
+    assert_eq!(bind_reqs(&sim, 0x0402), before, "an obsolete bind went out");
+}
+
+/// A shard arriving while a bind is outstanding does not queue it again;
+/// after the interview a rebuild (any reresolve) does not resend a failed
+/// op before its retry is due.
+#[test]
+fn outstanding_and_failed_ops_are_not_queued_again() {
+    let mut hub = hub_with(&[]);
+    hub.catalog_on_demand = ON_DEMAND;
+    let mut sim = Sim::default();
+    let mut dev = sensor();
+    dev.zdo_silent.insert(crate::zdo::cluster::BIND_REQ);
+    sim.devices.push(dev);
+    sim.join(&mut hub, SENSOR, T0);
+    // The wait ends; the first bind goes out and is not answered.
+    let asleep = hub.device(ID).unwrap().awake_until;
+    hub.tick(asleep - AWAKE_CONFIGURE_MS);
+    sim.run(&mut hub, asleep - AWAKE_CONFIGURE_MS);
+    let d = hub.device(ID).unwrap();
+    assert!(d.configure.in_flight);
+    let pending: Vec<String> = hub
+        .pending
+        .values()
+        .filter_map(|p| match &p.purpose {
+            crate::hub::Purpose::Configure(k) => Some(k.clone()),
+            _ => None,
+        })
+        .chain(parked(&hub))
+        .collect();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    // The definition comes (its plan has the same generic binds).
+    hub.set_catalog(catalog(""), asleep);
+    let d = hub.device(ID).unwrap();
+    assert!(
+        !d.configure.queue.iter().any(|o| o.key == pending[0]),
+        "{} queued again",
+        pending[0]
+    );
+
+    // After the interview, failed binds wait for their retry.
+    let (mut hub, mut sim, t) = binds_fail();
+    let before = bind_reqs(&sim, 0x0402);
+    hub.redo_configure(ID, t + 1_000);
+    let d = hub.device(ID).unwrap();
+    assert!(
+        d.configure.queue.is_empty() && !d.configure.in_flight,
+        "{:?}",
+        d.configure.queue
+    );
+    wake(&mut hub, &mut sim, t + 1_000);
+    assert_eq!(bind_reqs(&sim, 0x0402), before, "resent before its retry");
+}
+
+/// A restart while the interview's configure goes on (a sleepy device that
+/// ignores its binds): the device is restored done, so it stays a catalog
+/// fetch target, and its first frame retries the failed ops.
+#[test]
+fn a_restart_keeps_the_configure_going() {
+    let mut hub = hub_with(&[]);
+    let mut sim = Sim::default();
+    let mut dev = sensor();
+    dev.zdo_silent.insert(crate::zdo::cluster::BIND_REQ);
+    sim.devices.push(dev);
+    sim.join(&mut hub, SENSOR, T0);
+    wake(&mut hub, &mut sim, T0 + 60_000);
+    assert_eq!(hub.device(ID).unwrap().interview, InterviewStep::Configure);
+    let snap = hub.snapshot_device(ID).unwrap();
+
+    let mut hub = hub_with(&[]);
+    hub.restore_device(snap, None, T0 + 120_000).unwrap();
+    let d = hub.device(ID).unwrap();
+    assert_eq!(d.interview, InterviewStep::Done);
+    assert!(d.interview.fingerprint_ready());
+    let before = bind_reqs(&sim, 0x0402);
+    wake(&mut hub, &mut sim, T0 + 180_000);
+    assert!(
+        bind_reqs(&sim, 0x0402) > before,
+        "no retry after the restart"
+    );
+}
+
+/// `x-configure: []` leaves a generic entity unconfigured, but a reporting
+/// setting the user made for it still goes out.
+#[test]
+fn x_configure_keeps_a_users_reporting_setting() {
+    let (mut hub, mut sim) = joined(ON_DEMAND);
+    hub.set_catalog(catalog("x-configure: []\n"), T0 + 2_000);
+    sim.run(&mut hub, T0 + 2_000);
+    assert_eq!(configured(&mut sim), (vec![], vec![]));
+    let uid = format!("{ID}:1:temperature");
+    hub.set_entity_report(&uid, None, &serde_json::json!([60, 3600, 50]), T0 + 3_000)
+        .unwrap();
+    sim.run(&mut hub, T0 + 3_000);
+    assert_eq!(configured(&mut sim).1, vec![0x0402]);
 }
