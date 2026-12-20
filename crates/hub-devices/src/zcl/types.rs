@@ -200,12 +200,27 @@ pub enum ZclValue {
     Key(Box<[u8; 16]>),
 }
 
-/// The derived form, with `zdef`'s float writer instead of core's.
+/// An `Option` written as derived (`Some(…)`, `None`), whatever the
+/// build's derived Debug: zrh-gw03 builds std with `-Zfmt-debug=shallow`,
+/// where `Option`'s own Debug prints `Some` alone.
+pub struct DebugOpt<T>(pub Option<T>);
+
+impl<T: fmt::Debug> fmt::Debug for DebugOpt<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Some(v) => f.debug_tuple("Some").field(v).finish(),
+            None => f.write_str("None"),
+        }
+    }
+}
+
+/// The derived form, with `zdef`'s float writer instead of core's, and
+/// [`DebugOpt`] instead of `Option`'s Debug.
 impl fmt::Debug for ZclValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoData => f.write_str("NoData"),
-            Self::Bool(v) => f.debug_tuple("Bool").field(v).finish(),
+            Self::Bool(v) => f.debug_tuple("Bool").field(&DebugOpt(*v)).finish(),
             Self::Uint(v) => f.debug_tuple("Uint").field(v).finish(),
             Self::Int(v) => f.debug_tuple("Int").field(v).finish(),
             Self::Float(v) => f.debug_tuple("Float").field(&zdef::num::F64(*v)).finish(),
@@ -635,6 +650,47 @@ pub fn f64_to_f16(f: f64) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Configure write keys (persisted), the API's raw values and the
+    /// diagnostics print these; none may depend on a std type's derived
+    /// Debug (CI runs this with std built `-Zfmt-debug=shallow`).
+    #[test]
+    fn debug_text_is_the_derived_form() {
+        let cases = [
+            (ZclValue::Bool(Some(true)), "Bool(Some(true))"),
+            (ZclValue::Bool(Some(false)), "Bool(Some(false))"),
+            (ZclValue::Bool(None), "Bool(None)"),
+            (ZclValue::NoData, "NoData"),
+            (ZclValue::Uint(5), "Uint(5)"),
+            (ZclValue::Int(-3), "Int(-3)"),
+            (ZclValue::Float(1.5), "Float(1.5)"),
+            (ZclValue::Octets(vec![1, 0xFF]), "Octets([1, 255])"),
+            (ZclValue::String("a\"b".into()), "String(\"a\\\"b\")"),
+            (
+                ZclValue::List(
+                    ZclType::U8,
+                    vec![ZclValue::Uint(1), ZclValue::Bool(Some(true))],
+                ),
+                "List(ZclType(32), [Uint(1), Bool(Some(true))])",
+            ),
+            (
+                ZclValue::Struct(vec![(ZclType::BOOL, ZclValue::Bool(None))]),
+                "Struct([(ZclType(16), Bool(None))])",
+            ),
+            (
+                ZclValue::Key(Box::new([7; 16])),
+                "Key([7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7])",
+            ),
+        ];
+        for (v, want) in cases {
+            assert_eq!(format!("{v:?}"), want);
+        }
+        assert_eq!(
+            format!("{:?}", DebugOpt(Some(&ZclValue::Uint(5)))),
+            "Some(Uint(5))"
+        );
+        assert_eq!(format!("{:?}", DebugOpt(None::<&ZclValue>)), "None");
+    }
 
     fn rt(ty: ZclType, v: ZclValue) {
         let mut out = Vec::new();
