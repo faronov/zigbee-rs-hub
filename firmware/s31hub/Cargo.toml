@@ -39,22 +39,22 @@ hub-app = { path = "../../crates/hub-app", default-features = false, features = 
 # The EZSP host's port trait and options (the USB dongle's backend).
 hub-ezsp = { path = "../../crates/hub-ezsp" }
 # The in-process zigbee-rs NCP (src/ncp): every zigbee-rs crate at one
-# revision, zigbee-rs 42ddb90e (master with #91, the NCP setup/serve, #92,
+# revision, zigbee-rs 6ba03664 (master with #91, the NCP setup/serve, #92,
 # esp-idf-radio, #113, NWK_REMOVE_DEVICE evicting a removed child from the
 # durable child table, and #111, esp-idf-radio's event-driven waits: no
 # 200 µs receive polling; plus #125, the idle NCP: host bytes end the receive
 # window, idle maintenance). The hub crates' zigbee-zrhp and zigbee-gp (the root
 # workspace's revision) are moved to the same revision by `[patch]` below,
 # so the image has one copy of each zigbee-rs type.
-esp-idf-radio = { git = "https://github.com/faronov/zigbee-rs//", rev = "42ddb90e1189039621aeacad2d5d266128229609", features = ["time-driver"] }
-ncp-coordinator-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "42ddb90e1189039621aeacad2d5d266128229609" }
+esp-idf-radio = { git = "https://github.com/faronov/zigbee-rs//", rev = "6ba03664c7940d3bd1eb5aec4f9ebd6f4c85bca3", features = ["time-driver"] }
+ncp-coordinator-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "6ba03664c7940d3bd1eb5aec4f9ebd6f4c85bca3" }
 # The coordinator app's APS-table lifecycle (`PersistentApsTables`), as the
 # ESP32 NCP image (TempMaster off: the ESP-IDF radio has no timed TX).
-router-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "42ddb90e1189039621aeacad2d5d266128229609", default-features = false, features = ["centralized-tclk", "global-aps-counter", "ncp-capacity", "green-power-sink", "idle-maintenance"] }
+router-app = { git = "https://github.com/faronov/zigbee-rs//", rev = "6ba03664c7940d3bd1eb5aec4f9ebd6f4c85bca3", default-features = false, features = ["centralized-tclk", "global-aps-counter", "ncp-capacity", "green-power-sink", "idle-maintenance"] }
 # The NV journals (the features are ncp-coordinator-app's).
-zigbee-runtime = { git = "https://github.com/faronov/zigbee-rs//", rev = "42ddb90e1189039621aeacad2d5d266128229609", default-features = false }
+zigbee-runtime = { git = "https://github.com/faronov/zigbee-rs//", rev = "6ba03664c7940d3bd1eb5aec4f9ebd6f4c85bca3", default-features = false }
 # The coordinator's MAC role: PAN coordinator, the NCP capacity.
-zigbee-mac = { git = "https://github.com/faronov/zigbee-rs//", rev = "42ddb90e1189039621aeacad2d5d266128229609", features = ["pan-coordinator", "ncp-capacity"] }
+zigbee-mac = { git = "https://github.com/faronov/zigbee-rs//", rev = "6ba03664c7940d3bd1eb5aec4f9ebd6f4c85bca3", features = ["pan-coordinator", "ncp-capacity"] }
 embedded-storage = "0.3"
 # The NCP's idle wait (esp-idf-radio's `time-driver` is the image's only
 # embassy-time driver: esp-idf-svc's `embassy-time-driver` stays off).
@@ -76,8 +76,8 @@ wifi = []
 # link engine's anti-starvation accounting only (zigbee-rs #77, no API
 # change). The root workspace and every other image keep c8bda31f.
 [patch."https://github.com/faronov/zigbee-rs"]
-zigbee-zrhp = { git = "https://github.com/faronov/zigbee-rs//", rev = "42ddb90e1189039621aeacad2d5d266128229609" }
-zigbee-gp = { git = "https://github.com/faronov/zigbee-rs//", rev = "42ddb90e1189039621aeacad2d5d266128229609" }
+zigbee-zrhp = { git = "https://github.com/faronov/zigbee-rs//", rev = "6ba03664c7940d3bd1eb5aec4f9ebd6f4c85bca3" }
+zigbee-gp = { git = "https://github.com/faronov/zigbee-rs//", rev = "6ba03664c7940d3bd1eb5aec4f9ebd6f4c85bca3" }
 
 [build-dependencies]
 embuild = "0.33"
