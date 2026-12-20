@@ -14,7 +14,8 @@
 //! maximum interval 0xFFFF (ZCL: stop reporting) and the hub never polls
 //! that attribute; `off` in a definition sends nothing (unchanged).
 
-use serde_json::{Map, Value as J, json};
+use crate::json;
+use serde_json::{Map, Value as J};
 
 use crate::device::{Device, Entity, InterviewStep, Millis, ts};
 use crate::hub::OpKind;

@@ -48,7 +48,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 .iter()
                 .filter(|u| !new_uids.contains(u))
                 .partition(|u| d.entity_index(u).is_none());
-            report.push(serde_json::json!({
+            report.push(crate::json!({
                 "device": id,
                 "from": from,
                 "to": layer_ids(d),

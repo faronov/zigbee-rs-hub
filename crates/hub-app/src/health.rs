@@ -930,7 +930,8 @@ impl Health {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value as J, json};
+    use hub_devices::json;
+    use serde_json::Value as J;
 
     use super::*;
 

@@ -49,7 +49,8 @@ use hub_update::handoff::{self, Good, Kind, Request, nvs};
 use hub_update::otadata::SlotState;
 use hub_update::slot::Trial;
 use log::{error, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use crate::local::Local;
 use crate::ota;

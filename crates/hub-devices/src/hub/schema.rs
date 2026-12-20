@@ -62,7 +62,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         let valid = format.is_some_and(|f| f & 0x0F == 1 && (f >> 4) & 0x03 <= 1)
             && hash.as_ref().is_some_and(|h| h.len() == 8);
         if !valid {
-            d.cold.schema.error = Some(format!("unsupported schema format {format:?}"));
+            d.cold.schema.error = Some(format!(
+                "unsupported schema format {:?}",
+                crate::zcl::types::DebugOpt(format)
+            ));
             if !was_configuring {
                 self.start_configure(id, now);
             }

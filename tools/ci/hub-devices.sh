@@ -30,9 +30,10 @@ step_clippy_hub_vecmap() {
   cargo clippy -p hub-vecmap --all-targets --all-features -- -D warnings
 }
 
-# One JSON deserializer per type in the images: tools/firmware-clippy.
+# One JSON deserializer per type in the images, one json! member
+# insert: tools/firmware-clippy.
 step_firmware_json_reader() {
-  CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods
+  CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods -D clippy::disallowed_macros
 }
 
 step_test_hub_vecmap() {
@@ -59,6 +60,21 @@ step_test_hub_devices_cold_stress() {
 # definitions are then refused (feature no-lumi-motion).
 step_test_hub_devices_cold_data_no_lumi_motion() {
   cargo test -p hub-devices --features cold-data,no-lumi-motion --lib templates
+}
+
+# As zrh-gw03 is built (its cargo configuration): derived Debug shallow,
+# std included (-Zbuild-std: `Option`'s Debug prints `Some` alone then). The
+# configure's keys, the API's values and the messages the tests check stay
+# as in every other build (RUSTC_BOOTSTRAP: the flags are unstable; the
+# host target named: the flags reach no build script or proc macro, as in a
+# cross build; a target dir of its own: the flags rebuild everything).
+step_test_fmt_debug_shallow() {
+  export RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Zfmt-debug=shallow" CARGO_TARGET_DIR=target/fmt-debug-shallow
+  local std
+  std="-Zbuild-std --target $(rustc -vV | sed -n 's/^host: //p')"
+  cargo test $std -p hub-devices --features cold-data,no-lumi-motion --lib
+  cargo test $std -p hub-ezsp --lib
+  cargo test $std -p hub-app --no-default-features --features ezsp,ota,cold-data,health-extras,no-lumi-motion --lib
 }
 
 # As zrh-gw03: without the alarm panel (feature no-ias-ace), its

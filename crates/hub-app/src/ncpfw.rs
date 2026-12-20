@@ -54,7 +54,8 @@ use hub_update::fetch::{self, Fetch};
 use hub_update::release::{self, NCP_REPO, Signature, Spec, Want};
 use hub_update::statement::{Provenance, Statement};
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use crate::App;
 use crate::backend::select::{self, BeforeFlash};

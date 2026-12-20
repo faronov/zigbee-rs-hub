@@ -16,7 +16,8 @@ use std::time::Duration;
 
 use hub_core::tibsl::{self, Bsl, ChipInfo, PortError};
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use crate::{lines, uart};
 

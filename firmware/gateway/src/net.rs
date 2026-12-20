@@ -59,7 +59,8 @@ use esp_idf_svc::sys::{EspError, esp};
 use esp_idf_svc::wifi::EspWifi;
 use hub_core::setup::{ApAction, ApPolicy, Net};
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use crate::settings;
 

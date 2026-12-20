@@ -147,6 +147,14 @@ machinery) names the function, file and line from the ELF's debug
 information, as above. `zrh-donglem`, `zrh-slzb06` and `zrh-s31hub` keep
 the locations.
 
+**Derived Debug shallow in `zrh-gw03`.** `zrh-gw03` is also built with
+`-Zfmt-debug=shallow` (`firmware/gw03/.cargo/config.toml`, about 15 KB):
+a value whose `Debug` is derived prints its type's or variant's name
+without its fields. A panic's message (`called Result::unwrap() on an Err
+value: Io`), a log line or an error message then names the error's kind,
+not its details; the backtrace and the ELF locate it as above. The values
+the hub stores or sends as data print the same in every image.
+
 **ESP-IDF errors as hex in the 4 MB images.** The 4 MB images (`zrh-lite`,
 `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw03`, `zrh-s3-mg21` and the 4 MB
 `tbr-hub` images) are built without ESP-IDF's table of error names

@@ -56,7 +56,8 @@ use esp_idf_svc::sys::{self, EspError};
 use esp_idf_svc::wifi::{EspWifi, WifiDriver};
 use hub_core::setup::{Peer, Proof, ProofState, ScanLimit, parse_session};
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 /// What the page needs of the firmware.
 pub struct Host {

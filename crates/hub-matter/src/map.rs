@@ -757,7 +757,7 @@ pub fn layout<'a>(entities: impl Iterator<Item = &'a Entity>) -> Vec<Group> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use hub_devices::json;
 
     fn ent(
         uid: &str,

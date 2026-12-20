@@ -34,6 +34,7 @@ pub mod gp;
 pub mod held;
 pub mod hub;
 pub mod intern;
+pub mod json;
 pub mod know;
 pub mod last_values;
 pub mod model;
