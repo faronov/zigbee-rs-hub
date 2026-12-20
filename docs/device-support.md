@@ -1027,6 +1027,46 @@ Event payload attributes are the decoded command fields (step size,
 transition time, rate). Duplicates (the same APS counter and ZCL sequence
 within 2 s, from retries) are dropped.
 
+**Keypads (IAS ACE).** A keypad's IAS ACE commands (0x0501, client to
+server) fire `action` events: Arm → `arm_disarm`, `arm_day`, `arm_night`,
+`arm_all` (ArmMode 0–3), Emergency, Fire, Panic → `emergency`, `fire`,
+`panic`. The hub also has one alarm panel, the IAS ACE server keypads
+talk to (ZCL r8 §8.3; zigbee-herdsman-converters answers a keypad from
+the user's automations, `arm_mode`, ZHA from a panel of its own, which
+this follows). It is off until the operator sets a code and enables it
+(`alarm/config`, 14.3). Off, the requests that have a response of their
+own get a Default Response UNSUP_COMMAND (0x81), also when the keypad
+disabled Default Responses: no keypad is told it armed. On, each gets its
+own response with the request's TSN, server to client, and no Default
+Response besides:
+
+| Request | Response |
+|---|---|
+| 0x00 Arm (mode, code, zone) | 0x00 Arm Response: 0x00 all zones disarmed (disarm with the code), 0x01/0x02/0x03 day-home / night / all zones armed (the arming starts), 0x04 invalid arm/disarm code (disarming without the code, or arming with `arm_requires_code`), 0x05 not ready to arm (in alarm or the entry delay), 0x06 already disarmed |
+| 0x01 Bypass | 0x07 Bypass Response: every zone 0x02 not allowed (bypass is not supported) |
+| 0x05 Get Zone ID Map | 0x01: 16 bitmaps of the hub's zone IDs (5.3) |
+| 0x06 Get Zone Information | 0x02: zone ID, ZoneType, IEEE address, label (the device's name, ≤ 32 bytes); an unknown ID: type 0xFFFF, address all ones, no label |
+| 0x07 Get Panel Status | 0x05: PanelStatus, seconds remaining, audible notification 0x01 (default sound), AlarmStatus |
+| 0x08 Get Bypassed Zone List | 0x06 Set Bypassed Zone List: none |
+| 0x09 Get Zone Status | 0x08: the zones from the starting ID on (at most the number asked; with the mask flag those whose ZoneStatus has a bit of the mask), complete when none was left out |
+
+Emergency, Fire and Panic put the panel in alarm (AlarmStatus emergency
+panic, fire panic, police panic) and get the Default Response they ask
+for. The panel's states: `disarmed`, `armed_home`, `armed_night`,
+`armed_away` (PanelStatus 0x00–0x03), `arming` (exit delay, 0x04, with
+the seconds remaining), `pending` (entry delay, 0x05), `triggered` (in
+alarm, 0x07). Arming (from a keypad or `alarm/set`) goes through
+`exit_delay_s`, `pending` through `entry_delay_s` to `triggered` (burglar);
+disarming needs the code from a keypad (`alarm/set` takes the request of
+an authenticated session; a `code` given must be right). Every keypad
+heard since the start (at most 16) gets a Panel Status Changed (0x04) when
+the state changes. The panel does not trigger on zones by itself:
+automations do, with `alarm/set` `pending` or `triggered`. Its settings
+and state are kept in the host store (`cfg/alarm`; a delay running at a
+restart ends at once in its state). Not in zrh-gw03 (feature
+`no-ias-ace`, short of flash): there keypads get their events and the
+generic Default Response, and `alarm/*` answers `unsupported`.
+
 ### 5.5 Knobs for definitions
 
 Generic entities can be patched per key without redefining them (6.3):
@@ -3190,6 +3230,9 @@ card ("Network log").
 | `entities/reporting` | `uid` (one entity) or `device` (all its entities), `read` (bool, default false) | `{status, records}`; one record per ZCL-bound value: `uid`, `part` (null: the own value), `endpoint`, `cluster`, `attribute`, `type` (ZCL type code), `manufacturer` (when set), `report` (the record the configure sends for the attribute — the last one, after overrides, definition ops and the battery cap: `[min, max, change]`, `"off"`, or null for none or a revert to the device's default; `change`, here, in `default`, `applied` and in `entities/update`, is in raw attribute units), `scale` and `unit` (analog types whose value decodes linearly — no codec, map, on/off values or `from` expression: `scale` the entity units per raw unit of a change, `|mul / div|` of the value or of the generic multiplier/divisor scaling, absent when 1; `unit` the entity's unit, own value only; so a change shows as `change × scale` in `unit`, and one entered so is sent as `change / scale`, rounded to a whole raw unit unless the type is a float — the web page does that; additive in API 1.3: clients that ignore them keep raw units), `source` (`override`, `definition`, `default`: where that record comes from), `default` (with an override: what the attribute inherits without it), `shared` (the other entities bound to the same attribute, which share its setting), `class` (5.2), `applied` (the last readback: `{status, report, time}`, absent before one). `status`: `cached` without `read`; with `read`, `ok` once the device answered (the result waits for it; `timeout` / `not_delivered` errors as for commands) or, for a sleeping device, `queued` at once (the read goes out at its next contact, and its answer comes as the event `entity_reporting`). `unsupported` for GP devices |
 | `reporting/defaults/get` | — | `classes`: [{`key`, `attributes` ([[cluster, attribute]]), `builtin`, `report` (effective), `edited`}] |
 | `reporting/defaults/set` | `defaults`: `{class: setting}` (a setting, `"default"` or null) | as `reporting/defaults/get`. All entries are checked first (`invalid_value` for an unknown class or setting; nothing applied); a setting equal to the built-in one removes the edit. Devices re-resolve and reconfigure what changed (5.3) |
+| `alarm/get` (API 1.16) | — | the alarm panel (5.4): `enabled`, `state` (`disarmed`, `armed_home`, `armed_night`, `armed_away`, `arming`, `pending`, `triggered`), `alarm` (`none`, `burglar`, `fire`, `emergency`, `police_panic`, `fire_panic`, `emergency_panic`), `seconds_remaining`, `code_set`, `arm_requires_code`, `exit_delay_s`, `entry_delay_s`; never the code. Event `alarm_panel` (topic `network`) with the same fields when it changes |
+| `alarm/set` (API 1.16) | `state` (`disarmed`, `armed_home`, `armed_night`, `armed_away`, `pending`, `triggered`), `code` (optional: when given, the panel's) | as `alarm/get`; `invalid_state` while the panel is off, `invalid_code` for a wrong code |
+| `alarm/config` (API 1.16) | `enabled`, `code` (1–16 characters; null removes it and disables the panel), `arm_requires_code`, `exit_delay_s`, `entry_delay_s` (0–255); what is missing stays | as `alarm/get`; enabling needs a code (`invalid_state`) |
 
 Events (topic `entities`): `entity_added`, `entity_updated`,
 `entity_removed`, `entity_state` (4.5), `entity_reporting` (5.3: a sleeping

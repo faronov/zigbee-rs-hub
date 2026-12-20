@@ -148,6 +148,7 @@ jobs:
       - run: tools/ci/hub-devices.sh test-hub-devices-advanced
       - run: tools/ci/hub-devices.sh test-hub-devices-cold-stress
       - run: tools/ci/hub-devices.sh test-hub-devices-cold-data-no-lumi-motion
+      - run: tools/ci/hub-devices.sh test-hub-app-no-ias-ace
       - run: tools/ci/hub-devices.sh test-hub-app-nodefault-zrhp
       - run: tools/ci/hub-devices.sh test-hub-app-lite
       - run: tools/ci/hub-devices.sh test-hub-app-cold-stress

@@ -61,6 +61,12 @@ step_test_hub_devices_cold_data_no_lumi_motion() {
   cargo test -p hub-devices --features cold-data,no-lumi-motion --lib templates
 }
 
+# As zrh-gw03: without the alarm panel (feature no-ias-ace), its
+# requests answer `unsupported`.
+step_test_hub_app_no_ias_ace() {
+  cargo test -p hub-app --no-default-features --features zrhp,no-ias-ace --lib alarm_requests
+}
+
 # ZRHP alone: no Zigbee device OTA, no remote radio, no JSON migration
 # reader (as the lite edition and the 4 MB images: records of releases
 # before 0.5.0 are kept unread; the no-default ZRHP runs above too),
