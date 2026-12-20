@@ -1382,6 +1382,44 @@ fn join_workarounds(l: &mut L, v: &Node, p: &str) -> bool {
     l.errs.len() == errors
 }
 
+/// `x-no-default-response`: `true` or `[{cluster: u16, cmd?: u8}]`, at
+/// most `zdef::defrsp::MAX_RULES`.
+fn no_default_response(l: &mut L, v: &Node, p: &str) -> bool {
+    let items = match &v.v {
+        Value::Bool(true) => return true,
+        Value::Seq(items) if (1..=zdef::defrsp::MAX_RULES).contains(&items.len()) => items,
+        _ => {
+            l.e(
+                v,
+                p,
+                format!(
+                    "expected true or a list of 1 to {} {{cluster, cmd?}}",
+                    zdef::defrsp::MAX_RULES
+                ),
+            );
+            return false;
+        }
+    };
+    let errors = l.errs.len();
+    for (i, it) in items.iter().enumerate() {
+        let ip = format!("{p}[{i}]");
+        let Some(f) = l.obj(it, &ip, &["cluster", "cmd"]) else {
+            continue;
+        };
+        let get = |k: &str| f.iter().find(|x| x.0.as_str() == Some(k)).map(|x| &x.2);
+        match get("cluster") {
+            Some(c) => {
+                l.u16_(c, &ip);
+            }
+            None => l.e(it, &ip, "cluster is required"),
+        }
+        if let Some(c) = get("cmd") {
+            l.u8_(c, &ip);
+        }
+    }
+    l.errs.len() == errors
+}
+
 /// Extension value: canonical CBOR with text keys.
 fn ext_value(n: &Node) -> Vec<u8> {
     let mut w = zdef::cbor::Writer::new();
@@ -1452,6 +1490,7 @@ const TOP_FIELDS: &[&str] = &[
     "x-partial",
     "x-join-mfr-code",
     "x-join-workarounds",
+    "x-no-default-response",
 ];
 
 fn source_is_gp(root: &Node) -> bool {
@@ -1822,6 +1861,11 @@ pub fn lower(root: &Node, emit_requires: bool) -> Result<Lowered, Vec<Diag>> {
                 if join_workarounds(&mut l, v, &p) {
                     d.ext
                         .push((zdef::joinrule::KEY_JOIN_WORKAROUNDS, ext_value(v)));
+                }
+            }
+            "x-no-default-response" => {
+                if no_default_response(&mut l, v, &p) {
+                    d.ext.push((zdef::defrsp::KEY, ext_value(v)));
                 }
             }
             "x-wasm" => {

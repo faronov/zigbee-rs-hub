@@ -71,12 +71,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.send_zcl(id, ep, cl::TUYA, f, Purpose::None, now);
     }
 
-    fn tuya_time(&mut self, id: &str, ep: u8, now: Millis) {
+    /// Whether it was sent.
+    fn tuya_time(&mut self, id: &str, ep: u8, now: Millis) -> bool {
         if !self.cfg.clock.synced {
-            return;
+            return false;
         }
         let Some(d) = self.devices.get_mut(id) else {
-            return;
+            return false;
         };
         let epoch = d
             .resolution
@@ -88,11 +89,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.cfg.tz_offset_s,
             epoch,
         ) else {
-            return;
+            return false;
         };
         d.cold.tuya_time_at = Some(now);
         let f = self.tuya_frame(cmd::MCU_SYNC_TIME, p);
         self.send_zcl(id, ep, cl::TUYA, f, Purpose::None, now);
+        true
     }
 
     /// Sends DP records with dataRequest / sendData; returns the frame TSN.
@@ -187,6 +189,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         answers
     }
 
+    /// A frame of cluster 0xEF00; whether the hub answered it with the
+    /// command's own response (mcuSyncTime, mcuGatewayConnectionStatus),
+    /// which takes the place of a Default Response.
     pub(crate) fn handle_tuya(
         &mut self,
         id: &str,
@@ -194,9 +199,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         h: &ZclHeader,
         payload: &[u8],
         now: Millis,
-    ) {
+    ) -> bool {
         let Some(d) = self.devices.get(id) else {
-            return;
+            return false;
         };
         let flags = d.resolution.tuya.clone().unwrap_or_default();
         // An explicit request already sends the time on the requesting endpoint.
@@ -215,7 +220,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     if let Some(d) = self.devices.get_mut(id) {
                         d.diag.count("tuya_malformed");
                     }
-                    return;
+                    return false;
                 };
                 // By context, not by command: what answers the hub's query
                 // or write is not the device's own (`pushed`).
@@ -224,13 +229,14 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.tuya_dp(id, ep, seq, &r, flags.dedup, push, now);
                 }
             }
-            cmd::MCU_SYNC_TIME => self.tuya_time(id, ep, now),
+            cmd::MCU_SYNC_TIME => return self.tuya_time(id, ep, now),
             cmd::MCU_GATEWAY_CONNECTION_STATUS if flags.gateway_status => {
                 let Some(reply) = tuya::gateway_status_payload(payload) else {
-                    return;
+                    return false;
                 };
                 let f = self.tuya_frame(cmd::MCU_GATEWAY_CONNECTION_STATUS, reply);
                 self.send_zcl(id, ep, cl::TUYA, f, Purpose::None, now);
+                return true;
             }
             cmd::MCU_VERSION_RESPONSE if payload.len() >= 3 => {
                 let v = tuya::mcu_version(payload[2]);
@@ -258,6 +264,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
             }
         }
+        false
     }
 
     #[allow(clippy::too_many_arguments)]

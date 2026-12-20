@@ -29,6 +29,7 @@ extern crate std;
 pub mod bank;
 pub mod cbor;
 pub mod codec;
+pub mod defrsp;
 pub mod enums;
 pub mod expr;
 pub mod hash;

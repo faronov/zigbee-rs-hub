@@ -676,6 +676,21 @@ pub fn schema() -> Node {
                 &["match", "code"],
             )),
         ),
+        (
+            "x-no-default-response",
+            one_of(vec![
+                o(vec![("const", Node::synth(Value::Bool(true)))]),
+                o(vec![
+                    ("type", s("array")),
+                    ("minItems", i(1)),
+                    ("maxItems", i(zdef::defrsp::MAX_RULES as i64)),
+                    (
+                        "items",
+                        obj(vec![("cluster", r("u16")), ("cmd", r("u8"))], &["cluster"]),
+                    ),
+                ]),
+            ]),
+        ),
     ];
     let defs = o(vec![
         ("u8", int_range(0, 0xff)),
