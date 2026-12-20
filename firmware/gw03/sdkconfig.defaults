@@ -6,3 +6,23 @@
 # only the image's name differs. The console is UART0 on the board's debug
 # pads (no USB bridge).
 CONFIG_APP_PROJECT_VER="zrh-gw03-0.7.2"
+
+# Nothing this image uses, about 4 KB (docs/zb-gw03.md "Size and memory"):
+# no outgoing IP fragmentation (the hub sends no UDP datagram larger than
+# the MTU; TCP never fragments), no static leases on the setup access
+# point's DHCP server, no `.local` names through DNS (mDNS queries; this
+# image announces no mDNS service either), no Wi-Fi power saving while
+# disconnected. SPI flash: the generic driver only, no vendor drivers for
+# ISSI, MXIC, GD, Winbond, BOYA or TH chips (those add quad-mode and
+# suspend handling; the image runs its flash in DIO at 40 MHz, which the
+# generic driver handles for any chip).
+CONFIG_LWIP_IP4_FRAG=n
+CONFIG_LWIP_DHCPS_STATIC_ENTRIES=n
+CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES=n
+CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE=n
+CONFIG_SPI_FLASH_SUPPORT_ISSI_CHIP=n
+CONFIG_SPI_FLASH_SUPPORT_MXIC_CHIP=n
+CONFIG_SPI_FLASH_SUPPORT_GD_CHIP=n
+CONFIG_SPI_FLASH_SUPPORT_WINBOND_CHIP=n
+CONFIG_SPI_FLASH_SUPPORT_BOYA_CHIP=n
+CONFIG_SPI_FLASH_SUPPORT_TH_CHIP=n

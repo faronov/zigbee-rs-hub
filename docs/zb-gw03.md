@@ -443,6 +443,11 @@ about 35 KB here), `zrh-gw03` is built without panic locations
 [egony-s3-mg21.md](egony-s3-mg21.md#size)): a crash report's panic
 message names no file and line ([crash-reports.md](crash-reports.md)); its
 backtrace and the release's ELF archive still locate the panic.
+Its sdkconfig (`firmware/gw03/sdkconfig.defaults`) also leaves out what it
+does not use (about 4 KB): outgoing IP fragmentation, static leases on the
+setup access point, `.local` names through DNS, Wi-Fi power saving while
+disconnected, and the SPI flash vendor drivers (the generic driver runs
+its DIO 40 MHz flash).
 
 An image with both ZRHP and EZSP (the Dongle Max's backend detection)
 does not fit the 4 MB table: 3 115 312 B measured, 166 KB over the slot.
