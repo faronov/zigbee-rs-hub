@@ -25,8 +25,10 @@ step_code_size() {
   XTENSA_GCC="$(find "$HOME/.rustup/toolchains/$ESP_TOOLCHAIN/" "$HOME/.rustup/toolchains/esp/" -name xtensa-esp32s3-elf-gcc -type f 2>/dev/null | head -1)"
   [ -n "$XTENSA_GCC" ] || XTENSA_GCC="$(find .embuild/espressif/tools "$HOME/.espressif/tools" -name xtensa-esp32s3-elf-gcc -type f 2>/dev/null | head -1)"
   [ -n "$XTENSA_GCC" ] || need "xtensa-esp32s3-elf-gcc (espup's or ESP-IDF's)"
+  # Absolute: measure.sh builds from its own directory.
+  XTENSA_GCC="$(cd "$(dirname "$XTENSA_GCC")" && pwd)/$(basename "$XTENSA_GCC")"
   echo "xtensa gcc: $XTENSA_GCC"
-  XTENSA_GCC="$XTENSA_GCC" RUSTUP_TOOLCHAIN=stable tools/zdef-size/measure.sh
+  XTENSA_GCC="$XTENSA_GCC" ESP_TOOLCHAIN="$ESP_TOOLCHAIN" RUSTUP_TOOLCHAIN=stable tools/zdef-size/measure.sh
 }
 
 ci_main "$@"

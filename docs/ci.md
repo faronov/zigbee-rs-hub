@@ -94,7 +94,10 @@ reused by every run from any worktree of the clone; a fixed path keeps an
 image's bytes comparable between runs. ESP-IDF is installed once for all
 of them (`embuild/`, zrh-s31hub's in `embuild-s31/`). Rust builds go
 through sccache when it is installed (`sccache/`), ESP-IDF's C through
-ccache.
+ccache. Cargo runs with a home of its own (`cargo-home/`, with
+`~/.cargo`'s configuration linked in), so another cargo on the machine
+that holds `~/.cargo`'s package cache lock (a long `cargo update`) does
+not stall it (`--shared-cargo-home`: use `~/.cargo`).
 
 **Locks.** One image job at a time on the machine (`esp.lock`, shared
 by every precheck, whoever runs it); a lane's worktree is locked while a

@@ -96,6 +96,8 @@ step_release_images() {
   version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
   # The registry's target dir (target-s3mg21/, boards/images): this job builds into target/.
   rm -rf target-s3mg21 && ln -s target target-s3mg21
+  # A fresh output directory: release-images.py reuses an updater image it finds there (a local lane keeps target/).
+  rm -rf target/release-dryrun-s3mg21
   python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards s3mg21 --out target/release-dryrun-s3mg21
   # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
   python3 tools/manifest-golden.py --check target/release-dryrun-s3mg21/release-manifest-full.json tools/golden/release-manifest-s3mg21.json

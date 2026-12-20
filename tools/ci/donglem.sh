@@ -84,6 +84,8 @@ step_partition_table() {
 
 step_release_images() {
   version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
+  # A fresh output directory: release-images.py reuses an updater image it finds there (a local lane keeps target/).
+  rm -rf target/release-dryrun
   python3 tools/release-images.py --version "$version" --tag "hub-v$version" --commit "$GITHUB_SHA" --boards donglem --out target/release-dryrun
   # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
   python3 tools/manifest-golden.py --check target/release-dryrun/release-manifest-full.json tools/golden/release-manifest-donglem.json

@@ -61,10 +61,19 @@ def git(*args: str, cwd: Path = ROOT, check: bool = True) -> str:
     return done.stdout.strip()
 
 
-def load_ci_changes():
+def load_ci_changes(sha: str | None = None):
+    """tools/ci-changes.py; with `sha`, that commit's rules (a branch that adds a job or a path rule) when
+    they differ from this worktree's (the crate graph is still read from this worktree)."""
     spec = importlib.util.spec_from_file_location("ci_changes", ROOT / "tools/ci-changes.py")
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    theirs = git("show", f"{sha}:tools/ci-changes.py", check=False) if sha else ""
+    if theirs and theirs.strip() != (ROOT / "tools/ci-changes.py").read_text().strip():
+        print(f"note: {sha[:10]}'s tools/ci-changes.py differs from this worktree's: its rules select the jobs "
+              "(run tools/precheck from a worktree with it checked out for its crate graph too)", file=sys.stderr)
+        mod.__file__ = str(ROOT / "tools/ci-changes.py")
+        exec(compile(theirs, mod.__file__, "exec"), mod.__dict__)
+    else:
+        spec.loader.exec_module(mod)
     return mod
 
 
@@ -260,6 +269,19 @@ def remove_targets(d: Path) -> None:
             shutil.rmtree(p, ignore_errors=True)
 
 
+def cargo_home(cache: Path) -> Path:
+    """The cache's cargo home: its own registry and package cache lock, ~/.cargo's configuration."""
+    home = cache / "cargo-home"
+    home.mkdir(parents=True, exist_ok=True)
+    user = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+    for name in ("config.toml", "config", "credentials.toml", "credentials"):
+        src, dst = user / name, home / name
+        if src.is_file() and not dst.is_symlink():
+            dst.unlink(missing_ok=True)
+            dst.symlink_to(src)
+    return home
+
+
 def free_gb(path: Path) -> float:
     return shutil.disk_usage(path).free / 2**30
 
@@ -313,6 +335,11 @@ class Runner:
                and k not in ("CI", "RUSTC_WRAPPER", "MCU")}
         # As dtolnay/rust-toolchain sets it in CI: no incremental caches (17 GB in the host lane), sccache can cache.
         env.setdefault("CARGO_INCREMENTAL", "0")
+        # A cargo home of its own, with the user's configuration (registries, source replacement):
+        # another cargo on the machine (a `cargo update` fetching a git dependency) holds
+        # ~/.cargo's package cache lock for minutes, and every build here would wait.
+        if not self.args.shared_cargo_home:
+            env["CARGO_HOME"] = str(cargo_home(self.cache))
         env.update(CARGO_TERM_COLOR="never", GITHUB_SHA=self.sha,
                    GITHUB_STEP_SUMMARY=str(self.run_dir / f"{job.id}{'-' + arch if arch else ''}.summary.md"))
         if self.esp_tc:
@@ -624,6 +651,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--retries", type=int, default=1,
                     help="run a failed step again this many times (default 1; a pass is reported as flaky)")
     ap.add_argument("--no-sccache", action="store_true")
+    ap.add_argument("--shared-cargo-home", action="store_true",
+                    help="build with ~/.cargo (default: a cargo home in the cache with ~/.cargo's configuration)")
     ap.add_argument("--no-base-sizes", action="store_true", help="do not fetch CI's size records of the base")
     ap.add_argument("--min-free-gb", type=float, default=float(os.environ.get("PRECHECK_MIN_FREE_GB", 30)),
                     help="free disk an image job needs; older image lanes' build trees are removed first (default 30)")
@@ -650,7 +679,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.rev == "HEAD" and not args.pr and git("status", "--porcelain", "--untracked-files=no"):
         print(f"note: uncommitted changes are not checked (the check is of HEAD, {sha[:10]})", file=sys.stderr)
 
-    cc = load_ci_changes()
+    cc = load_ci_changes(sha)
     esp_keys = {*cc.IMAGES, cc.S31}
     ci_text = git("show", f"{sha}:.github/workflows/ci.yml")
     scripts = {Path(p).stem for p in git("ls-tree", "--name-only", sha, "tools/ci/").splitlines()}
