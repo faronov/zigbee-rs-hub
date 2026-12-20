@@ -427,13 +427,14 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
                 let handled = match ind.cluster {
                     cl::TUYA => {
-                        needs_default_rsp = false;
-                        self.handle_tuya(id, ep, &h, &frame.payload, now);
+                        // Its own answer (time, gateway status) instead.
+                        needs_default_rsp &= !self.handle_tuya(id, ep, &h, &frame.payload, now);
                         true
                     }
                     cl::IAS_ZONE if h.direction == Direction::ServerToClient && cmd == 0x00 => {
                         // A notification sent again (same TSN) is no new alarm.
-                        if frame.payload.len() >= 2 && !self.duplicate(id, ep, ind.cluster, &h, now)
+                        if frame.payload.len() >= 2
+                            && !self.duplicate(id, ep, ind.cluster, &h, 0, now)
                         {
                             let zs = u16::from_le_bytes([frame.payload[0], frame.payload[1]]);
                             let tv = TypedValue::uint(ZclType::MAP16, u64::from(zs));
@@ -486,7 +487,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
             }
         }
-        if needs_default_rsp {
+        if needs_default_rsp && self.default_rsp_wanted(id, ep, ind.cluster, &h, now) {
             let tsn = h.tsn;
             let f = ZclFrame {
                 header: ZclHeader {
@@ -505,6 +506,28 @@ impl<T: ZigbeeTransport> Hub<T> {
             };
             self.send_zcl(id, ep, ind.cluster, f, Purpose::None, now);
         }
+    }
+
+    /// Whether the Default Response the frame asks for goes out: not where
+    /// the device's definition says it gets none (`x-no-default-response`),
+    /// nor a second time for the same frame (`ep`, cluster, TSN, command)
+    /// within [`DEDUP_MS`]: a frame received twice (zigbee-herdsman
+    /// answers a TSN once). A retry after that is answered again.
+    #[inline(never)]
+    fn default_rsp_wanted(
+        &mut self,
+        id: &str,
+        ep: u8,
+        cluster: u16,
+        h: &ZclHeader,
+        now: Millis,
+    ) -> bool {
+        let specific = h.frame_type == FrameType::Cluster;
+        let silenced = self.devices.get(id).is_none_or(|d| {
+            zdef::defrsp::silences(&d.resolution.no_default_rsp, cluster, h.cmd, specific)
+        });
+        // Apart from the commands' own keys: bit 56.
+        !silenced && !self.duplicate(id, ep, cluster, h, 1 << 56 | u64::from(specific) << 48, now)
     }
 
     /// The IAS zone ID of zone endpoint `ep` of `id` (ZCL 8.2, Zone

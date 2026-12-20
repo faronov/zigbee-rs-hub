@@ -489,6 +489,10 @@ pub struct Resolution {
     /// The coordinator manufacturer code the device wants while it joins
     /// again (`x-join-mfr-code` of the topmost layer that has one).
     pub join_mfr_code: Option<u16>,
+    /// The frames the device gets no Default Response to
+    /// (`x-no-default-response` of the topmost layer that has one,
+    /// `zdef::defrsp`).
+    pub no_default_rsp: Box<[(u16, u16)]>,
     /// What the generic tier does not expose of a device without a
     /// definition ([`crate::coverage`]; none with one).
     pub gaps: Box<[crate::coverage::Gap]>,
@@ -834,6 +838,9 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
         res.electrical_poll |= x.poll;
         if let Some(c) = d.join_mfr_code() {
             res.join_mfr_code = Some(c);
+        }
+        if let Some(r) = d.no_default_response() {
+            res.no_default_rsp = r.into();
         }
         res.ignore.extend(d.ignore.iter().copied());
         if let Some(t) = &d.tuya {
