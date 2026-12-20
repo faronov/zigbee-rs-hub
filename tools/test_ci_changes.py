@@ -17,15 +17,26 @@ def selected(files):
 
 
 def jobs(workflow: str) -> dict[str, str]:
-    """A workflow's jobs: id -> its text."""
+    """A workflow's jobs: id -> its text, with the scripts its steps run
+    (tools/ci/<job>.sh, which hold ci.yml's commands)."""
     text = (ROOT / ".github/workflows" / workflow).read_text().split("\njobs:\n", 1)[1]
     indent = re.search(r"(?m)^( +)[a-z0-9-]+:$", text).group(1)
     parts = re.split(rf"\n(?={indent}[a-z0-9-]+:\n)", "\n" + text)
-    return {p.strip().split(":", 1)[0]: p for p in parts if p.strip()}
+    out = {}
+    for p in parts:
+        if p.strip():
+            for script in sorted(set(re.findall(r"\btools/ci/[a-z0-9-]+\.sh\b", p))):
+                p += "\n" + (ROOT / script).read_text()
+            out[p.strip().split(":", 1)[0]] = p
+    return out
 
 
 def example_file(ref: str) -> str | None:
-    """A file under a path a workflow names (None: no such path in the tree)."""
+    """A file under a path a workflow names, or under its nearest existing
+    parent (a build output's path names its crate; None: no such path)."""
+    ref = ref.rstrip("/.")
+    while ref.count("/") > 1 and not (ROOT / ref).exists():
+        ref = ref.rsplit("/", 1)[0]
     path = ROOT / ref
     if path.is_dir():
         return f"{ref}/src/main.rs" if ref.startswith("firmware/") else f"{ref}/x"
@@ -113,6 +124,15 @@ class CiSelection(unittest.TestCase):
         # A tool the image jobs run builds them.
         self.assertEqual(selected(["tools/release-images.py"]), {"rust", *IMAGES})
 
+    def test_a_jobs_script_selects_its_job(self):
+        # tools/ci/<job>.sh holds what the job's steps run; lib.sh is every job's.
+        self.assertEqual(selected(["tools/ci/donglem.sh"]), {"donglem"})
+        self.assertEqual(selected(["tools/ci/firmware.sh"]), {"tbr"})
+        self.assertEqual(selected(["tools/ci/hub-devices.sh"]), {"rust"})
+        self.assertEqual(selected(["tools/ci/s31hub.sh"]), {"s31hub"})
+        self.assertEqual(selected(["tools/ci/lib.sh"]), {"rust", "s31hub", *IMAGES})
+        self.assertEqual(selected(["tools/ci/docs.sh", "tools/precheck"]), set())
+
     def test_other_workflows_select_nothing_here(self):
         self.assertEqual(selected([".github/workflows/fuzz.yml", ".github/workflows/hub-release.yml",
                                    "fuzz/fuzz_targets/mdns.rs"]), set())
@@ -126,7 +146,7 @@ class CiSelection(unittest.TestCase):
             gate = re.search(r"if: needs\.changes\.outputs\.([a-z0-9]+) == 'true'", text)
             if not gate:
                 continue
-            for crate in sorted(set(re.findall(r"working-directory: (firmware/[a-z0-9-]+)", text))):
+            for crate in sorted(set(re.findall(r"(?:working-directory: |\bcd )(firmware/[a-z0-9-]+)", text))):
                 manifest = (ROOT / crate / "Cargo.toml").read_text()
                 listed = re.search(r"^esp_idf_sdkconfig_defaults = \[(.*)\]$", manifest, re.M)
                 if not listed:
@@ -147,7 +167,7 @@ class CiSelection(unittest.TestCase):
             m = re.search(r"if: needs\.changes\.outputs\.([a-z0-9]+) == 'true'", text)
             if m:
                 gates[job] = m.group(1)
-                for ref in sorted(set(re.findall(r"\b((?:tools|firmware)/[A-Za-z0-9_.-]+)", text))):
+                for ref in sorted(set(re.findall(r"\b((?:tools|firmware)/[A-Za-z0-9_./-]+)", text))):
                     f = example_file(ref)
                     if f is not None:
                         self.assertIn(m.group(1), ci_changes.ci_keys(f), f"{job} names {ref}")

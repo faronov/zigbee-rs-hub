@@ -382,19 +382,22 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// De-duplication of commands: the same endpoint, cluster, TSN and
-    /// command from device `id` within 2 s.
+    /// command from device `id` within 2 s. `kind` (bits 48 on) keeps
+    /// other uses apart (0: commands, counted).
     pub(super) fn duplicate(
         &mut self,
         id: &str,
         ep: u8,
         cluster: u16,
         h: &ZclHeader,
+        kind: u64,
         now: Millis,
     ) -> bool {
         let Some(d) = self.devices.get_mut(id) else {
             return true;
         };
-        let key = (u64::from(ep) << 40)
+        let key = kind
+            | (u64::from(ep) << 40)
             | (u64::from(cluster) << 24)
             | (u64::from(h.tsn) << 8)
             | u64::from(h.cmd);
@@ -402,7 +405,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             .dedup
             .retain(|(t, _)| now.saturating_sub(*t) < DEDUP_MS);
         if d.cold.dedup.iter().any(|(_, k)| *k == key) {
-            d.diag.count("duplicate_command");
+            if kind == 0 {
+                d.diag.count("duplicate_command");
+            }
             return true;
         }
         d.cold.dedup.push_back((now, key));
@@ -436,7 +441,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         {
             return;
         }
-        if self.duplicate(id, ep, cluster, &h, now) {
+        if self.duplicate(id, ep, cluster, &h, 0, now) {
             return;
         }
         let d = self.devices.get_mut(id).unwrap();

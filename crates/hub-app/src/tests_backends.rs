@@ -1298,6 +1298,59 @@ fn a_keypad_talks_to_the_hubs_alarm_panel() {
     }
 }
 
+const TUYA_PLUG: u64 = 0xA4C1_3800_0000_0005;
+const TUYA_PLUG_NWK: u16 = 0x5A05;
+
+/// A Tuya TS0601 on mains power with cluster 0xEF00 only.
+fn tuya_plug() -> SimDevice {
+    SimDevice::new(TUYA_PLUG, TUYA_PLUG_NWK, LogicalType::Router, true, 0x1002)
+        .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0004, 0x0005, 0xEF00], &[0x000A, 0x0019])
+        .basic("_TZE200_zrhtest1", "TS0601", 1)
+}
+
+/// #347 on every backend: a TS0601 dataReport that asks for a Default
+/// Response (the disable bit clear) gets one, SUCCESS for command 0x02 with
+/// its TSN, and only one when the frame comes again within 2 s; a
+/// dataReport that does not ask gets none.
+#[test]
+fn a_tuya_frame_that_asks_gets_one_default_response() {
+    for &kind in ALL {
+        let mut rig = Rig::new(kind, true);
+        let answered = Arc::new(Mutex::new(Vec::new()));
+        rig.devices(vec![tuya_plug()], answered.clone());
+        let (sid, rx) = session(&rig.app);
+        rig.link.join(TUYA_PLUG, TUYA_PLUG_NWK);
+        let get = || call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": "zb:a4c1380000000005"}));
+        wait(&format!("{kind:?}: interviewed"), || get()["result"]["interview"] == "complete");
+        let settle = |what: &str| {
+            wait(&format!("{kind:?}: {what}"), || {
+                let n = answered.lock().unwrap().len();
+                thread::sleep(Duration::from_millis(500));
+                answered.lock().unwrap().len() == n
+            });
+        };
+        settle("configured");
+        answered.lock().unwrap().clear();
+        // Server to client, DDR clear, TSN 0x61, dataReport, seq 1, no DPs.
+        let report = tuya_plug().ind(1, 0x0104, 0xEF00, vec![0x09, 0x61, 0x02, 0x00, 0x01]);
+        rig.link.indicate(&report);
+        rig.link.indicate(&report);
+        let drs = || -> Vec<Vec<u8>> {
+            answered.lock().unwrap().iter().filter(|r| r.cluster == 0xEF00).map(|r| r.payload.clone()).collect()
+        };
+        wait(&format!("{kind:?}: the Default Response"), || !drs().is_empty());
+        settle("nothing more");
+        assert_eq!(drs(), [vec![0x10, 0x61, 0x0B, 0x02, 0x00]], "{kind:?}");
+        answered.lock().unwrap().clear();
+        let mut silent = report.clone();
+        silent.payload = vec![0x19, 0x62, 0x02, 0x00, 0x02];
+        rig.link.indicate(&silent);
+        thread::sleep(Duration::from_millis(500));
+        assert!(drs().is_empty(), "{kind:?}: no Default Response asked for");
+        rig.finish();
+    }
+}
+
 /// Review of #260: a sleepy device that polls every 5 minutes on EZSP. What
 /// the hub released at such a poll would be dropped by the stick after its
 /// 30 s hold and count as one of the command's tries (it failed after 3

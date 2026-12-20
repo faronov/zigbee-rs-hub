@@ -1635,7 +1635,7 @@ Top level:
 | 9 | device | 20 | zdef_fragment |
 | 10 | generic | 21 | templates |
 | 22 | priority | 23 | self_description |
-| 31 | x-wasm (reserved) | 64–127 | optional extensions (64 `x-partial`, 65 `x-join-mfr-code`, 66 `x-join-workarounds`) |
+| 31 | x-wasm (reserved) | 64–127 | optional extensions (64 `x-partial`, 65 `x-join-mfr-code`, 66 `x-join-workarounds`, 67 `x-no-default-response`) |
 
 Entity:
 
@@ -1693,7 +1693,11 @@ canonical CBOR with text keys): top level `64 x-partial` (the generator's
 coordinator manufacturer code a device of the definition wants while it
 joins again) and `66 x-join-workarounds` (`[{match: IEEE prefix, code:
 u16}]`, at most 32, in the catalog's record `hub/join-workarounds`; both
-[`docs/coordinator-boundary.md` §2.8](coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)), match clause `64 x-priority` (zhc's
+[`docs/coordinator-boundary.md` §2.8](coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)),
+`67 x-no-default-response` (the device's frames the hub sends no Default
+Response to, 10.2: `true` for all of them, zhc's `skipDefaultResponse()`,
+or `[{cluster: u16, cmd?: u8}]`, at most 16, for those cluster-specific
+commands of those clusters, every command without `cmd`), match clause `64 x-priority` (zhc's
 definition priority), `65 x-white-label` (`true`: the clause only lists
 white-label manufacturer names and scores as if it had none, 3.3) and
 `66 x-fingerprint` (`true`: a zhc fingerprint of a model ID alone, compared
@@ -2265,7 +2269,18 @@ type: 0 raw (n bytes), 1 bool (1), 2 value (4, signed i32), 3 string (n),
 - **Default response**: dataRequest is sent with "disable default response";
   the device's dataResponse confirms the state (the entity updates only from
   the device, optimistic state off by default; `tuya.optimistic: true` for
-  devices that never echo).
+  devices that never echo). The device's frames get a Default Response
+  (SUCCESS) as ZCL says, any cluster alike and as zigbee-herdsman sends
+  it: only to a unicast that asks for one (the disable bit clear) and has
+  no answer of its own. The hub's mcuSyncTime or
+  mcuGatewayConnectionStatus answer is that command's answer, so no
+  Default Response goes with it; a data frame or a command the hub does not
+  know gets one when it asks. One answer per frame: the same frame
+  (endpoint, cluster, TSN, command) again within 2 s gets none, a retry
+  after that gets another. A model that misbehaves when answered says so
+  in its definition (`x-no-default-response`, 8.2): `[{cluster: 0xEF00}]`
+  for its EF00 frames, a `cmd` for one command, `true` for every frame of
+  the device (earlier hubs answered no EF00 frame).
 - **Duplicates**: Tuya devices often send the same report on several
   commands; identical `(seq, dp, data)` within 2 s is dropped
   (`tuya.dedup: false` to turn off).

@@ -364,3 +364,116 @@ fn model_id_case_is_folded_for_zigbee_model_clauses() {
     );
     assert_eq!(pick(&device("Candeo", "c-rfzb-sm1")), None);
 }
+
+/// On demand, a mixed-case model-only definition lives in two shards (the
+/// shard of its exact key and that of its lowercase key, #332): the keys of
+/// a device with the exact model ID reach each of them, those of another
+/// case the lowercase key's, and each shard reached alone resolves it (a
+/// hub may have fetched either).
+#[test]
+fn mixed_case_model_records_resolve_from_each_of_their_shards() {
+    let names = [
+        "EFEKTA_eAir_Monitor",
+        "TRADFRI signal repeater",
+        "lumi.sensor_magnet.aq2",
+        "SNZB-02D",
+        "Motion Sensor-A",
+        "ZG-102ZM",
+        "eTRV0100",
+        "TS0601",
+        "button",
+        "3AFE07010402100D",
+    ];
+    let items: Vec<zdefc::bank::Item> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let src = format!(
+                "zdef: 1\nid: test/m{i}\nrevision: 1\nvendor: Test\nmodel: M{i}\nmatch: [{{model: \"{n}\"}}]\n"
+            );
+            let c = zdefc::compile_str(&src, zdefc::Format::Yaml, &zdefc::Options::default())
+                .unwrap_or_else(|e| panic!("{e:?}"));
+            zdefc::bank::Item::new(&format!("m{i}"), c.cbor).unwrap()
+        })
+        .collect();
+    let shards = zdefc::bank::build_shards(&items.iter().collect::<Vec<_>>())
+        .unwrap()
+        .0;
+    let swap = |s: &str| -> String {
+        s.chars()
+            .map(|c| {
+                if c.is_ascii_lowercase() {
+                    c.to_ascii_uppercase()
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            })
+            .collect()
+    };
+    for (i, n) in names.iter().enumerate() {
+        let id = format!("test/m{i}");
+        let holding: Vec<u8> = shards
+            .iter()
+            .filter(|(_, b)| {
+                zdef::bank::decode_shard(b).unwrap().iter().any(|r| {
+                    zdef::codec::peek_summary(&r.definition, &Default::default())
+                        .unwrap()
+                        .id
+                        .as_deref()
+                        == Some(id.as_str())
+                })
+            })
+            .map(|(n, _)| *n)
+            .collect();
+        let mixed =
+            n.bytes().any(|b| b.is_ascii_uppercase()) && n.bytes().any(|b| b.is_ascii_lowercase());
+        assert_eq!(
+            holding.len() > 1,
+            mixed && {
+                let lower = n.to_ascii_lowercase();
+                zdef::bank::shard_of(zdef::matching::IndexKey::Model(n).hash())
+                    != zdef::bank::shard_of(zdef::matching::IndexKey::Model(&lower).hash())
+            },
+            "{n}: {holding:x?}"
+        );
+        for model in [
+            n.to_string(),
+            n.to_ascii_lowercase(),
+            n.to_ascii_uppercase(),
+            swap(n),
+            format!("{n}\0\0"),
+        ] {
+            let fp = Fingerprint {
+                manufacturer_name: Some("Test".into()),
+                model_id: Some(model.clone()),
+                ..Default::default()
+            };
+            let keys = fingerprint_keys(&fp);
+            // The exact model ID reaches every shard of the record; another
+            // case at least the shard of the lowercase key.
+            let exact = zdef::matching::trim_name(&model) == *n;
+            let reached: Vec<u8> = holding
+                .iter()
+                .copied()
+                .filter(|s| keys.iter().any(|k| zdef::bank::shard_of(*k) == *s))
+                .collect();
+            assert!(
+                if exact {
+                    reached == holding
+                } else {
+                    !reached.is_empty()
+                },
+                "{model:?}: its keys name {reached:x?} of {holding:x?}"
+            );
+            for s in &reached {
+                let one: BTreeMap<u8, Vec<u8>> = [(*s, shards[s].clone())].into();
+                let r = resolve_with(&lookup(&one, &fp), &fp, HUB_FEATURES);
+                assert_eq!(
+                    r.def_model.as_deref(),
+                    Some(format!("M{i}").as_str()),
+                    "{model:?} from shard {s:02x} alone"
+                );
+            }
+        }
+    }
+}

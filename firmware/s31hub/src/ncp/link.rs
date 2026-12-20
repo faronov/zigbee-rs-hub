@@ -3,7 +3,8 @@
 //! ZRHP host holds the other), a `block_on` that parks the NCP thread while
 //! its future is pending, and the idle wait.
 //!
-//! Wake-ups of the parked thread: bytes from the host (the pipe's bell),
+//! Wake-ups of the parked thread: bytes from the host (the pipe's bell,
+//! which also ends the stack's idle receive window: `host_wake`),
 //! `esp_idf_radio::time_driver`'s `esp_timer` callback (the PHY's 100/200 µs
 //! polls and the idle timer, in the `esp_timer` task), a reset request.
 
@@ -28,10 +29,16 @@ pub struct PipeLink {
 }
 
 impl PipeLink {
-    /// The NCP end `end`; bytes from the host unpark `ncp` (the NCP thread).
+    /// The NCP end `end`; bytes from the host end the stack's idle receive
+    /// window (`host_wake::signal`: the receive future returns at once and
+    /// the loop services the host) and unpark `ncp` (the NCP thread; also
+    /// its idle wait while the stack is stopped).
     pub fn new(end: End, ncp: Thread) -> Self {
         let (mut rx, tx) = end.split();
-        rx.set_bell(Some(Arc::new(move || ncp.unpark())));
+        rx.set_bell(Some(Arc::new(move || {
+            ncp_coordinator_app::host_wake::signal();
+            ncp.unpark();
+        })));
         Self { rx, tx }
     }
 

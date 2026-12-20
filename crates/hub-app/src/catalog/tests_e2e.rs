@@ -1237,3 +1237,47 @@ fn st_slot(app: &App, sid: u64, rx: &Rx, id: u64) -> u8 {
         _ => panic!("{st}"),
     }
 }
+
+/// A mixed-case `zigbeeModel` in on-demand mode (catalog-2026.12.19,
+/// unchanged): EFEKTA_eAir_Monitor's record is in shard 0x1e under its exact
+/// key and in 0x03 under its lowercase key (#332). `missing` names both
+/// for the device, and either shard alone gives it the definition, which
+/// stays after a restart; a model ID in another case finds it in 0x03.
+#[test]
+fn published_catalog_mixed_case_model_on_demand() {
+    let dir = format!("{}/../hub-devices/tests/fixtures/catalog-2026.12.19", env!("CARGO_MANIFEST_DIR"));
+    let file = |n: &str| std::fs::read(format!("{dir}/{n}")).unwrap();
+    for (model, shard) in [("EFEKTA_eAir_Monitor", 0x1e), ("EFEKTA_eAir_Monitor", 0x03), ("efekta_eair_monitor", 0x03)] {
+        let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
+        let r = rig(store);
+        let snap = tuya_device(0xa4c1380000000001, "EfektaLab_for_you", model, 0, 1);
+        r.ncp.with_store(|s| s.kv_put(&format!("dev/{PLUG}"), &crate::registry::encode(&snap))).unwrap();
+        let flash: SharedFlash = Arc::new(Mutex::new(Box::new(MemData::new(1 << 20)) as Box<dyn DataFlash>));
+        let app = start(&r, &flash);
+        let (sid, rx) = session(&app);
+        let mut id = 0;
+        assert_eq!(call(&app, sid, &rx, 1, json!({"type": "catalog/mode/set", "mode": "on_demand"}))["success"], true);
+        let m = upload(&app, sid, &rx, &mut id, "manifest", &file("manifest.cose"), 0, json!({}));
+        assert_eq!(m["result"]["catalog_date"], 20261219, "{m}");
+        let st = call(&app, sid, &rx, 2, json!({"type": "catalog/status"}));
+        let shards = st["result"]["missing"][0]["shards"].clone();
+        assert!(shards.as_array().unwrap().contains(&json!(shard)), "{model}: {st}");
+        if model == "EFEKTA_eAir_Monitor" {
+            assert!(shards.as_array().unwrap().contains(&json!(0x03)) && shards.as_array().unwrap().contains(&json!(0x1e)), "{st}");
+        }
+        let c = upload(&app, sid, &rx, &mut id, "shard", &file(&format!("shard-{shard:02x}.cbor")), 0, json!({"shard": shard}));
+        assert_eq!(c["result"]["definitions"], json!(["efekta/efekta_eair_monitor"]), "{model} {shard:02x}: {c}");
+        let d = call(&app, sid, &rx, 3, json!({"type": "devices/get", "device": PLUG}))["result"].clone();
+        let l = d["resolution"]["layers"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!((l["id"].as_str(), l["source"].as_str()), (Some("efekta/efekta_eair_monitor"), Some("fetched")), "{model} {shard:02x}: {d}");
+        crate::tests::stop(&app);
+        let app = start(&r, &flash);
+        let (sid, rx) = session(&app);
+        let d = call(&app, sid, &rx, 4, json!({"type": "devices/get", "device": PLUG}))["result"].clone();
+        let l = d["resolution"]["layers"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!((l["id"].as_str(), l["source"].as_str()), (Some("efekta/efekta_eair_monitor"), Some("fetched")), "after a restart: {d}");
+        crate::tests::stop(&app);
+        r.ncp.shutdown();
+        r.sim.stop();
+    }
+}

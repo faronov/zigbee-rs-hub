@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::testutil::sim::{Sim, SimDevice};
-use crate::tuya::cmd;
+use crate::tuya::{self, cmd};
 use crate::zdo::LogicalType;
 
 const TRV: u64 = 0xa4c138aabbccddee;
@@ -542,4 +542,182 @@ fn tuya_data_frames_are_the_devices_own_unless_they_answer_the_hub() {
     assert_eq!(pushed(&mut hub, f, 133_000, uid), [false], "a slow answer");
     let f = t.tuya_frame(cmd::DATA_RESPONSE, 6, &[(4, 2, value(235))]);
     assert_eq!(pushed(&mut hub, f, 140_000, uid), [true]);
+}
+
+/// An EF00 frame of `s` that asks for a Default Response.
+fn ef00_asking(s: &SimDevice, tsn: u8, c: u8, payload: Vec<u8>) -> crate::transport::ApsIndication {
+    let f = crate::zcl::ZclFrame {
+        header: crate::zcl::ZclHeader {
+            frame_type: crate::zcl::FrameType::Cluster,
+            mfr: None,
+            direction: crate::zcl::Direction::ServerToClient,
+            disable_default_response: false,
+            tsn,
+            cmd: c,
+        },
+        payload,
+    };
+    s.ind(1, 0x0104, 0xEF00, f.encode())
+}
+
+/// The hub's frames to cluster `cluster` since the last call: `(command,
+/// default response)` (`true`: a Default Response for `command`, SUCCESS).
+fn replies(hub: &mut Hub<MockTransport>, cluster: u16) -> Vec<(u8, bool)> {
+    let out = hub
+        .transport
+        .aps()
+        .into_iter()
+        .filter(|a| a.cluster == cluster)
+        .map(|a| {
+            let f = crate::zcl::ZclFrame::parse(&a.payload).unwrap();
+            if f.header.frame_type == crate::zcl::FrameType::Global && f.header.cmd == 0x0B {
+                assert_eq!(f.payload[1], 0, "SUCCESS");
+                assert_eq!(f.header.direction, crate::zcl::Direction::ClientToServer);
+                (f.payload[0], true)
+            } else {
+                (f.header.cmd, false)
+            }
+        })
+        .collect();
+    hub.transport.take();
+    out
+}
+
+/// EF00 frames follow ZCL's Default Response rule (#347; zigbee-herdsman
+/// answers them too): a data frame that asks for one gets it once, a copy
+/// of it within 2 s none, a retry after that another; a frame the hub
+/// answers with the command's own response (mcuSyncTime,
+/// mcuGatewayConnectionStatus) gets no Default Response besides; a command
+/// the hub does not know gets SUCCESS; none without the request.
+#[test]
+fn tuya_frames_get_the_default_response_they_ask_for() {
+    let mut hub = hub_with(&["tuya-ts0601-trv-me167"]);
+    let mut sim = Sim::default();
+    sim.devices.push(trv());
+    sim.join(&mut hub, TRV, T0);
+    let s = sim.dev(TRV).clone();
+    hub.transport.take();
+    let report = ef00_asking(&s, 0x40, cmd::DATA_REPORT, tuya::encode_data(9, &[]));
+    hub.on_aps_indication(report.clone(), T0 + 1000);
+    assert_eq!(replies(&mut hub, 0xEF00), [(cmd::DATA_REPORT, true)]);
+    hub.on_aps_indication(report.clone(), T0 + 1500);
+    assert_eq!(replies(&mut hub, 0xEF00), [], "the same frame again");
+    hub.on_aps_indication(report, T0 + 4000);
+    assert_eq!(
+        replies(&mut hub, 0xEF00),
+        [(cmd::DATA_REPORT, true)],
+        "a retry"
+    );
+    let resp = ef00_asking(&s, 0x41, cmd::DATA_RESPONSE, tuya::encode_data(10, &[]));
+    hub.on_aps_indication(resp, T0 + 4100);
+    assert_eq!(replies(&mut hub, 0xEF00), [(cmd::DATA_RESPONSE, true)]);
+    let mut silent = s.tuya_frame(cmd::DATA_REPORT, 11, &[(2, 4, vec![1])]);
+    hub.on_aps_indication(silent.clone(), T0 + 4200);
+    assert_eq!(replies(&mut hub, 0xEF00), [], "the device disabled it");
+    silent.payload[0] &= !0x10;
+    hub.on_aps_indication(silent, T0 + 4300);
+    assert_eq!(replies(&mut hub, 0xEF00), [(cmd::DATA_REPORT, true)]);
+
+    hub.cfg.clock.synced = true;
+    hub.on_aps_indication(
+        ef00_asking(&s, 0x42, cmd::MCU_SYNC_TIME, vec![0, 1]),
+        T0 + 5000,
+    );
+    assert_eq!(
+        replies(&mut hub, 0xEF00),
+        [(cmd::MCU_SYNC_TIME, false)],
+        "its own answer"
+    );
+    hub.cfg.clock.synced = false;
+    hub.on_aps_indication(
+        ef00_asking(&s, 0x43, cmd::MCU_SYNC_TIME, vec![0, 1]),
+        T0 + 6000,
+    );
+    assert_eq!(
+        replies(&mut hub, 0xEF00),
+        [(cmd::MCU_SYNC_TIME, true)],
+        "no time to send"
+    );
+    hub.on_aps_indication(
+        ef00_asking(
+            &s,
+            0x44,
+            cmd::MCU_GATEWAY_CONNECTION_STATUS,
+            vec![0x2A, 0x05],
+        ),
+        T0 + 7000,
+    );
+    assert_eq!(
+        replies(&mut hub, 0xEF00),
+        [(cmd::MCU_GATEWAY_CONNECTION_STATUS, false)]
+    );
+    hub.on_aps_indication(ef00_asking(&s, 0x45, 0x60, vec![0x01]), T0 + 8000);
+    assert_eq!(
+        replies(&mut hub, 0xEF00),
+        [(0x60, true)],
+        "an unknown command"
+    );
+}
+
+/// A model that must not be answered: `x-no-default-response` in its
+/// definition (#347). A list silences the named clusters' commands only, the
+/// device's other frames are answered; `true` silences all of them (zhc
+/// `skipDefaultResponse()`).
+#[test]
+fn a_definition_can_silence_default_responses() {
+    for (rule, ef00, basic) in [
+        ("[{cluster: 0xEF00}]", false, true),
+        ("[{cluster: 0xEF00, cmd: 0x01}]", true, true),
+        ("true", false, false),
+    ] {
+        let src = format!(
+            "zdef: 1\nid: test/quiet-ts0601\nrevision: 1\nvendor: Tuya\nmodel: Quiet\n\
+             match: [{{manufacturer: _TZE200_bvu2wnxz, model: TS0601}}]\n\
+             tuya: {{time_sync: \"off\"}}\nx-no-default-response: {rule}\n"
+        );
+        let c = zdefc::compile_str(&src, zdefc::Format::Yaml, &zdefc::Options::default()).unwrap();
+        let mut cat = MemoryCatalog::default();
+        cat.insert(
+            crate::zdef_adapter::load_cbor(&c.cbor, crate::model::LayerSource::Catalog).unwrap(),
+        );
+        let mut hub = Hub::new(
+            MockTransport::default(),
+            HubConfig::default(),
+            Box::new(cat),
+        );
+        let mut sim = Sim::default();
+        sim.devices.push(trv());
+        sim.join(&mut hub, TRV, T0);
+        let d = hub.device("zb:a4c138aabbccddee").unwrap();
+        assert_eq!(
+            d.resolution.layers.last().unwrap().id,
+            "test/quiet-ts0601",
+            "{rule}"
+        );
+        let s = sim.dev(TRV).clone();
+        hub.transport.take();
+        hub.on_aps_indication(
+            ef00_asking(&s, 0x50, cmd::DATA_REPORT, tuya::encode_data(1, &[])),
+            T0 + 1000,
+        );
+        let want: &[(u8, bool)] = if ef00 {
+            &[(cmd::DATA_REPORT, true)]
+        } else {
+            &[]
+        };
+        assert_eq!(replies(&mut hub, 0xEF00), want, "{rule}");
+        let mut report = s.report(
+            1,
+            0x0000,
+            None,
+            &[(
+                0x0000,
+                crate::zcl::TypedValue::uint(crate::zcl::ZclType::U8, 3),
+            )],
+        );
+        report.payload[0] &= !0x10;
+        hub.on_aps_indication(report, T0 + 2000);
+        let want: &[(u8, bool)] = if basic { &[(0x0A, true)] } else { &[] };
+        assert_eq!(replies(&mut hub, 0x0000), want, "{rule}");
+    }
 }
