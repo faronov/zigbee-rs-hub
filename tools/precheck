@@ -1,0 +1,785 @@
+#!/usr/bin/env python3
+"""Run the CI jobs a branch needs on this machine before pushing (docs/ci.md,
+"Before pushing: tools/precheck").
+
+    tools/precheck                  # the jobs CI would run for HEAD against origin/main
+    tools/precheck --quick          # the host tests only (no images, no slow host jobs)
+    tools/precheck --miri           # Miri too (slow; CI runs it)
+    tools/precheck --jobs donglem,host   # these jobs, whatever changed
+    tools/precheck --pr 123         # a pull request's head against its base (fetched)
+    tools/precheck --dry-run        # what would run
+    tools/precheck --status | --clean [JOB...]
+
+The changed files are `git diff <merge-base with --base> <rev>`; the jobs are
+tools/ci-changes.py's selection for them (the rules CI's *Changed paths* job
+applies), read from .github/workflows/ci.yml with their toolchains. Each job
+runs its script, tools/ci/<job>.sh, step by step: the commands CI runs.
+
+The commit is checked out (not the working tree: uncommitted changes are not
+checked) into worktrees at fixed paths under the cache, $PRECHECK_HOME (default
+.precheck-target/ next to the main clone): host/ for the host jobs, one per
+image job (donglem/, lite/, ...), each with its cargo target dirs, reused by
+every run from any worktree of the clone. A fixed checkout path keeps the
+images' bytes comparable from run to run. ESP-IDF is installed once
+(embuild/, embuild-s31/); sccache caches Rust builds, ccache ESP-IDF's C.
+An image job holds a lock across every precheck on this machine (one ESP
+build at a time); a lane's worktree is locked while it runs.
+
+Prints a markdown summary (each job's result and time, the images' sizes
+against CI's records of the base, the web UI's budgets) to paste into the
+pull request; exits 1 when a job failed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SKIPPED = 77  # a step's exit status: not on this machine (tools/ci/lib.sh)
+
+# The host jobs --quick leaves out: slow, or about other targets than the host.
+SLOW_HOST_JOBS = ("zrhp-skew", "lite-retained", "linux", "linux-cross", "zdef-nostd", "zdefc-wasm", "miri")
+
+
+def git(*args: str, cwd: Path = ROOT, check: bool = True) -> str:
+    done = subprocess.run(["git", *args], cwd=cwd, check=check, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+def load_ci_changes(sha: str | None = None):
+    """tools/ci-changes.py; with `sha`, that commit's rules (a branch that adds a job or a path rule) when
+    they differ from this worktree's (the crate graph is still read from this worktree)."""
+    spec = importlib.util.spec_from_file_location("ci_changes", ROOT / "tools/ci-changes.py")
+    mod = importlib.util.module_from_spec(spec)
+    theirs = git("show", f"{sha}:tools/ci-changes.py", check=False) if sha else ""
+    if theirs and theirs.strip() != (ROOT / "tools/ci-changes.py").read_text().strip():
+        print(f"note: {sha[:10]}'s tools/ci-changes.py differs from this worktree's: its rules select the jobs "
+              "(run tools/precheck from a worktree with it checked out for its crate graph too)", file=sys.stderr)
+        mod.__file__ = str(ROOT / "tools/ci-changes.py")
+        exec(compile(theirs, mod.__file__, "exec"), mod.__dict__)
+    else:
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def fmt_time(s: float) -> str:
+    s = int(round(s))
+    return f"{s // 3600}h{s % 3600 // 60:02d}m" if s >= 3600 else f"{s // 60}m{s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+# --- ci.yml: the jobs, their gates and toolchains --------------------------------
+
+
+@dataclass
+class Job:
+    id: str
+    name: str
+    gate: str | None            # needs.changes.outputs.<gate>; None: every run
+    toolchain: str | None       # RUSTUP_TOOLCHAIN ("stable", a nightly, "esp"); None: the crate's rust-toolchain.toml
+    targets: list[str]
+    components: list[str]
+    xtensa: str | None          # the Xtensa Rust version it installs
+    matrix_arch: list[str]
+    text: str
+    esp: bool = False
+
+    @property
+    def lane(self) -> str:
+        return self.id if self.esp else "host"
+
+
+def ci_jobs(ci_text: str, esp_keys: set[str], scripts: set[str]) -> list[Job]:
+    """ci.yml's jobs that run a script of tools/ci (`scripts`: the job ids that have one)."""
+    body = ci_text.split("\njobs:\n", 1)[1]
+    out = []
+    for part in re.split(r"\n(?=  [a-z0-9-]+:\n)", "\n" + body):
+        m = re.match(r"\s*([a-z0-9-]+):\n", part)
+        if not m or m.group(1) not in scripts:
+            continue
+        jid = m.group(1)
+        gate = re.search(r"if: needs\.changes\.outputs\.([a-z0-9]+) == 'true'", part)
+        name = re.search(r"^    name: (.*)$", part, re.M)
+        tc = None
+        if "dtolnay/rust-toolchain@stable" in part:
+            tc = "stable"
+        pinned = re.search(r"dtolnay/rust-toolchain@master\n\s+with:\n\s+toolchain: (\S+)", part)
+        if pinned:
+            tc = pinned.group(1)
+        xt = re.search(r"\./\.github/actions/xtensa-toolchain\n\s+with:\n((?: {10,}.*\n)+)", part)
+        xtensa = None
+        if xt:
+            opts = dict(re.findall(r"^ +([a-z-]+): \"?([^\"\n]*)\"?$", xt.group(1), re.M))
+            xtensa = opts.get("version")
+            if opts.get("default") == "true":
+                tc = "esp"
+        targets = re.findall(r"^\s+targets: (\S+)$", part, re.M)
+        comps = re.findall(r"^\s+components: (.*)$", part, re.M)
+        arch = re.search(r"^\s+arch: \[(.*)\]$", part, re.M)
+        out.append(Job(
+            id=jid, name=name.group(1) if name else jid, gate=gate.group(1) if gate else None, toolchain=tc,
+            targets=[t for ts in targets for t in ts.split(",") if t],
+            components=[c.strip() for cs in comps for c in cs.split(",") if c.strip()],
+            xtensa=xtensa, matrix_arch=[a.strip() for a in arch.group(1).split(",")] if arch else [],
+            text=part, esp=bool(gate and gate.group(1) in esp_keys)))
+    return out
+
+
+# --- the machine: toolchains, tools, cache ------------------------------------------
+
+
+def cache_home() -> Path:
+    if os.environ.get("PRECHECK_HOME"):
+        return Path(os.environ["PRECHECK_HOME"]).expanduser()
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    return common.parent.parent / ".precheck-target"
+
+
+def rustc_version(tc: str) -> str | None:
+    done = subprocess.run(["rustup", "run", tc, "rustc", "-V"], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def esp_toolchain(version: str) -> str | None:
+    """The local Xtensa toolchain of `version` (espup's `esp`, or a build of it under another name)."""
+    want = os.environ.get("ZRH_ESP_TOOLCHAIN")
+    if want:
+        return want
+    names = subprocess.run(["rustup", "toolchain", "list"], capture_output=True, text=True).stdout.split()
+    for tc in ["esp", *sorted(n for n in names if n.startswith("esp") and n != "esp")]:
+        v = rustc_version(tc)
+        if v and v.endswith(f"({version})"):
+            return tc
+    return None
+
+
+def installed(kind: str, tc: str) -> set[str]:
+    done = subprocess.run(["rustup", kind, "list", "--installed", "--toolchain", tc], capture_output=True, text=True)
+    return {re.sub(r"-(x86_64|aarch64)-.*$", "", n) if kind == "component" else n
+            for n in done.stdout.split()}
+
+
+def espup_env() -> dict[str, str]:
+    """LIBCLANG_PATH (and PATH) from espup's export file, as CI's xtensa-toolchain action exports it."""
+    env = {}
+    for f in (Path.home() / ".espup/export-esp.sh", Path.home() / "export-esp.sh"):
+        if f.is_file():
+            for k, v in re.findall(r'^export (LIBCLANG_PATH|PATH)="?([^"\n]*)"?$', f.read_text(), re.M):
+                env[k] = v.replace("$PATH", os.environ.get("PATH", ""))
+            break
+    return env
+
+
+def wasmtime_dir(cache: Path, version: str) -> Path | None:
+    """ci.yml's pinned wasmtime (the last with WASI threads), downloaded once."""
+    machine = {"arm64": "aarch64", "aarch64": "aarch64"}.get(os.uname().machine, "x86_64")
+    system = "macos" if sys.platform == "darwin" else "linux"
+    name = f"wasmtime-{version}-{machine}-{system}"
+    d = cache / "tools" / name
+    if (d / "wasmtime").is_file():
+        return d
+    url = f"https://github.com/bytecodealliance/wasmtime/releases/download/{version}/{name}.tar.xz"
+    try:
+        d.parent.mkdir(parents=True, exist_ok=True)
+        archive = d.parent / f"{name}.tar.xz"
+        urllib.request.urlretrieve(url, archive)
+        with tarfile.open(archive) as t:
+            t.extractall(d.parent, filter="data")
+        archive.unlink()
+        return d if (d / "wasmtime").is_file() else None
+    except Exception as e:  # noqa: BLE001 - offline: the job's step reports it skipped
+        print(f"wasmtime {version}: {e}", file=sys.stderr)
+        return None
+
+
+# --- worktrees and locks ---------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def lock(path: Path, what: str, say, holder: str = ""):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            f.seek(0)
+            say(f"waiting for {what} ({f.read().strip() or 'another precheck'})")
+            t0 = time.monotonic()
+            fcntl.flock(f, fcntl.LOCK_EX)
+            say(f"{what}: waited {fmt_time(time.monotonic() - t0)}")
+        f.seek(0)
+        f.truncate()
+        f.write(f"held by pid {os.getpid()}{', ' + holder if holder else ''}, from {ROOT}\n")
+        f.flush()
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def checkout(cache: Path, lane: str, sha: str) -> Path:
+    """The lane's worktree at `sha` (fixed path: the same for every run)."""
+    d = cache / lane
+    if not (d / ".git").exists():
+        if d.exists():
+            raise SystemExit(f"{d} exists and is no worktree: remove it")
+        git("worktree", "add", "-q", "--detach", str(d), sha)
+    else:
+        if subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=d).returncode != 0:
+            git("fetch", "-q", str(ROOT), sha, cwd=d)
+        git("checkout", "-q", "--detach", "-f", sha, cwd=d)
+        git("clean", "-fdq", "-e", "/target*", "-e", "/dist", "-e", "/firmware/*/target", cwd=d)
+    # One ESP-IDF for every lane (the root workspace's, the S31's own).
+    for link, shared in ((d / ".embuild", cache / "embuild"), (d / "firmware/s31hub/.embuild", cache / "embuild-s31")):
+        shared.mkdir(parents=True, exist_ok=True)
+        if link.is_symlink() and link.resolve() == shared.resolve():
+            continue
+        if link.is_symlink() or link.is_file():
+            link.unlink()
+        elif link.exists():
+            shutil.rmtree(link)
+        link.symlink_to(shared)
+    (d / ".precheck-used").touch()
+    return d
+
+
+def target_dirs(d: Path) -> list[Path]:
+    return [p for p in [*d.glob("target*"), d / "dist", d / "firmware/s31hub/target"] if p.exists() or p.is_symlink()]
+
+
+def remove_targets(d: Path) -> None:
+    for p in target_dirs(d):
+        if p.is_symlink() or p.is_file():
+            p.unlink()
+        else:
+            shutil.rmtree(p, ignore_errors=True)
+
+
+def cargo_home(cache: Path) -> Path:
+    """The cache's cargo home: its own registry and package cache lock, ~/.cargo's configuration."""
+    home = cache / "cargo-home"
+    home.mkdir(parents=True, exist_ok=True)
+    user = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+    for name in ("config.toml", "config", "credentials.toml", "credentials"):
+        src, dst = user / name, home / name
+        if src.is_file() and not dst.is_symlink():
+            dst.unlink(missing_ok=True)
+            dst.symlink_to(src)
+    return home
+
+
+def free_gb(path: Path) -> float:
+    return shutil.disk_usage(path).free / 2**30
+
+
+def du_gb(path: Path) -> float:
+    done = subprocess.run(["du", "-sk", str(path)], capture_output=True, text=True)
+    return int(done.stdout.split()[0]) / 2**20 if done.returncode == 0 and done.stdout else 0.0
+
+
+# --- running a job ----------------------------------------------------------------------
+
+
+@dataclass
+class StepResult:
+    name: str
+    status: str                 # pass, fail, skipped, not run
+    seconds: float = 0.0
+    note: str = ""
+
+
+@dataclass
+class JobResult:
+    job: Job
+    label: str
+    status: str = "pending"     # pass, fail, skipped
+    seconds: float = 0.0
+    steps: list[StepResult] = field(default_factory=list)
+    note: str = ""
+    log: Path | None = None
+    sizes: list[dict] = field(default_factory=list)
+    budgets: list[tuple[str, int, int]] = field(default_factory=list)
+
+
+class Runner:
+    def __init__(self, args, cache: Path, sha: str, run_dir: Path):
+        self.args, self.cache, self.sha, self.run_dir = args, cache, sha, run_dir
+        self.print_lock = threading.Lock()
+        self.esp_tc = None
+        self.esp_version = None
+        self.sccache = None if args.no_sccache else shutil.which("sccache")
+        self.ccache = shutil.which("ccache")
+
+    def say(self, msg: str) -> None:
+        with self.print_lock:
+            print(msg, flush=True)
+
+    def env(self, job: Job, arch: str | None) -> dict[str, str]:
+        # Nothing of the caller's build setup (an exported ESP-IDF, a target dir, a toolchain): the job's own.
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("GITHUB_", "RUSTUP_TOOLCHAIN", "CARGO_TARGET_DIR", "CARGO_BUILD_", "IDF_", "ESP_IDF_"))
+               and k not in ("CI", "RUSTC_WRAPPER", "MCU")}
+        # As dtolnay/rust-toolchain sets it in CI: no incremental caches (17 GB in the host lane), sccache can cache.
+        env.setdefault("CARGO_INCREMENTAL", "0")
+        # A cargo home of its own, with the user's configuration (registries, source replacement):
+        # another cargo on the machine (a `cargo update` fetching a git dependency) holds
+        # ~/.cargo's package cache lock for minutes, and every build here would wait.
+        if not self.args.shared_cargo_home:
+            env["CARGO_HOME"] = str(cargo_home(self.cache))
+        env.update(CARGO_TERM_COLOR="never", GITHUB_SHA=self.sha,
+                   GITHUB_STEP_SUMMARY=str(self.run_dir / f"{job.id}{'-' + arch if arch else ''}.summary.md"))
+        if self.esp_tc:
+            env["ZRH_ESP_TOOLCHAIN"] = self.esp_tc
+        tc = self.esp_tc if job.toolchain == "esp" else job.toolchain
+        if tc:
+            env["RUSTUP_TOOLCHAIN"] = tc
+        if job.xtensa:
+            for k, v in espup_env().items():
+                if k == "PATH" or k not in env:
+                    env[k] = v
+        if self.sccache:
+            env["RUSTC_WRAPPER"] = self.sccache
+            env.setdefault("SCCACHE_DIR", str(self.cache / "sccache"))
+            env.setdefault("SCCACHE_CACHE_SIZE", "10G")
+        if job.esp:
+            esp_idf = "embuild-s31" if job.id == "s31hub" else "embuild"
+            env["ESP_IDF_TOOLS_INSTALL_DIR"] = f"custom:{self.cache / esp_idf / 'espressif'}"
+            if self.ccache:
+                env.setdefault("CMAKE_C_COMPILER_LAUNCHER", "ccache")
+                env.setdefault("CMAKE_CXX_COMPILER_LAUNCHER", "ccache")
+        if arch:
+            env["ARCH"] = arch
+        if job.id == "lite-retained":
+            v = re.search(r"WASMTIME_VERSION: (\S+)", job.text)
+            d = wasmtime_dir(self.cache, v.group(1)) if v and not shutil.which("wasmtime") else None
+            if d:
+                env["PATH"] = f"{d}{os.pathsep}{env['PATH']}"
+        return env
+
+    def unavailable(self, job: Job) -> str | None:
+        """Why the job cannot run here at all (its toolchain), or None."""
+        if job.toolchain == "esp" or job.xtensa:
+            if not self.esp_tc:
+                return f"no Xtensa Rust {job.xtensa} toolchain (espup install --toolchain-version {job.xtensa})"
+        tc = self.esp_tc if job.toolchain == "esp" else job.toolchain
+        if tc and tc != self.esp_tc:
+            if not rustc_version(tc):
+                return f"no toolchain {tc} (rustup toolchain install {tc})"
+            missing = [t for t in job.targets if t not in installed("target", tc)]
+            if missing:
+                return f"rustup target add --toolchain {tc} {' '.join(missing)}"
+            missing = [c for c in job.components if c not in installed("component", tc)]
+            if missing:
+                return f"rustup component add --toolchain {tc} {' '.join(missing)}"
+        if job.esp and free_gb(self.cache) < self.args.min_free_gb:
+            self.evict(keep=job.lane)
+            if free_gb(self.cache) < self.args.min_free_gb:
+                return f"{free_gb(self.cache):.0f} GB free, {self.args.min_free_gb} GB needed (tools/precheck --clean)"
+        return None
+
+    def evict(self, keep: str) -> None:
+        """The least recently used image lanes' build trees, until enough is free."""
+        lanes = sorted((p for p in self.cache.iterdir() if (p / ".precheck-used").exists() and p.name not in (keep, "host")),
+                       key=lambda p: (p / ".precheck-used").stat().st_mtime)
+        for p in lanes:
+            if free_gb(self.cache) >= self.args.min_free_gb:
+                return
+            if target_dirs(p):
+                self.say(f"  low disk: removing {p.name}'s build trees ({du_gb(p):.1f} GB)")
+                with lock(self.cache / f"{p.name}.lock", f"lane {p.name}", self.say):
+                    remove_targets(p)
+
+    def run_job(self, job: Job, arch: str | None = None) -> JobResult:
+        label = f"{job.id} ({arch})" if arch else job.id
+        res = JobResult(job, label)
+        why = self.unavailable(job)
+        if why:
+            res.status, res.note = "skipped", why
+            self.say(f"[{label}] skipped: {why}")
+            return res
+        t0 = time.monotonic()
+        lane_lock = self.cache / f"{job.lane}.lock"
+        esp_lock = self.cache / "esp.lock" if job.esp else None
+        with contextlib.ExitStack() as stack:
+            if esp_lock:
+                stack.enter_context(lock(esp_lock, "the ESP build lock", self.say, f"job {label} at {self.sha[:10]}"))
+            stack.enter_context(lock(lane_lock, f"lane {job.lane}", self.say, f"job {label} at {self.sha[:10]}"))
+            d = checkout(self.cache, job.lane, self.sha)
+            for old in (d / "target/size").glob("*.json"):
+                old.unlink()
+            env = self.env(job, arch)
+            steps = subprocess.run(["bash", f"tools/ci/{job.id}.sh", "--list"], cwd=d, env=env,
+                                   capture_output=True, text=True, check=True).stdout.split("\n")
+            log = self.run_dir / f"{label.replace(' ', '').replace('(', '-').replace(')', '')}.log"
+            res.log = log
+            failed = False
+            for line in filter(None, steps):
+                step, always = line.split()[0], line.endswith(" always")
+                if failed and not always:
+                    res.steps.append(StepResult(step, "not run"))
+                    continue
+                sr = self.run_step(d, job, step, env, log, label)
+                for _ in range(self.args.retries):
+                    if sr.status != "fail":
+                        break
+                    first = sr
+                    sr = self.run_step(d, job, step, env, log, label, retry=True)
+                    if sr.status == "pass":
+                        sr.note = f"passed again after a failure ({first.note}): flaky here?"
+                res.steps.append(sr)
+                failed = failed or sr.status == "fail"
+            if job.esp:
+                res.sizes = [json.loads(p.read_text()) for p in sorted((d / "target/size").glob("*.json"))]
+                # Kept per commit: a later run against this commit compares with bytes built here.
+                keep = self.cache / "size-records" / self.sha
+                keep.mkdir(parents=True, exist_ok=True)
+                for p in (d / "target/size").glob("*.json"):
+                    shutil.copy(p, keep / p.name)
+        res.seconds = time.monotonic() - t0
+        ran = [s for s in res.steps if s.status in ("pass", "fail")]
+        res.status = "fail" if failed else "pass" if ran else "skipped"
+        skipped = [s for s in res.steps if s.status == "skipped"]
+        if res.status == "skipped":
+            res.note = "; ".join(sorted({s.note for s in skipped}))
+        elif skipped:
+            res.note = "skipped here: " + ", ".join(f"`{s.name}` ({s.note})" for s in skipped)
+        flaky = [s for s in res.steps if s.status == "pass" and s.note]
+        if flaky:
+            res.note = "; ".join(x for x in (res.note, *(f"`{s.name}` {s.note}" for s in flaky)) if x)
+        if job.id == "hub-devices":
+            res.budgets = budgets(log.read_text(errors="replace"))
+        self.say(f"[{label}] {res.status.upper()} in {fmt_time(res.seconds)}")
+        return res
+
+    def run_step(self, d: Path, job: Job, step: str, env: dict, log: Path, label: str,
+                 retry: bool = False) -> StepResult:
+        with open(log, "ab") as f:
+            start = f.tell()
+            f.write(f"\n===== {label}: {step}{' (again)' if retry else ''} =====\n".encode())
+            f.flush()
+            t0 = time.monotonic()
+            rc = subprocess.run(["bash", f"tools/ci/{job.id}.sh", step], cwd=d, env=env,
+                                stdout=f, stderr=subprocess.STDOUT).returncode
+            secs = time.monotonic() - t0
+        with open(log, "rb") as f:
+            f.seek(start)
+            out = f.read().decode(errors="replace")
+        if rc == 0:
+            sr = StepResult(step, "pass", secs)
+        elif rc == SKIPPED:
+            m = re.findall(r"^(?:skipped locally: needs|not run:) (.*)$", out, re.M)
+            sr = StepResult(step, "skipped", secs, m[-1].strip() if m else "")
+        else:
+            sr = StepResult(step, "fail", secs, f"exit {rc}")
+        self.say(f"[{label}] {step + (' (again)' if retry else ''):<34} {sr.status:<7} {fmt_time(secs):>7}"
+                 + (f"  {sr.note}" if sr.note else ""))
+        if sr.status == "fail":
+            tail = "\n".join(out.splitlines()[-40:])
+            self.say(f"----- {label}: {step} (last lines; {log}) -----\n{tail}\n-----")
+        return sr
+
+
+def budgets(log: str) -> list[tuple[str, int, int]]:
+    """hub-web's variants (their features on), gzip bytes and budget, from every_variant_fits_its_budgets."""
+    out = []
+    for m in re.finditer(r"^Features \{(.*)\}: page .* = (\d+) of (\d+)$", log, re.M):
+        on = re.findall(r"(\w+): true", m.group(1))
+        out.append((" + ".join(on) or "no features", int(m.group(2)), int(m.group(3))))
+    return out
+
+
+# --- base sizes and the summary ------------------------------------------------------------
+
+
+def repo_slug() -> str | None:
+    url = git("remote", "get-url", "origin", check=False)
+    m = re.search(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$", url)
+    return m.group(1) if m else None
+
+
+def base_records(cache: Path, base_sha: str) -> tuple[Path | None, str]:
+    """CI's size records of the base commit's run on main (the newest with records otherwise)."""
+    slug = repo_slug()
+    if not slug or not shutil.which("gh"):
+        return None, ""
+    out = cache / "base-sizes" / base_sha
+    label_file = out / "label"
+    if label_file.is_file():
+        return out, label_file.read_text().strip()
+
+    def runs(commit: str | None) -> list[tuple[str, str]]:
+        cmd = ["gh", "run", "list", "-R", slug, "-w", "ci.yml", "-b", "main", "-e", "push", "-L", "20",
+               "--json", "databaseId,headSha,status", "-q", '.[] | select(.status == "completed") | "\\(.databaseId) \\(.headSha)"']
+        if commit:
+            cmd[cmd.index("-L"):cmd.index("-L")] = ["--commit", commit]
+        done = subprocess.run(cmd, capture_output=True, text=True)
+        return [tuple(line.split()) for line in done.stdout.splitlines() if line.strip()]
+
+    for commit, label in ((base_sha, "the base"), (None, "the newest run with size records, not the base")):
+        for rid, sha in runs(commit):
+            dl = cache / "base-sizes" / "download"
+            shutil.rmtree(dl, ignore_errors=True)
+            if subprocess.run(["gh", "run", "download", rid, "-R", slug, "-p", "size-*", "-D", str(dl)],
+                              capture_output=True).returncode != 0:
+                continue
+            out.mkdir(parents=True, exist_ok=True)
+            for p in dl.rglob("*.json"):
+                shutil.copy(p, out / p.name)
+            shutil.rmtree(dl, ignore_errors=True)
+            text = f"CI's records of main at {sha[:10]} ({label})"
+            label_file.write_text(text)
+            return out, text
+    return None, ""
+
+
+def summary(args, results: list[JobResult], cache: Path, ctx: dict) -> str:
+    icon = {"pass": "pass", "fail": "**FAIL**", "skipped": "skipped"}
+    lines = [f"### Local pre-push check (`tools/precheck{' ' + ' '.join(ctx['argv']) if ctx['argv'] else ''}`)", "",
+             f"`{ctx['branch']}` at `{ctx['sha'][:10]}` against `{args.base}` (merge base `{ctx['base'][:10]}`): "
+             f"{len(ctx['files'])} files changed; CI selects: {', '.join(ctx['keys']) or 'the checks job only'}. "
+             f"{ctx['machine']}; wall time {fmt_time(ctx['wall'])}.", "",
+             "| Job | Result | Time | Notes |", "|---|---|---:|---|"]
+    rows: list[JobResult] = []
+    for r in results:
+        # A matrix job whose entries have one result: one row.
+        group = [x for x in results if x.job is r.job]
+        if len(group) > 1 and len({x.status for x in group}) == 1:
+            if group[0] is r:
+                notes = dict.fromkeys(n.strip() for x in group for n in x.note.split(";") if n.strip())
+                rows.append(JobResult(r.job, f"{r.job.id} ({', '.join(r.job.matrix_arch)})", r.status,
+                                      sum(x.seconds for x in group), [st for x in group for st in x.steps],
+                                      "; ".join(notes)))
+        else:
+            rows.append(r)
+    for r in rows:
+        failed = [s.name for s in r.steps if s.status == "fail"]
+        note = "; ".join(x for x in (f"failed at `{failed[0]}`" if failed else "", r.note) if x)
+        lines.append(f"| {r.label} | {icon.get(r.status, r.status)} | {fmt_time(r.seconds) if r.seconds else ''} | {note} |")
+    reasons: dict[str, list[str]] = {}
+    for jid, why in ctx["not_selected"]:
+        reasons.setdefault(why, []).append(jid)
+    for why, ids in reasons.items():
+        lines.append(f"| {', '.join(ids)} | not run | | {why} |")
+    sizes = [s for r in results for s in r.sizes]
+    if sizes:
+        head = ctx["run_dir"] / "size-head"
+        head.mkdir(exist_ok=True)
+        for s in sizes:
+            (head / f"{s['image']}.json").write_text(json.dumps(s))
+        # The base: this machine's records of the merge base where a run built it (the same
+        # host, toolchain and checkout path: an exact change), else CI's.
+        base_dir = ctx["run_dir"] / "size-base"
+        base_dir.mkdir(exist_ok=True)
+        ci, label = base_records(cache, ctx["base"]) if not args.no_base_sizes else (None, "")
+        for p in sorted(ci.glob("*.json")) if ci else []:
+            shutil.copy(p, base_dir / p.name)
+        local = sorted((cache / "size-records" / ctx["base"]).glob("*.json"))
+        for p in local:
+            shutil.copy(p, base_dir / p.name)
+        if local:
+            here = f"built here at {ctx['base'][:10]}: {', '.join(p.stem for p in local)}"
+            label = f"{here}; {label}" if label else here
+        # The owners against CI's build are the two machines' differences, not the change's.
+        owners = "5" if {p.stem for p in local} >= {s["image"] for s in sizes} else "0"
+        if owners == "0" and ci:
+            label += "; a build here differs from CI's by about ±1 KB"
+        done = subprocess.run([sys.executable, str(ROOT / "tools/size-report.py"), "--compare", str(base_dir), str(head),
+                               "--owners", owners, "--base-label", label or "no base records"],
+                              capture_output=True, text=True)
+        lines += ["", "#### Firmware sizes (built here)", ""]
+        lines.append(done.stdout.strip() if done.returncode == 0 else f"size-report.py failed: {done.stderr.strip()}")
+    b = [x for r in results for x in r.budgets]
+    if b:
+        tight = sorted(b, key=lambda x: x[2] - x[1])[:3]
+        lines += ["", f"#### Web UI budgets (gzip, {len(b)} variants within their budgets; the tightest)", "",
+                  "| Variant | Bytes | Budget | Left |", "|---|---:|---:|---:|"]
+        lines += [f"| {v} | {n:,} | {lim:,} | {lim - n:,} |" for v, n, lim in tight]
+    lines += ["", f"Not run here: {ctx['other']}."]
+    return "\n".join(lines) + "\n"
+
+
+# --- command line ----------------------------------------------------------------------------
+
+
+def status(cache: Path) -> int:
+    print(f"{cache}: {free_gb(cache) if cache.exists() else 0:.0f} GB free on its disk")
+    if not cache.exists():
+        return 0
+    for p in sorted(cache.iterdir()):
+        if p.is_dir() and not p.name.startswith("runs"):
+            used = p / ".precheck-used"
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(used.stat().st_mtime)) if used.exists() else ""
+            print(f"  {p.name:<14} {du_gb(p):7.1f} GB  {when}")
+    return 0
+
+
+def clean(cache: Path, lanes: list[str]) -> int:
+    for p in sorted(cache.iterdir()) if cache.exists() else []:
+        if (p / ".precheck-used").exists() and (not lanes or p.name in lanes):
+            with lock(cache / f"{p.name}.lock", f"lane {p.name}", print):
+                print(f"{p.name}: removing its build trees")
+                remove_targets(p)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--base", default="origin/main", help="what the branch merges into (default origin/main)")
+    ap.add_argument("--rev", default="HEAD", help="the commit to check (default HEAD)")
+    ap.add_argument("--pr", type=int, help="a pull request's head (fetched from origin) instead of --rev")
+    ap.add_argument("--quick", action="store_true", help=f"host jobs only, without {', '.join(SLOW_HOST_JOBS)}")
+    ap.add_argument("--miri", action="store_true", help="Miri too (left out by default: slow)")
+    ap.add_argument("--jobs", help="these ci.yml jobs (comma-separated), whatever the changes")
+    ap.add_argument("--skip", default="", help="leave out these jobs (comma-separated)")
+    ap.add_argument("--no-esp", action="store_true", help="no image jobs")
+    ap.add_argument("--files", nargs="*", help="the changed files (default: git diff against the merge base)")
+    ap.add_argument("--serial", action="store_true", help="the host jobs and the image jobs one after the other")
+    ap.add_argument("--retries", type=int, default=1,
+                    help="run a failed step again this many times (default 1; a pass is reported as flaky)")
+    ap.add_argument("--no-sccache", action="store_true")
+    ap.add_argument("--shared-cargo-home", action="store_true",
+                    help="build with ~/.cargo (default: a cargo home in the cache with ~/.cargo's configuration)")
+    ap.add_argument("--no-base-sizes", action="store_true", help="do not fetch CI's size records of the base")
+    ap.add_argument("--min-free-gb", type=float, default=float(os.environ.get("PRECHECK_MIN_FREE_GB", 30)),
+                    help="free disk an image job needs; older image lanes' build trees are removed first (default 30)")
+    ap.add_argument("--summary", type=Path, help="also write the summary here")
+    ap.add_argument("--dry-run", action="store_true", help="list what would run")
+    ap.add_argument("--status", action="store_true", help="the cache's lanes and sizes")
+    ap.add_argument("--clean", nargs="*", metavar="JOB", help="remove the build trees of these lanes (default: all)")
+    args = ap.parse_args(argv)
+    t_start = time.monotonic()
+    cache = cache_home()
+    if args.status:
+        return status(cache)
+    if args.clean is not None:
+        return clean(cache, args.clean)
+
+    if args.pr:
+        git("fetch", "-q", "origin", f"pull/{args.pr}/head")
+        sha = git("rev-parse", "FETCH_HEAD")
+    else:
+        sha = git("rev-parse", f"{args.rev}^{{commit}}")
+    base = git("merge-base", args.base, sha)
+    files = args.files if args.files is not None else [
+        f for f in git("diff", "--name-only", "--no-renames", base, sha).splitlines() if f]
+    if args.rev == "HEAD" and not args.pr and git("status", "--porcelain", "--untracked-files=no"):
+        print(f"note: uncommitted changes are not checked (the check is of HEAD, {sha[:10]})", file=sys.stderr)
+
+    cc = load_ci_changes(sha)
+    esp_keys = {*cc.IMAGES, cc.S31}
+    ci_text = git("show", f"{sha}:.github/workflows/ci.yml")
+    scripts = {Path(p).stem for p in git("ls-tree", "--name-only", sha, "tools/ci/").splitlines()}
+    if not scripts:
+        raise SystemExit(f"{sha[:10]} has no tools/ci/ (its CI predates the jobs' scripts): rebase it on {args.base}")
+    jobs = ci_jobs(ci_text, esp_keys, scripts)
+    picked = {k for k, (on, _) in cc.select_ci(files).items() if on}
+    why = {k: f for k, (on, f) in cc.select_ci(files).items() if on}
+    skip = {j for j in args.skip.split(",") if j}
+    wanted = {j for j in args.jobs.split(",") if j} if args.jobs else None
+    if wanted and wanted - {j.id for j in jobs}:
+        raise SystemExit(f"no such job: {', '.join(sorted(wanted - {j.id for j in jobs}))}")
+    chosen: list[Job] = []
+    not_selected: list[tuple[str, str]] = []
+    for j in jobs:
+        if wanted is not None:
+            if j.id in wanted:
+                chosen.append(j)
+            elif j.gate is None or j.gate in picked:
+                not_selected.append((j.id, "not in --jobs"))
+        elif j.gate and j.gate not in picked:
+            continue
+        elif j.id in skip:
+            not_selected.append((j.id, "--skip"))
+        elif args.quick and (j.esp or j.id in SLOW_HOST_JOBS):
+            not_selected.append((j.id, "--quick"))
+        elif args.no_esp and j.esp:
+            not_selected.append((j.id, "--no-esp"))
+        elif j.id == "miri" and not args.miri:
+            not_selected.append((j.id, "slow: `--miri` runs it"))
+        else:
+            chosen.append(j)
+
+    release, rwhy = cc.select_release(files, [])
+    fuzz = cc.select_fuzz(files)
+    other = (f"Hub release dry run ({'CI runs it: ' + rwhy if release else 'not needed'}), "
+             f"fuzz smoke ({'CI fuzzes ' + ', '.join(fuzz) if fuzz else 'no target reached'}), "
+             "the size comparison and main's report jobs")
+
+    branch = f"pull request #{args.pr}" if args.pr else git("rev-parse", "--abbrev-ref", args.rev, check=False)
+    print(f"{branch} at {sha[:10]}, merge base {base[:10]} with {args.base}: "
+          f"{len(files)} changed files")
+    for k in sorted(picked):
+        print(f"  {k}: {why[k]}")
+    for j in chosen:
+        print(f"  run {j.id}{' (' + ', '.join(j.matrix_arch) + ')' if j.matrix_arch else ''}"
+              f"{' [image, ESP lock]' if j.esp else ''}")
+    for jid, w in not_selected:
+        print(f"  not run {jid}: {w}")
+    if args.dry_run:
+        return 0
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    run_dir = cache / "runs" / f"{stamp}-{sha[:10]}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    for old in sorted((cache / "runs").iterdir())[:-30]:
+        shutil.rmtree(old, ignore_errors=True)
+    runner = Runner(args, cache, sha, run_dir)
+    xt = next((j.xtensa for j in chosen if j.xtensa), None)
+    if xt:
+        runner.esp_tc = esp_toolchain(xt)
+    print(f"cache {cache}, logs {run_dir}; sccache: {runner.sccache or 'not installed (brew/cargo install sccache)'}"
+          f"{'; Xtensa Rust ' + str(runner.esp_tc) if xt else ''}")
+
+    host = [j for j in chosen if not j.esp]
+    esp = [j for j in chosen if j.esp]
+    results: dict[str, list[JobResult]] = {}
+
+    def lane(js: list[Job], key: str) -> None:
+        out = results.setdefault(key, [])
+        for j in js:
+            for arch in j.matrix_arch or [None]:
+                try:
+                    out.append(runner.run_job(j, arch))
+                except Exception as e:  # noqa: BLE001 - one job's setup failing must not hide the others
+                    r = JobResult(j, j.id, "fail", note=f"precheck: {e}")
+                    runner.say(f"[{j.id}] precheck error: {e}")
+                    out.append(r)
+
+    if args.serial:
+        lane(host, "host")
+        lane(esp, "esp")
+    else:
+        threads = [threading.Thread(target=lane, args=(js, k)) for js, k in ((host, "host"), (esp, "esp")) if js]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    ordered = [r for j in chosen for r in [*results.get("host", []), *results.get("esp", [])] if r.job is j]
+    ctx = {"argv": argv if argv is not None else sys.argv[1:], "branch": branch,
+           "sha": sha, "base": base, "files": files, "keys": sorted(picked), "not_selected": not_selected,
+           "other": other, "run_dir": run_dir, "wall": time.monotonic() - t_start,
+           "machine": f"{os.uname().sysname} {os.uname().machine}, {os.cpu_count()} CPUs"}
+    text = summary(args, ordered, cache, ctx)
+    (run_dir / "summary.md").write_text(text)
+    if args.summary:
+        args.summary.write_text(text)
+    print("\n" + text)
+    return 1 if any(r.status == "fail" for r in ordered) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
