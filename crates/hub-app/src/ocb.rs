@@ -349,8 +349,8 @@ pub struct ExportInfo {
     pub ncp_build_id: String,
     /// Devices the hub's registry knows: added without keys where the NCP
     /// did not export them, their short address where it exported none, and
-    /// the end devices made the coordinator's children where it can be
-    /// their only parent ([`adopt_end_devices`]).
+    /// the sleepy end devices made the coordinator's children where it can
+    /// be their only parent ([`adopt_end_devices`]).
     pub host_devices: Vec<HostDevice>,
     /// The hub's groups, a JSON array (`metadata.internal.zigbee_rs.groups`);
     /// empty: none written.
@@ -489,17 +489,20 @@ fn ocb_is_child(d: &BackupDevice) -> bool {
     d.is_child && d.child.is_none_or(|c| c.capability & 0x02 == 0)
 }
 
-/// End devices the NCP did not list as its children become the
-/// coordinator's (an rx-off child unless the registry says RxOnWhenIdle,
-/// 256 min) when it is the only parent they can have: every other device
-/// of the export and of the registry is an end device (the registry's node
-/// descriptor, or the NCP's child entry without the FFD bit). An EmberZNet
-/// NCP's child table can lack a sleepy device that still polls it (issue
-/// #376): exported as a plain device, it got no child entry on the next
-/// NCP, which then served none of its polls. Where a router could be its
-/// parent the device stays as the NCP exported it: a coordinator that
-/// claims another router's child holds its frames for polls that never
-/// come. Returns how many were adopted.
+/// Sleepy end devices (the registry's node descriptor says RxOnWhenIdle
+/// clear) the NCP did not list as its children become the coordinator's
+/// (rx-off children, 256 min) when it is the only parent they can have:
+/// every other device of the export and of the registry is an end device
+/// (the registry's node descriptor, or the NCP's child entry without the
+/// FFD bit). An EmberZNet NCP's child table can lack a sleepy device that
+/// still polls it (issue #376): exported as a plain device, it got no child
+/// entry on the next NCP, which then served none of its polls. Where a
+/// router could be its parent the device stays as the NCP exported it: a
+/// coordinator that claims another router's child holds its frames for
+/// polls that never come. An end device whose receiver stays on (or is not
+/// known to sleep) is not adopted either: OCB's `is_child` carries no
+/// capability, so every restore writes a child as rx-off, and its unicasts
+/// would wait for polls it never sends. Returns how many were adopted.
 fn adopt_end_devices(devices: &mut [BackupDevice], hosts: &[HostDevice]) -> usize {
     let host = |ieee: &[u8; 8]| hosts.iter().find(|h| h.ieee == *ieee);
     let end_device = |d: &BackupDevice| {
@@ -509,10 +512,10 @@ fn adopt_end_devices(devices: &mut [BackupDevice], hosts: &[HostDevice]) -> usiz
         return 0;
     }
     let mut adopted = 0;
-    for d in devices.iter_mut().filter(|d| !d.is_child && d.nwk.is_some()) {
-        let rx_on = host(&d.ieee).and_then(|h| h.rx_on) == Some(true);
+    let sleepy = |d: &BackupDevice| host(&d.ieee).and_then(|h| h.rx_on) == Some(false);
+    for d in devices.iter_mut().filter(|d| !d.is_child && d.nwk.is_some() && sleepy(d)) {
         d.is_child = true;
-        d.child = Some(BackupChild { capability: if rx_on { 0x88 } else { 0x80 }, timeout_exp: 8 });
+        d.child = Some(BackupChild { capability: 0x80, timeout_exp: 8 });
         adopted += 1;
     }
     adopted
@@ -941,10 +944,17 @@ mod tests {
         assert_eq!(devices(vec![sed], Some(unknown)).0, 0, "a device the hub does not know");
         // No address anywhere: stays as it was.
         assert_eq!(devices(vec![host(SED, None, Some(true))], None).0, 0);
-        // An end device whose receiver stays on is a listening child.
-        let mut d = [BackupDevice { ieee: SED, nwk: Some(1), is_child: false, child: None, link: None }];
-        adopt_end_devices(&mut d, &[HostDevice { rx_on: Some(true), ..sed }]);
-        assert_eq!(d[0].child.map(|c| c.capability), Some(0x88));
+        // An end device whose receiver stays on, or that is not known to
+        // sleep, is not: every restore writes a child as rx-off, and its
+        // unicasts would wait for polls it never sends.
+        for rx_on in [Some(true), None] {
+            let (adopted, back) = devices(vec![HostDevice { rx_on, ..sed }], None);
+            assert_eq!((adopted, back[0].nwk, back[0].is_child, back[0].child), (0, Some(0x4D32), false, None), "{rx_on:?}");
+        }
+        let listening = HostDevice { rx_on: Some(true), ..host(OTHER, Some(0x2222), Some(true)) };
+        let (adopted, back) = devices(vec![sed, listening], None);
+        let child = |ieee| back.iter().find(|d| d.ieee == ieee).map(|d| d.is_child);
+        assert_eq!((adopted, child(SED), child(OTHER)), (1, Some(true), Some(false)), "{back:?}");
     }
 
     fn export(items: &[BackupItem], info: &ExportInfo) -> (ExportSummary, String) {
