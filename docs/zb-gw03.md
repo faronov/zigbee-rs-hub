@@ -448,6 +448,11 @@ does not use (about 4 KB): outgoing IP fragmentation, static leases on the
 setup access point, `.local` names through DNS, Wi-Fi power saving while
 disconnected, and the SPI flash vendor drivers (the generic driver runs
 its DIO 40 MHz flash).
+It is also built with derived Debug shallow (`-Zfmt-debug=shallow`, about
+15 KB: logs, console output and error messages name an error's kind
+without its fields; what the hub stores or sends as data is unchanged,
+CI tests the engine, the EZSP backend and the app built so) and std's
+`optimize_for_size` (about 1 KB).
 
 An image with both ZRHP and EZSP (the Dongle Max's backend detection)
 does not fit the 4 MB table: 3 115 312 B measured, 166 KB over the slot.

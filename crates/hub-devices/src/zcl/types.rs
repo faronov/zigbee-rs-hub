@@ -9,9 +9,18 @@ use std::fmt;
 
 /// A ZCL data type code (`0x10` bool, `0x21` uint16, …).
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub struct ZclType(pub u8);
+
+/// As derived (`ZclType(33)`), whatever the build's derived Debug: the
+/// configure's write keys and the API's raw values print it (zrh-gw03's
+/// `-Zfmt-debug=shallow` would print `ZclType` alone).
+impl fmt::Debug for ZclType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ZclType").field(&self.0).finish()
+    }
+}
 
 #[allow(missing_docs)]
 impl ZclType {
