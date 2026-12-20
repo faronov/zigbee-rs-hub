@@ -497,9 +497,19 @@ class ImagesJsonTests(unittest.TestCase):
         out["s3-mg21"] = (m.S3MG21, {"target_dir": m.S3MG21_TARGET, "updater_target": m.S3MG21_SAFEBOOT_TARGET,
                                      "csv": m.S3MG21_CSV, "app_partition": m.S3MG21_APP_PARTITION,
                                      "header": m.S3MG21_HEADER, "hardware_status": m.S3MG21_HARDWARE_STATUS,
-                                     "min_rev_full": 0, "build": m.build_s3mg21},
+                                     "min_rev_full": 0, "build": m.build_s3mg21,
+                                     "target_default": m.s3mg21_tables(m.S3MG21)[0]},
                           m.s3mg21_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(s3),
                                          f("app.bin", s3["app_offset"]), "0.1.0"))
+        su = i["s3-mg21-usj"]
+        out["s3-mg21-usj"] = (m.S3MG21_USJ, {"target_dir": m.S3MG21_USJ_TARGET,
+                                             "updater_target": m.S3MG21_USJ_SAFEBOOT_TARGET,
+                                             "csv": m.S3MG21_CSV, "app_partition": m.S3MG21_APP_PARTITION,
+                                             "header": m.S3MG21_HEADER, "hardware_status": m.S3MG21_USJ_HARDWARE_STATUS,
+                                             "min_rev_full": 0, "build": m.build_s3mg21,
+                                             "target_default": m.s3mg21_tables(m.S3MG21_USJ)[0]},
+                              m.s3mg21_entry("0.5.0", f("full.bin", 0), self.safeboot_parts(su),
+                                             f("app.bin", su["app_offset"]), "0.1.0", m.S3MG21_USJ))
         mp = i["sonoff-dongle-mp10"]
         out["sonoff-dongle-mp10"] = (m.MP10, {"target_dir": m.MP10_TARGET, "updater_target": m.MP10_SAFEBOOT_TARGET,
                                               "csv": m.MP10_CSV, "app_partition": m.MP10_APP_PARTITION,
@@ -558,7 +568,8 @@ class ImagesJsonTests(unittest.TestCase):
                 if "target" in inspect.signature(k["build"]).parameters:
                     # Its default, resolved at call time (--tables): the table constant naming the image's dir.
                     const = re.search(r"target = target if target is not None else (\w+)", src).group(1)
-                    self.assertEqual(getattr(m, const), i["target_dir"])
+                    # build_s3mg21 makes both S3-MG21 images: its default is the image's (s3mg21_tables).
+                    self.assertEqual(k.get("target_default", getattr(m, const, None)), i["target_dir"])
                 elif id_.startswith("sonoff-dongle-max"):
                     table = m.DONGLE_DEVTOOLS if i["edition"] == "devtools" else m.DONGLE
                     self.assertEqual(table["target_dir"], i["target_dir"])
@@ -743,7 +754,7 @@ class TablesTests(unittest.TestCase):
         """An independent record of what the registry releases: an image added, removed or renamed in
         boards/images must be acknowledged here too (with tools/golden, the manifests)."""
         self.assertEqual([i["id"] for i in release_images.load_images()], [
-            "avatto-gw90", "eachen-zb-gw03", "hmg01-plus", "hmg01-plus-znp", "s3-mg21", "sonoff-dongle-max",
+            "avatto-gw90", "eachen-zb-gw03", "hmg01-plus", "hmg01-plus-znp", "s3-mg21", "s3-mg21-usj", "sonoff-dongle-max",
             "sonoff-dongle-max-devtools", "sonoff-dongle-mp10",
             "sonoff-zbbridge-pr2", "sonoff-zbbridge-pr2-matter", "thread-br-s3-hub-4mb", "thread-br-s3-hub-4mb-opi",
             "thread-br-s3-hub-8mb", "thread-br-s3-hub-8mb-devtools", "thread-br-s3-hub-8mb-devtools-opi",
@@ -874,6 +885,62 @@ class S3Mg21ImageTests(unittest.TestCase):
         elfs = release_images.hub_elfs(False, False, s3mg21_target="target-s3mg21")
         self.assertEqual([(c, e.relative_to(release_images.ROOT).as_posix()) for c, e in elfs],
                          [("esp32s3", "target-s3mg21/xtensa-esp32s3-espidf/release/zrh-s3-mg21")])
+
+    USJ = GOOD.replace("CONFIG_ESP_CONSOLE_UART_DEFAULT=y\n", "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y\n")
+
+    def test_the_rev11s_image_is_its_own_with_the_usb_console(self):
+        m = release_images
+        parts = m.partitions(m.ROOT / m.S3MG21_CSV)
+        app_off, _ = parts[m.S3MG21_APP_PARTITION]
+        f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
+        files = {"bootloader": f("zrh-s3-mg21-usj-0.7.2-bootloader.bin", 0x0, 20_000),
+                 "partition_table": f("zrh-s3-mg21-usj-0.7.2-partitions.bin", 0x8000, 3072),
+                 "otadata": f("zrh-s3-mg21-usj-0.7.2-otadata.bin", 0xE000, 0x2000),
+                 "safeboot": f("zrh-safeboot-0.2.1-s3mg21-usj.bin", 0x10000, 830_000)}
+        e = m.s3mg21_entry("0.7.2", f("zrh-s3-mg21-usj-0.7.2-full.bin", 0, 4 << 20), files,
+                           f("zrh-s3-mg21-usj-0.7.2-app.bin", app_off, 2_910_000), "0.2.1", m.S3MG21_USJ)
+        self.assertEqual((e["id"], e["firmware"], e["app_version"]),
+                         ("s3-mg21-usj", "zrh-s3-mg21-usj", "zrh-s3-mg21-usj-0.7.2"))
+        self.assertEqual((e["chip"], e["layout"], e["psram"], e["flash_size"]), ("esp32s3", "safeboot-4mb", "quad", "4MB"))
+        self.assertEqual(e["features"], m.S3MG21["features"])
+        # Field-reported (a tester's rev1.1S ran the equivalent build), still experimental.
+        self.assertIs(e["experimental"], True)
+        self.assertIs(e["hardware_tested"], True)
+        self.assertIn("field-reported", e["hardware_status"])
+        # Over the Super Mini's USB-Serial-JTAG with an erase; no Improv (the port re-enumerates at a reset).
+        self.assertIs(e["web_install"], True)
+        self.assertIs(e["usb_erase"], True)
+        self.assertNotIn("improv", e)
+        steps = " ".join(e["install_steps"])
+        for want in ("Super Mini's own USB-C", "no CH340C", "read-flash 0 ALL s3mg21-a.bin", "erase-flash",
+                     "write-flash 0x0 zrh-s3-mg21-usj-0.7.2-full.bin", "0x10000 zrh-safeboot-0.2.1-s3mg21-usj.bin",
+                     "0xE0000 zrh-s3-mg21-usj-0.7.2-app.bin", "zrh-s3-mg21-usj-XXXX", "docs/egony-s3-mg21.md"):
+            self.assertIn(want, steps)
+        self.assertNotIn("CH340C's port", steps)
+        # zrh-s3-mg21's entry keeps its own steps (the CH340C).
+        plain = m.s3mg21_entry("0.7.2", f("zrh-s3-mg21-0.7.2-full.bin", 0, 4 << 20), files,
+                               f("zrh-s3-mg21-0.7.2-app.bin", app_off, 2_910_000), "0.2.1")
+        self.assertIn("CH340C reaches the Super Mini's UART0", " ".join(plain["install_steps"]))
+
+    def test_the_rev11s_sdkconfig_has_the_usb_console(self):
+        m = release_images
+        m.check_s3mg21_sdkconfig(self.USJ, m.S3MG21_USJ)
+        # zrh-s3-mg21's console (UART0) is refused for the rev1.1S, and the other way round.
+        with self.assertRaisesRegex(m.ReleaseError, "zrh-s3-mg21-usj"):
+            m.check_s3mg21_sdkconfig(self.GOOD, m.S3MG21_USJ)
+        with self.assertRaises(m.ReleaseError):
+            m.check_s3mg21_sdkconfig(self.USJ + "CONFIG_ESP_CONSOLE_UART_DEFAULT=y\n", m.S3MG21_USJ)
+        with self.assertRaises(m.ReleaseError):
+            m.check_s3mg21_sdkconfig(self.USJ)
+
+    def test_the_rev11s_bootloader_and_elf_are_its_own_builds(self):
+        m = release_images
+        with self.assertRaisesRegex(m.ReleaseError, "zrh-s3-mg21-usj"):
+            m.s3mg21_bootloader(spec=m.S3MG21_USJ)
+        self.assertEqual(m.s3mg21_tables(m.S3MG21_USJ)[:2], ("target-s3mg21-usj", "target-safeboot-s3mg21-usj"))
+        elfs = m.hub_elfs(False, False, s3mg21_usj_target=m.S3MG21_USJ_TARGET)
+        self.assertEqual([(c, e.relative_to(m.ROOT).as_posix()) for c, e in elfs],
+                         [("esp32s3", "target-s3mg21-usj/xtensa-esp32s3-espidf/release/zrh-s3-mg21-usj")])
 
 
 class Mp10ImageTests(unittest.TestCase):

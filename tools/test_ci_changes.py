@@ -108,6 +108,8 @@ class CiSelection(unittest.TestCase):
         self.assertEqual(selected(["firmware/tipoe/src/main.rs"]), {"lite"})
         self.assertEqual(selected(["firmware/lite/sdkconfig.defaults"]), {"lite", "gw03", "gw90", "teth", "zbbp"})
         self.assertEqual(selected(["firmware/lite/src/main.rs"]), {"lite", "gw03"})
+        self.assertEqual(selected(["firmware/s3mg21-usj/src/main.rs", "firmware/s3mg21-usj/sdkconfig.defaults"]),
+                         {"s3mg21"})
         self.assertEqual(selected(["firmware/s31hub/src/main.rs", "firmware/s31hub/Cargo.toml",
                                    "firmware/s31hub/partitions.csv"]), {"s31hub"})
 

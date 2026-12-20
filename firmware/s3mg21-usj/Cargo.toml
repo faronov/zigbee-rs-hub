@@ -1,0 +1,30 @@
+[package]
+name = "zrh-s3-mg21-usj"
+version = "0.7.2"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub for the Egony S3-MG21 coordinator on a V5LAN rev1.1S carrier (no CH340C): zrh-s3-mg21 with ESP-IDF's console on the ESP32-S3's USB-Serial-JTAG (the Super Mini's USB-C) instead of UART0"
+publish = false
+
+[[bin]]
+name = "zrh-s3-mg21-usj"
+harness = false
+test = false
+
+[dependencies]
+# As firmware/s3mg21 (zrh-s3-mg21): exact, like firmware/espapp.
+esp-idf-svc = "=0.54.2"
+hub-core = { workspace = true }
+# zrh-s3-mg21's features: only the console differs (its sdkconfig).
+zrh-gateway = { path = "../gateway", default-features = false, features = ["ezsp-backend", "gecko-stream", "hubdata", "safeboot", "ota", "health-extras", "mqtt-lite", "examples", "api-mdns"] }
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+# zrh-s3-mg21's settings (firmware/s3mg21/sdkconfig.defaults), then this
+# image's (the console on USB-Serial-JTAG, the image's name), then the
+# board fragment (4 MB DIO 80 MHz, quad PSRAM).
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/s3mg21/sdkconfig.defaults", "firmware/s3mg21-usj/sdkconfig.defaults", "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults"]

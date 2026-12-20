@@ -1,0 +1,14 @@
+# zigbee-rs-hub for the Egony S3-MG21 coordinator on a V5LAN rev1.1S carrier
+# (docs/egony-s3-mg21.md#v5lan-rev11s-without-the-ch340c): zrh-s3-mg21 with
+# its console on the S3's USB-Serial-JTAG. Applied after
+# firmware/gateway/sdkconfig.defaults and firmware/s3mg21/sdkconfig.defaults
+# (everything else is zrh-s3-mg21's), before the board fragment.
+
+# Console and logs on the S3's USB-Serial-JTAG (the Super Mini's USB-C): the
+# rev1.1S has no CH340C, nothing reaches UART0 (firmware/gateway `console`:
+# its driver for the console's input).
+# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+CONFIG_APP_PROJECT_VER="zrh-s3-mg21-usj-0.7.2"

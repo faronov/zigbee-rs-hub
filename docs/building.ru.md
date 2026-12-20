@@ -39,7 +39,7 @@ CI собирает обе прошивки и проверяет `tbr-hub` на
 продукт, 2 944 КиБ разработка).
 
 ## Бэкенды координатора (cargo features)
-<!-- source: #coordinator-backends-cargo-features sha256:78d6ab6032c8 -->
+<!-- source: #coordinator-backends-cargo-features sha256:5005d619aa78 -->
 
 Приложение работает на бэкенде координатора, выбранном при сборке
 (`docs/coordinator-boundary.md` §6, `docs/ezsp-backend.md`,
@@ -64,6 +64,7 @@ CI собирает обе прошивки и проверяет `tbr-hub` на
 | `zrh-tipoe` (lite-редакция, LilyGO T-Internet-POE; собирается в CI, не выпущен) | только `znp` (feature шлюза `lite-znp`, как у `zrh-lite-znp`) | приложение `zrh-lite-znp` на профиле T-Internet-POE (`docs/lilygo-t-eth.md`); его updater — `zrh-safeboot` с `board-tipoe` |
 | `zrh-gw03` (lite-редакция с EZSP, eWeLink ZB-GW03) | только `ezsp` (feature шлюза `lite-ezsp` = `lite`, `ezsp-backend`, `gecko-stream`: hub-app `ezsp`, `ota`) | приложение хаба на NCP EmberZNet 6.7+ на EFR32MG21, подписанную прошивку которого он передаёт потоком через Gecko bootloader (`docs/zb-gw03.md`); без кода ZRHP (hub-ncp, zigbee-zrhp), ZNP, инструментов MG24 (`ncp`, `files`), ROM-загрузчика TI, MQTT, TLS и удалённого радио (CI проверяет символы) |
 | `zrh-s3-mg21` (Egony S3-MG21) | только `ezsp` (feature шлюза `ezsp-backend`, `gecko-stream`, `hubdata`, `safeboot`, `ota`, `health-extras`, `mqtt-lite`, `examples`: hub-app `ezsp`, `ota`) | приложение хаба с PSRAM на ESP32-S3 платы (атомики Rust без S32C1I), на NCP EmberZNet на EFR32MG21 по UART1 с RTS/CTS, прошивку которого он передаёт потоком через Gecko bootloader (`docs/egony-s3-mg21.md`); таблица safeboot 4 МБ для S3, свой updater; без кода ZRHP (hub-ncp, zigbee-zrhp), ZNP, инструментов MG24, ROM-загрузчика TI, Ethernet, TLS и удалённого радио (CI проверяет символы) |
+| `zrh-s3-mg21-usj` (Egony S3-MG21 на V5LAN rev1.1S) | как у `zrh-s3-mg21` | `zrh-s3-mg21`, собранный из `firmware/s3mg21-usj` с консолью ESP-IDF на USB-Serial-JTAG S3 (на rev1.1S нет CH340C); свой updater (`tools/build-hub-firmware.sh --layout safeboot-s3mg21-usj`); те же проверки символов |
 | `zrh-mp10` (SONOFF Dongle-MP10) | только `znp` (feature шлюза `znp`, `ti-bsl`, `eth-ch390`, `hubdata`, `safeboot`, `catalog-fetch`, `ota-store`, `mqtt`, `advanced`, `health-extras`, `report`, `api-mdns`, `examples`: hub-app `znp`, `ota-store`, `advanced`) | приложение хаба с PSRAM на ESP32-S3 платы (атомики Rust без S32C1I), на координаторе Z-Stack ZNP на CC2674P10 по UART1, прошивку которого он передаёт потоком через ROM-загрузчик TI (карта памяти CC13x4/CC26x4), с Ethernet CH390 по SPI (`firmware/ch390`) и Wi-Fi (`docs/sonoff-dongle-mp10.md`); таблица safeboot 16 МБ для S3, свой updater; без кода ZRHP (hub-ncp, zigbee-zrhp), EZSP, инструментов MG24, области `files` и удалённого радио (CI проверяет символы) |
 
 ```sh

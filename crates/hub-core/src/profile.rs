@@ -16,6 +16,7 @@
 //! | [`ZBBRIDGE_PR2`] | ESP32-S3 | ESP32-H2 | Wi-Fi | TinyUSB CDC (the USB-C port) | 16 MB / 8 MB octal (`zrh-pr2`) |
 //! | [`ZB_GW03`] (field-tested) | ESP32-D0WDQ6-V3 | EFR32MG21 (CoolKit SM-011, EmberZNet ≥ 7.4 NCP) | LAN8720 RMII Ethernet, Wi-Fi | UART0 (debug pads, no USB bridge) | 4 MB / none (lite edition's `zrh-gw03`) |
 //! | [`S3_MG21`] (untested, no image) | ESP32-S3 | EFR32MG21 (Ebyte E104, EZSP) | Wi-Fi | UART0 (CH340C) | 4 MB / 2 MB quad |
+//! | [`S3_MG21_USJ`] (field-tested) | ESP32-S3 | EFR32MG21 (Ebyte E104, EZSP; the S3-MG21's harness) | Wi-Fi | USB-Serial-JTAG (the Super Mini's USB-C; the V5LAN rev1.1S has no CH340C) | 4 MB / 2 MB quad (`zrh-s3-mg21-usj`) |
 //! | [`T_ETH_LITE`] (untested) | ESP32-WROVER-E (D0WD-V3) | an external CC2652 module (Z-Stack ZNP) | RTL8201 RMII Ethernet (PoE shield), Wi-Fi | UART0 (header, no USB bridge) | 16 MB / 8 MB quad on GPIO16/17 (`zrh-teth`, built in CI, not released) |
 //! | [`T_ETH_LITE_S3`] (untested, no image) | ESP32-S3-WROOM-1 | an external CC2652 module (ZNP; suggested wiring) | W5500 SPI Ethernet (not driven), Wi-Fi | UART0 (header) | 16 MB / 8 MB octal |
 //! | [`T_ETH_ELITE`] (untested, no image) | ESP32-S3-WROOM-1 | an external CC2652 module (ZNP) on the 40-pin header | W5500 SPI Ethernet without a reset line (not driven), PoE, Wi-Fi | UART0 (header) | 16 MB / 8 MB octal |
@@ -707,7 +708,7 @@ const MIB: u32 = 1024 * 1024;
 
 // The board constants (THREAD_BR, DONGLE_M, SLZB_06M, SLZB_06MG24,
 // SLZB_06P7, SLZB_06_CC2652P, HMG01_PLUS, ZBBRIDGE_PRO, AVATTO_GW90,
-// ZBBRIDGE_PR2, ZB_GW03, S3_MG21, DONGLE_MP10, …), generated from the board
+// ZBBRIDGE_PR2, ZB_GW03, S3_MG21, S3_MG21_USJ, DONGLE_MP10, …), generated from the board
 // registry: boards/boards/*.toml, `cargo run --bin boardc -- gen` (RFC 0001;
 // CI fails when the file is stale). Each board file carries the sources and
 // the reasons behind its pins.
@@ -722,6 +723,7 @@ pub const ALL: &[&BoardProfile] = &[
     &DONGLE_MP10,
     &HMG01_PLUS,
     &S3_MG21,
+    &S3_MG21_USJ,
     &SLZB_06M,
     &SLZB_06MG24,
     &SLZB_06P7,

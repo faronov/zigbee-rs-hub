@@ -6,16 +6,25 @@
 //! the S3's USB-Serial-JTAG (the Super Mini's own USB-C) as on the other S3
 //! boards, usable only with the carrier unpowered (two supplies otherwise). The updater drives none of the board's pins: the radio's lines
 //! stay as the S3's reset left them (inputs).
+//!
+//! With the feature `board-s3mg21-usj`: the same board on a V5LAN rev1.1S
+//! carrier (`zrh-s3-mg21-usj`, board id `s3-mg21-usj`), which has no CH340C:
+//! the console and the upload both on USB-Serial-JTAG (the S3's default,
+//! sdkconfig.defaults.esp32s3). Either updater takes either image (both
+//! start with `zrh-s3-mg21-`): the two differ only in their console port.
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use hub_core::espimage::chip;
-use hub_core::profile::{BoardProfile, S3_MG21};
+use hub_core::profile::BoardProfile;
 use hub_update::image::Rules;
 
 /// The board.
-const PROFILE: &BoardProfile = &S3_MG21;
+#[cfg(not(feature = "board-s3mg21-usj"))]
+const PROFILE: &BoardProfile = &hub_core::profile::S3_MG21;
+#[cfg(feature = "board-s3mg21-usj")]
+const PROFILE: &BoardProfile = &hub_core::profile::S3_MG21_USJ;
 
 /// The hub's settings in NVS (Wi-Fi, the API token): the gateway's.
 pub const SETTINGS_NS: &str = "zrh";

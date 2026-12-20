@@ -355,6 +355,74 @@
       }
     },
     {
+      "id": "s3-mg21-usj",
+      "firmware": "zrh-s3-mg21-usj",
+      "board": "s3-mg21-usj",
+      "variant": null,
+      "profile": "S3_MG21_USJ",
+      "edition": "full",
+      "title": "Egony S3-MG21 coordinator, V5LAN rev1.1S without the CH340C (ESP32-S3FH4R2 Super Mini, 4 MB + 2 MB PSRAM, EFR32MG21; the console on the Super Mini's USB-C): zigbee-rs hub on EmberZNet (experimental)",
+      "radio": "an EmberZNet NCP (EZSP 8 to 18) on the E104's EFR32MG21 with hardware flow control (RTS/CTS) at 115 200 Bd, as Egony's firmware for the board; replaced from the hub's web UI through the radio's Gecko bootloader (docs/egony-s3-mg21.md)",
+      "features": [
+        "ezsp",
+        "mqtt",
+        "mqtt-lite",
+        "ota"
+      ],
+      "experimental": true,
+      "hardware_tested": true,
+      "hardware_status": "field-reported (0.7.x): a tester's V5LAN rev1.1S runs the hub with this build's console on USB-Serial-JTAG (an equivalent build: zrh-s3-mg21 with that console); no full checklist",
+      "web_install": true,
+      "usb_erase": true,
+      "note": "Experimental, field-reported (docs/egony-s3-mg21.md): zrh-s3-mg21 for the Egony S3-MG21 coordinator on a V5LAN rev1.1S carrier, which has no CH340C: the console, the logs and the USB install on the Super Mini's USB-C (the S3's USB-Serial-JTAG) instead of UART0; the hub on its ESP32-S3FH4R2 (4 MB flash, 2 MB quad PSRAM, Wi-Fi only) with the carrier's EFR32MG21 (Ebyte E104) on the EZSP backend. Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (the catalog on demand only); updates through the updater (no TLS in the hub). The MQTT bridge on its own client; the Zigbee device OTA server for images a client streams; the radio's firmware replaced through its Gecko bootloader from the web UI. Radio: an EmberZNet NCP (EZSP 8 to 18) on the E104's EFR32MG21 with hardware flow control (RTS/CTS) at 115 200 Bd, as Egony's firmware for the board; replaced from the hub's web UI through the radio's Gecko bootloader (docs/egony-s3-mg21.md).",
+      "connect": "The Super Mini's own USB-C port: the ESP32-S3's USB-Serial-JTAG (\"USB JTAG/serial debug unit\"); the V5LAN rev1.1S's USB-C is power only. esptool's reset reaches the ROM loader through it; if the port does not show up (another firmware turned it off), hold the Super Mini's BOOT button while you press its RESET button, then connect.",
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": null,
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "4MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "quad",
+      "layout": "safeboot-4mb",
+      "csv": "firmware/hub/partitions-4mb.csv",
+      "app_partition": "app",
+      "app_offset": 917504,
+      "max_app": 3014656,
+      "min_rev_full": 0,
+      "crate": "firmware/s3mg21-usj",
+      "package": "zrh-s3-mg21-usj",
+      "cargo_features": [],
+      "default_features": true,
+      "script": null,
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
+      "target_dir": "target-s3mg21-usj",
+      "sdkconfig": [
+        "firmware/gateway/sdkconfig.defaults",
+        "firmware/s3mg21/sdkconfig.defaults",
+        "firmware/s3mg21-usj/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot-s3mg21-usj",
+        "features": [
+          "board-s3mg21-usj"
+        ],
+        "target_dir": "target-safeboot-s3mg21-usj",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 851968,
+        "suffix": "s3mg21-usj"
+      }
+    },
+    {
       "id": "sonoff-dongle-max",
       "firmware": "zrh-donglem",
       "board": "dongle-m",
