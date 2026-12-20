@@ -224,6 +224,21 @@ class PullRequestImages(unittest.TestCase):
             self.assertIn(f"github.event.label.name == '{label}'", labels)
         self.assertEqual(selected([".github/workflows/labels.yml"]), set())
 
+    def test_every_image_job_runs_where_the_changes_job_says(self):
+        # Each ESP image job takes its runner from the map the changes job writes (the self-hosted
+        # build host or GitHub's), and sets the build host up and saves its build trees there.
+        ci = jobs("ci.yml")
+        listed = re.search(r"for job in ([a-z0-9 ]+); do", ci["changes"]).group(1).split()
+        routed = [j for j, t in ci.items() if "needs.changes.outputs.build-runners" in t]
+        self.assertEqual(sorted(listed), sorted(routed))
+        for job in routed:
+            text = ci[job]
+            self.assertIn(f"fromJSON(needs.changes.outputs.build-runners).{job} }}}}", text)
+            self.assertEqual(re.findall(r"job: ([a-z0-9]+)\n", text), [job, job], job)
+            self.assertIn("clean: false", text)
+        gate = {re.search(r"outputs\.([a-z0-9]+) == 'true'", ci[j]).group(1) for j in routed}
+        self.assertEqual(gate, {*IMAGES, ci_changes.S31})
+
     def test_other_events_build_everything(self):
         for event in ("push", "schedule", "workflow_dispatch"):
             out = run_main("ci", "--event", event)

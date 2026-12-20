@@ -1,0 +1,9 @@
+[Unit]
+Description=Prune the zigbee-rs-hub CI cache (build trees older than 14 days, total under 200 GB)
+
+[Service]
+Type=oneshot
+Environment=ZRH_CI_CACHE=%h/ci-cache
+ExecStart=%h/gh-runners/prune.sh
+Nice=10
+IOSchedulingClass=idle

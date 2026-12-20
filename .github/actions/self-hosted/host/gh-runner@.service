@@ -1,0 +1,17 @@
+[Unit]
+Description=GitHub Actions runner zrh-%i
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/gh-runners/zrh-%i
+ExecStart=%h/gh-runners/zrh-%i/run.sh
+Environment=ZRH_CI_CACHE=%h/ci-cache
+Restart=always
+RestartSec=10
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+Nice=5
+
+[Install]
+WantedBy=default.target

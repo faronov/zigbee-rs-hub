@@ -9,7 +9,9 @@ description: >-
   version (tools.json is not there yet); `save` after that build stores it when
   its key is not the restored one, without partial downloads. A firmware
   crate that is a workspace of its own on another ESP-IDF (`crate`: the
-  ESP32-S31's firmware/s31hub on v6.1) has its own .embuild and entry.
+  ESP32-S31's firmware/s31hub on v6.1) has its own .embuild and entry. On the
+  self-hosted build host nothing is restored or saved: .embuild is the
+  runner's own, kept between jobs (.github/actions/self-hosted).
 
 inputs:
   mode:
@@ -52,7 +54,7 @@ runs:
         echo "dir=$dir" >>"$GITHUB_OUTPUT"
     - name: Restore ESP-IDF and its tools
       id: restore
-      if: inputs.mode == 'restore'
+      if: inputs.mode == 'restore' && runner.environment == 'github-hosted'
       uses: actions/cache/restore@v4
       with:
         path: ${{ steps.version.outputs.dir }}
@@ -66,10 +68,11 @@ runs:
         DIR: ${{ steps.version.outputs.dir }}
       run: |
         echo "ESP_IDF_CACHE_RESTORED=$MATCHED" >>"$GITHUB_ENV"
-        if [ -n "$MATCHED" ]; then du -sh "$DIR"/*; else echo "no ESP-IDF cache entry: esp-idf-sys installs it"; fi
+        if [ -n "$MATCHED" ] || [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then du -sh "$DIR"/* 2>/dev/null || true
+        else echo "no ESP-IDF cache entry: esp-idf-sys installs it"; fi
     - name: ESP-IDF cache key
       id: key
-      if: inputs.mode == 'save'
+      if: inputs.mode == 'save' && runner.environment == 'github-hosted'
       shell: bash
       env:
         PREFIX: ${{ steps.version.outputs.prefix }}
