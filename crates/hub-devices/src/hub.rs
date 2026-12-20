@@ -384,6 +384,9 @@ pub enum Purpose {
         /// Attributes asked.
         attrs: Vec<u16>,
     },
+    /// Whether the device still holds its configuration
+    /// ([`Hub::recheck_configure`]).
+    Recheck,
     /// No answer expected/tracked.
     None,
 }

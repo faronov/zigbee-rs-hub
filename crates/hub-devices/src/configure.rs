@@ -50,6 +50,75 @@ pub(crate) fn forget_enrollment(d: &mut Device) {
     d.k_mut().configure_done.retain(|k, _| !ias_enroll_key(k));
 }
 
+#[cfg(not(feature = "no-config-recheck"))]
+/// A bind of the device to the hub (not to a group: `bind:1:0006:<group>`).
+fn hub_bind_key(key: &str) -> bool {
+    key.strip_prefix("bind:")
+        .is_some_and(|r| r.bytes().filter(|&b| b == b':').count() == 1)
+}
+
+#[cfg(not(feature = "no-config-recheck"))]
+/// The coordinator `d`'s IAS zones were given as their CIE address: the
+/// done IAS_CIE_Address write of another coordinator than `coordinator`
+/// (a restore onto an NCP with another IEEE address), if any.
+fn other_cie(d: &Device, coordinator: u64) -> bool {
+    let k = d.k();
+    k.configure_done.iter().any(|(key, done)| {
+        *done
+            && key.starts_with("write:")
+            && key
+                .split_once(":0500:-:0010=")
+                .is_some_and(|(_, c)| u64::from_str_radix(c, 16).ok() != Some(coordinator))
+    })
+}
+
+#[cfg(not(feature = "no-config-recheck"))]
+/// The first reporting configuration the hub made on `d` that the device
+/// accepted and reads back as sent: `(ep, cluster, mfr, attribute, maximum
+/// interval)` of a record of its key
+/// `report:<ep>:<cluster>:<mfr>:<attr>/<type>/<min>/<max>/…[,<attr>/…]`. A
+/// Configure Reporting the device answered is done whatever its status;
+/// the ones it refused are its `unreportable` attributes (and read as not
+/// configured). Left out: a user's `off` (maximum 0xFFFF: the device need
+/// not keep the record) and the return to the device's default (minimum
+/// 0xFFFF, maximum 0), so any attribute with a user override, and
+/// intervals that configure nothing.
+fn first_report(d: &Device) -> Option<(u8, u16, Option<u16>, u16, u16)> {
+    let k = d.k();
+    k.configure_done
+        .iter()
+        .filter(|(key, done)| **done && key.starts_with("report:"))
+        .find_map(|(key, _)| {
+            let mut f = key.splitn(5, ':').skip(1);
+            let ep = f.next()?.parse().ok()?;
+            let cluster = u16::from_str_radix(f.next()?, 16).ok()?;
+            let mfr = u16::from_str_radix(f.next()?, 16).ok();
+            f.next()?.split(',').find_map(|r| {
+                let mut rec = r.split('/');
+                let attr = u16::from_str_radix(rec.next()?, 16).ok()?;
+                let min: u16 = rec.nth(1)?.parse().ok()?;
+                let max: u16 = rec.next()?.parse().ok()?;
+                let real = min != 0xFFFF && max != 0 && max != 0xFFFF;
+                let overridden = d
+                    .cold
+                    .report_overrides
+                    .contains_key(&(ep, cluster, attr, mfr));
+                let refused = d.configure.unreportable.contains(&(ep, cluster, attr));
+                (real && !overridden && !refused).then_some((ep, cluster, mfr, attr, max))
+            })
+        })
+}
+
+#[cfg(not(feature = "no-config-recheck"))]
+/// Forgets what the device holds of the hub as its coordinator: its binds
+/// to the hub and its IAS enrollment (CIE address, Zone Enroll Response),
+/// which name the coordinator's IEEE address.
+pub(crate) fn forget_coordinator(d: &mut Device) {
+    d.k_mut()
+        .configure_done
+        .retain(|k, _| !hub_bind_key(k) && !ias_enroll_key(k));
+}
+
 pub(crate) fn first_ep_with(fp: &Fingerprint, cluster: u16) -> u8 {
     let app = fp.endpoints.iter().filter(|e| e.profile != PROFILE_GP);
     app.clone()
@@ -556,6 +625,182 @@ pub fn configure_hash(ops: &[OpRun]) -> String {
 }
 
 impl<T: ZigbeeTransport> Hub<T> {
+    #[cfg(not(feature = "no-config-recheck"))]
+    /// Evidence that a configured device may have lost its configuration
+    /// without the hub seeing it leave (#343): it joined again or announced
+    /// itself (`reporting`: also its reporting), or sent its first frame
+    /// since the hub started (an NCP restore, a device reset meanwhile).
+    /// What it holds is read, not rewritten: ZoneState and IAS_CIE_Address
+    /// of each enrolled IAS zone endpoint (zigbee-herdsman's interview
+    /// check), Read Reporting Configuration of the first reporting the hub
+    /// configured. The answers forget only the results they show stale
+    /// ([`Hub::recheck_ias`], [`Hub::recheck_reporting`]). None while its
+    /// configure runs or a check of it waits.
+    #[inline(never)]
+    pub(crate) fn recheck_configure(&mut self, id: &str, reporting: bool, now: Millis) {
+        let Some(d) = self.devices.get_mut(id) else {
+            return;
+        };
+        let queued = d
+            .wait
+            .if_set()
+            .is_some_and(|w| w.queue.iter().any(|q| q.purpose == Purpose::Recheck));
+        if d.gp.is_some()
+            || d.interview != InterviewStep::Done
+            || d.configure.in_flight
+            || d.configure.if_set().is_some_and(|c| !c.queue.is_empty())
+            || queued
+            || self
+                .pending
+                .values()
+                .any(|p| p.device == id && p.purpose == Purpose::Recheck)
+        {
+            return;
+        }
+        let k = d.k();
+        let ias: Vec<u8> = k
+            .configure_done
+            .iter()
+            .filter(|(_, done)| **done)
+            .filter_map(|(key, _)| key.strip_prefix("enroll:")?.parse().ok())
+            .collect();
+        drop(k);
+        let report = first_report(d).filter(|_| reporting);
+        for ep in ias {
+            self.read_attrs(
+                id,
+                ep,
+                cl::IAS_ZONE,
+                None,
+                &[0x0000, 0x0010],
+                Purpose::Recheck,
+                now,
+            );
+        }
+        if let Some((ep, cluster, mfr, attr, _)) = report {
+            let tsn = self.next_zcl_tsn();
+            let f = ZclFrame::command(
+                FrameType::Global,
+                tsn,
+                global::READ_REPORTING_CONFIG,
+                mfr,
+                zf::read_reporting_config(&[attr]),
+            );
+            self.send_zcl(id, ep, cluster, f, Purpose::Recheck, now);
+        }
+    }
+
+    #[cfg(not(feature = "no-config-recheck"))]
+    /// The answer of a zone's [`Hub::recheck_configure`]: not enrolled, or
+    /// enrolled with another CIE address than the hub's, the zone is
+    /// enrolled again (first); enrolled with the hub's, nothing.
+    #[inline(never)]
+    pub(crate) fn recheck_ias(&mut self, id: &str, recs: &[zf::ReadRecord], now: Millis) {
+        let coordinator = self.cfg.coordinator_ieee;
+        let val = |a: u16| {
+            recs.iter()
+                .find(|r| r.attr == a)
+                .and_then(|r| r.value.as_ref())
+                .and_then(|v| match v.value {
+                    ZclValue::Uint(u) => Some(u),
+                    _ => None,
+                })
+        };
+        let lost =
+            val(0x0000).is_some_and(|s| s != 1) || val(0x0010).is_some_and(|c| c != coordinator);
+        if !lost {
+            return;
+        }
+        let Some(d) = self.devices.get_mut(id) else {
+            return;
+        };
+        d.diag.count("configuration_lost");
+        forget_enrollment(d);
+        self.updated(id);
+        self.redo_configure(id, now);
+    }
+
+    #[cfg(not(feature = "no-config-recheck"))]
+    /// The answer of a reporting [`Hub::recheck_configure`]: the device
+    /// says the attribute's reporting is not configured (NOT_FOUND) or not
+    /// as the hub configured it (another maximum interval, its default
+    /// after a reset): it lost what configure gave it, whose binds and
+    /// reporting go out again. As configured, or another status: nothing.
+    /// A device that keeps another maximum than the one sent (rounded,
+    /// clamped to its limit) is reconfigured once: the maximum it answered
+    /// is kept, and the same answer again is the device's own, not a loss.
+    #[inline(never)]
+    pub(crate) fn recheck_reporting(&mut self, id: &str, payload: &[u8], now: Millis) {
+        let Ok(recs) = zf::parse_read_reporting_config_rsp(payload) else {
+            return;
+        };
+        let Some(r) = recs.into_iter().next() else {
+            return;
+        };
+        let Some(d) = self.devices.get_mut(id) else {
+            return;
+        };
+        // What the hub reads is no longer what it checks (an override set
+        // meanwhile): nothing.
+        let Some((ep, cluster, _, _, max)) = first_report(d).filter(|f| f.3 == r.attr) else {
+            return;
+        };
+        let read = r.config.as_ref().map(|c| c.max);
+        let key = (ep, cluster, r.attr);
+        let kept = |a: &crate::reporting::Applied| {
+            a.status == crate::zcl::Status::SUCCESS && a.config.as_ref().map(|c| c.max) == read
+        };
+        let other = r.status == crate::zcl::Status::SUCCESS && read.is_some_and(|m| m != max);
+        let own = other && d.cold.reporting.get(&key).is_some_and(kept);
+        // Another status (unsupported, unreportable) shows nothing lost.
+        let lost = r.status == crate::zcl::Status::NOT_FOUND || (other && !own);
+        // Kept for a device that answered another maximum; updated where
+        // a readback is (no record more per device otherwise).
+        if other || d.cold.reporting.get(&key).is_some() {
+            d.cold.reporting.insert(
+                key,
+                crate::reporting::Applied {
+                    status: r.status,
+                    config: r.config,
+                    at: now,
+                },
+            );
+        }
+        if !lost {
+            return;
+        }
+        d.diag.count("configuration_lost");
+        d.k_mut()
+            .configure_done
+            .retain(|k, _| !k.starts_with("report:") && !k.starts_with("bind:"));
+        self.updated(id);
+        self.redo_configure(id, now);
+    }
+
+    /// The NCP's coordinator has another IEEE address than before (a
+    /// restore onto an NCP that could not take the backup's): every
+    /// device's binds to the hub and IAS enrollment name the old one. They
+    /// are forgotten and go out again at each device's next frame.
+    pub fn coordinator_changed(&mut self) {
+        #[cfg(not(feature = "no-config-recheck"))]
+        self.forget_coordinator_all();
+    }
+
+    #[cfg(not(feature = "no-config-recheck"))]
+    fn forget_coordinator_all(&mut self) {
+        let ids: Vec<String> = self.devices.keys().cloned().collect();
+        for id in ids {
+            if let Some(d) = self.devices.get_mut(&id) {
+                if d.gp.is_some() || d.interview != InterviewStep::Done {
+                    continue;
+                }
+                forget_coordinator(d);
+                d.configure_restored = true;
+            }
+            self.updated(&id);
+        }
+    }
+
     pub(crate) fn start_configure(&mut self, id: &str, now: Millis) {
         let Some(d) = self.devices.get_mut(id) else {
             return;
@@ -597,6 +842,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.cfg.hub_endpoint,
             self.cfg.tz_offset_s,
         );
+        // A zone's CIE address names another coordinator (a restore onto an
+        // NCP with another IEEE address, seen across a restart): so do every
+        // configured device's binds to the hub, which go out again at each
+        // one's next frame (as `coordinator_changed`).
+        #[cfg(not(feature = "no-config-recheck"))]
+        if coord != 0 && self.devices.get(id).is_some_and(|d| other_cie(d, coord)) {
+            self.forget_coordinator_all();
+        }
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
@@ -619,6 +872,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         // In RAM for the change (build_ops reads it too).
         d.k_mut();
+        // The same for this device while it is configured (not yet one
+        // `forget_coordinator_all` covers).
+        #[cfg(not(feature = "no-config-recheck"))]
+        if coord != 0 && other_cie(d, coord) {
+            forget_coordinator(d);
+        }
         let ops = build_ops(d, coord, hub_ep, &crate::hub::DevEnv { dev: d, now, tz });
         let hash = configure_hash(&ops);
         let mut k = d.know.get_mut(&d.id);

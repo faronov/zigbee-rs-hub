@@ -123,6 +123,9 @@ mem-bench = []
 # Without the Lumi vibration sensors and cubes (hub-devices
 # `no-lumi-motion`): the eWeLink ZB-GW03's image, short of flash.
 no-lumi-motion = ["hub-devices/no-lumi-motion"]
+# Without the configuration check after unseen resets (hub-devices
+# `no-config-recheck`): the eWeLink ZB-GW03's image.
+no-config-recheck = ["hub-devices/no-config-recheck"]
 # Without the alarm panel keypads talk to (hub-devices `no-ias-ace`, the
 # `alarm/*` requests answer `unsupported`): the eWeLink ZB-GW03's image.
 no-ias-ace = ["hub-devices/no-ias-ace"]

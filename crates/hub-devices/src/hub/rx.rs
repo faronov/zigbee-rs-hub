@@ -220,9 +220,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.emit(HubEvent::DeviceUpdated(id.to_string()));
         }
         // Its first frame since boot: the ops queued before the restart
-        // (results missing) go again; nothing done is repeated.
+        // (results missing) go again; nothing done is repeated. Its zones
+        // may have lost their enrollment meanwhile (a reset, an NCP
+        // restored with another IEEE address): checked.
         if restored {
             self.redo_configure(id, now);
+            #[cfg(not(feature = "no-config-recheck"))]
+            self.recheck_configure(id, false, now);
         }
         let Some(d) = self.devices.get(id) else {
             return;
@@ -299,6 +303,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                     }
                     Some(Purpose::GpProbe(nwk)) => self.gp_probe_result(nwk, &recs, now),
                     Some(Purpose::Identity) => self.identity_read(id, &recs, now),
+                    #[cfg(not(feature = "no-config-recheck"))]
+                    Some(Purpose::Recheck) => self.recheck_ias(id, &recs, now),
                     _ => {}
                 }
                 self.dispatch_attrs(id, ep, ind.cluster, h.mfr, &values, false, now);

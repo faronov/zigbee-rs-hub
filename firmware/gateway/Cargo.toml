@@ -186,11 +186,13 @@ lite-znp = [
 # EFR32MG21 with EmberZNet ≥ 7.4): the EZSP backend alone, without the
 # ZRHP host core, the MG24's tools or a `files` region, with its own device
 # limit (`Resources::LITE_EZSP`); without the Lumi vibration sensors and
-# cubes (hub-app `no-lumi-motion`) and the alarm panel (hub-app
+# cubes (hub-app `no-lumi-motion`), the configuration check after unseen
+# resets (hub-app `no-config-recheck`) and the alarm panel (hub-app
 # `no-ias-ace`): the image keeps its 128 KiB of the slot free.
 lite-ezsp = [
     "ezsp-backend",
     "gecko-stream",
+    "hub-app/no-config-recheck",
     "hub-app/no-ias-ace",
     "hub-app/no-lumi-motion",
     "lite",
