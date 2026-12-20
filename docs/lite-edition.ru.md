@@ -172,7 +172,7 @@ capacity») и намного больше компактных (~0,3 KB каж�
 теряются при каждом перезапуске) и сообщает об этом.
 
 ### Размер
-<!-- source: #size sha256:cbe8f92e4a7c -->
+<!-- source: #size sha256:afa475b9d4fa -->
 
 Задание CI `lite` собирает оба образа и их updater и падает, если любой
 образ приложения превышает **2 949 120 B** (слот 2 880 KiB урезанной
@@ -250,7 +250,8 @@ ZNP **на 42 128 B меньше**.
 sdkconfig lite-редакции (`firmware/lite/sdkconfig.defaults`, после настроек
 шлюза и профиля без PSRAM): flash 4 MB DIO; без TLS
 (`CONFIG_MBEDTLS_TLS_DISABLED`), без бандла сертификатов, без Wi-Fi
-Enterprise, WPA3, GCMP, роуминга, MBO и 802.11k/v (WPA2-Personal остаётся);
+Enterprise, WPA3, GCMP, роуминга, MBO и 802.11k/v (WPA2-Personal остаётся),
+без SHA-512 и GCM в mbedTLS (их никто не использует; около 7 КБ);
 3 + 3 буфера DMA Ethernet (минимум; до 0.7.1 — 4 + 4); 10 сокетов lwIP; стек esp_timer 2,5 KiB; из
 настроек шлюза — без каталогов, termios и `/dev/null` в VFS и без уровней лога
 по тегам (никто их не использует).

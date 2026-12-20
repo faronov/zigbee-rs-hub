@@ -1263,7 +1263,7 @@ impl ApiServer {
             "identity": {"manufacturer": fp.manufacturer_name, "model": fp.model_id, "mfr_code": fp.mfr_code, "sw_build": fp.sw_build_id},
             "match": [clause],
             "attributes": view.iter().filter(|(_, e)| e.value.is_some()).map(|((ep, c, a, m), e)| json!({
-                "ep": ep, "cluster": format!("0x{c:04X}"), "attr": format!("0x{a:04X}"), "mfr": m.map(|m| format!("0x{m:04X}")), "value": format!("{:?}", e.value),
+                "ep": ep, "cluster": format!("0x{c:04X}"), "attr": format!("0x{a:04X}"), "mfr": m.map(|m| format!("0x{m:04X}")), "value": format!("{:?}", crate::zcl::types::DebugOpt(e.value)),
             })).collect::<Vec<_>>(),
             "tuya_dps": d.diag.more.tuya_dps.iter().map(|(dp, (t, hex, _))| json!({"dp": dp, "type": t, "data": hex})).collect::<Vec<_>>(),
             "generic_entities": d.entities.iter().filter(|e| e.r.source == LayerSource::Generic && !matches!(e.r.def.value.binding, Binding::DeviceField(_))).map(|e| json!({"key": e.r.def.key, "platform": e.r.def.platform, "ep": e.r.ep})).collect::<Vec<_>>(),

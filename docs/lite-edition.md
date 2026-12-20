@@ -242,7 +242,8 @@ The largest parts left: `hub_devices` (the engine, 498 KB), `hub_app`
 sdkconfig of the lite edition (`firmware/lite/sdkconfig.defaults`, after
 the gateway's and the no-PSRAM profile's): 4 MB DIO flash; no TLS
 (`CONFIG_MBEDTLS_TLS_DISABLED`), no certificate bundle, no Wi-Fi
-Enterprise, WPA3, GCMP, roaming, MBO or 802.11k/v (WPA2-Personal stays);
+Enterprise, WPA3, GCMP, roaming, MBO or 802.11k/v (WPA2-Personal stays),
+no SHA-512 or GCM in mbedTLS (nothing uses them; about 7 KB);
 3 + 3 Ethernet DMA buffers (the minimum; 4 + 4 until 0.7.1); 10 lwIP sockets; esp_timer's stack 2.5 KiB;
 from the gateway's settings no directories, termios or `/dev/null` in the
 VFS and no per-tag log levels (nothing uses them).
