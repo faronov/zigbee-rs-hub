@@ -1381,6 +1381,12 @@ impl Definition {
             .and_then(zdef::joinrule::decode_code)
     }
 
+    /// `x-no-default-response` (extension key 67): the frames the hub
+    /// sends no Default Response to (`zdef::defrsp`).
+    pub fn no_default_response(&self) -> Option<Vec<(u16, u16)>> {
+        self.ext(zdef::defrsp::KEY).and_then(zdef::defrsp::decode)
+    }
+
     /// `x-join-workarounds` (extension key 66) of the catalog's record
     /// [`zdef::joinrule::WORKAROUNDS_ID`]; empty when absent or malformed.
     pub fn join_workarounds(&self) -> Vec<zdef::joinrule::JoinRule> {

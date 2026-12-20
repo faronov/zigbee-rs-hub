@@ -19,6 +19,24 @@ fn defs() -> Defs {
 fn text(rel: &str) -> String {
     std::fs::read_to_string(repo().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
+/// What CI runs: ci.yml and its jobs' scripts (tools/ci/<job>.sh, where
+/// the steps' commands are).
+fn ci_text() -> String {
+    let mut ci = text(".github/workflows/ci.yml");
+    let mut scripts: Vec<_> = std::fs::read_dir(repo().join("tools/ci"))
+        .expect("tools/ci")
+        .map(|e| e.expect("tools/ci").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sh"))
+        .collect();
+    scripts.sort();
+    for p in scripts {
+        ci.push('\n');
+        ci.push_str(
+            &std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display())),
+        );
+    }
+    ci
+}
 fn plans() -> Vec<ImagePlan> {
     let d = defs();
     d.images.values().map(|i| d.plan(i).unwrap()).collect()
@@ -461,7 +479,7 @@ const NO_CI_TABLE: [&str; 1] = ["firmware/lite/partitions-safeboot.csv"];
 #[test]
 fn every_image_is_built_and_sized_as_the_workflows_do() {
     let release = text(".github/workflows/hub-release.yml");
-    let ci = text(".github/workflows/ci.yml");
+    let ci = ci_text();
     for p in plans() {
         if let Some(script) = &p.script {
             // tools/build-hub-firmware.sh builds it (tools/test_hub_build.py

@@ -803,6 +803,31 @@
         },
         "required": ["match", "code"]
       }
+    },
+    "x-no-default-response": {
+      "oneOf": [
+        {
+          "const": true
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "cluster": {
+                "$ref": "#/$defs/u16"
+              },
+              "cmd": {
+                "$ref": "#/$defs/u8"
+              }
+            },
+            "required": ["cluster"]
+          }
+        }
+      ]
     }
   },
   "oneOf": [

@@ -67,14 +67,37 @@ NO_BUILD = (
     "tools/ci-changes.py",
     "tools/ci-main-report.sh",
     "tools/changelog.py",
+    # The local pre-push check (docs/ci.md): no CI job runs it.
+    "tools/precheck",
     # The board registry's compiler: its tests and checks run in the always-run job.
     "tools/boardc/src/**",
     "tools/boardc/tests/**",
 )
 
+# The jobs' scripts (tools/ci/<job>.sh, what their steps run): each selects
+# its own job; tools/ci/lib.sh, which every one sources, selects them all.
+HOST_JOBS = (
+    "host",
+    "hub-app-ezsp",
+    "hub-app-znp",
+    "hub-devices",
+    "linux",
+    "linux-cross",
+    "miri",
+    "zdef",
+    "zdef-nostd",
+    "zdefc-wasm",
+    "zrhp-skew",
+)
+IMAGE_JOBS = {"firmware": "tbr", **{k: k for k in IMAGES if k != "tbr"}}
+
 # First match wins; a path no rule matches selects every job (ALL).
 CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     (NO_BUILD, frozenset()),
+    # The always-run jobs' scripts (docs, lite-retained) and zrh-s31hub's (S31_INPUTS).
+    (("tools/ci/docs.sh", "tools/ci/lite-retained.sh", "tools/ci/s31hub.sh"), frozenset()),
+    (tuple(f"tools/ci/{j}.sh" for j in HOST_JOBS), frozenset({RUST})),
+    *(((f"tools/ci/{j}.sh",), frozenset({k})) for j, k in IMAGE_JOBS.items()),
     # zrh-s31hub: a workspace of its own (S31_INPUTS selects its job).
     (("firmware/s31hub/**", "tools/check-s31-placement.py"), frozenset()),
     # hub-core's tests read the partition tables (crates/hub-core/src/layout.rs).
@@ -113,7 +136,7 @@ S31_INPUTS = (
                                  "zdef", "zdefc")),
     "keys/**", "Cargo.toml", "tools/make-app-image.sh", "tools/make-partition-table.sh",
     "tools/ci-retry-download.sh", "tools/check-s31-placement.py", ".github/workflows/ci.yml",
-    ".github/actions/**",
+    ".github/actions/**", "tools/ci/s31hub.sh", "tools/ci/lib.sh",
 )
 
 # hub-release.yml's dry run on a pull request: the release tooling, the

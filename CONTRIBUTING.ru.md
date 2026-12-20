@@ -11,9 +11,11 @@
 конфликтов. Здесь — как это сохранить.
 
 ## Чек-лист pull request
-<!-- source: #pull-request-checklist sha256:529ab8fee936 -->
+<!-- source: #pull-request-checklist sha256:9e76d968c325 -->
 
 - Одна тема на pull request; CI зелёный (`gh pr checks <n>`).
+- Перед push на вашей машине прошёл `tools/precheck`, и его сводка — в
+  описании pull request ([Перед push](#перед-push-toolsprecheck)).
 - У изменения, заметного пользователю, есть фрагмент журнала
   (`changelog.d/<slug>.md`, [Журнал изменений](#журнал-изменений)). Не
   правьте `CHANGELOG.md`: его меняет только pull request релиза.
@@ -25,6 +27,25 @@
   месте по сортировке ([Реестры и списки](#реестры-и-списки)).
 - Тесты на изменённое поведение; WebSocket API 1.x остаётся совместимым
   ([docs/api.ru.md](docs/api.ru.md)).
+
+## Перед push: `tools/precheck`
+<!-- source: #before-pushing-toolsprecheck sha256:3272d5db5ede -->
+
+Запустите на своей машине задачи, которые CI запустил бы для вашей ветки,
+до push (сначала закоммитьте: проверяется `HEAD`) и вставьте напечатанную
+сводку в описание pull request; обновляйте её при следующих push:
+
+```sh
+tools/precheck            # задачи, которые выбирают ваши изменения, как их выбирает CI
+tools/precheck --quick    # только тесты на хосте, пока вы работаете
+```
+
+Задачи образов pull request идут в CI час и больше, дольше, когда ждут в
+очереди; проверка, прошедшая здесь до push, позволяет сразу начать ревью.
+CI всё равно запускается на pull request, а после слияния в `main` идут
+все задачи. [docs/ci.ru.md](docs/ci.ru.md#перед-push-toolsprecheck)
+объясняет, что он запускает, что пропускает на вашей машине и где
+собирает. Агентам, пишущим код: [AGENTS.md](AGENTS.md).
 
 ## Журнал изменений
 <!-- source: #changelog sha256:77df1ebdc94c -->
@@ -61,7 +82,7 @@ Pull request релиза запускает
 [docs/building.ru.md](docs/building.ru.md#как-выпустить-релиз).
 
 ## Реестры и списки
-<!-- source: #registries-and-lists sha256:13969627e1af -->
+<!-- source: #registries-and-lists sha256:4c79e305d378 -->
 
 Списки, в которые добавляет большинство функций, — срезы (`&[T]`, а не
 `[T; N]`: два pull request, каждый из которых добавляет запись, оба
@@ -75,7 +96,7 @@ Pull request релиза запускает
 - `crates/hub-core/src/profile.rs` (`ALL`);
 - `crates/hub-app/tests/lite_retained.rs` (`BASELINE`);
 - `tools/ci-changes.py` (`NO_BUILD`, `RELEASE_INPUTS`) и список тестов
-  Python в задаче проверок `.github/workflows/ci.yml`;
+  Python в задаче проверок (`tools/ci/docs.sh`, шаг `python-tools`);
 - `members` и `default-members` в `Cargo.toml` и списки функций, которые
   меняются чаще всего (`default`, `app`, `lite*` у крейтов прошивок и
   hub-app).
