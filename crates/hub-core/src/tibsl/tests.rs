@@ -103,6 +103,7 @@ mod spec {
         pub const SECTOR: usize = 2048;
         pub const CCFG_BASE: u32 = 0x5000_0000;
         pub const CCFG: usize = 0x7C;
+        pub const ERASE_CONF: usize = 0x2C;
         pub const BL_CONFIG: usize = 0x28;
         pub const ERASE_CONF_1: usize = 0x30;
         pub const IMAGE_VALID_CONF: usize = 0x40;
@@ -291,8 +292,12 @@ impl Sim {
         self.reboot(held)
     }
 
-    /// The bytes at a register, in memory order (little-endian words).
+    /// The bytes at a register (or a CC13x4/CC26x4's CCFG), in memory
+    /// order (little-endian words).
     fn memory(&self, addr: u32) -> u8 {
+        if let Some(c) = self.x4.as_ref().filter(|c| (spec::x4::CCFG_BASE..spec::x4::CCFG_BASE + c.len() as u32).contains(&addr)) {
+            return c[(addr - spec::x4::CCFG_BASE) as usize];
+        }
         let words: [(u32, [u8; 4]); 6] = if self.x4.is_some() {
             // FLASH_SIZE.SECTORS (bits 9:7) in place: 512 sectors of 2 KiB.
             let sectors = (self.flash.len() / spec::x4::SECTOR) as u16;
@@ -874,6 +879,7 @@ fn cc26x4_plans_are_checked_against_their_own_ccfg() {
     assert_eq!(with(spec::x4::IMAGE_VALID_CONF, 0x0000_2000), Err(ImageError::NotValid(0x2000)));
     assert_eq!(with(spec::x4::WEPROT, 0x7FFF_FFFF), Err(ImageError::Protected));
     assert_eq!(with(spec::x4::ERASE_CONF_1, 0xFFFF_FFFE), Err(ImageError::Protected));
+    assert_eq!(with(spec::x4::ERASE_CONF, 0xFFFF_FFFE), Err(ImageError::BankEraseDisabled));
     // The CC26x2's IMAGE_VALID_CONF offset (0x44) is this CCFG's write
     // protection: 0 there protects every sector.
     assert_eq!(with(ccfg::IMAGE_VALID_CONF, 0), Err(ImageError::Protected));
@@ -979,7 +985,15 @@ fn a_cc26x4_stream_needs_its_chip() {
     let mut sim = Sim::new_x4(&main_x4(0x4_0000, 8), &sonoff_ccfg());
     sim.faults.ccfg_protected = true;
     let e = start(&mut Bsl::new(&mut sim), &Plan::of_x4(&main, &sonoff_ccfg()).unwrap(), &mut |_, _| {}).unwrap_err();
-    assert_eq!(e, Error::Image(ImageError::Protected));
+    assert_eq!(e, Error::Image(ImageError::ChipLocked));
+    // The radio's current firmware write-protects main sectors (a bank
+    // erase would skip them) or disables the bank erase.
+    for (off, w) in [(spec::x4::WEPROT, 0xFFFF_FFFE), (spec::x4::WEPROT + 12, 0x7FFF_FFFF), (spec::x4::ERASE_CONF, 0xFFFF_FFFE)] {
+        let mut sim = Sim::new_x4(&main_x4(0x4_0000, 8), &x4_with(off, w));
+        let e = start(&mut Bsl::new(&mut sim), &Plan::of_x4(&main, &sonoff_ccfg()).unwrap(), &mut |_, _| {}).unwrap_err();
+        assert_eq!(e, Error::Image(ImageError::ChipLocked), "{off:#x}");
+        assert_eq!(sim.count(spec::BANK_ERASE) + sim.count(spec::SECTOR_ERASE), 0, "{off:#x}: nothing erased");
+    }
     let mut sim = Sim::new_x4(&main_x4(0x4_0000, 8), &sonoff_ccfg());
     let big = Plan { size: 2 * X4_FLASH as u32, ..Plan::of_x4(&main, &sonoff_ccfg()).unwrap() };
     let e = start(&mut Bsl::new(&mut sim), &big, &mut |_, _| {}).unwrap_err();

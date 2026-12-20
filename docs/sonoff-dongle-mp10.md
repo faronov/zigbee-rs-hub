@@ -159,11 +159,14 @@ registers at other addresses: `hub_core::tibsl::Family::Cc26x4`;
 cc2538-bsl does not know this family, XZG-MT does). The page sends the
 main image as it uploads and the CCFG with the plan; the hub checks the
 CCFG first (the bootloader and its backdoor kept on DIO_15 active low, the
-image valid, nothing write-protected) and refuses anything else before a
-byte is erased. Then it backs up the network the radio holds, resets the
-radio into its ROM bootloader (GPIO16 low across a GPIO21 reset pulse),
-checks the chip (wafer 0xBB78, 1 MiB flash, the CCFG sector not
-protected), erases the main bank (the old firmware's NV too), writes the
+image valid, nothing write-protected, the bank erase enabled) and refuses
+anything else before a byte is erased. Then it backs up the network the
+radio holds, resets the radio into its ROM bootloader (GPIO16 low across a
+GPIO21 reset pulse), checks the chip (wafer 0xBB78, 1 MiB flash) and its
+current CCFG (no sector nor the CCFG's own write-protected, the bank erase
+enabled: a bank erase skips protected sectors, and only the new CCFG,
+written last, could lift that; a radio locked so is refused, nothing
+erased, and needs TI's tools first), erases the main bank (the old firmware's NV too), writes the
 image as it arrives, compares its CRC32 with the chip's, and only then
 erases the CCFG's sector, writes the new CCFG and checks it. Until then
 the old CCFG keeps the bootloader behind its backdoor: an update cut short

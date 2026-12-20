@@ -761,13 +761,18 @@ pub mod ccfg {
         /// `ERASE_CONF_1` (bit 0 `WEPROT_CCFG_N`: the CCFG sector not
         /// protected), the CC13x4/CC26x4's.
         pub erase_conf_1: Option<usize>,
+        /// `ERASE_CONF` (bit 0 `BANK_ERASE_DIS_N`: the ROM bootloader's
+        /// bank erase enabled), where an update erases the main bank (the
+        /// CC13x4/CC26x4's; a CC13x2/CC26x2's is erased by sector).
+        pub erase_conf: Option<usize>,
     }
 
-    pub const X2: Offsets = Offsets { bl_config: BL_CONFIG, image_valid: IMAGE_VALID_CONF, prot: PROT, prot_words: 4, erase_conf_1: None };
-    /// TI's `cc13x4_cc26x4` `hw_ccfg.h`: `BL_CONFIG` 0x28, `ERASE_CONF_1`
-    /// 0x30, `IMAGE_VALID_CONF` 0x40, `CCFG_WEPROT_31_0_BY2K` 0x44 and its
-    /// three spares.
-    pub const X4: Offsets = Offsets { bl_config: 0x28, image_valid: 0x40, prot: 0x44, prot_words: 4, erase_conf_1: Some(0x30) };
+    pub const X2: Offsets = Offsets { bl_config: BL_CONFIG, image_valid: IMAGE_VALID_CONF, prot: PROT, prot_words: 4, erase_conf_1: None, erase_conf: None };
+    /// TI's `cc13x4_cc26x4` `hw_ccfg.h`: `ERASE_CONF` 0x2C, `BL_CONFIG`
+    /// 0x28, `ERASE_CONF_1` 0x30, `IMAGE_VALID_CONF` 0x40,
+    /// `CCFG_WEPROT_31_0_BY2K` 0x44 and its three spares.
+    pub const X4: Offsets =
+        Offsets { bl_config: 0x28, image_valid: 0x40, prot: 0x44, prot_words: 4, erase_conf_1: Some(0x30), erase_conf: Some(0x2C) };
 }
 
 /// The bootloader settings of a CCFG (`BL_CONFIG`).
@@ -818,6 +823,14 @@ pub enum ImageError {
     /// Sectors (or the CCFG) write-protected: the next flash could not
     /// erase them.
     Protected,
+    /// The ROM bootloader's bank erase disabled (a CC13x4/CC26x4's
+    /// `ERASE_CONF`): the next update could not erase the flash.
+    BankEraseDisabled,
+    /// The radio's current CCFG write-protects sectors (or its own sector)
+    /// or disables the bank erase: a bank erase would leave the protected
+    /// sectors, and only a new CCFG, written last, could lift that. Nothing
+    /// is erased; TI's tools (a debugger's chip erase) unlock it.
+    ChipLocked,
     /// An image for another family than the board's radio (a CC13x2/CC26x2
     /// image on a CC13x4/CC26x4, or the other way round).
     Family { image: Family, chip: Family },
@@ -855,6 +868,14 @@ impl core::fmt::Display for ImageError {
             ),
             ImageError::NotValid(v) => write!(f, "the image's CCFG IMAGE_VALID_CONF is 0x{v:08X}, not 0: the chip would not start it"),
             ImageError::Protected => write!(f, "the image's CCFG write-protects sectors: the next update could not erase them"),
+            ImageError::BankEraseDisabled => {
+                write!(f, "the image's CCFG disables the bootloader's bank erase: the next update could not erase the flash")
+            }
+            ImageError::ChipLocked => write!(
+                f,
+                "the radio's current firmware write-protects flash sectors or disables the bank erase: nothing was erased; \
+                 unlock it with TI's tools (a chip erase over JTAG) first"
+            ),
             ImageError::Family { image, chip } => write!(
                 f,
                 "an image for a {} radio, this board's is a {} (its CCFG {})",
@@ -971,6 +992,9 @@ impl Plan {
         if at.erase_conf_1.is_some_and(|o| le(&self.ccfg, o) & 1 == 0) {
             return Err(ImageError::Protected);
         }
+        if at.erase_conf.is_some_and(|o| le(&self.ccfg, o) & 1 == 0) {
+            return Err(ImageError::BankEraseDisabled);
+        }
         Ok(())
     }
 }
@@ -978,8 +1002,11 @@ impl Plan {
 /// Before a stream, nothing written yet: sync, identify, and the chip must
 /// take the image (a CC13x2/CC26x2's flash the image's size; a
 /// CC13x4/CC26x4's wafer ID that family's, its flash at least the image's
-/// size, its CCFG sector not write-protected). The caller has reset the
-/// radio into its ROM bootloader and checked the plan ([`Plan::check`]).
+/// size, and its current CCFG neither write-protecting a sector nor its
+/// own nor disabling the bank erase: a bank erase skips protected sectors,
+/// and the CCFG that could lift the protection is written last). The
+/// caller has reset the radio into its ROM bootloader and checked the plan
+/// ([`Plan::check`]).
 pub fn prepare<P: Port + ?Sized>(bsl: &mut Bsl<'_, P>, plan: &Plan) -> Result<ChipInfo, Error> {
     bsl.sync(3)?;
     let chip = bsl.identify(plan.family)?;
@@ -995,8 +1022,13 @@ pub fn prepare<P: Port + ?Sized>(bsl: &mut Bsl<'_, P>, plan: &Plan) -> Result<Ch
             }
             let mut w = [0u32; 1];
             bsl.read_words(reg::x4::WEPROT_AUX, 1, &mut w)?;
-            if w[0] & 1 != 0 {
-                return Err(ImageError::Protected.into());
+            let at = ccfg::X4;
+            let mut erase = [0u32; 1];
+            bsl.read_words(CCFG_X4 + at.erase_conf.unwrap_or_default() as u32, 1, &mut erase)?;
+            let mut prot = [0u32; 4];
+            bsl.read_words(CCFG_X4 + at.prot as u32, at.prot_words as u8, &mut prot)?;
+            if w[0] & 1 != 0 || erase[0] & 1 == 0 || prot.iter().any(|&p| p != 0xFFFF_FFFF) {
+                return Err(ImageError::ChipLocked.into());
             }
             Ok(chip)
         }
