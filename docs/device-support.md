@@ -978,12 +978,17 @@ address): when an interviewed, configured device joins again without an
 observed leave (any join kind) or announces itself (Device_annce), it
 reads ZoneState (0x0000) and IAS_CIE_Address (0x0010) of each enrolled
 zone endpoint and Read Reporting Configuration of the first attribute
-whose reporting it configured; on the device's first frame since the hub
-started, only the zone read. A zone not enrolled or enrolled to another
-CIE address is enrolled again (first); a reporting configuration the
-device does not have (`NOT_FOUND`) or has with another maximum interval
-(its default after a reset) makes the device's binds and reporting go out
-again. An answer that shows nothing lost changes nothing, so an ordinary
+whose reporting it configured with real intervals (not a user's `off` nor
+a return to the device's default, which a device need not read back, and
+no attribute with a user override; none: no reporting read); on the
+device's first frame since the hub started, only the zone read. A zone
+not enrolled or enrolled to another CIE address is enrolled again
+(first); a reporting configuration the device does not have (`NOT_FOUND`)
+or has with another maximum interval (its default after a reset) makes
+the device's binds and reporting go out again. A device that keeps
+another maximum than the one sent (clamped to its limit) is reconfigured
+once: the maximum it answered is kept in RAM, and the same answer at the
+next check is its own. An answer that shows nothing lost changes nothing, so an ordinary
 rejoin or announcement costs at most two reads; none is sent while the
 device's configure runs or a check of it waits, and `devices/diagnostics`
 counts `configuration_lost`. A coordinator with another IEEE address

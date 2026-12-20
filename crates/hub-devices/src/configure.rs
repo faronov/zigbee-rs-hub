@@ -74,26 +74,39 @@ fn other_cie(d: &Device, coordinator: u64) -> bool {
 
 #[cfg(not(feature = "no-config-recheck"))]
 /// The first reporting configuration the hub made on `d` that the device
-/// accepted: `(ep, cluster, mfr, attribute, maximum interval)` of its key
-/// `report:<ep>:<cluster>:<mfr>:<attr>/<type>/<min>/<max>/…`. A Configure
-/// Reporting the device answered is done whatever its status; the ones it
-/// refused are its `unreportable` attributes (and read as not configured).
+/// accepted and reads back as sent: `(ep, cluster, mfr, attribute, maximum
+/// interval)` of a record of its key
+/// `report:<ep>:<cluster>:<mfr>:<attr>/<type>/<min>/<max>/…[,<attr>/…]`. A
+/// Configure Reporting the device answered is done whatever its status;
+/// the ones it refused are its `unreportable` attributes (and read as not
+/// configured). Left out: a user's `off` (maximum 0xFFFF: the device need
+/// not keep the record) and the return to the device's default (minimum
+/// 0xFFFF, maximum 0), so any attribute with a user override, and
+/// intervals that configure nothing.
 fn first_report(d: &Device) -> Option<(u8, u16, Option<u16>, u16, u16)> {
     let k = d.k();
     k.configure_done
         .iter()
         .filter(|(key, done)| **done && key.starts_with("report:"))
-        .filter_map(|(key, _)| {
-            let mut f = key.split(':').skip(1);
+        .find_map(|(key, _)| {
+            let mut f = key.splitn(5, ':').skip(1);
             let ep = f.next()?.parse().ok()?;
             let cluster = u16::from_str_radix(f.next()?, 16).ok()?;
             let mfr = u16::from_str_radix(f.next()?, 16).ok();
-            let mut rec = f.next()?.split('/');
-            let attr = u16::from_str_radix(rec.next()?, 16).ok()?;
-            let max = rec.nth(2)?.parse().ok()?;
-            Some((ep, cluster, mfr, attr, max))
+            f.next()?.split(',').find_map(|r| {
+                let mut rec = r.split('/');
+                let attr = u16::from_str_radix(rec.next()?, 16).ok()?;
+                let min: u16 = rec.nth(1)?.parse().ok()?;
+                let max: u16 = rec.next()?.parse().ok()?;
+                let real = min != 0xFFFF && max != 0 && max != 0xFFFF;
+                let overridden = d
+                    .cold
+                    .report_overrides
+                    .contains_key(&(ep, cluster, attr, mfr));
+                let refused = d.configure.unreportable.contains(&(ep, cluster, attr));
+                (real && !overridden && !refused).then_some((ep, cluster, mfr, attr, max))
+            })
         })
-        .find(|&(ep, cluster, _, attr, _)| !d.configure.unreportable.contains(&(ep, cluster, attr)))
 }
 
 #[cfg(not(feature = "no-config-recheck"))]
@@ -713,22 +726,46 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// as the hub configured it (another maximum interval, its default
     /// after a reset): it lost what configure gave it, whose binds and
     /// reporting go out again. As configured, or another status: nothing.
+    /// A device that keeps another maximum than the one sent (rounded,
+    /// clamped to its limit) is reconfigured once: the maximum it answered
+    /// is kept, and the same answer again is the device's own, not a loss.
     #[inline(never)]
     pub(crate) fn recheck_reporting(&mut self, id: &str, payload: &[u8], now: Millis) {
         let Ok(recs) = zf::parse_read_reporting_config_rsp(payload) else {
             return;
         };
-        let Some(r) = recs.first() else {
+        let Some(r) = recs.into_iter().next() else {
             return;
         };
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
-        let max = first_report(d).filter(|f| f.3 == r.attr).map(|f| f.4);
+        // What the hub reads is no longer what it checks (an override set
+        // meanwhile): nothing.
+        let Some((ep, cluster, _, _, max)) = first_report(d).filter(|f| f.3 == r.attr) else {
+            return;
+        };
+        let read = r.config.as_ref().map(|c| c.max);
+        let key = (ep, cluster, r.attr);
+        let kept = |a: &crate::reporting::Applied| {
+            a.status == crate::zcl::Status::SUCCESS && a.config.as_ref().map(|c| c.max) == read
+        };
+        let other = r.status == crate::zcl::Status::SUCCESS && read.is_some_and(|m| m != max);
+        let own = other && d.cold.reporting.get(&key).is_some_and(kept);
         // Another status (unsupported, unreportable) shows nothing lost.
-        let lost = r.status == crate::zcl::Status::NOT_FOUND
-            || (r.status == crate::zcl::Status::SUCCESS
-                && max.is_some_and(|m| r.config.as_ref().is_some_and(|c| c.max != m)));
+        let lost = r.status == crate::zcl::Status::NOT_FOUND || (other && !own);
+        // Kept for a device that answered another maximum; updated where
+        // a readback is (no record more per device otherwise).
+        if other || d.cold.reporting.get(&key).is_some() {
+            d.cold.reporting.insert(
+                key,
+                crate::reporting::Applied {
+                    status: r.status,
+                    config: r.config,
+                    at: now,
+                },
+            );
+        }
         if !lost {
             return;
         }

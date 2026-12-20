@@ -61,8 +61,12 @@ fn motion() -> SimDevice {
 }
 
 fn hub() -> Hub<MockTransport> {
+    hub_with(DEF)
+}
+
+fn hub_with(def: &str) -> Hub<MockTransport> {
     let mut cat = crate::resolve::MemoryCatalog::default();
-    cat.insert(load_definition(DEF, LayerSource::Catalog).unwrap());
+    cat.insert(load_definition(def, LayerSource::Catalog).unwrap());
     Hub::new(
         MockTransport::default(),
         HubConfig::default(),
@@ -676,6 +680,132 @@ fn a_refused_reporting_is_not_taken_for_a_lost_one() {
             .get("configuration_lost"),
         None
     );
+}
+
+#[cfg(not(feature = "no-config-recheck"))]
+/// The attribute of `(cluster, attr)` the announcement's Read Reporting
+/// Configuration asks for: [fc, tsn, 0x08, direction, attr].
+fn reporting_read(sim: &Sim) -> Option<(u16, u16)> {
+    sim.log.iter().find_map(|s| match s {
+        Sent::Aps(a) if a.payload.get(2) == Some(&0x08) => {
+            Some((a.cluster, u16::from_le_bytes([a.payload[4], a.payload[5]])))
+        }
+        _ => None,
+    })
+}
+
+#[cfg(not(feature = "no-config-recheck"))]
+fn lost_count(hub: &Hub<MockTransport>) -> Option<u32> {
+    hub.device(ID)
+        .unwrap()
+        .diag
+        .counters
+        .get("configuration_lost")
+        .copied()
+}
+
+#[cfg(not(feature = "no-config-recheck"))]
+/// #343: the user's `off` (maximum 0xFFFF) and the return to the device's
+/// default after a cleared override (minimum 0xFFFF, maximum 0) configure
+/// nothing the device reads back as sent (it answers NOT_FOUND): the
+/// reporting check reads another attribute, and announcements of a zone
+/// that kept its state rewrite nothing.
+#[test]
+fn a_reporting_turned_off_or_reverted_is_not_checked() {
+    // Battery voltage from the definition, without a record of its own:
+    // a cleared override reverts it to the device's default.
+    let def = format!(
+        "{DEF}  - key: battery_voltage\n    platform: sensor\n    zcl: {{cluster: 0x0001, attr: 0x0020, type: u8}}\n"
+    );
+    let uid = format!("{ID}:1:battery_voltage");
+    for revert in [false, true] {
+        let mut hub = hub_with(&def);
+        let mut sim = Sim::default();
+        sim.devices.push(motion());
+        sim.join(&mut hub, MOTION, T0);
+        assert!(enrolled(&mut sim));
+        hub.set_entity_report(&uid, None, &serde_json::json!("off"), T0 + 1000)
+            .unwrap();
+        sim.run(&mut hub, T0 + 1000);
+        if revert {
+            hub.set_entity_report(&uid, None, &serde_json::Value::Null, T0 + 2000)
+                .unwrap();
+            sim.run(&mut hub, T0 + 2000);
+        }
+        let sent = sim
+            .dev(MOTION)
+            .reporting
+            .last()
+            .map(|r| (r.2.attr, r.2.min, r.2.max));
+        let expect = if revert {
+            (0x0020, 0xFFFF, 0)
+        } else {
+            (0x0020, 0, 0xFFFF)
+        };
+        assert_eq!(sent, Some(expect), "revert {revert}");
+        for (i, nwk) in [0x71C0, 0x71C1].into_iter().enumerate() {
+            sim.log.clear();
+            let t = T0 + 600_000 * (i as u64 + 1);
+            let a = announce(&mut sim, nwk);
+            hub.on_aps_indication(a, t);
+            sim.run(&mut hub, t);
+            let read = reporting_read(&sim);
+            assert!(
+                read.is_some_and(|r| r != (0x0001, 0x0020)),
+                "revert {revert}, announcement {i}: read {read:x?}"
+            );
+            assert_eq!(
+                rewrites(&sim),
+                (0, 0, 0, 0),
+                "revert {revert}, announcement {i}: nothing rewritten"
+            );
+        }
+        assert_eq!(lost_count(&hub), None, "revert {revert}");
+    }
+}
+
+#[cfg(not(feature = "no-config-recheck"))]
+/// #343: a device that keeps a smaller maximum interval than the one sent
+/// (clamped to its limit) is reconfigured at the first check, then the
+/// same answer is its own: announcements rewrite nothing more. Reset, it
+/// is still configured again.
+#[test]
+fn a_device_that_clamps_the_maximum_interval_is_reconfigured_once() {
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    let mut dev = motion();
+    dev.max_interval = Some(3600);
+    sim.devices.push(dev);
+    sim.join(&mut hub, MOTION, T0);
+    assert!(enrolled(&mut sim));
+    for (i, nwk) in [0x71C0, 0x71C1, 0x71C2].into_iter().enumerate() {
+        sim.log.clear();
+        let t = T0 + 600_000 * (i as u64 + 1);
+        let a = announce(&mut sim, nwk);
+        hub.on_aps_indication(a, t);
+        sim.run(&mut hub, t);
+        assert!(reporting_read(&sim).is_some(), "announcement {i}: checked");
+        let (_, _, binds, reports) = rewrites(&sim);
+        if i == 0 {
+            assert!(binds > 0 && reports > 0, "the first: reconfigured");
+        } else {
+            assert_eq!(
+                (binds, reports),
+                (0, 0),
+                "announcement {i}: nothing rewritten"
+            );
+        }
+        assert_eq!(lost_count(&hub), Some(1), "announcement {i}");
+    }
+    reset(&mut sim);
+    sim.log.clear();
+    let t = T0 + 600_000 * 4;
+    let a = announce(&mut sim, 0x71C3);
+    hub.on_aps_indication(a, t);
+    sim.run(&mut hub, t);
+    let (cie, enroll, binds, reports) = rewrites(&sim);
+    assert!(cie == 1 && enroll == 1 && binds > 0 && reports > 0);
+    assert_eq!(lost_count(&hub), Some(3));
 }
 
 #[cfg(not(feature = "no-config-recheck"))]
