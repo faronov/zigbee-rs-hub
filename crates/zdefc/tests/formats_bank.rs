@@ -614,3 +614,36 @@ fn join_workaround_extensions() {
         );
     }
 }
+
+/// `x-configure` (top-level extension 68) is kept as it is in a bank's
+/// catalog form: its keys, shared by several definitions, are not turned
+/// into string references (the bank's round-trip self-check), and an empty
+/// list is valid.
+#[test]
+fn x_configure_survives_the_bank() {
+    let src = |i: usize, keys: &str| {
+        format!(
+            "zdef: 1\nid: t/x{i}\nrevision: 1\nvendor: T\nmodel: X{i}\nmatch: [{{model: X{i}}}]\nx-configure: {keys}\n"
+        )
+    };
+    let items: Vec<zdefc::bank::Item> = [
+        src(0, "[battery, temperature]"),
+        src(1, "[battery, temperature]"),
+        src(2, "[]"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, s)| {
+        let c = zdefc::compile_str(s, zdefc::Format::Yaml, &zdefc::Options::default()).unwrap();
+        zdefc::bank::Item::new(&format!("x{i}"), c.cbor).unwrap()
+    })
+    .collect();
+    let refs: Vec<&zdefc::bank::Item> = items.iter().collect();
+    zdefc::bank::build_bank(&refs, &zdefc::bank::BankParams::default()).unwrap();
+    let bad = zdefc::compile_str(
+        &src(3, "[1, 2]"),
+        zdefc::Format::Yaml,
+        &zdefc::Options::default(),
+    );
+    assert!(bad.is_err());
+}

@@ -334,10 +334,27 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.fire_due(id, now);
         // Availability.
         self.availability_tick(id, now);
-        // Configure retries (mains).
+        // The interview's configure: a wait for the definition that ends
+        // (it came, the shards had none, time is up), and the deadline.
+        let (held, started, configuring) = self.devices.get(id).map_or((false, None, false), |d| {
+            (
+                d.configure.held,
+                d.configure.started,
+                d.interview == InterviewStep::Configure,
+            )
+        });
+        if held {
+            self.redo_configure(id, now);
+        } else if configuring
+            && started.is_some_and(|s| now >= s + crate::hub::CONFIGURE_DEADLINE_MS)
+        {
+            self.finish_interview(id);
+        }
+        // Configure retries (mains), once the interview's configure is over.
         let retry = self
             .devices
             .get(id)
+            .filter(|d| d.interview != InterviewStep::Configure)
             .and_then(|d| d.configure.retry_at.get())
             .is_some_and(|t| now >= t);
         if retry {

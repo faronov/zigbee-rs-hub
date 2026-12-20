@@ -787,6 +787,12 @@
     "x-join-mfr-code": {
       "$ref": "#/$defs/u16"
     },
+    "x-configure": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "x-join-workarounds": {
       "type": "array",
       "minItems": 1,

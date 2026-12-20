@@ -1491,6 +1491,7 @@ const TOP_FIELDS: &[&str] = &[
     "x-join-mfr-code",
     "x-join-workarounds",
     "x-no-default-response",
+    "x-configure",
 ];
 
 fn source_is_gp(root: &Node) -> bool {
@@ -1866,6 +1867,31 @@ pub fn lower(root: &Node, emit_requires: bool) -> Result<Lowered, Vec<Diag>> {
             "x-no-default-response" => {
                 if no_default_response(&mut l, v, &p) {
                     d.ext.push((zdef::defrsp::KEY, ext_value(v)));
+                }
+            }
+            // One text, each key followed by `,` (what the hub reads).
+            "x-configure" => {
+                let mut keys = Some(String::new());
+                if let Value::Seq(items) = &v.v {
+                    for i in items {
+                        match (&i.v, keys.as_mut()) {
+                            (Value::Str(s), Some(k)) if !s.contains(',') => {
+                                k.push_str(s);
+                                k.push(',');
+                            }
+                            _ => keys = None,
+                        }
+                    }
+                } else {
+                    keys = None;
+                }
+                match keys {
+                    Some(k) => {
+                        let mut w = zdef::cbor::Writer::new();
+                        w.text(&k);
+                        d.ext.push((keys::KEY_CONFIGURE, w.into_vec()));
+                    }
+                    None => l.e(v, &p, "x-configure: a list of generic entity keys"),
                 }
             }
             "x-wasm" => {

@@ -1281,3 +1281,41 @@ fn published_catalog_mixed_case_model_on_demand() {
         r.sim.stop();
     }
 }
+
+/// Catalog fetch targets (`catalog/status` `missing`, `definition_needed`,
+/// the hub's own fetch): a device from its configure on — here one whose
+/// configure waits for its definition on demand —, not one whose
+/// interview has not read its identity yet.
+#[test]
+fn fetch_targets_start_with_the_configure() {
+    use hub_devices::device::InterviewStep;
+    use hub_devices::sim_device::{Sim, SimDevice};
+    use hub_devices::transport::MockTransport;
+    use hub_devices::zcl::{TypedValue, ZclType};
+    let dev = |ieee: u64, nwk: u16| {
+        SimDevice::new(ieee, nwk, hub_devices::zdo::LogicalType::Router, true, 0x1037)
+            .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x0402], &[])
+            .basic("EFEKTA", "EFEKTA_eAir_Monitor", 0x01)
+            .attr(1, 0x0402, 0x0000, TypedValue::int(ZclType::I16, 2137))
+    };
+    let mut hub = hub_devices::Hub::new(
+        MockTransport::default(),
+        hub_devices::HubConfig::default(),
+        Box::new(hub_devices::resolve::MemoryCatalog::default()),
+    );
+    hub.catalog_on_demand = Some(1);
+    let mut sim = Sim::default();
+    sim.devices.push(dev(0x0000_0000_0000_0a01, 0x0a01));
+    // The second never answers the Basic reads of its identity.
+    let mut mute = dev(0x0000_0000_0000_0a02, 0x0a02);
+    mute.silent_attrs.extend([(0x0000, 0x0005), (0x0000, 0x0004)]);
+    sim.devices.push(mute);
+    sim.join(&mut hub, 0x0a01, 1_000);
+    sim.join(&mut hub, 0x0a02, 1_000);
+    let held = hub.device("zb:0000000000000a01").unwrap();
+    assert_eq!(held.interview, InterviewStep::Configure, "waits for its definition");
+    assert!(super::service::fetch_target(held));
+    let reading = hub.device("zb:0000000000000a02").unwrap();
+    assert!(!reading.interview.fingerprint_ready(), "{:?}", reading.interview);
+    assert!(!super::service::fetch_target(reading));
+}

@@ -17,6 +17,7 @@ mod import;
 mod lumi;
 mod memory;
 mod merge;
+mod ondemand;
 mod plain;
 mod props;
 mod remotes;

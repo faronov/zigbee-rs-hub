@@ -98,12 +98,19 @@ table!(SUB, sub_key, sub_name, {
 /// Named optional extensions of the top-level map (source key `x-<name>`).
 /// `x-join-mfr-code` and `x-join-workarounds`: `crate::joinrule`;
 /// `x-no-default-response`: `crate::defrsp`.
+/// `x-configure` (68): the generic entity keys whose reporting and binds
+/// the definition asks for (one text, each key followed by `,`): no other
+/// generic entity of the device is configured (hubs before the key
+/// configure the whole generic layer).
 pub const TOP_EXT: &[(u16, &str)] = &[
     (64, "x-partial"),
     (65, "x-join-mfr-code"),
     (66, "x-join-workarounds"),
     (67, "x-no-default-response"),
+    (68, "x-configure"),
 ];
+/// Top-level extension key of `x-configure`.
+pub const KEY_CONFIGURE: u64 = 68;
 /// Named optional extensions of a match clause.
 /// `x-white-label: true`: the clause only lists white-label manufacturer
 /// names (spec 8.4) and scores as if it had none (zhc: white labels rename

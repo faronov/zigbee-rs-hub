@@ -446,6 +446,16 @@ pub enum InterviewStep {
     Done,
 }
 
+impl InterviewStep {
+    /// Whether the fingerprint is complete: the descriptors, Basic and the
+    /// self-description are read (the step is `Configure` or later). From
+    /// then on the device's catalog definition can be looked up and
+    /// fetched; its configure waits for it (5.3, 9.3).
+    pub fn fingerprint_ready(self) -> bool {
+        matches!(self, InterviewStep::Configure | InterviewStep::Done)
+    }
+}
+
 /// Per-entity runtime state: 24 B on a 32-bit hub. The own value takes 8
 /// bytes ([`EntityState::value`]: a float, an integer of up to 48 bits, a
 /// boolean or nothing; any other in [`StateMore`]). The two times and the
@@ -1067,6 +1077,20 @@ pub struct ConfigureState {
     /// key, dropped when the key is current again): their results are not
     /// recorded.
     pub stale: Vec<String>,
+    /// The configure of the interview waits for the device's catalog
+    /// definition (on demand, 5.3; [`crate::hub::DEFINITION_WAIT_MS`] after
+    /// `started` at most): it is fetched first, then the device is
+    /// configured by it.
+    pub held: bool,
+    /// When the configure of the interview started (or its wait for the
+    /// definition ended): it finishes the interview by
+    /// [`crate::hub::CONFIGURE_DEADLINE_MS`] at the latest.
+    pub started: Option<Millis>,
+    /// Failed attempts per op key in this run (until the next configure):
+    /// an op that failed is not sent again
+    /// before the interview is done, and a sleepy device's op is given up
+    /// after [`crate::hub::CONFIGURE_ATTEMPTS`].
+    pub failures: Vec<(crate::intern::Sym, u8)>,
 }
 
 impl ColdData for ConfigureState {
@@ -1080,6 +1104,9 @@ impl ColdData for ConfigureState {
             && self.poll_at.is_empty()
             && !self.reports_changed
             && self.stale.is_empty()
+            && !self.held
+            && self.started.is_none()
+            && self.failures.is_empty()
     }
 }
 

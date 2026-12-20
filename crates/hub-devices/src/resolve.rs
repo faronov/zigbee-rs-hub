@@ -496,6 +496,11 @@ pub struct Resolution {
     /// What the generic tier does not expose of a device without a
     /// definition ([`crate::coverage`]; none with one).
     pub gaps: Box<[crate::coverage::Gap]>,
+    /// The generic entity keys a definition's `x-configure` asks to
+    /// configure, each followed by `,` (5.3): the other generic entities get
+    /// no reporting and no binds. `None`: every generic entity is
+    /// configured.
+    pub generic_configure: Option<Sym>,
 }
 
 impl Resolution {
@@ -733,6 +738,12 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
         priority: 0,
     });
     let disable = layers.iter().any(|(d, _)| d.generic.disable);
+    // The topmost layer's `x-configure`: the generic entities configured.
+    res.generic_configure = layers
+        .iter()
+        .rev()
+        .find_map(|(d, _)| d.generic_configure())
+        .map(Sym::new);
     // Boxed values: the Xtensa LLVM backend (Rust 1.90.0.0) fails
     // instruction selection ("Cannot select: Constant<5376>") on the btree
     // node code of this map with ~488-byte values inline.
