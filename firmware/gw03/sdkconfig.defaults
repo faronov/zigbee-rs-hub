@@ -7,7 +7,7 @@
 # pads (no USB bridge).
 CONFIG_APP_PROJECT_VER="zrh-gw03-0.7.2"
 
-# Nothing this image uses, about 4 KB (docs/zb-gw03.md "Size and memory"):
+# Nothing this image uses, about 2.5 KB (docs/zb-gw03.md "Size and memory"):
 # no outgoing IP fragmentation (the hub sends no UDP datagram larger than
 # the MTU; TCP never fragments), no static leases on the setup access
 # point's DHCP server, no `.local` names through DNS (mDNS queries; this
