@@ -96,7 +96,8 @@ pub fn clear() -> Result<(), String> {
 }
 
 /// `hub/system` `wifi`: SSID, state, IP, the AP's RSSI and channel while
-/// connected, and the open setup access point (`setup_ap`: SSID, IP).
+/// connected, the open setup access point (`setup_ap`: SSID, IP), and the
+/// driver's timer arms the guard skipped (`timer_skips`, when any).
 pub fn info() -> serde_json::Value {
     let (ssid, ip) = LINK.lock().unwrap().clone();
     let mut v = hub_devices::json!({"state": STATE.lock().unwrap().clone()});
@@ -112,6 +113,10 @@ pub fn info() -> serde_json::Value {
     }
     if let Some((ssid, ip)) = SETUP_AP.lock().unwrap().clone() {
         v["setup_ap"] = hub_devices::json!({"ssid": ssid, "ip": ip});
+    }
+    let skips = zrh_espapp::wifiguard::timer_skips();
+    if skips > 0 {
+        v["timer_skips"] = skips.into();
     }
     v
 }

@@ -27,6 +27,7 @@ step_s32c1i() {
 # The PSRAM profile (its app runs only with PSRAM); the ZNP worker's stack.
 step_stacks() {
   tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target/xtensa-esp32s3-espidf/release/zrh-mp10 psram
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target/xtensa-esp32s3-espidf/release/zrh-mp10
 }
 
 # Its settings (octal PSRAM, 16 MB, a bootloader with app rollback, the console on USB-Serial-JTAG, SPI

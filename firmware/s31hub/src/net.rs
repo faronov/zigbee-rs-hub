@@ -70,9 +70,10 @@ pub fn eth_info() -> J {
     })
 }
 
-/// `hub/system` `wifi`.
+/// `hub/system` `wifi`; `timer_skips`: the driver's timer arms the guard
+/// skipped (`zrh_espapp::wifiguard`), when any.
 pub fn wifi_info() -> J {
-    with(|s| {
+    let mut v = with(|s| {
         json!({
             "built": cfg!(feature = "wifi"),
             "experimental": true,
@@ -81,7 +82,12 @@ pub fn wifi_info() -> J {
             "ip": text(s.wifi.ip),
             "setup_ap": false,
         })
-    })
+    });
+    let skips = zrh_espapp::wifiguard::timer_skips();
+    if skips > 0 {
+        v["timer_skips"] = skips.into();
+    }
+    v
 }
 
 /// Stores the station's network (`hub/wifi/set`); the network loop joins

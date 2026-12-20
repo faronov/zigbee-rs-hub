@@ -126,6 +126,9 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     # zrh-s3-mg21-usj: the s3mg21 job builds it too.
     (("firmware/s3mg21-usj/**",), frozenset({"s3mg21"})),
     (("firmware/mp10/**",), frozenset({"mp10"})),
+    # The Wi-Fi driver's timer guard: linked into every image (firmware/espapp's and firmware/gateway's
+    # extra component; zrh-s31hub through S31_INPUTS), its check run by every image job's stack step.
+    (("firmware/components/wifi_timer_guard/**", "tools/check-wifi-timer-guard.py"), frozenset(IMAGES)),
     # The CH390 driver: zrh-mp10's, and a dependency of every S3 updater (firmware/safeboot's S3 builds: the
     # Thread BR board's, the ZBBridge-PR2's, the S3-MG21's, the Dongle-MP10's).
     (("firmware/ch390/**", "firmware/components/**"), frozenset({"tbr", "pr2", "s3mg21", "mp10"})),
@@ -136,7 +139,7 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
 # path crates of `cargo metadata` in firmware/s31hub (hub-app's examples
 # embed zdefc's goldens, hub-update's build reads keys/).
 S31_INPUTS = (
-    "firmware/s31hub/**", "firmware/espapp/**", "firmware/espupdate/**",
+    "firmware/s31hub/**", "firmware/espapp/**", "firmware/espupdate/**", "firmware/components/wifi_timer_guard/**",
     *(f"crates/{c}/**" for c in ("hub-app", "hub-coord", "hub-core", "hub-devices", "hub-ezsp",
                                  "hub-ncp", "hub-store", "hub-update", "hub-vecmap", "hub-web",
                                  "zdef", "zdefc")),

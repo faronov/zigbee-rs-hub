@@ -27,6 +27,7 @@ step_s32c1i() {
 
 step_stacks() {
   tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-teth psram
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-teth
 }
 
 # PSRAM support (the WROVER-E's, ESP-IDF's pins), chip revision 3, no TLS, 16 MB, a bootloader with app

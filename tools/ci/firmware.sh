@@ -68,7 +68,7 @@ step_s32c1i() {
 step_stacks() {
   od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
   while read -r _ elf; do
-    echo "::group::$elf"; tools/check-hub-stacks.sh "$od" "$elf"; echo "::endgroup::"
+    echo "::group::$elf"; tools/check-hub-stacks.sh "$od" "$elf"; tools/check-wifi-timer-guard.py "$od" "$elf"; echo "::endgroup::"
   done < <(python3 tools/release-images.py --list-elfs --boards tbr)
 }
 

@@ -780,7 +780,8 @@ pub fn ap() -> Option<(u8, i8)> {
 }
 
 /// `hub/system` `wifi`: state, SSID, IP, the AP's RSSI and channel while
-/// associated, and the open setup access point (`setup_ap`: SSID, IP).
+/// associated, the open setup access point (`setup_ap`: SSID, IP), and the
+/// driver's timer arms the guard skipped (`timer_skips`, when any).
 pub fn wifi_info() -> J {
     let s = STATE.lock().unwrap().clone();
     let mut v = json!({"state": s.wifi});
@@ -798,6 +799,10 @@ pub fn wifi_info() -> J {
     }
     if let Some((ssid, ip)) = s.setup_ap {
         v["setup_ap"] = json!({"ssid": ssid, "ip": ip});
+    }
+    let skips = zrh_espapp::wifiguard::timer_skips();
+    if skips > 0 {
+        v["timer_skips"] = skips.into();
     }
     v
 }

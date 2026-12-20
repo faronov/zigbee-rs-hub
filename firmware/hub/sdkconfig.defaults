@@ -63,6 +63,12 @@ CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
 CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
 
+# The Wi-Fi driver's legacy timers are armed through a guard instead of
+# ESP-IDF's assert (firmware/components/wifi_timer_guard, an extra
+# component; docs/crash-reports.md): no option. esp-idf-sys builds
+# ESP-IDF, and the component with it, again only when one of the image's
+# sdkconfig defaults files changes (or in a clean target).
+
 # Per-task CPU use for the `hub cpu` console command.
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 

@@ -23,6 +23,7 @@
 //! | `names` | (feature `app`) the setup access point's captive DNS and the hub's `<host>.local` by mDNS, served by the network thread (`hub_core::dns`) |
 //! | `safeboot` | (feature `app`) the hub's side of the safeboot layout's updater (the S3, the lite edition): the request in NVS, the trial's confirmation, `firmware/*` |
 //! | `mqtt` | (feature `mqtt`) the MQTT bridge on esp-mqtt (or `mqtt-lite`: its own client) |
+//! | [`wifiguard`] | the Wi-Fi driver's timer arms that the guard (`firmware/components/wifi_timer_guard`) skipped instead of ESP-IDF's assert |
 
 pub mod alloc;
 #[cfg(feature = "app")]
@@ -50,6 +51,7 @@ pub mod resources;
 pub mod safeboot;
 #[cfg(feature = "app")]
 pub mod setup;
+pub mod wifiguard;
 #[cfg(feature = "app")]
 pub mod ws;
 

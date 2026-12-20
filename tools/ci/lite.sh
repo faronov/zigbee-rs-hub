@@ -22,7 +22,8 @@ step_build_lite_znp() {
 step_stacks() {
   od="$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)"
   for v in zrh-lite zrh-lite-znp; do
-    echo "::group::$v"; tools/check-gateway-stacks.sh "$od" "target/xtensa-esp32-espidf/release/$v" lite; echo "::endgroup::"
+    echo "::group::$v"; tools/check-gateway-stacks.sh "$od" "target/xtensa-esp32-espidf/release/$v" lite
+    tools/check-wifi-timer-guard.py "$od" "target/xtensa-esp32-espidf/release/$v"; echo "::endgroup::"
   done
 }
 
