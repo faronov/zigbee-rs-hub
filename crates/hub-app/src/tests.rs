@@ -155,6 +155,24 @@ fn mqtt_requests_without_the_bridge_answer_unsupported() {
     r.sim.stop();
 }
 
+/// A build without the alarm panel (zrh-gw03): its requests answer
+/// `unsupported`; with it, `alarm/get` the panel, off.
+#[test]
+fn alarm_requests_follow_the_build() {
+    let r = rig(Store::volatile());
+    let app = App::start(r.ncp.clone(), cfg());
+    let (sid, rx) = session(&app);
+    let st = call(&app, sid, &rx, 1, json!({"type": "alarm/get"}));
+    if cfg!(feature = "no-ias-ace") {
+        assert_eq!(st["error"]["code"], "unsupported", "{st}");
+    } else {
+        assert_eq!((&st["result"]["enabled"], &st["result"]["state"]), (&json!(false), &json!("disarmed")), "{st}");
+    }
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 /// Each request goes to the hook of its type, also when another hook's
 /// prefix occurs in its fields (base64 data holds `/`).
 #[test]

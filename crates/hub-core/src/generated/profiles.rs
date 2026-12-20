@@ -336,6 +336,36 @@ pub const SLZB_06P7: BoardProfile = BoardProfile {
     untested: true,
 };
 
+/// SONOFF Dongle Max CC2674P10 (Dongle-MP10): `boards/boards/sonoff/dongle-mp10.toml` (untested).
+pub const DONGLE_MP10: BoardProfile = BoardProfile {
+    id: "sonoff-dongle-mp10",
+    name: "SONOFF Dongle Max CC2674P10 (Dongle-MP10) (untested)",
+    host: HostChip::Esp32S3,
+    ncp: NcpChip::Cc2674,
+    uart: NcpUart {
+        port: 1,
+        tx: 17,
+        rx: 18,
+        rts: None,
+        cts: None,
+        line: LineSpec { baud: 115200, flow: false },
+        fallback: None,
+        boost: None,
+        protocol: Protocol::Znp,
+        other: None,
+    },
+    control: NcpControl { reset: Some(Output::low(21)), reset_ms: 100, loader: NcpLoader::TiRom { boot: Output::low(16), dio: 15, hold_ms: 200 } },
+    ethernet: Ethernet::Ch390 { pins: [42, 41, 39, 2, 38] },
+    led: Led::Rgb { rgb: [Output::high(10), Output::high(11), Output::high(12)] },
+    button: Some(Input { gpio: 0, active_low: true, pull_up: true }),
+    console: Console::UsbSerialJtag,
+    memory: Memory { flash: 16 * MIB, psram: 8 * MIB, psram_pins: None, layout: FlashLayout::Safeboot16 },
+    pta: Pta::NONE,
+    uart_mux: None,
+    buzzer: None,
+    untested: true,
+};
+
 /// SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): `boards/boards/sonoff/zbbridge-pr2.toml` (field-tested).
 pub const ZBBRIDGE_PR2: BoardProfile = BoardProfile {
     id: "sonoff-zbbridge-pr2",

@@ -1,14 +1,18 @@
 <script>
 // The radio's streamed update (ncp/update/status mode "stream"), nothing staged on the hub. The TI radio of the lite
 // edition's boards: the image goes onto it through its ROM bootloader while it uploads. An Intel HEX file or a whole-flash .bin as long as the
-// radio's flash, its CCFG in the last 88 bytes (the hub refuses one that would lock its bootloader out before anything).
-// tiHex: the HEX file's image, 0xFF between its records, up to its last 8 KiB sector; its checksums and end record checked.
-function tiHex(t){const r=[];let hi=0,top=0,end=0;
+// radio's flash, its CCFG in the last 88 bytes (the hub refuses one that would lock its bootloader out before anything); a CC2674P10's
+// (family "cc26x4") an Intel HEX file whose CCFG (124 bytes) is in its own sector at 0x50000000: sent in the plan, written last by the hub.
+// tiHex: the HEX file's image, 0xFF between its records, up to its last 8 KiB sector (2 KiB with a CCFG of its own: u.ccfg); its
+// checksums and end record checked.
+function tiHex(t){const r=[];let hi=0,top=0,end=0,cc=0;
  for(let l of t.split("\n")){l=l.trim();if(!l)continue;if(end||!/^:([0-9A-Fa-f]{2}){5,}$/.test(l))throw Error("not an Intel HEX file");
   const b=l.slice(1).match(/../g).map(x=>parseInt(x,16)),n=b[0],y=b[3];if(b.length!=n+5||b.reduce((s,x)=>s+x)&255)throw Error("Intel HEX: a bad record");
-  if(y==1)end=1;else if(y==2||y==4)hi=(b[4]<<8|b[5])*(y==2?16:65536);else if(!y){const a=hi+(b[1]<<8|b[2]);r.push([a,b.slice(4,4+n)]);top=Math.max(top,a+n)}}
+  if(y==1)end=1;else if(y==2||y==4)hi=(b[4]<<8|b[5])*(y==2?16:65536);else if(!y){const a=hi+(b[1]<<8|b[2]),d=b.slice(4,4+n);
+   if(a>=0x50000000&&a<0x50000800){if(a+n>0x5000007C)throw Error("Intel HEX: CCFG data past its 124 bytes");(cc=cc||new Uint8Array(124).fill(255)).set(d,a-0x50000000)}
+   else{r.push([a,d]);top=Math.max(top,a+n)}}}
  if(!end)throw Error("Intel HEX: no end record (a file cut short)");if(top>1<<20)throw Error("Intel HEX: data above 1 MiB");
- const u=new Uint8Array(top+8191&~8191).fill(255);for(const[a,d]of r)u.set(d,a);return u}
+ const k=cc?2047:8191,u=new Uint8Array(top+k&~k).fill(255);for(const[a,d]of r)u.set(d,a);if(cc)u.ccfg=cc;return u}
 const tiCrc=u=>{let c=-1;for(const x of u){c^=x;for(let k=8;k--;)c=c>>>1^(c&1?0xEDB88320:0)}return~c>>>0};
 // The image's chunks in order, then end (ncp/update/chunk, ncp/update/end): its answer.
 async function tiSend(u){const p=$("#gnp"),n=u.length;
@@ -19,7 +23,8 @@ async function tiSend(u){const p=$("#gnp"),n=u.length;
 // failure aborts. A radio whose network cannot be backed up (one that does not answer, such as a vendor's firmware the
 // hub refuses) only with force.
 async function tiUp(f){if(gnc.kind=="gecko")return gkUp(f);const b=new Uint8Array(await f.arrayBuffer()),u=b[0]==58?tiHex(new TextDecoder().decode(b)):b,n=u.length,h=x=>Array.from(x,v=>(v<16?"0":"")+v.toString(16)).join("");
- if(confirm("Write this image ("+n+" B) onto the "+gnChip()+" through its ROM bootloader? The network is backed up first, then the radio's flash is erased and written while the file uploads: keep this page open. The hub then restarts on the new firmware and puts the network back."))return tiGo(u,0,{crc32:tiCrc(u),head:h(u.subarray(0,8)),ccfg:h(u.subarray(n-88))})}
+ if(gnc.family=="cc26x4"&&!u.ccfg)throw Error("this radio takes an Intel HEX file (.hex) with its CCFG at 0x50000000");
+ if(confirm("Write this image ("+n+" B) onto the "+gnChip()+" through its ROM bootloader? The network is backed up first, then the radio's flash is erased and written while the file uploads: keep this page open. The hub then restarts on the new firmware and puts the network back."))return tiGo(u,0,{crc32:tiCrc(u),head:h(u.subarray(0,8)),ccfg:h(u.ccfg||u.subarray(n-88))})}
 async function tiGo(u,force,plan){const p=$("#gnp");
  await call("ncp/update/begin",Object.assign({confirm:true,force,size:u.length},plan));
  for(let j;;await new Promise(r=>setTimeout(r,1500))){j=(await call("ncp/update/status")).job||{};if(j.phase=="receiving")break;

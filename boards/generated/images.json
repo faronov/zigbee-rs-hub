@@ -476,6 +476,75 @@
       "updater": null
     },
     {
+      "id": "sonoff-dongle-mp10",
+      "firmware": "zrh-mp10",
+      "board": "sonoff-dongle-mp10",
+      "variant": null,
+      "profile": "DONGLE_MP10",
+      "edition": "full",
+      "title": "SONOFF Dongle Max CC2674P10 (Dongle-MP10: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, CC2674P10, PoE Ethernet): zigbee-rs hub on Z-Stack (untested on hardware)",
+      "radio": "SONOFF's Z-Stack 3.x.0 ZNP coordinator on the CC2674P10 (the build 20250321 at 115 200 Bd it ships with), kept as it is; the hub's radio update writes CC2674P10 images (Intel HEX, the CCFG at 0x50000000) whose bootloader pin is DIO_15, active low (docs/sonoff-dongle-mp10.md)",
+      "features": [
+        "znp",
+        "mqtt",
+        "advanced",
+        "ota",
+        "ota-store",
+        "catalog-fetch"
+      ],
+      "experimental": true,
+      "hardware_tested": false,
+      "hardware_status": "untested: no unit has run the hub; pins from SONOFF's ESPHome guide and its stock images",
+      "web_install": true,
+      "usb_erase": true,
+      "note": "Experimental, untested on hardware (docs/sonoff-dongle-mp10.md): the hub on the SONOFF Dongle Max CC2674P10's ESP32-S3R8 (16 MB flash, 8 MB octal PSRAM) with the CC2674P10 on the ZNP backend, the WCH CH390 SPI Ethernet (PoE) or Wi-Fi. 16 MB safeboot layout: the updater (1 984 KiB, the CH390 and Wi-Fi), one 6 MiB app slot, 8 MiB hubdata (the full catalog, downloaded by the hub; the Zigbee OTA image store); MQTT, the advanced console. Installed over USB with an erase: back up SONOFF's firmware first (its factory image also restores it). Radio: SONOFF's Z-Stack 3.x.0 ZNP coordinator on the CC2674P10 (the build 20250321 at 115 200 Bd it ships with), kept as it is; the hub's radio update writes CC2674P10 images (Intel HEX, the CCFG at 0x50000000) whose bootloader pin is DIO_15, active low.",
+      "connect": "The Dongle-MP10's USB-C port: the ESP32-S3's own USB-Serial-JTAG (\"USB JTAG/serial debug unit\"). Under SONOFF's firmware hold the button while you plug the cable in (the S3's ROM loader), then connect; under the hub esptool's reset reaches the ROM loader through the same port.",
+      "connect_steps": [],
+      "requires_feature": null,
+      "flasher": null,
+      "chip": "esp32s3",
+      "chip_family": "ESP32-S3",
+      "rust_target": "xtensa-esp32s3-espidf",
+      "flash": {
+        "size": "16MB",
+        "mode": "dio",
+        "freq": "80m"
+      },
+      "psram": "octal",
+      "layout": "safeboot-16mb",
+      "csv": "firmware/hub/partitions-16mb.csv",
+      "app_partition": "app",
+      "app_offset": 2097152,
+      "max_app": 6291456,
+      "min_rev_full": 0,
+      "crate": "firmware/mp10",
+      "package": "zrh-mp10",
+      "cargo_features": [],
+      "default_features": true,
+      "script": null,
+      "idf_flash": null,
+      "shares": null,
+      "bootloader_from": null,
+      "target_dir": "target-mp10",
+      "sdkconfig": [
+        "firmware/gateway/sdkconfig.defaults",
+        "firmware/mp10/sdkconfig.defaults",
+        "boards/generated/sdkconfig/esp32s3-16mb-dio-80m-octal.defaults"
+      ],
+      "updater": {
+        "crate": "firmware/safeboot",
+        "build": "safeboot-mp10",
+        "features": [
+          "board-mp10"
+        ],
+        "target_dir": "target-safeboot-mp10",
+        "partition": "safeboot",
+        "offset": 65536,
+        "max_app": 2031616,
+        "suffix": "mp10"
+      }
+    },
+    {
       "id": "sonoff-zbbridge-pr2",
       "firmware": "zrh-pr2",
       "board": "sonoff-zbbridge-pr2",

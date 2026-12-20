@@ -3,7 +3,7 @@
 //! (`hub_core::layout::lite`), the S3's 4 MB table's 256 KiB at the same
 //! place (`firmware/hub/partitions-4mb.csv`, the Egony S3-MG21), or the
 //! 16 MB table's 8 MiB at 0x800000 (`hub_core::layout::safeboot16`, the
-//! AVATTO GW90-TI). The host
+//! AVATTO GW90-TI; on the S3 the SONOFF Dongle-MP10). The host
 //! store journal (its first 128 KiB, and on 8 MiB the 192 KiB it extends
 //! into) and the catalog's areas (`hub_core::layout::HubdataMap::for_size`:
 //! catalog state, manifest, fetched definitions, scratch; on 8 MiB the
@@ -58,7 +58,10 @@ fn size() -> Option<u32> {
 /// the table's file.
 fn table() -> (Layout, u32, &'static str) {
     match crate::BOARD.get().map(|b| b.memory.layout) {
-        Some(FlashLayout::Safeboot16) => (Layout::Safeboot16, safeboot16::HUBDATA_SIZE, "firmware/gw90/partitions.csv"),
+        Some(FlashLayout::Safeboot16) => {
+            let csv = if cfg!(esp32s3) { "firmware/hub/partitions-16mb.csv" } else { "firmware/gw90/partitions.csv" };
+            (Layout::Safeboot16, safeboot16::HUBDATA_SIZE, csv)
+        }
         Some(FlashLayout::Safeboot4) => (Layout::Safeboot4, HUBDATA_4MB, "firmware/hub/partitions-4mb.csv"),
         _ => (Layout::Lite, LITE_HUBDATA, "firmware/lite/partitions-safeboot.csv"),
     }

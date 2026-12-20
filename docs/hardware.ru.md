@@ -11,7 +11,7 @@
 на странице [Compatibility and recovery](compatibility.md) (на английском).
 
 ## Платы и хосты
-<!-- source: #boards-and-hosts sha256:6b22d420c4a0 -->
+<!-- source: #boards-and-hosts sha256:1997ea0bba29 -->
 
 | Оборудование | Хост | Радио / бэкенд | Образ | Установка | Состояние |
 |---|---|---|---|---|---|
@@ -24,6 +24,7 @@
 | HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | классический ESP32 (4 или 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) или NCP zigbee-rs (ZRHP, HMG-01 Plus) | lite-редакция: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: веб-прошивальщик (установка со стиранием) для HMG-01 Plus и GW90-TI; esptool через UART-адаптер для Bridge Pro | экспериментально: HMG-01 Plus запускал `zrh-lite-znp`; есть отчёт (0.7.x): у тестировщика хаб работает на Bridge Pro и GW90-TI, без полной проверки (сбой PSRAM Bridge Pro на 0.6.0 после программного сброса исправлен в #201) ([docs/lite-edition.md](lite-edition.ru.md)) |
 | eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x) или 7.4.x (V1.4, 1.9.x) | `zrh-gw03` (lite-редакция с бэкендом EZSP) | USB (отладочные площадки) | есть отчёт (0.7.x): у тестировщика хаб работает, без полной проверки ([docs/zb-gw03.md](zb-gw03.ru.md)) |
 | Координатор Egony S3-MG21 (V5LAN с ESP32-S3FH4R2 Super Mini) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | EFR32MG21 (Ebyte E104): NCP EmberZNet (EZSP 8–18) с RTS/CTS на 115 200 бод | `zrh-s3-mg21` (бэкенд EZSP, MQTT, Zigbee OTA для передаваемых образов, прошивка радио через его загрузчик Gecko) | USB (CH340C несущей платы): веб-прошивальщик или esptool, для ROM-загрузчика удерживать BOOT | на оборудовании не проверен ([docs/egony-s3-mg21.md](egony-s3-mg21.ru.md)) |
+| SONOFF Dongle Max CC2674P10 (Dongle-MP10) | ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, Ethernet CH390 по SPI (PoE) + Wi-Fi | TI CC2674P10: Z-Stack 3.x.0 (ZNP) от SONOFF на 115 200 бод | `zrh-mp10` (бэкенд ZNP, MQTT, расширенная консоль, Zigbee OTA с хранилищем образов, прошивка радио через его ROM-загрузчик) | USB (USB-Serial-JTAG S3): веб-прошивальщик или esptool, после бэкапа | на оборудовании не проверен ([docs/sonoff-dongle-mp10.md](sonoff-dongle-mp10.ru.md)) |
 | LilyGO T-ETH-Lite ESP32 | ESP32-WROVER-E, 16 MB flash, 8 MB quad PSRAM, Ethernet RTL8201 (PoE-модуль по желанию) + Wi-Fi | внешний модуль CC2652: Z-Stack 3.x.0 (ZNP) на 115 200 бод | `zrh-teth` (ZNP-образ lite-редакции с поддержкой PSRAM на 16-мегабайтной safeboot-таблице; собирается в CI, не выпущен) | USB-UART-адаптер на гребёнке (моста USB нет), esptool | на оборудовании не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-eth-lite-esp32)) |
 | LilyGO T-Internet-POE | ESP32-WROOM-32E, 4 MB flash, без PSRAM, Ethernet LAN8720 (PoE) + Wi-Fi | внешний модуль CC2652 (подключение LilyZig из XZG): Z-Stack 3.x.0 (ZNP) | `zrh-tipoe` (`zrh-lite-znp` на её профиле; собирается в CI, не выпущен) | USB-UART-адаптер на разъёме прошивки, esptool | на оборудовании не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-internet-poe)) |
 | LilyGO T-POE-Pro, T-Internet-COM | ESP32-WROVER(-E), 16 MB flash, 8 MB quad PSRAM, Ethernet LAN8720 (такт с GPIO0; PoE у T-POE-Pro) + Wi-Fi | внешний модуль CC2652 на линиях TFT / TF | пока нет (только файлы плат) | | не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-poe-pro)) |
@@ -53,7 +54,7 @@ radio**; радио ZRHP на обеих платах, EmberZNet (EZSP) на Don
 Ethernet, мосты — открытый TCP без аутентификации).
 
 ## Варианты образов и память (после релиза 0.2.0)
-<!-- source: #image-variants-and-memory-after-release-020 sha256:a8da5535da69 -->
+<!-- source: #image-variants-and-memory-after-release-020 sha256:fca0a54302b5 -->
 
 Требования к оборудованию и бэкендам, матрица возможностей и готовности:
 [Firmware profiles and coordinator backends](coordinator-profiles.ru.md);
@@ -133,7 +134,11 @@ Ethernet: 4 МБ flash, без PSRAM, LAN8720, EFR32MG21 с EmberZNet 6.7.8 на
 S3-MG21 (ESP32-S3FH4R2 Super Mini с 4 МБ flash и 2 МБ quad PSRAM на несущей
 плате Egony V5LAN, только Wi-Fi, EFR32MG21 с NCP EmberZNet; не проверен)
 получает `zrh-s3-mg21` — прошивку шлюза только с бэкендом EZSP на таблице
-safeboot 4 МБ для S3, с MQTT и Zigbee OTA (`docs/egony-s3-mg21.md`). LilyGO
+safeboot 4 МБ для S3, с MQTT и Zigbee OTA (`docs/egony-s3-mg21.md`). SONOFF
+Dongle Max CC2674P10 (Dongle-MP10: ESP32-S3R8 с 16 МБ flash и 8 МБ octal PSRAM,
+CC2674P10 с координатором Z-Stack от SONOFF, Ethernet CH390 по SPI с PoE; не
+проверен) получает `zrh-mp10` — прошивку шлюза с бэкендом ZNP и CH390 на таблице
+safeboot 16 МБ для S3, с возможностями полной редакции (`docs/sonoff-dongle-mp10.md`). LilyGO
 T-ETH-Lite ESP32 (ESP32-WROVER-E с 16 МБ flash и 8 МБ PSRAM, Ethernet RTL8201,
 внешний модуль CC2652 на гребёнках; не проверена) получает `zrh-teth` — ZNP-образ
 `zrh-gw90`, собранный с поддержкой PSRAM, а LilyGO T-Internet-POE (4 МБ, без

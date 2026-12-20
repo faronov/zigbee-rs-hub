@@ -1,0 +1,54 @@
+[package]
+name = "zrh-mp10"
+version = "0.7.2"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "zigbee-rs-hub for the SONOFF Dongle Max CC2674P10 (Dongle-MP10: ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM; CC2674P10 with SONOFF's Z-Stack ZNP coordinator; WCH CH390 SPI Ethernet with PoE; untested board profile): the gateway firmware with the ZNP backend, the radio's firmware streamed through its ROM bootloader, the CH390 and Wi-Fi, MQTT, the full catalog with its own download, the Zigbee OTA image store, on the 16 MB safeboot table"
+publish = false
+
+[[bin]]
+name = "zrh-mp10"
+harness = false
+test = false
+
+[dependencies]
+# Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
+esp-idf-svc = "=0.54.2"
+hub-core = { workspace = true }
+# The ZNP backend alone (the CC2674P10's Z-Stack coordinator) with the TI
+# ROM bootloader's streamed update, the CH390 Ethernet, on the 16 MB
+# safeboot table (`hubdata`, the updater), with PSRAM: the full edition's
+# MQTT bridge (esp-mqtt), the advanced console, the network health's extras,
+# the problem reports, the full catalog with its own download (TLS, the
+# pinned roots), the Zigbee OTA server and its image store, the built-in
+# definition examples.
+zrh-gateway = { path = "../gateway", default-features = false, features = [
+    "advanced",
+    "api-mdns",
+    "catalog-fetch",
+    "eth-ch390",
+    "examples",
+    "health-extras",
+    "hubdata",
+    "mqtt",
+    "ota-store",
+    "report",
+    "safeboot",
+    "ti-bsl",
+    "znp",
+] }
+# The CH390's ESP-IDF component (firmware/components/ch390): esp-idf-sys
+# builds the components of the root crate's direct dependencies.
+zrh-ch390 = { path = "../ch390" }
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+# The gateway's settings (PSRAM support), this board's (the console on the
+# S3's USB-Serial-JTAG, the safeboot table's bootloader with app rollback,
+# TLS for the catalog's download, the setup access point, the image's
+# name), then its board fragment (16 MB DIO 80 MHz, octal PSRAM).
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/mp10/sdkconfig.defaults", "boards/generated/sdkconfig/esp32s3-16mb-dio-80m-octal.defaults"]

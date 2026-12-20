@@ -185,6 +185,22 @@ class NotesTests(unittest.TestCase):
         self.assertNotIn("zrh-gw03", text[:text.index("## eWeLink ZB-GW03")])
         self.assertNotIn("## HamGeek HMG-01 Plus", text)
 
+    def test_the_mp10_gets_its_own_part_with_its_s3_files(self):
+        mp10 = {"id": "sonoff-dongle-mp10", "firmware": "zrh-mp10", "web_install": True, "usb_erase": True,
+                "radio": "SONOFF's Z-Stack 3.x.0 ZNP coordinator on the CC2674P10",
+                "files": {"full": entry("zrh-mp10-0.7.3-full.bin", 0), "app": entry("zrh-mp10-0.7.3-app.bin", 0x200000),
+                          "bootloader": entry("zrh-mp10-0.7.3-bootloader.bin", 0x0),
+                          "partition_table": entry("zrh-mp10-0.7.3-partitions.bin", 0x8000),
+                          "otadata": entry("zrh-mp10-0.7.3-otadata.bin", 0xE000),
+                          "safeboot": entry("zrh-safeboot-0.2.2-mp10.bin", 0x10000)}}
+        text = release_notes.notes({**MANIFEST, "boards": MANIFEST["boards"] + [mp10]}, CHANGELOG, require=True)
+        part = text[text.index("## SONOFF Dongle-MP10"):]
+        for name in ("docs/sonoff-dongle-mp10.md", "CC2674P10", "USB-Serial-JTAG", "factory image",
+                     "zrh-mp10-0.7.3-bootloader.bin` (0x0)", "zrh-safeboot-0.2.2-mp10.bin` (0x10000)",
+                     "zrh-mp10-0.7.3-app.bin` (0x200000)", "write-flash 0x0 zrh-mp10-0.7.3-full.bin"):
+            self.assertIn(name, part)
+        self.assertNotIn("zrh-mp10", text[:text.index("## SONOFF Dongle-MP10")])
+
     def test_the_s3mg21_gets_its_own_part_with_its_s3_files(self):
         s3mg21 = {"id": "s3-mg21", "firmware": "zrh-s3-mg21", "web_install": True, "usb_erase": True,
                   "radio": "an EmberZNet NCP (EZSP 8 to 18)", "files": {

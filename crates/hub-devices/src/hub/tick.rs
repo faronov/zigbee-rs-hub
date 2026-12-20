@@ -75,6 +75,8 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Advances timers.
     pub fn tick(&mut self, now: Millis) {
+        #[cfg(not(feature = "no-ias-ace"))]
+        self.alarm_tick(now);
         // The application's frames whose outcome never came.
         while let Some(s) = self
             .app_sent

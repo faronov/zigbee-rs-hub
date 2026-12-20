@@ -39,7 +39,12 @@ after the backup; then Improv. With --pr2, the SONOFF Zigbee Bridge Pro Gen2
 (docs/sonoff-zbbridge-pr2.md): `zrh-pr2`, tbr-hub built for its ESP32-S3 (feature board-pr2: its pins, octal
 PSRAM) on the 16 MB safeboot table with its own bootloader and updater (`zrh-pr2-` images only); a full flash
 image padded to 16 MB and its parts, installed by the web flasher over the S3's USB-Serial-JTAG with an erase,
-after the backup. With --pr2-matter (and the PR2), the PR2's experimental Matter image (docs/matter-bridge.md):
+after the backup. With --mp10, the SONOFF Dongle Max CC2674P10 (docs/sonoff-dongle-mp10.md; untested on
+hardware): `zrh-mp10`, the gateway firmware with the ZNP backend for its ESP32-S3R8 (16 MB, octal PSRAM),
+CC2674P10 and CH390 Ethernet, on the S3's 16 MB safeboot table with its own bootloader and updater (`zrh-mp10-`
+images only, the CH390 too); a full flash image padded to 16 MB and its parts, installed by the web flasher over
+the S3's USB-Serial-JTAG with an erase, after the backup. With --pr2-matter (and the PR2), the PR2's
+experimental Matter image (docs/matter-bridge.md):
 `zrh-pr2-matter`, zrh-pr2 with the Matter bridge (test certificates), its own board id and so its own update
 channel; its app and full flash image on zrh-pr2's bootloader, partition table, otadata and updater. Only it
 carries the Matter bridge. With --elf-archive, the ELFs the app images
@@ -74,6 +79,8 @@ Web Tools (whose erase option would wipe the dongle's stock firmware).
     tools/release-images.py ... --boards gw03     # the eWeLink ZB-GW03 only (CI's dry run)
     tools/release-images.py ... --s3mg21          # also the Egony S3-MG21 (built into target-s3mg21/, its updater into target-safeboot-s3mg21/)
     tools/release-images.py ... --boards s3mg21   # the Egony S3-MG21 only (CI's dry run)
+    tools/release-images.py ... --mp10            # also the SONOFF Dongle-MP10 (built into target-mp10/, its updater into target-safeboot-mp10/)
+    tools/release-images.py ... --boards mp10     # the SONOFF Dongle-MP10 only (CI's dry run)
     tools/release-images.py ... --pr2             # also the ZBBridge-PR2 (built into target-pr2/, its updater into target-safeboot-pr2/)
     tools/release-images.py ... --boards pr2      # the ZBBridge-PR2 only (CI's dry run)
     tools/release-images.py ... --pr2-matter      # also zrh-pr2-matter (built into target-pr2-matter/; with the PR2)
@@ -106,7 +113,7 @@ APP_DESC_MAGIC = 0xABCD5432
 # The updater (firmware/safeboot): one ELF for every S3 board (no PSRAM),
 # an image per flash size (the header's), in the layout's `factory` slot.
 SAFEBOOT_PARTITION = "safeboot"
-# The release tables (BOARDS, DONGLE, LITE, ZBBP, GW90, GW03, S3MG21, PR2, PR2_MATTER and their target dirs, CSVs, headers,
+# The release tables (BOARDS, DONGLE, LITE, ZBBP, GW90, GW03, S3MG21, MP10, PR2, PR2_MATTER and their target dirs, CSVs, headers,
 # hardware status; CONNECT, CONNECT_STEPS, SAFEBOOT_TARGET: TABLES) are the board registry's images
 # (boards/images/*.toml, RFC 0001), resolved by tools/boardc into boards/generated/images.json and set from it
 # when this module loads (tables_from_images, below). The S3 images: BOARDS, in the order full before the
@@ -191,6 +198,16 @@ DONGLE_TABLE_SIZE = 0xC00
 # tools/build-hub-firmware.sh --layout safeboot-s3mg21). Installed by the web flasher over the V5LAN's CH340C
 # (the full image with an erase, after the backup; the BOOT button by hand: no DTR/RTS reset on the harness),
 # then Improv Serial. hub-release.yml builds it into target-s3mg21/.
+
+
+# The SONOFF Dongle Max CC2674P10 (Dongle-MP10, docs/sonoff-dongle-mp10.md): `zrh-mp10`, the gateway firmware
+# (firmware/mp10) for its ESP32-S3R8 (16 MB flash, 8 MB octal PSRAM) with the ZNP backend for its CC2674P10
+# (SONOFF's Z-Stack coordinator), the CH390 SPI Ethernet and Wi-Fi, an untested board profile, on the S3's 16 MB
+# safeboot table (firmware/hub/partitions-16mb.csv, the ZBBridge-PR2's) with a bootloader of its own build (octal
+# PSRAM, app rollback, the console on USB-Serial-JTAG) and its own updater (firmware/safeboot with board-mp10:
+# `zrh-mp10-` images for 16 MB, the CH390 and Wi-Fi; tools/build-hub-firmware.sh --layout safeboot-mp10).
+# Installed by the web flasher over the S3's USB-Serial-JTAG (the full image with an erase, after the backup).
+# hub-release.yml builds it into target-mp10/.
 
 
 # The SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2, docs/sonoff-zbbridge-pr2.md): `zrh-pr2`, tbr-hub with the
@@ -1708,6 +1725,166 @@ def build_s3mg21(version: str, out: Path, target: str | None = None) -> tuple[di
     return entry, (f"zrh-safeboot-{sb_version}-{spec['updater_suffix']}.elf", sb_elf)
 
 
+def check_mp10_sdkconfig(text: str) -> None:
+    """The SONOFF Dongle-MP10's ESP-IDF build: octal PSRAM (found or not), 16 MB flash, a bootloader with app
+    rollback (the updater's trial), the console on the S3's USB-Serial-JTAG (the board's only USB port), the SPI
+    Ethernet (its CH390)."""
+    lines = set(text.splitlines())
+    for want in ("CONFIG_SPIRAM=y", "CONFIG_SPIRAM_MODE_OCT=y", "CONFIG_SPIRAM_IGNORE_NOTFOUND=y",
+                 'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"', "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y",
+                 "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y", "CONFIG_ETH_USE_SPI_ETHERNET=y"):
+        if want not in lines:
+            raise ReleaseError(f"the zrh-mp10 build's sdkconfig lacks {want}")
+
+
+def mp10_bootloader(target: str | None = None) -> Path:
+    """The bootloader of the SONOFF Dongle-MP10's ESP-IDF build."""
+    target = target if target is not None else MP10_TARGET  # at call time: --tables may replace it
+    for out in glob.glob(str(ROOT / target / f"{MP10['rust_target']}/release/build/esp-idf-sys-*/out")):
+        sdkconfig = Path(out, "sdkconfig")
+        boot = Path(out, "build/bootloader/bootloader.bin")
+        if boot.is_file() and sdkconfig.is_file() and f'CONFIG_APP_PROJECT_VER="{MP10["firmware"]}-' in sdkconfig.read_text():
+            check_mp10_sdkconfig(sdkconfig.read_text())
+            return boot
+    raise ReleaseError(f"no zrh-mp10 ESP-IDF bootloader in {target}/ (build firmware/mp10 first, see hub-release.yml)")
+
+
+def mp10_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
+    """Shown by the web flasher with its erase-only install (docs/sonoff-dongle-mp10.md has the whole procedure)."""
+    return [
+        "Untested on hardware: no Dongle-MP10 has run the hub yet. Follow docs/sonoff-dongle-mp10.md (the backup, "
+        "the install, the radio, the way back). esptool 5; esptool 4.x spells the commands with underscores "
+        "(read_flash, erase_flash, write_flash).",
+        "The radio keeps its firmware: SONOFF's Z-Stack 3.x.0 ZNP coordinator on the CC2674P10 (the build 20250321 "
+        "at 115 200 Bd); the hub replaces it later from its web UI (Settings › Zigbee radio firmware) through the "
+        "CC2674P10's ROM bootloader (an Intel HEX file whose bootloader pin is DIO_15, active low).",
+        "Connect the dongle's USB-C port (the ESP32-S3's USB-Serial-JTAG). Under SONOFF's firmware: hold the button, "
+        "plug the cable in, release the button (the S3's ROM loader). First: back up the whole flash twice and "
+        "compare the copies (esptool --chip esp32s3 -p PORT -b 921600 read-flash 0 ALL mp10-a.bin, then -b.bin); "
+        "the backup, or SONOFF's factory image from the SONOFF Dongle Flasher, is the way back.",
+        f"Install: the web flasher erases the flash and writes {full} at 0x0 (the whole 16 MB: bootloader, "
+        f"partition table, otadata, the updater and the hub), or esptool --chip esp32s3 -p PORT erase-flash, then "
+        f"esptool --chip esp32s3 -p PORT -b 921600 write-flash 0x0 {full} (or the parts: write-flash "
+        + " ".join(f"0x{off:X} {name}" for off, name in parts) + "). Unplug and plug the dongle in again.",
+        "First boot: the console on the same USB port (wifi set <ssid> <password>; token prints the API token), "
+        "an Ethernet cable (DHCP; PoE or USB power), or the setup access point zrh-sonoff-dongle-mp10-XXXX; then "
+        "the web UI at http://zrh-sonoff-dongle-mp10-xxxx.local/ or the address your router shows. Updates then "
+        "come from the web UI or Home Assistant (the hub reboots into its updater).",
+    ]
+
+
+def mp10_entry(version: str, full: dict, parts: dict[str, dict], app: dict, safeboot_version: str) -> dict:
+    """`parts`: the bootloader, partition_table, otadata and safeboot files."""
+    spec = MP10
+    offsets = sorted((f["offset"], f["name"]) for f in [*parts.values(), app])
+    return {
+        "id": spec["id"],
+        "title": spec["title"],
+        "product": "zigbee-rs-hub",
+        "firmware": spec["firmware"],
+        **edition_field(spec),
+        "chip": spec["chip"],
+        "chip_family": spec["chip_family"],
+        "flash_size": MP10_HEADER["flash_size"],
+        "layout": spec["layout"],
+        "psram": spec["psram"],
+        "features": spec["features"],
+        "experimental": spec["experimental"],
+        # RFC 0001 decision Q2: the web flasher asks before installing an image no unit has run.
+        "hardware_tested": spec["hardware_tested"],
+        "hardware_status": MP10_HARDWARE_STATUS,
+        # Installed by the web flasher over the S3's USB-Serial-JTAG: the full image with an erase only, after
+        # the backup its page asks for.
+        "web_install": spec["web_install"],
+        **usb_erase_field(spec),
+        **improv_field(spec),
+        "note": spec["note"],
+        "connect": spec["connect"],
+        "install_steps": mp10_install_steps(full["name"], offsets),
+        "radio": spec["radio"],
+        "app_version": f"{spec['firmware']}-{version}",
+        "safeboot_version": f"zrh-safeboot-{safeboot_version}",
+        "files": {
+            "full": {**full, "use": "after erase-flash, at 0x0: the whole 16 MB (bootloader, partition table, "
+                     "otadata, the updater, the app)"},
+            "bootloader": {**parts["bootloader"], "use": "this board's build (app rollback)"},
+            "partition_table": {**parts["partition_table"], "use": "the S3's 16 MB safeboot table"},
+            "otadata": {**parts["otadata"], "partition": "otadata",
+                        "use": "a USB install: selects the hub's slot (ota_0), no trial"},
+            "safeboot": {**parts["safeboot"], "partition": SAFEBOOT_PARTITION,
+                         "use": "the updater for this board (factory slot)"},
+            "app": {**app, "partition": MP10_APP_PARTITION,
+                    "use": "ota_0; also the file the updater installs (an upload, or the online install)"},
+        },
+        "flash": ["full"],
+        "preserved": [],
+        "fw_update": None,
+    }
+
+
+def build_mp10(version: str, out: Path, target: str | None = None) -> tuple[dict, tuple[str, Path]]:
+    """The SONOFF Dongle-MP10's entry (`zrh-mp10`, built into `target`, target-mp10/ by default; its updater in
+    target-safeboot-mp10/) and the updater's ELF for the archive."""
+    target = target if target is not None else MP10_TARGET  # at call time: --tables may replace it
+    spec = MP10
+    if cargo_version(f"{spec['crate']}/Cargo.toml") != version:
+        raise ReleaseError(f"{spec['crate']}/Cargo.toml is at {cargo_version(spec['crate'] + '/Cargo.toml')}, "
+                           f"the release is {version} (the hub images of one release share its version)")
+    size = MP10_HEADER["flash_size"]
+    parts = partitions(ROOT / MP10_CSV)
+    app_off, slot = parts[MP10_APP_PARTITION]
+    otadata_off, otadata_size = parts["otadata"]
+    sb_off, sb_slot = parts[SAFEBOOT_PARTITION]
+    fw = spec["firmware"]
+    stem = f"{fw}-{version}"
+    # The S3's bootloader is at 0x0.
+    boot = out / f"{stem}-bootloader.bin"
+    boot.write_bytes(mp10_bootloader(target).read_bytes())
+    if {k: v for k, v in image_header(boot.read_bytes()).items() if k in MP10_HEADER} != MP10_HEADER:
+        raise ReleaseError(f"the zrh-mp10 bootloader's header {image_header(boot.read_bytes())}, "
+                           f"expected {MP10_HEADER}")
+    table = out / f"{stem}-partitions.bin"
+    run("tools/make-partition-table.sh", MP10_CSV, str(table), size)
+    otadata = out / f"{stem}-otadata.bin"
+    otadata.write_bytes(otadata_ota0(otadata_size))
+    sb_version = cargo_version("firmware/safeboot/Cargo.toml")
+    safeboot = out / f"zrh-safeboot-{sb_version}-{spec['updater_suffix']}.bin"
+    sb_elf = ROOT / MP10_SAFEBOOT_TARGET / spec["rust_target"] / "release" / "zrh-safeboot"
+    if not sb_elf.is_file():
+        raise ReleaseError(f"{sb_elf.relative_to(ROOT)} missing (tools/build-hub-firmware.sh --layout safeboot-mp10)")
+    image_env = {"CHIP": spec["chip"], "FLASH_SIZE": size, "FLASH_FREQ": MP10_HEADER["flash_freq"]}
+    run("tools/make-app-image.sh", "release", str(safeboot), "zrh-safeboot",
+        env={**image_env, "MAX_APP_BYTES": str(sb_slot), "TARGET_DIR": str(ROOT / MP10_SAFEBOOT_TARGET)})
+    check_lite_app(safeboot.read_bytes(), "zrh-safeboot", sb_version, flash=MP10_HEADER)
+    check_trust(safeboot.name, safeboot.read_bytes(), release_keys())
+    if app_build_time(safeboot.read_bytes()):
+        raise ReleaseError("zrh-safeboot (mp10) carries a build time: CONFIG_APP_COMPILE_TIME_DATE must stay off")
+    app = out / f"{stem}-app.bin"
+    full = out / f"{stem}-full.bin"
+    run("tools/make-app-image.sh", "release", str(app), spec["package"],
+        env={**image_env, "MAX_APP_BYTES": str(slot), "TARGET_DIR": str(ROOT / target)})
+    check_lite_app(app.read_bytes(), fw, version, flash=MP10_HEADER)
+    # Padded to the flash size: nothing of SONOFF's firmware (its table, nvs, files) left behind.
+    pieces = [(0x0, boot), (0x8000, table), (otadata_off, otadata), (sb_off, safeboot), (app_off, app)]
+    run("esptool", "--chip", spec["chip"], "merge-bin", "-o", str(full), "--flash-mode", "keep", "--flash-freq", "keep",
+        "--flash-size", "keep", "--pad-to-size", size,
+        *[x for off, piece in pieces for x in (hex(off), str(piece))])
+    data = full.read_bytes()
+    if len(data) != 16 * 1024 * 1024:
+        raise ReleaseError(f"{full.name}: {len(data)} B, not the 16 MB flash")
+    for off, piece in pieces:
+        if data[off:off + piece.stat().st_size] != piece.read_bytes():
+            raise ReleaseError(f"{fw}: {piece.name} differs inside {full.name}")
+    files = {"bootloader": file_entry(boot, 0), "partition_table": file_entry(table, 0x8000),
+             "otadata": file_entry(otadata, otadata_off), "safeboot": file_entry(safeboot, sb_off)}
+    entry = mp10_entry(version, file_entry(full, 0), files, file_entry(app, app_off), sb_version)
+    elf = ROOT / target / spec["rust_target"] / "release" / spec["package"]
+    entry["elf_sha256"] = check_elf(spec["id"], app.read_bytes(), elf)
+    entry["safeboot_elf_sha256"] = check_elf(spec["id"] + " updater", safeboot.read_bytes(), sb_elf)
+    entry[ELF_KEY] = (f"{fw}-{version}.elf", elf)
+    return entry, (f"zrh-safeboot-{sb_version}-{spec['updater_suffix']}.elf", sb_elf)
+
+
 def check_pr2_sdkconfig(text: str) -> None:
     """The ZBBridge-PR2's ESP-IDF build: octal PSRAM, 16 MB, no core dump writer (its table has no partition
     for one), a bootloader with app rollback (the updater's trial)."""
@@ -1976,10 +2153,11 @@ def zrhp_protocol(rev: str) -> str | None:
 
 def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None,
              pr2_target: str | None = None, pr2_matter_target: str | None = None,
-             s3mg21_target: str | None = None) -> list[tuple[str, Path]]:
+             s3mg21_target: str | None = None, mp10_target: str | None = None) -> list[tuple[str, Path]]:
     """(chip, ELF) of every hub image the selected boards release: the tbr-hub, zrh-donglem,
-    zrh-zbbp, zrh-pr2, zrh-pr2-matter and zrh-s3-mg21 builds (`zbbp_target`, `pr2_target`,
-    `pr2_matter_target`, `s3mg21_target`: their target dirs, when released), whose Rust heap is in PSRAM, so
+    zrh-zbbp, zrh-pr2, zrh-pr2-matter, zrh-s3-mg21 and zrh-mp10 builds (`zbbp_target`, `pr2_target`,
+    `pr2_matter_target`, `s3mg21_target`, `mp10_target`: their target dirs, when released), whose Rust heap is in
+    PSRAM, so
     their Rust code must not use S32C1I (tools/check-s32c1i.sh). tbr-bridge keeps no Rust data in
     PSRAM and is not listed, nor the lite images (no PSRAM support: S32C1I is atomic there)."""
     out = []
@@ -2000,6 +2178,8 @@ def hub_elfs(tbr: bool, donglem: bool, zbbp_target: str | None = None,
                     / PR2_MATTER["package"]))
     if s3mg21_target is not None:
         out.append((S3MG21["chip"], ROOT / s3mg21_target / S3MG21["rust_target"] / "release" / S3MG21["package"]))
+    if mp10_target is not None:
+        out.append((MP10["chip"], ROOT / mp10_target / MP10["rust_target"] / "release" / MP10["package"]))
     return out
 
 
@@ -2016,6 +2196,8 @@ TABLES = ("BOARDS", "TARGET", "CONNECT", "CONNECT_STEPS", "SAFEBOOT_TARGET",
           "GW03_APP_PARTITION",
           "S3MG21", "S3MG21_TARGET", "S3MG21_SAFEBOOT_TARGET", "S3MG21_HARDWARE_STATUS", "S3MG21_HEADER", "S3MG21_CSV",
           "S3MG21_APP_PARTITION",
+          "MP10", "MP10_TARGET", "MP10_SAFEBOOT_TARGET", "MP10_HARDWARE_STATUS", "MP10_HEADER", "MP10_CSV",
+          "MP10_APP_PARTITION",
           "PR2", "PR2_TARGET", "PR2_SAFEBOOT_TARGET", "PR2_CSV", "PR2_APP_PARTITION", "PR2_HEADER", "PR2_HARDWARE_STATUS",
           "PR2_MATTER", "PR2_MATTER_TARGET", "PR2_MATTER_HARDWARE_STATUS")
 
@@ -2087,6 +2269,7 @@ def tables_from_images(images: list[dict]) -> dict:
     # The lite images: the one whose files the other ships first.
     lite = sorted(pick("hmg01-plus"), key=lambda i: i["shares"] is not None)
     zbbp, gw90, gw03, s3mg21 = one("zbbridge-pro"), one("avatto-gw90"), one("eachen-zb-gw03"), one("s3-mg21")
+    mp10 = one("sonoff-dongle-mp10")
     pr2, pr2m = one("sonoff-zbbridge-pr2", "full"), one("sonoff-zbbridge-pr2", "matter")
     pr2_spec = {"id": pr2["id"], "firmware": pr2["firmware"], "layout": pr2["layout"], "csv": pr2["csv"],
                 "psram": pr2["psram"], "features": pr2["features"], "title": pr2["title"], "radio": pr2["radio"],
@@ -2141,6 +2324,13 @@ def tables_from_images(images: list[dict]) -> dict:
         "S3MG21_HEADER": header(s3mg21),
         "S3MG21_CSV": s3mg21["csv"],
         "S3MG21_APP_PARTITION": s3mg21["app_partition"],
+        "MP10": gateway(mp10),
+        "MP10_TARGET": mp10["target_dir"],
+        "MP10_SAFEBOOT_TARGET": mp10["updater"]["target_dir"],
+        "MP10_HARDWARE_STATUS": mp10["hardware_status"],
+        "MP10_HEADER": header(mp10),
+        "MP10_CSV": mp10["csv"],
+        "MP10_APP_PARTITION": mp10["app_partition"],
         "PR2": pr2_spec,
         "PR2_TARGET": pr2["target_dir"],
         "PR2_SAFEBOOT_TARGET": pr2["updater"]["target_dir"],
@@ -2187,11 +2377,13 @@ def main() -> None:
     parser.add_argument("--date")
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", "faronov/zigbee-rs-hub"))
     parser.add_argument("--toolchain", default="{}")
-    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite", "zbbp", "gw90", "gw03", "s3mg21", "pr2"],
+    parser.add_argument("--boards", choices=["all", "tbr", "donglem", "lite", "zbbp", "gw90", "gw03", "s3mg21", "mp10",
+                                             "pr2"],
                         default="all",
                         help="tbr: the S3 images and tbr-bridge; donglem: the SONOFF Dongle Max; lite: the lite "
                         "edition only; zbbp: the Zigbee Bridge Pro only; gw90: the AVATTO GW90-TI only; gw03: the "
-                        "eWeLink ZB-GW03 only; s3mg21: the Egony S3-MG21 only; pr2: the SONOFF ZBBridge-PR2 only "
+                        "eWeLink ZB-GW03 only; s3mg21: the Egony S3-MG21 only; mp10: the SONOFF Dongle-MP10 only; "
+                        "pr2: the SONOFF ZBBridge-PR2 only "
                         "(default: all)")
     parser.add_argument("--elf-archive", action="store_true",
                         help="also zigbee-rs-hub-<version>-elf.tar.zst with the hub ELFs (zstd; mtime SOURCE_DATE_EPOCH)")
@@ -2220,6 +2412,11 @@ def main() -> None:
                         "tools/build-hub-firmware.sh --layout safeboot-s3mg21)")
     parser.add_argument("--s3mg21-target", default=S3MG21_TARGET,
                         help=f"the cargo target dir of the zrh-s3-mg21 build (default {S3MG21_TARGET}/; ci.yml: target/)")
+    parser.add_argument("--mp10", action="store_true",
+                        help="also the SONOFF Dongle-MP10 (zrh-mp10, built into target-mp10/; its updater, "
+                        "tools/build-hub-firmware.sh --layout safeboot-mp10)")
+    parser.add_argument("--mp10-target", default=MP10_TARGET,
+                        help=f"the cargo target dir of the zrh-mp10 build (default {MP10_TARGET}/; ci.yml: target/)")
     parser.add_argument("--pr2", action="store_true",
                         help="also the SONOFF ZBBridge-PR2 (zrh-pr2, tools/build-hub-firmware.sh --layout pr2 into "
                         "target-pr2/; its updater, --layout safeboot-pr2 into target-safeboot-pr2/)")
@@ -2244,13 +2441,14 @@ def main() -> None:
     gw90 = args.gw90 or args.boards == "gw90"
     gw03 = args.gw03 or args.boards == "gw03"
     s3mg21 = args.s3mg21 or args.boards == "s3mg21"
+    mp10 = args.mp10 or args.boards == "mp10"
     pr2 = args.pr2 or args.boards == "pr2"
     if args.pr2_matter and not pr2:
         parser.error("--pr2-matter needs the ZBBridge-PR2 (--pr2 or --boards pr2): it shares its parts")
     if args.list_elfs:
         for chip, elf in hub_elfs(tbr, donglem, args.zbbp_target if zbbp else None, args.pr2_target if pr2 else None,
                                   args.pr2_matter_target if args.pr2_matter else None,
-                                  args.s3mg21_target if s3mg21 else None):
+                                  args.s3mg21_target if s3mg21 else None, args.mp10_target if mp10 else None):
             print(chip, elf.relative_to(ROOT))
         return
     if args.add_linux:
@@ -2314,6 +2512,11 @@ def main() -> None:
             s3mg21_board, s3mg21_updater = build_s3mg21(args.version, out, args.s3mg21_target)
             boards.append(s3mg21_board)
             lite_elfs.append(s3mg21_updater)
+            components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
+        if mp10:
+            mp10_board, mp10_updater = build_mp10(args.version, out, args.mp10_target)
+            boards.append(mp10_board)
+            lite_elfs.append(mp10_updater)
             components["zrh-safeboot (updater)"] = cargo_version("firmware/safeboot/Cargo.toml")
         if pr2:
             pr2_board, pr2_updater = build_pr2(args.version, out, args.pr2_target, args.pr2_safeboot_target)
