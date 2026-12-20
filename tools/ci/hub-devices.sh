@@ -30,9 +30,10 @@ step_clippy_hub_vecmap() {
   cargo clippy -p hub-vecmap --all-targets --all-features -- -D warnings
 }
 
-# One JSON deserializer per type in the images: tools/firmware-clippy.
+# One JSON deserializer per type in the images, one json! member
+# insert: tools/firmware-clippy.
 step_firmware_json_reader() {
-  CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods
+  CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods -D clippy::disallowed_macros
 }
 
 step_test_hub_vecmap() {
@@ -60,6 +61,12 @@ step_test_hub_devices_cold_stress() {
 # the configuration check after unseen resets (no-config-recheck).
 step_test_hub_devices_cold_data_no_lumi_motion() {
   cargo test -p hub-devices --features cold-data,no-lumi-motion,no-config-recheck --lib -- templates ias
+}
+
+# As zrh-gw03: without the alarm panel (feature no-ias-ace), its
+# requests answer `unsupported`.
+step_test_hub_app_no_ias_ace() {
+  cargo test -p hub-app --no-default-features --features zrhp,no-ias-ace --lib alarm_requests
 }
 
 # ZRHP alone: no Zigbee device OTA, no remote radio, no JSON migration

@@ -56,6 +56,11 @@ no-lumi-motion = []
 # IEEE address): done results stay done, as before it. Only for an image
 # without the flash for it (zrh-gw03).
 no-config-recheck = []
+# Leaves out the alarm panel keypads talk to (IAS ACE server, `hub::ace`,
+# the `alarm/*` requests): keypads get their events and the generic
+# Default Response, as before it. Only for an image without the flash for
+# it (zrh-gw03).
+no-ias-ace = []
 
 [dev-dependencies]
 zdefc = { path = "../zdefc" }

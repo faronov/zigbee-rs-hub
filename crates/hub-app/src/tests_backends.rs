@@ -1246,6 +1246,65 @@ fn an_ias_zone_finds_the_hub_and_is_enrolled() {
     }
 }
 
+const KEYPAD: u64 = 0x5A52_5300_0000_0006;
+const KEYPAD_NWK: u16 = 0x5A06;
+
+/// A keypad (IAS zone, IAS ACE client) whose receiver stays on.
+fn keypad() -> SimDevice {
+    SimDevice::new(KEYPAD, KEYPAD_NWK, LogicalType::EndDevice, true, 0x104E)
+        .endpoint(1, 0x0104, 0x0401, &[0x0000, 0x0001, 0x0003, 0x0500], &[0x0019, 0x0501])
+        .basic("zigbee-rs", "SIM-KEYPAD", 3)
+        .attr(1, 0x0500, 0x0000, TypedValue::uint(ZclType::ENUM8, 0))
+        .attr(1, 0x0500, 0x0001, TypedValue::uint(ZclType::ENUM16, 0x021D))
+        .attr(1, 0x0500, 0x0002, TypedValue::uint(ZclType::MAP16, 0))
+}
+
+/// #344 on every backend: off, the hub refuses a keypad's Get Panel
+/// Status (UNSUP_COMMAND); enabled over the API it answers it with the
+/// request's TSN, a keypad's Arm gets its Arm Response, and the keypad
+/// hears the state change (Panel Status Changed), also when the API arms.
+#[cfg(not(feature = "no-ias-ace"))]
+#[test]
+fn a_keypad_talks_to_the_hubs_alarm_panel() {
+    for &kind in ALL {
+        let mut rig = Rig::new(kind, true);
+        let answered = Arc::new(Mutex::new(Vec::new()));
+        rig.devices(vec![keypad()], answered.clone());
+        let (sid, rx) = session(&rig.app);
+        rig.link.join(KEYPAD, KEYPAD_NWK);
+        let get = || call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": "zb:5a52530000000006"}));
+        wait(&format!("{kind:?}: interviewed"), || get()["result"]["interview"] == "complete");
+        // Client to server, Default Response disabled.
+        let ace = |tsn: u8, cmd: u8, p: &[u8]| {
+            let mut f = vec![0x11, tsn, cmd];
+            f.extend_from_slice(p);
+            keypad().ind(1, 0x0104, 0x0501, f)
+        };
+        let frames = || -> Vec<Vec<u8>> {
+            answered.lock().unwrap().iter().filter(|r| r.cluster == 0x0501).map(|r| r.payload.clone()).collect()
+        };
+        rig.link.indicate(&ace(0x51, 0x07, &[]));
+        wait(&format!("{kind:?}: refused"), || frames().contains(&vec![0x18, 0x51, 0x0B, 0x07, 0x81]));
+        let r = call(&rig.app, sid, &rx, 3, json!({"type": "alarm/config", "code": "1234", "enabled": true}));
+        assert_eq!(ok(&r)["code_set"], true, "{kind:?}");
+        rig.link.indicate(&ace(0x52, 0x07, &[]));
+        wait(&format!("{kind:?}: panel status"), || frames().contains(&vec![0x19, 0x52, 0x05, 0x00, 0x00, 0x01, 0x00]));
+        // Arm away (no code needed to arm): its response, then the change.
+        rig.link.indicate(&ace(0x53, 0x00, &[0x03, 0x00, 0x00]));
+        wait(&format!("{kind:?}: armed"), || {
+            let f = frames();
+            let rsp = f.iter().position(|p| p == &vec![0x19, 0x53, 0x00, 0x03]);
+            let chg = f.iter().position(|p| p.get(2) == Some(&0x04) && p[3..] == [0x03, 0x00, 0x01, 0x00]);
+            matches!((rsp, chg), (Some(a), Some(b)) if a < b)
+        });
+        assert!(!frames().iter().any(|p| p.get(1) == Some(&0x53) && p.get(2) == Some(&0x0B)), "{kind:?}: no Default Response");
+        let r = call(&rig.app, sid, &rx, 4, json!({"type": "alarm/set", "state": "disarmed"}));
+        assert_eq!(ok(&r)["state"], "disarmed", "{kind:?}");
+        wait(&format!("{kind:?}: disarmed"), || frames().iter().any(|p| p.get(2) == Some(&0x04) && p[3..] == [0x00, 0x00, 0x01, 0x00]));
+        rig.finish();
+    }
+}
+
 const TUYA_PLUG: u64 = 0xA4C1_3800_0000_0005;
 const TUYA_PLUG_NWK: u16 = 0x5A05;
 

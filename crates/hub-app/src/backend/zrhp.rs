@@ -8,7 +8,8 @@ use std::sync::Arc;
 use hub_coord::{CoordStatus, NetworkAdmin, RegistryState};
 use hub_ncp::Hub;
 use hub_ncp::coord::{ZrhpAdmin, ZrhpCoordinator, ZrhpRadio};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use super::{Backend, Records, Report};
 

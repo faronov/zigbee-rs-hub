@@ -13,7 +13,8 @@ use std::time::Instant;
 
 use hub_core::link::{Link, Outcome, Press, Start};
 use hub_devices::api::SessionId;
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 /// The link button (module docs), shared by the firmware and the app
 /// (`AppConfig::link`).

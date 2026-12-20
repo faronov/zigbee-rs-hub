@@ -1,6 +1,9 @@
 //! The TI radio's firmware written by the hub through the radio's ROM
 //! serial bootloader (feature `ti-bsl`: the lite edition's boards, the
-//! HMG-01 Plus's CC2652P7 and the Zigbee Bridge Pro's CC2652P1F;
+//! HMG-01 Plus's CC2652P7 and the Zigbee Bridge Pro's CC2652P1F; the
+//! SONOFF Dongle-MP10's CC2674P10, a CC13x4/CC26x4 whose CCFG is in a
+//! sector of its own: `hub_core::tibsl::Family::Cc26x4`, its image the
+//! main flash from 0 with that CCFG in the plan, written last;
 //! `ncp/update/*`, maintenance feature `ncp_update`; docs/lite-edition.md,
 //! "Radio firmware"). No staging: the image goes onto the radio while it
 //! is uploaded (`hub_core::tibsl`), so a classic ESP32 without PSRAM never
@@ -50,10 +53,11 @@ use base64::Engine;
 use hub_app::backend::select::{self, BeforeFlash};
 use hub_app::provenance::{self, Authenticity};
 use hub_app::selfupdate::{LOCK, NCP_UPDATE};
-use hub_core::tibsl::{self, Bsl, CCFG_LEN, Plan, SECTOR, Writer};
+use hub_core::tibsl::{self, Bsl, Family, Plan, Writer};
 use hub_devices::hub::ApiError;
 use log::{error, info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 use sha2::{Digest, Sha256};
 
 use crate::bsl::{self, UartPort};
@@ -67,6 +71,21 @@ const STALL: Duration = Duration::from_secs(60);
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Hex digits of up to `max` bytes.
+fn unhex_vec(v: &J, what: &str, max: usize) -> Result<Vec<u8>, ApiError> {
+    let s = v.as_str().ok_or_else(|| api("invalid_format", format!("{what} missing")))?;
+    if s.len() % 2 != 0 || s.len() > 2 * max {
+        return Err(api("invalid_value", format!("{what}: up to {} hex digits, an even number", 2 * max)));
+    }
+    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|_| api("invalid_value", format!("{what}: hex digits")))).collect()
+}
+
+/// The board's radio family (its NCP chip; a CC2652 without a profile chip
+/// that says otherwise).
+pub(crate) fn family() -> Family {
+    crate::board().ncp.ti_family().unwrap_or(Family::Cc26x2)
 }
 
 fn unhex<const N: usize>(v: &J, what: &str) -> Result<[u8; N], ApiError> {
@@ -181,8 +200,16 @@ fn begin(req: &J) -> Result<J, ApiError> {
         None => Check::of(req)?,
     };
     let authenticity = provenance.expected();
-    let plan = Plan { size, head: unhex::<8>(&req["head"], "head")?, ccfg: unhex::<CCFG_LEN>(&req["ccfg"], "ccfg")? };
-    plan.check(backdoor).map_err(|e| api("unsupported", e.to_string()))?;
+    // The CCFG: a CC26x2 image's last 88 bytes, a CC26x4 image's 124 at
+    // 0x50000000 (its own sector): its length says the image's family.
+    let ccfg = unhex_vec(&req["ccfg"], "ccfg", tibsl::CCFG_MAX)?;
+    let head = unhex::<8>(&req["head"], "head")?;
+    let chip = family();
+    let plan = [Family::Cc26x2, Family::Cc26x4]
+        .into_iter()
+        .find_map(|f| Plan::new(f, size, head, &ccfg))
+        .ok_or_else(|| api("invalid_value", format!("ccfg: {} B, not a CCFG ({} B on a {})", ccfg.len(), chip.ccfg_len(), chip.name())))?;
+    plan.check_for(chip, backdoor).map_err(|e| api("unsupported", e.to_string()))?;
     let o = Opts { force: req["force"] == true, restore: req["restore"].as_bool().unwrap_or(true) };
     {
         let mut j = JOB.lock().unwrap();
@@ -311,10 +338,10 @@ fn job(plan: Plan, expect: Check, o: Opts, authenticity: Authenticity) -> Result
     save_state(&st);
     phase("erasing");
     let mut port = UartPort;
-    let erased = tibsl::erase(&mut Bsl::new(&mut port), plan.size, &mut |done, total| {
+    let erased = tibsl::erase(&mut Bsl::new(&mut port), &plan, &mut |done, total| {
         let mut j = JOB.lock().unwrap();
-        j.sent = done * SECTOR;
-        j.total = total * SECTOR;
+        j.sent = done * plan.family.sector();
+        j.total = total * plan.family.sector();
     });
     if let Err(e) = erased {
         return stuck(&mut st, lease, format!("erase: {e}"));
@@ -439,6 +466,10 @@ pub fn status_json() -> J {
     let b = crate::board().control.ti_backdoor();
     json!({
         "chip": crate::bsl::chip_name(),
+        // The image the radio takes: `cc26x2` a whole-flash image (its CCFG
+        // the last 88 bytes), `cc26x4` the main flash from 0 and the CCFG
+        // of its own sector at 0x50000000 (an Intel HEX file has both).
+        "family": match family() { Family::Cc26x2 => "cc26x2", Family::Cc26x4 => "cc26x4" },
         // The image goes onto the radio as it is uploaded (no staging):
         // begin with its plan and `confirm`, wait for `receiving`, then
         // chunk and end.

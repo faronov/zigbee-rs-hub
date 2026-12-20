@@ -54,7 +54,8 @@
 
 use hub_core::espimage::{self, Finder, HeadBuf, Header, chip, partitions};
 use hub_update::statement::{Authenticity, Expect, Provenance};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 use sha2::{Digest, Sha256};
 
 /// Bootloader offset.

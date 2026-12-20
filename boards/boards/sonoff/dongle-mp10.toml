@@ -1,0 +1,77 @@
+#:schema ../../schema/board.schema.json
+# SONOFF Dongle Max CC2674P10 (Dongle-MP10): ESP32-S3R8 (16 MB flash, 8 MB
+# octal PSRAM in the package), TI CC2674P10 with SONOFF's Z-Stack 3.x.0 ZNP
+# coordinator, WCH CH390 SPI Ethernet (PoE), RGB LED, one button, the S3's
+# USB-Serial-JTAG on the USB-C port. hub_core::profile::DONGLE_MP10.
+# docs/sonoff-dongle-mp10.md.
+schema = 1
+id = "sonoff-dongle-mp10"
+name = "SONOFF Dongle Max CC2674P10 (Dongle-MP10)"
+rust_const = "DONGLE_MP10"
+vendor = "sonoff"
+model = "Dongle Max CC2674P10 (Dongle-MP10)"
+status = "untested"
+sources = [
+  "SONOFF guide 'Running ESPHome firmware on Dongle-MP10' (dongle.sonoff.tech/guide/dongle-mp10/running-esphome-firmware-on-dongle-mp10/), GPIO table: CC2674P10 UART RX GPIO18 (from the radio), TX GPIO17 (to the radio), reset GPIO21 active low, bootloader GPIO16 active low; RGB LED red GPIO10, green GPIO11, blue GPIO12 (LEDC PWM 5 kHz); user button GPIO0 active low; Ethernet MOSI GPIO41, MISO GPIO39, CS GPIO2, CLK GPIO42, interrupt GPIO38",
+  "the same guide's ESPHome configurations: esp32s3 with 16 MB flash at 240 MHz, PSRAM octal 80 MHz, Ethernet type CH390 (espressif/ch390 from LWPkmmt/esp-eth-drivers) at a 40 MHz SPI clock with no reset pin, the radio's UART at 115 200 without flow control (RX with the internal pull-up), its reset and bootloader switches both inverted in the all-in-one configuration (the CC2674P10 section's snippet writes the bootloader line non-inverted; the all-in-one one, 'which works like the stock firmware', and the GPIO table say active low), the bootloader line released then a 100 ms reset pulse at boot; the bootloader entered with it asserted 100 ms before and across the 100 ms reset pulse, at 115 200",
+  "SONOFF Dongle Flasher's firmware list (dongle.sonoff.tech/dongle-flasher/dongle-hardware/FIRMWARE_LIST.json): donglemp10_esp32-s3_factory_2.0.0_115200.bin (sha256 4b9576de…b6c5: the whole image from 0x0, ESP-IDF v5.5.4; its bootloader header DIO, 80 MHz, 16 MB; its partition table nvs 0x9000, otadata 0x19000, phy_init 0x1B000, ota_0 0x20000 and ota_1 0x620000 of 6 MiB, files 0xC20000 of 3 968 KiB) and donglemp10_cc2674p10_zigbee_stable_20250321_115200.hex (sha256 ff6a8d70…39d5: the ZNP coordinator; its CCFG at 0x50000000, BL_CONFIG 0xC5FE0FC5: the ROM bootloader's backdoor on DIO_15, active low)",
+  "the module's markings in the user's photos and the stock web console: ESP32-S3R8 (two cores, 240 MHz), 16 MB flash, 8 MB PSRAM; CC2674P10 (1 MB flash, 256 KB RAM) with Z-Stack ZNP 'SDK Version 20250321'; stock firmware V2.0.0",
+  "not run on a unit: the CH390's reset line and the LED's active level are not in SONOFF's sources (the LEDC outputs drive the colours high-on)",
+]
+
+[host]
+chip = "esp32s3"
+package = "ESP32-S3R8 (8 MB octal PSRAM in the package, 16 MB flash)"
+# The USB-C port is the S3's own USB-Serial-JTAG ("USB JTAG/serial debug
+# unit"): the console, the ROM loader's port and SONOFF's flasher's.
+console = "usb-serial-jtag"
+flash = { size_mb = 16, mode = "dio", freq_mhz = 80 }
+psram = { size_mb = 8, mode = "octal", usable = true }
+# The hub's 16 MB safeboot table (the ZBBridge-PR2's), not SONOFF's stock
+# table: installed over USB with an erase; SONOFF's factory image restores
+# the stock firmware (docs/sonoff-dongle-mp10.md).
+layout = "safeboot-16mb"
+
+[ncp]
+chip = "cc2674"
+part = "CC2674P10"
+reset = { gpio = 21, active = "low", pulse_ms = 100 }
+# GPIO16 reaches the CC2674P10's DIO_15, the backdoor SONOFF's ZNP builds'
+# CCFG names (BL_CONFIG 0xC5FE0FC5: DIO_15, active low).
+loader = { kind = "ti-rom", boot = { gpio = 16, active = "low" }, dio = 15, hold_ms = 200 }
+
+[link]
+host_uart = 1
+host = { tx = 17, rx = 18 }
+protocol = "znp"
+line = { baud = 115200, flow = false }
+
+[ethernet]
+kind = "ch390-spi"
+sclk = 42
+mosi = 41
+miso = 39
+cs = 2
+int = 38
+
+[[leds]]
+role = "red"
+gpio = 10
+active = "high"
+
+[[leds]]
+role = "green"
+gpio = 11
+active = "high"
+
+[[leds]]
+role = "blue"
+gpio = 12
+active = "high"
+
+# GPIO0 is also the S3's download strap: held at power-up it starts the ROM
+# loader (SONOFF's way into it).
+[button]
+gpio = 0
+active = "low"
+pull = "internal-up"

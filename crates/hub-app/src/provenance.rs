@@ -18,7 +18,8 @@ use hub_devices::hub::ApiError;
 use hub_update::release::{self, NCP_REPO};
 use hub_update::statement::key_ids;
 pub use hub_update::statement::{Authenticity, Expect, Provenance, Statement};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 /// A hub release's app for the board `board`.
 pub fn hub_app<'a>(board: &'a [&'a str]) -> Expect<'a> {

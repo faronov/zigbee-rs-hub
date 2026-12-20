@@ -18,7 +18,8 @@ use rs_matter::persist::KvBlobStore;
 use rs_matter::stack::eth::PreexistingEthernet;
 use rs_matter::stack::mdns::Mdns;
 use rs_matter::stack::net::NetStack;
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use crate::dm::{Dm, HubSide, Link, Stack};
 use crate::pairing::{SetupCode, qr_svg};

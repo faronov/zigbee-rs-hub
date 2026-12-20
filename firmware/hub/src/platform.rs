@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use esp_idf_svc::sys;
 use log::warn;
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 use zrh_espapp::logs;
 
 use crate::mode::{self, Mode};

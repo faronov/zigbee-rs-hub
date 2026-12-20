@@ -22,7 +22,8 @@ use hub_devices::hub::import::{ImportAction, ImportPreview, ImportedDevice};
 use hub_devices::model::LayerSource;
 use hub_devices::zcl::ZclValue;
 use hub_devices::zdo::{LogicalType, NodeDescriptor};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 /// `format` of the document.
 pub const FORMAT: &str = "zigbee-rs-hub/import";

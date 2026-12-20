@@ -21,7 +21,7 @@
   запускалось на каком образе и как вернуться назад.
 
 ## Платы
-<!-- source: #boards sha256:c3641a22c4c9 -->
+<!-- source: #boards sha256:91ce3af5c9e6 -->
 
 - [Плата Espressif Thread Border Router / Zigbee Gateway](thread-br-board.ru.md)
 - [SONOFF Dongle Max](dongle-max.ru.md)
@@ -31,6 +31,7 @@
 - [AVATTO GW90-TI](avatto-gw90.ru.md)
 - [eWeLink ZB-GW03](zb-gw03.ru.md)
 - [Egony S3-MG21](egony-s3-mg21.ru.md)
+- [SONOFF Dongle Max CC2674P10 (Dongle-MP10)](sonoff-dongle-mp10.ru.md)
 - [Серия LilyGO T-ETH](lilygo-t-eth.ru.md)
 - [ESP32-S31](esp32-s31.ru.md)
 - [Linux, Docker и дополнение Home Assistant](linux.ru.md)

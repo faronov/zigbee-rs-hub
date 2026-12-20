@@ -107,7 +107,7 @@ impl Runner {
                     NetChange::Up => "up",
                     NetChange::Leaving => "leaving",
                 };
-                self.engine.network_event(serde_json::json!({"topic": "network_state", "state": state}));
+                self.engine.network_event(hub_devices::json!({"topic": "network_state", "state": state}));
             }
             // The host core's remaining time decides (see `observe_permit`).
             CoordEvent::PermitJoin { .. } => {}

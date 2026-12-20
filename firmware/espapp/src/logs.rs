@@ -225,7 +225,7 @@ pub fn heap_json() -> serde_json::Value {
             sys::heap_caps_get_total_size(sys::MALLOC_CAP_SPIRAM),
         )
     };
-    let mut v = serde_json::json!({"free": free, "min_free": min, "largest_block": largest, "psram": psram});
+    let mut v = hub_devices::json!({"free": free, "min_free": min, "largest_block": largest, "psram": psram});
     // The classic ESP32 with PSRAM: `free` counts IRAM too, which only
     // 32-bit accesses reach; thread stacks, FreeRTOS objects and C buffers
     // need the byte-accessible part (DRAM), what runs out first and what
@@ -240,16 +240,16 @@ pub fn heap_json() -> serde_json::Value {
                 sys::heap_caps_get_largest_free_block(DRAM_CAPS),
             )
         };
-        v["dram"] = serde_json::json!({"free": free, "min_free": min, "largest_block": largest});
+        v["dram"] = hub_devices::json!({"free": free, "min_free": min, "largest_block": largest});
     }
     // A no-PSRAM image: the Rust heap's share of it.
     if let Some((live, peak, blocks)) = crate::alloc::rust_heap() {
-        v["rust"] = serde_json::json!({"bytes": live, "peak": peak, "blocks": blocks});
+        v["rust"] = hub_devices::json!({"bytes": live, "peak": peak, "blocks": blocks});
     }
     // With PSRAM: Rust allocations it could not take, which went to
     // internal RAM instead.
     if let Some((count, bytes)) = crate::alloc::psram_fallbacks() {
-        v["psram_fallback"] = serde_json::json!({"count": count, "bytes": bytes});
+        v["psram_fallback"] = hub_devices::json!({"count": count, "bytes": bytes});
     }
     v
 }

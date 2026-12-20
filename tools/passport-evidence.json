@@ -208,6 +208,18 @@
       "recovery": "USB recovery over the V5LAN's CH340C (UART0; BOOT held while RESET is pressed starts the ROM loader): the way back is the full-flash backup made before the install (esptool write-flash 0x0, docs/egony-s3-mg21.md)."
     },
     {
+      "boards": ["sonoff-dongle-mp10"],
+      "backends": {
+        "znp": {
+          "radio": "SONOFF's Z-Stack 3.x.0 ZNP coordinator on the CC2674P10 (the build 20250321 at 115200 the board ships with); replaced from the hub (ncp/update/*, streamed through its ROM bootloader with the CC13x4/CC26x4 memory map: an Intel HEX file whose backdoor is DIO_15 active low, untested)",
+          "level": "built",
+          "evidence": "new, untested: no unit has run it; pins from SONOFF's ESPHome guide for the Dongle-MP10 and its stock images",
+          "source": "docs/sonoff-dongle-mp10.md"
+        }
+      },
+      "recovery": "USB recovery over the ESP32-S3's USB-Serial-JTAG (the button held while the cable is plugged in starts the ROM loader): the way back is the full-flash backup made before the install, or SONOFF's factory image through the SONOFF Dongle Flasher (esptool write-flash 0x0, docs/sonoff-dongle-mp10.md)."
+    },
+    {
       "boards": ["sonoff-zbbridge-pr2"],
       "backends": {
         "zrhp": {

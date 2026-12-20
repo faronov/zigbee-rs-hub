@@ -40,6 +40,8 @@ hub-app = { workspace = true }
 hub-web = { workspace = true, features = ["gateway"] }
 hub-mqtt = { workspace = true, optional = true }
 zrh-espapp = { path = "../espapp", features = ["app"] }
+# Feature `eth-ch390`: the WCH CH390 SPI Ethernet (the SONOFF Dongle-MP10).
+zrh-ch390 = { path = "../ch390", optional = true }
 serde_json = "1"
 base64 = "0.22"
 sha2 = "0.10"
@@ -138,6 +140,12 @@ ota-store = ["ota", "hub-app/ota-store", "hub-web/ota-store"]
 # reports ESP_ERR_NOT_SUPPORTED, and the other images do not link the driver
 # (about 1.1 KB).
 phy-rtl8201 = []
+# The WCH CH390 SPI Ethernet of a board profile with `Ethernet::Ch390`
+# (`zrh-mp10`, the SONOFF Dongle-MP10's ESP32-S3: src/eth_ch390.rs on
+# firmware/ch390's driver). The image's crate depends on firmware/ch390
+# itself too: ESP-IDF builds the driver's component for the root crate's
+# direct dependencies.
+eth-ch390 = ["dep:zrh-ch390"]
 # A TI radio's ROM serial bootloader (CC2652 BSL lines, `ncp bsl` on the
 # console), and the radio's firmware streamed onto it (`ncp/update/*`, the
 # web UI's module for it).
@@ -178,13 +186,14 @@ lite-znp = [
 # EFR32MG21 with EmberZNet ≥ 7.4): the EZSP backend alone, without the
 # ZRHP host core, the MG24's tools or a `files` region, with its own device
 # limit (`Resources::LITE_EZSP`); without the Lumi vibration sensors and
-# cubes (hub-app `no-lumi-motion`) and the configuration check after unseen
-# resets (hub-app `no-config-recheck`): the image keeps its 128 KiB of the
-# slot free.
+# cubes (hub-app `no-lumi-motion`), the configuration check after unseen
+# resets (hub-app `no-config-recheck`) and the alarm panel (hub-app
+# `no-ias-ace`): the image keeps its 128 KiB of the slot free.
 lite-ezsp = [
     "ezsp-backend",
     "gecko-stream",
     "hub-app/no-config-recheck",
+    "hub-app/no-ias-ace",
     "hub-app/no-lumi-motion",
     "lite",
     "zrh-espapp/lite-ezsp",
@@ -218,4 +227,4 @@ remote-radio = ["ezsp", "dep:hub-link", "hub-app/remote-radio"]
 embuild = "0.33"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_heap_task_tracking)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp_wifi_softap_support)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_heap_task_tracking)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp_wifi_softap_support)", "cfg(esp_idf_esp_console_usb_serial_jtag)"] }

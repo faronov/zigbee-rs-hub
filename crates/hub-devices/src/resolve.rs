@@ -49,7 +49,7 @@ pub trait Catalog {
     }
     /// Facts for `catalog/status`.
     fn status(&self) -> serde_json::Value {
-        serde_json::json!({"definitions": self.all().len()})
+        crate::json!({"definitions": self.all().len()})
     }
     /// The concrete catalog, for the owner that installed it.
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {

@@ -939,7 +939,7 @@ mod tests {
         assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["groups"][0]["name"], "Kitchen");
         assert_eq!(v["coordinator_ieee"], "00124b0012345678");
         assert_eq!(v["pan_id"], "1a62");
-        assert_eq!(v["channel_mask"], serde_json::json!([15, 20, 25]));
+        assert_eq!(v["channel_mask"], hub_devices::json!([15, 20, 25]));
         assert_eq!(v["devices"][1]["nwk_address"], J::Null);
         assert_eq!(v["devices"][3]["ieee_address"], "0909090909090909");
         let back: J = serde_json::from_str(&text).unwrap();
@@ -1103,7 +1103,7 @@ mod tests {
         assert_eq!(tclk["frame_counter"], 700);
         assert_eq!(v["metadata"]["internal"]["network"]["tc_address"], "000b57fffeaa0001");
         assert_eq!(v["extended_pan_id"], "0807060504030201");
-        assert_eq!(v["network_key"], serde_json::json!({"key": "11".repeat(16), "sequence_number": 2, "frame_counter": 50_000}));
+        assert_eq!(v["network_key"], hub_devices::json!({"key": "11".repeat(16), "sequence_number": 2, "frame_counter": 50_000}));
         // And back: the same items for the backend.
         let (r, back) = import(&v).unwrap();
         assert_eq!(r.ext_pan_id, [1, 2, 3, 4, 5, 6, 7, 8]);
@@ -1140,7 +1140,7 @@ mod tests {
         // Z2M's and ZHA's ZRHP adapters write `zigbee_rs` too: their
         // `tx_power` is their configured power.
         let mut v: J = serde_json::from_str(Z2M).unwrap();
-        v["metadata"]["internal"]["zigbee_rs"] = serde_json::json!({"fw": "0.1.4", "chip": 12});
+        v["metadata"]["internal"]["zigbee_rs"] = hub_devices::json!({"fw": "0.1.4", "chip": 12});
         v["metadata"]["internal"]["tx_power"] = 10.into();
         let (r, back) = import(&v).unwrap();
         assert_eq!((r.tx_power_set, network_tx_power(&back)), (None, Some(Some(10))));

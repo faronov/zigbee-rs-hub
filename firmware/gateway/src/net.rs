@@ -59,7 +59,8 @@ use esp_idf_svc::sys::{EspError, esp};
 use esp_idf_svc::wifi::EspWifi;
 use hub_core::setup::{ApAction, ApPolicy, Net};
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use crate::settings;
 
@@ -154,8 +155,8 @@ pub fn up() -> bool {
 pub struct NetParts {
     /// Wi-Fi radio.
     pub modem: Modem<'static>,
-    /// Ethernet (Dongle-M).
-    #[cfg(esp32)]
+    /// Ethernet (Dongle-M; the Dongle-MP10's CH390).
+    #[cfg(any(esp32, feature = "eth-ch390"))]
     pub eth: Option<crate::eth::EthParts>,
 }
 
@@ -244,7 +245,7 @@ fn now_ms() -> u64 {
 /// The network thread: Ethernet, the station, the setup access point
 /// (module docs).
 fn run(parts: NetParts, sys_loop: EspSystemEventLoop) {
-    #[cfg(esp32)]
+    #[cfg(any(esp32, feature = "eth-ch390"))]
     let eth = parts.eth.filter(|_| {
         let on = eth_enabled();
         if !on {
@@ -257,7 +258,7 @@ fn run(parts: NetParts, sys_loop: EspSystemEventLoop) {
     zrh_espapp::names::init(crate::board().id);
     WIFI_OFF.store(settings::get("wifi").as_deref() == Some("off"), Ordering::Relaxed);
     SETUP_OFF.store(settings::get("setup_ap").as_deref() == Some("off"), Ordering::Relaxed);
-    #[cfg(not(esp32))]
+    #[cfg(not(any(esp32, feature = "eth-ch390")))]
     let eth: Option<()> = None;
     let spawned = hub_coord::thread::spawn("net", NET_STACK, move || net_thread(eth, modem, sys_loop));
     if let Err(e) = spawned {
@@ -266,9 +267,9 @@ fn run(parts: NetParts, sys_loop: EspSystemEventLoop) {
     }
 }
 
-#[cfg(esp32)]
+#[cfg(any(esp32, feature = "eth-ch390"))]
 type EthIn = Option<crate::eth::EthParts>;
-#[cfg(not(esp32))]
+#[cfg(not(any(esp32, feature = "eth-ch390")))]
 type EthIn = Option<()>;
 
 /// The network thread's body, named (not inlined into its closure):
@@ -276,7 +277,7 @@ type EthIn = Option<()>;
 /// answered between its turns included, against [`NET_STACK`].
 #[inline(never)]
 fn net_thread(eth: EthIn, modem: Modem<'static>, sys_loop: EspSystemEventLoop) -> ! {
-    #[cfg(esp32)]
+    #[cfg(any(esp32, feature = "eth-ch390"))]
     let eth = eth.and_then(|p| match crate::eth::install(p, sys_loop.clone()) {
         Ok(d) => {
             info!("ethernet started; {}", crate::esp::memory_report());
@@ -305,15 +306,15 @@ fn net_thread(eth: EthIn, modem: Modem<'static>, sys_loop: EspSystemEventLoop) -
         update(|s| s.wifi = "standby (waiting for Ethernet)".into());
     }
     loop {
-        #[cfg(esp32)]
+        #[cfg(any(esp32, feature = "eth-ch390"))]
         if let Some(d) = &eth {
             n.ethernet(crate::eth::state(d));
         }
         n.tick(&sys_loop);
         // The hub's `.local` name where it has an address.
-        #[cfg(esp32)]
+        #[cfg(any(esp32, feature = "eth-ch390"))]
         let mut lan: Vec<zrh_espapp::names::Iface> = eth.as_ref().and_then(crate::eth::iface).into_iter().collect();
-        #[cfg(not(esp32))]
+        #[cfg(not(any(esp32, feature = "eth-ch390")))]
         let mut lan: Vec<zrh_espapp::names::Iface> = Vec::new();
         lan.extend(n.radio.as_ref().filter(|r| r.up).and_then(|r| r.wifi.sta_netif().get_ip_info().ok()).map(|i| (i.ip.octets(), i.subnet.mask.0)));
         zrh_espapp::names::lan(&lan);
@@ -337,7 +338,7 @@ struct Radio {
 #[derive(Default)]
 struct Network {
     has_eth: bool,
-    #[cfg(esp32)]
+    #[cfg(any(esp32, feature = "eth-ch390"))]
     eth_text: String,
     /// Ethernet has had an address since.
     eth_up_since: Option<Instant>,
@@ -361,9 +362,9 @@ struct Network {
 }
 
 impl Network {
-    /// The Ethernet driver's state (the classic ESP32's EMAC; the S3 has
-    /// none).
-    #[cfg(esp32)]
+    /// The Ethernet driver's state (the classic ESP32's EMAC, an S3
+    /// board's CH390).
+    #[cfg(any(esp32, feature = "eth-ch390"))]
     fn ethernet(&mut self, (text, up, ip): (String, bool, String)) {
         let now = Instant::now();
         if up {

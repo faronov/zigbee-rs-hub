@@ -358,7 +358,7 @@ fn setup_page(board: &BoardProfile) {
             .then_some("its LED blinks fast once you have held it long enough: release it then; the LED lights for a second when the hub takes the change"),
         set_wifi: crate::net::configure,
         ethernet_only: (board.ethernet != hub_core::profile::Ethernet::None).then_some(ethernet_only),
-        net: || serde_json::json!({"eth": crate::net::eth_info(), "wifi": crate::net::wifi_info()}),
+        net: || hub_devices::json!({"eth": crate::net::eth_info(), "wifi": crate::net::wifi_info()}),
     });
 }
 

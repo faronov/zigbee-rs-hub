@@ -459,6 +459,16 @@ impl<T: ZigbeeTransport> Hub<T> {
                         }
                         true
                     }
+                    // A keypad: the panel answers (its events fire too).
+                    #[cfg(not(feature = "no-ias-ace"))]
+                    cl::IAS_ACE
+                        if h.direction == Direction::ClientToServer
+                            && ind.group.is_none()
+                            && !ind.broadcast =>
+                    {
+                        needs_default_rsp &= !self.handle_ace(id, ep, &h, &frame.payload, now);
+                        false
+                    }
                     cl::IAS_ZONE if h.direction == Direction::ServerToClient && cmd == 0x01 => {
                         needs_default_rsp = false;
                         let zone = self.zone_id(id, ep);

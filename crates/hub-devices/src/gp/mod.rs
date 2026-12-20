@@ -13,7 +13,8 @@ pub mod types {
 
 use std::collections::VecDeque;
 
-use serde_json::{Value as J, json};
+use crate::json;
+use serde_json::Value as J;
 
 use crate::device::{Device, DeviceKind, GpState, Millis, ts};
 use crate::expr::Value;

@@ -162,6 +162,7 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
             ("safeboot-teth", "zrh-safeboot-teth", "zrh-safeboot-0.0.0"),
             ("safeboot-tipoe", "zrh-safeboot-tipoe", "zrh-safeboot-0.0.0"),
             ("safeboot-s3mg21", "zrh-safeboot-s3mg21", "zrh-safeboot-0.0.0"),
+            ("safeboot-mp10", "zrh-safeboot-mp10", "zrh-safeboot-0.0.0"),
         ):
             with self.subTest(layout=layout):
                 self.run_build("--layout", layout, "--locked")
@@ -309,6 +310,17 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
         self.assertEqual((Path(c["target"]).name, c["mcu"], self.features(c)), ("target-safeboot-s3mg21", None, "board-s3mg21"))
         self.assertNotIn("--target", c["args"])
         self.assertEqual(c["sdkconfig"], "firmware/safeboot/sdkconfig.defaults;firmware/safeboot/sdkconfig.s3mg21")
+        self.assertFalse((self.root / "target-safeboot").exists(), "the Thread BR board's updater stays apart")
+
+    def test_safeboot_mp10_layout_builds_its_updater_in_its_own_target_dir(self):
+        calls = self.run_build("--layout", "safeboot-mp10", "--locked")
+        self.assertEqual(len(calls), 1)
+        c = calls[0]
+        # The S3 (the updater crate's default target) with its board feature and the updater's own sdkconfig
+        # (the console on USB-Serial-JTAG, as the other S3 updaters'), in its own target dir.
+        self.assertEqual((Path(c["target"]).name, c["mcu"], c["sdkconfig"], self.features(c)),
+                         ("target-safeboot-mp10", None, None, "board-mp10"))
+        self.assertNotIn("--target", c["args"])
         self.assertFalse((self.root / "target-safeboot").exists(), "the Thread BR board's updater stays apart")
 
     def test_devtools_layout_needs_the_feature(self):
