@@ -6,13 +6,15 @@
     tools/precheck --quick          # the host tests only (no images, no slow host jobs)
     tools/precheck --miri           # Miri too (slow; CI runs it)
     tools/precheck --jobs donglem,host   # these jobs, whatever changed
+    tools/precheck --full-ci        # every image and Linux architecture, as CI with the label full-ci
     tools/precheck --pr 123         # a pull request's head against its base (fetched)
     tools/precheck --dry-run        # what would run
     tools/precheck --status | --clean [JOB...]
 
 The changed files are `git diff <merge-base with --base> <rev>`; the jobs are
 tools/ci-changes.py's selection for them (the rules CI's *Changed paths* job
-applies), read from .github/workflows/ci.yml with their toolchains. Each job
+applies to a pull request: shared code builds the representative images),
+read from .github/workflows/ci.yml with their toolchains. Each job
 runs its script, tools/ci/<job>.sh, step by step: the commands CI runs.
 
 The commit is checked out (not the working tree: uncommitted changes are not
@@ -644,6 +646,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--quick", action="store_true", help=f"host jobs only, without {', '.join(SLOW_HOST_JOBS)}")
     ap.add_argument("--miri", action="store_true", help="Miri too (left out by default: slow)")
     ap.add_argument("--jobs", help="these ci.yml jobs (comma-separated), whatever the changes")
+    ap.add_argument("--full-ci", action="store_true",
+                    help="every image and Linux architecture the changes reach, as CI with the label full-ci")
     ap.add_argument("--skip", default="", help="leave out these jobs (comma-separated)")
     ap.add_argument("--no-esp", action="store_true", help="no image jobs")
     ap.add_argument("--files", nargs="*", help="the changed files (default: git diff against the merge base)")
@@ -686,8 +690,14 @@ def main(argv: list[str] | None = None) -> int:
     if not scripts:
         raise SystemExit(f"{sha[:10]} has no tools/ci/ (its CI predates the jobs' scripts): rebase it on {args.base}")
     jobs = ci_jobs(ci_text, esp_keys, scripts)
-    picked = {k for k, (on, _) in cc.select_ci(files).items() if on}
-    why = {k: f for k, (on, f) in cc.select_ci(files).items() if on}
+    # A pull request's selection (the label full-ci: --full-ci); a commit whose rules predate it: all.
+    full = cc.full_ci(files, [cc.FULL_LABEL] if args.full_ci else [])[0] if hasattr(cc, "full_ci") else True
+    selection = cc.select_ci(files, reduce=not full) if hasattr(cc, "full_ci") else cc.select_ci(files)
+    picked = {k for k, (on, _) in selection.items() if on}
+    why = {k: f for k, (on, f) in selection.items() if on}
+    for j in jobs:
+        if j.id == "linux-cross" and not full:
+            j.matrix_arch = [a for a in j.matrix_arch if a in cc.PR_LINUX_CROSS]
     skip = {j for j in args.skip.split(",") if j}
     wanted = {j for j in args.jobs.split(",") if j} if args.jobs else None
     if wanted and wanted - {j.id for j in jobs}:

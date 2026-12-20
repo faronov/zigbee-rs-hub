@@ -1,17 +1,26 @@
 name: CI
 
+# A pull request runs the jobs its changes reach, shared code with the
+# representative images only (label full-ci: everything); main, the nightly
+# and workflow_dispatch run every job (docs/ci.md). The label full-ci is read
+# on each push; .github/workflows/labels.yml starts the full run when it is
+# added (no `labeled` trigger here: a run started by an unrelated label would
+# replace the checks of the same commit).
 on:
   push:
     branches: [main, stage2]
   pull_request:
+  schedule:
+    - cron: "45 0 * * *"
   workflow_dispatch:
 
-# A new push to a pull request cancels its run in progress; every other run
-# (main, stage2, workflow_dispatch) is a group of its own, never cancelled
-# nor replaced while pending (docs/ci.md).
+# A new push to a pull request cancels its run in progress, and a new merge
+# to main cancels main's: only the latest commit of each is checked. Every
+# other run (the nightly, stage2, workflow_dispatch) is a group of its own,
+# never cancelled nor replaced while pending (docs/ci.md).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -23,8 +32,9 @@ env:
 jobs:
   # Which jobs a pull request needs (tools/ci-changes.py, docs/ci.md): the
   # files it changes select the host Rust jobs (`rust`) and each ESP image's
-  # job; a skipped job passes. Any other event (a push to main) runs every
-  # job; a path no rule names runs every job too.
+  # job; a skipped job passes. Shared code (a path no rule names too) builds
+  # the representative images; `full` (any other event, the label full-ci,
+  # a change to the CI definition) runs every job and Linux architecture.
   changes:
     name: Changed paths (the jobs this run needs)
     runs-on: ubuntu-latest
@@ -42,6 +52,7 @@ jobs:
       mp10: ${{ steps.select.outputs.mp10 }}
       teth: ${{ steps.select.outputs.teth }}
       s31hub: ${{ steps.select.outputs.s31hub }}
+      full: ${{ steps.select.outputs.full }}
     steps:
       # The pull request's merge commit and its base (HEAD^1).
       - uses: actions/checkout@v4
@@ -50,7 +61,8 @@ jobs:
       - id: select
         env:
           EVENT: ${{ github.event_name }}
-        run: python3 tools/ci-changes.py ci --event "$EVENT" | tee -a "$GITHUB_OUTPUT"
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: python3 tools/ci-changes.py ci --event "$EVENT" --labels "$LABELS" | tee -a "$GITHUB_OUTPUT"
 
   host:
     name: hub-core, hub-ncp, hub-ota, hub-mqtt, hubctl (host tests)
@@ -316,6 +328,9 @@ jobs:
       fail-fast: false
       matrix:
         arch: [aarch64, armv7, mips, mipsel]
+        # A pull request without `full`: aarch64 only (PR_LINUX_CROSS of the selection rules);
+        # armv7 and MIPS on main, the nightly, workflow_dispatch and the label full-ci.
+        exclude: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[]' || '[{"arch":"armv7"},{"arch":"mips"},{"arch":"mipsel"}]') }}
     env:
       ARCH: ${{ matrix.arch }}
     steps:
@@ -1187,12 +1202,13 @@ jobs:
             target/zrh-pr2-size.txt
             target/zrh-pr2.elf
 
-  # Main runs every job (docs/ci.md): a failure there opens or updates the
-  # issue "main is failing: CI"; the next green run closes it.
+  # Main and the nightly run every job (docs/ci.md): a failure there opens or
+  # updates the issue "main is failing: CI"; the next green run closes it. A
+  # run cancelled by a newer merge reports nothing.
   main-report:
     name: Report main's result (an issue while it fails)
     needs: [changes, host, docs, hub-devices, miri, hub-app-ezsp, hub-app-znp, zrhp-skew, linux, linux-cross, zdef, zdef-nostd, zdefc-wasm, firmware, s31hub, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, mp10, teth, pr2]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1209,8 +1225,9 @@ jobs:
 
   # Every image's app bytes, headroom and the owners that changed most against the base: the base commit's
   # run on main (a pull request's base, a push's previous main), else the newest main run with size records
-  # (the size-* artifacts of the firmware jobs, tools/size-report.py --record). In the job summary; on a pull
-  # request from this repository also one comment, updated on each run.
+  # (the size-* artifacts of the firmware jobs, tools/size-report.py --record; a merge's or the nightly's,
+  # not one a newer merge cancelled). In the job summary; on a pull request from this repository also one
+  # comment, updated on each run. An image this run did not build is listed "(not built)".
   size-summary:
     name: Firmware size against the base (job summary, pull request comment)
     needs: [changes, firmware, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, mp10, teth, pr2]
@@ -1248,7 +1265,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           mkdir -p target/size-base
-          runs() { gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b main -e push -L 20 ${1:+--commit "$1"} --json databaseId,headSha -q '.[] | "\(.databaseId) \(.headSha)"'; }
+          runs() { gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b main -L 30 ${1:+--commit "$1"} --json databaseId,headSha,event,conclusion -q '.[] | select((.event == "push" or .event == "schedule") and .conclusion != "cancelled") | "\(.databaseId) \(.headSha)"'; }
           fetch() { rm -rf target/size-dl && gh run download "$1" -R "$GITHUB_REPOSITORY" -p 'size-*' -D target/size-dl >/dev/null 2>&1; }
           label=
           if [ -n "${BASE_SHA//0/}" ]; then

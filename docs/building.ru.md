@@ -80,7 +80,7 @@ hubctl --backend znp --serial /dev/ttyUSB0 serve                            # th
 ```
 
 ## Как выпустить релиз
-<!-- source: #making-a-release sha256:11e3e071bfbc -->
+<!-- source: #making-a-release sha256:477430394f08 -->
 
 **Как выпустить релиз:** выставить версию в `firmware/hub/Cargo.toml` и
 `CONFIG_APP_PROJECT_VER` (`firmware/hub/sdkconfig.defaults`) и ту же версию
@@ -112,10 +112,11 @@ esptool. Обе разметки содержат MQTT; образы 8 МБ та
 консоль и хранилище образов Zigbee OTA (`features` у каждой платы в
 манифесте; `tools/build-hub-firmware.sh`). Суффикс (`hub-v0.2.0-rc.1`)
 делает пре-релиз. Переменная репозитория `HUB_RELEASE_DONGLEM=false`
-исключает файлы Dongle Max. Каждый push в `main`, pull request,
-затрагивающий файлы релиза или с меткой `release-dry-run` (читается при
-каждом push; [CI](ci.ru.md)), или `gh workflow run hub-release.yml --ref <ветка>` запускают тот же workflow
-вхолостую (ничего не публикуется; `dist/` и описание — артефакт
+исключает файлы Dongle Max. Ночной запуск на `main`, pull request,
+затрагивающий инструменты релиза или с меткой `release-dry-run`
+([CI](ci.ru.md)), или `gh workflow run hub-release.yml --ref <ветка>`
+(перед тегом на коммите, который ночной запуск ещё не собирал) запускают
+тот же workflow вхолостую (ничего не публикуется; `dist/` и описание — артефакт
 `hub-release`). Прошивальщик подхватывает релиз в течение шести часов, или
 сразу, если в этом репозитории есть секрет `FLASHER_DISPATCH_TOKEN`
 (fine-grained token, *Contents: read and write* на faronov/zigbee-rs).
