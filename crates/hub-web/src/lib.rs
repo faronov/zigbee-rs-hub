@@ -383,7 +383,7 @@ mod tests {
                 .collect();
             jobs.into_iter().map(|j| j.join().unwrap()).collect()
         });
-        std::eprintln!("variant: page + modules = total (gzip, B)");
+        std::eprintln!("variant: page + modules = total of its budget (gzip, B)");
         for (f, page, modules) in sizes {
             let mut total = page;
             let mut row = format!("page {page}");
@@ -395,7 +395,7 @@ mod tests {
             }
             assert!(page <= PAGE_BUDGET, "{f:?}: page {page} B compressed");
             assert_total(f, total);
-            std::eprintln!("{f:?}: {row} = {total}");
+            std::eprintln!("{f:?}: {row} = {total} of {}", total_budget(f.dev, f.report));
             if f == BUILT {
                 assert_eq!(page, INDEX_HTML_GZ.len());
             }

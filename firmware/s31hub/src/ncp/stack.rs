@@ -45,12 +45,18 @@ const LOG_RECORDS: usize = 4;
 static LOG: LogRing<LOG_RECORDS> = LogRing::new();
 
 /// Coordinator policy, as zigbee-rs's ESP32 NCP (`POLICY`): 2 ms receive
-/// slices, so the host link is serviced at least every ~2 ms.
+/// slices while the stack has work; while the network is idle its
+/// time-driven maintenance runs every 250 ms and an idle receive window
+/// lasts until then. The pipe's bell ends it at once (`host_wake`,
+/// [`Hooks::HOST_WAKE`], [`super::link`]) and the host link's own deadlines
+/// bound it, so the long idle window adds no host latency; on the one-core
+/// C5 the CPU it saves is the hub's.
 static POLICY: RouterPolicy = RouterPolicy {
     max_receive_slice_us: 2_000,
     join_retry_initial_ms: 5_000,
     join_retry_max_ms: 60_000,
     secure_rejoin_failure_limit: 0,
+    idle_maintenance_ms: 250,
 };
 
 const CONFIG: CoordinatorConfig =
@@ -336,6 +342,9 @@ struct Hooks;
 
 impl<L> NcpHooks<L> for Hooks {
     type Stop = String;
+
+    /// The pipe's bell signals `host_wake` ([`super::link::PipeLink::new`]).
+    const HOST_WAKE: bool = true;
 
     /// The hub's reset ([`super::Control`]).
     fn poll(&mut self, _ncp: &mut L) -> ControlFlow<String> {
