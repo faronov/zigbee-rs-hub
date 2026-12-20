@@ -45,7 +45,8 @@ use hub_coord::{
 use hub_store::kv::{self, scope};
 use hub_store::{Gate, Guarded, HostState, JournalStats, Kv, KvStore, OWNER_KEY, Scope, Store};
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use super::{Records, Report};
 

@@ -512,7 +512,7 @@ pub fn alloc_failures() -> String {
 /// ESP-IDF panic record, [`last`]).
 #[cfg(feature = "app")]
 pub fn system_json() -> serde_json::Value {
-    serde_json::json!({
+    hub_devices::json!({
         "crashed": crashed_last_boot(),
         "reset": reset_kind(),
         "reset_reason": BOOT.get().map(|b| b.reason),

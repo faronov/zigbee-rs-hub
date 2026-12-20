@@ -584,11 +584,11 @@ mod tests {
 
     #[test]
     fn normalize_and_hexdump() {
-        let mut v = serde_json::json!({"a": {"t": 1, "k": 2}, "l": [{"t": 3}, {"t": 4, "u": 5}]});
+        let mut v = hub_devices::json!({"a": {"t": 1, "k": 2}, "l": [{"t": 3}, {"t": 4, "u": 5}]});
         normalize(&mut v, &["/a/t", "/l/*/t", "/missing/x"]);
         assert_eq!(
             v,
-            serde_json::json!({"a": {"t": "<volatile>", "k": 2}, "l": [{"t": "<volatile>"}, {"t": "<volatile>", "u": 5}]})
+            hub_devices::json!({"a": {"t": "<volatile>", "k": 2}, "l": [{"t": "<volatile>"}, {"t": "<volatile>", "u": 5}]})
         );
         let mut img = vec![0xFF; 128];
         img[33] = 0;

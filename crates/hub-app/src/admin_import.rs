@@ -26,7 +26,8 @@ use hub_devices::hub::ApiError;
 use hub_devices::hub::import::{IMPORT_RECONFIGURE, ImportedDevice};
 use hub_store::{OWNER_KEY, kv};
 use log::info;
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use super::{
     Admin, Ctx, JobOut, Reply, bad, be_hex, failed_with_backup, field, flag, frame, keep_or_last,

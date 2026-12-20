@@ -300,7 +300,7 @@ fn get(r: &mut R) -> J {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use crate::json;
 
     use super::*;
 

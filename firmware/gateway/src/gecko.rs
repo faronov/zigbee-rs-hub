@@ -134,7 +134,7 @@ pub fn banner(board: &BoardProfile) -> String {
 pub fn online(bootloader: Option<(u8, u8, u8)>) -> serde_json::Value {
     hub_core::gecko::pinned::for_board(crate::board().id)
         .map(|p| {
-            serde_json::json!({"id": p.id, "label": p.label, "version": p.version, "url": p.url, "size": p.size,
+            hub_devices::json!({"id": p.id, "label": p.label, "version": p.version, "url": p.url, "size": p.size,
                                "fits": p.fits(bootloader), "needs": p.needs, "online": p.online})
         })
         .collect()

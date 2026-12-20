@@ -124,6 +124,8 @@ jobs:
         run: tools/ci/docs.sh setup-ap-dns
       - name: The ESP-only crates read JSON with serde_json::from_slice only (no second reader)
         run: tools/ci/docs.sh esp-json-reader
+      - name: The ESP-only crates build JSON with hub_devices::json! (out-of-line members), not serde_json::json!
+        run: tools/ci/docs.sh esp-json-builder
 
   hub-devices:
     name: hub-devices (engine host tests, clippy, fmt)
@@ -141,7 +143,7 @@ jobs:
       - run: tools/ci/hub-devices.sh clippy-hub-devices-nodefault
       - run: tools/ci/hub-devices.sh clippy-hub-devices-cold-data
       - run: tools/ci/hub-devices.sh clippy-hub-vecmap
-      - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader)
+      - name: The firmware's library code reads JSON with serde_json::from_slice only (no second reader) and builds it with hub_devices::json!
         run: tools/ci/hub-devices.sh firmware-json-reader
       - run: tools/ci/hub-devices.sh test-hub-vecmap
       - run: tools/ci/hub-devices.sh test-hub-devices

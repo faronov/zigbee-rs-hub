@@ -24,7 +24,8 @@ use hub_core::layout::{GATEWAY_HUBDATA, HUBDATA_4MB, HubdataMap, LITE_HUBDATA, L
 use hub_core::profile::FlashLayout;
 use hub_store::{Flash, Joined};
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 use zrh_espapp::flash::Region;
 
 /// The partition and the window in it.

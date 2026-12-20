@@ -608,7 +608,7 @@ pub(crate) mod tests {
     use hub_devices::resolve::MemoryCatalog;
     use hub_devices::transport::MockTransport;
     use hub_store::Store;
-    use serde_json::json;
+    use hub_devices::json;
 
     use super::*;
 
@@ -1281,7 +1281,7 @@ mod cold_tests {
             let uid = format!("{id}:1:temperature");
             assert_eq!(
                 e2.state_of(&uid).unwrap()["state"],
-                serde_json::json!(19.99),
+                hub_devices::json!(19.99),
                 "budget {budget}"
             );
             if !cut {

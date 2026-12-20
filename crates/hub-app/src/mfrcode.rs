@@ -624,7 +624,7 @@ pub fn normal_code(backend: BackendKind) -> u16 {
 mod tests {
     use super::*;
     use hub_coord::{OwnershipModel, Reply};
-    use serde_json::json;
+    use hub_devices::json;
 
     const AQARA: u64 = 0x54EF_4410_0000_0001;
     const XIAOMI: u64 = 0x04CF_8C00_0000_0001;

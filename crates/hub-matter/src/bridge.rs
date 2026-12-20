@@ -8,7 +8,8 @@ use hub_devices::api::{MAX_JSON_DEPTH, json_nests_within};
 use hub_mqtt::model::{Device, Entity, Model, State, array_items};
 use hub_vecmap::VecMap;
 use log::{info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 
 use crate::convert;
 use crate::epmap::EpMap;

@@ -56,7 +56,8 @@ use hub_app::selfupdate::{LOCK, NCP_UPDATE};
 use hub_core::tibsl::{self, Bsl, Family, Plan, Writer};
 use hub_devices::hub::ApiError;
 use log::{error, info, warn};
-use serde_json::{Value as J, json};
+use hub_devices::json;
+use serde_json::Value as J;
 use sha2::{Digest, Sha256};
 
 use crate::bsl::{self, UartPort};

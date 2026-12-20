@@ -3,7 +3,8 @@
 //! (Translation Table programmed through ZRHP remote GP provisioning,
 //! 0x0A08–0x0A0D) or by the hub (virtual binding on `EVT_GP_FRAME`).
 
-use serde_json::{Map, Value as J, json};
+use crate::json;
+use serde_json::{Map, Value as J};
 
 use super::types::*;
 use crate::device::{DeviceKind, Millis, ts};

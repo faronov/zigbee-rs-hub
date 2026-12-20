@@ -1635,7 +1635,7 @@ mod tests {
             l.capabilities
                 .get("supported_color_modes")
                 .map(crate::model::Cap::to_json),
-            Some(serde_json::json!(["color_temp", "xy"]))
+            Some(crate::json!(["color_temp", "xy"]))
         );
         assert!(keys(&v).contains(&"identify"));
         let v = generic_entities(&fp(&[0x0006], &[], 0x0051), &inp);

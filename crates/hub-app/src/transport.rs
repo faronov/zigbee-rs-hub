@@ -373,7 +373,7 @@ fn hex(b: &[u8]) -> String {
 /// network-scoped records are (`registry`). EUI-64 values are big-endian
 /// hex, as in device records.
 pub fn network_info(st: &CoordStatus, tx_power_requested: Option<i8>, registry: Option<&RegistryState>) -> serde_json::Value {
-    use serde_json::json;
+    use hub_devices::json;
     let be = |b: &[u8; 8]| {
         let mut r = *b;
         r.reverse();
@@ -465,7 +465,7 @@ pub fn network_info(st: &CoordStatus, tx_power_requested: Option<i8>, registry: 
 pub fn fault_json(f: &NcpFault) -> serde_json::Value {
     let e = fault_error(f);
     let NcpFault::LayoutMismatch { flash_size } = *f;
-    serde_json::json!({"code": e.code, "flash_kib": flash_size / 1024, "message": e.message, "hint": e.hint()})
+    hub_devices::json!({"code": e.code, "flash_kib": flash_size / 1024, "message": e.message, "hint": e.hint()})
 }
 
 /// The refusal of a request that needs the network while the radio runs

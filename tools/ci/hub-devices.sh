@@ -30,9 +30,10 @@ step_clippy_hub_vecmap() {
   cargo clippy -p hub-vecmap --all-targets --all-features -- -D warnings
 }
 
-# One JSON deserializer per type in the images: tools/firmware-clippy.
+# One JSON deserializer per type in the images, one json! member
+# insert: tools/firmware-clippy.
 step_firmware_json_reader() {
-  CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods
+  CLIPPY_CONF_DIR=tools/firmware-clippy cargo clippy -p hub-app -p hub-devices -p hub-mqtt -p hub-ota --all-features --lib -- -A clippy::all -D clippy::disallowed_methods -D clippy::disallowed_macros
 }
 
 step_test_hub_vecmap() {

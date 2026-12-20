@@ -16,7 +16,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
-use serde_json::{Map, Value as J, json};
+use crate::json;
+use serde_json::{Map, Value as J};
 
 use crate::device::*;
 use crate::expr::{ExprCtx, ExprEnv, Value};

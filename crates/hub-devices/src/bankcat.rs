@@ -31,7 +31,7 @@ use crate::zdef_adapter::adapt;
 use crate::zdef_adapter::{zdef_fingerprint, zdef_gp_fingerprint};
 
 /// A JSON object from `{"key": expression, …}` through `Value::from`:
-/// much less code than `serde_json::json!`, which serializes every value
+/// much less code than `crate::json!`, which serializes every value
 /// through serde (kilobytes of flash on the S3).
 macro_rules! obj {
     ({ $($k:literal : $v:expr),* $(,)? }) => {{

@@ -8,8 +8,9 @@
 pub mod messages;
 mod snapshot;
 
+use crate::json;
 use base64::Engine as _;
-use serde_json::{Value as J, json};
+use serde_json::Value as J;
 
 use crate::device::{DeviceKind, Millis};
 use crate::hub::control::GpRemoved;
