@@ -739,11 +739,7 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
     });
     let disable = layers.iter().any(|(d, _)| d.generic.disable);
     // The topmost layer's `x-configure`: the generic entities configured.
-    res.generic_configure = layers
-        .iter()
-        .rev()
-        .find_map(|(d, _)| d.generic_configure())
-        .map(Sym::new);
+    res.generic_configure = layers.iter().rev().find_map(|(d, _)| d.generic_configure());
     // Boxed values: the Xtensa LLVM backend (Rust 1.90.0.0) fails
     // instruction selection ("Cannot select: Constant<5376>") on the btree
     // node code of this map with ~488-byte values inline.

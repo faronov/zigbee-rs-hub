@@ -568,7 +568,7 @@ changed, the self-description hash changed, or the user asks. Effects:
 | `removal`, `removal_since`, `removal_deadline`, `removal_reason`, `removal_message` | API 1.6, while a removal waits or after it failed (14.2 `devices/remove`; this run, not stored): `removal` `removing` (asked to leave, waiting for its answer until `removal_deadline`) or `remove_failed` (the device stays; `removal_reason` `no_response`, `refused`, `not_delivered` or `busy`, `removal_message` the text), `removal_since` when that began (the hub's clock); absent otherwise | — | (diagnostic) |
 | `interview_since`, `interview_failed`, `interview_quirk` | API 1.4, while `interview` is `partial`: since when (this run; absent after a restart) and the steps that failed in its last attempt (`node_descriptor`, `active_endpoints`, `simple_descriptor_<n>`, `basic_<n>`); `interview_quirk`: `lumi` when the lumi quirk completed it (3.1). A `devices/reinterview` request sends `device_updated` at once (`interview: in_progress`) | — | repair issues (15) |
 | `availability`, `last_seen`, `lqi`, `rssi`, `unavailable_reason`, `unavailable_since` | 4.6 | 4.6 | device availability |
-| `warnings` | e.g. configure failures (`configure_failed`; `configure_partial`: the interview ended with configure ops that failed or have not run yet, 5.3); `not_saved`: the host store refused the device's record (`storage full`; API 1.11 also while its compactions are stuck, `store` state `error`): the device is gone after a restart unless room is made (not stored; cleared once the record is taken); `record_unreadable`: without PSRAM, the device's stored record could not be read when its interview knowledge was needed ([no-psram.md](no-psram.md#cold-device-data)): the device keeps working and is interviewed again (cleared once it is done) | `gp_unsecured` (13.1) | repair issues (15) |
+| `warnings` | e.g. configure failures (`configure_failed`; with a done interview the web UI's "configure partial", 5.3); `not_saved`: the host store refused the device's record (`storage full`; API 1.11 also while its compactions are stuck, `store` state `error`): the device is gone after a restart unless room is made (not stored; cleared once the record is taken); `record_unreadable`: without PSRAM, the device's stored record could not be read when its interview knowledge was needed ([no-psram.md](no-psram.md#cold-device-data)): the device keeps working and is interviewed again (cleared once it is done) | `gp_unsecured` (13.1) | repair issues (15) |
 | `definition` | resolved layers, bottom (`generic`, always) to top: `source`, `id`, `revision`, `content_hash`; `partial: true` on a partially translated catalog definition (`x-partial`, 17.2: generic support gives what it lacks) | same | diagnostics only |
 | `support`, `support_gaps` | API 1.13 (5.6): `definition` (a layer above the generic one), `generic_complete` (generic support exposes everything the interview found) or `generic_partial`; `support_gaps` only with `generic_partial`: what it does not expose, at most 8 | same | repair issue of the devices without a definition (15) |
 
@@ -966,8 +966,9 @@ ID; it is not taken out of one that no device needs any more (an NCP reset
 drops it).
 
 Every step is idempotent and its result is recorded per attribute, so a
-failed configure is retried (mains: after 60 s, then exponential up to 1 h;
-sleepy: on the next contact) without repeating what worked.
+failed configure is retried after 60 s, then exponential up to 1 h (a
+sleepy device: at its first contact after that) without repeating what
+worked.
 
 **Configured by the definition (on demand).** In the on-demand catalog
 mode (9.3) the configure of an interview waits for the device's catalog
@@ -1001,14 +1002,11 @@ key) the whole generic layer is configured as above.
 during the interview is not sent again before the interview is done (then
 as above). The interview is done when its ops drained or 15 min after its
 configure started at the latest (ops a device never answers, a sleepy
-device that stays silent): the ops left go on in the background. A sleepy
-device's op that failed 3 times (each try waiting for a wake, each sent up
-to 3 times) is given up until the next configure (a new interview,
-`devices/reconfigure`, a changed plan; `devices/diagnostics` `configure`
-says `… (given up)`). A device whose interview ended with
-ops that failed or have not run yet has the warning `configure_partial`
-(the web UI's "configure partial" badge), cleared once they succeed; it
-keeps working.
+device that stays silent): the ops left go on in the background, with the
+retry backoff above (a sleepy device that never takes an op is not sent
+it at every wake). A device whose interview is done with ops that failed
+has the warning `configure_failed` (the web UI's "configure partial"
+badge), cleared once they succeed; it keeps working.
 
 Reporting settings (5.2) are part of the Configure Reporting op keys, so
 changing a global default or an override changes the configure hash, and

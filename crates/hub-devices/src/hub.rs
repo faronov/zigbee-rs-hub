@@ -550,13 +550,9 @@ pub const DEFINITION_WAIT_MS: Millis = 60_000;
 pub const AWAKE_CONFIGURE_MS: Millis = 2_000;
 /// The configure of an interview ends the interview by this long after it
 /// started at the latest (ops a device never answers, a sleepy device that
-/// stays silent): the interview is done, `configure_partial` says what is
-/// missing, and the ops left go on in the background.
+/// stays silent): the interview is done, and the ops left go on in the
+/// background (`configure_failed` while some failed).
 pub const CONFIGURE_DEADLINE_MS: Millis = 15 * 60_000;
-/// A sleepy device's configure op that failed this many times (each try
-/// waiting for a wake) is given up until the next configure (a new
-/// interview, `devices/reconfigure`, a changed plan).
-pub const CONFIGURE_ATTEMPTS: u8 = 3;
 
 /// The engine.
 pub struct Hub<T: ZigbeeTransport> {
@@ -1330,6 +1326,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         if device_shards.iter().all(|n| d.refused_checked.contains(n)) {
             d.cold.refused.retain(|r| device_shards.contains(&r.shard));
             d.cold.refused_recheck = false;
+            // Every shard checked: a configure that waits for a definition
+            // waits no longer (the next tick ends it).
+            if d.configure.held {
+                d.configure.started = None;
+            }
         }
         let now = (
             &d.cold.refused,

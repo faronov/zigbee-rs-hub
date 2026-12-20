@@ -1086,11 +1086,6 @@ pub struct ConfigureState {
     /// definition ended): it finishes the interview by
     /// [`crate::hub::CONFIGURE_DEADLINE_MS`] at the latest.
     pub started: Option<Millis>,
-    /// Failed attempts per op key in this run (until the next configure):
-    /// an op that failed is not sent again
-    /// before the interview is done, and a sleepy device's op is given up
-    /// after [`crate::hub::CONFIGURE_ATTEMPTS`].
-    pub failures: Vec<(crate::intern::Sym, u8)>,
 }
 
 impl ColdData for ConfigureState {
@@ -1106,7 +1101,6 @@ impl ColdData for ConfigureState {
             && self.stale.is_empty()
             && !self.held
             && self.started.is_none()
-            && self.failures.is_empty()
     }
 }
 

@@ -2,13 +2,11 @@
 //! catalog definition and configures the device by it; a definition's
 //! `x-configure` limits the generic configure to what it asks for; the
 //! interview's configure never stalls (a sleepy device that ignores its
-//! ops still reaches `Done`, with `configure_partial`).
+//! ops still reaches `Done`, with `configure_failed`).
 
 use super::*;
 use crate::device::InterviewStep;
-use crate::hub::{
-    AWAKE_CONFIGURE_MS, CONFIGURE_ATTEMPTS, CONFIGURE_DEADLINE_MS, DEFINITION_WAIT_MS,
-};
+use crate::hub::{AWAKE_CONFIGURE_MS, CONFIGURE_DEADLINE_MS, DEFINITION_WAIT_MS};
 use crate::model::LayerSource;
 use crate::testutil::sim::{Sim, SimDevice};
 use crate::zcl::{TypedValue, ZclType};
@@ -113,7 +111,7 @@ fn configure_waits_for_the_definition_and_configures_by_it() {
         Some("acme/th-2")
     );
     assert_eq!(d.interview, InterviewStep::Done);
-    assert!(!d.cold.warnings.iter().any(|w| w == "configure_partial"));
+    assert!(!d.cold.warnings.iter().any(|w| w == "configure_failed"));
     assert_eq!(configured(&mut sim), (vec![0x0402], vec![0x0402]));
 }
 
@@ -182,8 +180,8 @@ fn the_wait_ends_with_time_or_with_the_checked_shards() {
 
 /// An EFEKTA eAir-like device: sleepy, it reports but never answers its
 /// configure (binds, reporting): the interview is done by the deadline at
-/// the latest, with `configure_partial`, and its ops are given up after
-/// `CONFIGURE_ATTEMPTS` instead of being sent at every wake.
+/// the latest, with `configure_failed`, and its ops are retried with the
+/// backoff (1 min doubling to 1 h), not at every wake.
 #[test]
 fn a_sleepy_device_that_ignores_its_configure_reaches_done() {
     // The interview's reads it answers; its configure it ignores.
@@ -222,20 +220,11 @@ fn a_sleepy_device_that_ignores_its_configure_reaches_done() {
     );
     let d = hub.device(ID).unwrap();
     assert!(
-        d.cold.warnings.iter().any(|w| w == "configure_partial"),
+        d.cold.warnings.iter().any(|w| w == "configure_failed"),
         "{:?}",
         d.cold.warnings
     );
     assert!(d.available, "still usable");
-    // Each op that never succeeded was tried at most CONFIGURE_ATTEMPTS
-    // times, then given up (not sent at every wake).
-    let gave_up = d
-        .diag
-        .configure
-        .iter()
-        .filter(|(_, s)| s.contains("given up"))
-        .count();
-    assert!(gave_up > 0, "{:?}", d.diag.configure);
     let n = |c: u16| {
         sim.log
             .iter()
@@ -249,12 +238,9 @@ fn a_sleepy_device_that_ignores_its_configure_reaches_done() {
             })
             .count()
     };
-    // Each try of an op is sent at most max_tries times by the transport.
-    assert!(
-        n(0x0402) <= usize::from(CONFIGURE_ATTEMPTS) * 3,
-        "binds of 0x0402 sent {} times",
-        n(0x0402)
-    );
+    // The backoff's tries in a day (each sent up to 3 times by the
+    // transport): a few dozen sends; at every wake, more.
+    assert!(n(0x0402) <= 48, "binds of 0x0402 sent {} times", n(0x0402));
 }
 
 /// `x-configure: []` (an EFEKTA eAir-like definition, whose zhc extends
