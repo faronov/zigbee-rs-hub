@@ -164,6 +164,34 @@ impl Rig {
         terminal(&self.log, id).unwrap().1.clone()
     }
 
+    /// Moves virtual time on by `ms` in steps of at most 200 ms, each once
+    /// the host caught up with the last ([`Self::settle`]): it sees every
+    /// callback within a step of when it came, its commands never time out
+    /// (2 s), however slow the machine. The events are drained meanwhile (a
+    /// full queue would hold the callbacks back).
+    fn after(&mut self, ms: u64) {
+        let mut left = ms;
+        while left > 0 {
+            let step = left.min(200);
+            self.sim.advance(step);
+            left -= step;
+            self.settle();
+            self.drain();
+        }
+    }
+
+    /// Waits until one more of the host's reads found nothing due: it read
+    /// all the NCP sent until now, and handled what it read before (at the
+    /// latest, as the read the clock moved past returned).
+    fn settle(&self) {
+        let from = self.sim.host_waits();
+        let t = Instant::now();
+        while self.sim.host_waits() == from {
+            assert!(t.elapsed() < T, "the host never waited for input");
+            thread::sleep(Duration::from_micros(100));
+        }
+    }
+
     /// Waits until `pred` holds for the simulated NCP.
     fn sim_until(&self, what: &str, pred: impl Fn(&SimNcp) -> bool) {
         let t = Instant::now();
@@ -393,7 +421,7 @@ fn a_sleepy_child_s_polls_are_reported_and_release_its_frames_in_every_version()
         // The first poll measures; the next (1.5 s later) is reported 2 s
         // (virtual) after it.
         rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
-        thread::sleep(Duration::from_millis(150));
+        rig.after(1_500);
         let t0 = rig.sim.ncp(|n| {
             n.child_poll(SLEEPY_NWK);
             n.now()
@@ -409,9 +437,8 @@ fn a_sleepy_child_s_polls_are_reported_and_release_its_frames_in_every_version()
             child_eui64: Eui64::from_u64(SLEEPY),
             child_type: NodeType::SLEEPY_END_DEVICE,
         });
-        // Polls while one waits to be reported: one report (the clock
-        // runs 10x).
-        thread::sleep(Duration::from_millis(150));
+        // Polls while one waits to be reported: one report.
+        rig.after(1_500);
         rig.sim.ncp(|n| {
             n.child_poll(SLEEPY_NWK);
             n.child_poll(SLEEPY_NWK);
@@ -467,29 +494,17 @@ fn forty_children_polling_every_7_5_s_are_all_reported() {
     let mut rig = Rig::new(cfg);
     rig.next_up();
     assert_eq!(rig.coord().status().caps.unwrap().tables.children, Some(48));
-    // Virtual time in steps of at most 200 ms (the host keeps up), the
-    // events drained meanwhile (a full queue would hold the callbacks back).
-    let after = |rig: &mut Rig, ms: u64| {
-        let mut left = ms;
-        while left > 0 {
-            let step = left.min(200);
-            rig.sim.advance(step);
-            left -= step;
-            thread::sleep(Duration::from_micros(500));
-            rig.drain();
-        }
-    };
     for round in 0..3 {
         if round > 0 {
             // Each child's next poll 7.5 s after its last (40 x 100 ms).
-            after(&mut rig, 3_500);
+            rig.after(3_500);
         }
         for id in &ids {
             rig.sim.ncp(|n| n.child_poll(*id));
-            after(&mut rig, 100);
+            rig.after(100);
         }
     }
-    after(&mut rig, 3_000);
+    rig.after(3_000);
     rig.until("every child's polls", |l| polls(l).len() >= 2 * ids.len());
     thread::sleep(Duration::from_millis(100));
     rig.drain();
@@ -514,31 +529,21 @@ fn forty_children_polling_every_7_5_s_are_all_reported() {
 fn a_child_polling_slower_than_the_hold_is_not_reported() {
     let mut rig = Rig::new(with_sleepy_child(13));
     rig.next_up();
-    // Virtual time in 200 ms steps (the NCP side runs, the host keeps up:
-    // its commands time out after 2 s).
-    let after = |rig: &Rig, ms: u64| {
-        for _ in 0..ms / 200 {
-            rig.sim.advance(200);
-            thread::sleep(Duration::from_micros(500));
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
     rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
     for _ in 0..3 {
-        after(&rig, 300_000);
+        rig.after(300_000);
         rig.sim.ncp(|n| {
             n.child_poll(SLEEPY_NWK);
             n.child_poll(SLEEPY_NWK);
         });
     }
     // Beyond the window by a second: still not.
-    after(&rig, 32_000);
+    rig.after(32_000);
     rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
-    after(&rig, 5_000);
-    rig.drain();
+    rig.after(5_000);
     assert!(polls(&rig.log).is_empty(), "{:?}", polls(&rig.log));
     // Within it: reported.
-    after(&rig, 20_000);
+    rig.after(20_000);
     rig.sim.ncp(|n| n.child_poll(SLEEPY_NWK));
     rig.until("a poll within the hold", |l| !polls(l).is_empty());
     assert_eq!(polls(&rig.log), [(None, SLEEPY_NWK, false)]);
