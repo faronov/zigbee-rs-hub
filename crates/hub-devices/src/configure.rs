@@ -917,7 +917,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// [`crate::hub::CONFIGURE_DEADLINE_MS`] passed): the interview is
     /// done. Ops that failed (`configure_failed`) or are still queued go on
     /// in the background.
-    pub(crate) fn finish_interview(&mut self, id: &str) {
+    pub(crate) fn finish_interview(&mut self, id: &str, now: Millis) {
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
@@ -927,8 +927,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         d.interview = InterviewStep::Done;
         // An imported device configured again: verified.
         d.imported = 0;
+        let failed = d.k().configure_done.values().any(|ok| !*ok);
         if let Some(c) = d.configure.if_set() {
             c.started = None;
+            // The ops the interview's one pass left failed are retried
+            // after their backoff (a retry of the enrollment during the
+            // interview took the timer).
+            if failed && c.retry_at.is_none() {
+                c.retry_at = Stamp::at(now + c.backoff_s.max(60) * 1000);
+            }
         }
         if !d.interview_partial {
             self.note_interview_start(id, true);
@@ -1121,7 +1128,35 @@ impl<T: ZigbeeTransport> Hub<T> {
         // IAS enrollment goes first, also when it is retried (a write the
         // sleeping zone never got) or redone (a zone that left): behind the
         // binds and reporting of a sleepy zone it would come minutes late,
-        // after the zone left the network again.
+        // after the zone left the network again. Those parked for its wake
+        // (not delivered yet) go again behind it.
+        let due = d.configure.retry_at.get().is_none_or(|t| now >= t);
+        let enrolls = ops.iter().any(|op| {
+            ias_enroll_key(&op.key)
+                && !queued.contains(&op.key)
+                && match d.k().configure_done.get(op.key.as_str()) {
+                    Some(ok) => !*ok && (ias_now || due),
+                    None => true,
+                }
+        });
+        if enrolls && let Some(w) = d.wait.if_set() {
+            let later = |p: &Purpose| matches!(p, Purpose::Configure(k) if !ias_enroll_key(k));
+            let n = w.queue.len();
+            w.queue.retain(|q| {
+                if later(&q.purpose) {
+                    if let Purpose::Configure(k) = &q.purpose {
+                        queued.retain(|x| x != k);
+                    }
+                    return false;
+                }
+                true
+            });
+            if w.queue.len() < n
+                && let Some(c) = d.configure.if_set()
+            {
+                c.in_flight = false;
+            }
+        }
         let mut ias = Vec::new();
         for op in ops {
             let done = d.k().configure_done.get(op.key.as_str()).copied();
@@ -1132,7 +1167,6 @@ impl<T: ZigbeeTransport> Hub<T> {
             // during the interview (one pass); the IAS enrollment also
             // during the interview, and once at once (a zone not enrolled
             // soon leaves).
-            let due = d.configure.retry_at.get().is_none_or(|t| now >= t);
             let enroll = ias_enroll_key(&op.key);
             if done == Some(false)
                 && !(enroll && (ias_now || due))
@@ -1183,7 +1217,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 let held = d.configure.held;
                 d.configure.tidy();
                 if d.interview == InterviewStep::Configure && !held {
-                    self.finish_interview(id);
+                    self.finish_interview(id, now);
                 }
                 return;
             };

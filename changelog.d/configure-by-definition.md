@@ -26,7 +26,9 @@
   `configure_failed`) are forgotten; an op queued, parked, sent already or
   in a group membership the NCP is doing is not queued twice. A failed IAS
   enrollment goes again once at once, then when its retry is due (a
-  coordinator that refuses everything no longer loops). Clearing a
+  coordinator that refuses everything no longer loops), ahead of the binds
+  and reporting parked for a sleepy zone's wake; ops the interview left
+  failed are retried after their backoff once it is done. Clearing a
   reporting setting for an attribute `x-configure` leaves out sends the
   device's own default back.
 

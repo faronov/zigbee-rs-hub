@@ -1012,3 +1012,129 @@ fn a_refused_enrollment_is_retried_once_then_after_its_backoff() {
     wake(&mut hub, &mut sim, due + 1);
     assert!(first(&sim, cie_write).is_some(), "the CIE write went again");
 }
+
+/// The configure keys parked for the zone's wake.
+fn parked(hub: &Hub<MockTransport>) -> Vec<String> {
+    hub.device(ID)
+        .unwrap()
+        .wait
+        .queue
+        .iter()
+        .filter_map(|q| match &q.purpose {
+            crate::hub::Purpose::Configure(k) => Some(k.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the CIE write failed twice (the second time retried at once,
+/// and not outstanding any more): further retries wait for the backoff.
+fn cie_failed_twice(hub: &Hub<MockTransport>) -> bool {
+    let cie = crate::configure::ias_cie_key(1, HubConfig::default().coordinator_ieee);
+    let d = hub.device(ID).unwrap();
+    let outstanding = parked(hub).contains(&cie)
+        || hub
+            .pending
+            .values()
+            .any(|p| matches!(&p.purpose, crate::hub::Purpose::Configure(k) if *k == cie));
+    d.configure.ias_retried
+        && d.k().configure_done.get(cie.as_str()) == Some(&false)
+        && !outstanding
+}
+
+/// During the interview the CIE write and the binds fail; the enrollment's
+/// retry after its backoff (during the interview) succeeds and the
+/// interview ends: the failed binds still go again after their backoff.
+#[test]
+fn binds_that_failed_beside_the_enrollment_are_retried() {
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    let mut d = motion();
+    d.silent_writes.insert((0x0500, 0x0010));
+    d.zdo_silent.insert(crate::zdo::cluster::BIND_REQ);
+    sim.devices.push(d);
+    sim.join(&mut hub, MOTION, T0);
+    let binds_failed = |hub: &Hub<MockTransport>| {
+        let d = hub.device(ID).unwrap();
+        d.k()
+            .configure_done
+            .iter()
+            .any(|(k, ok)| !*ok && k.starts_with("bind:"))
+    };
+    let mut t = T0;
+    while !(cie_failed_twice(&hub) && binds_failed(&hub)) {
+        t += 25_000;
+        assert!(t < T0 + 3_600_000, "never failed");
+        hub.tick(t);
+        sim.run(&mut hub, t);
+        wake(&mut hub, &mut sim, t + 1);
+    }
+    assert_eq!(
+        hub.device(ID).unwrap().interview,
+        crate::device::InterviewStep::Configure
+    );
+    sim.dev(MOTION).silent_writes.clear();
+    sim.dev(MOTION).zdo_silent.clear();
+    // The enrollment's retry comes due while the interview's configure
+    // goes on (asleep meanwhile); then everything succeeds.
+    let due = hub.device(ID).unwrap().configure.retry_at.get().unwrap();
+    t = due.max(t + 1);
+    hub.tick(t);
+    assert_eq!(
+        hub.device(ID).unwrap().interview,
+        crate::device::InterviewStep::Configure
+    );
+    let start = t;
+    while binds_failed(&hub) {
+        t += 60_000;
+        assert!(
+            t < start + 6 * 3_600_000,
+            "the failed binds were never retried"
+        );
+        hub.tick(t);
+        sim.run(&mut hub, t);
+        wake(&mut hub, &mut sim, t + 1);
+    }
+    assert!(enrolled(&mut sim));
+}
+
+/// A sleepy zone whose CIE write failed twice has a bind parked for its
+/// wake when the enrollment's retry comes due: at the wake the CIE write
+/// goes first, the bind after it.
+#[test]
+fn an_enrollment_retry_goes_before_parked_binds() {
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    let mut d = motion();
+    d.silent_writes.insert((0x0500, 0x0010));
+    d.zdo_silent.insert(crate::zdo::cluster::BIND_REQ);
+    sim.devices.push(d);
+    sim.join(&mut hub, MOTION, T0);
+    let mut t = T0;
+    while !cie_failed_twice(&hub) {
+        t += 25_000;
+        assert!(t < T0 + 3_600_000, "never failed");
+        hub.tick(t);
+        sim.run(&mut hub, t);
+        wake(&mut hub, &mut sim, t + 1);
+    }
+    // Asleep: a bind waits for the wake.
+    while !parked(&hub).iter().any(|k| k.starts_with("bind:")) {
+        t += 25_000;
+        assert!(t < T0 + 7_200_000, "no bind parked: {:?}", parked(&hub));
+        hub.tick(t);
+        sim.run(&mut hub, t);
+    }
+    sim.dev(MOTION).silent_writes.clear();
+    sim.dev(MOTION).zdo_silent.clear();
+    let due = hub.device(ID).unwrap().configure.retry_at.get().unwrap();
+    hub.tick(due.max(t + 1));
+    sim.log.clear();
+    wake(&mut hub, &mut sim, due.max(t + 1) + 1);
+    let cie = first(&sim, cie_write).expect("the CIE write went at the wake");
+    let bind = first(&sim, |a| a.profile == 0 && a.cluster == 0x0021);
+    assert!(
+        bind.is_none_or(|b| cie < b),
+        "bind at {bind:?} before the CIE write at {cie}"
+    );
+}

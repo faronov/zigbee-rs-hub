@@ -350,7 +350,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         } else if configuring
             && started.is_some_and(|s| now >= s + crate::hub::CONFIGURE_DEADLINE_MS)
         {
-            self.finish_interview(id);
+            self.finish_interview(id, now);
         }
         // Configure retries, once the interview's configure is over (a
         // failed IAS enrollment also during it).
