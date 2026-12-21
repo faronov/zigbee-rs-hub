@@ -53,6 +53,7 @@ jobs:
       teth: ${{ steps.select.outputs.teth }}
       s31hub: ${{ steps.select.outputs.s31hub }}
       full: ${{ steps.select.outputs.full }}
+      build-runners: ${{ steps.runner.outputs.build }}
     steps:
       # The pull request's merge commit and its base (HEAD^1).
       - uses: actions/checkout@v4
@@ -63,6 +64,30 @@ jobs:
           EVENT: ${{ github.event_name }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: python3 tools/ci-changes.py ci --event "$EVENT" --labels "$LABELS" | tee -a "$GITHUB_OUTPUT"
+      # Where each image job runs (docs/ci.md, "The self-hosted build host"):
+      # the build host for trusted code only (a push, the nightly,
+      # workflow_dispatch, a pull request from a branch of this repository,
+      # not Dependabot's), unless the repository variable ZRH_SELF_HOSTED is
+      # `off` (the host is down) or the job is in ZRH_GITHUB_HOSTED_JOBS (job
+      # ids kept on GitHub's runners); a fork's pull request on GitHub's.
+      - id: runner
+        env:
+          SELF_HOSTED: ${{ vars.ZRH_SELF_HOSTED }}
+          GITHUB_HOSTED_JOBS: ${{ vars.ZRH_GITHUB_HOSTED_JOBS }}
+          TRUSTED: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+        run: |
+          keep=",$(tr -d ' ' <<<"$GITHUB_HOSTED_JOBS"),"
+          json="{"
+          for job in firmware s31hub donglem slzb06 lite zbbp gw90 gw03 teth s3mg21 mp10 pr2; do
+            if [ "$SELF_HOSTED" != off ] && [ "$TRUSTED" = true ] && [[ "$keep" != *",$job,"* ]]; then
+              runner='["self-hosted","zrh-build"]'
+            else
+              runner='"ubuntu-latest"'
+            fi
+            json+="\"$job\":$runner,"
+          done
+          echo "build=${json%,}}" | tee -a "$GITHUB_OUTPUT"
+          echo "ZRH_SELF_HOSTED=${SELF_HOSTED:-unset}, ZRH_GITHUB_HOSTED_JOBS=${GITHUB_HOSTED_JOBS:-unset}, trusted: $TRUSTED"
 
   host:
     name: hub-core, hub-ncp, hub-ota, hub-mqtt, hubctl (host tests)
@@ -419,7 +444,8 @@ jobs:
     name: tbr-bridge + tbr-hub firmware (ESP32-S3, esp-idf-svc)
     needs: changes
     if: needs.changes.outputs.tbr == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).firmware }}
     env:
       # ESP-IDF's C sources through ccache (installed below): each target dir
       # builds ESP-IDF again for the 4 MB images (firmware/hub/sdkconfig.4mb),
@@ -427,8 +453,16 @@ jobs:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: firmware
       - name: ccache
+        if: runner.environment == 'github-hosted'
         # ccache from the runner's archive; a runner image whose archive lacks it (seen on ubuntu 26.04 images) builds
         # without it: a pass-through ccache, so CMAKE_*_COMPILER_LAUNCHER keeps working (slower, same output).
         run: |
@@ -452,6 +486,7 @@ jobs:
           mode: restore
       # Crate sources: saved by this job (it builds the most crates), restored by the others.
       - name: Cache crate sources
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         with:
           path: |
@@ -515,12 +550,19 @@ jobs:
             target-safeboot/xtensa-esp32s3-espidf/release/zrh-safeboot
       - name: What the full catalog (catalog-full, in no 4 MB image) would add to the 4 MB images, quad and octal
         run: tools/ci/firmware.sh catalog-full-size
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: firmware
 
   s31hub:
     name: zrh-s31hub firmware (ESP32-S31, ESP-IDF v6.1.1, in-process zigbee-rs NCP; docs/esp32-s31.md)
     needs: changes
     if: needs.changes.outputs.s31hub == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).s31hub }}
     # ESP_IDF_INSTALL_CLANG=false (tools/ci/s31hub.sh): bindings with espup's
     # libclang (~/.espup/esp-clang, restored with the toolchain below).
     # The Actions cache is shared by every job and holds about 10 GB (about
@@ -533,7 +575,14 @@ jobs:
     #   0.35 GB compressed, replaced when the lock, sdkconfig, partition
     #   table, toolchain or cargo config change.
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: s31hub
       # ldproxy and espup's libclang (pinned, with espup's toolchain from the
       # cache, as every firmware job); the S31 itself builds with the nightly below.
       - uses: ./.github/actions/xtensa-toolchain
@@ -552,6 +601,7 @@ jobs:
           mode: restore
           crate: s31hub
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -562,6 +612,7 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
       - name: Restore the build tree
         id: target
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: firmware/s31hub/target
@@ -576,7 +627,7 @@ jobs:
           mode: save
           crate: s31hub
       - name: Save the build tree (main only, before clippy adds its own)
-        if: github.ref == 'refs/heads/main' && steps.target.outputs.cache-hit != 'true'
+        if: runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' && steps.target.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: firmware/s31hub/target
@@ -595,14 +646,28 @@ jobs:
             target/partitions-s31-16mb.bin
             firmware/s31hub/target/riscv32imafc-esp-espidf/release/build/esp-idf-sys-*/out/build/bootloader/bootloader.bin
             firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: s31hub
 
   donglem:
     name: zrh-donglem firmware (SONOFF Dongle Max, classic ESP32, hub on EZSP)
     needs: changes
     if: needs.changes.outputs.donglem == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).donglem }}
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: donglem
       # espup's toolchain as esp-rs/xtensa-toolchain installs it, from the cache
       # (one entry for every job), retried downloads on a miss.
       - uses: ./.github/actions/xtensa-toolchain
@@ -616,6 +681,7 @@ jobs:
         with:
           mode: restore
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -674,14 +740,28 @@ jobs:
         run: tools/ci/donglem.sh with-znp
       - name: zrh-donglem without the remote radio (--no-default-features; in no image; what the feature remote-radio adds)
         run: tools/ci/donglem.sh without-remote-radio
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: donglem
 
   slzb06:
     name: zrh-slzb06 firmware (SMLIGHT SLZB-06, classic ESP32 without PSRAM; untested board profile)
     needs: changes
     if: needs.changes.outputs.slzb06 == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).slzb06 }}
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: slzb06
       # espup's toolchain as esp-rs/xtensa-toolchain installs it, from the cache
       # (one entry for every job), retried downloads on a miss.
       - uses: ./.github/actions/xtensa-toolchain
@@ -695,6 +775,7 @@ jobs:
         with:
           mode: restore
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -737,14 +818,28 @@ jobs:
         run: tools/ci/slzb06.sh with-remote-radio
       - name: Stacks of zrh-slzb06 with the remote radio
         run: tools/ci/slzb06.sh stacks-remote-radio
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: slzb06
 
   lite:
     name: zrh-lite, zrh-lite-znp and their updater (lite edition, 4 MB classic ESP32 without PSRAM; HMG-01 Plus, untested board profile), with zrh-tipoe (LilyGO T-Internet-POE, not released)
     needs: changes
     if: needs.changes.outputs.lite == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).lite }}
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: lite
       # espup's toolchain as esp-rs/xtensa-toolchain installs it, from the cache
       # (one entry for every job), retried downloads on a miss.
       - uses: ./.github/actions/xtensa-toolchain
@@ -758,6 +853,7 @@ jobs:
         with:
           mode: restore
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -818,14 +914,28 @@ jobs:
             target/zrh-lite-znp.elf
       - name: What the full catalog (catalog-full, in no lite image) would add to zrh-lite and zrh-lite-znp
         run: tools/ci/lite.sh catalog-full-size
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: lite
 
   zbbp:
     name: zrh-zbbp and its updater (lite edition with PSRAM support, 4 MB classic ESP32 + 2 MB PSRAM; SONOFF Zigbee Bridge Pro, field-tested board profile)
     needs: changes
     if: needs.changes.outputs.zbbp == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).zbbp }}
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: zbbp
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
@@ -835,6 +945,7 @@ jobs:
         with:
           mode: restore
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -871,14 +982,28 @@ jobs:
             target/zrh-zbbp.elf
       - name: What the full catalog (catalog-full, in no zrh-zbbp image) would add to zrh-zbbp
         run: tools/ci/zbbp.sh catalog-full-size
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: zbbp
 
   gw90:
     name: zrh-gw90 and its updater (the lite edition's ZNP image on the 16 MB safeboot table, classic ESP32 without PSRAM; AVATTO GW90-TI, field-tested board profile)
     needs: changes
     if: needs.changes.outputs.gw90 == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).gw90 }}
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: gw90
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
@@ -888,6 +1013,7 @@ jobs:
         with:
           mode: restore
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -922,14 +1048,28 @@ jobs:
             target/release-dryrun-gw90/
             target/zrh-gw90-size.txt
             target/zrh-gw90.elf
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: gw90
 
   gw03:
     name: zrh-gw03 and its updater (the lite edition's EZSP image, 4 MB classic ESP32 without PSRAM; eWeLink ZB-GW03, field-tested board profile)
     needs: changes
     if: needs.changes.outputs.gw03 == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).gw03 }}
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: gw03
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
@@ -939,6 +1079,7 @@ jobs:
         with:
           mode: restore
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -971,14 +1112,28 @@ jobs:
             target/release-dryrun-gw03/
             target/zrh-gw03-size.txt
             target/zrh-gw03.elf
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: gw03
 
   teth:
     name: zrh-teth and its updater (the lite edition's ZNP image with PSRAM support on the 16 MB safeboot table; LilyGO T-ETH-Lite ESP32, untested board profile, not released)
     needs: changes
     if: needs.changes.outputs.teth == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).teth }}
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: teth
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
@@ -988,6 +1143,7 @@ jobs:
         with:
           mode: restore
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -1027,14 +1183,28 @@ jobs:
             target/otadata-teth.bin
             target/zrh-teth-size.txt
             target/zrh-teth.elf
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: teth
 
   s3mg21:
     name: zrh-s3-mg21 and its updater (the gateway firmware on EZSP for the Egony S3-MG21's ESP32-S3, 4 MB + 2 MB quad PSRAM; untested board profile)
     needs: changes
     if: needs.changes.outputs.s3mg21 == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).s3mg21 }}
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: s3mg21
       - uses: ./.github/actions/xtensa-toolchain
         with:
           default: true
@@ -1044,6 +1214,7 @@ jobs:
         with:
           mode: restore
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -1090,18 +1261,33 @@ jobs:
             target/zrh-s3-mg21.elf
             target/zrh-s3-mg21-usj-size.txt
             target/zrh-s3-mg21-usj.elf
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: s3mg21
 
   mp10:
     name: zrh-mp10 and its updater (the gateway firmware on ZNP for the SONOFF Dongle-MP10's ESP32-S3, 16 MB + 8 MB octal PSRAM, CH390 Ethernet; untested board profile)
     needs: changes
     if: needs.changes.outputs.mp10 == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).mp10 }}
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: mp10
       - name: ccache
+        if: runner.environment == 'github-hosted'
         # As the pr2 job: a runner image without ccache builds through a pass-through one.
         run: |
           sudo apt-get install -y --no-install-recommends ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; } || {
@@ -1118,6 +1304,7 @@ jobs:
         with:
           mode: restore
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -1152,18 +1339,33 @@ jobs:
             target/release-dryrun-mp10/
             target/zrh-mp10-size.txt
             target/zrh-mp10.elf
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: mp10
 
   pr2:
     name: zrh-pr2 and its updater (tbr-hub for the SONOFF ZBBridge-PR2's ESP32-S3, 16 MB, octal PSRAM, on the 16 MB safeboot table)
     needs: changes
     if: needs.changes.outputs.pr2 == 'true'
-    runs-on: ubuntu-latest
+    # The self-hosted build host for trusted runs (docs/ci.md), else GitHub's.
+    runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).pr2 }}
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
+      # clean: false: on the build host the files a job did not change keep their
+      # times (cargo rebuilds only what changed); setup cleans the rest.
       - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: ./.github/actions/self-hosted
+        with:
+          job: pr2
       - name: ccache
+        if: runner.environment == 'github-hosted'
         # ccache from the runner's archive; a runner image whose archive lacks it (seen on ubuntu 26.04 images) builds
         # without it: a pass-through ccache, so CMAKE_*_COMPILER_LAUNCHER keeps working (slower, same output).
         run: |
@@ -1181,6 +1383,7 @@ jobs:
         with:
           mode: restore
       - name: Restore crate sources (saved by the tbr-bridge + tbr-hub job)
+        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -1219,6 +1422,13 @@ jobs:
   # Main and the nightly run every job (docs/ci.md): a failure there opens or
   # updates the issue "main is failing: CI"; the next green run closes it. A
   # run cancelled by a newer merge reports nothing.
+      # The build trees kept on the build host for this job's next run there.
+      - uses: ./.github/actions/self-hosted
+        if: always()
+        with:
+          mode: save
+          job: pr2
+
   main-report:
     name: Report main's result (an issue while it fails)
     needs: [changes, host, docs, hub-devices, miri, hub-app-ezsp, hub-app-znp, zrhp-skew, linux, linux-cross, zdef, zdef-nostd, zdefc-wasm, firmware, s31hub, donglem, slzb06, lite, zbbp, gw90, gw03, s3mg21, mp10, teth, pr2]

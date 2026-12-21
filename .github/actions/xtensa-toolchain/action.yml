@@ -6,7 +6,9 @@ description: >-
   cache. On a miss each download is retried with backoff (GitHub's
   release downloads fail now and then: an error page instead of the zip,
   "jwt:expired") and the result is saved, one entry for every job that asks for
-  the same toolchain.
+  the same toolchain. On the self-hosted build host (no Actions cache): kept in
+  the runner's own home (.github/actions/self-hosted), installed again only
+  when the key below changes.
 
 inputs:
   version:
@@ -56,6 +58,7 @@ runs:
         echo "key=xtensa-rust-$host-$VERSION-${TARGETS//,/+}-espup-$ESPUP_VERSION-ldproxy-$LDPROXY_VERSION-$script" >>"$GITHUB_OUTPUT"
     - name: Restore the Xtensa Rust toolchain
       id: restore
+      if: runner.environment == 'github-hosted'
       uses: actions/cache/restore@v4
       with:
         path: |
@@ -64,8 +67,21 @@ runs:
           ~/.cargo/bin/espup
           ~/.cargo/bin/ldproxy
         key: ${{ steps.key.outputs.key }}
+    # The self-hosted build host: what an earlier job of this runner installed.
+    - name: Installed already (self-hosted)
+      id: installed
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      env:
+        KEY: ${{ steps.key.outputs.key }}
+      run: |
+        stamp="$HOME/.espup/zrh-toolchain-key"
+        if [ "$(cat "$stamp" 2>/dev/null)" = "$KEY" ] && [ -x "$HOME/.cargo/bin/ldproxy" ] \
+          && "${RUSTUP_HOME:-$HOME/.rustup}/toolchains/esp/bin/rustc" --version; then
+          echo "hit=true" >>"$GITHUB_OUTPUT"
+        fi
     - name: Install ldproxy, espup and the Xtensa Rust toolchain (retried)
-      if: steps.restore.outputs.cache-hit != 'true'
+      if: steps.restore.outputs.cache-hit != 'true' && steps.installed.outputs.hit != 'true'
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
@@ -75,10 +91,16 @@ runs:
         ESPUP_VERSION: ${{ inputs.espup-version }}
         LDPROXY_VERSION: ${{ inputs.ldproxy-version }}
       run: bash "$GITHUB_ACTION_PATH/install.sh"
+    - name: Installed (self-hosted)
+      if: runner.environment == 'self-hosted' && steps.installed.outputs.hit != 'true'
+      shell: bash
+      env:
+        KEY: ${{ steps.key.outputs.key }}
+      run: echo "$KEY" >"$HOME/.espup/zrh-toolchain-key"
     # Another job of the run may have saved it meanwhile.
     - name: Saved already?
       id: lookup
-      if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
+      if: runner.environment == 'github-hosted' && steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
       uses: actions/cache/restore@v4
       with:
         path: |
@@ -89,7 +111,7 @@ runs:
         key: ${{ steps.key.outputs.key }}
         lookup-only: true
     - name: Save the Xtensa Rust toolchain
-      if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true' && steps.lookup.outputs.cache-hit != 'true'
+      if: runner.environment == 'github-hosted' && steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true' && steps.lookup.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: |

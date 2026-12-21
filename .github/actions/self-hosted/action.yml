@@ -1,0 +1,33 @@
+name: Self-hosted build host
+description: >-
+  An image job on the self-hosted build host (docs/ci.md, "The self-hosted
+  build host"); nothing on a GitHub-hosted runner. `setup`, right after the
+  checkout (with clean: false): a home of the runner's own under
+  $ZRH_CI_CACHE/<runner> (rustup, cargo, espup's toolchain, pip's venv: the
+  host user's own are never touched), the runner's ESP-IDF (.embuild and
+  firmware/s31hub/.embuild linked to it), ccache shared by the runners, and
+  the job's build trees (target*, firmware/*/target) moved back into the
+  workspace. `save` (if: always(), the job's last step): the build trees
+  moved out again, for this job's next run on this runner.
+
+inputs:
+  mode:
+    description: setup or save
+    default: setup
+  job:
+    description: The job's cache name (its ci.yml job id)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - if: runner.environment == 'self-hosted' && inputs.mode == 'setup'
+      shell: bash
+      env:
+        JOB: ${{ inputs.job }}
+      run: bash "$GITHUB_ACTION_PATH/setup.sh"
+    - if: runner.environment == 'self-hosted' && inputs.mode == 'save'
+      shell: bash
+      env:
+        JOB: ${{ inputs.job }}
+      run: bash "$GITHUB_ACTION_PATH/save.sh"

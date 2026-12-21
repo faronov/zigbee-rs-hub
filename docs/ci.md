@@ -181,7 +181,11 @@ request, a file whose rule builds every image builds `REPRESENTATIVE` plus
 each image job whose `ci.yml` text or script names the file, or its
 directory as such (`working-directory: firmware/hub`). A new job in `ci.yml` gates itself with
 `needs: changes` and `if: needs.changes.outputs.<key> == 'true'`; a new
-image needs its key in `IMAGES` and the `changes` job's outputs. A job's
+image needs its key in `IMAGES` and the `changes` job's outputs, its id
+in that job's runner loop, `runs-on: ${{ fromJSON(needs.changes.outputs.build-runners).<job> }}`,
+a checkout with `clean: false` and `.github/actions/self-hosted` after
+it and as its last step (`mode: save`, `if: always()`;
+`tools/test_ci_changes.py` checks them). A job's
 script (`tools/ci/<job>.sh`) selects its own job; `tools/ci/lib.sh`
 selects them all.
 
@@ -208,6 +212,125 @@ helpers in `tools/ci/lib.sh`: `need_cmd`, `need_linux`, `need_esptool`
 does not apply to this matrix entry). To add a step, add its function to
 the script and a `run: tools/ci/<job>.sh <name>` step at the same place in
 `ci.yml`.
+
+## The self-hosted build host
+
+The ESP image jobs (`firmware`, `pr2`, `donglem`, `slzb06`, `lite`, `zbbp`,
+`gw90`, `gw03`, `s3mg21`, `mp10`, `teth`, `s31hub`) run on a self-hosted
+Linux host for **trusted runs only**: a push, the nightly,
+`workflow_dispatch`, and a pull request from a branch of this repository
+(not Dependabot's). A fork's pull request (this repository is public) and
+every other job stay on GitHub's runners: the host Rust jobs, the Linux
+daemon's (Docker, QEMU, static musl), the whole Hub release workflow (its
+artifacts are signed) and Fuzz. The *Changed paths* job decides, per job
+(its `build-runners` output: `["self-hosted","zrh-build"]` or
+`ubuntu-latest` for each image job).
+
+**Kill switch.** The repository variable `ZRH_SELF_HOSTED`: anything but
+`off` uses the host; `off` sends the image jobs back to `ubuntu-latest`
+(the host is down, its runners are offline):
+
+```sh
+gh variable set ZRH_SELF_HOSTED --body off -R faronov/zigbee-rs-hub   # GitHub's runners
+gh variable set ZRH_SELF_HOSTED --body on  -R faronov/zigbee-rs-hub   # the host again
+```
+
+A run reads it when it starts; re-run a run whose jobs wait for an offline
+runner after switching it off. The variable `ZRH_GITHUB_HOSTED_JOBS` keeps
+some image jobs on GitHub's runners while the host is on (job ids,
+comma-separated, e.g. `firmware,lite`: the jobs whose serial final link
+the host's older CPU makes longest, see *Speed* below).
+
+**The host.** `alexx@192.168.11.86` (Ubuntu 24.04, 24 threads, 62 GB):
+three runners, `alexx-pc-1` to `-3`, labels `self-hosted, Linux, X64,
+zrh-build`, systemd `--user` services `gh-runner@1..3` (lingering on) in
+`~/gh-runners/zrh-N`, with `ZRH_CI_CACHE=~/ci-cache`. No sudo and no
+Docker: a job needs nothing from the system but what Ubuntu's
+`build-essential cmake ccache jq python3-venv pip pkg-config curl unzip
+zstd git` give. The host also runs the hardware lab: no job touches
+`~/hwlab` or a serial device.
+
+**What a job keeps there** (`.github/actions/self-hosted`, its first and
+last steps; nothing on a GitHub-hosted runner). Each runner has its own
+directory, `$ZRH_CI_CACHE/<runner>/` (one job at a time per runner):
+
+| | |
+|---|---|
+| `home/` | the job's `HOME`: rustup and cargo (stable, Xtensa Rust from espup, the S31's nightly, ldproxy, the crate registry), never the host user's own |
+| `embuild/`, `embuild-s31/` | ESP-IDF v5.5 and v6.1 with their tools, linked as the workspace's `.embuild` and `firmware/s31hub/.embuild` |
+| `venv/`, `shims/` | pip's environment (PEP 668: no system pip); `pip` from it, its scripts (esptool) last on `PATH` (ESP-IDF refuses to make its own environment from a venv's python) |
+| `jobs/<job>/` | the job's build trees (`target*`, `firmware/*/target`) between its runs: moved into the workspace by the setup step, out again by the last step (`if: always()`) |
+
+and `$ZRH_CI_CACHE/ccache` is shared by the runners (ESP-IDF's C in every
+image job). The checkout keeps the workspace (`clean: false`), so a file
+the commit did not change keeps its time and cargo rebuilds only what
+changed; the setup step removes everything else (`git clean -ffdx`). A job
+killed before its last step loses its build trees (the next run there
+builds from scratch). GitHub's caches (`actions/cache`: the toolchain,
+ESP-IDF, crate sources, the S31's build tree) are used on GitHub's runners
+only.
+
+**Pruning.** `zrh-ci-prune.timer` (hourly, `--user`) runs
+`~/gh-runners/prune.sh`: build trees unused for 14 days go, then the least
+recently used ones until the cache is under 200 GB
+(`ZRH_CI_CACHE_DAYS`, `ZRH_CI_CACHE_MAX_GB`; a runner's set of the twelve
+jobs' trees is about 50 GB, its ESP-IDF and home about 13 GB); ccache
+keeps itself under 20 GB. A tree a job is restoring or saving is
+skipped (its lock).
+
+**Setting it up again** (from a checkout on a machine with `ssh` to the
+host and `gh` with admin rights on the repository;
+`.github/actions/self-hosted/host/`):
+
+```sh
+.github/actions/self-hosted/host/host-setup.sh install          # runner unit, prune script and timer
+.github/actions/self-hosted/host/host-setup.sh register 1 2 3   # (re-)register alexx-pc-1..3 (a token each from gh)
+.github/actions/self-hosted/host/host-setup.sh status           # runners, timer, cache sizes
+```
+
+`register` unpacks the runner (`~/gh-runners/dl/r.tgz`, else the latest
+release) into `~/gh-runners/zrh-N`, runs `config.sh --unattended --replace
+--name alexx-pc-N --labels zrh-build` with a registration token
+(`gh api -X POST repos/faronov/zigbee-rs-hub/actions/runners/registration-token`)
+and starts `gh-runner@N`. To remove one: `systemctl --user disable --now
+gh-runner@N`, then `./config.sh remove --token <a removal token>` in its
+directory (`gh api -X POST .../actions/runners/remove-token`) or delete it
+under the repository's *Settings → Actions → Runners*. Deleting
+`~/ci-cache/<runner>` resets that runner's caches.
+
+**Speed.** Measured on #398 (the same commit twice; GitHub's: a
+recent `main` run with its caches). *Cold*: the first job of each runner
+installed rustup, Xtensa Rust and ESP-IDF, every job built from nothing;
+*warm*: the re-run, each job on the runner that kept its trees but zbbp
+(another runner: ESP-IDF and ccache warm, its trees not):
+
+| Job | GitHub's runner | Host, cold | Host, warm |
+|---|---:|---:|---:|
+| `firmware` (tbr) | 40 min | 94 | 64 |
+| `lite` | 19 | 57 | 33 |
+| `donglem` | 10–12 | 30 | 22 |
+| `pr2` | 13–14 | 34 | 16 |
+| `zbbp` | 7 | 36 | 18 (trees on another runner) |
+| `slzb06` | 5 | 17 | 11 |
+| `s3mg21` | 6 | 15 | 6.4 |
+| `mp10` | 7 | 15 | 5.6 |
+| `teth` | 7 | 30 | 5.2 |
+| `gw90` | 7 | 12 | 5.0 |
+| `s31hub` | 3 | 19 | 4.8 |
+| `gw03` | 8 | 13 | 4.6 |
+
+The images are byte for byte those of GitHub's runners (the size
+comparison: 0 B for every image). The host's CPU (Xeon E5-2697 v2,
+2013) compiles about half as fast per thread: a job that builds one image
+from kept trees is as fast as or faster than on GitHub's runner; one that
+builds several variants of an image in one target directory (`firmware`,
+`lite`, `donglem`, `pr2`, `slzb06`: each variant rebuilds the hub's crates
+and links serially) stays slower. During those serial links most of the
+24 threads are idle (load about 4): more runners would add throughput, not
+speed. The twelve jobs of a full run take about 75 min on the three
+runners warm (GitHub's: about 40 min once they start, after the queue).
+`ZRH_GITHUB_HOSTED_JOBS=firmware,lite` keeps the two longest on GitHub's
+runners.
 
 ## Runner time
 
