@@ -1091,6 +1091,10 @@ pub struct ConfigureState {
     /// enrollment success or configure start: further retries wait for
     /// their backoff.
     pub ias_retried: bool,
+    /// Configure requests parked for a sleepy zone's wake, taken back when
+    /// its enrollment went again: each goes back (its tries kept) once the
+    /// enrollment ops are done, ahead of the rest of the queue.
+    pub deferred: Vec<Queued>,
 }
 
 impl ColdData for ConfigureState {
@@ -1106,6 +1110,7 @@ impl ColdData for ConfigureState {
             && self.stale.is_empty()
             && !self.held
             && !self.ias_retried
+            && self.deferred.is_empty()
             && self.started.is_none()
     }
 }

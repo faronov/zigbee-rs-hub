@@ -261,7 +261,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.send_zcl(dev_id, ep, cluster, f, purpose, now);
     }
 
-    pub(super) fn flush_queue(&mut self, dev_id: &str, now: Millis) {
+    pub(crate) fn flush_queue(&mut self, dev_id: &str, now: Millis) {
         let Some(dev) = self.devices.get_mut(dev_id) else {
             return;
         };

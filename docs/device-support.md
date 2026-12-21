@@ -1011,7 +1011,8 @@ layer is configured as above.
 during the interview is not sent again before the interview is done (the
 IAS enrollment excepted: it goes again first, once at once, then when its
 retry is due, also during the interview, ahead of the binds and reporting
-parked for a sleepy zone's wake). The interview is done
+parked for a sleepy zone's wake, which follow right after it with their
+tries kept). The interview is done
 when its ops drained or 15 min after its configure started at the latest
 (ops a device never answers, a sleepy device that stays silent): the ops
 left go on in the background, a failed one when its retry is due (the

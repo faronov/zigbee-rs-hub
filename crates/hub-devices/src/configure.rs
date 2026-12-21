@@ -1104,13 +1104,23 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         // What is queued, parked or sent already (a group membership too)
         // is not queued again.
+        if let Some(c) = d.configure.if_set() {
+            c.deferred.retain(|q| !obsolete(&q.purpose));
+        }
         let mut queued: Vec<String> = d.configure.queue.iter().map(|o| o.key.clone()).collect();
-        for p in d.wait.queue.iter().map(|q| &q.purpose).chain(
-            self.pending
-                .values()
-                .filter(|p| p.device == id)
-                .map(|p| &p.purpose),
-        ) {
+        for p in d
+            .wait
+            .queue
+            .iter()
+            .chain(&d.configure.deferred)
+            .map(|q| &q.purpose)
+            .chain(
+                self.pending
+                    .values()
+                    .filter(|p| p.device == id)
+                    .map(|p| &p.purpose),
+            )
+        {
             if let Purpose::Configure(k) = p {
                 queued.push(k.clone());
             }
@@ -1139,23 +1149,18 @@ impl<T: ZigbeeTransport> Hub<T> {
                     None => true,
                 }
         });
-        if enrolls && let Some(w) = d.wait.if_set() {
-            let later = |p: &Purpose| matches!(p, Purpose::Configure(k) if !ias_enroll_key(k));
-            let n = w.queue.len();
-            w.queue.retain(|q| {
-                if later(&q.purpose) {
-                    if let Purpose::Configure(k) = &q.purpose {
-                        queued.retain(|x| x != k);
-                    }
-                    return false;
+        let later = |p: &Purpose| matches!(p, Purpose::Configure(k) if !ias_enroll_key(k));
+        if enrolls && d.wait.queue.iter().any(|q| later(&q.purpose)) {
+            let q = std::mem::take(&mut d.wait.queue);
+            let c = &mut *d.configure;
+            for item in q {
+                if later(&item.purpose) {
+                    c.deferred.push(item);
+                } else {
+                    d.wait.queue.push_back(item);
                 }
-                true
-            });
-            if w.queue.len() < n
-                && let Some(c) = d.configure.if_set()
-            {
-                c.in_flight = false;
             }
+            c.in_flight = false;
         }
         let mut ias = Vec::new();
         for op in ops {
@@ -1206,6 +1211,23 @@ impl<T: ZigbeeTransport> Hub<T> {
                 return;
             };
             if d.configure.in_flight {
+                return;
+            }
+            // A request taken back behind the enrollment goes again once
+            // the enrollment ops are done, as it was (parked for the wake,
+            // its tries kept).
+            let enrolling = d
+                .configure
+                .queue
+                .front()
+                .is_some_and(|o| ias_enroll_key(&o.key));
+            if !enrolling && let Some(c) = d.configure.if_set().filter(|c| !c.deferred.is_empty()) {
+                let q = c.deferred.remove(0);
+                c.in_flight = true;
+                d.wait.queue.push_back(q);
+                if !d.sleepy() || now <= d.awake_until {
+                    self.flush_queue(id, now);
+                }
                 return;
             }
             let Some(op) = d.configure.if_set().and_then(|c| c.queue.pop_front()) else {

@@ -1099,8 +1099,10 @@ fn binds_that_failed_beside_the_enrollment_are_retried() {
 }
 
 /// A sleepy zone whose CIE write failed twice has a bind parked for its
-/// wake when the enrollment's retry comes due: at the wake the CIE write
-/// goes first, the bind after it.
+/// wake (sent twice already) when the enrollment's retry comes due: at the
+/// wake the CIE write goes first, then the enrollment, then that bind (its
+/// last try, not three more), then the reporting and the reads, in their
+/// order.
 #[test]
 fn an_enrollment_retry_goes_before_parked_binds() {
     let mut hub = hub();
@@ -1118,23 +1120,88 @@ fn an_enrollment_retry_goes_before_parked_binds() {
         sim.run(&mut hub, t);
         wake(&mut hub, &mut sim, t + 1);
     }
-    // Asleep: a bind waits for the wake.
-    while !parked(&hub).iter().any(|k| k.starts_with("bind:")) {
+    // Asleep: a bind waits for the wake, sent twice already.
+    let tries = |hub: &Hub<MockTransport>| {
+        hub.device(ID)
+            .unwrap()
+            .wait
+            .queue
+            .iter()
+            .find_map(|q| match &q.purpose {
+                crate::hub::Purpose::Configure(k) if k.starts_with("bind:") => {
+                    Some((k.clone(), q.tries))
+                }
+                _ => None,
+            })
+    };
+    let mut woke = false;
+    while tries(&hub).is_none_or(|(_, n)| n < 2) {
         t += 25_000;
-        assert!(t < T0 + 7_200_000, "no bind parked: {:?}", parked(&hub));
+        assert!(
+            t < T0 + 7_200_000,
+            "no bind parked twice: {:?}",
+            parked(&hub)
+        );
         hub.tick(t);
         sim.run(&mut hub, t);
+        if tries(&hub).is_some() && !woke {
+            woke = true;
+            wake(&mut hub, &mut sim, t + 1);
+        }
     }
-    sim.dev(MOTION).silent_writes.clear();
-    sim.dev(MOTION).zdo_silent.clear();
+    let (key, _) = tries(&hub).unwrap();
+    let cluster = u16::from_str_radix(key.rsplit(':').next().unwrap(), 16).unwrap();
     let due = hub.device(ID).unwrap().configure.retry_at.get().unwrap();
-    hub.tick(due.max(t + 1));
-    sim.log.clear();
-    wake(&mut hub, &mut sim, due.max(t + 1) + 1);
-    let cie = first(&sim, cie_write).expect("the CIE write went at the wake");
-    let bind = first(&sim, |a| a.profile == 0 && a.cluster == 0x0021);
     assert!(
-        bind.is_none_or(|b| cie < b),
-        "bind at {bind:?} before the CIE write at {cie}"
+        due > t,
+        "the enrollment's retry came before the bind's second try"
+    );
+    sim.dev(MOTION).silent_writes.clear();
+    t = due;
+    hub.tick(t);
+    sim.log.clear();
+    let failed = |hub: &Hub<MockTransport>| {
+        hub.device(ID).unwrap().k().configure_done.get(key.as_str()) == Some(&false)
+    };
+    let read = |a: &ApsRequest| {
+        a.profile != 0
+            && a.payload.first().is_some_and(|f| f & 0x03 == 0)
+            && a.payload.get(2) == Some(&0x00)
+    };
+    let report = |a: &ApsRequest| {
+        a.profile != 0
+            && a.payload.first().is_some_and(|f| f & 0x03 == 0)
+            && a.payload.get(2) == Some(&0x06)
+    };
+    while first(&sim, read).is_none() {
+        t += 25_000;
+        assert!(t < due + 7_200_000, "no read after the enrollment");
+        wake(&mut hub, &mut sim, t);
+        hub.tick(t + 1);
+        sim.run(&mut hub, t + 1);
+    }
+    assert!(failed(&hub), "{key} did not fail after its last try");
+    let this_bind = |a: &ApsRequest| {
+        a.profile == 0
+            && a.cluster == 0x0021
+            && a.payload.get(10..12) == Some(&cluster.to_le_bytes()[..])
+    };
+    let sent = sim
+        .log
+        .iter()
+        .filter(|s| matches!(s, Sent::Aps(a) if this_bind(a)))
+        .count();
+    assert_eq!(sent, 1, "{key} sent {sent} more times");
+    let at = |f: &dyn Fn(&ApsRequest) -> bool| first(&sim, f).unwrap();
+    let order = [
+        at(&cie_write),
+        at(&enroll_rsp),
+        at(&this_bind),
+        at(&report),
+        at(&read),
+    ];
+    assert!(
+        order.is_sorted(),
+        "CIE, enroll, bind, reporting, reads: {order:?}"
     );
 }
