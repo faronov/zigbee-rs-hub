@@ -1105,22 +1105,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         // What is queued, parked or sent already (a group membership too)
         // is not queued again.
         if let Some(c) = d.configure.if_set() {
-            c.deferred.retain(|q| !obsolete(&q.purpose));
+            c.deferred.retain(|(k, _)| in_plan(k));
         }
         let mut queued: Vec<String> = d.configure.queue.iter().map(|o| o.key.clone()).collect();
-        for p in d
-            .wait
-            .queue
-            .iter()
-            .chain(&d.configure.deferred)
-            .map(|q| &q.purpose)
-            .chain(
-                self.pending
-                    .values()
-                    .filter(|p| p.device == id)
-                    .map(|p| &p.purpose),
-            )
-        {
+        for p in d.wait.queue.iter().map(|q| &q.purpose).chain(
+            self.pending
+                .values()
+                .filter(|p| p.device == id)
+                .map(|p| &p.purpose),
+        ) {
             if let Purpose::Configure(k) = p {
                 queued.push(k.clone());
             }
@@ -1154,10 +1147,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             let q = std::mem::take(&mut d.wait.queue);
             let c = &mut *d.configure;
             for item in q {
-                if later(&item.purpose) {
-                    c.deferred.push(item);
-                } else {
-                    d.wait.queue.push_back(item);
+                match &item.purpose {
+                    Purpose::Configure(k) if !ias_enroll_key(k) => {
+                        queued.retain(|x| x != k);
+                        c.deferred.push((Sym::new(k), item.tries));
+                    }
+                    _ => d.wait.queue.push_back(item),
                 }
             }
             c.in_flight = false;
@@ -1193,6 +1188,26 @@ impl<T: ZigbeeTransport> Hub<T> {
         for op in ias.into_iter().rev() {
             d.configure.queue.push_front(op);
         }
+        // Those taken back go right after the enrollment ops, in their
+        // order.
+        if let Some(c) = d.configure.if_set().filter(|c| !c.deferred.is_empty()) {
+            let n = c
+                .queue
+                .iter()
+                .take_while(|o| ias_enroll_key(&o.key))
+                .count();
+            let mut back = Vec::new();
+            for (k, _) in &c.deferred {
+                if let Some(i) = c.queue.iter().position(|o| o.key == **k) {
+                    back.extend(c.queue.remove(i));
+                }
+            }
+            c.deferred
+                .retain(|(k, _)| back.iter().any(|o| o.key == **k));
+            for (j, op) in back.into_iter().enumerate() {
+                c.queue.insert(n + j, op);
+            }
+        }
         configured(d);
         if let Some(t) = &d.resolution.tuya {
             if let Some(iv) = t.query_interval_s {
@@ -1213,23 +1228,6 @@ impl<T: ZigbeeTransport> Hub<T> {
             if d.configure.in_flight {
                 return;
             }
-            // A request taken back behind the enrollment goes again once
-            // the enrollment ops are done, as it was (parked for the wake,
-            // its tries kept).
-            let enrolling = d
-                .configure
-                .queue
-                .front()
-                .is_some_and(|o| ias_enroll_key(&o.key));
-            if !enrolling && let Some(c) = d.configure.if_set().filter(|c| !c.deferred.is_empty()) {
-                let q = c.deferred.remove(0);
-                c.in_flight = true;
-                d.wait.queue.push_back(q);
-                if !d.sleepy() || now <= d.awake_until {
-                    self.flush_queue(id, now);
-                }
-                return;
-            }
             let Some(op) = d.configure.if_set().and_then(|c| c.queue.pop_front()) else {
                 // A drained queue keeps no buffer.
                 if let Some(c) = d.configure.if_set() {
@@ -1247,6 +1245,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 continue;
             }
             d.configure.in_flight = true;
+            // One taken back behind the enrollment keeps its tries.
+            let replay = d.configure.if_set().and_then(|c| {
+                let i = c.deferred.iter().position(|(k, _)| **k == op.key)?;
+                Some((op.key.clone(), c.deferred.remove(i).1))
+            });
             let ieee = d.ieee().unwrap_or(0);
             let key = op.key.clone();
             let purpose = Purpose::Configure(key.clone());
@@ -1354,6 +1357,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                     };
                     self.control(req, then, None, now);
                 }
+            }
+            if let Some((k, n)) = replay {
+                self.keep_tries(id, &k, n);
             }
             return;
         }

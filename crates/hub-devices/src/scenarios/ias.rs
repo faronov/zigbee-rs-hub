@@ -1098,19 +1098,26 @@ fn binds_that_failed_beside_the_enrollment_are_retried() {
     assert!(enrolled(&mut sim));
 }
 
-/// A sleepy zone whose CIE write failed twice has a bind parked for its
-/// wake (sent twice already) when the enrollment's retry comes due: at the
-/// wake the CIE write goes first, then the enrollment, then that bind (its
-/// last try, not three more), then the reporting and the reads, in their
-/// order.
-#[test]
-fn an_enrollment_retry_goes_before_parked_binds() {
+/// A plug that joined beside the zone (no answer to its binds).
+const PLUG: u64 = 0x5A52_5300_0000_0002;
+
+/// The zone's CIE write failed twice and a bind waits for its wake, sent
+/// twice already; a plug joined too. The CIE write is answered from now
+/// on; the bind still is not. Returns the time, the bind's key, cluster and
+/// TSN, and when the enrollment's retry is due.
+fn bind_parked_twice() -> (Hub<MockTransport>, Sim, u64, String, u16, u8, u64) {
     let mut hub = hub();
     let mut sim = Sim::default();
     let mut d = motion();
     d.silent_writes.insert((0x0500, 0x0010));
     d.zdo_silent.insert(crate::zdo::cluster::BIND_REQ);
     sim.devices.push(d);
+    let mut plug = SimDevice::new(PLUG, 0x1A2C, LogicalType::Router, true, 0x1234)
+        .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0006], &[])
+        .basic("zigbee-rs", "SIM-PLUG", 1);
+    plug.zdo_silent.insert(crate::zdo::cluster::BIND_REQ);
+    sim.devices.push(plug);
+    sim.join(&mut hub, PLUG, T0);
     sim.join(&mut hub, MOTION, T0);
     let mut t = T0;
     while !cie_failed_twice(&hub) {
@@ -1121,7 +1128,7 @@ fn an_enrollment_retry_goes_before_parked_binds() {
         wake(&mut hub, &mut sim, t + 1);
     }
     // Asleep: a bind waits for the wake, sent twice already.
-    let tries = |hub: &Hub<MockTransport>| {
+    let bind = |hub: &Hub<MockTransport>| {
         hub.device(ID)
             .unwrap()
             .wait
@@ -1129,13 +1136,13 @@ fn an_enrollment_retry_goes_before_parked_binds() {
             .iter()
             .find_map(|q| match &q.purpose {
                 crate::hub::Purpose::Configure(k) if k.starts_with("bind:") => {
-                    Some((k.clone(), q.tries))
+                    Some((k.clone(), q.tries, q.tsn))
                 }
                 _ => None,
             })
     };
     let mut woke = false;
-    while tries(&hub).is_none_or(|(_, n)| n < 2) {
+    while bind(&hub).is_none_or(|(_, n, _)| n < 2) {
         t += 25_000;
         assert!(
             t < T0 + 7_200_000,
@@ -1144,12 +1151,12 @@ fn an_enrollment_retry_goes_before_parked_binds() {
         );
         hub.tick(t);
         sim.run(&mut hub, t);
-        if tries(&hub).is_some() && !woke {
+        if bind(&hub).is_some() && !woke {
             woke = true;
             wake(&mut hub, &mut sim, t + 1);
         }
     }
-    let (key, _) = tries(&hub).unwrap();
+    let (key, _, tsn) = bind(&hub).unwrap();
     let cluster = u16::from_str_radix(key.rsplit(':').next().unwrap(), 16).unwrap();
     let due = hub.device(ID).unwrap().configure.retry_at.get().unwrap();
     assert!(
@@ -1157,19 +1164,43 @@ fn an_enrollment_retry_goes_before_parked_binds() {
         "the enrollment's retry came before the bind's second try"
     );
     sim.dev(MOTION).silent_writes.clear();
-    t = due;
+    (hub, sim, t, key, cluster, tsn, due)
+}
+
+/// The zone's Bind_req for `cluster`.
+fn zone_bind(cluster: u16) -> impl Fn(&ApsRequest) -> bool {
+    move |a| {
+        a.profile == 0
+            && a.cluster == 0x0021
+            && a.payload.get(1..9) == Some(&MOTION.to_le_bytes()[..])
+            && a.payload.get(10..12) == Some(&cluster.to_le_bytes()[..])
+    }
+}
+
+/// A sleepy zone whose CIE write failed twice has a bind parked for its
+/// wake (sent twice already) when the enrollment's retry comes due: at the
+/// wake the CIE write goes first, then the enrollment, then that bind (its
+/// last try, not three more), then the reporting and the reads, in their
+/// order.
+#[test]
+fn an_enrollment_retry_goes_before_parked_binds() {
+    let (mut hub, mut sim, _, key, cluster, _, due) = bind_parked_twice();
+    let mut t = due;
     hub.tick(t);
     sim.log.clear();
     let failed = |hub: &Hub<MockTransport>| {
         hub.device(ID).unwrap().k().configure_done.get(key.as_str()) == Some(&false)
     };
+    let zone = |a: &ApsRequest| matches!(a.dst, crate::transport::ApsDst::Nwk(0x71BE));
     let read = |a: &ApsRequest| {
-        a.profile != 0
+        zone(a)
+            && a.profile != 0
             && a.payload.first().is_some_and(|f| f & 0x03 == 0)
             && a.payload.get(2) == Some(&0x00)
     };
     let report = |a: &ApsRequest| {
-        a.profile != 0
+        zone(a)
+            && a.profile != 0
             && a.payload.first().is_some_and(|f| f & 0x03 == 0)
             && a.payload.get(2) == Some(&0x06)
     };
@@ -1181,11 +1212,7 @@ fn an_enrollment_retry_goes_before_parked_binds() {
         sim.run(&mut hub, t + 1);
     }
     assert!(failed(&hub), "{key} did not fail after its last try");
-    let this_bind = |a: &ApsRequest| {
-        a.profile == 0
-            && a.cluster == 0x0021
-            && a.payload.get(10..12) == Some(&cluster.to_le_bytes()[..])
-    };
+    let this_bind = zone_bind(cluster);
     let sent = sim
         .log
         .iter()
@@ -1204,4 +1231,58 @@ fn an_enrollment_retry_goes_before_parked_binds() {
         order.is_sorted(),
         "CIE, enroll, bind, reporting, reads: {order:?}"
     );
+}
+
+/// A bind taken back behind the enrollment is encoded anew when it goes
+/// again: a fresh TSN. Another device's request that got the bind's old
+/// TSN after the counter wrapped keeps its place.
+#[test]
+fn a_bind_taken_back_gets_a_fresh_tsn() {
+    let (mut hub, mut sim, _, _, cluster, tsn, due) = bind_parked_twice();
+    hub.tick(due);
+    let plug = format!("zb:{PLUG:016x}");
+    let probe = crate::hub::Purpose::Configure("probe".into());
+    hub.send_zdo(
+        &plug,
+        crate::zdo::cluster::BIND_REQ,
+        crate::zdo::bind_req(
+            tsn,
+            PLUG,
+            1,
+            0x0006,
+            crate::zdo::BindDst::Ieee(HubConfig::default().coordinator_ieee, 1),
+        ),
+        probe.clone(),
+        due,
+    );
+    sim.log.clear();
+    wake(&mut hub, &mut sim, due + 1);
+    let a = sim
+        .aps()
+        .into_iter()
+        .find(|a| zone_bind(cluster)(a))
+        .expect("the bind went again")
+        .clone();
+    assert_ne!(a.payload[0], tsn, "the old TSN");
+    let p = hub.pending.get(&(true, tsn)).expect("the plug's request");
+    assert_eq!((p.device.as_str(), &p.purpose), (plug.as_str(), &probe));
+}
+
+/// A bind taken back behind the enrollment names the coordinator the hub
+/// has when it goes again, not the one it had when it was first sent.
+#[test]
+fn a_bind_taken_back_names_the_current_coordinator() {
+    let (mut hub, mut sim, _, _, cluster, _, due) = bind_parked_twice();
+    hub.tick(due);
+    let new = 0x0012_4b00_0000_0099;
+    hub.cfg.coordinator_ieee = new;
+    sim.log.clear();
+    wake(&mut hub, &mut sim, due + 1);
+    let a = sim
+        .aps()
+        .into_iter()
+        .find(|a| zone_bind(cluster)(a))
+        .expect("the bind went again")
+        .clone();
+    assert_eq!(a.payload.get(13..21), Some(&new.to_le_bytes()[..]));
 }

@@ -1091,10 +1091,12 @@ pub struct ConfigureState {
     /// enrollment success or configure start: further retries wait for
     /// their backoff.
     pub ias_retried: bool,
-    /// Configure requests parked for a sleepy zone's wake, taken back when
-    /// its enrollment went again: each goes back (its tries kept) once the
-    /// enrollment ops are done, ahead of the rest of the queue.
-    pub deferred: Vec<Queued>,
+    /// Configure ops whose requests were parked for a sleepy zone's wake
+    /// and taken back when its enrollment went again, with the times they
+    /// were sent: queued again right after the enrollment ops (in this
+    /// order), and encoded anew when sent (a fresh TSN, the current
+    /// coordinator), their tries kept.
+    pub deferred: Vec<(crate::intern::Sym, u8)>,
 }
 
 impl ColdData for ConfigureState {
