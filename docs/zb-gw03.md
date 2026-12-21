@@ -448,6 +448,10 @@ does not use (about 2.5 KB): outgoing IP fragmentation, static leases on the
 setup access point, `.local` names through DNS, Wi-Fi power saving while
 disconnected, and the SPI flash vendor drivers (the generic driver runs
 its DIO 40 MHz flash).
+On ESP-IDF 5.5.6 the app's `firmware/gw03/mbedtls_lite` component saves
+another 5.8 KB. It removes ARIA from mbedTLS's cipher table and uses the
+smaller, slower SHA-256 software fallback when the hardware is busy. Wi-Fi
+keeps AES-CMAC, SHA-1 and SHA-256; the updater has its own TLS build.
 It is also built with derived Debug shallow (`-Zfmt-debug=shallow`, about
 15 KB: logs, console output and error messages name an error's kind
 without its fields; what the hub stores or sends as data is unchanged,
