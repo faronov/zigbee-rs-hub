@@ -37,4 +37,4 @@ CONFIG_LWIP_MAX_SOCKETS=16
 # ESP-IDF's error names (the 6 MiB slot has room for them, as zrh-gw90).
 CONFIG_ESP_ERR_TO_NAME_LOOKUP=y
 
-CONFIG_APP_PROJECT_VER="zrh-teth-0.7.2"
+CONFIG_APP_PROJECT_VER="zrh-teth-0.7.3"

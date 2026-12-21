@@ -8,7 +8,7 @@
 # (target-pr2). Its own image family: the PR2's updater installs only
 # `zrh-pr2-` images, the Thread BR board's only `tbr-hub-` ones (the UART
 # pins differ). Same version as firmware/hub/Cargo.toml (hub-release.yml).
-CONFIG_APP_PROJECT_VER="zrh-pr2-0.7.2"
+CONFIG_APP_PROJECT_VER="zrh-pr2-0.7.3"
 # The 16 MB safeboot table (firmware/hub/partitions-16mb.csv) has no
 # `coredump` partition: no core dump writer, as in the 4 MB images
 # (firmware/hub/sdkconfig.4mb); crash reports keep the panic handler's
