@@ -1405,6 +1405,25 @@ fn a_zone_reset_unseen_is_enrolled_again_when_it_rejoins() {
     }
 }
 
+/// Moves the simulated EZSP NCP's virtual clock on by `ms` in 200 ms steps,
+/// each once the hub's EZSP host caught up with the last (it waited for
+/// input again: it read what the NCP sent meanwhile), so that it sees each
+/// callback within a step of when it came however slow the machine.
+fn ezsp_after(sim: &hub_ezsp::sim::Sim, ms: u64) {
+    let mut left = ms;
+    while left > 0 {
+        let step = left.min(200);
+        sim.advance(step);
+        left -= step;
+        let from = sim.host_waits();
+        let t = Instant::now();
+        while sim.host_waits() == from {
+            assert!(t.elapsed() < T, "the hub's EZSP host never waited for input");
+            thread::sleep(Duration::from_micros(100));
+        }
+    }
+}
+
 /// Review of #260: a sleepy device that polls every 5 minutes on EZSP. What
 /// the hub released at such a poll would be dropped by the stick after its
 /// 30 s hold and count as one of the command's tries (it failed after 3
@@ -1414,20 +1433,13 @@ fn a_zone_reset_unseen_is_enrolled_again_when_it_rejoins() {
 fn a_slow_pollers_queued_identify_goes_out_after_its_next_report() {
     let (rig, answered) = queued_identify_for_a_sleeping_sensor(Kind::Ezsp, &SharedFlash::new());
     let sim = rig.ezsp.clone().unwrap();
-    // Virtual time in 200 ms steps (the hub's EZSP host keeps up).
-    let minutes = |m: u64| {
-        for _ in 0..m * 300 {
-            sim.advance(200);
-            thread::sleep(Duration::from_micros(500));
-        }
-    };
     rig.link.poll(SLEEPY_SENSOR_NWK, SLEEPY_SENSOR);
     for _ in 0..4 {
-        minutes(5);
+        ezsp_after(&sim, 5 * 60_000);
         rig.link.poll(SLEEPY_SENSOR_NWK, SLEEPY_SENSOR);
     }
     // A reported poll would have released it 2 s later.
-    thread::sleep(Duration::from_secs(3));
+    ezsp_after(&sim, 3_000);
     assert!(!sim.ncp(|n| n.sent().iter().any(|m| identify_command(&m.command))), "nothing released at its polls");
 
     // Its report: awake, the Identify goes to the stick, out at its poll.
@@ -3997,8 +4009,25 @@ fn a_sleepy_child_the_ezsp_ncp_did_not_list_keeps_polling_after_the_switch_to_zr
     assert_eq!(ok(&c)["status"], "queued", "{c}");
     thread::sleep(Duration::from_millis(300));
     assert!(!answered.lock().unwrap().iter().any(identify_to_sensor), "queued while it sleeps");
-    zsim.child_poll(SLEEPY_SENSOR_NWK);
-    wait("Identify delivered at its poll", || answered.lock().unwrap().iter().any(identify_to_sensor));
+    // At each poll the hub releases what waits for the sensor, one frame
+    // at a time (the next once the NCP confirmed the one before: at the
+    // next poll). The hub's one-time read of the restored devices' unknown
+    // states may have queued its temperature before the Identify (whether
+    // it ran before the registry was loaded depends on timing): then the
+    // Identify goes out at the poll after.
+    let to_sensor = || answered.lock().unwrap().iter().filter(|r| r.dst == ApsDst::Nwk(SLEEPY_SENSOR_NWK)).count();
+    for poll in 1..=2 {
+        zsim.child_poll(SLEEPY_SENSOR_NWK);
+        // The poll's frame went to the NCP, which holds it for the next one.
+        wait(&format!("a frame released at poll {poll}"), || {
+            to_sensor() >= poll && zsim.with(|s| s.indirect.iter().any(|f| f.0 == SLEEPY_SENSOR_NWK))
+        });
+        if answered.lock().unwrap().iter().any(identify_to_sensor) {
+            break;
+        }
+    }
+    let sent: Vec<_> = answered.lock().unwrap().iter().map(|r| (r.cluster, r.payload.clone())).collect();
+    assert!(answered.lock().unwrap().iter().any(identify_to_sensor), "Identify delivered at its poll (or the next): {sent:x?}");
     rig.finish();
 }
 
