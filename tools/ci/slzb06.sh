@@ -19,6 +19,7 @@ step_no_psram() {
 
 step_stacks() {
   tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-slzb06 no-psram
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-slzb06
 }
 
 step_app_image() {
@@ -59,6 +60,7 @@ step_with_remote_radio() {
 # value (tools/zrhp-stacks.sh checks it at BUILT_LINK_STACK).
 step_stacks_remote_radio() {
   tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-slzb06 no-psram
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-slzb06
 }
 
 ci_main "$@"

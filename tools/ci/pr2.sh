@@ -28,6 +28,7 @@ step_s32c1i() {
 # thread and the HTTP server's task as tbr-hub's (tools/check-hub-stacks.sh).
 step_stacks() {
   tools/check-hub-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target-pr2/xtensa-esp32s3-espidf/release/tbr-hub
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target-pr2/xtensa-esp32s3-espidf/release/tbr-hub target-safeboot-pr2/xtensa-esp32s3-espidf/release/zrh-safeboot
 }
 
 # Octal PSRAM, 16 MB, no core dump writer, app rollback, its app version; the full catalog's bank code, the

@@ -39,6 +39,8 @@ step_app_image() {
 step_placement() {
   tools="$(dirname "$(find firmware/s31hub/.embuild/espressif/tools -name riscv32-esp-elf-nm -type f | head -1)")"
   tools/check-s31-placement.py "$tools" firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub | tee -a "$GITHUB_STEP_SUMMARY"
+  # The S31's own Wi-Fi: its driver's timers armed through the guard (firmware/components/wifi_timer_guard).
+  tools/check-wifi-timer-guard.py "$tools/riscv32-esp-elf-objdump" firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub
 }
 
 ci_main "$@"

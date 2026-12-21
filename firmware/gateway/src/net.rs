@@ -359,6 +359,8 @@ struct Network {
     /// No setup page here (the app did not start): no access point.
     no_ap: bool,
     ap_ssid: String,
+    /// `wifiguard::timer_skips` when last looked at.
+    timer_skips: u32,
 }
 
 impl Network {
@@ -502,6 +504,30 @@ impl Network {
         let Some(r) = self.radio.as_mut() else { return };
         let ssid = r.ssid.clone().unwrap_or_default();
         let up = r.wifi.is_connected().unwrap_or(false) && r.wifi.sta_netif().is_up().unwrap_or(false);
+        // The driver armed a timer the guard skipped (`zrh_espapp::wifiguard`):
+        // it may be the one that notices a lost access point, so the station
+        // could stay "connected" without a link. Connected: reconnect now, as
+        // the assert's restart did.
+        let skips = zrh_espapp::wifiguard::timer_skips();
+        if skips != self.timer_skips {
+            self.timer_skips = skips;
+            if up && r.up {
+                warn!("wifi: the driver armed a timer not set up ({skips} since boot): reconnecting");
+                r.up = false;
+                r.tried = Some(Instant::now());
+                let _ = r.wifi.disconnect();
+                let connected = r.wifi.connect();
+                update(|s| {
+                    s.wifi_up = false;
+                    s.wifi_ip.clear();
+                });
+                self.wifi_state(match connected {
+                    Ok(()) => format!("connecting to {ssid:?}"),
+                    Err(e) => format!("connect failed: {e}"),
+                });
+                return;
+            }
+        }
         if up != r.up {
             r.up = up;
             let ip = if up { r.wifi.sta_netif().get_ip_info().map(|i| i.ip.to_string()).unwrap_or_default() } else { String::new() };
@@ -780,7 +806,8 @@ pub fn ap() -> Option<(u8, i8)> {
 }
 
 /// `hub/system` `wifi`: state, SSID, IP, the AP's RSSI and channel while
-/// associated, and the open setup access point (`setup_ap`: SSID, IP).
+/// associated, the open setup access point (`setup_ap`: SSID, IP), and the
+/// driver's timer arms the guard skipped (`timer_skips`, when any).
 pub fn wifi_info() -> J {
     let s = STATE.lock().unwrap().clone();
     let mut v = json!({"state": s.wifi});
@@ -798,6 +825,10 @@ pub fn wifi_info() -> J {
     }
     if let Some((ssid, ip)) = s.setup_ap {
         v["setup_ap"] = json!({"ssid": ssid, "ip": ip});
+    }
+    let skips = zrh_espapp::wifiguard::timer_skips();
+    if skips > 0 {
+        v["timer_skips"] = skips.into();
     }
     v
 }

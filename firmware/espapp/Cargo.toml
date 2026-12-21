@@ -92,3 +92,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "
 
 [build-dependencies]
 embuild = "0.33"
+
+# The Wi-Fi driver's legacy timers guarded (firmware/components/
+# wifi_timer_guard: `--wrap` of ets_timer_arm/ets_timer_arm_us), built by
+# every crate that depends on this one directly (esp-idf-sys reads the root
+# crate's direct dependencies' metadata): firmware/hub, firmware/s31hub.
+# The gateway images get it from firmware/gateway's.
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["../components/wifi_timer_guard"]

@@ -26,6 +26,7 @@ step_s32c1i_devtools() {
 # 0.5.0 overflowed the main task's 8 KiB starting the hub on EZSP.
 step_stacks_devtools() {
   tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem psram
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
 }
 
 step_build() {
@@ -40,6 +41,7 @@ step_s32c1i() {
 
 step_stacks() {
   tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem psram
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-donglem
 }
 
 step_s32c1i_positive_control() {

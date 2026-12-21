@@ -56,6 +56,7 @@ step_python_tools() {
     tools/test_sign_manifest.py
     tools/test_size_report.py
     tools/test_stack_check.py
+    tools/test_wifi_timer_guard.py
     tools/test_xtensa_install.py
   )
   python3 -m unittest "${tests[@]}"

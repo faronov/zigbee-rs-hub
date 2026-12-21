@@ -110,3 +110,9 @@ CONFIG_LOG_DYNAMIC_LEVEL_CONTROL=n
 CONFIG_LOG_TAG_LEVEL_IMPL_NONE=y
 CONFIG_ESP_EVENT_POST_FROM_ISR=n
 CONFIG_ESP_NETIF_REPORT_DATA_TRAFFIC=n
+
+# The Wi-Fi driver's legacy timers are armed through a guard instead of
+# ESP-IDF's assert (firmware/components/wifi_timer_guard, an extra
+# component; docs/crash-reports.md): no option. esp-idf-sys builds
+# ESP-IDF, and the component with it, again only when one of the image's
+# sdkconfig defaults files changes (or in a clean target).

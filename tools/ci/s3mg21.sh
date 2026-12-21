@@ -45,6 +45,7 @@ step_s32c1i() {
 # The PSRAM profile (its app runs only with PSRAM); the EZSP worker's default stack.
 step_stacks() {
   tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target/xtensa-esp32s3-espidf/release/zrh-s3-mg21 psram
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target/xtensa-esp32s3-espidf/release/zrh-s3-mg21 target-safeboot-s3mg21/xtensa-esp32s3-espidf/release/zrh-safeboot
 }
 
 # Its settings (quad PSRAM, no TLS, 4 MB, a bootloader with app rollback, the console on UART0); the EZSP
@@ -116,6 +117,7 @@ step_s32c1i_usj() {
 
 step_stacks_usj() {
   tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target-s3mg21-usj/xtensa-esp32s3-espidf/release/zrh-s3-mg21-usj psram
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)" target-s3mg21-usj/xtensa-esp32s3-espidf/release/zrh-s3-mg21-usj target-safeboot-s3mg21-usj/xtensa-esp32s3-espidf/release/zrh-safeboot
 }
 
 # zrh-s3-mg21's settings and code but the console on USB-Serial-JTAG (the app's and the updater's); the same

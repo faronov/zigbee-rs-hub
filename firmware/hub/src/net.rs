@@ -96,7 +96,8 @@ pub fn clear() -> Result<(), String> {
 }
 
 /// `hub/system` `wifi`: SSID, state, IP, the AP's RSSI and channel while
-/// connected, and the open setup access point (`setup_ap`: SSID, IP).
+/// connected, the open setup access point (`setup_ap`: SSID, IP), and the
+/// driver's timer arms the guard skipped (`timer_skips`, when any).
 pub fn info() -> serde_json::Value {
     let (ssid, ip) = LINK.lock().unwrap().clone();
     let mut v = hub_devices::json!({"state": STATE.lock().unwrap().clone()});
@@ -112,6 +113,10 @@ pub fn info() -> serde_json::Value {
     }
     if let Some((ssid, ip)) = SETUP_AP.lock().unwrap().clone() {
         v["setup_ap"] = hub_devices::json!({"ssid": ssid, "ip": ip});
+    }
+    let skips = zrh_espapp::wifiguard::timer_skips();
+    if skips > 0 {
+        v["timer_skips"] = skips.into();
     }
     v
 }
@@ -192,6 +197,8 @@ struct Wifi {
     ap_ssid: String,
     /// The BOOT button down since.
     down_since: Option<Instant>,
+    /// `wifiguard::timer_skips` when last looked at.
+    timer_skips: u32,
 }
 
 fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>) -> Result<(), EspError> {
@@ -216,6 +223,7 @@ fn run(app: Option<App>, modem: Modem<'static>, on_up: Box<dyn Fn(bool) + Send>)
         ap_open: false,
         ap_ssid: zrh_espapp::setup::ssid(crate::board::BOARD.id),
         down_since: None,
+        timer_skips: 0,
     };
     loop {
         w.tick()?;
@@ -363,6 +371,28 @@ impl Wifi {
         let Some(w) = self.wifi.as_ref() else { return Ok(()) };
         let up = w.is_connected().unwrap_or(false) && w.sta_netif().is_up().unwrap_or(false);
         let ip = if up { w.sta_netif().get_ip_info().map(|i| i.ip.to_string()).unwrap_or_default() } else { String::new() };
+        // The driver armed a timer the guard skipped (`zrh_espapp::wifiguard`):
+        // it may be the one that notices a lost access point, so the station
+        // could stay "connected" without a link. Connected: reconnect now, as
+        // the assert's restart did.
+        let skips = zrh_espapp::wifiguard::timer_skips();
+        if skips != self.timer_skips {
+            self.timer_skips = skips;
+            if up && self.up {
+                warn!("wifi: the driver armed a timer not set up ({skips} since boot): reconnecting");
+                self.down();
+                self.tried = Some(Instant::now());
+                if let Some(w) = self.wifi.as_mut() {
+                    let _ = w.disconnect();
+                    *LINK.lock().unwrap() = (ssid.clone(), String::new());
+                    match w.connect() {
+                        Ok(()) => set_state(format!("connecting to {ssid:?}")),
+                        Err(e) => set_failed(format!("connect failed: {e}")),
+                    }
+                }
+                return Ok(());
+            }
+        }
         if up && !self.up {
             self.up = true;
             *LINK.lock().unwrap() = (ssid.clone(), ip.clone());
