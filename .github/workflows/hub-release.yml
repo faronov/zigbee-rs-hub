@@ -122,11 +122,13 @@ name: Hub release
 # since 0.6.0). Tag only once the live revision includes
 # faronov/zigbee-rs#15, #56 and #60.
 #
-# Dry run (no tag, nothing published): every push to main, pull requests
-# that touch the release files or carry the label `release-dry-run` (read on
-# each push; docs/ci.md), and workflow_dispatch on any branch (`gh workflow run
-# hub-release.yml --ref <branch>`). A failed dry run on main opens the issue
-# "main is failing: Hub release" (tools/ci-main-report.sh). It runs every step up to the release notes with the
+# Dry run (no tag, nothing published): nightly on main, pull requests that
+# touch the release tooling or carry the label `release-dry-run` (read on
+# each push; adding it starts one, .github/workflows/labels.yml; docs/ci.md),
+# and workflow_dispatch on any branch (`gh workflow run hub-release.yml --ref
+# <branch>`; before tagging a commit the nightly has not built). A failed
+# nightly dry run opens the issue "main is failing: Hub release"
+# (tools/ci-main-report.sh). It runs every step up to the release notes with the
 # version from firmware/hub/Cargo.toml; dist/ and notes.md are the run's
 # artifact `hub-release` (a tagged run publishes that artifact in its
 # second job, the only one with write access).
@@ -145,18 +147,21 @@ name: Hub release
 # release up.
 
 on:
-    # main: a dry run after every merge (pull requests run it only when the
-    # release files change, below); a hub-v* tag: the release.
+    # A hub-v* tag: the release.
     push:
-        branches: [main]
         tags: ['hub-v*']
-    # The dry run on a pull request that touches the release tooling, the
-    # manifest, the board registry or the firmware build scripts
-    # (tools/ci-changes.py RELEASE_INPUTS, docs/ci.md), or that carries the
-    # label release-dry-run (read on each push; to start one right after
-    # adding it: `gh workflow run hub-release.yml --ref <branch>`). No
-    # `labeled` trigger: a run started by an unrelated label would skip every
-    # job and replace a failed dry run's checks on the same commit.
+    # main: the dry run nightly, of its latest commit (not after every merge:
+    # ci.yml's image jobs build every image and run release-images.py's dry
+    # run per board on each merge).
+    schedule:
+        - cron: "30 2 * * *"
+    # The dry run on a pull request that touches the release tooling proper:
+    # the assembly, notes, gates and signing, the manifest's goldens and
+    # keys, the board registry (tools/ci-changes.py RELEASE_INPUTS,
+    # docs/ci.md), or that carries the label release-dry-run (read on each
+    # push; .github/workflows/labels.yml starts a dry run when it is added).
+    # No `labeled` trigger here: a run started by an unrelated label would
+    # skip every job and replace a failed dry run's checks on the same commit.
     pull_request:
     workflow_dispatch:
         inputs:
@@ -168,11 +173,12 @@ on:
 permissions:
     contents: read
 
-# A new push to a pull request cancels its dry run in progress; main, tags
-# and workflow_dispatch: a group per run, never cancelled.
+# A new push to a pull request cancels its dry run in progress, a new
+# nightly an older one still running; tags and workflow_dispatch: a group
+# per run, never cancelled.
 concurrency:
-    group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'schedule' && 'nightly' || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'schedule' }}
 
 env:
     CARGO_TERM_COLOR: always
@@ -191,8 +197,8 @@ env:
 
 jobs:
     # Whether this run builds (tools/ci-changes.py release): a pull request
-    # only with release files changed or the label release-dry-run; main,
-    # tags and workflow_dispatch always. Skipped jobs pass.
+    # only with release tooling changed or the label release-dry-run; the
+    # nightly, tags and workflow_dispatch always. Skipped jobs pass.
     changes:
         name: Changed paths (dry run needed?)
         runs-on: ubuntu-latest
@@ -990,12 +996,12 @@ jobs:
                     -F "client_payload[tag]=$GITHUB_REF_NAME" \
                     || echo "::warning::repository_dispatch to faronov/zigbee-rs failed; the scheduled refresh will pick the release up"
 
-    # A dry run on main that fails opens or updates the issue "main is
-    # failing: Hub release"; the next green one closes it (docs/ci.md).
+    # The nightly dry run on main: a failure opens or updates the issue "main
+    # is failing: Hub release"; the next green one closes it (docs/ci.md).
     main-report:
         name: Report main's result (an issue while it fails)
         needs: [changes, build, linux, docker, assemble]
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
         runs-on: ubuntu-latest
         permissions:
             contents: read

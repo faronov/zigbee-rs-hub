@@ -2,13 +2,22 @@
 """Which CI jobs a pull request needs (docs/ci.md): its changed files against
 the rules below, for ci.yml, hub-release.yml and fuzz.yml.
 
-    tools/ci-changes.py ci      [--event E] [--files F...]   # rust=true, tbr=false, ...
+    tools/ci-changes.py ci      [--event E] [--labels L,M] [--files F...]   # rust=true, tbr=false, ..., full=false
     tools/ci-changes.py release [--event E] [--labels L,M] [--files F...]
     tools/ci-changes.py fuzz    [--event E] [--files F...]   # targets=ash_frame zcl_frame ...
 
 Prints `key=value` lines (for $GITHUB_OUTPUT) and, on stderr, the file that
 selected each job. Only a pull request is selected from: any other event
 (a push to main, a tag, the nightly, workflow_dispatch) runs everything.
+
+On a pull request, a file that would build every ESP image (shared code: a
+crate, a workspace manifest, a path no rule names) builds the
+REPRESENTATIVE images only, plus each image job that names the file (or its
+directory) in ci.yml or its script; the label `full-ci`, or a change to the
+CI definition itself (FULL_INPUTS), builds them all (`full=true`, which also
+runs the QEMU Linux builds). main, the nightly and workflow_dispatch always
+run everything.
+
 Without --files the changed files are `git diff HEAD^1 HEAD` of the pull
 request's merge commit (the checkout of a pull_request run, fetch-depth 2):
 what the pull request changes on its base as it is now.
@@ -37,6 +46,23 @@ IMAGES = ("tbr", "pr2", "donglem", "slzb06", "lite", "zbbp", "gw90", "gw03", "s3
 S31 = "s31hub"
 CI_KEYS = (RUST, *IMAGES, S31)
 ALL = frozenset((RUST, *IMAGES))
+IMAGES_SET = frozenset(IMAGES)
+
+# A pull request whose shared code would build every image builds these
+# (docs/ci.md, "A pull request"): the Thread Border Router board (S3, ZRHP,
+# PSRAM), zrh-gw03 (lite, EZSP, the tightest flash: the size gate), zrh-gw90
+# (lite, ZNP, 16 MB), zrh-mp10 (ZNP on the S3 with CH390 Ethernet).
+REPRESENTATIVE = frozenset({"tbr", "gw03", "gw90", "mp10"})
+# The label that runs every job on a pull request, as on main.
+FULL_LABEL = "full-ci"
+# The CI definition itself: a pull request that changes it runs every job.
+FULL_INPUTS = (".github/workflows/ci.yml", ".github/actions/**", "tools/ci/lib.sh")
+# zrh-s31hub's own paths: on a pull request its job runs for these (and for a
+# path its job names); the shared crates of S31_INPUTS leave it to main.
+S31_OWN = ("firmware/s31hub/**", "tools/check-s31-placement.py", "tools/ci/s31hub.sh")
+# linux-cross's architectures on a pull request without `full`
+# (ci.yml's matrix excludes the others: armv7 and MIPS under QEMU).
+PR_LINUX_CROSS = ("aarch64",)
 
 # No job builds or reads these (the always-run checks job reads the docs).
 # One pattern per line (here and below): parallel pull requests that add
@@ -51,6 +77,7 @@ NO_BUILD = (
     # Their own workflows (hub-release.yml, fuzz.yml) and the fuzz workspace.
     ".github/workflows/hub-release.yml",
     ".github/workflows/fuzz.yml",
+    ".github/workflows/labels.yml",
     "fuzz/**",
     # Python tools and tests the always-run checks job runs; no build reads them.
     "tools/test_*.py",
@@ -145,14 +172,16 @@ S31_INPUTS = (
     ".github/actions/**", "tools/ci/s31hub.sh", "tools/ci/lib.sh",
 )
 
-# hub-release.yml's dry run on a pull request: the release tooling, the
-# manifest and its versions, the board registry, the firmware build scripts.
-# (The images themselves are built by ci.yml's jobs on every pull request
-# that changes them, with release-images.py's dry run per board.)
+# hub-release.yml's dry run on a pull request: the release tooling proper
+# (assembly, notes, gates, signing, the manifest's goldens and keys, the board
+# registry the manifest is made from, the web flasher's and the container's
+# inputs). Not the images' inputs (versions, sdkconfig, Cargo.lock, partition
+# tables, build scripts): ci.yml's image jobs build every image a pull request
+# changes and run release-images.py's dry run and manifest golden per board.
+# main runs the dry run nightly (docs/ci.md).
 RELEASE_LABEL = "release-dry-run"
 RELEASE_INPUTS = (
     ".github/workflows/hub-release.yml",
-    ".github/actions/**",
     "boards/**",
     "keys/**",
     "tools/release-images.py",
@@ -162,30 +191,12 @@ RELEASE_INPUTS = (
     "tools/passport-evidence.json",
     "tools/flasher_site.py",
     "tools/test_release_*.py",
-    "tools/build-hub-firmware.sh",
-    "tools/make-app-image.sh",
     "tools/make-otadata.py",
     "tools/sign-manifest.py",
     "tools/test_sign_manifest.py",
-    "tools/make-partition-table.sh",
     "tools/manifest-golden.py",
     "tools/golden/**",
-    "tools/save-sdkconfig.sh",
-    "tools/check-s32c1i.sh",
-    "tools/s32c1i-control/**",
-    "tools/ci-retry-download.sh",
-    "tools/ci-retry-registry.sh",
-    "tools/build-linux.sh",
-    "tools/boardc/**",
-    "tools/ci-changes.py",
-    "tools/ci-main-report.sh",
-    "firmware/*/Cargo.toml",
     "firmware/linux/Dockerfile",
-    "firmware/*/.cargo/config.toml",
-    "firmware/*/sdkconfig.*",
-    "firmware/*/partitions*.csv",
-    "firmware/safeboot/**",
-    "Cargo.lock",
 )
 # Not in any release (docs/esp32-s31.md).
 RELEASE_EXCLUDE = ("firmware/s31hub/**",)
@@ -217,10 +228,64 @@ def ci_keys(path: str) -> frozenset[str]:
     return keys
 
 
-def select_ci(files: list[str]) -> dict[str, tuple[bool, str]]:
+def image_jobs(root: Path = ROOT) -> dict[str, str]:
+    """Each image key (IMAGES, S31) -> its ci.yml job's text with the tools/ci scripts its steps run."""
+    text = (root / ".github/workflows/ci.yml").read_text().split("\njobs:\n", 1)[1]
+    out: dict[str, str] = {}
+    for part in re.split(r"\n(?=  [a-z0-9-]+:\n)", "\n" + text):
+        gate = re.search(r"if: needs\.changes\.outputs\.([a-z0-9]+) == 'true'", part)
+        if not gate or gate.group(1) not in (*IMAGES, S31):
+            continue
+        for script in sorted(set(re.findall(r"\btools/ci/[a-z0-9-]+\.sh\b", part))):
+            if (root / script).is_file():
+                part += "\n" + (root / script).read_text()
+        out[gate.group(1)] = out.get(gate.group(1), "") + part
+    return out
+
+
+_IMAGE_JOBS: dict[str, str] | None = None
+
+
+def named_by(path: str) -> frozenset[str]:
+    """The image jobs whose ci.yml text or script names `path`, or one of its directories as such
+    (`working-directory: firmware/hub`, not a file under it): tools/ and firmware/ paths only."""
+    global _IMAGE_JOBS
+    if not path.startswith(("tools/", "firmware/")):
+        return frozenset()
+    if _IMAGE_JOBS is None:
+        _IMAGE_JOBS = image_jobs()
+    parts = path.split("/")
+    refs = ["/".join(parts[:i]) for i in range(len(parts), 1, -1)]
+    pattern = re.compile(r"(?<![A-Za-z0-9_.-])(?:" + "|".join(map(re.escape, refs)) + r")/?(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
+    return frozenset(k for k, text in _IMAGE_JOBS.items() if pattern.search(text))
+
+
+def reduced(path: str, keys: frozenset[str]) -> frozenset[str]:
+    """A pull request's keys for `path`: shared code that would build every image builds the
+    REPRESENTATIVE images and those whose job names it; the S31 only for its own paths."""
+    if not IMAGES_SET <= keys or match(path, FULL_INPUTS):
+        return keys
+    named = named_by(path)
+    s31 = {S31} if S31 in keys and (match(path, S31_OWN) or S31 in named) else set()
+    return (keys - IMAGES_SET - {S31}) | REPRESENTATIVE | (named & IMAGES_SET) | s31
+
+
+def full_ci(files: list[str], labels=()) -> tuple[bool, str]:
+    """Whether a pull request runs every job: the label full-ci, or a change to the CI definition."""
+    if FULL_LABEL in labels:
+        return True, f"label {FULL_LABEL}"
+    for f in files:
+        if match(f, FULL_INPUTS):
+            return True, f
+    return False, ""
+
+
+def select_ci(files: list[str], reduce: bool = False) -> dict[str, tuple[bool, str]]:
+    """The jobs `files` select; `reduce`: a pull request's selection (REPRESENTATIVE images for shared code)."""
     out = {k: (False, "") for k in CI_KEYS}
     for f in files:
-        for k in ci_keys(f):
+        keys = ci_keys(f)
+        for k in (reduced(f, keys) if reduce else keys):
             if not out[k][0]:
                 out[k] = (True, f)
     return out
@@ -352,14 +417,21 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     every = args.event != "pull_request"
     files = [] if every else (args.files if args.files is not None else changed_files())
+    labels = [x for x in args.labels.split(",") if x]
     if not every:
         print(f"{len(files)} changed files", file=sys.stderr)
     if args.workflow == "ci":
-        for k, (on, why) in (select_ci(files) if not every else {k: (True, args.event) for k in CI_KEYS}).items():
+        full, fwhy = (True, args.event) if every else full_ci(files, labels)
+        picked = {k: (True, args.event) for k in CI_KEYS} if every else select_ci(files, reduce=not full)
+        for k, (on, why) in picked.items():
             print(f"{k}={'true' if on else 'false'}")
             print(f"  {k}: {'run' if on else 'skip'}{f' ({why})' if on else ''}", file=sys.stderr)
+        print(f"full={'true' if full else 'false'}")
+        note = (f"yes ({fwhy})" if full else
+                f"no (pull request: {', '.join(sorted(REPRESENTATIVE))} for shared code; label {FULL_LABEL}: all)")
+        print(f"  every image and Linux architecture: {note}", file=sys.stderr)
     elif args.workflow == "release":
-        on, why = (True, args.event) if every else select_release(files, [x for x in args.labels.split(",") if x])
+        on, why = (True, args.event) if every else select_release(files, labels)
         print(f"release={'true' if on else 'false'}")
         print(f"  release dry run: {'run' if on else 'skip'}{f' ({why})' if on else ''}", file=sys.stderr)
     else:

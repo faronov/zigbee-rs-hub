@@ -107,10 +107,11 @@ esptool commands. Both flash sizes carry the MQTT bridge; the 8 MB images
 also enable the advanced console and the Zigbee OTA image store
 (`features` per board in the manifest; `tools/build-hub-firmware.sh`). A
 suffix (`hub-v0.2.0-rc.1`) makes a pre-release. The repository variable
-`HUB_RELEASE_DONGLEM=false` leaves the Dongle Max assets out. Every push
-to `main`, a pull request that touches the release files or carries the
-label `release-dry-run` (read on each push; [CI](ci.md)), or `gh workflow run
-hub-release.yml --ref <branch>`, runs the same workflow as a dry run
+`HUB_RELEASE_DONGLEM=false` leaves the Dongle Max assets out. Nightly on
+`main`, a pull request that touches the release tooling or carries the
+label `release-dry-run` ([CI](ci.md)), or `gh workflow run
+hub-release.yml --ref <branch>` (before tagging a commit the nightly has
+not built), runs the same workflow as a dry run
 (nothing published; `dist/` and the notes are the run's `hub-release`
 artifact). The flasher picks the release up within six hours, or at once
 when this repository has the secret `FLASHER_DISPATCH_TOKEN` (fine-grained

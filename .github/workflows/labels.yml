@@ -1,0 +1,36 @@
+name: Labels
+
+# Adding the label full-ci or release-dry-run to a pull request starts the
+# run it asks for at once (docs/ci.md): ci.yml (every job, every image) or
+# hub-release.yml (the dry run), by workflow_dispatch on the pull request's
+# branch. Both labels are also read on each push. A workflow of its own: a
+# run of ci.yml or hub-release.yml started by an unrelated label would
+# replace the checks of the same commit with skipped jobs. A pull request
+# from a fork has no token to start a run: a maintainer runs
+# `gh workflow run <workflow> --ref <branch>` on a copy of its branch.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  actions: write
+
+jobs:
+  dispatch:
+    name: Start the run the label asks for
+    if: >-
+      ${{ (github.event.label.name == 'full-ci' || github.event.label.name == 'release-dry-run')
+      && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: ${{ github.event.label.name }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          case "$LABEL" in
+            full-ci) workflow=ci.yml ;;
+            release-dry-run) workflow=hub-release.yml ;;
+          esac
+          gh workflow run "$workflow" -R "$GITHUB_REPOSITORY" --ref "$BRANCH"
+          echo "::notice::$LABEL: $workflow started on $BRANCH (workflow_dispatch)"
