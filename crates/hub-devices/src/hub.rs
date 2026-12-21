@@ -544,6 +544,21 @@ const MAINS_SILENCE_MS: Millis = 10 * 60_000;
 const BASIC_IDENTITY: usize = 2;
 const DEDUP_MS: Millis = 2_000;
 const HOUR_S: u64 = 3600;
+/// On demand (5.3, 9.3), the configure of an interview waits at most this
+/// long for the catalog definition of a device whose index keys are in
+/// shards not checked yet: fetched by then, the device is configured by
+/// its definition; else generically, and again by the definition once it
+/// comes.
+pub const DEFINITION_WAIT_MS: Millis = 60_000;
+/// A sleepy device's wait for its definition ends this long before it is
+/// taken to sleep (5 s after its last message): the time left for its
+/// configure to go out while it is awake.
+pub const AWAKE_CONFIGURE_MS: Millis = 2_000;
+/// The configure of an interview ends the interview by this long after it
+/// started at the latest (ops a device never answers, a sleepy device that
+/// stays silent): the interview is done, and the ops left go on in the
+/// background (`configure_failed` while some failed).
+pub const CONFIGURE_DEADLINE_MS: Millis = 15 * 60_000;
 
 /// The engine.
 pub struct Hub<T: ZigbeeTransport> {
@@ -603,6 +618,13 @@ pub struct Hub<T: ZigbeeTransport> {
     pub(crate) gp_last_frame: Option<(GpdId, u8, Vec<u8>)>,
     /// Features advertised and accepted (8.5).
     pub features: Vec<&'static str>,
+    /// On demand with a manifest (set by the application): its version
+    /// (`date << 16 | serial`). A device that resolves generic only and has
+    /// index keys in shards not checked yet for it under this version may
+    /// get a definition: its configure waits for it
+    /// ([`DEFINITION_WAIT_MS`]; a published manifest lists every shard).
+    /// `None` with a bank (full mode) or without a manifest.
+    pub catalog_on_demand: Option<u64>,
     /// Groups, scenes and bindings (14.9).
     pub zg: zgroups::ZgState,
     /// Global reporting defaults (5.2).
@@ -809,6 +831,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             gp: Default::default(),
             gp_last_frame: None,
             features: HUB_FEATURES.to_vec(),
+            catalog_on_demand: None,
             zg: Default::default(),
             report_defaults: Default::default(),
             #[cfg(not(feature = "no-ias-ace"))]
@@ -1314,6 +1337,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         if device_shards.iter().all(|n| d.refused_checked.contains(n)) {
             d.cold.refused.retain(|r| device_shards.contains(&r.shard));
             d.cold.refused_recheck = false;
+            // Every shard checked: a configure that waits for a definition
+            // waits no longer (the next tick ends it).
+            if d.configure.held {
+                d.configure.started = None;
+            }
         }
         let now = (
             &d.cold.refused,

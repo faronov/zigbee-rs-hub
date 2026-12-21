@@ -614,3 +614,38 @@ fn join_workaround_extensions() {
         );
     }
 }
+
+/// `x-configure` (top-level extension 68) is kept as it is in a bank's
+/// catalog form: its entries, shared by several definitions, are not
+/// turned into string references (the bank's round-trip self-check); an
+/// empty list is valid, entity keys and malformed hex are not.
+#[test]
+fn x_configure_survives_the_bank() {
+    let src = |i: usize, keys: &str| {
+        format!(
+            "zdef: 1\nid: t/x{i}\nrevision: 1\nvendor: T\nmodel: X{i}\nmatch: [{{model: X{i}}}]\nx-configure: {keys}\n"
+        )
+    };
+    let items: Vec<zdefc::bank::Item> = [
+        src(0, "['0001/0021', '0402/0000']"),
+        src(1, "['0001/0021', '0402/0000']"),
+        src(2, "[]"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, s)| {
+        let c = zdefc::compile_str(s, zdefc::Format::Yaml, &zdefc::Options::default()).unwrap();
+        zdefc::bank::Item::new(&format!("x{i}"), c.cbor).unwrap()
+    })
+    .collect();
+    let refs: Vec<&zdefc::bank::Item> = items.iter().collect();
+    zdefc::bank::build_bank(&refs, &zdefc::bank::BankParams::default()).unwrap();
+    for bad in ["[1, 2]", "[temperature]", "['402/0000']", "['0402/00000']"] {
+        let r = zdefc::compile_str(
+            &src(3, bad),
+            zdefc::Format::Yaml,
+            &zdefc::Options::default(),
+        );
+        assert!(r.is_err(), "{bad}");
+    }
+}

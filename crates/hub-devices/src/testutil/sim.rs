@@ -60,6 +60,8 @@ pub struct SimDevice {
     /// Write Attributes of any of these `(cluster, attr)` never reach it
     /// (no effect, no answer).
     pub silent_writes: BTreeSet<(u16, u16)>,
+    /// Configure Reporting gets no answer (a device that ignores it).
+    pub silent_configure: bool,
     /// Answer Default Responses for cluster commands with this status.
     pub cmd_status: Status,
     /// Group table `(ep, group)` (Groups cluster).
@@ -111,6 +113,7 @@ impl SimDevice {
             simple_desc_failing: BTreeSet::new(),
             silent_attrs: BTreeSet::new(),
             silent_writes: BTreeSet::new(),
+            silent_configure: false,
             cmd_status: Status::SUCCESS,
             groups: BTreeSet::new(),
             group_capacity: 8,
@@ -417,6 +420,7 @@ impl SimDevice {
                     vec![0],
                 ))
             }
+            (FrameType::Global, global::CONFIGURE_REPORTING) if self.silent_configure => None,
             (FrameType::Global, global::CONFIGURE_REPORTING) => {
                 let mut fails = Vec::new();
                 for c in zf::parse_configure_reporting(&f.payload).unwrap_or_default() {

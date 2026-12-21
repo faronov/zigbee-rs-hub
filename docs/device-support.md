@@ -568,7 +568,7 @@ changed, the self-description hash changed, or the user asks. Effects:
 | `removal`, `removal_since`, `removal_deadline`, `removal_reason`, `removal_message` | API 1.6, while a removal waits or after it failed (14.2 `devices/remove`; this run, not stored): `removal` `removing` (asked to leave, waiting for its answer until `removal_deadline`) or `remove_failed` (the device stays; `removal_reason` `no_response`, `refused`, `not_delivered` or `busy`, `removal_message` the text), `removal_since` when that began (the hub's clock); absent otherwise | — | (diagnostic) |
 | `interview_since`, `interview_failed`, `interview_quirk` | API 1.4, while `interview` is `partial`: since when (this run; absent after a restart) and the steps that failed in its last attempt (`node_descriptor`, `active_endpoints`, `simple_descriptor_<n>`, `basic_<n>`); `interview_quirk`: `lumi` when the lumi quirk completed it (3.1). A `devices/reinterview` request sends `device_updated` at once (`interview: in_progress`) | — | repair issues (15) |
 | `availability`, `last_seen`, `lqi`, `rssi`, `unavailable_reason`, `unavailable_since` | 4.6 | 4.6 | device availability |
-| `warnings` | e.g. configure failures; `not_saved`: the host store refused the device's record (`storage full`; API 1.11 also while its compactions are stuck, `store` state `error`): the device is gone after a restart unless room is made (not stored; cleared once the record is taken); `record_unreadable`: without PSRAM, the device's stored record could not be read when its interview knowledge was needed ([no-psram.md](no-psram.md#cold-device-data)): the device keeps working and is interviewed again (cleared once it is done) | `gp_unsecured` (13.1) | repair issues (15) |
+| `warnings` | e.g. configure failures (`configure_failed`; with a done interview the web UI's "configure partial", 5.3); `not_saved`: the host store refused the device's record (`storage full`; API 1.11 also while its compactions are stuck, `store` state `error`): the device is gone after a restart unless room is made (not stored; cleared once the record is taken); `record_unreadable`: without PSRAM, the device's stored record could not be read when its interview knowledge was needed ([no-psram.md](no-psram.md#cold-device-data)): the device keeps working and is interviewed again (cleared once it is done) | `gp_unsecured` (13.1) | repair issues (15) |
 | `definition` | resolved layers, bottom (`generic`, always) to top: `source`, `id`, `revision`, `content_hash`; `partial: true` on a partially translated catalog definition (`x-partial`, 17.2: generic support gives what it lacks) | same | diagnostics only |
 | `support`, `support_gaps` | API 1.13 (5.6): `definition` (a layer above the generic one), `generic_complete` (generic support exposes everything the interview found) or `generic_partial`; `support_gaps` only with `generic_partial`: what it does not expose, at most 8 | same | repair issue of the devices without a definition (15) |
 
@@ -966,8 +966,66 @@ ID; it is not taken out of one that no device needs any more (an NCP reset
 drops it).
 
 Every step is idempotent and its result is recorded per attribute, so a
-failed configure is retried (mains: after 60 s, then exponential up to 1 h;
-sleepy: on the next contact) without repeating what worked.
+failed configure is retried after 60 s, then exponential up to 1 h (a
+sleepy device: at its first contact after that) without repeating what
+worked.
+
+**Configured by the definition (on demand).** In the on-demand catalog
+mode (9.3) the configure of an interview waits for the device's catalog
+definition when the device resolves generic only, has a model ID and has
+index keys in shards not checked for it under this catalog version (a
+published manifest lists every shard): the device is a fetch target from its
+configure on (`catalog/status` `missing`, `definition_needed`, the hub's
+own fetch), the shard is fetched and installed, and the device is
+configured by its definition. The wait ends when the definition comes,
+when every such shard was checked without one, or after 60 s (nobody
+fetching); for a sleepy device already 2 s before it is taken to sleep
+(5 s after its last message, so that its configure goes out while it is
+awake — every message it sends extends the wait, up to the 60 s). The
+device is then configured generically, and again by its definition once
+that comes. Whenever the plan changes (a new definition, other
+reporting settings), the ops it no longer has are reconciled: queued ones
+are dropped, one parked for a sleepy device is not sent, one sent
+already and still waiting for its answer is retired (not sent again at
+its timeout, its late answer ignored; a group membership the NCP is
+still doing has its result ignored), and their failures are forgotten (with
+`configure_failed` once none is left). While it waits, the interview's step stays `configure`. In
+full mode the bank resolves the device right after Basic: nothing waits.
+
+**`x-configure`.** A definition may list the ZCL attributes (or clusters)
+whose generic configure it asks for (top-level extension
+`x-configure: ['0402/0000', '0001/0021']`, key 68: `cluster/attribute`
+or `cluster`, 4 hex digits each; zigbee-herdsman-converters configures
+what a definition's extends and `configure` ask for, nothing else): the
+generic entities get Configure Reporting only for the attributes it
+lists and binds only for the clusters it lists (the entities' naming and
+classification — `switch` or `light` — do not matter; a `generic.patch`
+`report` of an attribute the list leaves out has no effect: the
+generator lists such attributes). A reporting setting the user made
+(5.2) still goes out, and so does its removal. The definition's own
+entities, its `configure:` ops and the IAS enrollment are unchanged.
+Without `x-configure` (hubs before it ignore the key) the whole generic
+layer is configured as above.
+
+**The interview's configure never stalls.** One pass: an op that fails
+during the interview is not sent again before the interview is done (the
+IAS enrollment excepted: it goes again first, once at once, then when its
+retry is due, also during the interview, ahead of the binds and reporting
+parked for a sleepy zone's wake, which follow right after it with their
+tries kept, encoded anew: a fresh TSN, the current coordinator). The
+interview is done
+when its ops drained or 15 min after its configure started at the latest
+(ops a device never answers, a sleepy device that stays silent): the ops
+left go on in the background, a failed one when its retry is due (the
+backoff above, also for those the interview left failed; no rebuild of the plan — a re-resolution, a new reading —
+sends it earlier, and a sleepy device that never takes an op is not sent
+it at every wake). An op queued, parked for a sleepy device or sent
+already is not queued again. A device whose interview reached its
+configure is stored as interviewed: after a restart it is done (a catalog
+fetch target), and its first frame queues the ops without a result and
+retries the failed ones. A device whose interview is done with ops that
+failed has the warning `configure_failed` (the web UI's "configure
+partial" badge), cleared once they succeed; it keeps working.
 
 **Lost configuration.** A device can lose what configure gave it without
 a leave the hub sees (a factory reset that rejoins at once, a reset while
@@ -1665,7 +1723,7 @@ Top level:
 | 9 | device | 20 | zdef_fragment |
 | 10 | generic | 21 | templates |
 | 22 | priority | 23 | self_description |
-| 31 | x-wasm (reserved) | 64–127 | optional extensions (64 `x-partial`, 65 `x-join-mfr-code`, 66 `x-join-workarounds`, 67 `x-no-default-response`) |
+| 31 | x-wasm (reserved) | 64–127 | optional extensions (64 `x-partial`, 65 `x-join-mfr-code`, 66 `x-join-workarounds`, 67 `x-no-default-response`, 68 `x-configure`) |
 
 Entity:
 
@@ -1727,7 +1785,10 @@ u16}]`, at most 32, in the catalog's record `hub/join-workarounds`; both
 `67 x-no-default-response` (the device's frames the hub sends no Default
 Response to, 10.2: `true` for all of them, zhc's `skipDefaultResponse()`,
 or `[{cluster: u16, cmd?: u8}]`, at most 16, for those cluster-specific
-commands of those clusters, every command without `cmd`), match clause `64 x-priority` (zhc's
+commands of those clusters, every command without `cmd`) and `68 x-configure` (YAML: a list of `cluster/attribute` or `cluster`,
+4 hex digits each, the generic configure the definition asks for, 5.3;
+CBOR: one text, each entry lowercase and followed by `,`; a bank keeps top-level extension values as they are, without
+shared string references), match clause `64 x-priority` (zhc's
 definition priority), `65 x-white-label` (`true`: the clause only lists
 white-label manufacturer names and scores as if it had none, 3.3) and
 `66 x-fingerprint` (`true`: a zhc fingerprint of a model ID alone, compared
@@ -2052,9 +2113,10 @@ GET {base}/bank-8m.zdb            bank for 8 MB hubs
   bytes at once, and the hub keeps the installed manifest without its 256
   shard hashes (read in place when needed). `catalog/status` tells clients what to
   fetch: `wants` (the bank for this hub's slot size if newer, the web tools
-  if different) and `missing` (devices whose interview is done and that
-  resolve to generic only, with the shards holding their index keys; also
-  the event `definition_needed`). From an uploaded shard the hub keeps the
+  if different) and `missing` (devices whose fingerprint is complete — from
+  the configure of their interview on, which waits for the definition
+  (5.3) — and that resolve to generic only, with the shards holding their
+  index keys; also the event `definition_needed`). From an uploaded shard the hub keeps the
   records with those devices' keys that score against their fingerprints
   and need no feature it lacks, appends them to the local area and
   re-resolves the devices. Devices whose definition came from a shard are

@@ -6,7 +6,7 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::device::{Device, InterviewStep, Millis, Stamp};
+use crate::device::{Device, Entity, InterviewStep, Millis, Stamp};
 use crate::fingerprint::Fingerprint;
 use crate::hub::control::Then;
 use crate::hub::zgroups::BindEntry;
@@ -201,6 +201,10 @@ pub fn build_ops(
     let lumi = crate::hub::lumi::is_lumi(fp);
     for e in d.entities.iter().filter(|e| !e.orphaned) {
         let asked = !lumi || e.r.source != LayerSource::Generic;
+        // A generic entity's own reporting and binds only for what a
+        // definition's `x-configure` lists (a user's reporting setting
+        // still goes out).
+        let listed = |cluster, attr| x_listed(d, e, cluster, attr);
         for (_, v) in e.r.def.values() {
             let (cluster, attr, ty, mfr) = match &v.binding {
                 Binding::Zcl(z) => (z.cluster, z.attr, z.ty, z.mfr),
@@ -238,7 +242,9 @@ pub fn build_ops(
                 (_, Some(ReportSpec::Disable)) => Some((rec(0, 0xFFFF), false)),
                 _ => None,
             };
-            if let Some((rec, bind)) = rec.filter(|_| asked) {
+            let set = d.cold.report_overrides.contains_key(&key);
+            if let Some((rec, bind)) = rec.filter(|_| asked && (set || listed(cluster, Some(attr))))
+            {
                 let l = reports.entry((ep, cluster, mfr)).or_default();
                 if !l.iter().any(|r| r.attr == attr) {
                     l.push(rec);
@@ -256,7 +262,9 @@ pub fn build_ops(
         }
         // Client clusters whose commands become events (5.4).
         for t in e.r.def.triggers.iter().filter(|_| !lumi) {
-            if let TriggerSource::Cmd { ep, cluster, .. } = t.source {
+            if let TriggerSource::Cmd { ep, cluster, .. } = t.source
+                && listed(cluster, None)
+            {
                 for epd in fp
                     .endpoints
                     .iter()
@@ -582,6 +590,28 @@ pub fn build_ops(
     ops
 }
 
+/// Whether an entity of `d` gets its own reporting (and binds) for the
+/// attribute (`attr` `None`: the cluster): not a generic one that a
+/// definition's `x-configure` leaves out.
+pub(crate) fn x_listed(d: &Device, e: &Entity, cluster: u16, attr: Option<u16>) -> bool {
+    e.r.source != LayerSource::Generic
+        || d.resolution
+            .generic_configure
+            .as_deref()
+            .is_none_or(|l| x_configure_lists(l, cluster, attr))
+}
+
+/// Whether an `x-configure` list (5.3: hex `cluster` or `cluster/attribute`
+/// entries, each followed by `,`) lists the attribute (with `attr` `None`:
+/// the cluster).
+fn x_configure_lists(list: &str, cluster: u16, attr: Option<u16>) -> bool {
+    let hex = |s: &str| u16::from_str_radix(s, 16).ok();
+    list.split(',').any(|e| {
+        let (c, a) = e.split_once('/').map_or((e, None), |(c, a)| (c, Some(a)));
+        hex(c) == Some(cluster) && (a.is_none() || attr.is_none() || a.and_then(hex) == attr)
+    })
+}
+
 /// Whether a configure write sets an attribute a setting entity of `d`
 /// writes (select, switch, number).
 fn sets_setting(d: &Device, k: &OpKind) -> bool {
@@ -809,6 +839,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         }
         d.interview = InterviewStep::Configure;
+        d.configure.started = Some(now);
+        d.configure.ias_retried = false;
         self.emit(HubEvent::InterviewProgress {
             device: id.to_string(),
             step: "configure".into(),
@@ -816,7 +848,103 @@ impl<T: ZigbeeTransport> Hub<T> {
         if self.devices[id].resolution.layers.is_empty() {
             self.resolve_device(id, now);
         }
+        // On demand, the catalog may have its definition (its shards not
+        // checked under this catalog version yet): fetched first, the
+        // device is configured by it (`DEFINITION_WAIT_MS` at most; a
+        // sleepy device only while it is awake, so that its configure still
+        // goes out before it sleeps).
+        let d = &self.devices[id];
+        let unchecked = self.catalog_on_demand.is_some_and(|v| {
+            crate::bankcat::fingerprint_keys(&d.k().fp).iter().any(|k| {
+                d.refused_version != v || !d.refused_checked.contains(&zdef::bank::shard_of(*k))
+            })
+        });
+        if unchecked && self.definition_awaited(id, now) {
+            if let Some(d) = self.devices.get_mut(id) {
+                d.configure.held = true;
+            }
+            return;
+        }
         self.redo_configure(id, now);
+    }
+
+    /// Whether the configure of the interview may wait for the device's
+    /// catalog definition: on demand ([`Hub::catalog_on_demand`]), the
+    /// device resolves generic only and has a model ID (the catalog service
+    /// fetches for such devices); a sleepy device only while it is awake,
+    /// with [`crate::hub::AWAKE_CONFIGURE_MS`] left for its configure
+    /// (every message it sends keeps it awake longer).
+    fn definition_awaited(&self, id: &str, now: Millis) -> bool {
+        let Some(d) = self
+            .devices
+            .get(id)
+            .filter(|_| self.catalog_on_demand.is_some())
+        else {
+            return false;
+        };
+        !(d.sleepy() && now + crate::hub::AWAKE_CONFIGURE_MS >= d.awake_until)
+            && d.ident().model_id().is_some()
+            && d.resolution
+                .layers
+                .iter()
+                .all(|l| l.source == LayerSource::Generic)
+    }
+
+    /// Ends a held configure ([`ConfigureState::held`]) once the
+    /// definition came, the shards were checked without one
+    /// ([`Hub::note_refused`] ends the wait), or the wait is over (for a
+    /// sleepy device: [`crate::hub::AWAKE_CONFIGURE_MS`] before it is taken
+    /// to sleep): `true` when the configure is (still) held.
+    fn configure_held(&mut self, id: &str, now: Millis) -> bool {
+        let Some(d) = self.devices.get(id).filter(|d| d.configure.held) else {
+            return false;
+        };
+        let waiting = d
+            .configure
+            .started
+            .is_some_and(|s| now < s + crate::hub::DEFINITION_WAIT_MS);
+        if waiting && self.definition_awaited(id, now) {
+            return true;
+        }
+        if let Some(c) = self.devices.get_mut(id).and_then(|d| d.configure.if_set()) {
+            c.held = false;
+            c.started = Some(now);
+        }
+        false
+    }
+
+    /// The interview's configure is over (its ops drained, or
+    /// [`crate::hub::CONFIGURE_DEADLINE_MS`] passed): the interview is
+    /// done. Ops that failed (`configure_failed`) or are still queued go on
+    /// in the background.
+    pub(crate) fn finish_interview(&mut self, id: &str, now: Millis) {
+        let Some(d) = self.devices.get_mut(id) else {
+            return;
+        };
+        if d.interview != InterviewStep::Configure {
+            return;
+        }
+        d.interview = InterviewStep::Done;
+        // An imported device configured again: verified.
+        d.imported = 0;
+        let failed = d.k().configure_done.values().any(|ok| !*ok);
+        if let Some(c) = d.configure.if_set() {
+            c.started = None;
+            // The ops the interview's one pass left failed are retried
+            // after their backoff (a retry of the enrollment during the
+            // interview took the timer).
+            if failed && c.retry_at.is_none() {
+                c.retry_at = Stamp::at(now + c.backoff_s.max(60) * 1000);
+            }
+        }
+        if !d.interview_partial {
+            self.note_interview_start(id, true);
+        }
+        self.emit(HubEvent::InterviewProgress {
+            device: id.to_string(),
+            step: "done".into(),
+        });
+        self.emit(HubEvent::DeviceUpdated(id.to_string()));
     }
 
     /// `devices/reconfigure`: forgets all results and runs everything.
@@ -837,6 +965,15 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Rebuilds the op list and queues what has not succeeded yet.
     pub(crate) fn redo_configure(&mut self, id: &str, now: Millis) {
+        self.rebuild_configure(id, now, false);
+    }
+
+    /// [`Self::redo_configure`]; `ias_now`: a failed IAS enrollment op is
+    /// queued again at once (its one immediate retry, [`Self::configure_done`]).
+    fn rebuild_configure(&mut self, id: &str, now: Millis, ias_now: bool) {
+        if self.configure_held(id, now) {
+            return;
+        }
         let (coord, hub_ep, tz) = (
             self.cfg.coordinator_ieee,
             self.cfg.hub_endpoint,
@@ -900,36 +1037,15 @@ impl<T: ZigbeeTransport> Hub<T> {
             c.stale.retain(|k| !ops.iter().any(|o| o.key == *k));
             std::mem::take(&mut c.reports_changed)
         });
+        let in_plan = |k: &str| ops.iter().any(|o| o.key == k);
         if reports_changed {
             // Reporting settings changed: forget the results of superseded
             // Configure Reporting ops (so that going back re-sends the old
-            // one), drop them from the queue, and ignore the result of one
-            // already sent. An attribute that will be configured again
-            // learns anew whether the device refuses it.
-            let live = |k: &str| !k.starts_with("report:") || ops.iter().any(|o| o.key == k);
+            // one; their requests are dropped below). An attribute that
+            // will be configured again learns anew whether the device
+            // refuses it.
+            let live = |k: &str| !k.starts_with("report:") || in_plan(k);
             d.k_mut().configure_done.retain(|k, _| live(k));
-            d.configure.queue.retain(|o| live(&o.key));
-            let in_flight = d
-                .wait
-                .queue
-                .iter()
-                .map(|q| &q.purpose)
-                .chain(
-                    self.pending
-                        .values()
-                        .filter(|p| p.device == id)
-                        .map(|p| &p.purpose),
-                )
-                .filter_map(|p| match p {
-                    Purpose::Configure(k) if !live(k) => Some(k.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            for k in in_flight {
-                if !d.configure.stale.contains(&k) {
-                    d.configure.stale.push(k);
-                }
-            }
             let kn = d.know.get(&d.id);
             let done = &kn.configure_done;
             d.configure.unreportable.retain(|&(ep, c, a)| {
@@ -949,15 +1065,113 @@ impl<T: ZigbeeTransport> Hub<T> {
                 })
             });
         }
-        let queued: Vec<String> = d.configure.queue.iter().map(|o| o.key.clone()).collect();
+        // Ops the plan no longer has (superseded reporting, the generic
+        // plan's once the definition came): their failures are forgotten
+        // (and `configure_failed` with the last of them), queued ones are
+        // dropped, one parked for a sleepy device is not sent, and the
+        // result of one sent already is ignored.
+        if d.k()
+            .configure_done
+            .iter()
+            .any(|(k, ok)| !*ok && !in_plan(k))
+        {
+            d.k_mut().configure_done.retain(|k, ok| *ok || in_plan(k));
+            if d.k().configure_done.values().all(|ok| *ok)
+                && let Some(c) = d.cold.if_set()
+            {
+                c.warnings.retain(|w| w != "configure_failed");
+            }
+        }
+        // The op in flight is retired when it was parked or is pending (no
+        // retransmission, no re-parking; a late answer matches nothing);
+        // a group membership the NCP is still doing has its result ignored.
+        let obsolete = |p: &Purpose| matches!(p, Purpose::Configure(k) if !in_plan(k));
+        let mut retired = false;
+        if let Some(w) = d.wait.if_set() {
+            w.queue.retain(|q| {
+                retired |= obsolete(&q.purpose);
+                !obsolete(&q.purpose)
+            });
+        }
+        self.pending.retain(|_, p| {
+            let gone = p.device == id && obsolete(&p.purpose);
+            retired |= gone;
+            !gone
+        });
+        if let Some(c) = d.configure.if_set() {
+            c.queue.retain(|o| in_plan(&o.key));
+            c.in_flight &= !retired;
+        }
+        // What is queued, parked or sent already (a group membership too)
+        // is not queued again.
+        if let Some(c) = d.configure.if_set() {
+            c.deferred.retain(|(k, _)| in_plan(k));
+        }
+        let mut queued: Vec<String> = d.configure.queue.iter().map(|o| o.key.clone()).collect();
+        for p in d.wait.queue.iter().map(|q| &q.purpose).chain(
+            self.pending
+                .values()
+                .filter(|p| p.device == id)
+                .map(|p| &p.purpose),
+        ) {
+            if let Purpose::Configure(k) = p {
+                queued.push(k.clone());
+            }
+        }
+        for c in self.controls.values() {
+            if let Then::Configure { device, key } = &c.then
+                && device == id
+            {
+                if !in_plan(key) && !d.configure.stale.contains(key) {
+                    d.configure.stale.push(key.clone());
+                }
+                queued.push(key.clone());
+            }
+        }
         // IAS enrollment goes first, also when it is retried (a write the
         // sleeping zone never got) or redone (a zone that left): behind the
         // binds and reporting of a sleepy zone it would come minutes late,
-        // after the zone left the network again.
+        // after the zone left the network again. Those parked for its wake
+        // (not delivered yet) go again behind it.
+        let due = d.configure.retry_at.get().is_none_or(|t| now >= t);
+        let enrolls = ops.iter().any(|op| {
+            ias_enroll_key(&op.key)
+                && !queued.contains(&op.key)
+                && match d.k().configure_done.get(op.key.as_str()) {
+                    Some(ok) => !*ok && (ias_now || due),
+                    None => true,
+                }
+        });
+        let later = |p: &Purpose| matches!(p, Purpose::Configure(k) if !ias_enroll_key(k));
+        if enrolls && d.wait.queue.iter().any(|q| later(&q.purpose)) {
+            let q = std::mem::take(&mut d.wait.queue);
+            let c = &mut *d.configure;
+            for item in q {
+                match &item.purpose {
+                    Purpose::Configure(k) if !ias_enroll_key(k) => {
+                        queued.retain(|x| x != k);
+                        c.deferred.push((Sym::new(k), item.tries));
+                    }
+                    _ => d.wait.queue.push_back(item),
+                }
+            }
+            c.in_flight = false;
+        }
         let mut ias = Vec::new();
         for op in ops {
             let done = d.k().configure_done.get(op.key.as_str()).copied();
             if done == Some(true) || queued.contains(&op.key) {
+                continue;
+            }
+            // An op that failed is retried when its retry is due, not
+            // during the interview (one pass); the IAS enrollment also
+            // during the interview, and once at once (a zone not enrolled
+            // soon leaves).
+            let enroll = ias_enroll_key(&op.key);
+            if done == Some(false)
+                && !(enroll && (ias_now || due))
+                && (d.interview == InterviewStep::Configure || !due)
+            {
                 continue;
             }
             // Never sent (a failed one is retried).
@@ -973,6 +1187,26 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         for op in ias.into_iter().rev() {
             d.configure.queue.push_front(op);
+        }
+        // Those taken back go right after the enrollment ops, in their
+        // order.
+        if let Some(c) = d.configure.if_set().filter(|c| !c.deferred.is_empty()) {
+            let n = c
+                .queue
+                .iter()
+                .take_while(|o| ias_enroll_key(&o.key))
+                .count();
+            let mut back = Vec::new();
+            for (k, _) in &c.deferred {
+                if let Some(i) = c.queue.iter().position(|o| o.key == **k) {
+                    back.extend(c.queue.remove(i));
+                }
+            }
+            c.deferred
+                .retain(|(k, _)| back.iter().any(|o| o.key == **k));
+            for (j, op) in back.into_iter().enumerate() {
+                c.queue.insert(n + j, op);
+            }
         }
         configured(d);
         if let Some(t) = &d.resolution.tuya {
@@ -999,19 +1233,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 if let Some(c) = d.configure.if_set() {
                     c.queue = Default::default();
                 }
+                // A held configure has queued nothing yet.
+                let held = d.configure.held;
                 d.configure.tidy();
-                if d.interview == InterviewStep::Configure {
-                    d.interview = InterviewStep::Done;
-                    // An imported device configured again: verified.
-                    d.imported = 0;
-                    if !d.interview_partial {
-                        self.note_interview_start(id, true);
-                    }
-                    self.emit(HubEvent::InterviewProgress {
-                        device: id.to_string(),
-                        step: "done".into(),
-                    });
-                    self.emit(HubEvent::DeviceUpdated(id.to_string()));
+                if d.interview == InterviewStep::Configure && !held {
+                    self.finish_interview(id, now);
                 }
                 return;
             };
@@ -1019,6 +1245,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 continue;
             }
             d.configure.in_flight = true;
+            // One taken back behind the enrollment keeps its tries.
+            let replay = d.configure.if_set().and_then(|c| {
+                let i = c.deferred.iter().position(|(k, _)| **k == op.key)?;
+                Some((op.key.clone(), c.deferred.remove(i).1))
+            });
             let ieee = d.ieee().unwrap_or(0);
             let key = op.key.clone();
             let purpose = Purpose::Configure(key.clone());
@@ -1127,6 +1358,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.control(req, then, None, now);
                 }
             }
+            if let Some((k, n)) = replay {
+                self.keep_tries(id, &k, n);
+            }
             return;
         }
     }
@@ -1141,7 +1375,24 @@ impl<T: ZigbeeTransport> Hub<T> {
         now: Millis,
     ) {
         self.configure_result(id, key, ok, status, now);
-        self.pump_configure(id, now);
+        // A zone not enrolled soon leaves: its enrollment goes again first,
+        // at once the first time (a refusal fails it again at once: then
+        // when its retry is due).
+        let ias = ias_enroll_key(key);
+        let now_too = self
+            .devices
+            .get_mut(id)
+            .and_then(|d| d.configure.if_set())
+            .is_some_and(|c| {
+                let first = ias && !ok && !c.ias_retried;
+                c.ias_retried = (c.ias_retried || first) && !(ias && ok);
+                first
+            });
+        if now_too {
+            self.rebuild_configure(id, now, true);
+        } else {
+            self.pump_configure(id, now);
+        }
     }
 
     /// Records an op result ([`Self::configure_done`] without the next op:
@@ -1170,10 +1421,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                 (d.configure.backoff_s * 2).min(3600)
             };
             d.configure.backoff_s = b;
-            // A sleepy device's own requests wait for its wake; the hub
-            // endpoint's group joins (`group:`) back off like mains ones.
-            let wake = d.sleepy() && !key.starts_with("group:");
-            d.configure.retry_at = Stamp::at(if wake { now } else { now + b * 1000 });
+            // A sleepy device's too: its retry goes out at its first wake
+            // after that (not at every wake, for ops it never takes).
+            d.configure.retry_at = Stamp::at(now + b * 1000);
             if !d.cold.warnings.iter().any(|w| w == "configure_failed") {
                 d.cold.warnings.push("configure_failed".into());
             }

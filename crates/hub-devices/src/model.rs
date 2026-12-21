@@ -1387,6 +1387,19 @@ impl Definition {
         self.ext(zdef::defrsp::KEY).and_then(zdef::defrsp::decode)
     }
 
+    /// `x-configure` (extension key 68, 5.3): the ZCL attributes
+    /// (`cluster/attribute`, hex) or clusters whose generic reporting and
+    /// binds the definition asks for, each followed by `,`;
+    /// `None` when absent or malformed (the whole generic layer is
+    /// configured).
+    #[inline(never)]
+    pub fn generic_configure(&self) -> Option<crate::intern::Sym> {
+        zdef::cbor::Reader::new(self.ext(zdef::keys::KEY_CONFIGURE)?)
+            .text()
+            .ok()
+            .map(crate::intern::Sym::new)
+    }
+
     /// `x-join-workarounds` (extension key 66) of the catalog's record
     /// [`zdef::joinrule::WORKAROUNDS_ID`]; empty when absent or malformed.
     pub fn join_workarounds(&self) -> Vec<zdef::joinrule::JoinRule> {

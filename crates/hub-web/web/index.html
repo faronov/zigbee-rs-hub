@@ -504,6 +504,7 @@ const eg=e=>e.category=="diagnostic"?4:e.category?3:e.platform=="event"?2:/senso
   apx(d)?el("span",{class:"badge",title:apx(d)},"approx."):"",
   d.removal?el("span",{class:"badge bad"},d.removal=="removing"?"removing…":"remove failed"):"",
   (d.warnings||[]).includes("not_saved")?el("span",{class:"badge bad",title:"Storage full: not saved, gone after a restart"},"not saved"):"",
+  d.interview=="complete"&&(d.warnings||[]).includes("configure_failed")?el("span",{class:"badge warn",title:"Some binds or reporting failed"},"configure partial"):"",
   el("span",{class:"badge "+(d.available?"ok":"bad")},d.available?"online":"offline")],
  // Under the title, on a line of its own.
  wkH=d=>d.interview!="complete"&&d.interview!="partial"&&d.sleepy?el("span",{class:"mut hint"},"P"+WK.slice(1)):"",

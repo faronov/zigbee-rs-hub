@@ -300,6 +300,28 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
+    /// The configure request `key` of `dev_id` just sent or parked: it
+    /// counts `tries` earlier sends (a request taken back and encoded anew,
+    /// [`crate::device::ConfigureState::deferred`]).
+    pub(crate) fn keep_tries(&mut self, dev_id: &str, key: &str, tries: u8) {
+        let ours =
+            |d: &str, p: &Purpose| d == dev_id && matches!(p, Purpose::Configure(k) if k == key);
+        if let Some(p) = self
+            .pending
+            .values_mut()
+            .find(|p| ours(&p.device, &p.purpose))
+        {
+            p.retries = tries;
+        } else if let Some(q) = self
+            .devices
+            .get_mut(dev_id)
+            .and_then(|d| d.wait.if_set())
+            .and_then(|w| w.queue.iter_mut().find(|q| ours(dev_id, &q.purpose)))
+        {
+            q.tries = tries;
+        }
+    }
+
     /// Parks a sleepy device's request that timed out or was not
     /// delivered until the device is next heard from (one more try
     /// counted), or fails it once it had its tries.

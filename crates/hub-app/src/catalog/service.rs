@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use base64::Engine as _;
 use hub_devices::api::ApiExtension;
 use hub_devices::bankcat::{StoreCatalog, fingerprint_keys};
-use hub_devices::device::{Device, InterviewStep, Millis, Refused};
+use hub_devices::device::{Device, Millis, Refused};
 use hub_devices::hub::{ApiError, Hub};
 use hub_devices::model::LayerSource;
 use hub_devices::transport::ZigbeeTransport;
@@ -280,11 +280,18 @@ fn shard_targets<'a, T: ZigbeeTransport>(
     version: u64,
 ) -> impl Iterator<Item = &'a Device> + 'a {
     hub.devices().filter(move |d| {
-        d.interview == InterviewStep::Done
-            && (d.ident().model_id().is_some() || d.ident().gp().is_some())
+        fetch_target(d)
             && (d.resolution.layers.iter().all(|l| matches!(l.source, LayerSource::Generic | LayerSource::Fetched))
                 || recheck(store, d, version))
     })
+}
+
+/// A device whose shards may be fetched: its fingerprint is complete
+/// (`fingerprint_ready`, from the configure on: the device is configured
+/// by its definition, so that comes first, and a device whose configure
+/// never finishes still gets it) and it has a model ID or a GP identity.
+pub(crate) fn fetch_target(d: &Device) -> bool {
+    d.interview.fingerprint_ready() && (d.ident().model_id().is_some() || d.ident().gp().is_some())
 }
 
 /// A device that ran into definitions this firmware cannot run (or, after
@@ -1294,6 +1301,9 @@ impl CatalogService {
     /// check when due ([`super::sync`]). Every tick.
     pub fn poll<T: ZigbeeTransport>(&mut self, hub: &mut Hub<T>, now: Millis) {
         self.now = now;
+        // What the engine's configure waits on (on demand, a manifest).
+        hub.catalog_on_demand =
+            (self.mode() == Mode::OnDemand && self.store.manifest.is_some()).then(|| manifest_version(&self.store));
         #[cfg(feature = "catalog-fetch")]
         super::sync::poll(self, hub, now);
         #[cfg(not(feature = "catalog-fetch"))]

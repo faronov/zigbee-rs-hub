@@ -447,6 +447,16 @@ pub enum InterviewStep {
     Done,
 }
 
+impl InterviewStep {
+    /// Whether the fingerprint is complete: the descriptors, Basic and the
+    /// self-description are read (the step is `Configure` or later). From
+    /// then on the device's catalog definition can be looked up and
+    /// fetched; its configure waits for it (5.3, 9.3).
+    pub fn fingerprint_ready(self) -> bool {
+        matches!(self, InterviewStep::Configure | InterviewStep::Done)
+    }
+}
+
 /// Per-entity runtime state: 24 B on a 32-bit hub. The own value takes 8
 /// bytes ([`EntityState::value`]: a float, an integer of up to 48 bits, a
 /// boolean or nothing; any other in [`StateMore`]). The two times and the
@@ -1068,6 +1078,25 @@ pub struct ConfigureState {
     /// key, dropped when the key is current again): their results are not
     /// recorded.
     pub stale: Vec<String>,
+    /// The configure of the interview waits for the device's catalog
+    /// definition (on demand, 5.3; [`crate::hub::DEFINITION_WAIT_MS`] after
+    /// `started` at most): it is fetched first, then the device is
+    /// configured by it.
+    pub held: bool,
+    /// When the configure of the interview started (or its wait for the
+    /// definition ended): it finishes the interview by
+    /// [`crate::hub::CONFIGURE_DEADLINE_MS`] at the latest.
+    pub started: Option<Millis>,
+    /// A failed IAS enrollment op was queued again at once since the last
+    /// enrollment success or configure start: further retries wait for
+    /// their backoff.
+    pub ias_retried: bool,
+    /// Configure ops whose requests were parked for a sleepy zone's wake
+    /// and taken back when its enrollment went again, with the times they
+    /// were sent: queued again right after the enrollment ops (in this
+    /// order), and encoded anew when sent (a fresh TSN, the current
+    /// coordinator), their tries kept.
+    pub deferred: Vec<(crate::intern::Sym, u8)>,
 }
 
 impl ColdData for ConfigureState {
@@ -1081,6 +1110,10 @@ impl ColdData for ConfigureState {
             && self.poll_at.is_empty()
             && !self.reports_changed
             && self.stale.is_empty()
+            && !self.held
+            && !self.ias_retried
+            && self.deferred.is_empty()
+            && self.started.is_none()
     }
 }
 

@@ -795,6 +795,10 @@ fn measure(backend: &str) -> Measured {
     let summary = |l: Vec<J>| {
         l.iter().map(|d| format!("{} {} {} {}", d["id"], d["model"], d["interview"], d["definition"])).collect::<Vec<_>>().join("\n")
     };
+    // Nothing is fetched before the interviews are done (the baseline's
+    // flow): their configure waits out its wait for the definitions
+    // (`hub_devices::hub::DEFINITION_WAIT_MS`, a sleepy device's while it
+    // is awake) and configures them generically first.
     wait_for("interviews", || list().iter().filter(|d| d["interview"] == "complete").count() == usize::from(N), || summary(list()));
     let mut api = api.into_inner();
     let close = api.call(&app, json!({"type": "network/permit_join", "duration_s": 0}));

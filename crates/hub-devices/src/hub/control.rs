@@ -22,7 +22,7 @@ const MAX_EARLY: usize = 4;
 
 /// A control request in flight.
 pub(crate) struct Control {
-    then: Then,
+    pub(crate) then: Then,
     /// The API answer it decides.
     answer: Option<AnswerTo>,
 }

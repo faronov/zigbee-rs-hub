@@ -119,28 +119,36 @@ fn ce(x: zdef::cbor::CborError) -> String {
 /// they are, so the catalog form leaves them inline (spec 8.4).
 const TEMPLATE_PARAMS: [u8; 2] = [0x18, 158];
 
-/// Visits text strings (not map keys, not template params) in an encoded
-/// item.
-fn walk_texts(r: &mut Reader<'_>, f: &mut dyn FnMut(&str)) -> Result<(), String> {
+/// A top-level extension key (64–127): its value is kept as it is, as hubs
+/// that do not know the key keep it (`x-configure`'s generic keys stay text,
+/// not shared references).
+fn top_extension(k: &[u8]) -> bool {
+    matches!(k, [0x18, n] if (64..=127).contains(n))
+}
+
+/// Visits text strings (not map keys, not template params, not top-level
+/// extensions) in an encoded item.
+fn walk_texts(r: &mut Reader<'_>, f: &mut dyn FnMut(&str), top: bool) -> Result<(), String> {
     match r.peek().map_err(ce)? {
         Head::Text(_) => f(r.text().map_err(ce)?),
         Head::Array(_) => {
             for _ in 0..r.array().map_err(ce)? {
-                walk_texts(r, f)?;
+                walk_texts(r, f, false)?;
             }
         }
         Head::Map(_) => {
             for _ in 0..r.map().map_err(ce)? {
-                if r.skip().map_err(ce)? == TEMPLATE_PARAMS {
+                let k = r.skip().map_err(ce)?;
+                if k == TEMPLATE_PARAMS || (top && top_extension(k)) {
                     r.skip().map_err(ce)?;
                     continue;
                 }
-                walk_texts(r, f)?;
+                walk_texts(r, f, false)?;
             }
         }
         Head::Tag(_) => {
             r.head().map_err(ce)?;
-            walk_texts(r, f)?;
+            walk_texts(r, f, false)?;
         }
         _ => {
             r.skip().map_err(ce)?;
@@ -178,6 +186,7 @@ fn to_catalog_form(
     r: &mut Reader<'_>,
     w: &mut Writer,
     table: &HashMap<String, usize>,
+    top: bool,
 ) -> Result<(), String> {
     match r.peek().map_err(ce)? {
         Head::Text(_) => {
@@ -198,7 +207,7 @@ fn to_catalog_form(
             let n = r.array().map_err(ce)?;
             w.array(n);
             for _ in 0..n {
-                to_catalog_form(r, w, table)?;
+                to_catalog_form(r, w, table, false)?;
             }
         }
         Head::Map(_) => {
@@ -207,17 +216,17 @@ fn to_catalog_form(
             for _ in 0..n {
                 let k = r.skip().map_err(ce)?;
                 w.raw(k);
-                if k == TEMPLATE_PARAMS {
+                if k == TEMPLATE_PARAMS || (top && top_extension(k)) {
                     w.raw(r.skip().map_err(ce)?);
                     continue;
                 }
-                to_catalog_form(r, w, table)?;
+                to_catalog_form(r, w, table, false)?;
             }
         }
         Head::Tag(t) => {
             r.head().map_err(ce)?;
             w.tag(t);
-            to_catalog_form(r, w, table)?;
+            to_catalog_form(r, w, table, false)?;
         }
         _ => {
             let item = r.skip().map_err(ce)?;
@@ -347,11 +356,15 @@ pub fn build_bank(items: &[&Item], params: &BankParams) -> Result<BuiltBank, Str
     let mut count: HashMap<String, usize> = HashMap::new();
     for b in &forms {
         let mut seen: Vec<String> = Vec::new();
-        walk_texts(&mut Reader::new(b), &mut |s| {
-            if !seen.iter().any(|x| x == s) {
-                seen.push(s.to_string());
-            }
-        })?;
+        walk_texts(
+            &mut Reader::new(b),
+            &mut |s| {
+                if !seen.iter().any(|x| x == s) {
+                    seen.push(s.to_string());
+                }
+            },
+            true,
+        )?;
         for s in seen {
             *count.entry(s).or_default() += 1;
         }
@@ -396,7 +409,7 @@ pub fn build_bank(items: &[&Item], params: &BankParams) -> Result<BuiltBank, Str
     let mut catalog_total = 0;
     for (it, b) in items.iter().zip(&forms) {
         let mut w = Writer::new();
-        to_catalog_form(&mut Reader::new(b), &mut w, &table)?;
+        to_catalog_form(&mut Reader::new(b), &mut w, &table, true)?;
         let cf = w.into_vec();
         catalog_total += cf.len();
         if cf.len() > BLOCK_ITEM_MAX {
