@@ -27,7 +27,7 @@ step_s32c1i() {
 
 step_stacks() {
   tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-zbbp psram
-  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-zbbp
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-zbbp target-safeboot-zbbp/xtensa-esp32-espidf/release/zrh-safeboot
 }
 
 # PSRAM support on the board's pins (GPIO18/GPIO5), chip revision 3, no TLS, 4 MB, a bootloader

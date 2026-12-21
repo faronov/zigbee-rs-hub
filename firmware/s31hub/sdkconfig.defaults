@@ -86,6 +86,7 @@ CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
 # component; docs/crash-reports.md): no option. esp-idf-sys builds
 # ESP-IDF, and the component with it, again only when one of the image's
 # sdkconfig defaults files changes (or in a clean target).
+
 # mbedTLS allocates from PSRAM first (zrh_espapp::alloc::init).
 CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC=y
 

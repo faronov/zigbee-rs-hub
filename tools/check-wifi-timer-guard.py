@@ -6,7 +6,7 @@ functions, and the wrappers are in the same section as those (IRAM).
 `--wrap` only redirects calls between object files; without the component
 the link succeeds and the guard is silently gone.
 
-    tools/check-wifi-timer-guard.py <objdump> <elf>
+    tools/check-wifi-timer-guard.py <objdump> <elf>...
 """
 
 from __future__ import annotations
@@ -62,16 +62,21 @@ def check(listing: str) -> list[str]:
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         sys.exit(__doc__)
-    objdump, elf = sys.argv[1:]
-    listing = subprocess.run([objdump, "-d", elf], check=True, capture_output=True, text=True).stdout
-    problems = check(listing)
-    for p in problems:
-        print(p)
-    if problems:
+    objdump, *elfs = sys.argv[1:]
+    failed = False
+    for elf in elfs:
+        listing = subprocess.run([objdump, "-d", elf], check=True, capture_output=True, text=True).stdout
+        problems = check(listing)
+        for p in problems:
+            print(f"{elf}: {p}")
+        if problems:
+            failed = True
+        else:
+            print(f"{elf}: the Wi-Fi driver's timers are armed through the guard")
+    if failed:
         sys.exit(1)
-    print(f"{elf}: the Wi-Fi driver's timers are armed through the guard")
 
 
 if __name__ == "__main__":

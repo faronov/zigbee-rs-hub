@@ -19,8 +19,13 @@
  * by the driver, or never set up) has no callback to set it up with.
  *
  * In IRAM as the functions it wraps: the driver may arm a timer from its
- * interrupt or with the flash caches off. Then only ROM printing is safe;
- * otherwise the warning goes through ESP-IDF's log (the hub's kept log).
+ * interrupt, in a critical section or with the flash caches off. Then only
+ * ROM printing is safe; otherwise the warning goes through ESP-IDF's log
+ * (the hub's kept log).
+ *
+ * The network thread reconnects the station after a skip
+ * (zrh_wifi_timer_skips): the timer the driver did not get may be the one
+ * that notices a lost access point. Never from here (the driver's task).
  */
 
 #ifdef WIFI_TIMER_GUARD_HOST_TEST
@@ -65,9 +70,12 @@ static GUARD_IRAM_ATTR bool armable(ETSTimer *ptimer, uint32_t time, bool us)
     }
     uint32_t n = s_skipped + 1;
     s_skipped = n;
-    /* The 1st, 2nd, 4th, 8th, ...: a burst cannot flood the log. */
+    /* The 1st, 2nd, 4th, 8th, ...: a burst cannot flood the log. ESP-IDF's
+     * log takes locks (newlib's stdout among them): only from a task that
+     * may block, outside a critical section (xPortCanYield) and with the
+     * flash caches on; else ROM printing. */
     if ((n & (n - 1)) == 0) {
-        if (xPortInIsrContext() || !spi_flash_cache_enabled()) {
+        if (xPortInIsrContext() || !xPortCanYield() || !spi_flash_cache_enabled()) {
             ESP_DRAM_LOGW(DRAM_STR("wifi_timer_guard"), "Wi-Fi driver armed a timer not set up (%p, %" PRIu32 " %s): not armed (%" PRIu32 " since boot)",
                           ptimer, time, us ? DRAM_STR("us") : DRAM_STR("ms"), n);
         } else {

@@ -69,6 +69,7 @@ step_check_size() {
   TARGET_DIR=target-safeboot CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-lite.bin zrh-safeboot
   # Its static DRAM, taken from the heap its online install runs on.
   tools/check-safeboot-ram.sh target-safeboot/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-lite
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target-safeboot/xtensa-esp32-espidf/release/zrh-safeboot
   sb=$(fsize target/zrh-safeboot-lite.bin)
   echo "zrh-safeboot (lite): $sb bytes of 917504 ($((917504 - sb)) free)"
   for v in zrh-lite zrh-lite-znp; do
@@ -149,6 +150,7 @@ step_check_size_tipoe() {
   esptool --chip esp32 image-info target/zrh-tipoe-app.bin | grep -q "App version: zrh-tipoe-[0-9]"
   TARGET_DIR=target-safeboot-tipoe CHIP=esp32 FLASH_SIZE=4MB FLASH_FREQ=40m MAX_APP_BYTES=917504 tools/make-app-image.sh release target/zrh-safeboot-tipoe.bin zrh-safeboot
   tools/check-safeboot-ram.sh target-safeboot-tipoe/xtensa-esp32-espidf/release/zrh-safeboot zrh-safeboot-tipoe
+  tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target-safeboot-tipoe/xtensa-esp32-espidf/release/zrh-safeboot
   mkdir -p target/size
   PATH="$tools:$PATH" NM=xtensa-esp32-elf-nm CPPFILT=xtensa-esp32-elf-c++filt \
     python3 tools/size-report.py --top 60 "$elf" \

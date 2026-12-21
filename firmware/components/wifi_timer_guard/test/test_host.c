@@ -7,6 +7,7 @@
 #include "host_shim.h"
 
 bool host_in_isr;
+bool host_critical;
 bool host_cache_enabled = true;
 int host_logs;
 int host_dram_logs;
@@ -73,6 +74,15 @@ int main(void)
     host_cache_enabled = true;
     CHECK(zrh_wifi_timer_skips() == 16);
     CHECK(host_logs == 3 && host_dram_logs == 2);
+
+    /* In a critical section (interrupts masked, a task): ROM printing too. */
+    host_critical = true;
+    for (int i = 17; i <= 32; i++) {
+        __wrap_ets_timer_arm(&zeroed, 100, false);
+    }
+    host_critical = false;
+    CHECK(zrh_wifi_timer_skips() == 32);
+    CHECK(host_logs == 3 && host_dram_logs == 3);
 
     /* A set-up timer is still armed after skips. */
     __wrap_ets_timer_arm(&set_up, 10, false);

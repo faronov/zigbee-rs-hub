@@ -84,5 +84,11 @@ embuild = "0.33"
 [package.metadata.esp-idf-sys]
 esp_idf_sdkconfig_defaults = ["firmware/safeboot/sdkconfig.defaults"]
 
+# The Wi-Fi driver's legacy timers guarded (firmware/components/
+# wifi_timer_guard), as in the hub's images: the updater's online install
+# runs on Wi-Fi too.
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["../components/wifi_timer_guard"]
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32s3)", "cfg(esp32)", "cfg(esp_idf_esp_console_usb_serial_jtag)"] }

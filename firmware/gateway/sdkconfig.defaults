@@ -49,6 +49,7 @@ CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
 # component; docs/crash-reports.md): no option. esp-idf-sys builds
 # ESP-IDF, and the component with it, again only when one of the image's
 # sdkconfig defaults files changes (or in a clean target).
+
 # Sockets: the HTTP server's 7 (`hub_core::resources`) + its 3, the MQTT
 # client, SNTP and DNS, a remote radio's link and the probe of
 # `hub/radio/set` (`docs/remote-radio.md`), and headroom. Each costs 20 B

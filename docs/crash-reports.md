@@ -191,7 +191,8 @@ management frame from the access point, for a timer that was not set up.
 No ESP-IDF release names a fix for it (v5.5.7 has Wi-Fi driver fixes, none
 for this assert).
 
-Every image now links a guard (`firmware/components/wifi_timer_guard`):
+Every image and its updater (`zrh-safeboot`) now link a guard
+(`firmware/components/wifi_timer_guard`):
 the driver's calls to `ets_timer_arm` and `ets_timer_arm_us` go through
 it (the linker's `--wrap`; each image job checks the ELF with
 `tools/check-wifi-timer-guard.py`). A timer that is set up is armed as
@@ -201,10 +202,13 @@ creates), so it cannot be set up there. The log says
 `Wi-Fi driver armed a timer not set up (...): not armed (N since boot)`
 for the 1st, 2nd, 4th, 8th, … and `hub/system` `wifi.timer_skips` counts
 them since boot (absent while there are none). The driver goes on
-without that timer (which one, the closed driver does not say): a
-station that misses it is expected, at worst, to lose the link and
-reconnect, instead of the hub restarting. Please report a hub whose
-`timer_skips` grows, with its log.
+without that timer (which one, the closed driver does not say), and it
+may be the one that notices a lost access point: when the count grows
+while the station is connected, the network thread disconnects and
+connects it again (`wifi: the driver armed a timer not set up (N since
+boot): reconnecting`), as the restart did, instead of leaving the hub
+"connected" without a link. Please report a hub whose `timer_skips`
+grows, with its log.
 
 ## Cost
 

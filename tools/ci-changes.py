@@ -140,6 +140,7 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
 # embed zdefc's goldens, hub-update's build reads keys/).
 S31_INPUTS = (
     "firmware/s31hub/**", "firmware/espapp/**", "firmware/espupdate/**", "firmware/components/wifi_timer_guard/**",
+    "tools/check-wifi-timer-guard.py",
     *(f"crates/{c}/**" for c in ("hub-app", "hub-coord", "hub-core", "hub-devices", "hub-ezsp",
                                  "hub-ncp", "hub-store", "hub-update", "hub-vecmap", "hub-web",
                                  "zdef", "zdefc")),
