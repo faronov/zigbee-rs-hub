@@ -612,12 +612,17 @@ fn has_record(s: Option<ReportSpec>) -> bool {
 
 /// The resolved reporting an attribute gets without a user override:
 /// that of a definition op, else of the first entity value with a record
-/// (the one `build_ops` sends), with that entity and value.
+/// (the one `build_ops` sends: not a generic one `x-configure` leaves
+/// out), with that entity and value.
 fn inherited(d: &Device, key: AttrKey) -> (Option<ReportSpec>, Option<(&Entity, &ValueDef)>) {
     let owner = d.entities.iter().filter(|e| !e.orphaned).find_map(|e| {
         reportable(e)
             .into_iter()
-            .find(|r| (r.1, r.2, r.3, r.5) == key && has_record(r.6.report))
+            .find(|r| {
+                (r.1, r.2, r.3, r.5) == key
+                    && has_record(r.6.report)
+                    && crate::configure::x_listed(d, e, key.1, Some(key.2))
+            })
             .map(|r| (e, r.6))
     });
     let op = op_report(d, key);

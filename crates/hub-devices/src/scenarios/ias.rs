@@ -969,3 +969,46 @@ fn a_coordinator_change_rebinds_to_the_hub_at_the_next_frame() {
     assert_eq!((cie, enroll, reports), (1, 1, 0));
     assert!(binds > 0);
 }
+
+/// A transport that refuses every request while the zone's enrollment is
+/// configured: the enrollment is retried once at once (refused too), the
+/// configure goes on to its end instead of retrying it endlessly, and the
+/// enrollment goes again when its retry is due.
+#[test]
+fn a_refused_enrollment_is_retried_once_then_after_its_backoff() {
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    sim.devices.push(motion());
+    sim.join(&mut hub, MOTION, T0);
+    assert!(enrolled(&mut sim));
+    hub.transport.fail = Some(crate::transport::CoordError::Busy);
+    hub.reconfigure(ID, T0 + 1_000).unwrap();
+    let cie = crate::configure::ias_cie_key(1, HubConfig::default().coordinator_ieee);
+    let d = hub.device(ID).unwrap();
+    assert_eq!(d.k().configure_done.get(cie.as_str()), Some(&false));
+    assert!(d.configure.queue.is_empty() && !d.configure.in_flight);
+    let due = d.configure.retry_at.get().expect("a retry scheduled");
+    assert!(due > T0 + 1_000);
+    // Refused at once, the immediate retry too, then each other op once.
+    let ops = crate::configure::build_ops(
+        d,
+        HubConfig::default().coordinator_ieee,
+        HubConfig::default().hub_endpoint,
+        &crate::hub::DevEnv {
+            dev: d,
+            now: T0,
+            tz: 0,
+        },
+    )
+    .len();
+    assert!(
+        hub.transport.refused_at.len() <= ops + 2,
+        "{} refusals for {ops} ops",
+        hub.transport.refused_at.len()
+    );
+    hub.transport.fail = None;
+    sim.log.clear();
+    hub.tick(due);
+    wake(&mut hub, &mut sim, due + 1);
+    assert!(first(&sim, cie_write).is_some(), "the CIE write went again");
+}

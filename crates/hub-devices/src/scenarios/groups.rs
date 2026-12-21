@@ -718,6 +718,48 @@ fn configure_group_step_follows_the_membership_outcome() {
     assert_eq!(d.interview, InterviewStep::Done);
 }
 
+/// A rebuild of the plan while the group membership is outstanding (a
+/// reporting change, a new resolution) does not queue it again: when the
+/// NCP refuses it, no duplicate goes out before its retry is due.
+#[test]
+fn an_outstanding_group_step_is_not_queued_again() {
+    use crate::model::LayerSource;
+    use crate::testutil::yaml::load_definition;
+    use crate::transport::{CoordError, Request, Terminal};
+    let def = "zdef: 1\nid: test/gr1\nrevision: 1\nvendor: Test\nmodel: GR1\n\
+               match:\n  - {model: GR1}\nconfigure:\n  - group: {group: 0x0042}\n";
+    let mut cat = MemoryCatalog::default();
+    cat.insert(load_definition(def, LayerSource::Catalog).unwrap());
+    let mut hub = hub_with(&[]);
+    hub.set_catalog(Box::new(cat), T0);
+    hub.transport.manual = true;
+    let mut sim = Sim::default();
+    sim.devices.push(
+        SimDevice::new(REMOTE, 0x3001, LogicalType::Router, true, 0x1234)
+            .endpoint(1, 0x0104, 0x0820, &[0x0000], &[0x0006])
+            .basic("Test", "GR1", 0x01),
+    );
+    sim.join(&mut hub, REMOTE, T0);
+    let groups = |hub: &Hub<MockTransport>| {
+        hub.transport
+            .open
+            .iter()
+            .filter(|(_, r)| matches!(r, Request::Group { group: 0x0042, .. }))
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>()
+    };
+    let open = groups(&hub);
+    assert_eq!(open.len(), 1);
+    hub.redo_configure(IDR, T0 + 1_000);
+    hub.transport.open.retain(|(id, _)| *id != open[0]);
+    hub.on_outcome(
+        open[0],
+        Terminal::Refused(CoordError::Busy).into(),
+        T0 + 1_000,
+    );
+    assert!(groups(&hub).is_empty(), "a duplicate went out");
+}
+
 /// The `bindings_updated` events' pending states of the remote.
 fn pending_states(events: &[HubEvent]) -> Vec<String> {
     events

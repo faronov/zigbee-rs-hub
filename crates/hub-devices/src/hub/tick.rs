@@ -352,11 +352,18 @@ impl<T: ZigbeeTransport> Hub<T> {
         {
             self.finish_interview(id);
         }
-        // Configure retries (mains), once the interview's configure is over.
+        // Configure retries, once the interview's configure is over (a
+        // failed IAS enrollment also during it).
         let retry = self
             .devices
             .get(id)
-            .filter(|d| d.interview != InterviewStep::Configure)
+            .filter(|d| {
+                d.interview != InterviewStep::Configure
+                    || d.k()
+                        .configure_done
+                        .iter()
+                        .any(|(k, ok)| !*ok && crate::configure::ias_enroll_key(k))
+            })
             .and_then(|d| d.configure.retry_at.get())
             .is_some_and(|t| now >= t);
         if retry {

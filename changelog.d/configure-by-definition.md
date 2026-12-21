@@ -21,9 +21,14 @@
   ([docs/device-support.md 5.3](docs/device-support.md#53-configure-binds-reporting-enrollment-sleepy-devices)).
 - **A changed configure plan no longer leaves stale work behind**: ops the
   new plan does not have are dropped from the queue, a request parked for
-  a sleepy device is not sent at its wake, the result of one already sent
-  is ignored, and their failures (and `configure_failed`) are forgotten;
-  an op queued, parked or sent already is not queued twice.
+  a sleepy device is not sent at its wake, one already sent is retired
+  (not sent again at its timeout), and their failures (and
+  `configure_failed`) are forgotten; an op queued, parked, sent already or
+  in a group membership the NCP is doing is not queued twice. A failed IAS
+  enrollment goes again once at once, then when its retry is due (a
+  coordinator that refuses everything no longer loops). Clearing a
+  reporting setting for an attribute `x-configure` leaves out sends the
+  device's own default back.
 
 ### Changes
 

@@ -1087,6 +1087,10 @@ pub struct ConfigureState {
     /// definition ended): it finishes the interview by
     /// [`crate::hub::CONFIGURE_DEADLINE_MS`] at the latest.
     pub started: Option<Millis>,
+    /// A failed IAS enrollment op was queued again at once since the last
+    /// enrollment success or configure start: further retries wait for
+    /// their backoff.
+    pub ias_retried: bool,
 }
 
 impl ColdData for ConfigureState {
@@ -1101,6 +1105,7 @@ impl ColdData for ConfigureState {
             && !self.reports_changed
             && self.stale.is_empty()
             && !self.held
+            && !self.ias_retried
             && self.started.is_none()
     }
 }

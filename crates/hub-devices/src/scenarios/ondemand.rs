@@ -443,3 +443,72 @@ fn x_configure_keeps_a_users_reporting_setting() {
     sim.run(&mut hub, T0 + 3_000);
     assert_eq!(configured(&mut sim).1, vec![0x0402]);
 }
+
+/// The keys of the configure requests the hub waits for an answer to.
+fn pending_keys(hub: &Hub<MockTransport>) -> Vec<String> {
+    hub.pending
+        .values()
+        .filter_map(|p| match &p.purpose {
+            crate::hub::Purpose::Configure(k) => Some(k.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A definition that configures nothing arriving while a generic bind is
+/// outstanding: the bind is retired (not parked again at its timeout, not
+/// sent again), and the device's configure goes on.
+#[test]
+fn an_outstanding_obsolete_op_is_retired() {
+    let mut hub = hub_with(&[]);
+    hub.catalog_on_demand = ON_DEMAND;
+    let mut sim = Sim::default();
+    let mut dev = sensor();
+    dev.zdo_silent.insert(crate::zdo::cluster::BIND_REQ);
+    sim.devices.push(dev);
+    sim.join(&mut hub, SENSOR, T0);
+    let asleep = hub.device(ID).unwrap().awake_until;
+    let t = asleep - AWAKE_CONFIGURE_MS;
+    hub.tick(t);
+    sim.run(&mut hub, t);
+    let out = pending_keys(&hub);
+    assert!(out.iter().any(|k| k.starts_with("bind:")), "{out:?}");
+    hub.set_catalog(catalog("x-configure: []\n"), t + 1_000);
+    sim.run(&mut hub, t + 1_000);
+    assert!(pending_keys(&hub).is_empty(), "{:?}", pending_keys(&hub));
+    assert!(!hub.device(ID).unwrap().configure.in_flight);
+    // Past the request's timeout: nothing parked, nothing sent at the wake.
+    let before = bind_reqs(&sim, 0x0402) + bind_reqs(&sim, 0x0405) + bind_reqs(&sim, 0x0001);
+    hub.tick(t + 60_000);
+    assert!(parked(&hub).is_empty(), "{:?}", parked(&hub));
+    wake(&mut hub, &mut sim, t + 61_000);
+    let after = bind_reqs(&sim, 0x0402) + bind_reqs(&sim, 0x0405) + bind_reqs(&sim, 0x0001);
+    assert_eq!(after, before);
+    assert_eq!(hub.device(ID).unwrap().interview, InterviewStep::Done);
+}
+
+/// Clearing a reporting setting the user made for an attribute
+/// `x-configure` leaves out sends the device's own default back (min
+/// 0xFFFF, max 0): nothing else configures that attribute.
+#[test]
+fn clearing_a_users_setting_under_x_configure_reverts_it() {
+    let (mut hub, mut sim) = joined(ON_DEMAND);
+    hub.set_catalog(catalog("x-configure: []\n"), T0 + 2_000);
+    sim.run(&mut hub, T0 + 2_000);
+    let uid = format!("{ID}:1:temperature");
+    hub.set_entity_report(&uid, None, &serde_json::json!([60, 3600, 50]), T0 + 3_000)
+        .unwrap();
+    sim.run(&mut hub, T0 + 3_000);
+    hub.set_entity_report(&uid, None, &serde_json::Value::Null, T0 + 4_000)
+        .unwrap();
+    sim.run(&mut hub, T0 + 4_000);
+    let last = sim
+        .dev(SENSOR)
+        .reporting
+        .iter()
+        .rfind(|r| r.1 == 0x0402)
+        .unwrap()
+        .2
+        .clone();
+    assert_eq!((last.min, last.max), (0xFFFF, 0));
+}

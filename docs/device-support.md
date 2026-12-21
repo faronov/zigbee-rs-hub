@@ -985,8 +985,10 @@ awake — every message it sends extends the wait, up to the 60 s). The
 device is then configured generically, and again by its definition once
 that comes. Whenever the plan changes (a new definition, other
 reporting settings), the ops it no longer has are reconciled: queued ones
-are dropped, one parked for a sleepy device is not sent, the result of
-one sent already is ignored, and their failures are forgotten (with
+are dropped, one parked for a sleepy device is not sent, one sent
+already and still waiting for its answer is retired (not sent again at
+its timeout, its late answer ignored; a group membership the NCP is
+still doing has its result ignored), and their failures are forgotten (with
 `configure_failed` once none is left). While it waits, the interview's step stays `configure`. In
 full mode the bank resolves the device right after Basic: nothing waits.
 
@@ -1007,7 +1009,8 @@ layer is configured as above.
 
 **The interview's configure never stalls.** One pass: an op that fails
 during the interview is not sent again before the interview is done (the
-IAS enrollment excepted: it goes again first). The interview is done
+IAS enrollment excepted: it goes again first, once at once, then when its
+retry is due, also during the interview). The interview is done
 when its ops drained or 15 min after its configure started at the latest
 (ops a device never answers, a sleepy device that stays silent): the ops
 left go on in the background, a failed one when its retry is due (the
