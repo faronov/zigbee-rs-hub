@@ -220,6 +220,25 @@ class NotesTests(unittest.TestCase):
         # Not in the Thread BR board's table (no merged image).
         self.assertNotIn("zrh-s3-mg21", text[:text.index("## Egony S3-MG21")])
 
+    def test_the_s3mg21_usj_gets_its_own_part_with_its_usb_console(self):
+        usj = {"id": "s3-mg21-usj", "firmware": "zrh-s3-mg21-usj", "web_install": True, "usb_erase": True,
+               "radio": "an EmberZNet NCP (EZSP 8 to 18)", "files": {
+                   "full": entry("zrh-s3-mg21-usj-0.7.2-full.bin", 0),
+                   "app": entry("zrh-s3-mg21-usj-0.7.2-app.bin", 0xE0000),
+                   "bootloader": entry("zrh-s3-mg21-usj-0.7.2-bootloader.bin", 0x0),
+                   "partition_table": entry("zrh-s3-mg21-usj-0.7.2-partitions.bin", 0x8000),
+                   "otadata": entry("zrh-s3-mg21-usj-0.7.2-otadata.bin", 0xE000),
+                   "safeboot": entry("zrh-safeboot-0.2.1-s3mg21-usj.bin", 0x10000)}}
+        text = release_notes.notes({**MANIFEST, "boards": MANIFEST["boards"] + [usj]}, CHANGELOG, require=True)
+        part = text[text.index("## Egony S3-MG21 on a V5LAN rev1.1S"):]
+        part = part[:part.find("\n`tbr-bridge")]
+        self.assertIn("field-reported", part.splitlines()[0])
+        for name in ("docs/egony-s3-mg21.md#v5lan-rev11s-without-the-ch340c", "no CH340C", "USB-Serial-JTAG",
+                     "zrh-s3-mg21-usj-xxxx", "zrh-safeboot-0.2.1-s3mg21-usj.bin` (0x10000)",
+                     "zrh-s3-mg21-usj-0.7.2-app.bin` (0xE0000)", "write-flash 0x0 zrh-s3-mg21-usj-0.7.2-full.bin"):
+            self.assertIn(name, part)
+        self.assertNotIn("zrh-s3-mg21-usj", text[:text.index("## Egony S3-MG21 on a V5LAN rev1.1S")])
+
     def test_the_gw90_gets_its_own_part_with_its_16_mb_files(self):
         hmg = {"id": "hmg01-plus-znp", "firmware": "zrh-lite-znp", "edition": "lite", "radio": "z-stack", "files": {
             "full": entry("zrh-lite-znp-0.5.0-full.bin", 0), "app": entry("zrh-lite-znp-0.5.0-app.bin", 0xF0000),

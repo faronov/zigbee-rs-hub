@@ -14,12 +14,23 @@ linker = "ldproxy"
 # image, docs/crash-reports.md): about 53 KB of file names and location
 # records. A crash report's panic names no file:line then; its backtrace and
 # the release's ELF still locate it.
-rustflags = ["--cfg", "espidf_time64", "-Zunstable-options", "-Csymbol-mangling-version=legacy", "-Zlocation-detail=none"]
+# Derived Debug shallow (`-Zfmt-debug=shallow`, zrh-gw03 only: about
+# 15 KB): a `#[derive(Debug)]` value prints its type's or its variant's
+# name without its fields, in logs, console output and free-text error
+# messages (an error `Io(..)` reads `Io`). std is built with it too
+# (build-std): `Option`'s Debug prints `Some` alone. What is stored or sent
+# as data prints the same (the configure's keys, the API's raw values: their
+# types' Debug is written out: `ZclValue`, `ZclType`, `OptF64`, `DebugOpt`
+# for an `Option`); CI runs hub-devices', hub-ezsp's and hub-app's tests
+# built so, std included (hub-devices job).
+rustflags = ["--cfg", "espidf_time64", "-Zunstable-options", "-Csymbol-mangling-version=legacy", "-Zlocation-detail=none", "-Zfmt-debug=shallow"]
 
 [unstable]
 build-std = ["std", "panic_abort"]
 # No backtrace symbolisation (gimli/addr2line); panic messages stay.
-build-std-features = []
+# std's smaller implementations (`optimize_for_size`: core's formatting,
+# sorting and collections; about 1.1 KB here).
+build-std-features = ["optimize_for_size"]
 # Source paths without the build machine's prefixes (firmware/hub).
 trim-paths = true
 

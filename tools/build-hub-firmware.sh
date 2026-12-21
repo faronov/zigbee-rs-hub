@@ -38,7 +38,11 @@
 # safeboot-s3mg21` (not in `all`) builds the Egony S3-MG21's updater
 # (feature board-s3mg21, firmware/safeboot/sdkconfig.s3mg21: its console on
 # UART0) into target-safeboot-s3mg21/ (its app, zrh-s3-mg21, is a crate
-# build: firmware/s3mg21). `--layout safeboot-mp10` (not in `all`) builds the
+# build: firmware/s3mg21). `--layout safeboot-s3mg21-usj` (not in `all`)
+# builds its updater for the V5LAN rev1.1S (feature board-s3mg21-usj: no
+# CH340C, the console on USB-Serial-JTAG as the other S3 updaters') into
+# target-safeboot-s3mg21-usj/ (its app, zrh-s3-mg21-usj: firmware/s3mg21-usj).
+# `--layout safeboot-mp10` (not in `all`) builds the
 # SONOFF Dongle-MP10's updater (feature board-mp10: its CH390 Ethernet from
 # firmware/ch390, the console on USB-Serial-JTAG as the other S3 updaters')
 # into target-safeboot-mp10/ (its app, zrh-mp10, is a crate build:
@@ -51,7 +55,7 @@
 # has no `coredump` partition: no core dump writer), so ESP-IDF is built
 # twice per target dir: for the 8 MB images, then again (in place, the
 # Rust crates that do not use it kept) for the 4 MB ones.
-#   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|safeboot-teth|safeboot-tipoe|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21|safeboot-mp10] [--psram all|quad|octal] [cargo args]
+#   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|safeboot-teth|safeboot-tipoe|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21|safeboot-s3mg21-usj|safeboot-mp10] [--psram all|quad|octal] [cargo args]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 layout=all
@@ -68,14 +72,14 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --help)
-      echo "usage: $0 [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|safeboot-teth|safeboot-tipoe|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21|safeboot-mp10] [--psram all|quad|octal] [cargo args]"
+      echo "usage: $0 [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|safeboot-teth|safeboot-tipoe|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21|safeboot-s3mg21-usj|safeboot-mp10] [--psram all|quad|octal] [cargo args]"
       exit 0
       ;;
     --) shift; cargo_args+=("$@"); break ;;
     *) cargo_args+=("$1"); shift ;;
   esac
 done
-case "$layout" in all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|safeboot-teth|safeboot-tipoe|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21|safeboot-mp10) ;; *) echo "error: unknown layout: $layout" >&2; exit 2 ;; esac
+case "$layout" in all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|safeboot-teth|safeboot-tipoe|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21|safeboot-s3mg21-usj|safeboot-mp10) ;; *) echo "error: unknown layout: $layout" >&2; exit 2 ;; esac
 case "$psram_mode" in all|quad|octal) ;; *) echo "error: unknown PSRAM mode: $psram_mode" >&2; exit 2 ;; esac
 cd "$root/firmware/hub"
 elf=xtensa-esp32s3-espidf/release/tbr-hub
@@ -107,7 +111,7 @@ save_sdkconfig() {  # target dir, app-version prefix, name
 }
 for psram in quad octal; do
   if [ "$psram_mode" != all ] && [ "$psram_mode" != "$psram" ]; then continue; fi
-  case "$layout" in safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|safeboot-teth|safeboot-tipoe|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21|safeboot-mp10) break ;; esac
+  case "$layout" in safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|safeboot-teth|safeboot-tipoe|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21|safeboot-s3mg21-usj|safeboot-mp10) break ;; esac
   # The board fragment (flash and PSRAM settings, boards/generated/sdkconfig/ from the
   # Thread BR board's variants: RFC 0001) comes last; the quad 8 MB list is Cargo.toml's.
   sdk="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults"
@@ -208,6 +212,11 @@ if [ "$layout" = safeboot-s3mg21 ]; then
   ESP_IDF_SDKCONFIG_DEFAULTS="firmware/safeboot/sdkconfig.defaults;firmware/safeboot/sdkconfig.s3mg21" \
     CARGO_TARGET_DIR="$root/target-safeboot-s3mg21" cargo build --release --features board-s3mg21 ${cargo_args[@]+"${cargo_args[@]}"}
   save_sdkconfig "$root/target-safeboot-s3mg21" zrh-safeboot zrh-safeboot-s3mg21
+fi
+if [ "$layout" = safeboot-s3mg21-usj ]; then
+  cd "$root/firmware/safeboot"
+  env -u ESP_IDF_SDKCONFIG_DEFAULTS CARGO_TARGET_DIR="$root/target-safeboot-s3mg21-usj" cargo build --release --features board-s3mg21-usj ${cargo_args[@]+"${cargo_args[@]}"}
+  save_sdkconfig "$root/target-safeboot-s3mg21-usj" zrh-safeboot zrh-safeboot-s3mg21-usj
 fi
 if [ "$layout" = safeboot-mp10 ]; then
   cd "$root/firmware/safeboot"

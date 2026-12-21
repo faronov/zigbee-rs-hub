@@ -1,0 +1,45 @@
+#:schema ../schema/image.schema.json
+# zrh-s3-mg21-usj: zrh-s3-mg21 for the Egony S3-MG21 coordinator on a V5LAN
+# rev1.1S carrier, which has no CH340C: the same gateway firmware, EZSP
+# backend, 4 MB safeboot table and features, built with ESP-IDF's console on
+# the S3's USB-Serial-JTAG (the Super Mini's USB-C) instead of UART0
+# (firmware/s3mg21-usj: firmware/s3mg21's settings, then its own). Its own
+# bootloader (built with it) and its own updater (firmware/safeboot with
+# board-s3mg21-usj: the console and the upload on USB-Serial-JTAG, the
+# board id s3-mg21-usj). docs/egony-s3-mg21.md.
+#
+# tools/release-images.py takes its release values from
+# boards/generated/images.json (RFC 0001, PR 7).
+schema = 1
+id = "s3-mg21-usj"
+firmware = "zrh-s3-mg21-usj"
+board = "s3-mg21-usj"
+edition = "full"
+title = "Egony S3-MG21 coordinator, V5LAN rev1.1S without the CH340C (ESP32-S3FH4R2 Super Mini, 4 MB + 2 MB PSRAM, EFR32MG21; the console on the Super Mini's USB-C): zigbee-rs hub on EmberZNet (experimental)"
+radio = "an EmberZNet NCP (EZSP 8 to 18) on the E104's EFR32MG21 with hardware flow control (RTS/CTS) at 115 200 Bd, as Egony's firmware for the board; replaced from the hub's web UI through the radio's Gecko bootloader (docs/egony-s3-mg21.md)"
+features = ["ezsp", "mqtt", "mqtt-lite", "ota"]
+experimental = true
+hardware_status = "field-reported (0.7.x): a tester's V5LAN rev1.1S runs the hub with this build's console on USB-Serial-JTAG (an equivalent build: zrh-s3-mg21 with that console); no full checklist"
+web_install = true
+usb_erase = true
+connect = "The Super Mini's own USB-C port: the ESP32-S3's USB-Serial-JTAG (\"USB JTAG/serial debug unit\"); the V5LAN rev1.1S's USB-C is power only. esptool's reset reaches the ROM loader through it; if the port does not show up (another firmware turned it off), hold the Super Mini's BOOT button while you press its RESET button, then connect."
+note = "Experimental, field-reported (docs/egony-s3-mg21.md): zrh-s3-mg21 for the Egony S3-MG21 coordinator on a V5LAN rev1.1S carrier, which has no CH340C: the console, the logs and the USB install on the Super Mini's USB-C (the S3's USB-Serial-JTAG) instead of UART0; the hub on its ESP32-S3FH4R2 (4 MB flash, 2 MB quad PSRAM, Wi-Fi only) with the carrier's EFR32MG21 (Ebyte E104) on the EZSP backend. Safeboot layout: the updater (832 KiB), one 2 944 KiB app slot, 256 KiB hubdata (the catalog on demand only); updates through the updater (no TLS in the hub). The MQTT bridge on its own client; the Zigbee device OTA server for images a client streams; the radio's firmware replaced through its Gecko bootloader from the web UI. Radio: an EmberZNet NCP (EZSP 8 to 18) on the E104's EFR32MG21 with hardware flow control (RTS/CTS) at 115 200 Bd, as Egony's firmware for the board; replaced from the hub's web UI through the radio's Gecko bootloader (docs/egony-s3-mg21.md)."
+
+[build]
+crate = "firmware/s3mg21-usj"
+target_dir = "target-s3mg21-usj"
+sdkconfig = [
+  "firmware/gateway/sdkconfig.defaults",
+  "firmware/s3mg21/sdkconfig.defaults",
+  "firmware/s3mg21-usj/sdkconfig.defaults",
+]
+csv = "firmware/hub/partitions-4mb.csv"
+app_partition = "app"
+
+[updater]
+crate = "firmware/safeboot"
+build = "safeboot-s3mg21-usj"
+features = ["board-s3mg21-usj"]
+target_dir = "target-safeboot-s3mg21-usj"
+partition = "safeboot"
+suffix = "s3mg21-usj"

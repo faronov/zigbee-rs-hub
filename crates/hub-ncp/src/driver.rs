@@ -254,6 +254,9 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            // The code in full whatever the build's derived Debug (zrh-gw03's
+            // `-Zfmt-debug=shallow` prints a variant's name alone).
+            Self::Status(Status::Other(b)) => write!(f, "NCP status Other({b})"),
             Self::Status(s) => write!(f, "NCP status {s:?}"),
             Self::LinkReset => f.write_str("link reset, outcome unknown"),
             Self::Rejected(r) => write!(f, "frame rejected (reason {r})"),

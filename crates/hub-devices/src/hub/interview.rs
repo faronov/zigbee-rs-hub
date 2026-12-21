@@ -149,6 +149,10 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.redo_configure(&id, now);
             }
             self.on_rejoin(&id, now);
+            // Joined again without a leave the hub saw: reset, or restored
+            // by an NCP that lost it? What it holds is checked.
+            #[cfg(not(feature = "no-config-recheck"))]
+            self.recheck_configure(&id, true, now);
             // Awake: what waits for it goes out (to its new address).
             self.flush_queue(&id, now);
             return;
@@ -560,6 +564,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.updated(&did);
                 if !self.authorized(&did, now) {
                     self.on_rejoin(&did, now);
+                    #[cfg(not(feature = "no-config-recheck"))]
+                    self.recheck_configure(&did, true, now);
                 }
                 self.flush_queue(&did, now);
             } else {

@@ -447,7 +447,7 @@ Max, ZB-GW03, хаб на Linux) с тем же стиком поднимают�
 удаление — `devices/remove`.
 
 ## Бэкап и восстановление
-<!-- source: #backup-and-restore sha256:4d998b8a95fd -->
+<!-- source: #backup-and-restore sha256:e93f50e784e3 -->
 
 Хаб пишет и читает Open Coordinator Backup (OCB) в форме bellows
 (zigpy/ZHA) и адаптера ember zigbee-herdsman (Z2M), поэтому сеть
@@ -465,7 +465,7 @@ Max, ZB-GW03, хаб на Linux) с тем же стиком поднимают�
 | `stack_specific.ezsp.hashed_tclk` | `exportKey` (ключ TC), если TC использует хешированные ключи |
 | `metadata.internal.network.tc_link_key`, `tc_address` | `ZigBeeAlliance09`, `getValue(APS_FRAME_COUNTER)` (без него при восстановлении добавляется 2²⁰) |
 | `metadata.internal.ezspVersion` | согласованная версия EZSP (нужна адаптеру ember Z2M) |
-| `devices[]` с `is_child` | таблица детей (`getChildData`) |
+| `devices[]` с `is_child` | таблица детей (`getChildData`); реестр хаба дополняет то, чего нет у NCP: свои устройства, короткий адрес, если NCP его не знает, и, если координатор — единственный возможный родитель (в реестре и экспорте нет роутеров и устройств неизвестного типа), спящие конечные устройства (RxOnWhenIdle сброшен в node descriptor) как его дети: в таблице детей EmberZNet может не оказаться спящего устройства, которое продолжает её опрашивать (issue #376). Конечное устройство с постоянно включённым приёмником (или неизвестно, спит ли оно) ребёнком не становится: восстановленный ребёнок считается rx-off |
 | `devices[].link_key` | таблица ключей (`exportLinkKeyByIndex`; с хешированными ключами обычно пуста) |
 
 Без ключей бэкап помечается неполным и не может быть восстановлен.

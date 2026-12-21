@@ -283,7 +283,15 @@ pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, 
             .filter(|_| net.status().and_then(|s| s.caps).is_some_and(|c| c.backend == BackendKind::Ezsp))
             .map(|n| n.protocol.0),
         znp_version: net.status().and_then(|s| s.caps).filter(|c| c.backend == BackendKind::Znp).map(|_| 1),
-        host_devices: known.iter().map(|k| (k.ieee.to_le_bytes(), k.nwk)).collect(),
+        host_devices: known
+            .iter()
+            .map(|k| ocb::HostDevice {
+                ieee: k.ieee.to_le_bytes(),
+                nwk: k.nwk,
+                end_device: (k.router || k.end_device).then_some(k.end_device),
+                rx_on: k.rx_on,
+            })
+            .collect(),
         // The hub's groups as stored (device-support 14.9).
         groups: kv::with(kv, |s| {
             let v: Vec<String> = kv::records(s, hub_devices::hub::zgroups::GROUP_KEY)
@@ -304,7 +312,10 @@ pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, 
     let end = frame.len();
     frame.try_reserve(1).map_err(|_| oom())?;
     frame.push('}');
-    info!("admin: backup taken ({} devices, {} link keys, complete {})", summary.devices, summary.link_keys, summary.complete);
+    info!(
+        "admin: backup taken ({} devices, {} link keys, {} end devices made the coordinator's children, complete {})",
+        summary.devices, summary.link_keys, summary.adopted, summary.complete
+    );
     let mut b = Backup { frame, file: start..end, ext_pan_id, summary, stored: false, kept: "" };
     if b.summary.complete {
         // A kept backup of another network (registry foreign) stays; one

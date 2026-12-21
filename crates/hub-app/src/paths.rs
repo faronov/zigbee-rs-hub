@@ -737,7 +737,7 @@ mod tests {
             t.route_record_at(nwk, &[r1, r2], u32::from(n));
             t.frame_at(&ind(nwk, Some(r2), 150, -70), u32::from(n));
             let ieee = 0x00158d0001000000 | u64::from(n);
-            known.push(Known { ieee, nwk: Some(nwk), id: format!("zb:{ieee:016x}"), name: Some(format!("Living room radiator thermostat {n}")), router: true, end_device: false });
+            known.push(Known { ieee, nwk: Some(nwk), id: format!("zb:{ieee:016x}"), name: Some(format!("Living room radiator thermostat {n}")), router: true, end_device: false, rx_on: Some(true) });
         }
         let reply = |s: Snapshot, limit| -> J { serde_json::from_str(&s.reply(7, &known, Some([1; 8]), 1.0, &["note"], limit).unwrap()).unwrap() };
         let full = t.snapshot_at(300);

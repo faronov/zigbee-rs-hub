@@ -26,6 +26,12 @@ pub struct SimDevice {
     pub attrs: BTreeMap<(u8, u16, u16, Option<u16>), TypedValue>,
     /// Attributes that refuse Configure Reporting.
     pub unreportable: BTreeSet<(u16, u16)>,
+    /// Attributes whose Configure Reporting fails with INVALID_VALUE
+    /// (then read as not configured: NOT_FOUND).
+    pub invalid_reporting: BTreeSet<(u16, u16)>,
+    /// The largest maximum interval the device keeps: a larger one is
+    /// kept as this (a device that clamps it to its limit).
+    pub max_interval: Option<u16>,
     /// Received cluster commands `(ep, cluster, cmd, mfr, payload)`.
     pub commands: Vec<(u8, u16, u8, Option<u16>, Vec<u8>)>,
     /// Bind requests `(ep, cluster)`.
@@ -93,6 +99,8 @@ impl SimDevice {
             endpoints: Vec::new(),
             attrs: BTreeMap::new(),
             unreportable: BTreeSet::new(),
+            invalid_reporting: BTreeSet::new(),
+            max_interval: None,
             commands: Vec::new(),
             binds: Vec::new(),
             reporting: Vec::new(),
@@ -418,6 +426,8 @@ impl SimDevice {
                 for c in zf::parse_configure_reporting(&f.payload).unwrap_or_default() {
                     if self.unreportable.contains(&(req.cluster, c.attr)) {
                         fails.push((Status::UNREPORTABLE_ATTRIBUTE, c.attr));
+                    } else if self.invalid_reporting.contains(&(req.cluster, c.attr)) {
+                        fails.push((Status::INVALID_VALUE, c.attr));
                     } else {
                         self.reporting.push((ep, req.cluster, c));
                     }
@@ -428,7 +438,10 @@ impl SimDevice {
                     zf::configure_reporting_rsp(&fails),
                 ))
             }
-            // Read Reporting Configuration: the last configuration received.
+            // Read Reporting Configuration: the last configuration received,
+            // its maximum interval clamped to `max_interval`. None after a
+            // stop (maximum 0xFFFF) or a return to the default (minimum
+            // 0xFFFF, maximum 0; this device has none): ZCL r8 2.5.7.1.6.
             (FrameType::Global, global::READ_REPORTING_CONFIG) => {
                 let recs: Vec<zf::ReportingRecord> = zf::parse_read_reporting_config(&f.payload)
                     .unwrap_or_default()
@@ -437,7 +450,12 @@ impl SimDevice {
                         let last = self
                             .reporting
                             .iter()
-                            .rfind(|(e, c, r)| *e == ep && *c == req.cluster && r.attr == attr);
+                            .rfind(|(e, c, r)| *e == ep && *c == req.cluster && r.attr == attr)
+                            .filter(|(_, _, r)| r.max != 0xFFFF && !(r.min == 0xFFFF && r.max == 0))
+                            .map(|(e, c, r)| {
+                                let max = self.max_interval.map_or(r.max, |m| r.max.min(m));
+                                (*e, *c, zf::ReportingConfig { max, ..r.clone() })
+                            });
                         let status = if self.unreportable.contains(&(req.cluster, attr)) {
                             Status::UNREPORTABLE_ATTRIBUTE
                         } else if last.is_some() {
@@ -450,9 +468,7 @@ impl SimDevice {
                         zf::ReportingRecord {
                             status,
                             attr,
-                            config: last
-                                .filter(|_| status == Status::SUCCESS)
-                                .map(|l| l.2.clone()),
+                            config: last.filter(|_| status == Status::SUCCESS).map(|l| l.2),
                         }
                     })
                     .collect();

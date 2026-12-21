@@ -56,6 +56,11 @@ CONFIG_MBEDTLS_PEM_PARSE_C=n
 CONFIG_MBEDTLS_PEM_WRITE_C=n
 CONFIG_MBEDTLS_X509_CRL_PARSE_C=n
 CONFIG_MBEDTLS_X509_CSR_PARSE_C=n
+# Nor mbedTLS's SHA-512 (WPA2-Personal and its PMF use SHA-1, SHA-256 and AES-CMAC;
+# the release signatures' Ed25519 has its own SHA-512 in Rust) or GCM (no
+# GCMP, no GMAC, no TLS): about 7 KB.
+CONFIG_MBEDTLS_SHA512_C=n
+CONFIG_MBEDTLS_GCM_C=n
 
 # lwIP: one browser, Home Assistant and a short request (3 server sockets,
 # the listener, SNTP and DNS).

@@ -2199,6 +2199,9 @@ struct World {
     now: Arc<AtomicU64>,
     /// Virtual milliseconds per real millisecond while the host waits.
     pace: Option<u64>,
+    /// Reads of the host that found nothing due and began to wait
+    /// ([`Sim::host_waits`]).
+    host_waits: u64,
     ncp: SimNcp,
     to_ncp: Pipe,
     to_host: Pipe,
@@ -2298,6 +2301,7 @@ impl Sim {
         let world = World {
             now: now.clone(),
             pace: None,
+            host_waits: 0,
             ncp: SimNcp::new(cfg),
             to_ncp: Pipe::new(faults),
             to_host: Pipe::new(Faults {
@@ -2393,6 +2397,15 @@ impl Sim {
         lock(&self.world).now()
     }
 
+    /// How many of the host's reads found nothing due and began to wait
+    /// for input on the paced clock ([`Sim::set_pace`]). A test that moves
+    /// the clock itself ([`Sim::advance`]) waits for the next ones to know
+    /// that the host read what the NCP sent meanwhile, however slow the
+    /// machine.
+    pub fn host_waits(&self) -> u64 {
+        lock(&self.world).host_waits
+    }
+
     /// Hardware-resets the NCP now (see [`SimNcp::hardware_reset`]).
     pub fn hardware_reset(&self, code: ResetCode) {
         let mut w = lock(&self.world);
@@ -2439,6 +2452,7 @@ impl Transport for SimTransport {
     fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
         let mut w = lock(&self.world);
         let deadline = w.now() + timeout.as_millis() as u64;
+        let mut waiting = false;
         loop {
             w.step();
             let now = w.now();
@@ -2453,6 +2467,10 @@ impl Transport for SimTransport {
             match w.pace {
                 None => w.now.store(next, Ordering::SeqCst),
                 Some(pace) => {
+                    if !waiting {
+                        waiting = true;
+                        w.host_waits += 1;
+                    }
                     let next = next.min(now + pace);
                     drop(w);
                     std::thread::sleep(Duration::from_millis(1));

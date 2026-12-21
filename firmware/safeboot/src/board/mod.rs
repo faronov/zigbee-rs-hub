@@ -29,7 +29,8 @@
 //!   ESP32-S3 (`zrh-s3-mg21`; 4 MB, 2 MB quad PSRAM): Wi-Fi only, the hub's
 //!   settings in the gateway's namespace, the console on UART0, no pin
 //!   driven. An image of its own: a `tbr-hub` image has the Thread BR
-//!   board's H2 and pins.
+//!   board's H2 and pins. With `board-s3mg21-usj` the same on a V5LAN
+//!   rev1.1S (`zrh-s3-mg21-usj`, no CH340C): the console on USB-Serial-JTAG.
 //! - `mp10` (feature `board-mp10`): the SONOFF Dongle Max CC2674P10's
 //!   ESP32-S3 (`zrh-mp10`; 16 MB, 8 MB octal PSRAM): its CH390 SPI Ethernet
 //!   (`firmware/ch390`) and Wi-Fi, the hub's settings in the gateway's

@@ -222,6 +222,7 @@ impl Runner {
                         name: d.user_name.clone().or_else(|| d.model()),
                         router: d.ident().logical_type() == Some(hub_devices::zdo::LogicalType::Router),
                         end_device: d.ident().logical_type() == Some(hub_devices::zdo::LogicalType::EndDevice),
+                        rx_on: d.ident().rx_on_when_idle(),
                     })
                 })
                 .collect()

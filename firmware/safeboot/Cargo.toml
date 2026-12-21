@@ -67,6 +67,11 @@ board-pr2 = []
 # namespace, the console on UART0 from sdkconfig.s3mg21;
 # tools/build-hub-firmware.sh --layout safeboot-s3mg21).
 board-s3mg21 = []
+# The same for the Egony S3-MG21 on a V5LAN rev1.1S carrier (`zrh-s3-mg21-usj`:
+# src/board/s3mg21.rs with that board's id; no CH340C, so the console stays
+# on the S3's USB-Serial-JTAG, sdkconfig.defaults.esp32s3's;
+# tools/build-hub-firmware.sh --layout safeboot-s3mg21-usj).
+board-s3mg21-usj = ["board-s3mg21"]
 # The ESP32-S3 build for the SONOFF Dongle Max CC2674P10 (`zrh-mp10`, 16 MB,
 # octal PSRAM: src/board/mp10.rs, its CH390 SPI Ethernet and Wi-Fi, the
 # hub's settings in the gateway's namespace; tools/build-hub-firmware.sh

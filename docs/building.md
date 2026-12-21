@@ -59,6 +59,7 @@ The application runs on a coordinator backend chosen at build time
 | `zrh-tipoe` (lite edition, LilyGO T-Internet-POE; built in CI, not released) | `znp` only (gateway feature `lite-znp`, as `zrh-lite-znp`) | `zrh-lite-znp`'s app on the T-Internet-POE's profile (`docs/lilygo-t-eth.md`); its updater `zrh-safeboot` with `board-tipoe` |
 | `zrh-gw03` (lite edition with EZSP, eWeLink ZB-GW03) | `ezsp` only (gateway feature `lite-ezsp` = `lite`, `ezsp-backend`, `gecko-stream`: hub-app `ezsp`, `ota`) | the hub app on an EmberZNet 6.7+ NCP on the EFR32MG21, whose signed firmware it streams through the Gecko bootloader (`docs/zb-gw03.md`); no ZRHP (hub-ncp, zigbee-zrhp), ZNP, MG24 tools (`ncp`, `files`), TI ROM loader, MQTT, TLS or remote-radio code (CI checks the symbols) |
 | `zrh-s3-mg21` (Egony S3-MG21) | `ezsp` only (gateway features `ezsp-backend`, `gecko-stream`, `hubdata`, `safeboot`, `ota`, `health-extras`, `mqtt-lite`, `examples`: hub-app `ezsp`, `ota`) | the hub app with PSRAM on the board's ESP32-S3 (Rust atomics without S32C1I), on an EmberZNet NCP on the EFR32MG21 over UART1 with RTS/CTS, whose firmware it streams through the Gecko bootloader (`docs/egony-s3-mg21.md`); the S3's 4 MB safeboot table, its own updater; no ZRHP (hub-ncp, zigbee-zrhp), ZNP, MG24 tools, TI ROM loader, Ethernet, TLS or remote-radio code (CI checks the symbols) |
+| `zrh-s3-mg21-usj` (Egony S3-MG21 on a V5LAN rev1.1S) | as `zrh-s3-mg21` | `zrh-s3-mg21` built from `firmware/s3mg21-usj` with ESP-IDF's console on the S3's USB-Serial-JTAG (the rev1.1S has no CH340C); its own updater (`tools/build-hub-firmware.sh --layout safeboot-s3mg21-usj`); the same symbol checks |
 | `zrh-mp10` (SONOFF Dongle-MP10) | `znp` only (gateway features `znp`, `ti-bsl`, `eth-ch390`, `hubdata`, `safeboot`, `catalog-fetch`, `ota-store`, `mqtt`, `advanced`, `health-extras`, `report`, `api-mdns`, `examples`: hub-app `znp`, `ota-store`, `advanced`) | the hub app with PSRAM on the board's ESP32-S3 (Rust atomics without S32C1I), on the CC2674P10's Z-Stack ZNP coordinator over UART1, whose firmware it streams through the TI ROM bootloader (the CC13x4/CC26x4 map), with the CH390 SPI Ethernet (`firmware/ch390`) and Wi-Fi (`docs/sonoff-dongle-mp10.md`); the S3's 16 MB safeboot table, its own updater; no ZRHP (hub-ncp, zigbee-zrhp), EZSP, MG24 tools, `files` region or remote-radio code (CI checks the symbols) |
 
 ```sh
@@ -106,10 +107,11 @@ esptool commands. Both flash sizes carry the MQTT bridge; the 8 MB images
 also enable the advanced console and the Zigbee OTA image store
 (`features` per board in the manifest; `tools/build-hub-firmware.sh`). A
 suffix (`hub-v0.2.0-rc.1`) makes a pre-release. The repository variable
-`HUB_RELEASE_DONGLEM=false` leaves the Dongle Max assets out. Every push
-to `main`, a pull request that touches the release files or carries the
-label `release-dry-run` (read on each push; [CI](ci.md)), or `gh workflow run
-hub-release.yml --ref <branch>`, runs the same workflow as a dry run
+`HUB_RELEASE_DONGLEM=false` leaves the Dongle Max assets out. Nightly on
+`main`, a pull request that touches the release tooling or carries the
+label `release-dry-run` ([CI](ci.md)), or `gh workflow run
+hub-release.yml --ref <branch>` (before tagging a commit the nightly has
+not built), runs the same workflow as a dry run
 (nothing published; `dist/` and the notes are the run's `hub-release`
 artifact). The flasher picks the release up within six hours, or at once
 when this repository has the secret `FLASHER_DISPATCH_TOKEN` (fine-grained

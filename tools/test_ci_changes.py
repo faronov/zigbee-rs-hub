@@ -16,6 +16,21 @@ def selected(files):
     return {k for k, (on, _) in ci_changes.select_ci(files).items() if on}
 
 
+def run_main(*argv) -> dict[str, str]:
+    import contextlib
+    import io
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        ci_changes.main(list(argv))
+    return dict(line.split("=", 1) for line in out.getvalue().splitlines())
+
+
+def pr_selected(*files, labels=""):
+    """A pull request's jobs (its labels, comma-separated) and whether it runs everything (`full`)."""
+    out = run_main("ci", "--event", "pull_request", "--labels", labels, "--files", *files)
+    return {k for k, v in out.items() if v == "true" and k != "full"}, out["full"] == "true"
+
+
 def jobs(workflow: str) -> dict[str, str]:
     """A workflow's jobs: id -> its text, with the scripts its steps run
     (tools/ci/<job>.sh, which hold ci.yml's commands)."""
@@ -108,6 +123,8 @@ class CiSelection(unittest.TestCase):
         self.assertEqual(selected(["firmware/tipoe/src/main.rs"]), {"lite"})
         self.assertEqual(selected(["firmware/lite/sdkconfig.defaults"]), {"lite", "gw03", "gw90", "teth", "zbbp"})
         self.assertEqual(selected(["firmware/lite/src/main.rs"]), {"lite", "gw03"})
+        self.assertEqual(selected(["firmware/s3mg21-usj/src/main.rs", "firmware/s3mg21-usj/sdkconfig.defaults"]),
+                         {"s3mg21"})
         self.assertEqual(selected(["firmware/s31hub/src/main.rs", "firmware/s31hub/Cargo.toml",
                                    "firmware/s31hub/partitions.csv"]), {"s31hub"})
 
@@ -177,15 +194,63 @@ class CiSelection(unittest.TestCase):
         self.assertEqual(gates["firmware"], "tbr")
 
 
+class PullRequestImages(unittest.TestCase):
+    REPRESENTATIVE = {"tbr", "gw03", "gw90", "mp10"}
+
+    def test_shared_code_builds_the_representative_images(self):
+        for f in ("crates/hub-devices/src/lib.rs", "Cargo.lock", "Cargo.toml", "some/new/dir/file.rs"):
+            self.assertEqual(pr_selected(f), ({"rust", *self.REPRESENTATIVE}, False), f)
+
+    def test_an_images_own_paths_select_it_exactly(self):
+        self.assertEqual(pr_selected("tools/ci/pr2.sh"), ({"pr2"}, False))
+        self.assertEqual(pr_selected("firmware/donglem/src/main.rs"), ({"donglem"}, False))
+        self.assertEqual(pr_selected("firmware/s31hub/src/main.rs"), ({"s31hub"}, False))
+        self.assertEqual(pr_selected("firmware/lite/src/main.rs"), ({"lite", "gw03"}, False))
+        # Shared code a job names (its sdkconfig, golden, a tool it runs) adds that job.
+        self.assertEqual(pr_selected("firmware/hub/sdkconfig.pr2"), ({"rust", "pr2", *self.REPRESENTATIVE}, False))
+        self.assertEqual(pr_selected("tools/golden/release-manifest-pr2.json", "crates/hub-app/src/lib.rs"),
+                         ({"rust", "pr2", *self.REPRESENTATIVE}, False))
+        self.assertTrue({"donglem", "slzb06"} <= pr_selected("tools/size-report.py")[0])
+
+    def test_the_label_full_ci_and_the_ci_definition_build_everything(self):
+        every = {"rust", "s31hub", *IMAGES}
+        self.assertEqual(pr_selected("crates/hub-devices/src/lib.rs", labels="bug,full-ci"), (every, True))
+        self.assertEqual(pr_selected(".github/workflows/ci.yml"), (every, True))
+        self.assertEqual(pr_selected("docs/ci.md", labels="full-ci"), (set(), True))
+        # Adding either label starts its workflow at once (a workflow of its own: no `labeled` trigger in theirs).
+        labels = (ROOT / ".github/workflows/labels.yml").read_text()
+        for label, workflow in ((ci_changes.FULL_LABEL, "ci.yml"), (ci_changes.RELEASE_LABEL, "hub-release.yml")):
+            self.assertIn(f"{label}) workflow={workflow} ;;", labels)
+            self.assertIn(f"github.event.label.name == '{label}'", labels)
+        self.assertEqual(selected([".github/workflows/labels.yml"]), set())
+
+    def test_other_events_build_everything(self):
+        for event in ("push", "schedule", "workflow_dispatch"):
+            out = run_main("ci", "--event", event)
+            self.assertEqual({k for k, v in out.items() if v == "true"}, {*ci_changes.CI_KEYS, "full"}, event)
+
+    def test_the_representative_images_and_linux_cross_match_ci_yml(self):
+        self.assertEqual(set(ci_changes.REPRESENTATIVE), self.REPRESENTATIVE)
+        cross = jobs("ci.yml")["linux-cross"]
+        arches = re.search(r"^\s+arch: \[(.*)\]$", cross, re.M).group(1).split(", ")
+        excluded = re.findall(r'\{"arch":"([a-z0-9]+)"\}', cross)
+        self.assertEqual([a for a in arches if a not in excluded], list(ci_changes.PR_LINUX_CROSS))
+        self.assertIn("needs.changes.outputs.full == 'true'", cross)
+
+
 class ReleaseSelection(unittest.TestCase):
     def test_paths_and_label(self):
         self.assertEqual(ci_changes.select_release(["CHANGELOG.md", "crates/hub-app/src/lib.rs"], [])[0], False)
         self.assertEqual(ci_changes.select_release(["docs/ci.md"], ["release-dry-run"])[0], True)
         self.assertEqual(ci_changes.select_release(["docs/ci.md"], ["bug"])[0], False)
         self.assertEqual(ci_changes.select_release(["firmware/s31hub/Cargo.toml"], [])[0], False)
-        for f in ("boards/boards/x.toml", "tools/build-hub-firmware.sh", "firmware/hub/Cargo.toml",
-                  "firmware/hub/sdkconfig.pr2", "tools/golden/release-manifest-tbr.json", "keys/x.pem"):
+        for f in ("boards/boards/x.toml", "tools/golden/release-manifest-tbr.json", "keys/x.pem",
+                  "tools/release-images.py", "tools/make-otadata.py", "firmware/linux/Dockerfile"):
             self.assertEqual(ci_changes.select_release([f], [])[0], True, f)
+        # The images' inputs: ci.yml's image jobs build them and run the release dry run per board.
+        for f in ("tools/build-hub-firmware.sh", "firmware/hub/Cargo.toml", "firmware/hub/sdkconfig.pr2",
+                  "Cargo.lock", "firmware/gw90/partitions.csv", "firmware/hub/.cargo/config.toml"):
+            self.assertEqual(ci_changes.select_release([f], [])[0], False, f)
 
     def test_no_labeled_trigger(self):
         # A run started by an unrelated label would skip every job and replace a
@@ -195,12 +260,21 @@ class ReleaseSelection(unittest.TestCase):
         self.assertNotRegex("\n".join(l.split("#", 1)[0] for l in on.splitlines()), r"\blabeled\b")
         self.assertNotRegex(jobs("hub-release.yml")["changes"], r"\n        if:")
 
-    def test_every_tool_the_release_runs_selects_it(self):
+    def test_every_tool_the_release_runs_selects_it_or_a_ci_job(self):
+        # A build script the release runs is run by ci.yml's jobs too (they select themselves);
+        # the selection and main's report are checked by the always-run job's tests.
+        elsewhere = ("tools/ci-changes.py", "tools/ci-main-report.sh")
         text = (ROOT / ".github/workflows/hub-release.yml").read_text()
         for ref in sorted(set(re.findall(r"\btools/[A-Za-z0-9_.-]+", text))):
             f = example_file(ref)
-            if f is not None:
-                self.assertTrue(ci_changes.select_release([f], [])[0], ref)
+            if f is not None and ref not in elsewhere:
+                self.assertTrue(ci_changes.select_release([f], [])[0] or ci_changes.ci_keys(f), ref)
+
+    def test_nightly_not_on_every_push_to_main(self):
+        text = (ROOT / ".github/workflows/hub-release.yml").read_text()
+        on = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertRegex(on, r"schedule:\n\s+- cron:")
+        self.assertNotRegex("\n".join(l.split("#", 1)[0] for l in on.splitlines()), r"branches:")
 
 
 class FuzzSelection(unittest.TestCase):

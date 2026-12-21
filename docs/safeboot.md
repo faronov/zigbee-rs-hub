@@ -686,7 +686,14 @@ only, the board id `s3-mg21`, its console on UART0
 (`firmware/safeboot/sdkconfig.s3mg21`: the board's CH340C; the USB upload
 stays on USB-Serial-JTAG, the Super Mini's own USB-C, usable only with the
 carrier unpowered: [egony-s3-mg21.md](egony-s3-mg21.md#updates)). Its bootloader comes from its own image's
-build (4 MB, quad PSRAM, app rollback on).
+build (4 MB, quad PSRAM, app rollback on). On a V5LAN rev1.1S, which has
+no CH340C, `zrh-s3-mg21-usj` has its own updater, the same with the feature
+`board-s3mg21-usj` (`--layout safeboot-s3mg21-usj`,
+`target-safeboot-s3mg21-usj/`, `zrh-safeboot-<version>-s3mg21-usj.bin`):
+the board id `s3-mg21-usj`, its console and the upload on USB-Serial-JTAG
+(the S3 updater's default). Both take `zrh-s3-mg21-` images: the two
+images differ only in their console port
+([egony-s3-mg21.md](egony-s3-mg21.md#v5lan-rev11s-without-the-ch340c)).
 
 **The SONOFF Dongle Max CC2674P10** (`zrh-mp10`: the gateway firmware with
 the ZNP backend for its ESP32-S3R8, untested on hardware,
