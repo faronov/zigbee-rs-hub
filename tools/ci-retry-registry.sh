@@ -9,6 +9,10 @@
 # The images themselves come from mirrors of Docker Hub, pinned by digest
 # (firmware/linux/Dockerfile, BINFMT_IMAGE and BUILDKIT_IMAGE in the
 # workflows), so that CI does not depend on Docker Hub's anonymous limits.
+# A build (a command with the argument `build`) is retried from the next
+# mirror of the Dockerfile's base image: `--build-arg BASE_REGISTRY=...`
+# from CI_BASE_REGISTRIES (default: ECR Public, Google's mirror, Docker
+# Hub), in turn; the digest pins the same image on each.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 retries=${CI_REGISTRY_RETRIES:-3}
@@ -24,9 +28,22 @@ mkdir -p "$logdir"
 log=$(mktemp "$logdir/ci-retry-registry.XXXXXX")
 trap 'rm -f "$log"' EXIT
 
+read -r -a registries <<< "${CI_BASE_REGISTRIES:-public.ecr.aws/docker/library mirror.gcr.io/library docker.io/library}"
+args=("$@")
+build=-1
+for i in "${!args[@]}"; do
+  if [ "${args[i]}" = build ]; then build=$((i + 1)); break; fi
+done
+
 attempt=0
 while :; do
-  "$@" 2>&1 | tee "$log"
+  cmd=("${args[@]}")
+  if [ "$attempt" -gt 0 ] && [ "$build" -gt 0 ] && [ "${#registries[@]}" -gt 0 ]; then
+    base=${registries[attempt % ${#registries[@]}]}
+    cmd=("${args[@]:0:build}" --build-arg "BASE_REGISTRY=$base" "${args[@]:build}")
+    echo "base image from $base"
+  fi
+  "${cmd[@]}" 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   [ "$status" -eq 0 ] && exit 0
   match=$(grep -Eo -m1 "$signature" "$log" | head -1)
