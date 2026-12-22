@@ -412,8 +412,13 @@ impl Registry {
             }
         }
         let mut puts: Records = Vec::new();
-        let mut dels: Vec<String> =
-            std::mem::take(&mut self.removed).into_iter().map(|id| format!("{DEV}{id}")).collect();
+        // Not of a device made again since (an import right after the one
+        // that removed it): its record may just have been written.
+        let mut dels: Vec<String> = std::mem::take(&mut self.removed)
+            .into_iter()
+            .filter(|id| engine.device(id).is_none())
+            .map(|id| format!("{DEV}{id}"))
+            .collect();
         if sweep || std::mem::take(&mut self.zg_dirty) {
             let zg = engine.zg_export();
             kv::with(kv, |s| {
@@ -767,6 +772,37 @@ pub(crate) mod tests {
         reg.note(&e.drain_events(), SWEEP_MS + 50);
         reg.flush(&kv, &mut e, 2 * SWEEP_MS + 60, true);
         assert_eq!(kv::with(&kv, |s| s.keys(DEV)), [good], "removed");
+    }
+
+    /// A device removed and made again before its record was deleted (two
+    /// imports within [`FLUSH_MS`], the first with `remove_missing`): the
+    /// forced flush of the second keeps the record it writes.
+    #[test]
+    fn a_device_made_again_before_the_flush_keeps_its_record() {
+        let kv = Mutex::new(Store::volatile());
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        let ieee = 0x00124B0000000001;
+        let id = hub_devices::hub::zigbee_id(ieee);
+        let key = format!("{DEV}{id}");
+        let nwk = |kv: &Mutex<Store>| kv::get(kv, &key).map(|b| decode(&b).unwrap().kind);
+        e.on_device_joined(ieee, 0x1001, 1);
+        reg.note(&e.drain_events(), 1);
+        reg.flush(&kv, &mut e, 2, true);
+        e.forget_device(&id);
+        reg.note(&e.drain_events(), 3);
+        e.on_device_joined(ieee, 0x1002, 4);
+        reg.flush(&kv, &mut e, 4, true);
+        let kind = hub_devices::device::DeviceKind::Zigbee { ieee, nwk: 0x1002 };
+        assert_eq!(nwk(&kv), Some(kind.clone()), "right after the forced flush");
+        reg.note(&e.drain_events(), 5);
+        reg.flush(&kv, &mut e, 5 + FLUSH_MS, false);
+        assert_eq!(nwk(&kv), Some(kind), "and after the next one");
+        // Removed for good, it goes.
+        e.forget_device(&id);
+        reg.note(&e.drain_events(), 6 + FLUSH_MS);
+        reg.flush(&kv, &mut e, 6 + 2 * FLUSH_MS, false);
+        assert_eq!(nwk(&kv), None);
     }
 
     /// A device record the store refuses (storage full) is reported once,
