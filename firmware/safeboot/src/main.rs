@@ -42,7 +42,7 @@ use log::{info, warn};
 
 use crate::state::{Phase, ST};
 
-/// This updater's version (`zrh-safeboot-0.2.2`).
+/// This updater's version (`zrh-safeboot-0.2.3`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The release keys this updater checks online installs with, in ESP-IDF's

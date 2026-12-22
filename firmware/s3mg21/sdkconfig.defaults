@@ -54,4 +54,4 @@ CONFIG_LWIP_IP_FORWARD=n
 # esp_err_t codes as hex (firmware/espapp/src/errname.rs).
 CONFIG_ESP_ERR_TO_NAME_LOOKUP=n
 
-CONFIG_APP_PROJECT_VER="zrh-s3-mg21-0.7.2"
+CONFIG_APP_PROJECT_VER="zrh-s3-mg21-0.7.3"

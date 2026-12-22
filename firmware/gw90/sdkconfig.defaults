@@ -19,4 +19,4 @@
 # of the 4 MB images: the 6 MiB slot has room for them.
 CONFIG_ESP_ERR_TO_NAME_LOOKUP=y
 
-CONFIG_APP_PROJECT_VER="zrh-gw90-0.7.2"
+CONFIG_APP_PROJECT_VER="zrh-gw90-0.7.3"

@@ -10,6 +10,227 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.3 (2026-12-22)
+
+A device on demand gets its catalog definition before it is configured,
+sleepy devices stay on the network across a radio firmware switch (the
+known issue of 0.7.2), keypads get answers from the hub's alarm panel, and
+a rare Wi-Fi driver assert no longer restarts a hub. Images in this
+release: `tbr-hub` (Thread BR board, 4 MB and 8 MB), `zrh-pr2`,
+`zrh-pr2-matter`, `zrh-donglem`, `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`,
+`zrh-gw90`, `zrh-gw03`, `zrh-s3-mg21`, the new `zrh-s3-mg21-usj` (Egony
+S3-MG21 on a V5LAN rev1.1S, field-reported) and `zrh-mp10` (SONOFF
+Dongle-MP10, untested on hardware), and the Linux hub (`zigbee-rs-hub`),
+all at 0.7.3; the updater is `zrh-safeboot` 0.2.3. API 1.16 (1.15 in
+0.7.2): every addition is optional, so older clients keep working. An
+update keeps all data.
+
+### Highlights
+
+- **On demand: definition first, then configure.** A device fetches its
+  catalog definition from its configure on, and the configure waits for
+  it (up to 60 s; a sleepy device while it is awake), so a sleepy sensor
+  such as EFEKTA's is configured by its definition instead of staying on
+  generic support; an interview no longer hangs in its configure.
+  Definitions can name the generic configure they want (`x-configure`,
+  catalogs from catalog-2026.12.21.1 on; older hubs ignore it).
+- **Radio swaps keep sleepy devices** (#376): a backup moved between
+  EmberZNet and the zigbee-rs NCP carries sleepy end devices over as the
+  coordinator's children, so the next radio serves their polls.
+- **A device that lost its configuration is configured again** (#343):
+  after a rejoin without a leave, a reset while the hub was down or a
+  restore onto another coordinator, the hub checks the IAS enrollment and
+  reporting and redoes only what is gone.
+- **Alarm panel for keypads** (#344, API 1.16): IAS ACE keypads get their
+  Arm Response and panel status from the hub's panel (`alarm/*`, off until
+  a code is set); not in zrh-gw03.
+- **Tuya EF00** frames get the Default Response they ask for (#347).
+- **Wi-Fi:** the driver's timer assert seen once after 23 h up is guarded
+  in every ESP image and its updater (`hub/system` `wifi.timer_skips`).
+- **Smaller images:** 40 to 47 KB less in every image (JSON built out
+  of line), 83 KB less in zrh-gw03 (also mbedTLS and sdkconfig trims,
+  shallow Debug).
+- **New boards:** `zrh-s3-mg21-usj` (Egony S3-MG21 on a V5LAN rev1.1S,
+  console on the Super Mini's USB-C) and `zrh-mp10` (SONOFF Dongle-MP10,
+  untested; the radio update writes its CC2674P10).
+
+### Upgrading from 0.7.x or 0.6.x
+
+- **Data:** an update keeps the network, the devices and the settings.
+- **The hub:** Settings › Firmware › Check online and Install, or Home
+  Assistant's update entity (integration 0.13.0 or later). The Dongle Max
+  and the Linux hub update as before.
+- **The updater (0.2.2 or older → 0.2.3), optional:** 0.2.3 adds the Wi-Fi
+  timer guard and the new boards. Once the hub runs 0.7.3 and has
+  confirmed it, Settings › Firmware › Upload firmware file with this
+  release's `zrh-safeboot-0.2.3-<board>.bin`, as for 0.2.2; avoid cutting
+  the power while it is written
+  ([docs/safeboot.md](docs/safeboot.md#updating-the-updater)).
+- **Catalogs:** catalog-2026.12.21.1 and later carry `x-configure`; hubs
+  before 0.7.3 load them and configure as before.
+
+### New
+
+- **Keypads get answers: the hub's alarm panel** (#344, API 1.16). The
+  hub only turned a keypad's IAS ACE commands into events; a keypad
+  waiting for its Arm Response or panel status got a Default Response.
+  The hub now has one alarm panel, off until a code is set and it is
+  enabled (`alarm/config`): keypads get their Arm Response, Get Panel
+  Status, Get Zone ID Map, Zone Information and Zone Status responses
+  with the request's TSN and no Default Response besides, and a Panel
+  Status Changed when the state changes; disarming needs the code. Its
+  state (`disarmed`, `armed_home`, `armed_night`, `armed_away`, `arming`
+  with the exit delay, `pending` with the entry delay, `triggered`) is set
+  and read with `alarm/set` and `alarm/get` and announced as the event
+  `alarm_panel`. While it is off a keypad's requests are refused
+  (UNSUP_COMMAND) instead of acknowledged. The events stay. Not in
+  zrh-gw03 (short of flash)
+  ([docs/device-support.md](docs/device-support.md#54-client-clusters--events-remotes)).
+
+### Experimental
+
+- **New image: `zrh-s3-mg21-usj` for the Egony S3-MG21 coordinator on a
+  V5LAN rev1.1S carrier**, field-reported: this revision has no CH340C
+  (the carrier's USB-C is power only, nothing reaches UART0), so the
+  image is `zrh-s3-mg21` with its console, logs and USB install on the
+  ESP32-S3 Super Mini's own USB-C (the S3's USB-Serial-JTAG), with its own
+  bootloader and updater (board id `s3-mg21-usj`). kirovilya ran an
+  equivalent build on his rev1.1S (zigbee-rs-hub#351): the hub works and
+  its console takes commands on the Super Mini's USB-C. Installed over that
+  port with an erase after a backup
+  ([docs/egony-s3-mg21.md](docs/egony-s3-mg21.md#v5lan-rev11s-without-the-ch340c)).
+- **New image: `zrh-mp10` for the SONOFF Dongle Max CC2674P10
+  (Dongle-MP10)**, untested on hardware: the gateway firmware with the ZNP
+  backend for its ESP32-S3R8 (16 MB flash, 8 MB octal PSRAM) and its
+  CC2674P10 with SONOFF's Z-Stack coordinator, the WCH CH390 SPI Ethernet
+  (PoE) next to Wi-Fi, MQTT, the advanced console, the full catalog and the
+  Zigbee OTA image store, on the S3's 16 MB safeboot table with its own
+  bootloader and updater (the CH390 too). Installed over the dongle's USB
+  (the S3's USB-Serial-JTAG) with an erase after a backup; SONOFF's factory
+  image is the way back. The pins come from SONOFF's ESPHome guide and its
+  stock images; the hardware checklist for a first tester is in
+  [docs/sonoff-dongle-mp10.md](docs/sonoff-dongle-mp10.md).
+- **The radio update writes CC13x4/CC26x4 radios (the CC2674P10)**: their
+  Intel HEX files with the CCFG in its own sector at 0x50000000, checked
+  before anything is erased (the bootloader and the board's backdoor kept),
+  the main bank erased and written while the file uploads, the CCFG last
+  ([docs/sonoff-dongle-mp10.md](docs/sonoff-dongle-mp10.md#the-radios-firmware)).
+  `ncp/update/status` says the radio's image `family` (`cc26x2` or
+  `cc26x4`); CC2652 radios are written as before.
+
+### Changes
+
+- **Definitions can say which generic configure they ask for**: the
+  top-level extension `x-configure: ['0402/0000', …]` (key 68) lists the
+  ZCL attributes (`cluster/attribute`) or clusters whose reporting and
+  binds a definition asks for, as zigbee-herdsman-converters configures
+  only what a definition's extends and `configure` ask for. A user's
+  reporting setting still goes out. Without it (and on hubs before it) the
+  whole generic layer is configured as before.
+- **zrh-gw03: about 16 KB more room in its app slot.** It is built with
+  derived Debug shallow (`-Zfmt-debug=shallow`, about 15 KB) and std's
+  `optimize_for_size` (about 1 KB). Its logs, console output and error
+  messages name an error's kind without its fields; what the hub stores or
+  sends as data is the same in every image (also `Bool(Some(true))` in a
+  configure write's key, a definition scaffold's values and an unknown
+  attribute's diagnostics, where std's `Option` would print `Some` alone)
+  ([docs/crash-reports.md](docs/crash-reports.md#decoding-a-report),
+  [docs/zb-gw03.md](docs/zb-gw03.md#size-and-memory)).
+- **Lite edition images about 7 KB smaller**: ESP-IDF's mbedTLS without
+  SHA-512 and GCM, which nothing in them uses (no TLS; Wi-Fi WPA2-Personal
+  and its PMF use SHA-1, SHA-256 and AES-CMAC)
+  ([docs/lite-edition.md](docs/lite-edition.md#size)).
+- **zrh-gw03 about 2.5 KB smaller still**: its sdkconfig leaves out outgoing
+  IP fragmentation, static DHCP leases on the setup access point, `.local`
+  names through DNS, Wi-Fi power saving while disconnected and the SPI
+  flash vendor drivers, none of which it uses
+  ([docs/zb-gw03.md](docs/zb-gw03.md#size-and-memory)).
+- **Smaller images.** The firmware builds its JSON (API replies, events,
+  records) with the hub's own `json!`: the same values, each object
+  member one call instead of serde_json's inlined code. About 68 KB less
+  in `zrh-gw03` (eWeLink ZB-GW03), which had only 2 KB left above its
+  128 KiB reserve after 0.7.2, and less in every other image
+  ([docs/coordinator-profiles.md](docs/coordinator-profiles.md#4-architecture-builds-and-budgets)).
+
+### Fixes
+
+- **On demand, a device gets its catalog definition before it is
+  configured, and an interview no longer hangs in its configure**: a
+  device was a catalog fetch target only once its interview was done, so
+  a sleepy device whose configure never finished (some EFEKTA devices
+  ignore reporting configuration) stayed on generic support in on-demand
+  mode while the full catalog resolved it. Now a device is a fetch target
+  from its configure on, and the configure waits up to 60 s for the
+  definition while shards holding its keys are unchecked
+  (`catalog/status` `missing`, `definition_needed`; a sleepy device only
+  while it is awake): the device is configured by its definition, not
+  first by everything generic support found. A configure op that fails is
+  not resent during the interview; the interview ends 15 min after its
+  configure started at the latest; failed ops are retried when their
+  backoff is due (60 s, doubling to 1 h), for a sleepy device too instead
+  of at every wake. An interview that reached its configure survives a
+  restart as done. The device works meanwhile; the web UI shows
+  "configure partial" for a device whose interview is done with
+  `configure_failed`. Full mode is unchanged
+  ([docs/device-support.md 5.3](docs/device-support.md#53-configure-binds-reporting-enrollment-sleepy-devices)).
+- **A changed configure plan no longer leaves stale work behind**: ops the
+  new plan does not have are dropped from the queue, a request parked for
+  a sleepy device is not sent at its wake, one already sent is retired
+  (not sent again at its timeout), and their failures (and
+  `configure_failed`) are forgotten; an op queued, parked, sent already or
+  in a group membership the NCP is doing is not queued twice. A failed IAS
+  enrollment goes again once at once, then when its retry is due (a
+  coordinator that refuses everything no longer loops), ahead of the binds
+  and reporting parked for a sleepy zone's wake (right after it, their
+  tries kept, encoded anew); ops the interview left
+  failed are retried after their backoff once it is done. Clearing a
+  reporting setting for an attribute `x-configure` leaves out sends the
+  device's own default back.
+- **A rare Wi-Fi driver assert no longer restarts the hub.** A hub on
+  Wi-Fi restarted once after 23 h up: the closed Wi-Fi driver, handling a
+  management frame from the access point, armed a timer that was not set
+  up, and ESP-IDF's assert (`ets_timer_arm`, `timer_initialized`) stopped
+  it; ESP-IDF names no fix for it yet. Every ESP image and its updater
+  now arm the driver's timers through a guard that leaves such a timer
+  unarmed, logs a warning, and counts it in `hub/system`
+  `wifi.timer_skips`; a connected station then reconnects, as the
+  restart did
+  ([docs/crash-reports.md](docs/crash-reports.md#the-wi-fi-drivers-timer-assert)).
+- **A radio swap keeps a sleepy device that the old radio didn't list as
+  its child** (#376). An EmberZNet NCP's child table can lack a sleepy
+  device that still polls it. The backup then had the device without a
+  short address and not as a child, so the zigbee-rs NCP that took the
+  network over served none of its polls. Backups now take a missing short
+  address from the hub's device list. Where the coordinator is the only
+  parent a device can have (no router, and no device of unknown type, in
+  the hub's list or the radio's), the hub's sleepy end devices are written
+  as the coordinator's children, and the next radio serves their polls at
+  once. End devices whose receiver stays on (or not known to sleep) are
+  written as before: a backup's child is restored as a sleepy one.
+- **A device that lost its configuration without a leave is configured
+  again** (#343). A zone or sensor reset and rejoined at once, reset while
+  the hub was down, or restored onto an NCP with another IEEE address kept
+  its configure results as done: its IAS enrollment, binds and reporting
+  were not sent again. When a configured device joins again without a
+  leave the hub saw, or announces itself, the hub now reads its IAS
+  ZoneState and CIE address and one reporting configuration (only the zone
+  read on its first frame after a restart) and redoes only what the device
+  lost, enrollment first; a device that kept everything gets nothing more.
+  A coordinator with another IEEE address re-sends every device's binds to
+  the hub and IAS enrollment. Not in zrh-gw03 (short of flash)
+  ([docs/device-support.md](docs/device-support.md#53-configure-binds-reporting-enrollment-sleepy-devices)).
+- **Tuya EF00 devices get the Default Response they ask for** (#347). The
+  hub answered no frame of cluster 0xEF00, so a TS0601 that asks for a
+  reply to its datapoint frames could repeat them. EF00 frames now follow
+  ZCL's rule as every other cluster's do (and as zigbee-herdsman answers
+  them): a Default Response to a unicast that asks for one, none where the
+  hub sends the command's own answer (time, gateway status), and one per
+  frame (a copy within 2 s gets none). A model that must not be answered
+  says so in its definition: `x-no-default-response` (EF00 only, one
+  command, or every frame of the device as zigbee-herdsman-converters'
+  `skipDefaultResponse()`;
+  [docs/device-support.md](docs/device-support.md#102-hub-behaviour)).
+
 ## 0.7.2 (2026-12-19)
 
 The updater now updates over the air, the Dongle Max runs SONOFF's

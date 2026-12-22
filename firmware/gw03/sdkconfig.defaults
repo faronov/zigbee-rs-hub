@@ -5,7 +5,7 @@
 # its partition tables (firmware/lite/partitions*.csv) and bootloader;
 # only the image's name differs. The console is UART0 on the board's debug
 # pads (no USB bridge).
-CONFIG_APP_PROJECT_VER="zrh-gw03-0.7.2"
+CONFIG_APP_PROJECT_VER="zrh-gw03-0.7.3"
 
 # Nothing this image uses, about 2.5 KB (docs/zb-gw03.md "Size and memory"):
 # no outgoing IP fragmentation (the hub sends no UDP datagram larger than
