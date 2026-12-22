@@ -60,11 +60,13 @@ macOS) с образом Hub NCP: сессия, принятие сети, ос�
 [zigate-jn5169-firmware](https://github.com/faronov/zigate-jn5169-firmware)).
 
 ## Перед началом
-<!-- source: #before-you-start sha256:b7abe9ef04c2 -->
+<!-- source: #before-you-start sha256:cefdda65e45b -->
 
 - На шлюзе **OpenLumi** и root по SSH. У обоих шлюзов i.MX6ULL (armv7),
   256 МиБ RAM и 256 МиБ NAND; JN5169 на `/dev/ttymxc1`. Хаб с несколькими
-  устройствами занимает около 15–30 МБ RAM (`free -m`, `top`).
+  устройствами занимал около 12 МБ RAM на роутерах MIPS
+  ([linux.ru.md](linux.ru.md#openwrt-mips-mipsel)); на этих шлюзах ещё не
+  измерено (`free -m`, `top`).
 - **Место во флеш-памяти**: бинарник (`ls -l`) и каталог данных: 1,2 МБ,
   каталог определений 1 МиБ и хранилище OTA 4 МиБ (`ota_store_mb = 0` —
   без него). Держите его в постоянной памяти (`/etc/zigbee-rs-hub/data`
@@ -131,7 +133,7 @@ macOS) с образом Hub NCP: сессия, принятие сети, ос�
    ждёт в загрузчике (прошейте ещё раз).
 
 ## Запуск хаба
-<!-- source: #run-the-hub sha256:b984df8f7cb0 -->
+<!-- source: #run-the-hub sha256:a22bb6dc84e3 -->
 
 ```sh
 mkdir -p /etc/zigbee-rs-hub/data
@@ -151,7 +153,7 @@ zigbee-rs-hub --config /etc/zigbee-rs-hub/config.toml 2>&1 | tee /tmp/hub.log
 
 Первый запуск печатает токен API (он же в
 `/etc/zigbee-rs-hub/data/token`). Откройте `http://<шлюз>:8080/`, введите
-токен, затем: сеть (принятая или Form на новом радио), Permit join,
+токен, затем: сеть (принятая или созданная на новом радио), Permit join,
 сопряжение устройства, его страница (опрос, сущности, команды).
 Самообновление хаба не включайте (`self_update` остаётся `false`): релиз
 заменил бы тестовую сборку сборкой без бэкенда ZiGate. Для запуска при

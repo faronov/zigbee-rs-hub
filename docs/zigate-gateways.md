@@ -58,8 +58,9 @@ Another JN5169 board: build the image of its variant
 
 - **OpenLumi** on the gateway, with root over SSH. Both gateways have an
   i.MX6ULL (armv7), 256 MiB RAM and 256 MiB NAND; the JN5169 is on
-  `/dev/ttymxc1`. The hub takes about 15–30 MB of RAM with a few devices
-  (`free -m`, `top`).
+  `/dev/ttymxc1`. The hub took about 12 MB of RAM with a few devices on
+  MIPS routers ([linux.md](linux.md#openwrt-mips-mipsel)); not yet measured
+  on these gateways (`free -m`, `top`).
 - **Flash space**: the binary (`ls -l`) plus the data directory: 1.2 MB, the
   1 MiB catalog and a 4 MiB OTA store (`ota_store_mb = 0`: none). Keep it on
   persistent storage (`/etc/zigbee-rs-hub/data` on the overlay, or a USB
@@ -144,8 +145,8 @@ zigbee-rs-hub --config /etc/zigbee-rs-hub/config.toml 2>&1 | tee /tmp/hub.log
 
 The first start prints the API token (also in
 `/etc/zigbee-rs-hub/data/token`). Open `http://<gateway>:8080/`, give the
-token, then: the network (an adopted one, or Form on a new radio), Permit
-join, pair a device, its page (interview, entities, commands). Keep the
+token, then: the network (the adopted one, or form one on a new radio),
+Permit join, pair a device, its page (interview, entities, commands). Keep the
 hub's own updates off (`self_update` stays `false`): a release would
 replace the test build with one without the ZiGate backend. To start it at
 boot, use the procd script of [linux.md](linux.md#openwrt-mips-mipsel)
