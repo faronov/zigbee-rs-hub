@@ -33,6 +33,7 @@ them).
 | SMLIGHT SLZB-06M, SLZB-06MG24 (and other EmberZNet bridges: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 6.7+ (EZSP 8+) | `tcp://192.168.1.30:6638` (the bridge's IP address; a `.local` name: below) | `ezsp` (or `auto`) | the bridge's own rate |
 | zigbee-rs NCP (EFR32MG24 boards, Silicon Labs BRD4187 through the WSTK VCOM) | ZRHP | `/dev/ttyACM0` | `zrhp` (or `auto`) | 115200, `none` |
 | zigbee-rs NCP on the nRF52840 DK (through its J-Link OB's virtual COM port) | nRF52840, ZRHP | `/dev/serial/by-id/usb-SEGGER_J-Link_<serial>-if00` | `zrhp` (or `auto`) | 1000000, `none`; `write_chunk` `auto`: 64-byte writes (below) |
+| zigbee-rs NCP on a native-USB nRF52840 board (nice!nano-compatible ProMicro, Nordic nRF52840 Dongle PCA10059) | nRF52840, ZRHP; run on a ProMicro with NCP 0.1.11 and hub 0.7.3 (2026-12-22); the PCA10059 on the ESP32-S31 hub's USB port | `/dev/serial/by-id/usb-Zigbee-RS_nRF52840-ProMicro-NCP_<serial>-if00` (ProMicro) | `zrhp` (or `auto`) | 115200 (USB CDC ignores the rate), `none`; port permissions: [Serial ports](#serial-ports) |
 | SONOFF ZBDongle-P (and other TI sticks) | TI CC2652P/P7, CC1352P, Z-Stack 3.x.0 coordinator (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (or `auto`) | 115200, `none`, `dtr-rts` recommended; **experimental** ([docs/znp-backend.md](znp-backend.md): run on one ZBDongle-P) |
 | SMLIGHT SLZB-06, -06P7, UZG-01, HamGeek HMG-01 Plus (TI radios behind a TCP bridge) | TI CC2652P/P7, Z-Stack 3.x.0 | `tcp://…:6638` | `znp` (or `auto`) | the bridge's own rate; **experimental** (host tests and a CC2652P stick behind a local bridge; not run on these boards yet) |
 
@@ -176,7 +177,10 @@ changes with the order adapters are found. `ls -l /dev/serial/by-id/`
 lists them. `firmware/linux/dist/99-zigbee-rs-hub.rules` (to
 `/etc/udev/rules.d/`) gives the common adapters the `dialout` group and a
 short `/dev/zigbee` name; `udevadm info -q property /dev/ttyUSB0` shows an
-adapter's vendor and product IDs.
+adapter's vendor and product IDs. The rules have no entry for a zigbee-rs
+NCP on native USB (`/dev/ttyACM*`): its port keeps the distribution's group
+(usually `dialout`) or the one your own udev rule sets, and the hub's user
+must be in that group (`stat -Lc '%G %a' /dev/serial/by-id/…` shows it).
 
 ModemManager probes new serial ports and can hold a Zigbee adapter for
 seconds; disable it (`systemctl disable --now ModemManager`) or exclude the
