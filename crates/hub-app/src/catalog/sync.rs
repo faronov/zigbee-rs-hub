@@ -25,8 +25,8 @@
 //! bytes, `cat/state`) are read back for the hash and the download asks
 //! for the rest. Failures leave what the hub has untouched (a hub without
 //! Internet keeps every definition it has) and are retried later
-//! ([`RETRY_MIN_MS`] doubling up to [`RETRY_MAX_MS`]; a shard at most
-//! hourly).
+//! ([`RETRY_MIN_MS`] doubling up to [`RETRY_MAX_MS`]; a shard that
+//! failed at most hourly).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -61,7 +61,8 @@ pub const CHECK_EVERY_MS: Millis = 24 * 3_600_000;
 pub const RETRY_MIN_MS: Millis = 15 * 60_000;
 /// The longest wait between failed checks.
 pub const RETRY_MAX_MS: Millis = 6 * 3_600_000;
-/// A shard is fetched again automatically at most this often.
+/// A shard whose download failed is fetched again automatically at most
+/// this often.
 pub const SHARD_RETRY_MS: Millis = 3_600_000;
 /// Attempts per file in a run (each continues where the last stopped).
 pub const ATTEMPTS: u32 = 3;
@@ -194,7 +195,11 @@ pub struct Sync {
     kicked: Option<bool>,
     failures: u32,
     last_error: Option<String>,
-    /// When each shard was last fetched automatically.
+    /// When each shard was planned whose download has not succeeded since
+    /// (failed, cut short, or a device it was fetched for still lacks it:
+    /// no room): fetched again automatically after [`SHARD_RETRY_MS`]. A
+    /// shard that succeeded leaves it: a device paired later that lists
+    /// it gets it at once (only what matched the devices then was kept).
     tried: BTreeMap<u8, Millis>,
     /// The bank bytes saved for a resume.
     saved_at: u32,
@@ -720,10 +725,14 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
             });
             match r {
                 Ok(bytes) => match svc.install_shard(hub, n, &bytes, None, now) {
-                    Ok(v) => info!(
-                        "catalog: shard {n:02x}: {}",
-                        v["definitions"].as_array().map_or(0, |a| a.len())
-                    ),
+                    Ok(v) => {
+                        info!("catalog: shard {n:02x}: {}", v["definitions"].as_array().map_or(0, |a| a.len()));
+                        // Checked for every device that lists it: no retry limit.
+                        let version = manifest_version(&svc.store);
+                        if !to_fetch(hub, &svc.store, version).any(|(_, s, _)| s.contains(&n)) {
+                            sync.tried.remove(&n);
+                        }
+                    }
                     Err(e) => run.error(format!("shard {n:02x}: {}", e.message)),
                 },
                 Err(e) if e.contains(DIFFERS) && !run.rechecked => {

@@ -11,16 +11,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use hub_devices::HubConfig;
 use hub_devices::fingerprint::{EndpointFp, Fingerprint};
+use hub_devices::hub::Hub;
+use hub_devices::model::LayerSource;
 use hub_devices::persist::DeviceSnapshot;
+use hub_devices::resolve::MemoryCatalog;
+use hub_devices::sim_device::{Sim, SimDevice};
+use hub_devices::transport::MockTransport;
+use hub_devices::zdo::LogicalType;
 use hub_ncp::store::{MemFlash, Store};
 use hub_update::fetch::Fetch;
 use serde_json::{Value as J, json};
+use zdefc::bank::Item;
 
 use super::data::{DataFlash, MemData, SharedFlash};
-use super::service::DEFAULT_BASE;
+use super::mode::Profile;
+use super::service::{CatalogService, DEFAULT_BASE, load_config, load_state};
+use super::store::CatalogStore;
 use super::tests_e2e::{
-    PLUG, Rx, SML, key, layers, release_files, release_files_with, sml001_snapshot, ts011f_device,
+    PLUG, Rx, SML, key, layers, release_files, release_files_with, release_of, sml001_snapshot, ts011f_device,
     ts011f_release_edited, upload,
 };
 use super::{FetchSetup, sync};
@@ -517,4 +527,132 @@ fn definitions_kept_from_an_older_bank_are_stale() {
     stop(&app);
     r.ncp.shutdown();
     r.sim.stop();
+}
+
+/// Three made-up models whose model keys fall into one shard, with a
+/// release of a definition for each (that shard only).
+fn one_shard_release() -> ([String; 3], u8, BTreeMap<String, Vec<u8>>) {
+    let shard = |m: &str| zdef::bank::shard_of(zdef::matching::IndexKey::Model(m).hash());
+    let first = "SIM-SHARED-0".to_string();
+    let mut models = vec![first.clone()];
+    for i in 1.. {
+        let m = format!("SIM-SHARED-{i}");
+        if shard(&m) == shard(&first) {
+            models.push(m);
+            if models.len() == 3 {
+                break;
+            }
+        }
+    }
+    let items = models
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let src =
+                format!("zdef: 1\nid: test/m{i}\nrevision: 1\nvendor: Test\nmodel: {m}\nmatch: [{{model: {m}}}]\n");
+            Item::new(m, zdefc::compile_str(&src, zdefc::Format::Yaml, &Default::default()).unwrap().cbor).unwrap()
+        })
+        .collect();
+    (models.try_into().unwrap(), shard(&first), release_of(items, 1))
+}
+
+/// The catalog on demand with its own download through `mirror`, over the
+/// engine directly (devices join while it runs).
+fn on_demand_service(mirror: &Arc<Mirror>) -> CatalogService {
+    let flash = hubdata(1 << 20);
+    let map = hub_core::layout::HubdataMap::for_size(1 << 20).unwrap();
+    let mut keys = super::trusted_keys();
+    keys.push(zdef::sign::TrustedKey::new(key().public()));
+    let (store, _) = CatalogStore::open(&mut **flash.lock().unwrap(), map, keys).unwrap();
+    let profile = Profile { slot_size: map.bank_a.size, full_default: false, self_fetch: false };
+    let fetch = FetchSetup { fetch: mirror.clone(), stack: 256 * 1024 };
+    CatalogService::new(flash, store, load_config(None), Default::default(), profile, load_state(None), Some(fetch))
+}
+
+/// Polls the catalog at engine time `now` until its download is idle and
+/// `pred` holds (10 s at most).
+fn settle(
+    svc: &mut CatalogService,
+    hub: &mut Hub<MockTransport>,
+    now: u64,
+    pred: impl Fn(&Hub<MockTransport>) -> bool,
+) {
+    let until = Instant::now() + Duration::from_secs(10);
+    svc.poll(hub, now);
+    while !(idle(&svc.status(hub)) && pred(hub)) {
+        assert!(Instant::now() < until, "never settled: {}", svc.status(hub));
+        std::thread::sleep(Duration::from_millis(5));
+        svc.poll(hub, now);
+    }
+}
+
+/// A device's definition and where it came from.
+fn runs(hub: &Hub<MockTransport>, id: &str) -> Option<(String, LayerSource)> {
+    let l = hub.device(id)?.resolution.layers.last()?;
+    Some((l.id.to_string(), l.source))
+}
+
+/// On demand, a shard fetched for one device is not fetched again within
+/// the hour for a device whose definition it holds but the hub did not
+/// keep (another model in the same shard): that device was configured
+/// generically first. Now it is fetched at once; a device whose definition
+/// the hub kept resolves from it without a fetch; only a shard whose
+/// download failed waits for its retry.
+#[test]
+fn a_shard_fetched_for_one_device_is_fetched_again_for_another() {
+    let (models, shard, files) = one_shard_release();
+    let name = format!("shard-{shard:02x}.cbor");
+    let mirror = Mirror::new(&files);
+    let mut svc = on_demand_service(&mirror);
+    let mut hub = Hub::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
+    let mut sim = Sim::default();
+    let dev = |i: u64, model: &str| {
+        SimDevice::new(0x5a52_5300_0000_0a00 + i, 0x0a00 + i as u16, LogicalType::Router, true, 0x1234)
+            .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0006], &[])
+            .basic("zigbee-rs", model, 1)
+    };
+    let id = |i: u64| format!("zb:{:016x}", 0x5a52_5300_0000_0a00 + i);
+    let fetched = |i: usize| Some((format!("test/m{i}"), LayerSource::Fetched));
+    let mut now = 1_000;
+    settle(&mut svc, &mut hub, now, |_| true);
+    assert!(svc.store.manifest.is_some());
+    // A (model 0): its shard is fetched.
+    sim.devices.push(dev(1, &models[0]));
+    sim.join(&mut hub, 0x5a52_5300_0000_0a01, now);
+    let version = super::service::manifest_version(&svc.store);
+    let listed = |hub: &Hub<MockTransport>, svc: &CatalogService, d: &str| {
+        super::service::to_fetch(hub, &svc.store, version).find(|(x, _, _)| x.id == d).map(|(_, s, _)| s)
+    };
+    assert_eq!(listed(&hub, &svc, &id(1)), Some(vec![shard]));
+    settle(&mut svc, &mut hub, now, |h| runs(h, &id(1)) == fetched(0));
+    assert_eq!(mirror.asked(&name).len(), 1);
+    // A minute later B (model 1, the same shard): fetched again for it.
+    now += 60_000;
+    sim.devices.push(dev(2, &models[1]));
+    sim.join(&mut hub, 0x5a52_5300_0000_0a02, now);
+    assert_eq!(listed(&hub, &svc, &id(2)), Some(vec![shard]));
+    settle(&mut svc, &mut hub, now, |h| runs(h, &id(2)) == fetched(1));
+    assert_eq!(mirror.asked(&name).len(), 2);
+    // C (model 0, as A): resolves from the hub's copy, nothing fetched.
+    now += 60_000;
+    sim.devices.push(dev(3, &models[0]));
+    sim.join(&mut hub, 0x5a52_5300_0000_0a03, now);
+    assert_eq!(runs(&hub, &id(3)), fetched(0));
+    settle(&mut svc, &mut hub, now, |_| true);
+    assert_eq!(mirror.asked(&name).len(), 2);
+    // D (model 2) while the mirror is down: the failed shard waits for its
+    // retry, then D gets its definition.
+    now += 60_000;
+    mirror.offline.store(true, Ordering::Relaxed);
+    sim.devices.push(dev(4, &models[2]));
+    sim.join(&mut hub, 0x5a52_5300_0000_0a04, now);
+    settle(&mut svc, &mut hub, now, |_| true);
+    let failed = mirror.asked(&name).len();
+    assert!(failed > 2, "tried while offline");
+    mirror.offline.store(false, Ordering::Relaxed);
+    settle(&mut svc, &mut hub, now + 60_000, |_| true);
+    assert_eq!(mirror.asked(&name).len(), failed, "a failed shard waits for its retry");
+    assert_eq!(runs(&hub, &id(4)).map(|r| r.1), Some(LayerSource::Generic));
+    settle(&mut svc, &mut hub, now + sync::SHARD_RETRY_MS, |h| runs(h, &id(4)) == fetched(2));
+    assert_eq!(mirror.asked(&name).len(), failed + 1);
 }
