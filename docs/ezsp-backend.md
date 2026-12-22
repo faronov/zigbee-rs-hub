@@ -575,8 +575,8 @@ gateways' (`zrh-donglem`, `zrh-slzb06`: gateway feature `ezsp`) ask the
 NCP which backend it runs and keep the MG24's tools. The lite edition's
 EZSP image `zrh-gw03` (gateway feature `lite-ezsp`, the EZSP backend
 alone, docs/zb-gw03.md) starts it without asking, after a reset into the
-radio's firmware. Its worker has 13 KiB of stack
-(`hub::LITE_EZSP_WORKER_STACK`).
+radio's firmware. The worker has 12 KiB of stack in every gateway image
+(`hub::EZSP_WORKER_STACK`; its deepest path, 7.9 KB, is checked in CI).
 
 `hub_app::Backend::ezsp(transport, clock, opts, store)` starts this
 backend when the app starts (`App::start_backend`): the coordinator and
@@ -806,7 +806,7 @@ checks of step 0 alone, without changing anything):
 The NCP resets of steps 2, 9 and 10 end the session and start a new one from
 the worker's loop (`Session::Down`, `Up` with a new epoch); the restore
 waits and goes on there, so the session start does not run on top of the
-job's stack (the worker has 16 KB). hub-app's records decide nothing while
+job's stack (the worker has 12 KiB). hub-app's records decide nothing while
 the network is replaced (`Records::replacing`) and take the restored
 network afterwards (the tag rewritten with its identity, traffic opened
 for the new session).

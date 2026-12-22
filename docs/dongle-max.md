@@ -573,7 +573,7 @@ committed claim is finished), the hub, network, LED and button, console.
 
 | Part | What |
 |---|---|
-| Coordinator | the boot's choice ("Which backend runs"): `Backend::ezsp` on UART1 (TX GPIO17, RX GPIO13, 115 200 Bd, no flow control), `EzspOptions` defaults (worker 16 KiB stack), or `Backend::zrhp` on the ZRHP host core (460 800 Bd, then 115 200, no flow control, the link paced by the line rate (ZRHP ACK-first and its RTO floor); the MG24's reset line as its `NcpControl`; the TX power stays the NCP's own until `network/set_tx_power`: +8 dBm on the 20 dBm PA in images after zigbee-rs NCP 0.1.3, +10 before). The backend owns the UART for the whole boot; the NCP updater borrows it (parked) |
+| Coordinator | the boot's choice ("Which backend runs"): `Backend::ezsp` on UART1 (TX GPIO17, RX GPIO13, 115 200 Bd, no flow control), `EzspOptions` defaults (worker 12 KiB stack), or `Backend::zrhp` on the ZRHP host core (460 800 Bd, then 115 200, no flow control, the link paced by the line rate (ZRHP ACK-first and its RTO floor); the MG24's reset line as its `NcpControl`; the TX power stays the NCP's own until `network/set_tx_power`: +8 dBm on the 20 dBm PA in images after zigbee-rs NCP 0.1.3, +10 before). The backend owns the UART for the whole boot; the NCP updater borrows it (parked) |
 | Store | the host store journal in `files` `hubdata` once claimed, RAM before; `NcpNvRecords` decide ownership (`docs/ezsp-backend.md`) |
 | Catalog | the `hubdata` area mapped (`zrh_espapp::catalog::HubData::window`) once claimed |
 | Zigbee OTA | the server with streams (4 at once) and, once claimed, the image store in `ota_store` |
@@ -988,13 +988,13 @@ from the code); `info`, `hub/system` `heap` and `cpu` measure it (HIL).
 |---|---:|
 | Free at the bring-up console (measured: Ethernet driver, NCP UART, LED, console) | 247 |
 | Static DRAM of the hub image (+2.3 KB) | −2 |
-| Application thread 40, EZSP worker 16, HTTP server 8, LED +1 | −65 |
+| Application thread 32, EZSP worker 12, HTTP server 8, LED +1 | −53 |
 | Thread control blocks, esp_http_server and lwIP sessions, small C allocations (≤ 1 KiB stay internal) | −6 |
-| **Free: Ethernet uplink, MQTT off** | **≈ 174** |
+| **Free: Ethernet uplink, MQTT off** | **≈ 186** |
 | MQTT on: bridge thread 16, esp-mqtt task 5, its buffers 2 | −23 |
-| **Free: Ethernet uplink, MQTT on** | **≈ 151** |
-| Wi-Fi station up (driver task, 6 static RX buffers, driver state, the station thread 6) | −40 |
-| **Free: Wi-Fi uplink, MQTT on** | **≈ 110** |
+| **Free: Ethernet uplink, MQTT on** | **≈ 163** |
+| Wi-Fi station up (driver task, 6 static RX buffers, driver state, the network thread 5) | −39 |
+| **Free: Wi-Fi uplink, MQTT on** | **≈ 124** |
 | A maintenance job running (network map, scans: 12 KiB stack), a claim (8 KiB) | −12 |
 
 Target: ≥ 40 KB minimum free in every case. The rest of the application

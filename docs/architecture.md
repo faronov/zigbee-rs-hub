@@ -632,7 +632,7 @@ enable), so the application lived in ~295 KB of internal heap. On the first hard
 registry's deflate compressor (~250 KB) and the decoded example catalog
 (~90 KB). Now the registry stores plain JSON (deflated values of earlier
 builds are still read), the example catalog loads only with PSRAM, the app
-thread has 40 KiB of stack and the hub-mode UART rings are 4/2 KiB. In hub
+thread has 32 KiB of stack and the hub-mode UART rings are 4/2 KiB. In hub
 mode, after the C6 sensor was imported and interviewed: ~106 KB internal
 heap free (minimum 103 KB), Wi-Fi not yet started. PSRAM support is on
 (`CONFIG_SPIRAM`, ignored when absent). ESP-IDF fixes the PSRAM mode at build

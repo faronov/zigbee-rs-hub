@@ -26,6 +26,12 @@ hub_devices::api::ApiServer::handle_text_frames=as hub_devices::api::ApiExtensio
 hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::candidates
 hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::get
 
+# The API's own lookups (`definitions/list` of a device, `definitions/get`).
+hub_devices::api::ApiServer::dispatch=as hub_devices::resolve::Catalog>::candidates
+hub_devices::api::ApiServer::dispatch=as hub_devices::resolve::Catalog>::get
+# The generic layer a resolution asks for (`ResolveInput::generic`).
+hub_devices::resolve::resolve=::resolution_with::{{closure}}
+
 # The HTTP server's task (esp_http_server's `httpd_thread`): the handlers
 # it calls through the pointers they were registered with.
 # A request's URI handler: the setup page's, the WebSocket API's, esp-idf-svc's

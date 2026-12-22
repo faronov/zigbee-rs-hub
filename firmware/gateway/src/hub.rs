@@ -117,16 +117,16 @@ pub fn token() -> String {
 pub const START_STACK: usize = 12 * 1024;
 
 /// Stack of the ZNP backend's worker thread (the backend's default is 20
-/// KiB): its deepest path takes 6 KB (`tools/check-gateway-stacks.sh`, with
-/// 4 KiB kept for the calls through trait objects: the UART, the reset
-/// line); the rest went to the application thread's.
-pub const ZNP_WORKER_STACK: usize = 12 * 1024;
+/// KiB): its deepest path takes 6.2 KB (`tools/check-gateway-stacks.sh`,
+/// with 4 KiB kept for the calls through trait objects: the UART, the
+/// reset line).
+pub const ZNP_WORKER_STACK: usize = 11 * 1024;
 
-/// Stack of the EZSP backend's worker thread in the EZSP-only lite image
-/// (`lite-ezsp`; the backend's default, 16 KiB, elsewhere): its deepest
-/// path takes 7.7 KB (`tools/check-gateway-stacks.sh`, with 4 KiB kept for
-/// the calls through trait objects); the rest goes to the devices.
-pub const LITE_EZSP_WORKER_STACK: usize = 13 * 1024;
+/// Stack of the EZSP backend's worker thread (the backend's default, for
+/// hosts that do not check it, is 16 KiB): its deepest path takes 7.9 KB
+/// (`tools/check-gateway-stacks.sh`, with 4 KiB kept for the calls through
+/// trait objects).
+pub const EZSP_WORKER_STACK: usize = 12 * 1024;
 
 /// Starts the application on a thread of its own and waits for it: not on
 /// the ESP-IDF main task, whose 8 KiB (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`)
@@ -505,8 +505,7 @@ fn start_local(board: &BoardProfile, kind: BackendKind, claim: uart::Claim, stor
                 line_rate: Some(Arc::new(ezsp::UartRate)),
                 link: Some(link),
                 line: Some(Arc::new(ezsp::ResetLine)),
-                #[cfg(not(feature = "ezsp"))]
-                worker_stack: LITE_EZSP_WORKER_STACK,
+                worker_stack: EZSP_WORKER_STACK,
                 ..Default::default()
             };
             let port: DynTransport = Box::new(port);
@@ -605,6 +604,7 @@ fn start_remote(r: &RadioConfig, store: Store, host_name: String) -> Option<Back
                 flow_control: false,
                 link: Some(report),
                 remote: Some(Arc::new(link.clone())),
+                worker_stack: EZSP_WORKER_STACK,
                 ..Default::default()
             };
             let port: DynTransport = Box::new(link.port());

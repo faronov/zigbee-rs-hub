@@ -40,7 +40,8 @@ PSRAM that finds none still does not start the application.
 | Built-in example catalog | yes (~90 KB) | no, and not built into the image (~5.7 KB of flash less; hub-app feature `examples`) | definitions come from the catalog store (shards fetched by clients) |
 | MQTT bridge | always | starts with 48 KiB free | `mqtt/status` names the refusal |
 | Zigbee OTA streams | 4 | 1 | |
-| Application thread stack | 40 KiB | 32 KiB | high water 22.8 KB measured at idle; the deepest path, with the recursions' stated depths, 25 KB (`tools/check-gateway-stacks.sh`, 4 KiB kept for calls through trait objects) |
+| Application thread stack | 32 KiB (40 until 0.7.3) | 28 KiB (32 until 0.7.3) | the deepest path, with the recursions' stated depths, 23.8 KB with PSRAM, 22.5 KB without (`tools/check-gateway-stacks.sh`, 4 KiB kept for calls through trait objects; [below](#the-application-threads-28-kib)); high water 22.8 KB measured at idle in 0.6.0, before the app's construction left its stack |
+| Network thread / EZSP worker / ZNP worker stacks | 5 / 12 / 11 KiB (6 / 16 / 12 until 0.7.3) | the same | their deepest paths 3.9 / 7.9 / 6.2 KB, with 1 / 4 / 4 KiB kept |
 | ZRHP host core's threads: driver / lifecycle (with the coordinator's pump) / reader | 7 / 7 / 3 KiB (internal RAM either way; 32 / 12 KiB and an 8 KiB pump thread before) | 7 / 7 KiB, no reader (the driver reads the UART, rung by its event task) | their deepest paths 5.6 / 3.8 / 1.6 KB with 1 / 3 / 1 KiB kept for the interrupt frame and the calls through trait objects (`tools/check-gateway-stacks.sh`, `tools/zrhp-stacks.sh`); driver high water 4.4 KB measured. A remote radio's driver gets at least 7 KiB (`BUILT_LINK_STACK`: its link built in its allocation, 1.3 KB of frame; 20 KiB before the link's payload arenas; checked in CI on zrh-slzb06 with `remote-radio`) |
 | Log ring (`hub/logs`, `log_ring_bytes`) | 3 KiB | 2 KiB (the lite edition: 1 KiB) | |
 | HTTP server | at the first address | at boot | its stack is taken while the heap is in one piece |
@@ -73,7 +74,7 @@ under 1 KB (on a 32-bit build 264 B for the decision, 80 B for the EZSP
 worker's last report), on threads this profile does not shrink: the ZRHP
 core's `hub-lifecycle` thread (7 KiB here, 12 KiB with PSRAM; it also
 resumes the session and writes the store; its deepest path is checked in
-CI) and the EZSP worker (16 KiB). The ZRHP driver thread (7 KiB here)
+CI) and the EZSP worker (12 KiB). The ZRHP driver thread (7 KiB here)
 only counts answers and timeouts and ticks it once a second. On the SLZB-06 it resets the radio through GPIO33.
 
 The heap figures of a no-PSRAM image (`hub/system` `heap`, `info`, the
@@ -83,6 +84,36 @@ reach. `hub/system` `heap.rust` has the Rust heap, `build.psram` is
 `none`, `memory_mode` `no-psram`, `limits.max_devices` the limit. The
 console's `mem`, `mem reset` (a new minimum and Rust peak) and `mem
 regions` show the internal heap in bytes.
+
+### The application thread's 28 KiB
+
+0.6.0's lite images had 28 KiB too, and overflowed into the heap on an
+AVATTO GW90-TI: a shard commit stored a definition, the device was
+resolved again, and the definition was decoded 33 KB deep
+([avatto-gw90.md](avatto-gw90.md)). What bounds that stack now
+(`tools/check-gateway-stacks.sh`, every image in CI):
+
+- **That path is in the check.** The catalog service's requests
+  (`ApiExtension`) and the catalog's lookups in a resolution (`Catalog`)
+  are calls through trait objects; `tools/stack-edges.txt` adds them.
+  From the thread's root through `CatalogService::install_shard`,
+  `Hub::reresolve`, `resolve`, `FetchedCatalog::load` and `load_cbor` to
+  the decoder's deepest call it takes 19.7 KB on `zrh-lite`,
+  `zrh-lite-znp` and `zrh-gw03`, 20.4 KB on `zrh-gw90` and 20.7 KB on
+  `zrh-slzb06`.
+- **Its recursions have stated depths** the code enforces: an entity and
+  its part (2: the decoder refuses a part of a part), template
+  parameters 9 levels (deeper is dropped), a client's JSON 20. The
+  cascade of refused requests, a recursion without a bound in 0.6.0, is
+  gone.
+- **The other calls through trait objects stay above its deepest point.**
+  Resolved by trait in the images' vtables (the store and its flash, the
+  coordinator, the platform, expressions and what they read, the inflater,
+  the generic layer) and added to the graph, they leave the worst path of
+  every image as it is. The 4 KiB kept besides are for the rest
+  (formatting, drops, C callbacks).
+- The deepest path of all is a configure's `reinterview` asked for by an
+  automation: 22.3–22.5 KB of the 24 KiB the check allows. More fails CI.
 
 ## SMLIGHT SLZB-06 (untested)
 
@@ -155,7 +186,7 @@ boot's Wi-Fi failed with `ESP_ERR_NO_MEM`. With the Ethernet driver
 started as well (the Dongle Max's own configuration) the proxy aborts
 when Wi-Fi connects. The Wi-Fi station alone takes 54 KiB.
 
-Thread stacks (high water at idle): application 22.8 of 32 KiB, ZRHP
+Thread stacks (high water at idle, then): application 22.8 of 32 KiB, ZRHP
 driver 4.4 of 12 KiB, ZRHP reader 1.6 of 4 KiB, ZRHP pump 3.4 of 8 KiB,
 console (main) 5.4 of 8 KiB, lwIP 1.9 of 4 KiB, Wi-Fi task 2.6 of 6 KiB.
 
@@ -288,7 +319,7 @@ are the same (the app's baseline goldens included).
 
 - **The 40 KB margin.** On the proxy (Wi-Fi, ZRHP) it is not met even with
   one device. An SLZB-06 on Ethernet without Wi-Fi and on EZSP (one
-  16 KiB worker instead of the ZRHP host core's four threads) should have
+  12 KiB worker instead of the ZRHP host core's four threads) should have
   roughly 50–60 KB more (estimate, not measured), i.e. room for a few
   devices; `join_min_free` stops joining where the heap ends, whatever
   the board.

@@ -20,7 +20,6 @@ step_build_updater() {
   tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw03
 }
 
-# The EZSP worker's stack is hub::LITE_EZSP_WORKER_STACK in the lite profile.
 step_stacks() {
   tools/check-gateway-stacks.sh "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-gw03 lite
   tools/check-wifi-timer-guard.py "$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)" target/xtensa-esp32-espidf/release/zrh-gw03 target-safeboot-gw03/xtensa-esp32-espidf/release/zrh-safeboot
