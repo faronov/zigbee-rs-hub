@@ -129,6 +129,11 @@ impl Runner {
     /// device states. Loaded ones are not read again. How many devices.
     pub(super) fn load_network(&mut self, now: Millis) -> usize {
         let n = if self.registry.loaded { 0 } else { self.registry.load_network(&*self.records, &mut self.engine, now) };
+        // Devices loaded after the start (a restore, an adoption) get the
+        // read of their unknown states too, even if it was made before.
+        if n > 0 {
+            self.refreshed = false;
+        }
         if self.registry.loaded {
             self.load_removed();
         }
