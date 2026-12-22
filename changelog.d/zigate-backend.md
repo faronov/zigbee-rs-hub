@@ -10,5 +10,7 @@
   codes, channel change or TX power yet. The stock ZiGate firmware (3.1e,
   3.21, 3.23) is refused with its version: it answers ZCL itself. `auto`
   never asks a ZiGate; `--probe --backend zigate` names the image.
-  Host-tested against a simulated image (the coordinator contract suite).
-  Not in the ESP images nor the MIPS builds.
+  Host-tested against a simulated image (the coordinator contract suite)
+  and partly on one JN5169 module (`docs/zigate-backend.md`, Hardware
+  run); a guide for the OpenLumi gateways DGNWG05LM and ZHWG11LM
+  (`docs/zigate-gateways.md`). Not in the ESP images nor the MIPS builds.

@@ -40,7 +40,9 @@ bridge (ZiGate Ethernet, `ser2net`). The image has RF module variants
 or the module's own variant (NXP JN5169-001 modules, Ebyte E75, Aqara
 ZHWG11LM), which caps the TX power per module and channel. A module without
 PA/LNA in the EU fits `JN5169_M00_ETSI` (+8 dBm). The variant is reported
-in `network/info` `ncp.board` (`JN5169 (<variant>)`).
+in `network/info` `ncp.board` (`JN5169 (<variant>)`). The JN5169 gateways
+on OpenLumi (Xiaomi DGNWG05LM, Aqara ZHWG11LM): the
+[test kit](zigate-gateways.md).
 
 ## Firmware
 
