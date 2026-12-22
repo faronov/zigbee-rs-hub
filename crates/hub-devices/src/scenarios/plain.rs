@@ -305,29 +305,31 @@ fn last_values_come_back_marked_restored_until_a_report() {
     assert_eq!(d.record().get("link_stale"), None, "measured again");
 }
 
-/// Devices that time out together (the radio is gone) do so over several
-/// ticks: their entities' states never fill the outbox at once.
+/// Devices that time out together (the radio is gone) are marked one a
+/// tick (more only beyond 64 of them), all within about a minute: their
+/// states never fill the outbox, or the clients' queues, at once.
 #[test]
 fn devices_silent_together_become_unavailable_over_several_ticks() {
-    let mut hub = hub_with(&[]);
-    let mut sim = Sim::default();
-    for i in 0..20 {
-        sim.devices.push(sensor_at(SENSOR + i, 0x1234 + i as u16));
-        sim.join(&mut hub, SENSOR + i, T0);
+    for (n, a_tick) in [(20, 1), (64, 1), (130, 3)] {
+        let mut hub = hub_with(&[]);
+        let mut sim = Sim::default();
+        for i in 0..n {
+            sim.devices.push(sensor_at(SENSOR + i, 0x1234 + i as u16));
+            sim.join(&mut hub, SENSOR + i, T0);
+        }
+        hub.drain_events();
+        let gone = |hub: &Hub<_>| hub.devices().filter(|d| !d.available).count();
+        let (later, mut ticks, mut before) = (T0 + 26 * 3_600_000, 0, 0);
+        while before < n as usize {
+            hub.tick(later + ticks * 1000);
+            hub.drain_events();
+            let now = gone(&hub);
+            assert!(now - before <= a_tick, "{} of {n} at once", now - before);
+            before = now;
+            ticks += 1;
+            assert!(ticks <= 64, "{now} of {n} after {ticks} ticks");
+        }
     }
-    hub.drain_events();
-    let gone = |hub: &Hub<_>| hub.devices().filter(|d| !d.available).count();
-    let (later, mut ticks, mut most) = (T0 + 26 * 3_600_000, 0, 0);
-    while gone(&hub) < 20 {
-        hub.tick(later + ticks * 1000);
-        most = most.max(hub.drain_events().len());
-        ticks += 1;
-        assert!(ticks <= 20, "{} of 20 after {ticks} ticks", gone(&hub));
-    }
-    assert!(
-        ticks > 1 && most < 32,
-        "{most} events in a tick, {ticks} ticks"
-    );
 }
 
 /// The restore at the start queues nothing ([`Hub::set_quiet`]).
