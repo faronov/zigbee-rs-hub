@@ -122,6 +122,9 @@ impl Runner {
                 // devices are interviewed at their join, as before.
                 SessionEvent::Up { info, caps, .. } => {
                     self.engine.cfg.authorize_wait_ms = (caps.backend == BackendKind::Zrhp).then_some(AUTHORIZE_WAIT_MS);
+                    // Reads under way are lost with the last session: what
+                    // is still unknown is asked again in this one.
+                    self.refreshed = false;
                     self.register(&info)
                 }
                 // The NCP's network is unknown until the next session's
@@ -272,8 +275,8 @@ impl Runner {
         self.refresh(ready, now);
     }
 
-    /// The unknown states of restored devices are read once (the registry
-    /// keeps devices, not live states), after the import of the NCP's
+    /// The unknown states of restored devices are read once per NCP session
+    /// (the registry keeps devices, not live states), after the import of the NCP's
     /// devices, whose interviews go first, as before.
     pub(super) fn refresh(&mut self, ready: bool, now: Millis) {
         if self.registered && !self.refreshed && ready && self.import.is_none() {

@@ -1211,6 +1211,9 @@ pub struct Device {
     /// the configure ops and queues those without a result (queued before
     /// the restart: the queue is not stored).
     pub configure_restored: bool,
+    /// Its unknown states are still to be read
+    /// ([`crate::hub::Hub::refresh_unknown`]); not persisted.
+    pub(crate) refresh_due: bool,
     /// Sleepy device considered awake until.
     pub awake_until: Millis,
     /// User name.
@@ -1448,6 +1451,7 @@ impl Device {
             wait: Cold::default(),
             configure: Cold::default(),
             configure_restored: false,
+            refresh_due: false,
             awake_until: now,
             user_name: None,
             disabled: false,

@@ -3260,6 +3260,33 @@ fn ezsp_with_plug() -> hub_ezsp::sim::SimConfig {
     c
 }
 
+/// The read of a restored device's state is lost with a radio reset: the
+/// hub asks again in the new session (a new request; the retry of the lost
+/// one, after its timeout, has the old sequence number).
+#[test]
+fn unknown_states_are_read_again_after_a_radio_reset() {
+    let flash = SharedFlash::new();
+    let mut rig = Rig::ezsp(ezsp_sim(true, 0xDD), flash.store());
+    rig.devices(vec![plug()], Arc::new(Mutex::new(Vec::new())));
+    let (sid, rx) = session(&rig.app);
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the plug's state", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+    rig.finish();
+
+    // Nobody answers this time.
+    let rig = Rig::ezsp(ezsp_sim(true, 0xDD), flash.store());
+    let tsns = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let reads = || {
+        let read = |r: &ApsRequest| r.profile != 0 && r.cluster == 0x0006 && r.payload.get(2) == Some(&0x00);
+        tsns.borrow_mut().extend(rig.link.requests().iter().filter(|r| read(r)).map(|r| r.payload[1]));
+        tsns.borrow().len()
+    };
+    wait("read after the start", || reads() == 1);
+    rig.link.reset_ncp();
+    wait("read again after the reset", || reads() == 2);
+    rig.finish();
+}
+
 fn devices_list(app: &App, sid: u64, rx: &Receiver<String>) -> Vec<String> {
     let l = call(app, sid, rx, 80, json!({"type": "devices/list"}));
     ok(&l).as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap().to_string()).collect()

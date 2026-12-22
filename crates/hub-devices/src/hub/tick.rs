@@ -203,6 +203,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.gp_window_tick(now);
         self.zg_tick(now);
         self.import_tick(now);
+        self.refresh_tick(now);
         #[cfg(feature = "cold-data")]
         self.cold_tick(now);
     }

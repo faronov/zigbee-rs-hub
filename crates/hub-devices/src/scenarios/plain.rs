@@ -258,6 +258,96 @@ fn restored_mains_device_reads_unknown_states() {
     assert_eq!(restored.refresh_unknown(T0 + 121_000), 0);
 }
 
+/// Many restored devices when the network comes up: their reads go out one
+/// device a tick, and wait while enough requests are unanswered. All at
+/// once they took 70 KB of a hub without PSRAM (33 devices).
+#[test]
+fn the_reads_after_a_restart_go_out_a_device_at_a_time() {
+    let mut sim = Sim::default();
+    let mut hub = hub_with(&[]);
+    let ids: Vec<u64> = (0..12).map(|i| 0x6055_F900_00C6_0000 + i).collect();
+    for (i, ieee) in ids.iter().enumerate() {
+        sim.devices.push(
+            SimDevice::new(*ieee, 0x4C00 + i as u16, LogicalType::Router, true, 0x1037)
+                .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x0402, 0x0405], &[])
+                .basic("Zigbee-RS", "ESP32-C6-Sensor", 0x01)
+                .attr(1, 0x0402, 0x0000, TypedValue::int(ZclType::I16, 2904))
+                .attr(1, 0x0405, 0x0000, TypedValue::uint(ZclType::U16, 5600)),
+        );
+        sim.join(&mut hub, *ieee, T0);
+    }
+    let mut restored = hub_with(&[]);
+    for ieee in &ids {
+        let snap = hub.snapshot_device(&format!("zb:{ieee:016x}")).unwrap();
+        restored.restore_device(snap, None, T0 + 60_000).unwrap();
+    }
+    let sent = |hub: &mut Hub<MockTransport>| hub.transport.take().len();
+    sent(&mut restored);
+    assert_eq!(restored.refresh_unknown(T0 + 60_000), 24);
+    assert_eq!(sent(&mut restored), 2, "the first device's");
+    let mut all = 2;
+    for t in 1..=20 {
+        restored.tick(T0 + 60_000 + t * 100);
+        let n = sent(&mut restored);
+        assert!(n <= 2, "{n} in one tick");
+        all += n;
+    }
+    // Nobody answers: no more of them until the first ones time out.
+    assert_eq!(all, 16);
+    let known = |h: &Hub<MockTransport>| {
+        let uid = |i: &u64| format!("zb:{i:016x}:1:temperature");
+        ids.iter()
+            .filter(|i| state(h, &uid(i)) == json!(29.04))
+            .count()
+    };
+    for t in 1..=60 {
+        restored.tick(T0 + 62_000 + t * 1000);
+        sim.run(&mut restored, T0 + 62_000 + t * 1000);
+    }
+    assert_eq!(known(&restored), ids.len());
+}
+
+/// The radio goes while the reads are under way: asked again when it is
+/// back, the hub reads what is still unknown and nothing else.
+#[test]
+fn the_reads_a_radio_reset_lost_are_made_again() {
+    let mut sim = Sim::default();
+    sim.devices.push(sensor());
+    let mut mains = sensor_at(SENSOR + 1, 0x1235);
+    mains.node = SimDevice::new(1, 1, LogicalType::Router, true, 0x1037).node;
+    sim.devices.push(mains);
+    let mut hub = hub_with(&[]);
+    let mut restored = hub_with(&[]);
+    let ids = [SENSOR, SENSOR + 1].map(|i| format!("zb:{i:016x}"));
+    for (ieee, id) in [SENSOR, SENSOR + 1].into_iter().zip(&ids) {
+        sim.join(&mut hub, ieee, T0);
+        let snap = hub.snapshot_device(id).unwrap();
+        restored.restore_device(snap, None, T0 + 60_000).unwrap();
+    }
+    let known = |h: &Hub<MockTransport>, i: usize| {
+        state(h, &format!("{}:1:temperature", ids[i])) == json!(21.37)
+    };
+    restored.transport.fail = Some(crate::transport::CoordError::LinkDown);
+    let all = restored.refresh_unknown(T0 + 60_000);
+    let wake = |hub: &mut Hub<MockTransport>, sim: &mut Sim, t: u64| {
+        let s = sim.dev(SENSOR).clone();
+        let battery = [(0x0021, TypedValue::uint(ZclType::U8, 170))];
+        hub.on_aps_indication(s.report(1, 0x0001, None, &battery), t);
+        sim.run(hub, t);
+    };
+    wake(&mut restored, &mut sim, T0 + 61_000);
+    assert!(!known(&restored, 0) && !known(&restored, 1));
+
+    restored.transport.fail = None;
+    let left = restored.refresh_unknown(T0 + 80_000);
+    assert!(0 < left && left < all, "{left} of {all}");
+    sim.run(&mut restored, T0 + 80_000);
+    assert!(known(&restored, 1) && !known(&restored, 0), "it sleeps");
+    wake(&mut restored, &mut sim, T0 + 90_000);
+    assert!(known(&restored, 0));
+    assert_eq!(restored.refresh_unknown(T0 + 91_000), 0);
+}
+
 #[test]
 fn last_values_come_back_marked_restored_until_a_report() {
     let mut sim = Sim::default();

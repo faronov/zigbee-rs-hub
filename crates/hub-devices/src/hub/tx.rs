@@ -265,6 +265,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(dev) = self.devices.get_mut(dev_id) else {
             return;
         };
+        let refresh = dev.refresh_due && dev.sleepy();
         // Taken whole: an emptied queue keeps no buffer.
         let q = dev
             .wait
@@ -297,6 +298,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         // Their records say `queued` no more.
         if groups {
             self.zg_queue_changed(dev_id);
+        }
+        if refresh {
+            self.refresh_unknown_of(dev_id, now);
         }
     }
 

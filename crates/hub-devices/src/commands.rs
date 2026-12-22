@@ -4,7 +4,7 @@
 use crate::json;
 use serde_json::Value as J;
 
-use crate::device::{Device, InterviewStep, Millis};
+use crate::device::{Device, Entity, InterviewStep, Millis};
 use crate::expr::{ExprCtx, Value};
 use crate::hub::{ApiError, DevEnv, Hub, HubEvent, Purpose, device_of_uid, set_value};
 use crate::model::*;
@@ -51,6 +51,26 @@ pub(crate) struct Plan {
     pub(crate) actions: Vec<Action>,
     pub(crate) optimistic: Vec<(Option<String>, Value)>,
     reset_after_s: Option<u64>,
+}
+
+/// Requests waiting for their answers from which on
+/// [`Hub::refresh_tick`] sends no more reads.
+const REFRESH_PENDING_MAX: usize = 16;
+
+/// Whether the state is not known since the start (a restored last value
+/// is not either).
+fn unknown(e: &Entity) -> bool {
+    (e.state.last_reported().is_none() || e.state.restored()) && !e.orphaned
+}
+
+/// Whether anything of the entity can be read from the device.
+fn readable(e: &Entity) -> bool {
+    e.r.def.values().any(|(_, v)| {
+        matches!(
+            v.binding,
+            Binding::Zcl(_) | Binding::Struct { .. } | Binding::Tuya { .. }
+        )
+    })
 }
 
 fn bad(m: impl Into<String>) -> ApiError {
@@ -870,91 +890,100 @@ impl<T: ZigbeeTransport> Hub<T> {
                 "sleepy and GP devices cannot be polled",
             ));
         }
-        self.read_entity(&did, uid, now)
+        match self.read_entities(&did, |e| e.is(&did, uid), now) {
+            0 => Err(ApiError::new("unsupported", "nothing to read")),
+            _ => Ok(()),
+        }
     }
 
-    /// Reads the bound attributes of entity `uid` of device `did` (queued
-    /// for a sleepy device until it is next heard from).
-    fn read_entity(&mut self, did: &str, uid: &str, now: Millis) -> Result<(), ApiError> {
-        let did = did.to_string();
-        let e = self
-            .devices
-            .get(&did)
-            .and_then(|d| d.entities.iter().find(|e| e.is(&d.id, uid)))
-            .ok_or_else(|| ApiError::new("not_found", uid.to_string()))?;
+    /// Reads the attributes bound to those entities of device `did` that
+    /// `wanted` picks (queued for a sleepy device until it is next heard
+    /// from): each attribute once, all Tuya datapoints with one query.
+    /// How many entities have something to read.
+    fn read_entities(&mut self, did: &str, wanted: impl Fn(&Entity) -> bool, now: Millis) -> usize {
+        let Some(d) = self.devices.get(did) else {
+            return 0;
+        };
         let mut reads: VecMap<(u8, u16, Option<u16>), Vec<u16>> = VecMap::new();
-        let mut tuya = false;
-        for (_, v) in e.r.def.values() {
-            match &v.binding {
-                Binding::Zcl(z) => reads
-                    .entry((e.r.ep, z.cluster, z.mfr))
-                    .or_default()
-                    .push(z.attr),
-                Binding::Struct {
-                    cluster, attr, mfr, ..
-                } => reads
-                    .entry((e.r.ep, *cluster, *mfr))
-                    .or_default()
-                    .push(*attr),
-                Binding::Tuya { .. } => tuya = true,
-                _ => {}
+        let (mut tuya, mut n) = (false, 0);
+        for e in d.entities.iter().filter(|e| wanted(e)) {
+            n += usize::from(readable(e));
+            for (_, v) in e.r.def.values() {
+                let (cluster, mfr, attr) = match &v.binding {
+                    Binding::Zcl(z) => (z.cluster, z.mfr, z.attr),
+                    Binding::Struct {
+                        cluster, attr, mfr, ..
+                    } => (*cluster, *mfr, *attr),
+                    b => {
+                        tuya |= matches!(b, Binding::Tuya { .. });
+                        continue;
+                    }
+                };
+                let attrs = reads.entry((e.r.ep, cluster, mfr)).or_default();
+                if !attrs.contains(&attr) {
+                    attrs.push(attr);
+                }
             }
-        }
-        if reads.is_empty() && !tuya {
-            return Err(ApiError::new("unsupported", "nothing to read"));
         }
         for ((ep, c, m), attrs) in reads {
             for chunk in attrs.chunks(5) {
-                self.read_attrs(&did, ep, c, m, chunk, Purpose::Refresh, now);
+                self.read_attrs(did, ep, c, m, chunk, Purpose::Refresh, now);
             }
         }
         if tuya {
-            self.tuya_query(&did, now);
+            self.tuya_query(did, now);
         }
-        Ok(())
+        n
     }
 
     /// Reads the never-reported states of interviewed Zigbee devices, e.g.
     /// after a restart restored them without states: a device reporting on
     /// change only (or every max interval) leaves them unknown for minutes.
-    /// A sleepy device gets the reads when it is next heard from. Returns
-    /// the number of entities read.
+    /// One device now and one more every tick ([`Self::refresh_tick`]): the
+    /// requests of all at once took more memory than a hub without PSRAM
+    /// has. A sleepy device gets the reads when it is next heard from.
+    /// Returns the number of entities to read.
     pub fn refresh_unknown(&mut self, now: Millis) -> usize {
-        let uids: Vec<(String, String)> = self
-            .devices
-            .iter()
-            .filter(|(_, d)| d.interview == InterviewStep::Done && d.gp.is_none())
-            .flat_map(|(id, d)| d.entities.iter().map(move |e| (id, e)))
-            .filter(|(_, e)| {
-                (e.state.last_reported().is_none() || e.state.restored()) && !e.orphaned
-            })
-            .map(|(id, e)| (id.clone(), e.uid(id)))
-            .collect();
-        uids.iter()
-            .filter(|(id, uid)| self.read_entity(id, uid, now).is_ok())
-            .count()
+        let mut n = 0;
+        for d in self.devices.values_mut() {
+            if d.interview == InterviewStep::Done && d.gp.is_none() {
+                let of = d
+                    .entities
+                    .iter()
+                    .filter(|e| unknown(e) && readable(e))
+                    .count();
+                d.refresh_due = of > 0;
+                n += of;
+            }
+        }
+        self.refresh_tick(now);
+        n
     }
 
-    /// [`refresh_unknown`](Self::refresh_unknown) of one device (an
-    /// imported one when it is first heard from).
-    pub(crate) fn refresh_unknown_of(&mut self, id: &str, now: Millis) -> usize {
-        let uids: Vec<String> = self
+    /// The reads of the next device [`Self::refresh_unknown`] left, unless
+    /// enough requests wait for answers already (devices that are gone).
+    pub(crate) fn refresh_tick(&mut self, now: Millis) {
+        if self.pending.len() >= REFRESH_PENDING_MAX {
+            return;
+        }
+        let next = self
             .devices
-            .get(id)
-            .filter(|d| d.gp.is_none())
-            .map(|d| {
-                d.entities
-                    .iter()
-                    .filter(|e| {
-                        (e.state.last_reported().is_none() || e.state.restored()) && !e.orphaned
-                    })
-                    .map(|e| e.uid(&d.id))
-                    .collect()
-            })
-            .unwrap_or_default();
-        uids.iter()
-            .filter(|uid| self.read_entity(id, uid, now).is_ok())
-            .count()
+            .iter()
+            .find(|(_, d)| d.refresh_due && !(d.sleepy() && now > d.awake_until))
+            .map(|(id, _)| id.clone());
+        if let Some(id) = next {
+            self.refresh_unknown_of(&id, now);
+        }
+    }
+
+    /// [`refresh_unknown`](Self::refresh_unknown) of one device, at once
+    /// (an imported one when it is first heard from).
+    pub(crate) fn refresh_unknown_of(&mut self, id: &str, now: Millis) -> usize {
+        match self.devices.get_mut(id) {
+            Some(d) if d.gp.is_none() => d.refresh_due = false,
+            _ => return 0,
+        }
+        self.read_entities(id, unknown, now)
     }
 
     /// `entities/update`: name, enabled, value of a hub binding.

@@ -391,6 +391,35 @@ fn tuya_th_sensor_queries_on_configure_and_announce() {
     );
 }
 
+/// A restored device with many datapoint entities: one dataQuery reads them
+/// all, made when it is heard from (nothing waits in its queue till then).
+#[test]
+fn the_read_after_a_restart_is_one_query_a_device() {
+    let mut hub = hub_with(&["tuya-ts0601-trv-me167"]);
+    let mut sim = Sim::default();
+    sim.devices.push(trv());
+    sim.join(&mut hub, TRV, T0);
+    let id = "zb:a4c138aabbccddee";
+    let mut restored = hub_with(&["tuya-ts0601-trv-me167"]);
+    restored
+        .restore_device(hub.snapshot_device(id).unwrap(), None, T0 + 60_000)
+        .unwrap();
+    assert!(restored.refresh_unknown(T0 + 60_000) > 5);
+    let d = restored.device(id).unwrap();
+    assert_eq!(d.wait.queue.len(), 0);
+    let queries = |sim: &mut Sim| {
+        let rx = &sim.dev(TRV).tuya_rx;
+        rx.iter().filter(|(c, _)| *c == cmd::DATA_QUERY).count()
+    };
+    let before = queries(&mut sim);
+    let f = sim
+        .dev(TRV)
+        .tuya_frame(cmd::DATA_REPORT, 1, &[(7, 1, vec![0])]);
+    restored.on_aps_indication(f, T0 + 120_000);
+    sim.run(&mut restored, T0 + 120_000);
+    assert_eq!(queries(&mut sim) - before, 1);
+}
+
 /// `pushed` (local automations' `reported`) by context, not by command:
 /// a TS0601 data frame, dataResponse too, is the device's own unless it
 /// answers the hub's dataQuery (any DP) or DP write (that DP) that went
