@@ -195,11 +195,14 @@ pub struct Sync {
     kicked: Option<bool>,
     failures: u32,
     last_error: Option<String>,
-    /// When each shard was planned whose download has not succeeded since
-    /// (failed, cut short, or a device it was fetched for still lacks it:
-    /// no room): fetched again automatically after [`SHARD_RETRY_MS`]. A
+    /// When each shard's download started that has not succeeded since
+    /// (failed, cancelled, or not all its records could be stored: no
+    /// room), or a run that stopped or went offline left it: fetched
+    /// again automatically after [`SHARD_RETRY_MS`]. A
     /// shard that succeeded leaves it: a device paired later that lists
     /// it gets it at once (only what matched the devices then was kept).
+    /// Marked when its own download starts, not when it is planned (a run
+    /// that rechecks the manifest plans again).
     tried: BTreeMap<u8, Millis>,
     /// The bank bytes saved for a resume.
     saved_at: u32,
@@ -476,7 +479,7 @@ pub(crate) fn poll<T: ZigbeeTransport>(svc: &mut CatalogService, hub: &mut Hub<T
 /// those a newer manifest changed (`stale`), past their retry limit unless
 /// `manual`.
 fn plan<T: ZigbeeTransport>(
-    sync: &mut Sync,
+    sync: &Sync,
     svc: &CatalogService,
     hub: &Hub<T>,
     now: Millis,
@@ -498,9 +501,6 @@ fn plan<T: ZigbeeTransport>(
         }
     }
     v.retain(|n| manual || sync.tried.get(n).is_none_or(|t| now.saturating_sub(*t) >= SHARD_RETRY_MS));
-    for n in &v {
-        sync.tried.insert(*n, now);
-    }
     v
 }
 
@@ -597,6 +597,7 @@ fn step<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &mut
         }
         let Some(n) = r.shards.pop() else { break };
         let Some(sha) = svc.store.manifest_shard(n) else { continue };
+        sync.tried.insert(n, now);
         let max = svc.store.map.scratch.size;
         let name = format!("shard-{n:02x}.cbor");
         #[cfg(feature = "host-storage")]
@@ -725,11 +726,10 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
             });
             match r {
                 Ok(bytes) => match svc.install_shard(hub, n, &bytes, None, now) {
-                    Ok(v) => {
+                    Ok((v, complete)) => {
                         info!("catalog: shard {n:02x}: {}", v["definitions"].as_array().map_or(0, |a| a.len()));
-                        // Checked for every device that lists it: no retry limit.
-                        let version = manifest_version(&svc.store);
-                        if !to_fetch(hub, &svc.store, version).any(|(_, s, _)| s.contains(&n)) {
+                        // Everything stored: no retry limit.
+                        if complete {
                             sync.tried.remove(&n);
                         }
                     }
@@ -809,6 +809,13 @@ fn save_progress(sync: &mut Sync, svc: &mut CatalogService) {
 /// Ends the run: the outcome, when to check next.
 fn finish(sync: &mut Sync, svc: &mut CatalogService, now: Millis) {
     let Some(run) = sync.run.take() else { return };
+    // Stopped (`catalog/abort`), or offline (no route, or the mirror
+    // still serves another release): the shards it had left wait too.
+    if run.cancelled || run.offline {
+        for n in &run.shards {
+            sync.tried.insert(*n, now);
+        }
+    }
     // Dropping its end lets the thread return.
     sync.worker = None;
     sync.doing = None;

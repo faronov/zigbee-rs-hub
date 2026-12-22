@@ -746,7 +746,7 @@ impl CatalogService {
                     return Err(vf(format!("shard {n:02x}: SHA-256 differs from the installed manifest")));
                 }
                 let bytes = self.flash.lock().unwrap().view(self.store.map.scratch.offset, writer.len());
-                self.install_shard(hub, n as u8, &bytes, req["device"].as_str(), now)
+                self.install_shard(hub, n as u8, &bytes, req["device"].as_str(), now).map(|r| r.0)
             }
             #[cfg(feature = "catalog-full")]
             Upload::Bank(ins) => {
@@ -863,7 +863,10 @@ impl CatalogService {
     /// Takes the records of a checked shard that match devices resolving to
     /// generic only (or `device`), or that would outrank the fetched
     /// definition of a device, keeps those the hub can run, re-resolves
-    /// those devices.
+    /// those devices. With the result, whether every record to keep was
+    /// stored: if not (no room), the shard stays unchecked for those
+    /// devices and keeps the release tag it had (`stale` while a newer
+    /// one is installed), so that it is fetched again.
     #[inline(never)]
     pub(crate) fn install_shard<T: ZigbeeTransport>(
         &mut self,
@@ -872,7 +875,7 @@ impl CatalogService {
         shard: &[u8],
         device: Option<&str>,
         now: Millis,
-    ) -> Result<J, ApiError> {
+    ) -> Result<(J, bool), ApiError> {
         // (device, fingerprint, the (score, priority) a record must beat,
         // the fetched definition it runs: a newer release of it replaces it).
         type Target = (String, hub_devices::fingerprint::Fingerprint, Option<(u32, i32)>, Option<String>);
@@ -1030,8 +1033,10 @@ impl CatalogService {
             info!("catalog: {} fetched definitions stored", stored.len());
             self.touch(now);
         }
-        // The release this shard came from, for a later update.
-        if let Some(h) = self.store.manifest_shard(number) {
+        // The release this shard came from, for a later update; a shard
+        // whose records could not all be stored keeps the tag it had.
+        let complete = failed.is_empty();
+        if let Some(h) = self.store.manifest_shard(number).filter(|_| complete) {
             self.state.note_shard(number, state::tag(&h));
         }
         self.state.retain_shards(&self.store.local.shards());
@@ -1060,7 +1065,7 @@ impl CatalogService {
         }
         let r = obj!({"definitions": stored, "skipped": skipped, "refused": why, "devices": devices});
         self.event("definition_fetched", r.clone());
-        Ok(r)
+        Ok((r, complete))
     }
 }
 

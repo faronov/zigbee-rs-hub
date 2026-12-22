@@ -2095,10 +2095,14 @@ GET {base}/bank-8m.zdb            bank for 8 MB hubs
   model.
 - A fetched definition goes to the local area (9.2), then resolution
   reruns. Automatic fetches of a shard that failed are rate-limited (at
-  most hourly); a shard fetched for other devices is fetched again at once
-  for a device it was not checked for (the hub keeps only the definitions
-  that matched the devices then), and a device whose definition the local
-  area already holds resolves from it without a fetch.
+  most hourly, per shard however many devices list it); a definition the
+  local area has no room for counts as a failure: the shard stays unchecked
+  for the device, or `stale` when it renews a definition of an older
+  release (the device keeps that one), until it is stored. A shard fetched
+  for other devices is fetched again at once for a device it was not
+  checked for (the hub keeps only the definitions that matched the devices
+  then), and a device whose definition the local area already holds
+  resolves from it without a fetch.
 - **Implementation** (2026-11-21, `hub_app::catalog::service`): at first
   **the hub downloaded nothing** (no TLS stack in the firmware); since API
   1.11 the images with TLS download it themselves (9.6), and the others
