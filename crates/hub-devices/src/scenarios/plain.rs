@@ -508,7 +508,7 @@ fn a_new_session_does_not_double_the_reads_under_way() {
 /// The radio still holds a sleepy device's reads when the next session
 /// starts, then cannot deliver them: the device is asked at its next wake.
 #[test]
-fn reads_held_over_a_new_session_are_made_again_when_they_fail() {
+fn reads_in_flight_over_a_new_session_are_made_again_when_they_fail() {
     use crate::transport::{CoordError, Outcome, Terminal};
     let (_, mut hub) = started_again(vec![sensor()]);
     hub.transport.manual = true;

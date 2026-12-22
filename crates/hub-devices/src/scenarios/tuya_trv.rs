@@ -458,7 +458,7 @@ fn a_lost_query_after_a_restart_is_made_again() {
 /// A dataQuery the radio still holds when the next session starts, then
 /// cannot deliver: made again at the next wake.
 #[test]
-fn a_query_held_over_a_new_session_is_made_again_when_it_fails() {
+fn a_query_in_flight_over_a_new_session_is_made_again_when_it_fails() {
     use crate::transport::{CoordError, Outcome, Terminal};
     let defs = &["tuya-ts0601-trv-me167"];
     let (mut before, mut hub) = (hub_with(defs), hub_with(defs));
