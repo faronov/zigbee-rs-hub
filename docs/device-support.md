@@ -1146,7 +1146,9 @@ the seconds remaining), `pending` (entry delay, 0x05), `triggered` (in
 alarm, 0x07). Arming (from a keypad or `alarm/set`) goes through
 `exit_delay_s`, `pending` through `entry_delay_s` to `triggered` (burglar);
 disarming needs the code from a keypad (`alarm/set` takes the request of
-an authenticated session; a `code` given must be right). Every keypad
+an authenticated session; a `code` given must be right). In alarm or its
+entry delay, arming is refused, as a keypad's Arm (not ready, 0x05) and
+`alarm/set` to an armed state (`invalid_state`): disarming ends them. Every keypad
 heard since the start (at most 16) gets a Panel Status Changed (0x04) when
 the state changes. The panel does not trigger on zones by itself:
 automations do, with `alarm/set` `pending` or `triggered`. Its settings
@@ -3323,7 +3325,7 @@ card ("Network log").
 | `reporting/defaults/get` | — | `classes`: [{`key`, `attributes` ([[cluster, attribute]]), `builtin`, `report` (effective), `edited`}] |
 | `reporting/defaults/set` | `defaults`: `{class: setting}` (a setting, `"default"` or null) | as `reporting/defaults/get`. All entries are checked first (`invalid_value` for an unknown class or setting; nothing applied); a setting equal to the built-in one removes the edit. Devices re-resolve and reconfigure what changed (5.3) |
 | `alarm/get` (API 1.16) | — | the alarm panel (5.4): `enabled`, `state` (`disarmed`, `armed_home`, `armed_night`, `armed_away`, `arming`, `pending`, `triggered`), `alarm` (`none`, `burglar`, `fire`, `emergency`, `police_panic`, `fire_panic`, `emergency_panic`), `seconds_remaining`, `code_set`, `arm_requires_code`, `exit_delay_s`, `entry_delay_s`; never the code. Event `alarm_panel` (topic `network`) with the same fields when it changes |
-| `alarm/set` (API 1.16) | `state` (`disarmed`, `armed_home`, `armed_night`, `armed_away`, `pending`, `triggered`), `code` (optional: when given, the panel's) | as `alarm/get`; `invalid_state` while the panel is off, `invalid_code` for a wrong code |
+| `alarm/set` (API 1.16) | `state` (`disarmed`, `armed_home`, `armed_night`, `armed_away`, `pending`, `triggered`), `code` (optional: when given, the panel's) | as `alarm/get`; `invalid_state` while the panel is off and for an armed state while it is `pending` or `triggered` (not ready: disarm first), `invalid_code` for a wrong code |
 | `alarm/config` (API 1.16) | `enabled`, `code` (1–16 characters; null removes it and disables the panel), `arm_requires_code`, `exit_delay_s`, `entry_delay_s` (0–255); what is missing stays | as `alarm/get`; enabling needs a code (`invalid_state`) |
 
 Events (topic `entities`): `entity_added`, `entity_updated`,

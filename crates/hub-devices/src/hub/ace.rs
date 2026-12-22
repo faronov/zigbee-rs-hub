@@ -265,7 +265,8 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// `alarm/set`: `state` (`disarmed`, `armed_home`, `armed_night`,
     /// `armed_away`, `pending`, `triggered`); `code`, when given, must be
     /// the panel's. Arming goes through the exit delay, `pending` through
-    /// the entry delay.
+    /// the entry delay. Arming in alarm or its entry delay is refused as a
+    /// keypad's Arm is (not ready): disarming ends them.
     pub fn alarm_set(
         &mut self,
         state: &str,
@@ -286,6 +287,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             .ok_or_else(|| {
                 bad("state: disarmed, armed_home, armed_night, armed_away, pending or triggered")
             })?;
+        if s.armed() && matches!(self.ace.state, PanelState::Pending | PanelState::Triggered) {
+            return Err(ApiError::new(
+                "invalid_state",
+                "not ready to arm: the panel is in alarm or its entry delay (disarm it first)",
+            ));
+        }
         self.alarm_to(s, 1, now);
         Ok(self.ace.record(now))
     }
