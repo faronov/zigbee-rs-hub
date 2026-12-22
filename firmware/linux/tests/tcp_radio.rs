@@ -593,11 +593,12 @@ fn a_reset_with_a_pan_id_the_zigate_cannot_take_erases_nothing() {
 #[cfg(feature = "zigate")]
 #[test]
 fn probe_with_backend_zigate_names_the_image() {
-    let probe = |radio: u16| {
+    let probe_with = |radio: u16, extra: &[&str]| {
         let out = Command::new(binary())
             .arg("--radio")
             .arg(format!("tcp://127.0.0.1:{radio}"))
             .args(["--backend", "zigate", "--probe"])
+            .args(extra)
             .env_remove("ZRH_CONFIG")
             .stderr(Stdio::null())
             .output()
@@ -605,6 +606,7 @@ fn probe_with_backend_zigate_names_the_image() {
         let v: J = serde_json::from_slice(&out.stdout).unwrap();
         (out.status.success(), v)
     };
+    let probe = |radio: u16| probe_with(radio, &[]);
     let (sim, radio) = zigate_bridge(None);
     let (ok, v) = probe(radio);
     assert!(ok, "{v}");
@@ -620,11 +622,30 @@ fn probe_with_backend_zigate_names_the_image() {
     );
     // Only the ZiGate's own reads: no mode, no other protocol's probes.
     assert_eq!(sim.ncp(|n| n.mode()), 0);
+    // The variant asked for: the simulated image is LEGACY.
+    let (_sim, radio) = zigate_bridge(None);
+    assert!(probe_with(radio, &["--probe-rf-module", "LEGACY"]).0);
+    let (_sim, radio) = zigate_bridge(None);
+    let (ok, v) = probe_with(radio, &["--probe-rf-module", "JN5169_M00_ETSI"]);
+    assert!(!ok, "{v}");
     let (_sim, radio) = zigate_bridge(Some(0x0003_031E));
-    let (_, v) = probe(radio);
+    let (ok, v) = probe(radio);
+    assert!(!ok, "a stock firmware probed as usable: {v}");
     assert_eq!(v["firmware"], "3.1e", "{v}");
     assert!(
         v["found"].as_str().is_some_and(|f| f.contains("stock")),
+        "{v}"
+    );
+    // HUB_INFO unanswered after a version answer: not taken for stock.
+    let (sim, radio) = zigate_bridge(None);
+    sim.ncp(|n| n.stall(Some(hub_zigate::msg::ty::HUB_INFO)));
+    let (ok, v) = probe(radio);
+    assert!(!ok, "{v}");
+    assert!(v.get("found").is_none(), "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("run --probe again")),
         "{v}"
     );
 }

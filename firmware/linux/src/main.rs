@@ -668,7 +668,8 @@ fn main() -> ExitCode {
         return match radio::probe(&cfg, radio::urandom()) {
             Ok(v) => {
                 println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
-                if v["backend"].is_null() {
+                // A ZiGate: only the right image (and variant) succeeds.
+                if v["backend"].is_null() || v["usable"] == false {
                     ExitCode::FAILURE
                 } else {
                     ExitCode::SUCCESS

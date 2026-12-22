@@ -61,7 +61,10 @@ or button, the PiZiGate's GPIO):
 2. write the Hub NCP image, then reset the board into its run mode;
 3. check it: `zigbee-rs-hub --radio /dev/ttyUSB0 --backend zigate --probe`
    prints the firmware version, `hub_abi` `1.0`, the RF module and the
-   IEEE address; a stock image is reported as such.
+   IEEE address, and exits 0 only for the Hub NCP image
+   (`--probe-rf-module JN5169_M00_ETSI` checks the variant too); a stock
+   image (it refuses `HUB_INFO`) is reported as such, an unanswered
+   `HUB_INFO` as unknown.
 
 A network the previous firmware formed stays in the JN5169's persistent
 memory, and the hub reports it as the radio's network. A hub whose records

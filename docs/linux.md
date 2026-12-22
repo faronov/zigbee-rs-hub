@@ -406,7 +406,10 @@ the result, `--help` all options.
 
 `--probe` (command line only) asks the radio and prints what answered
 (Radios); with `--backend zigate` it asks a ZiGate only (`HUB_INFO` and its
-version); `--check-config` prints the configuration; both exit.
+version) and exits 0 only for the Hub NCP ABI image (a refused `HUB_INFO` is
+a stock firmware; an unanswered one is reported as unknown, not as stock),
+and with `--probe-rf-module M` only when the image reports RF module
+variant `M`; `--check-config` prints the configuration; both exit.
 
 `--radio sim` runs a simulated radio (ZRHP, or `--backend ezsp`,
 `--backend znp` or `--backend zigate`) to try the hub without hardware; `--sim-devices` adds two plugs and a sensor,

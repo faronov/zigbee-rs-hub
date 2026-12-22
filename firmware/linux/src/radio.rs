@@ -244,9 +244,9 @@ fn hint(data: &DataDir) -> Option<BackendKind> {
 /// `--probe --backend zigate`: `HUB_INFO` and the firmware version (no
 /// mode, nothing written; the other probes are never sent to a ZiGate).
 #[cfg(feature = "zigate")]
-fn probe_zigate(src: &Source, radio: &str) -> J {
-    use hub_zigate::host::{Expect, HostConfig, Key, ZigateHost};
-    use hub_zigate::msg::{self, HubInfo, ty};
+fn probe_zigate(src: &Source, radio: &str, rf_module: Option<&str>) -> J {
+    use hub_zigate::host::{Expect, HostConfig, HostError, Key, ZigateHost};
+    use hub_zigate::msg::{self, HUB_ABI, HubInfo, hub_cap, status, ty};
     let port: hub_zigate::DynTransport = match src {
         Source::Serial(s) => Box::new(s.port()),
         Source::Tcp(t) => Box::new(t.port()),
@@ -276,7 +276,8 @@ fn probe_zigate(src: &Source, radio: &str) -> J {
         "firmware": version.map(msg::version_string),
         "probes": [{"probe": "zigate", "error": version.is_none().then_some("no answer to 0x0010")}],
     });
-    match info.as_deref().map(HubInfo::decode) {
+    v["usable"] = false.into();
+    match info.as_ref().map(|d| HubInfo::decode(d)) {
         Ok(Ok(i)) => {
             v["found"] = format!(
                 "ZiGate {} with the Hub NCP ABI {}.{} (build {:08X}, RF module {})",
@@ -291,11 +292,38 @@ fn probe_zigate(src: &Source, radio: &str) -> J {
             v["hub_abi"] = format!("{}.{}", i.abi.0, i.abi.1).into();
             v["rf_module"] = i.rf_module_name().into();
             v["max_asdu"] = i.max_asdu().into();
+            let abi = i.abi.0 == HUB_ABI.0 && i.hub_caps & hub_cap::REQUIRED == hub_cap::REQUIRED;
+            let rf_ok = rf_module.is_none_or(|m| m == i.rf_module_name());
+            v["usable"] = (abi && rf_ok).into();
+            if !abi {
+                v["error"] = format!(
+                    "Hub NCP ABI {}.{} (capabilities 0x{:X}) is not supported",
+                    i.abi.0, i.abi.1, i.hub_caps
+                )
+                .into();
+            } else if !rf_ok {
+                v["error"] = format!(
+                    "RF module {}, not {}",
+                    i.rf_module_name(),
+                    rf_module.unwrap_or_default()
+                )
+                .into();
+            }
         }
         Ok(Err(e)) => v["error"] = format!("HUB_INFO: {e}").into(),
-        Err(e) if version.is_some() => {
+        // The command refused: a firmware without the Hub NCP ABI.
+        Err(
+            e @ HostError::Status {
+                status: status::UNHANDLED_COMMAND | status::INCORRECT_PARAMETERS,
+                ..
+            },
+        ) if version.is_some() => {
             v["found"] = "a stock ZiGate firmware without the Hub NCP ABI (not usable: flash the HUB_NCP=1 image)".into();
             v["error"] = format!("HUB_INFO: {e}").into();
+        }
+        // No answer is not a refusal: a busy or booting radio, a bad link.
+        Err(e) if version.is_some() => {
+            v["error"] = format!("HUB_INFO not answered ({e}) although 0x0010 was: not known what runs; run --probe again").into();
         }
         Err(e) => v["error"] = format!("HUB_INFO: {e}").into(),
     }
@@ -396,7 +424,7 @@ pub fn probe(cfg: &Config, rng: Rng) -> Result<J, String> {
     let src = open(radio, cfg)?;
     #[cfg(feature = "zigate")]
     if cfg.backend == config::Backend::Zigate {
-        let v = probe_zigate(&src, &radio.to_string());
+        let v = probe_zigate(&src, &radio.to_string(), cfg.probe_rf_module.as_deref());
         match &src {
             Source::Serial(s) => s.stop(),
             Source::Tcp(t) => t.shutdown(),

@@ -169,18 +169,21 @@ echo "fa42132988c8a71666c7e114e318195bd9ab5895c798b67e973e55174af0fe05  /tmp/jn5
 `--probe` ниже).
 
 ## Проверка и запуск хаба
-<!-- source: #probe-then-run-the-hub sha256:bc4ec2183a1f -->
+<!-- source: #probe-then-run-the-hub sha256:695aa5273a1c -->
 
 1. **Проверьте** (только чтение):
 
    ```sh
    chmod +x /tmp/zigbee-rs-hub-*-linux-armv7
-   /tmp/zigbee-rs-hub-*-linux-armv7 --radio /dev/ttymxc1 --backend zigate --probe
+   /tmp/zigbee-rs-hub-*-linux-armv7 --radio /dev/ttymxc1 --backend zigate --probe --probe-rf-module JN5169_M00_ETSI
    ```
 
-   Ожидается: `"hub_abi": "1.0"`, `"rf_module": "JN5169_M00_ETSI"` (или
-   `"ZHWG11LM_SKY66112"`), `"found": "ZiGate 3.23 with the Hub NCP ABI 1.0 …"`.
-   *stock* в `found` или нет ответа: записи не было; прошейте ещё раз.
+   На ZHWG11LM: `--probe-rf-module ZHWG11LM_SKY66112`. Код выхода 0 и
+   `"usable": true` — только для правильного образа: `"hub_abi": "1.0"`,
+   `"rf_module"` этой платы, `"found": "ZiGate 3.23 with the Hub NCP ABI 1.0 …"`.
+   *stock* в `found`: записи не было; прошейте ещё раз. `run --probe
+   again`: радио не ответило на `HUB_INFO` (занято или загружается):
+   подождите несколько секунд и спросите ещё раз.
 
 2. **Установите** с данными в постоянной памяти и сделайте токен API
    сами, чтобы он нигде не печатался:

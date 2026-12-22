@@ -164,13 +164,15 @@ success is `Success!` and the `--probe` below).
 
    ```sh
    chmod +x /tmp/zigbee-rs-hub-*-linux-armv7
-   /tmp/zigbee-rs-hub-*-linux-armv7 --radio /dev/ttymxc1 --backend zigate --probe
+   /tmp/zigbee-rs-hub-*-linux-armv7 --radio /dev/ttymxc1 --backend zigate --probe --probe-rf-module JN5169_M00_ETSI
    ```
 
-   Expected: `"hub_abi": "1.0"`, `"rf_module": "JN5169_M00_ETSI"` (or
-   `"ZHWG11LM_SKY66112"`), `"found": "ZiGate 3.23 with the Hub NCP ABI 1.0 …"`.
-   *stock* in `found`, or no answer: the write did not happen; flash
-   again.
+   On the ZHWG11LM: `--probe-rf-module ZHWG11LM_SKY66112`. Exit status 0
+   and `"usable": true` only for the right image: `"hub_abi": "1.0"`, the
+   board's `"rf_module"`, `"found": "ZiGate 3.23 with the Hub NCP ABI 1.0 …"`.
+   *stock* in `found`: the write did not happen; flash again. `run --probe
+   again`: the radio did not answer `HUB_INFO` (busy or booting): wait a
+   few seconds and ask again.
 
 2. **Install** with the data on persistent storage, and make the API
    token yourself, so that it is never printed:

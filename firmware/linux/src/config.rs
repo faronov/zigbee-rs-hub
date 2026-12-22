@@ -108,7 +108,11 @@ updates and downloads (docs/linux.md):
   --probe              ask the radio what it runs (EZSP, ZRHP, then Z-Stack,
                        as auto; nothing written), print it as JSON (backend,
                        firmware, version, IEEE, the probes) and exit; status
-                       1 when nothing answered
+                       1 when nothing answered; with --backend zigate
+                       status 0 only for the Hub NCP ABI image
+  --probe-rf-module M  with --probe --backend zigate: status 0 only when
+                       the image reports RF module variant M as well
+                       (e.g. JN5169_M00_ETSI, ZHWG11LM_SKY66112)
   --version, --help
 simulated radio (--radio sim):
   --sim-devices        two plugs and a temperature sensor
@@ -294,6 +298,9 @@ pub struct Config {
     pub check: bool,
     /// `--probe`.
     pub probe: bool,
+    /// `--probe-rf-module`: the RF module variant a ZiGate must report for
+    /// `--probe` to succeed.
+    pub probe_rf_module: Option<String>,
 }
 
 impl Default for Config {
@@ -329,6 +336,7 @@ impl Default for Config {
             sim: SimOptions::default(),
             check: false,
             probe: false,
+            probe_rf_module: None,
         }
     }
 }
@@ -480,6 +488,7 @@ struct Cli {
     sim: SimOptions,
     check: bool,
     probe: bool,
+    probe_rf_module: Option<String>,
     early: Option<Early>,
 }
 
@@ -517,6 +526,17 @@ fn cli(args: &[String]) -> Result<Cli, String> {
             }
             Ok(())
         };
+        if name == "--probe-rf-module" {
+            let v = match inline {
+                Some(v) => v,
+                None => {
+                    i += 1;
+                    args.get(i - 1).ok_or("--probe-rf-module: a value")?.clone()
+                }
+            };
+            c.probe_rf_module = Some(v);
+            continue;
+        }
         let key = name.strip_prefix("--").map(|k| k.replace('-', "_"));
         match key {
             Some(k) if k == "config" || KEYS.contains(&k.as_str()) => {
@@ -608,6 +628,7 @@ impl Config {
         cfg.sim = cli.sim;
         cfg.check = cli.check;
         cfg.probe = cli.probe;
+        cfg.probe_rf_module = cli.probe_rf_module;
         cfg.validate()?;
         Ok(Ok(cfg))
     }
@@ -797,6 +818,9 @@ impl Config {
         }
         if self.reset == Reset::DtrRts && self.flow == Flow::RtsCts {
             return Err("reset dtr-rts needs RTS: not with flow rtscts".into());
+        }
+        if self.probe_rf_module.is_some() && (!self.probe || self.backend != Backend::Zigate) {
+            return Err("--probe-rf-module: with --probe --backend zigate".into());
         }
         match radio {
             Radio::Sim if self.probe => {
