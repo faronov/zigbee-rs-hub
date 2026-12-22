@@ -592,6 +592,29 @@ fn a_reset_with_a_pan_id_the_zigate_cannot_take_erases_nothing() {
 
 #[cfg(feature = "zigate")]
 #[test]
+fn a_reset_while_the_session_negotiates_changes_nothing() {
+    let (sim, radio) = zigate_bridge(None);
+    sim.ncp(|n| n.stall(Some(hub_zigate::msg::ty::HUB_INFO)));
+    let data = data_dir("tcp-zigate-reset-negotiating");
+    let d = Daemon::start(radio, &data, &["--backend", "zigate"]);
+    let mut c = d.client();
+    let r = c.call(json!({"type": "network/reset", "confirm": "RESET", "channel": 20}));
+    assert_eq!(r["error"]["code"], "invalid_state", "{r}");
+    sim.ncp(|n| n.stall(None));
+    c.until("network/info", "up", |i| i["state"] == "up");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!sim.ncp(|n| {
+        n.commands()
+            .contains(&hub_zigate::msg::ty::ERASE_PERSISTENT_DATA)
+    }));
+    assert!(sim.ncp(|n| n.network().is_some()));
+    drop(c);
+    d.stop();
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[cfg(feature = "zigate")]
+#[test]
 fn probe_with_backend_zigate_names_the_image() {
     let probe_with = |radio: u16, extra: &[&str]| {
         let out = Command::new(binary())
