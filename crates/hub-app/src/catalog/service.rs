@@ -1041,7 +1041,7 @@ impl CatalogService {
         // whose records could not all be stored is stale.
         let complete = failed.is_empty();
         if let Some(h) = self.store.manifest_shard(number) {
-            self.state.note_shard(number, if complete { state::tag(&h) } else { [0; state::SHARD_TAG] });
+            self.state.note_shard(number, if complete { state::tag(&h) } else { state::STALE });
         }
         self.state.retain_shards(&self.store.local.shards());
         self.state_dirty = true;

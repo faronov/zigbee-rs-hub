@@ -203,11 +203,18 @@ pub struct Sync {
     /// Only shards whose download was attempted: not when a run plans
     /// them, nor those a run that stopped or went offline had left.
     tried: BTreeMap<u8, Millis>,
-    /// No automatic run for shards alone before this (a run went offline
-    /// on a shard, or was stopped, [`SHARD_RETRY_MS`] earlier): the shards
-    /// it had left are not tried one run (and manifest check) each. A
-    /// manifest the mirror served since lifts it.
-    shards_hold: Millis,
+    /// The shards a run that went offline on a shard (or was stopped) had
+    /// left, a bit each: not fetched automatically until `held_until`
+    /// ([`SHARD_RETRY_MS`] later), so that they do not cost a run (and a
+    /// manifest check) each. Other shards start a run at once; a manifest
+    /// the mirror serves (installed or the same) lifts the hold, and a
+    /// device whose configure waits for its definition (one that joined or
+    /// was interviewed since) takes its shards out of it, once.
+    held: [u64; 4],
+    held_until: Millis,
+    /// The devices that took their shards out of the hold, or were
+    /// waiting for a definition when it began.
+    released: Vec<String>,
     /// The bank bytes saved for a resume.
     saved_at: u32,
     /// Engine time of the last successful check in this boot.
@@ -230,7 +237,9 @@ impl Sync {
             failures: 0,
             last_error: None,
             tried: BTreeMap::new(),
-            shards_hold: 0,
+            held: [0; 4],
+            held_until: 0,
+            released: Vec::new(),
             saved_at: 0,
             checked_at: None,
             now: 0,
@@ -484,7 +493,7 @@ pub(crate) fn poll<T: ZigbeeTransport>(svc: &mut CatalogService, hub: &mut Hub<T
 /// those a newer manifest changed (`stale`), past their retry limit unless
 /// `manual`.
 fn plan<T: ZigbeeTransport>(
-    sync: &Sync,
+    sync: &mut Sync,
     svc: &CatalogService,
     hub: &Hub<T>,
     now: Millis,
@@ -495,9 +504,18 @@ fn plan<T: ZigbeeTransport>(
     if svc.store.manifest.is_none() {
         return Vec::new();
     }
+    if now >= sync.held_until {
+        unhold(sync);
+    }
     let mut v: Vec<u8> = if stale { svc.stale_shards() } else { Vec::new() };
     if missing {
-        for (_, shards, _) in to_fetch(hub, &svc.store, manifest_version(&svc.store)) {
+        for (d, shards, _) in to_fetch(hub, &svc.store, manifest_version(&svc.store)) {
+            if sync.held != [0; 4] && d.configure.held && !sync.released.contains(&d.id) {
+                sync.released.push(d.id.clone());
+                for n in &shards {
+                    hold_bit(&mut sync.held, *n, false);
+                }
+            }
             for n in shards {
                 if let Err(i) = v.binary_search(&n) {
                     v.insert(i, n);
@@ -505,8 +523,28 @@ fn plan<T: ZigbeeTransport>(
             }
         }
     }
-    v.retain(|n| manual || sync.tried.get(n).is_none_or(|t| now.saturating_sub(*t) >= SHARD_RETRY_MS));
+    v.retain(|n| {
+        manual
+            || (!held(&sync.held, *n) && sync.tried.get(n).is_none_or(|t| now.saturating_sub(*t) >= SHARD_RETRY_MS))
+    });
     v
+}
+
+/// Whether shard `n` is held ([`Sync::held`]).
+fn held(bits: &[u64; 4], n: u8) -> bool {
+    bits[usize::from(n / 64)] >> (n % 64) & 1 == 1
+}
+
+/// Holds shard `n`, or lets it go.
+fn hold_bit(bits: &mut [u64; 4], n: u8, on: bool) {
+    let (w, b) = (usize::from(n / 64), 1u64 << (n % 64));
+    if on { bits[w] |= b } else { bits[w] &= !b }
+}
+
+/// Lifts the hold of every shard.
+fn unhold(sync: &mut Sync) {
+    sync.held = [0; 4];
+    sync.released = Vec::new();
 }
 
 /// A run, if one is due.
@@ -525,7 +563,7 @@ fn due<T: ZigbeeTransport>(sync: &mut Sync, svc: &CatalogService, hub: &Hub<T>, 
     let wants_files = files && (svc.wanted_bank().is_some() || svc.wanted_web().is_some());
     let files = files && (manifest || wants_files);
     // Shards are planned after the manifest when it is checked.
-    let shards = if manifest || (!forced && now < sync.shards_hold) {
+    let shards = if manifest {
         Vec::new()
     } else {
         plan(sync, svc, hub, now, cfg.auto_fetch || forced, cfg.auto_update || forced, forced)
@@ -712,13 +750,14 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                                 info!("catalog: manifest {}.{} installed", m.catalog_date, m.catalog_serial);
                                 svc.manifest_installed(&m, before, now);
                             }
+                            // The mirror serves the release: the shards' turn again.
+                            sync.held = [0; 4];
+                            sync.released = Vec::new();
                         }
                         // The mirror lags behind a release a client installed.
                         Err(e) if e.contains("older than") => log::debug!("catalog: {e}"),
                         Err(e) => run.error(e),
                     }
-                    // The mirror answers: the shards' turn again.
-                    sync.shards_hold = 0;
                 }
                 Err(e) => {
                     run.offline = e != CANCELLED;
@@ -754,7 +793,17 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                     // the installed manifest's after a check of the
                     // mirror's: the other shards wait for their next turn.
                     run.offline = true;
-                    sync.shards_hold = now + SHARD_RETRY_MS;
+                    for n in &run.shards {
+                        hold_bit(&mut sync.held, *n, true);
+                    }
+                    sync.held_until = now + SHARD_RETRY_MS;
+                    // The devices waiting for a definition now were this
+                    // run's: they do not take their shards out of the hold.
+                    for (d, _, _) in to_fetch(hub, &svc.store, manifest_version(&svc.store)) {
+                        if d.configure.held && !sync.released.contains(&d.id) {
+                            sync.released.push(d.id.clone());
+                        }
+                    }
                     run.error(format!("shard-{n:02x}.cbor: {e}"));
                 }
             }
@@ -817,9 +866,12 @@ fn save_progress(sync: &mut Sync, svc: &mut CatalogService) {
 /// Ends the run: the outcome, when to check next.
 fn finish(sync: &mut Sync, svc: &mut CatalogService, now: Millis) {
     let Some(run) = sync.run.take() else { return };
-    // Stopped (`catalog/abort`) with shards left: they wait too.
-    if run.cancelled && !run.shards.is_empty() {
-        sync.shards_hold = now + SHARD_RETRY_MS;
+    // Stopped (`catalog/abort`): the shards it had left wait too.
+    if run.cancelled {
+        for n in &run.shards {
+            hold_bit(&mut sync.held, *n, true);
+        }
+        sync.held_until = now + SHARD_RETRY_MS;
     }
     // Dropping its end lets the thread return.
     sync.worker = None;

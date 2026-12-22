@@ -2294,10 +2294,10 @@ answers and the `hubdata` bytes are the same (`catalog_noslot_golden`,
   manifest come into RAM (at most the scratch and manifest areas).
 - **Offline.** A failed run changes nothing the hub has; it is retried
   after 15 min, doubling up to 6 h (a shard whose download failed at most
-  hourly; after a run that went offline on a shard, no run for shards
-  alone for an hour unless a manifest check gets through: the shards it
-  had not tried are not marked), and `catalog/status` `sync.last_error`
-  says why.
+  hourly; the shards a run that went offline on a shard had left wait an
+  hour too, unless a manifest gets through or a device that joined since
+  and waits for its definition needs one; other shards are fetched at
+  once), and `catalog/status` `sync.last_error` says why.
 - **Memory on the ESP hubs.** mbedTLS allocates from PSRAM first
   (`CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`, the allocator `zrh_espapp::alloc::init`
   sets; internal RAM only without PSRAM): the TLS session and the parsed roots

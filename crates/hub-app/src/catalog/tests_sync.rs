@@ -566,10 +566,15 @@ fn item(id: &str, model: &str, revision: u32, pad: usize) -> Item {
 
 /// [`item`] with a priority (it wins a tie of match scores).
 fn item_with(id: &str, model: &str, revision: u32, pad: usize, priority: i32) -> Item {
+    item_matching(id, model, &format!("{{model: {model}}}"), revision, pad, priority)
+}
+
+/// [`item_with`] with the match clause `clause`.
+fn item_matching(id: &str, model: &str, clause: &str, revision: u32, pad: usize, priority: i32) -> Item {
     let d = "x".repeat(pad);
     let src = format!(
         "zdef: 1\nid: {id}\nrevision: {revision}\nvendor: Test\nmodel: {model}\ndescription: \"{d}\"\n\
-         priority: {priority}\nmatch: [{{model: {model}}}]\n"
+         priority: {priority}\nmatch: [{clause}]\n"
     );
     Item::new(id, zdefc::compile_str(&src, zdefc::Format::Yaml, &Default::default()).unwrap().cbor).unwrap()
 }
@@ -958,4 +963,122 @@ fn two_definitions_of_one_shard_without_room_for_both_settle() {
         assert_eq!(outcome(&hub, &svc), won, "the same one keeps its definition");
     }
     assert_eq!(runs(&hub, &id(1)), Some(("test/pin".into(), LayerSource::Fetched)));
+}
+
+/// A's shard-only run goes offline on one of its two shards (`hi`); the
+/// other (`lo`, with A's definition) waits. The mirror is back at once: C,
+/// joining then, needs another shard and gets it at once, without a
+/// manifest check; B, joining later and waiting for its definition in the
+/// held shard, takes it out of the hold (A gets its definition with it).
+#[test]
+fn a_failed_shard_run_holds_back_only_the_shards_it_had_left() {
+    let (model, lo, hi) = two_shard_model();
+    let other = (0..).map(|i| format!("SIM-OTHER-{i}")).find(|m| model_shard(m) == hi).unwrap();
+    let b = (0..).map(|i| format!("SIM-LO-{i}")).find(|m| model_shard(m) == lo).unwrap();
+    let keys = |m: &str| dev_fp(m).iter().map(|k| zdef::bank::shard_of(*k)).collect::<Vec<u8>>();
+    let c = (0..)
+        .map(|i| format!("SIM-C-{i}"))
+        .find(|m| {
+            let n = model_shard(m);
+            ![lo, hi].contains(&n) && !keys(&model).contains(&n) && !keys(&b).contains(&n) && !keys(m).contains(&lo)
+        })
+        .unwrap();
+    let files = release_of(
+        vec![
+            item("test/two", &model, 1, 0),
+            item("test/other", &other, 1, 0),
+            item("test/b", &b, 1, 0),
+            item("test/c", &c, 1, 0),
+        ],
+        1,
+    );
+    let (lo_name, hi_name) = (format!("shard-{lo:02x}.cbor"), format!("shard-{hi:02x}.cbor"));
+    let mirror = Mirror::new(&files);
+    let mut svc = on_demand_service(&mirror);
+    let mut hub = Hub::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
+    let mut sim = Sim::default();
+    let ieee = |i: u64| 0x5a52_5300_0000_1000 + i;
+    let id = |i: u64| format!("zb:{:016x}", ieee(i));
+    let fetched = |d: &str| Some((d.to_string(), LayerSource::Fetched));
+    let now = 1_000;
+    settle(&mut svc, &mut hub, now, |_, _| true);
+    let manifests = mirror.asked("manifest.cose").len();
+    // A: `hi` is gone for a moment, the run goes offline on it.
+    *mirror.gone_after.lock().unwrap() = Some((hi_name.clone(), 0));
+    sim.devices.push(sim_dev(ieee(1), &model));
+    sim.join(&mut hub, ieee(1), now);
+    assert_eq!(listed(&hub, &svc, &id(1)), Some(vec![lo, hi]));
+    settle(&mut svc, &mut hub, now, |_, _| true);
+    assert!(mirror.asked(&hi_name).len() > 0);
+    assert_eq!(mirror.asked(&lo_name).len(), 0);
+    *mirror.gone_after.lock().unwrap() = None;
+    settle(&mut svc, &mut hub, now + 60_000, |_, _| true);
+    assert_eq!(mirror.asked(&lo_name).len(), 0, "held");
+    // C: another shard, at once.
+    sim.devices.push(sim_dev(ieee(3), &c));
+    sim.join(&mut hub, ieee(3), now + 120_000);
+    settle(&mut svc, &mut hub, now + 120_000, |h, _| runs(h, &id(3)) == fetched("test/c"));
+    assert_eq!(mirror.asked(&lo_name).len(), 0, "still held");
+    // B: its definition in the held shard.
+    sim.devices.push(sim_dev(ieee(2), &b));
+    sim.join(&mut hub, ieee(2), now + 180_000);
+    settle(&mut svc, &mut hub, now + 180_000, |h, _| {
+        runs(h, &id(2)) == fetched("test/b") && runs(h, &id(1)) == fetched("test/two")
+    });
+    assert_eq!(mirror.asked(&lo_name).len(), 1);
+    assert_eq!(mirror.asked("manifest.cose").len(), manifests, "no manifest check");
+}
+
+/// The better definition (manufacturer and model) does not fit beside a
+/// pinned record; a model-only one from another shard does and the device
+/// runs it. Nothing of the better one's shard is stored, yet it stays
+/// stale and is fetched again hourly.
+#[test]
+fn a_better_definition_of_another_shard_without_room_stays_stale() {
+    let (model, names, own) = (0..)
+        .find_map(|i| {
+            let m = format!("SIM-NAMES-{i}");
+            let n = zdef::bank::shard_of(zdef::matching::IndexKey::Names("zigbee-rs", &m).hash());
+            (n != model_shard(&m)).then(|| (m.clone(), n, model_shard(&m)))
+        })
+        .unwrap();
+    let pin = (0..).map(|i| format!("SIM-PIN-{i}")).find(|m| ![names, own].contains(&model_shard(m))).unwrap();
+    let clause = format!("{{manufacturer: zigbee-rs, model: {model}}}");
+    let files = release_of(
+        vec![
+            item("test/pin", &pin, 1, 15_000),
+            item_matching("test/better", &model, &clause, 1, 20_000, 10),
+            item_with("test/fallback", &model, 1, 0, 0),
+        ],
+        1,
+    );
+    let name = format!("shard-{names:02x}.cbor");
+    assert_eq!(files.len(), 4, "pin, names, model shards: {:?}", files.keys());
+    assert!(files.contains_key(&name));
+    let mirror = Mirror::new(&files);
+    let mut svc = on_demand_service(&mirror);
+    let mut hub = Hub::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
+    let mut sim = Sim::default();
+    let now = 1_000;
+    settle(&mut svc, &mut hub, now, |_, _| true);
+    let (p, q) = (0x5a52_5300_0000_1101, 0x5a52_5300_0000_1102);
+    let (pid, qid) = (format!("zb:{p:016x}"), format!("zb:{q:016x}"));
+    sim.devices.push(sim_dev(p, &pin));
+    sim.join(&mut hub, p, now);
+    settle(&mut svc, &mut hub, now, |h, _| runs(h, &pid) == Some(("test/pin".into(), LayerSource::Fetched)));
+    sim.devices.push(sim_dev(q, &model));
+    sim.join(&mut hub, q, now);
+    let fallback = Some(("test/fallback".to_string(), LayerSource::Fetched));
+    settle(&mut svc, &mut hub, now, |h, _| runs(h, &qid) == fallback);
+    assert_eq!(mirror.asked(&name).len(), 1);
+    let stale = |svc: &CatalogService, hub: &Hub<MockTransport>| {
+        svc.status(hub)["stale"].as_array().unwrap().contains(&json!(names))
+    };
+    assert!(stale(&svc, &hub), "{}", svc.status(&hub));
+    settle(&mut svc, &mut hub, now + 60_000, |_, _| true);
+    assert_eq!(mirror.asked(&name).len(), 1);
+    settle(&mut svc, &mut hub, now + sync::SHARD_RETRY_MS, |_, _| true);
+    assert_eq!(mirror.asked(&name).len(), 2);
+    assert!(stale(&svc, &hub));
+    assert_eq!(runs(&hub, &qid), fallback);
 }
