@@ -157,6 +157,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         let old_layers = d.resolution.layers.clone();
         let gaps_changed = d.resolution.gaps != res.gaps;
+        // An entity more while the device waits for its reads: read too.
+        let new_read = if d.reads_due() {
+            super::startup::ReadDue::new()
+        } else {
+            Default::default()
+        };
         let mut old: crate::vecmap::VecMap<String, Entity> =
             d.entities.drain(..).map(|e| (e.uid(&d.id), e)).collect();
         let mut added = Vec::new();
@@ -194,6 +200,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                         r,
                         state: st,
                         orphaned: false,
+                        read: new_read,
                         cold: Default::default(),
                     });
                 }

@@ -26,7 +26,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             .find(|(_, p)| p.rid == id)
             .map(|(k, _)| *k)
         else {
-            return; // answered meanwhile, or nothing waits for it
+            // Answered meanwhile, or nothing waits for it but the count of
+            // the startup reads.
+            self.startup_query_done(id, matches!(t, Terminal::Delivered | Terminal::Sent));
+            return;
         };
         let err = match &t {
             Terminal::NotDelivered(e) => not_delivered(e),
@@ -203,6 +206,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.gp_window_tick(now);
         self.zg_tick(now);
         self.import_tick(now);
+        self.startup_tick(now);
         #[cfg(feature = "cold-data")]
         self.cold_tick(now);
     }
@@ -384,7 +388,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .and_then(|d| d.cold.tuya_query_at)
             .is_some_and(|t| now >= t);
         if q {
-            self.tuya_query(id, now);
+            let _ = self.tuya_query(id, now);
             if let Some(d) = self.devices.get_mut(id) {
                 let iv = d
                     .resolution

@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::testutil::sim::{Sim, SimDevice};
+use crate::transport::Sent;
 use crate::tuya::{self, cmd};
 use crate::zdo::LogicalType;
 
@@ -389,6 +390,100 @@ fn tuya_th_sensor_queries_on_configure_and_announce() {
             .iter()
             .any(|(c, _)| *c == cmd::DATA_QUERY)
     );
+}
+
+/// A restored device with many datapoint entities: one dataQuery reads them
+/// all, made when it is heard from (nothing waits in its queue till then).
+#[test]
+fn the_read_after_a_restart_is_one_query_a_device() {
+    let mut hub = hub_with(&["tuya-ts0601-trv-me167"]);
+    let mut sim = Sim::default();
+    sim.devices.push(trv());
+    sim.join(&mut hub, TRV, T0);
+    let id = "zb:a4c138aabbccddee";
+    let mut restored = hub_with(&["tuya-ts0601-trv-me167"]);
+    restored
+        .restore_device(hub.snapshot_device(id).unwrap(), None, T0 + 60_000)
+        .unwrap();
+    assert!(restored.refresh_unknown(T0 + 60_000) > 5);
+    let d = restored.device(id).unwrap();
+    assert_eq!(d.wait.queue.len(), 0);
+    let queries = |sim: &mut Sim| {
+        let rx = &sim.dev(TRV).tuya_rx;
+        rx.iter().filter(|(c, _)| *c == cmd::DATA_QUERY).count()
+    };
+    let before = queries(&mut sim);
+    let f = sim
+        .dev(TRV)
+        .tuya_frame(cmd::DATA_REPORT, 1, &[(7, 1, vec![0])]);
+    restored.on_aps_indication(f, T0 + 120_000);
+    sim.run(&mut restored, T0 + 120_000);
+    assert_eq!(queries(&mut sim) - before, 1);
+}
+
+/// The dataQuery of a restart is lost with the radio: made again at the
+/// next wake, though datapoints came meanwhile.
+#[test]
+fn a_lost_query_after_a_restart_is_made_again() {
+    use crate::transport::{Outcome, Request, Terminal};
+    let defs = &["tuya-ts0601-trv-me167"];
+    let (mut before, mut hub) = (hub_with(defs), hub_with(defs));
+    let mut sim = Sim::default();
+    sim.devices.push(trv());
+    sim.join(&mut before, TRV, T0);
+    let id = "zb:a4c138aabbccddee";
+    hub.restore_device(before.snapshot_device(id).unwrap(), None, T0 + 60_000)
+        .unwrap();
+    hub.transport.manual = true;
+    hub.refresh_unknown(T0 + 60_000);
+    let wake = |hub: &mut Hub<MockTransport>, t: u64| {
+        let f = trv().tuya_frame(cmd::DATA_REPORT, t as u16, &[(7, 1, vec![0])]);
+        hub.on_aps_indication(f, T0 + t);
+        std::mem::take(&mut hub.transport.open)
+            .into_iter()
+            .filter(|(_, r)| matches!(r, Request::Aps(a) if a.cluster == 0xEF00 && a.payload[2] == cmd::DATA_QUERY))
+            .map(|(rid, _)| rid)
+            .collect::<Vec<_>>()
+    };
+    let query = wake(&mut hub, 61_000);
+    assert_eq!(query.len(), 1);
+    let lost = Terminal::Unknown(crate::transport::CoordError::DeliveryUnknown);
+    hub.on_outcome(query[0], Outcome::Done(lost), T0 + 62_000);
+    let query = wake(&mut hub, 90_000);
+    assert_eq!(query.len(), 1);
+    hub.on_outcome(query[0], Outcome::Done(Terminal::Delivered), T0 + 90_100);
+    assert_eq!(wake(&mut hub, 120_000).len(), 0);
+}
+
+/// A dataQuery the radio still holds when the next session starts, then
+/// cannot deliver: made again at the next wake.
+#[test]
+fn a_query_in_flight_over_a_new_session_is_made_again_when_it_fails() {
+    use crate::transport::{CoordError, Outcome, Terminal};
+    let defs = &["tuya-ts0601-trv-me167"];
+    let (mut before, mut hub) = (hub_with(defs), hub_with(defs));
+    let mut sim = Sim::default();
+    sim.devices.push(trv());
+    sim.join(&mut before, TRV, T0);
+    let snap = before.snapshot_device("zb:a4c138aabbccddee").unwrap();
+    hub.restore_device(snap, None, T0 + 60_000).unwrap();
+    hub.transport.manual = true;
+    let wake = |hub: &mut Hub<MockTransport>, t: u64| {
+        // (A datapoint of no entity.)
+        let f = trv().tuya_frame(cmd::DATA_REPORT, t as u16, &[(200, 1, vec![0])]);
+        hub.on_aps_indication(f, T0 + t);
+        let query = |s: &&Sent| matches!(s, Sent::Aps(a) if a.cluster == 0xEF00 && a.payload[2] == cmd::DATA_QUERY);
+        hub.transport.take().iter().filter(query).count()
+    };
+    hub.refresh_unknown(T0 + 60_000);
+    assert_eq!(wake(&mut hub, 61_000), 1);
+    hub.refresh_unknown(T0 + 62_000);
+    assert_eq!(wake(&mut hub, 63_000), 0, "held, not sent twice");
+    for (rid, _) in std::mem::take(&mut hub.transport.open) {
+        let lost = Terminal::NotDelivered(CoordError::Timeout);
+        hub.on_outcome(rid, Outcome::Done(lost), T0 + 70_000);
+    }
+    assert_eq!(wake(&mut hub, 90_000), 1);
 }
 
 /// `pushed` (local automations' `reported`) by context, not by command:

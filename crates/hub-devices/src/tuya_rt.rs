@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::hub::{DKey, DevEnv, Hub, Purpose, Ticket, eval_trigger, set_value, tuya_awaited};
 use crate::model::{Binding, DeviceField, TimeSync, TriggerSource, TuyaSend, TuyaType};
-use crate::transport::{ApsRequest, ZigbeeTransport};
+use crate::transport::{ApsRequest, CoordError, RequestId, ZigbeeTransport};
 use crate::tuya::{self, DpRecord, cmd};
 use crate::zcl::{FrameType, PROFILE_GP, ZclFrame, ZclHeader, cluster as cl};
 
@@ -64,11 +64,20 @@ impl<T: ZigbeeTransport> Hub<T> {
         f
     }
 
-    /// dataQuery (0x03).
-    pub(crate) fn tuya_query(&mut self, id: &str, now: Millis) {
+    /// dataQuery (0x03): its request, `None` when queued for a sleepy
+    /// device.
+    pub(crate) fn tuya_query(
+        &mut self,
+        id: &str,
+        now: Millis,
+    ) -> Result<Option<RequestId>, CoordError> {
         let ep = self.tuya_ep(id);
         let f = self.tuya_frame(cmd::DATA_QUERY, Vec::new());
-        self.send_zcl(id, ep, cl::TUYA, f, Purpose::None, now);
+        let Some(dev) = self.devices.get(id) else {
+            return Ok(None);
+        };
+        let (req, tsn) = (self.zcl_request(dev, ep, cl::TUYA, &f), f.header.tsn);
+        self.send_or_queue(id, req, Purpose::None, tsn, false, now)
     }
 
     /// Whether it was sent.

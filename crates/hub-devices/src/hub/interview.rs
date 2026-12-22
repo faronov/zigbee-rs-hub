@@ -308,7 +308,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
         }
         if tuya_announce {
-            self.tuya_query(id, now);
+            let _ = self.tuya_query(id, now);
         }
         if self.resume_interview(id, now) {
             // Basic, the self-description and configure follow in it.

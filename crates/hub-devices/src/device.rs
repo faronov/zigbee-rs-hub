@@ -832,6 +832,8 @@ pub struct Entity {
     pub state: EntityState,
     /// Orphaned (3.4).
     pub orphaned: bool,
+    /// Its state is still to be read this session; not stored.
+    pub(crate) read: crate::hub::startup::ReadDue,
     /// The user's overrides (few entities have any).
     pub cold: Cold<EntityUser>,
 }

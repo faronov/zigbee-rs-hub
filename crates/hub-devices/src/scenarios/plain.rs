@@ -258,6 +258,315 @@ fn restored_mains_device_reads_unknown_states() {
     assert_eq!(restored.refresh_unknown(T0 + 121_000), 0);
 }
 
+/// Many restored devices when the network comes up: their reads go out one
+/// device a tick, and wait while enough requests are unanswered. All at
+/// once they took 70 KB of a hub without PSRAM (33 devices).
+#[test]
+fn the_reads_after_a_restart_go_out_a_device_at_a_time() {
+    let mut sim = Sim::default();
+    let mut hub = hub_with(&[]);
+    let ids: Vec<u64> = (0..12).map(|i| 0x6055_F900_00C6_0000 + i).collect();
+    for (i, ieee) in ids.iter().enumerate() {
+        sim.devices.push(
+            SimDevice::new(*ieee, 0x4C00 + i as u16, LogicalType::Router, true, 0x1037)
+                .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x0402, 0x0405], &[])
+                .basic("Zigbee-RS", "ESP32-C6-Sensor", 0x01)
+                .attr(1, 0x0402, 0x0000, TypedValue::int(ZclType::I16, 2904))
+                .attr(1, 0x0405, 0x0000, TypedValue::uint(ZclType::U16, 5600)),
+        );
+        sim.join(&mut hub, *ieee, T0);
+    }
+    let mut restored = hub_with(&[]);
+    for ieee in &ids {
+        let snap = hub.snapshot_device(&format!("zb:{ieee:016x}")).unwrap();
+        restored.restore_device(snap, None, T0 + 60_000).unwrap();
+    }
+    let sent = |hub: &mut Hub<MockTransport>| hub.transport.take().len();
+    sent(&mut restored);
+    assert_eq!(restored.refresh_unknown(T0 + 60_000), 24);
+    let mut all = sent(&mut restored);
+    assert_eq!(all, 2, "the first device's");
+    for t in 0..8 {
+        restored.tick(T0 + 60_000 + t * 1000);
+        let n = sent(&mut restored);
+        assert!(n <= if t == 0 { 0 } else { 2 }, "{n} at {t} s");
+        all += n;
+    }
+    // Nobody answers: no more of them until the first ones time out (the
+    // rest of the budget is for sleepy devices that wake).
+    assert_eq!(all, 12);
+    let known = |h: &Hub<MockTransport>| {
+        let uid = |i: &u64| format!("zb:{i:016x}:1:temperature");
+        ids.iter()
+            .filter(|i| state(h, &uid(i)) == json!(29.04))
+            .count()
+    };
+    for t in 1..=60 {
+        restored.tick(T0 + 62_000 + t * 1000);
+        sim.run(&mut restored, T0 + 62_000 + t * 1000);
+    }
+    assert_eq!(known(&restored), ids.len());
+}
+
+/// The radio takes no request for a while: the reads stay due, and are
+/// made in the next session.
+#[test]
+fn the_reads_a_radio_reset_lost_are_made_again() {
+    let mut sim = Sim::default();
+    sim.devices.push(sensor());
+    let mut mains = sensor_at(SENSOR + 1, 0x1235);
+    mains.node = SimDevice::new(1, 1, LogicalType::Router, true, 0x1037).node;
+    sim.devices.push(mains);
+    let mut hub = hub_with(&[]);
+    let mut restored = hub_with(&[]);
+    let ids = [SENSOR, SENSOR + 1].map(|i| format!("zb:{i:016x}"));
+    for (ieee, id) in [SENSOR, SENSOR + 1].into_iter().zip(&ids) {
+        sim.join(&mut hub, ieee, T0);
+        let snap = hub.snapshot_device(id).unwrap();
+        restored.restore_device(snap, None, T0 + 60_000).unwrap();
+    }
+    let known = |h: &Hub<MockTransport>, i: usize| {
+        state(h, &format!("{}:1:temperature", ids[i])) == json!(21.37)
+    };
+    restored.transport.fail = Some(crate::transport::CoordError::LinkDown);
+    let all = restored.refresh_unknown(T0 + 60_000);
+    restored.tick(T0 + 60_000);
+    let wake = |hub: &mut Hub<MockTransport>, sim: &mut Sim, t: u64| {
+        let s = sim.dev(SENSOR).clone();
+        let battery = [(0x0021, TypedValue::uint(ZclType::U8, 170))];
+        hub.on_aps_indication(s.report(1, 0x0001, None, &battery), t);
+        sim.run(hub, t);
+    };
+    wake(&mut restored, &mut sim, T0 + 61_000);
+    assert!(!known(&restored, 0) && !known(&restored, 1));
+
+    restored.transport.fail = None;
+    assert_eq!(restored.refresh_unknown(T0 + 80_000), all, "none was sent");
+    restored.tick(T0 + 80_000);
+    sim.run(&mut restored, T0 + 80_000);
+    assert!(known(&restored, 1) && !known(&restored, 0), "it sleeps");
+    wake(&mut restored, &mut sim, T0 + 90_000);
+    assert!(known(&restored, 0));
+    assert_eq!(restored.refresh_unknown(T0 + 91_000), 0);
+}
+
+/// A hub started again with `devices` interviewed before.
+fn started_again(devices: Vec<SimDevice>) -> (Sim, Hub<MockTransport>) {
+    let mut sim = Sim::default();
+    let (mut before, mut hub) = (hub_with(&[]), hub_with(&[]));
+    for d in devices {
+        let ieee = d.ieee;
+        sim.devices.push(d);
+        sim.join(&mut before, ieee, T0);
+        let snap = before.snapshot_device(&format!("zb:{ieee:016x}")).unwrap();
+        hub.restore_device(snap, None, T0 + 60_000).unwrap();
+    }
+    (sim, hub)
+}
+
+/// Requests the engine keeps: sent and not answered, or waiting for a
+/// sleepy device.
+fn kept_requests(hub: &Hub<MockTransport>) -> usize {
+    let parked = hub.devices().map(|d| d.wait.queue.len());
+    hub.pending.len() + parked.sum::<usize>()
+}
+
+/// Reads of attribute 0 of `cluster` sent to `nwk` since the last look.
+fn reads_of(hub: &mut Hub<MockTransport>, nwk: u16, cluster: u16) -> usize {
+    let read = |s: &Sent| {
+        matches!(s, Sent::Aps(a) if a.dst == crate::transport::ApsDst::Nwk(nwk)
+            && a.cluster == cluster && a.payload[2] == 0x00
+            && a.payload[3..].chunks(2).any(|a| a == [0, 0]))
+    };
+    hub.transport.take().iter().filter(|s| read(s)).count()
+}
+
+/// A light waiting for its turn reports its brightness only: its on/off
+/// state is still read.
+#[test]
+fn a_partial_report_before_its_turn_does_not_cancel_a_devices_reads() {
+    let first = SimDevice::new(1, 0x2000, LogicalType::Router, true, 0x1037)
+        .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x0402], &[])
+        .basic("ACME", "T-1", 0x01)
+        .attr(1, 0x0402, 0x0000, TypedValue::int(ZclType::I16, 2904));
+    let (_, mut hub) = started_again(vec![first, light()]);
+    assert!(hub.refresh_unknown(T0 + 60_100) >= 2);
+    let level = [(0x0000, TypedValue::uint(ZclType::U8, 77))];
+    hub.on_aps_indication(light().report(11, 0x0008, None, &level), T0 + 60_100);
+    let mut on_off = reads_of(&mut hub, 0x2001, 0x0006);
+    assert_eq!(on_off, 0, "not its turn yet");
+    for t in 1..=3 {
+        hub.tick(T0 + 60_000 + t * 1000);
+        on_off += reads_of(&mut hub, 0x2001, 0x0006);
+    }
+    assert_eq!(on_off, 1);
+}
+
+/// Sleepy devices waking together share the budget of the startup reads
+/// with everything else; none is forgotten.
+#[test]
+fn reads_of_devices_that_wake_together_stay_within_the_budget() {
+    let many = |n: u64| {
+        (0..n)
+            .map(|i| sensor_at(SENSOR + i, 0x1234 + i as u16))
+            .collect::<Vec<_>>()
+    };
+    let battery = [(0x0021, TypedValue::uint(ZclType::U8, 170))];
+    let wake = |hub: &mut Hub<MockTransport>, sim: &Sim, t: u64| {
+        for d in &sim.devices {
+            hub.on_aps_indication(d.report(1, 0x0001, None, &battery), t);
+            assert!(
+                kept_requests(hub) <= 16,
+                "{} at {}",
+                kept_requests(hub),
+                t - T0
+            );
+        }
+    };
+    // Nobody answers: the requests kept never exceed it, over the timeouts
+    // and the next wakes either.
+    let (sim, mut hub) = started_again(many(33));
+    hub.refresh_unknown(T0 + 60_000);
+    for t in 60..180 {
+        if t % 15 == 0 {
+            wake(&mut hub, &sim, T0 + t * 1000);
+        }
+        hub.tick(T0 + t * 1000);
+        assert!(
+            kept_requests(&hub) <= 16,
+            "{} at {t} s",
+            kept_requests(&hub)
+        );
+    }
+    // They answer: all are read, in the wakes it takes.
+    let (mut sim, mut hub) = started_again(many(33));
+    hub.refresh_unknown(T0 + 60_000);
+    for t in 60..120 {
+        if t % 15 == 0 {
+            wake(&mut hub, &sim, T0 + t * 1000);
+        }
+        hub.tick(T0 + t * 1000);
+        assert!(
+            kept_requests(&hub) <= 16,
+            "{} at {t} s",
+            kept_requests(&hub)
+        );
+        sim.run(&mut hub, T0 + t * 1000);
+    }
+    for i in 0..33 {
+        let uid = format!("zb:{:016x}:1:temperature", SENSOR + i);
+        assert_eq!(state(&hub, &uid), json!(21.37), "{uid}");
+    }
+}
+
+/// A sleepy device that wakes and never answers is asked three times in a
+/// session, nothing kept for it in between.
+#[test]
+fn an_unanswered_read_of_a_sleepy_device_is_given_up() {
+    let (_, mut hub) = started_again(vec![sensor()]);
+    hub.refresh_unknown(T0 + 60_000);
+    let battery = [(0x0021, TypedValue::uint(ZclType::U8, 170))];
+    let mut reads = 0;
+    for t in 60..360 {
+        if t % 40 == 0 {
+            hub.on_aps_indication(sensor().report(1, 0x0001, None, &battery), T0 + t * 1000);
+        }
+        hub.tick(T0 + t * 1000);
+        reads += reads_of(&mut hub, 0x1234, 0x0402);
+    }
+    assert_eq!((reads, kept_requests(&hub)), (3, 0));
+    assert!(!hub.devices().any(|d| d.reads_due()));
+    // The next session asks again.
+    hub.refresh_unknown(T0 + 400_000);
+    hub.on_aps_indication(sensor().report(1, 0x0001, None, &battery), T0 + 400_000);
+    assert_eq!(reads_of(&mut hub, 0x1234, 0x0402), 1);
+}
+
+/// A new session takes over the reads of the last one: none twice.
+#[test]
+fn a_new_session_does_not_double_the_reads_under_way() {
+    let (_, mut hub) = started_again(vec![light()]);
+    hub.refresh_unknown(T0 + 60_000);
+    hub.tick(T0 + 60_000);
+    let n = hub.pending.len();
+    assert!(n > 0);
+    // Their outcome is unknown, their answers did not come.
+    hub.refresh_unknown(T0 + 61_000);
+    hub.tick(T0 + 61_000);
+    assert_eq!(hub.pending.len(), n);
+    // Still held by the transport for the new session: not sent again.
+    let (_, mut hub) = started_again(vec![light()]);
+    hub.transport.manual = true;
+    hub.refresh_unknown(T0 + 60_000);
+    hub.tick(T0 + 60_000);
+    let open = hub.transport.open.len();
+    hub.refresh_unknown(T0 + 61_000);
+    hub.tick(T0 + 61_000);
+    assert_eq!((hub.transport.open.len(), hub.pending.len()), (open, open));
+}
+
+/// The radio still holds a sleepy device's reads when the next session
+/// starts, then cannot deliver them: the device is asked at its next wake.
+#[test]
+fn reads_in_flight_over_a_new_session_are_made_again_when_they_fail() {
+    use crate::transport::{CoordError, Outcome, Terminal};
+    let (_, mut hub) = started_again(vec![sensor()]);
+    hub.transport.manual = true;
+    let battery = [(0x0021, TypedValue::uint(ZclType::U8, 170))];
+    let wake = |hub: &mut Hub<MockTransport>, t: u64| {
+        hub.on_aps_indication(sensor().report(1, 0x0001, None, &battery), T0 + t);
+        reads_of(hub, 0x1234, 0x0402)
+    };
+    hub.refresh_unknown(T0 + 60_000);
+    assert_eq!(wake(&mut hub, 61_000), 1);
+    hub.refresh_unknown(T0 + 62_000);
+    assert_eq!(wake(&mut hub, 63_000), 0, "held, not sent twice");
+    for (rid, _) in std::mem::take(&mut hub.transport.open) {
+        let lost = Terminal::NotDelivered(CoordError::Timeout);
+        hub.on_outcome(rid, Outcome::Done(lost), T0 + 70_000);
+    }
+    assert_eq!(wake(&mut hub, 90_000), 1);
+}
+
+/// The radio refuses in the middle of a device's reads: those it took are
+/// not sent again.
+#[test]
+fn reads_accepted_before_a_refusal_are_not_sent_twice() {
+    let (_, mut hub) = started_again(vec![sensor()]);
+    let battery = [(0x0021, TypedValue::uint(ZclType::U8, 170))];
+    let wake = |hub: &mut Hub<MockTransport>, t: u64| {
+        hub.on_aps_indication(sensor().report(1, 0x0001, None, &battery), T0 + t);
+        let sent = hub.transport.take();
+        let read = |c| {
+            let of = |s: &&Sent| matches!(s, Sent::Aps(a) if a.cluster == c && a.payload[2] == 0);
+            sent.iter().filter(of).count()
+        };
+        [read(0x0402), read(0x0405)]
+    };
+    hub.refresh_unknown(T0 + 60_000);
+    hub.transport.fail_after = Some(2);
+    let first = wake(&mut hub, 61_000);
+    assert!(first.contains(&1) && first.contains(&0), "{first:?}");
+    hub.transport.fail_after = None;
+    let second = wake(&mut hub, 62_000);
+    assert_eq!([first[0] + second[0], first[1] + second[1]], [1, 1]);
+}
+
+/// Requests of others waiting for answers do not hold the reads back.
+#[test]
+fn other_requests_do_not_hold_the_startup_reads_back() {
+    let (_, mut hub) = started_again(vec![light(), sensor()]);
+    let uid = "zb:0017880100aabbcc:11:light";
+    for _ in 0..12 {
+        hub.refresh(uid, T0 + 60_000).unwrap();
+    }
+    assert!(hub.pending.len() > 16);
+    hub.transport.take();
+    hub.refresh_unknown(T0 + 60_000);
+    hub.tick(T0 + 60_000);
+    assert_eq!(reads_of(&mut hub, 0x2001, 0x0006), 1);
+}
+
 #[test]
 fn last_values_come_back_marked_restored_until_a_report() {
     let mut sim = Sim::default();

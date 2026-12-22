@@ -99,7 +99,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// [`Self::send_tracked`]: the request's ID, `None` when queued.
-    pub(super) fn send_or_queue(
+    pub(crate) fn send_or_queue(
         &mut self,
         dev_id: &str,
         req: ApsRequest,
@@ -126,7 +126,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Sends a request; `tries`: times it was sent before.
     #[allow(clippy::too_many_arguments)]
-    fn transmit(
+    pub(super) fn transmit(
         &mut self,
         dev_id: &str,
         mut req: ApsRequest,
@@ -250,15 +250,20 @@ impl<T: ZigbeeTransport> Hub<T> {
         purpose: Purpose,
         now: Millis,
     ) {
+        let f = self.read_frame(mfr, attrs);
+        self.send_zcl(dev_id, ep, cluster, f, purpose, now);
+    }
+
+    /// A Read Attributes frame.
+    pub(super) fn read_frame(&mut self, mfr: Option<u16>, attrs: &[u16]) -> ZclFrame {
         let tsn = self.next_zcl_tsn();
-        let f = ZclFrame::command(
+        ZclFrame::command(
             FrameType::Global,
             tsn,
             global::READ_ATTRIBUTES,
             mfr,
             zf::read_attributes(attrs),
-        );
-        self.send_zcl(dev_id, ep, cluster, f, purpose, now);
+        )
     }
 
     pub(super) fn flush_queue(&mut self, dev_id: &str, now: Millis) {
@@ -298,6 +303,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if groups {
             self.zg_queue_changed(dev_id);
         }
+        self.startup_awake(dev_id, now);
     }
 
     /// The configure request `key` of `dev_id` just sent or parked: it
@@ -326,6 +332,10 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// delivered until the device is next heard from (one more try
     /// counted), or fails it once it had its tries.
     pub(super) fn park_or_fail(&mut self, mut p: Pending, tsn: u8, err: ApiError, now: Millis) {
+        if p.purpose == Purpose::Startup {
+            self.startup_lost(&p);
+            return;
+        }
         let dev = p.device.clone();
         p.retries += 1;
         let parked = p.retries < max_tries(&p.purpose, true);

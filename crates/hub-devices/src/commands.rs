@@ -4,7 +4,7 @@
 use crate::json;
 use serde_json::Value as J;
 
-use crate::device::{Device, InterviewStep, Millis};
+use crate::device::{Device, Millis};
 use crate::expr::{ExprCtx, Value};
 use crate::hub::{ApiError, DevEnv, Hub, HubEvent, Purpose, device_of_uid, set_value};
 use crate::model::*;
@@ -909,52 +909,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
         }
         if tuya {
-            self.tuya_query(&did, now);
+            let _ = self.tuya_query(&did, now);
         }
         Ok(())
-    }
-
-    /// Reads the never-reported states of interviewed Zigbee devices, e.g.
-    /// after a restart restored them without states: a device reporting on
-    /// change only (or every max interval) leaves them unknown for minutes.
-    /// A sleepy device gets the reads when it is next heard from. Returns
-    /// the number of entities read.
-    pub fn refresh_unknown(&mut self, now: Millis) -> usize {
-        let uids: Vec<(String, String)> = self
-            .devices
-            .iter()
-            .filter(|(_, d)| d.interview == InterviewStep::Done && d.gp.is_none())
-            .flat_map(|(id, d)| d.entities.iter().map(move |e| (id, e)))
-            .filter(|(_, e)| {
-                (e.state.last_reported().is_none() || e.state.restored()) && !e.orphaned
-            })
-            .map(|(id, e)| (id.clone(), e.uid(id)))
-            .collect();
-        uids.iter()
-            .filter(|(id, uid)| self.read_entity(id, uid, now).is_ok())
-            .count()
-    }
-
-    /// [`refresh_unknown`](Self::refresh_unknown) of one device (an
-    /// imported one when it is first heard from).
-    pub(crate) fn refresh_unknown_of(&mut self, id: &str, now: Millis) -> usize {
-        let uids: Vec<String> = self
-            .devices
-            .get(id)
-            .filter(|d| d.gp.is_none())
-            .map(|d| {
-                d.entities
-                    .iter()
-                    .filter(|e| {
-                        (e.state.last_reported().is_none() || e.state.restored()) && !e.orphaned
-                    })
-                    .map(|e| e.uid(&d.id))
-                    .collect()
-            })
-            .unwrap_or_default();
-        uids.iter()
-            .filter(|uid| self.read_entity(id, uid, now).is_ok())
-            .count()
     }
 
     /// `entities/update`: name, enabled, value of a hub binding.
