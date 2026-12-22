@@ -212,7 +212,11 @@ fn the_session_turns_passthrough_on_and_reports_the_network() {
 #[test]
 fn a_stored_network_the_image_reports_down_is_confirmed_running() {
     let t = Instant::now();
-    let mut rig = Rig::start(SimConfig::default());
+    // An image before RESUMED_NETWORK_UP: the stored network stays down.
+    let mut rig = Rig::start(SimConfig {
+        hub_caps: 0x3FF,
+        ..SimConfig::default()
+    });
     rig.up();
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
     assert_eq!(rig.coord().status().network_state, NetState::Up);
@@ -231,6 +235,96 @@ fn a_stored_network_the_image_reports_down_is_confirmed_running() {
         thread::sleep(Duration::from_millis(5));
     }
     rig.finish();
+}
+
+#[test]
+fn an_image_reporting_resumed_networks_up_is_not_probed() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    assert_eq!(rig.coord().status().network_state, NetState::Up);
+    let cmds = rig.sim.ncp(|n| n.commands().to_vec());
+    assert!(!cmds.contains(&ty::START_NETWORK), "{cmds:04X?}");
+    rig.finish();
+}
+
+#[test]
+fn a_failed_resume_on_an_image_reporting_it_is_not_taken_for_up() {
+    // The image answers 0x0024 "already on a network" whether the stack
+    // started or not; on an image that reports a resumed network up
+    // itself, down means down.
+    let mut rig = Rig::start(SimConfig {
+        resume_fails: true,
+        ..SimConfig::default()
+    });
+    rig.up();
+    let st = rig.coord().status();
+    assert_eq!(st.network_state, NetState::FormedDown);
+    let cmds = rig.sim.ncp(|n| n.commands().to_vec());
+    assert!(!cmds.contains(&ty::START_NETWORK), "{cmds:04X?}");
+    rig.finish();
+}
+
+#[test]
+fn another_firmwares_persisted_state_is_a_mismatch_until_reset() {
+    let mut rig = Rig::start(SimConfig {
+        persist_rejected: true,
+        ..SimConfig::default()
+    });
+    rig.up();
+    let st = rig.coord().status();
+    assert_eq!(st.network_state, NetState::None);
+    assert!(st.network.is_none());
+    assert!(
+        matches!(&st.ownership, NetworkOwnership::Mismatch { found: None, why } if why.contains("another firmware")),
+        "{:?}",
+        st.ownership
+    );
+    // Not formed over, not backed up: erased first.
+    assert!(rig.admin.form(FormParams::default()).is_err());
+    assert!(rig.admin.backup_export(false, &mut Items(Vec::new())).is_err());
+    rig.admin.leave_reset(false).unwrap();
+    assert_eq!(rig.coord().status().ownership, NetworkOwnership::NoNetwork);
+    rig.admin.form(FormParams::default()).unwrap();
+    rig.until("network up", |l| {
+        l.contains(&CoordEvent::NetworkState(NetChange::Up))
+    });
+    assert!(matches!(
+        rig.coord().status().ownership,
+        NetworkOwnership::Observed(_)
+    ));
+    rig.finish();
+}
+
+#[test]
+fn a_stored_network_not_the_coordinators_is_not_observed() {
+    let cases: [(&str, fn(&mut crate::msg::HubNetState)); 5] = [
+        ("router", |s| s.device_type = 1),
+        ("address", |s| s.nwk = 0x1234),
+        ("ieee", |s| s.ieee ^= 1),
+        ("pan id", |s| s.pan_id = 0xFFFF),
+        ("ext pan id", |s| s.ext_pan_id = u64::MAX),
+    ];
+    for (what, f) in cases {
+        let (sim, transport, clock) = Sim::new(SimConfig::default());
+        sim.ncp(|n| n.tamper_net_state(Some(f)));
+        let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
+        let (coord, _) =
+            ZigateCoordinator::start(transport, clock, opts(), BackendConfig::default(), q)
+                .unwrap();
+        let t = Instant::now();
+        while coord.status().session != SessionState::Ready {
+            assert!(t.elapsed() < T, "{what}: {:?}", coord.status());
+            thread::sleep(Duration::from_millis(5));
+        }
+        let st = coord.status();
+        assert!(
+            matches!(st.ownership, NetworkOwnership::Mismatch { found: None, .. }),
+            "{what}: {:?}",
+            st.ownership
+        );
+        assert_eq!(st.network_state, NetState::None, "{what}");
+        coord.shutdown();
+    }
 }
 
 #[test]

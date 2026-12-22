@@ -84,6 +84,15 @@ pub struct SimConfig {
     pub max_payload: u8,
     /// Link keys in the flash TCLK area.
     pub link_keys: Vec<(u64, [u8; 16])>,
+    /// `HUB_INFO` capability bits. Without
+    /// [`hub_cap::RESUMED_NETWORK_UP`] (images before it) a stored network
+    /// resumed at boot stays node state 1.
+    pub hub_caps: u32,
+    /// The stack never brings the stored network up after a boot.
+    pub resume_fails: bool,
+    /// The persisted state is another firmware's: node state 3, the node
+    /// runs factory new until erased or formed.
+    pub persist_rejected: bool,
 }
 
 impl Default for SimConfig {
@@ -100,6 +109,9 @@ impl Default for SimConfig {
             apdu_size: 100,
             max_payload: 82,
             link_keys: Vec::new(),
+            hub_caps: 0x1BFF,
+            resume_fails: false,
+            persist_rejected: false,
         }
     }
 }
@@ -112,6 +124,10 @@ pub struct Ncp {
     /// it; a coordinator resuming its stored network at boot gets none, so
     /// the hub image reports node state 1 (down) for it, as on hardware.
     nwk_started: bool,
+    /// Node state 3 ([`SimConfig::persist_rejected`]).
+    rejected: bool,
+    /// Changes every `HUB_NET_STATE` answer (a test hook).
+    tamper: Option<fn(&mut HubNetState)>,
     mode: u8,
     nonce: u32,
     rng: u64,
@@ -156,6 +172,8 @@ impl Ncp {
         let mut n = Self {
             network: cfg.network,
             nwk_started: false,
+            rejected: cfg.persist_rejected,
+            tamper: None,
             link_keys: cfg.link_keys.clone(),
             cfg,
             mode: 0,
@@ -185,6 +203,10 @@ impl Ncp {
             resets: 0,
             commands: Vec::new(),
         };
+        if n.rejected {
+            n.network = None;
+        }
+        n.nwk_started = n.resumes_up();
         n.nonce = n.random().max(1);
         n
     }
@@ -225,6 +247,9 @@ impl Ncp {
     }
 
     fn node_state(&self) -> u8 {
+        if self.rejected {
+            return node_state::PERSIST_REJECTED;
+        }
         match (self.network.is_some(), self.nwk_started) {
             (false, _) => node_state::NO_NETWORK,
             (true, true) => node_state::UP,
@@ -232,9 +257,17 @@ impl Ncp {
         }
     }
 
+    /// A stored network the stack resumes at boot is reported up by an
+    /// image with [`hub_cap::RESUMED_NETWORK_UP`].
+    fn resumes_up(&self) -> bool {
+        self.network.is_some()
+            && self.cfg.hub_caps & hub_cap::RESUMED_NETWORK_UP != 0
+            && !self.cfg.resume_fails
+    }
+
     fn boot(&mut self, reason: u8) {
         self.resets += 1;
-        self.nwk_started = false;
+        self.nwk_started = self.resumes_up();
         self.mode = 0;
         self.permit = 0;
         self.held.clear();
@@ -290,6 +323,7 @@ impl Ncp {
             ty::ERASE_PERSISTENT_DATA => {
                 self.status(f.ty, 0, 0);
                 self.network = None;
+                self.rejected = false;
                 self.link_keys.clear();
                 self.groups.clear();
                 self.boot(0x11);
@@ -337,6 +371,7 @@ impl Ncp {
                         update_id: 0,
                     });
                     self.nwk_started = true;
+                    self.rejected = false;
                     formed::FORMED
                 };
                 let n = self.network.unwrap();
@@ -500,7 +535,7 @@ impl Ncp {
         let n = self.network.unwrap_or_default();
         let up = self.network.is_some();
         let children = self.cfg.devices.iter().filter(|d| d.sleepy).count() as u8;
-        HubNetState {
+        let mut s = HubNetState {
             token,
             status: hub_status::OK,
             node_state: self.node_state(),
@@ -521,7 +556,11 @@ impl Ncp {
             npdu_use: 0,
             apdu_use: 0,
             mode: self.mode,
+        };
+        if let Some(f) = self.tamper {
+            f(&mut s);
         }
+        s
     }
 
     fn hub_info(&mut self, d: &[u8]) {
@@ -537,7 +576,7 @@ impl Ncp {
             sdk_build: 2395,
             build_id: 0x011C_C53E,
             diag_caps: 0x1D_C60F,
-            hub_caps: 0x3FF,
+            hub_caps: self.cfg.hub_caps,
             boot_nonce: self.nonce,
             reset_reason: 0,
             ieee: self.cfg.ieee,
@@ -1190,6 +1229,11 @@ impl Ncp {
 
     pub fn manufacturer_code(&self) -> u16 {
         self.manuf
+    }
+
+    /// `f` changes every `HUB_NET_STATE` answer from now on.
+    pub fn tamper_net_state(&mut self, f: Option<fn(&mut HubNetState)>) {
+        self.tamper = f;
     }
 
     pub fn ieee(&self) -> u64 {

@@ -8,7 +8,7 @@ use std::time::Duration;
 use hub_coord::{
     ApsDst, ApsRequest, BackupChild, BackupDevice, BackupItem, BackupLinkKey, Child, CoordError,
     DiagCounter, Diagnostics, EnergyChannel, FormParams, FrameCounters, NcpStatus, Neighbor,
-    NetState, NetworkParams, Route, TablesRead, TxOptions,
+    NetState, NetworkOwnership, NetworkParams, Route, TablesRead, TxOptions,
 };
 use log::{info, warn};
 
@@ -98,6 +98,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if self.net != NetState::None {
             return Err(invalid_state(
                 "the radio has a network: reset it first (network/reset)",
+            ));
+        }
+        if matches!(self.ownership, NetworkOwnership::Mismatch { .. }) {
+            return Err(invalid_state(
+                "the radio's stored state is not usable: reset it first (network/reset)",
             ));
         }
         if p.pan_id.is_some() || p.network_key.is_some() {
@@ -440,7 +445,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             why: why.into(),
         };
         let ns = self.net_state()?;
-        if ns.node_state == node_state::NO_NETWORK {
+        if matches!(
+            ns.node_state,
+            node_state::NO_NETWORK | node_state::PERSIST_REJECTED
+        ) {
             return Err(refuse("no network"));
         }
         let ieee = ns.ieee.to_le_bytes();

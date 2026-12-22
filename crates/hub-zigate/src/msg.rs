@@ -102,6 +102,12 @@ pub mod hub_cap {
     pub const STRICT_LENGTH: u32 = 1 << 8;
     pub const READY_EVENT: u32 = 1 << 9;
     pub const FRAGMENTATION: u32 = 1 << 10;
+    /// The persisted state is checked at boot (node state 3) and a stray
+    /// END never runs the previous command again.
+    pub const PERSIST_CHECK: u32 = 1 << 11;
+    /// A network resumed at boot is reported up (node state 2) without the
+    /// host's `0x0024`.
+    pub const RESUMED_NETWORK_UP: u32 = 1 << 12;
     /// What the backend needs.
     pub const REQUIRED: u32 =
         PASSTHROUGH_ZCL | PASSTHROUGH_ZDO | APS_SEND | BROADCAST_MODES | TABLE_PAGES;
@@ -141,6 +147,9 @@ pub mod node_state {
     /// A stored network the stack has not reported up yet.
     pub const DOWN: u8 = 1;
     pub const UP: u8 = 2;
+    /// The persisted state was rejected at boot (another firmware's or
+    /// corrupt): the node runs factory new until the host erases or forms.
+    pub const PERSIST_REJECTED: u8 = 3;
 }
 
 /// `HUB_TABLE_PAGE` tables.

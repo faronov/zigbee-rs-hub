@@ -647,7 +647,16 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         };
         self.ieee = hub.ieee;
         self.boot_nonce = nonce;
-        let ns = if ns.node_state == node_state::DOWN {
+        let ns = if ns.node_state == node_state::DOWN
+            && hub.hub_caps & hub_cap::RESUMED_NETWORK_UP != 0
+        {
+            // This image reports a resumed network up itself: down is a
+            // start still under way or a failed one, never probed.
+            match self.wait_stored_network() {
+                Ok(s) => s,
+                Err(e) => return self.start_failed(&format!("HUB_NET_STATE: {e}")),
+            }
+        } else if ns.node_state == node_state::DOWN {
             match self.confirm_running(&ns) {
                 Ok(true) => ns,
                 Ok(false) => match self.wait_stored_network() {
@@ -734,8 +743,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         })
     }
 
-    /// A stored network `HUB_NET_STATE` reports not up (node state 1): the
-    /// hub image sets "up" only on `ZPS_EVENT_NWK_STARTED`, which a
+    /// A stored network `HUB_NET_STATE` reports not up (node state 1), on
+    /// an image without [`hub_cap::RESUMED_NETWORK_UP`]: that image sets
+    /// "up" only on `ZPS_EVENT_NWK_STARTED`, which a
     /// coordinator gets when it forms, never when it resumes its network
     /// from the PDM at boot (BDB reports `BDB_EVENT_INIT_SUCCESS` then). So
     /// the backend asks with `0x0024`: on a coordinator on a network the
@@ -798,9 +808,61 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
     }
 
+    /// Why the stored network of `ns` is not one this backend runs: a
+    /// coordinator at address 0 with the radio's own IEEE and valid
+    /// parameters.
+    fn unusable(&self, ns: &HubNetState) -> Option<String> {
+        if ns.status != hub_status::OK {
+            return Some(format!("HUB_NET_STATE status {}", ns.status));
+        }
+        if ns.device_type != 0 {
+            return Some(format!(
+                "the radio's stored node is not a coordinator (device type {})",
+                ns.device_type
+            ));
+        }
+        if ns.nwk != 0x0000 {
+            return Some(format!(
+                "the radio's stored node has address 0x{:04X}, not 0x0000",
+                ns.nwk
+            ));
+        }
+        if ns.ieee != self.ieee {
+            return Some("the stored network's IEEE is not the radio's".into());
+        }
+        if ns.pan_id >= 0xFFF8
+            || ns.ext_pan_id == 0
+            || ns.ext_pan_id == u64::MAX
+            || !(11..=26).contains(&ns.channel)
+        {
+            return Some(format!(
+                "the stored network's parameters are invalid (PAN ID 0x{:04X}, channel {})",
+                ns.pan_id, ns.channel
+            ));
+        }
+        None
+    }
+
     /// The network of `ns` as the session's: its parameters, identity and
     /// ownership report.
     pub(super) fn take_network(&mut self, ns: &HubNetState) -> Result<(), HostError> {
+        let unusable = match ns.node_state {
+            node_state::NO_NETWORK => None,
+            node_state::PERSIST_REJECTED => Some(
+                "the radio's stored state is another firmware's or corrupt: \
+                 reset the network (network/reset erases it)"
+                    .to_string(),
+            ),
+            node_state::DOWN | node_state::UP => self.unusable(ns),
+            s => Some(format!("unknown node state {s}")),
+        };
+        if let Some(why) = unusable {
+            warn!("zigate: {why}");
+            self.net = NetState::None;
+            self.network = None;
+            self.ownership = NetworkOwnership::Mismatch { found: None, why };
+            return Ok(());
+        }
         match ns.node_state {
             node_state::NO_NETWORK => {
                 self.net = NetState::None;
