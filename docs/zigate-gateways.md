@@ -3,21 +3,23 @@
 # Test kit: the hub on JN5169 gateways
 
 For testers: the Linux hub (one static armv7 binary with the ZiGate
-backend) and the JN5169 **Hub NCP** coordinator images for the i.MX6ULL
+backend), a backup tool for the radio, and the JN5169 **Hub NCP**
+coordinator images for the i.MX6ULL
 gateways running [OpenLumi](https://openlumi.github.io/) (OpenWrt):
 Xiaomi Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) and Aqara Hub
 **ZHWG11LM**. Everything below is typed in the gateway's shell (SSH as
 root). The same binary runs on any armv7 Linux with a ZiGate on a serial
 port or behind `ser2net`.
 
-> **Only for an expendable test network.** Flashing erases the radio's
-> whole flash, and these steps erase its EEPROM too: the network the
-> gateway had is gone, and every device must be paired again. The radio's
-> current firmware cannot be backed up (OpenLumi's programmer cannot read
-> the flash; read-protected JN5169 parts refuse reads at all), so the
-> vendor's original image may be impossible to restore. The gateway's
-> radio becomes a coordinator: a gateway that worked as a router
-> (Lumi-Router) stops routing for its old network.
+> **Everything on the radio is replaced.** Flashing erases the radio's
+> whole flash, and these steps always erase its EEPROM (the persistent
+> data) too: the old radio firmware and the network it held are gone, and
+> every device must be paired again. Take the backup below first: it is
+> the only way back to the old firmware and network. A read-protected
+> JN5169 refuses to be read; then there is no backup and the vendor's
+> image may be impossible to restore (the tool tells, before anything is
+> changed). The gateway's radio becomes a coordinator: a gateway that
+> worked as a router (Lumi-Router) stops routing for its old network.
 
 **Status: test build, not a release; neither gateway has run it.** One
 JN5169 module (without PA/LNA, on a USB-UART, the hub on macOS) has run
@@ -27,8 +29,9 @@ interviews of a mains plug and two sleepy remotes; requests queued for
 a sleepy remote sent at its next frame; button events of two remotes;
 plug toggles from the hub (62–83 ms); the RESET button; the USB adapter
 unplugged and plugged in (twice with the fix: a new session within
-0.35 s). Not tested: any OpenLumi gateway, `jnflash`, the RF output (the
-limits are the variant tables'), group commands and broadcasts. Details:
+0.35 s). Not tested: any OpenLumi gateway, `jnflash`, `jn516x-tool` on
+real hardware (it ran against a simulated bootloader only), the RF output
+(the limits are the variant tables'), group commands and broadcasts. Details:
 [zigate-backend.md](zigate-backend.md) (Hardware run) in the hub's
 repository.
 
@@ -38,6 +41,7 @@ repository.
 |---|---|
 | `zigbee-rs-hub-<version>-linux-armv7` | the hub: static (musl), armv7 hard-float, 6.9 MB; the version ends in `-zigate-test.N` |
 | `jn5169-hub-ncp-*.bin` | the radio images, named by board (table below) |
+| `jn516x-tool-linux-armv7` | backs up, checks and restores the radio (flash and EEPROM); static, 3.5 MB; source: [hwlab](https://github.com/faronov/hwlab) `cmd/jn516x-tool` |
 | `zigate-gateways.md`, `zigate-gateways.ru.md` | this guide |
 | `SHA256SUMS` | checksums |
 
@@ -70,7 +74,7 @@ repository.
   Dropbear has no SFTP, hence `-O`):
 
   ```sh
-  scp -O zigbee-rs-hub-*-linux-armv7 jn5169-hub-ncp-BOARD-*.bin root@GATEWAY:/tmp/
+  scp -O zigbee-rs-hub-*-linux-armv7 jn516x-tool-linux-armv7 jn5169-hub-ncp-BOARD-*.bin root@GATEWAY:/tmp/
   ```
 
 - **Stop whatever holds `/dev/ttymxc1`** (those installed: `ls
@@ -85,6 +89,46 @@ repository.
 
   The last line must print nothing (it names `/proc/PID/fd/N` of a
   holder).
+
+## Back up the radio
+
+The order for both gateways: stop the services (above), `info`, `backup`,
+copy the backup off the gateway, flash (the board's section below),
+`--probe`, the hub.
+
+```sh
+chmod +x /tmp/jn516x-tool-linux-armv7
+/tmp/jn516x-tool-linux-armv7 info
+```
+
+`info` resets the JN5169 into its bootloader (GPIO 40 and 41, as
+`jnflash`), reads what it is, and resets it back into its firmware; it
+changes nothing. Look at `protection`: `level 0 (no protection)` and
+`backup possible`, or `level 1`: read protected, no backup possible.
+`EEPROM access` names NXP's extension in `/usr/share/iot/`, which
+OpenLumi's `jntools` installs; without it the backup has the flash only
+and says so.
+
+```sh
+/tmp/jn516x-tool-linux-armv7 backup /tmp/jn-backup
+```
+
+It reads the flash twice and the EEPROM twice (estimated from the bit
+rate, not timed on a gateway: about a minute at 1 MBd, about ten if the
+fast speed fails and it goes on at 38400 Bd), and stores them only when both reads
+agree, with a manifest (chip, MAC, SHA-256). Exit status 3: the chip is
+read protected, nothing could be read; flashing then erases the old
+firmware and network for good. Only if you accept that, record it with
+`backup --allow-no-backup /tmp/jn-backup` and go on.
+
+**Copy the backup off the gateway** (from your computer; `/tmp` is RAM):
+
+```sh
+scp -O -r root@GATEWAY:/tmp/jn-backup ./jn-backup-GATEWAY
+```
+
+The backup holds the network key, the link keys and the frame counters:
+**never share it**, not in a report either.
 
 ## Flash: Xiaomi DGNWG05LM
 
@@ -131,7 +175,7 @@ writes nothing, and the wrapper still exits 0.
   completes. `Error reading module information`: something still holds
   the port, or it is not this board.
 
-## Check, then run
+## Probe, then run the hub
 
 1. **Check** (read only):
 
@@ -195,7 +239,8 @@ the test build with one without the ZiGate backend.
 ## What to send back
 
 - The gateway, the image file, `cat /etc/openwrt_release`, the `jntools`
-  version, the `jnflash` output, `free -m`, `df -h /overlay`, the
+  version, the output of `jn516x-tool info` and `backup` (not the backup
+  itself), the `jnflash` output, `free -m`, `df -h /overlay`, the
   `--probe` output.
 - The log: the web UI's Diagnostics card (Refresh, then Logs), or with
   the boot script `logread -e zigbee-rs-hub > /tmp/zigbee-rs-hub.log`
@@ -209,9 +254,24 @@ the test build with one without the ZiGate backend.
 
 ## Way back
 
-Stop the hub first (Ctrl-C, or `/etc/init.d/zigbee-rs-hub stop` and
-`disable`), check the board as above, then one command with the image
-for **that** board:
+**Your own backup** brings back the old firmware and network. Stop the hub
+first (Ctrl-C, or `/etc/init.d/zigbee-rs-hub stop` and `disable`), copy
+the backup and the tool to `/tmp`, then:
+
+```sh
+/tmp/jn516x-tool-linux-armv7 restore --confirm-restore FACTORY_MAC /tmp/jn-backup
+```
+
+`FACTORY_MAC` is the one `info` printed; a backup of another chip is
+refused. The tool erases the whole flash, writes the backup's flash and
+EEPROM, and reads both back. The old network comes back as it was when
+the backup was taken: its frame counters go back to that time, and some
+devices may ignore the coordinator until they join again. Devices paired
+with the hub meanwhile are not in it.
+
+Without a backup (a read-protected chip), only a public image is left:
+check the board as above, then one command with the image for **that**
+board:
 
 - **DGNWG05LM**: OpenLumi's ZiGate firmware 3.24
   ([`ZigbeeNodeControlBridge_JN5169_COORDINATOR_115200.bin`](https://github.com/openlumi/ZiGate/releases/tag/20260908-0737--4764))
@@ -222,5 +282,4 @@ for **that** board:
   ([`LumiRouter-ZHWG11LM.bin`](https://github.com/igorlistopad/Lumi-Router-JN5169/releases/tag/26.10.0)),
   which sets its SKY66112 up: `jnflash FILE --eraseeeprom`. Not ZiGate
   3.24: it has no settings for this front end.
-- The vendor's original radio firmware: only from a backup that could be
-  read, which OpenLumi's tools do not make.
+- The vendor's original radio firmware: only from your own backup.
