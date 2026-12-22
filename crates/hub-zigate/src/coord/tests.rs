@@ -205,6 +205,34 @@ fn the_session_turns_passthrough_on_and_reports_the_network() {
     rig.finish();
 }
 
+/// A coordinator resuming its stored network at boot gets no
+/// `ZPS_EVENT_NWK_STARTED`: the image reports node state 1 (down). The
+/// session confirms the network with `0x0024` (status 4, nothing formed) at
+/// once instead of waiting for an event that never comes.
+#[test]
+fn a_stored_network_the_image_reports_down_is_confirmed_running() {
+    let t = Instant::now();
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    assert_eq!(rig.coord().status().network_state, NetState::Up);
+    assert!(rig.log.contains(&CoordEvent::NetworkState(NetChange::Up)));
+    let cmds = rig.sim.ncp(|n| n.commands().to_vec());
+    assert_eq!(cmds.iter().filter(|c| **c == ty::START_NETWORK).count(), 1);
+    // The same network: nothing formed.
+    assert_eq!(rig.sim.ncp(|n| n.network()), Some(SimNetwork::default()));
+    // A restart: confirmed again in the new session.
+    rig.sim.ncp(|n| n.spontaneous_reset());
+    let t = Instant::now();
+    while rig.link.lock().unwrap().sessions < 2
+        || rig.coord().status().network_state != NetState::Up
+    {
+        assert!(t.elapsed() < T, "{:?}", rig.coord().status());
+        thread::sleep(Duration::from_millis(5));
+    }
+    rig.finish();
+}
+
 #[test]
 fn a_silent_radio_is_reset_once_then_asked_again() {
     let (sim, transport, clock) = Sim::new(SimConfig::default());
@@ -537,6 +565,9 @@ fn the_backup_exports_keys_counters_and_devices() {
     let id = rig.submit(Request::Aps(aps(ApsDst::Nwk(DEVICE), true)));
     assert_eq!(rig.outcome(id), Terminal::Delivered);
     let n = SimNetwork::default();
+    // The hub image refuses unlocks and reads now and then (its tick timer
+    // window): the export tries again.
+    rig.sim.ncp(|n| n.refuse_key_export(5));
     let mut items = Items(Vec::new());
     rig.admin.backup_export(true, &mut items).unwrap();
     let nk = items.0.iter().find_map(|i| match i {

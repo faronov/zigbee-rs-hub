@@ -108,6 +108,10 @@ impl Default for SimConfig {
 pub struct Ncp {
     cfg: SimConfig,
     network: Option<SimNetwork>,
+    /// `ZPS_EVENT_NWK_STARTED` seen in this boot: only a formation raises
+    /// it; a coordinator resuming its stored network at boot gets none, so
+    /// the hub image reports node state 1 (down) for it, as on hardware.
+    nwk_started: bool,
     mode: u8,
     nonce: u32,
     rng: u64,
@@ -128,6 +132,9 @@ pub struct Ncp {
     epid: u64,
     manuf: u16,
     challenge: Option<(u32, u32)>,
+    /// Unlocks and reads still refused `LOCKED` (the hub image's tick
+    /// timer window, hub-zigate `with_unlocked`).
+    ocb_refusals: u32,
     unlocked: Option<u32>,
     link_keys: Vec<(u64, [u8; 16])>,
     resets: u32,
@@ -146,6 +153,7 @@ impl Ncp {
             | 1;
         let mut n = Self {
             network: cfg.network,
+            nwk_started: false,
             link_keys: cfg.link_keys.clone(),
             cfg,
             mode: 0,
@@ -168,6 +176,7 @@ impl Ncp {
             epid: 0,
             manuf: 0x1147,
             challenge: None,
+            ocb_refusals: 0,
             unlocked: None,
             resets: 0,
             commands: Vec::new(),
@@ -212,15 +221,16 @@ impl Ncp {
     }
 
     fn node_state(&self) -> u8 {
-        if self.network.is_some() {
-            node_state::UP
-        } else {
-            node_state::NO_NETWORK
+        match (self.network.is_some(), self.nwk_started) {
+            (false, _) => node_state::NO_NETWORK,
+            (true, true) => node_state::UP,
+            (true, false) => node_state::DOWN,
         }
     }
 
     fn boot(&mut self, reason: u8) {
         self.resets += 1;
+        self.nwk_started = false;
         self.mode = 0;
         self.permit = 0;
         self.held.clear();
@@ -322,6 +332,7 @@ impl Ncp {
                         nwk_frame_counter: 0,
                         update_id: 0,
                     });
+                    self.nwk_started = true;
                     formed::FORMED
                 };
                 let n = self.network.unwrap();
@@ -855,6 +866,11 @@ impl Ncp {
         let mut r = Reader::new(d);
         let _ = r.bytes(2);
         let txn = r.u32().unwrap_or(0);
+        let refuse = t != ty::OCB_CHALLENGE && self.ocb_refusals > 0;
+        if refuse {
+            self.ocb_refusals -= 1;
+            self.unlocked = None;
+        }
         let unlocked = self.unlocked == Some(txn);
         match t {
             ty::OCB_CHALLENGE => {
@@ -867,8 +883,9 @@ impl Ncp {
             ty::OCB_UNLOCK => {
                 let nonce = r.u32().unwrap_or(0);
                 let conf = r.u32().unwrap_or(0);
-                let ok =
-                    self.challenge == Some((txn, nonce)) && conf == nonce ^ txn ^ OCB_CONFIRM_MAGIC;
+                let ok = !refuse
+                    && self.challenge == Some((txn, nonce))
+                    && conf == nonce ^ txn ^ OCB_CONFIRM_MAGIC;
                 self.unlocked = ok.then_some(txn);
                 let st = if ok {
                     ocb_status::OK
@@ -954,6 +971,11 @@ impl Ncp {
     /// Commands received, in order (stalled ones too).
     pub fn commands(&self) -> &[u16] {
         &self.commands
+    }
+
+    /// The next `n` unlocks or key reads are refused `LOCKED`.
+    pub fn refuse_key_export(&mut self, n: u32) {
+        self.ocb_refusals = n;
     }
 
     /// While `on`, outcome frames are held back.

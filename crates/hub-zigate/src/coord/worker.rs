@@ -35,6 +35,9 @@ const NWK_CACHE: usize = 256;
 /// A request that timed out keeps its APS counter this long for its late
 /// outcome.
 const EXPIRED_GRACE_MS: u64 = 120_000;
+/// Key export attempts while the radio answers `LOCKED`
+/// ([`Worker::with_unlocked`]).
+const OCB_TRIES: u32 = 32;
 /// Clamps a permit-join duration: 0xFF ("for ever") is no longer allowed.
 const MAX_PERMIT_S: u8 = 254;
 /// ZDO clusters.
@@ -333,6 +336,9 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     pub(super) hub: Option<HubInfo>,
     pub(super) ieee: u64,
     boot_nonce: u32,
+    /// The boot (nonce) whose stored network the radio confirmed running
+    /// (`0x8024` status 4 to `0x0024`).
+    running_in: Option<u32>,
     pub(super) net: NetState,
     pub(super) network: Option<NetworkParams>,
     pub(super) ownership: NetworkOwnership,
@@ -393,6 +399,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             hub: None,
             ieee: 0,
             boot_nonce: 0,
+            running_in: None,
             net: NetState::None,
             network: None,
             ownership: NetworkOwnership::Unknown,
@@ -608,9 +615,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.ieee = hub.ieee;
         self.boot_nonce = nonce;
         let ns = if ns.node_state == node_state::DOWN {
-            match self.wait_stored_network() {
-                Ok(s) => s,
-                Err(e) => return self.start_failed(&format!("HUB_NET_STATE: {e}")),
+            match self.confirm_running(&ns) {
+                Ok(true) => ns,
+                Ok(false) => match self.wait_stored_network() {
+                    Ok(s) => s,
+                    Err(e) => return self.start_failed(&format!("HUB_NET_STATE: {e}")),
+                },
+                Err(e) => return self.start_failed(&format!("START_NETWORK: {e}")),
             }
         } else {
             ns
@@ -690,6 +701,55 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         })
     }
 
+    /// A stored network `HUB_NET_STATE` reports not up (node state 1): the
+    /// hub image sets "up" only on `ZPS_EVENT_NWK_STARTED`, which a
+    /// coordinator gets when it forms, never when it resumes its network
+    /// from the PDM at boot (BDB reports `BDB_EVENT_INIT_SUCCESS` then). So
+    /// the backend asks with `0x0024`: on a coordinator on a network the
+    /// firmware forms nothing and answers `0x8024` status 4 (already on a
+    /// network; `APP_vSendAlreadyOnNetworkEvent`, no PDM write). Node state
+    /// 1 needs `E_RUNNING`, which sets `bbdbNodeIsOnANetwork`, so the probe
+    /// cannot start a formation; it is sent only for a network with a PAN
+    /// ID, an extended PAN ID and a channel. `true`: the network runs.
+    fn confirm_running(&mut self, ns: &HubNetState) -> Result<bool, HostError> {
+        if ns.pan_id >= 0xFFF8 || ns.ext_pan_id == 0 || !(11..=26).contains(&ns.channel) {
+            return Ok(false);
+        }
+        let a = match self.host.call(
+            ty::START_NETWORK,
+            &[],
+            Some(Expect {
+                ty: ty::NETWORK_JOINED_FORMED,
+                key: Key::None,
+            }),
+        ) {
+            Ok(a) => a,
+            Err(HostError::Timeout { .. } | HostError::Status { .. }) => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        let f = a.rsp.and_then(|f| Formed::decode(&f.data).ok());
+        let running = f.is_some_and(|f| {
+            matches!(f.status, formed::ON_A_NETWORK | formed::FORMED) && f.channel == ns.channel
+        });
+        if running {
+            info!("zigate: the radio runs its stored network (0x8024 status 4)");
+            self.running_in = Some(self.boot_nonce);
+        } else {
+            warn!("zigate: the stored network is not confirmed running: {f:?}");
+        }
+        Ok(running)
+    }
+
+    /// `ns`'s node state, a stored network the radio confirmed running in
+    /// this boot as up ([`Self::confirm_running`]).
+    pub(super) fn node_state_of(&self, ns: &HubNetState) -> u8 {
+        let confirmed = self.running_in.is_some_and(|n| n == self.boot_nonce);
+        match ns.node_state {
+            node_state::DOWN if confirmed => node_state::UP,
+            s => s,
+        }
+    }
+
     /// A stored network the stack has not reported up yet: asked again
     /// until it is, or [`ZigateOptions::network_up_timeout`].
     fn wait_stored_network(&mut self) -> Result<HubNetState, HostError> {
@@ -714,8 +774,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.network = None;
                 self.ownership = NetworkOwnership::NoNetwork;
             }
-            s => {
-                self.net = if s == node_state::UP {
+            _ => {
+                self.net = if self.node_state_of(ns) == node_state::UP {
                     NetState::Up
                 } else {
                     NetState::FormedDown
@@ -794,24 +854,65 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// The network key and counters (key export); `None` when the radio
     /// refused it (locked, no key export in the image).
+    /// Runs `f` with the key export unlocked for its transaction, again
+    /// while the radio answers `LOCKED`, at most [`OCB_TRIES`] times.
+    ///
+    /// The hub image's unlock window is measured with
+    /// `u32AHI_TickTimerRead()`, but ZTIMER runs the tick timer in restart
+    /// mode with a 1 ms period: the "elapsed" ticks between the challenge
+    /// and the unlock (and between the unlock and each read) are wrong
+    /// whenever the period wrapped in between, about every other time. The
+    /// unlock and the reads are side-effect free, so they are repeated.
+    /// `Ok(None)`: still locked after every try, or another status (`f`'s
+    /// `Err(status)`, e.g. `NOT_FOUND`).
+    pub(super) fn with_unlocked<R>(
+        &mut self,
+        mut f: impl FnMut(&mut Self, u32) -> Result<Result<R, u8>, HostError>,
+    ) -> Result<Option<R>, HostError> {
+        let mut locked = 0;
+        for _ in 0..OCB_TRIES {
+            let Some(txn) = self.unlock()? else {
+                locked += 1;
+                continue;
+            };
+            match f(self, txn)? {
+                Ok(v) => {
+                    if locked > 0 {
+                        debug!("zigate: key export unlocked after {locked} refusals");
+                    }
+                    return Ok(Some(v));
+                }
+                Err(ocb_status::LOCKED) => locked += 1,
+                Err(_) => return Ok(None),
+            }
+        }
+        warn!("zigate: the key export stayed locked ({locked} tries)");
+        Ok(None)
+    }
+
+    /// The network key and counters (key export); `None` when the radio
+    /// refused it (locked, no key export in the image).
     pub(super) fn secret_core(&mut self) -> Result<Option<SecretCore>, HostError> {
-        let Some(txn) = self.unlock()? else {
-            return Ok(None);
-        };
-        let a = self.host.call(
-            ty::OCB_SECRET_CORE,
-            &msg::ocb_request(txn),
-            Some(Expect {
-                ty: ty::OCB_SECRET_CORE_RSP,
-                key: Key::Txn(txn),
-            }),
-        )?;
-        let d = a.rsp.map(|f| f.data).unwrap_or_default();
-        let c = SecretCore::decode(&d).map_err(|e| HostError::Malformed {
-            ty: ty::OCB_SECRET_CORE,
-            why: e.to_string(),
-        })?;
-        Ok((c.status == ocb_status::OK).then_some(c))
+        self.with_unlocked(|w, txn| {
+            let a = w.host.call(
+                ty::OCB_SECRET_CORE,
+                &msg::ocb_request(txn),
+                Some(Expect {
+                    ty: ty::OCB_SECRET_CORE_RSP,
+                    key: Key::Txn(txn),
+                }),
+            )?;
+            let d = a.rsp.map(|f| f.data).unwrap_or_default();
+            let c = SecretCore::decode(&d).map_err(|e| HostError::Malformed {
+                ty: ty::OCB_SECRET_CORE,
+                why: e.to_string(),
+            })?;
+            Ok(if c.status == ocb_status::OK {
+                Ok(c)
+            } else {
+                Err(c.status)
+            })
+        })
     }
 
     /// The session is ready: ownership, `Up`, the network state; then the

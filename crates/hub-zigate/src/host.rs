@@ -264,6 +264,32 @@ pub fn is_restart(t: u16) -> bool {
     )
 }
 
+/// Every frame at log level trace (the backend's builds): the HIL's view
+/// of the line. The key export's responses are not shown.
+#[cfg(feature = "coord")]
+fn trace_frame(dir: &str, t: u16, data: &[u8]) {
+    if !log::log_enabled!(log::Level::Trace) {
+        return;
+    }
+    if matches!(
+        t,
+        ty::OCB_SECRET_CORE_RSP | ty::OCB_LINK_KEY_RSP | ty::HUB_LINK_KEY
+    ) {
+        // The prefix (versions, transaction, status) holds no key.
+        let n = if t == ty::HUB_LINK_KEY { 4 } else { 7 };
+        let hex: String = data.iter().take(n).map(|b| format!("{b:02x}")).collect();
+        return log::trace!(
+            "zigate {dir} {t:04X} {hex}… ({} bytes, keys not shown)",
+            data.len()
+        );
+    }
+    let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
+    log::trace!("zigate {dir} {t:04X} {hex}");
+}
+
+#[cfg(not(feature = "coord"))]
+fn trace_frame(_: &str, _: u16, _: &[u8]) {}
+
 /// The blocking ZiGate host.
 pub struct ZigateHost<T: Transport, C: Clock> {
     transport: T,
@@ -357,6 +383,7 @@ impl<T: Transport, C: Clock> ZigateHost<T, C> {
 
     /// Sends a command without waiting for anything (`RESET`, `ERASE`).
     pub fn send(&mut self, t: u16, data: &[u8]) -> Result<(), HostError> {
+        trace_frame("tx", t, data);
         let bytes = encode(t, data).ok_or(HostError::TooLarge)?;
         self.transport.write_all(&bytes)?;
         self.counters.tx_frames += 1;
@@ -372,6 +399,9 @@ impl<T: Transport, C: Clock> ZigateHost<T, C> {
         if n > 0 {
             let mut frames = Vec::new();
             self.deframer.push(&self.rx[..n], &mut frames);
+            for f in &frames {
+                trace_frame("rx", f.ty, &f.data);
+            }
             self.counters.rx_frames += frames.len() as u32;
             self.inbox.extend(frames);
         }
@@ -492,6 +522,7 @@ impl<T: Transport, C: Clock> ZigateHost<T, C> {
         timeout: Duration,
         count: bool,
     ) -> Result<Answer, HostError> {
+        trace_frame("tx", t, data);
         let bytes = encode(t, data).ok_or(HostError::TooLarge)?;
         // Frames already read are older than the command.
         self.pump(Duration::ZERO)?;

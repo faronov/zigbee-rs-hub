@@ -324,7 +324,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         match self.net_state() {
             Ok(ns) => {
                 d.status = Some(NcpStatus {
-                    network_state: ns.node_state,
+                    network_state: self.node_state_of(&ns),
                     uptime_s: 0,
                     free_aps_slots: 6u16.saturating_sub(u16::from(ns.apdu_use)),
                     host_absent_queue: 0,
@@ -389,23 +389,32 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         d
     }
 
-    /// One flash TCLK slot's key (key export).
-    fn flash_link_key(&mut self, txn: u32, index: u8) -> Result<Option<OcbLinkKey>, HostError> {
-        let a = self.host.call(
-            ty::OCB_LINK_KEY,
-            &msg::ocb_link_key_request(txn, ocb_kind::FLASH_TCLK, index),
-            Some(Expect {
-                ty: ty::OCB_LINK_KEY_RSP,
-                key: Key::Txn(txn),
-            }),
-        )?;
-        let k = OcbLinkKey::decode(&a.rsp.map(|f| f.data).unwrap_or_default()).map_err(|e| {
-            HostError::Malformed {
-                ty: ty::OCB_LINK_KEY,
-                why: e.to_string(),
-            }
+    /// One flash TCLK slot's key (key export, unlocked again while the
+    /// radio answers `LOCKED`).
+    fn flash_link_key(&mut self, index: u8) -> Result<Option<OcbLinkKey>, HostError> {
+        let k = self.with_unlocked(|w, txn| {
+            let a = w.host.call(
+                ty::OCB_LINK_KEY,
+                &msg::ocb_link_key_request(txn, ocb_kind::FLASH_TCLK, index),
+                Some(Expect {
+                    ty: ty::OCB_LINK_KEY_RSP,
+                    key: Key::Txn(txn),
+                }),
+            )?;
+            let k =
+                OcbLinkKey::decode(&a.rsp.map(|f| f.data).unwrap_or_default()).map_err(|e| {
+                    HostError::Malformed {
+                        ty: ty::OCB_LINK_KEY,
+                        why: e.to_string(),
+                    }
+                })?;
+            Ok(if k.status == ocb_status::OK {
+                Ok(k)
+            } else {
+                Err(k.status)
+            })
         })?;
-        Ok((k.status == ocb_status::OK && k.available & ocb_avail::TC_LINK_KEY != 0).then_some(k))
+        Ok(k.filter(|k| k.available & ocb_avail::TC_LINK_KEY != 0))
     }
 
     fn backup(&mut self, keys: bool) -> Result<Vec<BackupItem>, CoordError> {
@@ -453,23 +462,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         ];
         let mut links: Vec<(u64, [u8; 16])> = Vec::new();
         if keys {
-            let txn = self.unlock()?.ok_or_else(|| refuse("locked"))?;
-            let a = self.host.call(
-                ty::OCB_SECRET_CORE,
-                &msg::ocb_request(txn),
-                Some(Expect {
-                    ty: ty::OCB_SECRET_CORE_RSP,
-                    key: Key::Txn(txn),
-                }),
-            )?;
-            let c =
-                SecretCore::decode(&a.rsp.map(|f| f.data).unwrap_or_default()).map_err(|e| {
-                    HostError::Malformed {
-                        ty: ty::OCB_SECRET_CORE,
-                        why: e.to_string(),
-                    }
-                })?;
-            if c.status != ocb_status::OK || c.available & ocb_avail::NWK_KEY == 0 {
+            let c = self.secret_core()?.ok_or_else(|| refuse("locked"))?;
+            if c.available & ocb_avail::NWK_KEY == 0 {
                 return Err(refuse("locked"));
             }
             // The live counter can be ahead of the export's snapshot.
@@ -489,7 +483,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 });
             }
             for row in self.table(table::FLASH_TCLK)? {
-                match self.flash_link_key(txn, row.index)? {
+                match self.flash_link_key(row.index)? {
                     Some(k) => links.push((row.ieee.unwrap_or(k.eui64), k.key)),
                     None => warn!(
                         "zigate: backup: no key in flash TCLK slot {} ({:?})",
