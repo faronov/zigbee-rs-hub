@@ -832,6 +832,8 @@ pub struct Entity {
     pub state: EntityState,
     /// Orphaned (3.4).
     pub orphaned: bool,
+    /// Its state is still to be read this session; not stored.
+    pub(crate) read: crate::hub::startup::ReadDue,
     /// The user's overrides (few entities have any).
     pub cold: Cold<EntityUser>,
 }
@@ -1211,9 +1213,6 @@ pub struct Device {
     /// the configure ops and queues those without a result (queued before
     /// the restart: the queue is not stored).
     pub configure_restored: bool,
-    /// Its unknown states are still to be read
-    /// ([`crate::hub::Hub::refresh_unknown`]); not persisted.
-    pub(crate) refresh_due: bool,
     /// Sleepy device considered awake until.
     pub awake_until: Millis,
     /// User name.
@@ -1451,7 +1450,6 @@ impl Device {
             wait: Cold::default(),
             configure: Cold::default(),
             configure_restored: false,
-            refresh_due: false,
             awake_until: now,
             user_name: None,
             disabled: false,

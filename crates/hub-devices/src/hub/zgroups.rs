@@ -347,6 +347,7 @@ fn group_entity(def: EntityDef) -> Entity {
         },
         state: Default::default(),
         orphaned: false,
+        read: Default::default(),
         cold: Default::default(),
     }
 }

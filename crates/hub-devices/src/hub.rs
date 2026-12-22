@@ -54,6 +54,7 @@ pub mod netlog;
 mod remove;
 mod rx;
 mod schema;
+pub(crate) mod startup;
 mod tick;
 mod tickets;
 mod tx;
@@ -353,6 +354,8 @@ pub enum Purpose {
     Check,
     /// `entities/refresh` or a poll.
     Refresh,
+    /// A read of a state unknown since the start ([`startup`]).
+    Startup,
     /// A GP target capability probe.
     GpProbe(u16),
     /// A ZCL console request; `cluster_answer`: a cluster-specific frame
@@ -651,6 +654,11 @@ pub struct Hub<T: ZigbeeTransport> {
     /// [`Hub::take_app_outcomes`].
     app_sent: Vec<AppSent>,
     app_outcomes: Vec<AppOutcome>,
+    /// The dataQueries of the startup reads without an outcome yet, with
+    /// their devices ([`startup`]).
+    startup_queries: Vec<(RequestId, String)>,
+    /// When a mains device's startup reads were last sent.
+    startup_mains_at: Option<Millis>,
     /// Snapshots of the topics of services outside the engine, sent on
     /// `subscribe` (kept current by the application).
     pub app_snapshots: crate::vecmap::VecMap<&'static str, String>,
@@ -850,6 +858,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             app_frames: Vec::new(),
             app_sent: Vec::new(),
             app_outcomes: Vec::new(),
+            startup_queries: Vec::new(),
+            startup_mains_at: None,
             app_snapshots: crate::vecmap::VecMap::new(),
             import_queue: std::collections::VecDeque::new(),
             import_probe_last: None,

@@ -420,6 +420,40 @@ fn the_read_after_a_restart_is_one_query_a_device() {
     assert_eq!(queries(&mut sim) - before, 1);
 }
 
+/// The dataQuery of a restart is lost with the radio: made again at the
+/// next wake, though datapoints came meanwhile.
+#[test]
+fn a_lost_query_after_a_restart_is_made_again() {
+    use crate::transport::{Outcome, Request, Terminal};
+    let defs = &["tuya-ts0601-trv-me167"];
+    let (mut before, mut hub) = (hub_with(defs), hub_with(defs));
+    let mut sim = Sim::default();
+    sim.devices.push(trv());
+    sim.join(&mut before, TRV, T0);
+    let id = "zb:a4c138aabbccddee";
+    hub.restore_device(before.snapshot_device(id).unwrap(), None, T0 + 60_000)
+        .unwrap();
+    hub.transport.manual = true;
+    hub.refresh_unknown(T0 + 60_000);
+    let wake = |hub: &mut Hub<MockTransport>, t: u64| {
+        let f = trv().tuya_frame(cmd::DATA_REPORT, t as u16, &[(7, 1, vec![0])]);
+        hub.on_aps_indication(f, T0 + t);
+        std::mem::take(&mut hub.transport.open)
+            .into_iter()
+            .filter(|(_, r)| matches!(r, Request::Aps(a) if a.cluster == 0xEF00 && a.payload[2] == cmd::DATA_QUERY))
+            .map(|(rid, _)| rid)
+            .collect::<Vec<_>>()
+    };
+    let query = wake(&mut hub, 61_000);
+    assert_eq!(query.len(), 1);
+    let lost = Terminal::Unknown(crate::transport::CoordError::DeliveryUnknown);
+    hub.on_outcome(query[0], Outcome::Done(lost), T0 + 62_000);
+    let query = wake(&mut hub, 90_000);
+    assert_eq!(query.len(), 1);
+    hub.on_outcome(query[0], Outcome::Done(Terminal::Delivered), T0 + 90_100);
+    assert_eq!(wake(&mut hub, 120_000).len(), 0);
+}
+
 /// `pushed` (local automations' `reported`) by context, not by command:
 /// a TS0601 data frame, dataResponse too, is the device's own unless it
 /// answers the hub's dataQuery (any DP) or DP write (that DP) that went

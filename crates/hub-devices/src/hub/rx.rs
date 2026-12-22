@@ -665,7 +665,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     fn poll_work(&self, id: &str, d: &Device) -> bool {
         !d.wait.queue.is_empty()
-            || d.refresh_due
+            || d.reads_due()
             || !d.configure.queue.is_empty()
             || d.configure.in_flight
             || self.pending.values().any(|p| p.device == id)
