@@ -62,7 +62,13 @@ pub(crate) fn session(app: &App) -> (u64, Receiver<String>) {
     (sid, rx)
 }
 
-pub(crate) fn call(app: &App, sid: u64, rx: &Receiver<String>, id: u64, mut body: J) -> J {
+pub(crate) fn call(app: &App, sid: u64, rx: &Receiver<String>, id: u64, body: J) -> J {
+    call_seeing(app, sid, rx, id, body, &mut Vec::new())
+}
+
+/// [`call`] that keeps the other frames that came before the result in
+/// `seen` (the events of a change may come before the request's result).
+fn call_seeing(app: &App, sid: u64, rx: &Receiver<String>, id: u64, mut body: J, seen: &mut Vec<J>) -> J {
     body["id"] = id.into();
     app.text(sid, body.to_string());
     loop {
@@ -70,6 +76,7 @@ pub(crate) fn call(app: &App, sid: u64, rx: &Receiver<String>, id: u64, mut body
         if f["type"] == "result" && f["id"] == id {
             return f;
         }
+        seen.push(f);
     }
 }
 
@@ -646,18 +653,15 @@ fn network_info_and_permit_join_events() {
 
     let sub = call(&app, sid, &rx, 2, json!({"type": "subscribe", "topics": ["network"]}));
     assert_eq!(sub["success"], true);
-    let pj = call(&app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 60}));
+    let opened = std::time::Instant::now();
+    let mut seen = Vec::new();
+    let pj = call_seeing(&app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 60}), &mut seen);
     assert_eq!(pj["success"], true, "{pj}");
-    let ev = loop {
-        let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
-        if f["type"] == "event" && f["event"]["topic"] == "permit_join" {
-            break f;
-        }
-    };
-    assert_eq!(ev["event"]["remaining_s"], 60);
+    let ev = permit_events(&rx, seen, |e| !e.is_empty());
+    assert!(ev.len() == 1 && counting_down(ev[0], 60, opened), "{ev:?}");
     let info = call(&app, sid, &rx, 4, json!({"type": "network/info"}));
     let left = info["result"]["permit_join_s"].as_u64().unwrap();
-    assert!((58..=60).contains(&left), "{left}");
+    assert!(counting_down(left, 60, opened), "{left}");
     app.shutdown();
     r.ncp.shutdown();
     r.sim.stop();
@@ -894,19 +898,27 @@ fn automation_command_results_reach_the_trace() {
     r.sim.stop();
 }
 
-fn permit_events(rx: &Receiver<String>, until: impl Fn(&[u64]) -> bool) -> Vec<u64> {
-    let mut seen = Vec::new();
+/// The `remaining_s` of the `permit_join` events among `frames` (those
+/// that came before a result, [`call_seeing`]), then of those from `rx`
+/// until `until` holds of them.
+fn permit_events(rx: &Receiver<String>, frames: Vec<J>, until: impl Fn(&[u64]) -> bool) -> Vec<u64> {
+    let remaining = |f: &J| (f["type"] == "event" && f["event"]["topic"] == "permit_join").then(|| f["event"]["remaining_s"].as_u64().unwrap());
+    let mut seen: Vec<u64> = frames.iter().filter_map(remaining).collect();
     let t = std::time::Instant::now();
     while !until(&seen) && t.elapsed() < T {
         let Ok(f) = rx.recv_timeout(Duration::from_millis(100)) else {
             continue;
         };
-        let f: J = serde_json::from_str(&f).unwrap();
-        if f["type"] == "event" && f["event"]["topic"] == "permit_join" {
-            seen.push(f["event"]["remaining_s"].as_u64().unwrap());
-        }
+        seen.extend(remaining(&serde_json::from_str(&f).unwrap()));
     }
     seen
+}
+
+/// `left` of a window of `secs` opened at `opened` (its seconds rounded
+/// up): at most `secs`, and at most as much less as has passed since,
+/// however slow the machine.
+fn counting_down(left: u64, secs: u64, opened: std::time::Instant) -> bool {
+    left <= secs && left + opened.elapsed().as_secs() + 1 >= secs
 }
 
 #[test]
@@ -919,19 +931,26 @@ fn permit_join_events_without_ncp_reports() {
     assert!(app.wait(T, |s| s.endpoint_registered));
     let (sid, rx) = session(&app);
     call(&app, sid, &rx, 1, json!({"type": "subscribe", "topics": ["network"]}));
+    // The events of each window (they may come before the request's
+    // result).
+    let open = |id: u64, secs: u64, until: &dyn Fn(&[u64]) -> bool| {
+        let (opened, mut seen) = (std::time::Instant::now(), Vec::new());
+        let pj = call_seeing(&app, sid, &rx, id, json!({"type": "network/permit_join", "duration_s": secs}), &mut seen);
+        assert_eq!(pj["success"], true, "{pj}");
+        let e = permit_events(&rx, seen, until);
+        assert!(!e.is_empty() && counting_down(e[0], secs, opened), "{secs} s: {e:?}");
+        e
+    };
     // Opened from the API: one event, then one at expiry (no countdown).
-    let pj = call(&app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 2}));
-    assert_eq!(pj["success"], true, "{pj}");
-    assert_eq!(permit_events(&rx, |e| e.last() == Some(&0)), [2, 0]);
+    let e = open(2, 2, &|e| e.last() == Some(&0));
+    assert_eq!((e.len(), e.last()), (2, Some(&0)), "{e:?}");
     // Re-opened while open.
-    call(&app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 30}));
-    assert_eq!(permit_events(&rx, |e| !e.is_empty()), [30]);
-    call(&app, sid, &rx, 4, json!({"type": "network/permit_join", "duration_s": 60}));
-    assert_eq!(permit_events(&rx, |e| !e.is_empty()), [60]);
+    assert_eq!(open(3, 30, &|e| !e.is_empty()).len(), 1);
+    assert_eq!(open(4, 60, &|e| !e.is_empty()).len(), 1);
     // Closed by the NCP (its event, e.g. another commissioning tool).
     let close = zigbee_zrhp::msg::network::EvtPermitJoinState { remaining_s: 0 };
     r.sim.inject_event(ids::EVT_PERMIT_JOIN_STATE, hub_ncp::driver::encode_body(&close).unwrap());
-    assert_eq!(permit_events(&rx, |e| !e.is_empty()), [0]);
+    assert_eq!(permit_events(&rx, Vec::new(), |e| !e.is_empty()), [0]);
     app.shutdown();
     r.ncp.shutdown();
     r.sim.stop();
@@ -2300,6 +2319,11 @@ fn restore_of_many_devices_in_batches() {
     app.shutdown();
 }
 
+/// The energy scan requests the simulated NCP got (one a pass).
+fn energy_scans(r: &Rig) -> usize {
+    r.sim.with(|s| s.requests.iter().filter(|(id, retry)| *id == ids::NWK_ENERGY_SCAN && !retry).count())
+}
+
 #[test]
 fn scans_are_background_jobs_that_leave_the_api_usable() {
     let r = rig(Store::volatile());
@@ -2307,8 +2331,9 @@ fn scans_are_background_jobs_that_leave_the_api_usable() {
     let (sid, rx) = session(&app);
     form(&app, sid, &rx, 15);
     ok(&call(&app, sid, &rx, 1, json!({"type": "subscribe", "topics": ["network"]})));
-    // Each pass takes 0.8 s: long enough to look at the job meanwhile.
-    r.sim.with(|s| s.scan_time = Duration::from_millis(800));
+    // Each pass waits for the test (the NCP holds its request): the job
+    // runs while the test looks at it.
+    r.sim.with(|s| s.hold = Some(ids::NWK_ENERGY_SCAN));
     let start = call(&app, sid, &rx, 2, json!({"type": "network/energy_scan", "passes": 3}));
     let job = ok(&start)["job"].as_u64().unwrap();
     assert_eq!(ok(&start)["passes"], 3);
@@ -2330,7 +2355,8 @@ fn scans_are_background_jobs_that_leave_the_api_usable() {
     assert_eq!(running[0]["passes"], 3);
 
     // Progress events (once a second) and a partial result after pass 1;
-    // then cancel: the scan stops after the current pass.
+    // then cancel during pass 2: the scan stops after it.
+    r.sim.with(|s| s.release_held += 1);
     let mut progress = Vec::new();
     let mut partial = None;
     while partial.is_none() {
@@ -2344,8 +2370,14 @@ fn scans_are_background_jobs_that_leave_the_api_usable() {
     let partial = partial.unwrap();
     assert_eq!((partial["job"].as_u64(), partial["result"]["passes"].as_u64()), (Some(job), Some(1)));
     assert!(progress.iter().all(|p| p["job"] == job && p["progress"].as_f64().unwrap() <= 1.0), "{progress:?}");
+    let t = std::time::Instant::now();
+    while energy_scans(&r) < 2 {
+        assert!(t.elapsed() < T, "pass 2 never started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let c = call(&app, sid, &rx, 6, json!({"type": "network/job/cancel", "job": job}));
     assert_eq!(ok(&c)["cancelling"], true);
+    r.sim.with(|s| s.release_held += 1);
     let (mut result, mut done) = (None, None);
     while result.is_none() || done.is_none() {
         let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
@@ -2358,8 +2390,10 @@ fn scans_are_background_jobs_that_leave_the_api_usable() {
     let (result, done) = (result.unwrap(), done.unwrap());
     assert_eq!(done["cancelled"], true);
     assert_eq!(result["result"]["cancelled"], true);
-    assert!(result["result"]["passes"].as_u64().unwrap() < 3, "{result}");
+    assert_eq!(result["result"]["passes"], 2, "{result}");
     assert_eq!(result["result"]["channels"].as_array().unwrap().len(), 16);
+    assert_eq!(energy_scans(&r), 2, "no pass 3");
+    r.sim.with(|s| s.hold = None);
     // Kept for clients that come later; the job is gone from the board.
     let kept = call(&app, sid2, &rx2, 2, json!({"type": "network/job/result", "kind": "energy_scan"}));
     assert_eq!((ok(&kept)["job"].as_u64(), ok(&kept)["result"]["cancelled"].as_bool()), (Some(job), Some(true)));
@@ -2370,10 +2404,7 @@ fn scans_are_background_jobs_that_leave_the_api_usable() {
     assert_eq!(err_code(&gone), "not_found");
 
     // A failing job reports to its session and as `job_failed`.
-    r.sim.with(|s| {
-        s.scan_time = Duration::from_millis(20);
-        s.unsupported.push(ids::NWK_ACTIVE_SCAN);
-    });
+    r.sim.with(|s| s.unsupported.push(ids::NWK_ACTIVE_SCAN));
     let a = self::job(&app, sid, &rx, 8, json!({"type": "network/active_scan"}));
     assert_eq!(err_code(&a), "unsupported");
 }
@@ -2391,8 +2422,9 @@ fn jobs_run_on_the_worker_and_only_a_second_one_needs_heap() {
     for i in 1..=5 {
         ok(&call(&app, sid, &rx, i, json!({"type": "network/diagnostics"})));
     }
-    // A second job while the worker scans needs a thread of its own.
-    r.sim.with(|s| s.scan_time = Duration::from_millis(1500));
+    // A second job while the worker scans (the NCP holds the scan until
+    // the end) needs a thread of its own.
+    r.sim.with(|s| s.hold = Some(ids::NWK_ENERGY_SCAN));
     let s = call(&app, sid, &rx, 10, json!({"type": "network/energy_scan"}));
     ok(&s);
     let d = call(&app, sid, &rx, 11, json!({"type": "network/diagnostics"}));
@@ -2403,6 +2435,7 @@ fn jobs_run_on_the_worker_and_only_a_second_one_needs_heap() {
     // Requests that need no job thread are not affected.
     *p.heap.lock().unwrap() = Some((4 * 1024, 4 * 1024));
     ok(&call(&app, sid, &rx, 13, json!({"type": "network/jobs"})));
+    r.sim.with(|s| s.hold = None);
 }
 
 /// The admission's `busy` path with the figures of a Dongle Max: no block
@@ -2426,8 +2459,9 @@ fn a_job_without_a_stack_block_is_refused_busy_with_its_figures() {
     form(&app, sid, &rx, 15);
     let sys = call(&app, sid, &rx, 1, json!({"type": "hub/system"}));
     assert_eq!((&ok(&sys)["heap"]["free"], &ok(&sys)["heap"]["dram"]["largest_block"]), (&json!(150 * 1024), &json!(8 * 1024)));
-    // A scan keeps the worker: the next job needs a stack of its own.
-    r.sim.with(|s| s.scan_time = Duration::from_millis(1500));
+    // A scan keeps the worker (the NCP holds it until the checks are
+    // done): the next job needs a stack of its own.
+    r.sim.with(|s| s.hold = Some(ids::NWK_ENERGY_SCAN));
     let scan = call(&app, sid, &rx, 2, json!({"type": "network/energy_scan"}));
     let scan = ok(&scan)["job"].as_u64().unwrap();
     let d = call(&app, sid, &rx, 3, json!({"type": "network/diagnostics"}));
@@ -2438,6 +2472,7 @@ fn a_job_without_a_stack_block_is_refused_busy_with_its_figures() {
     assert_eq!((running.len(), running[0]["job"].as_u64()), (1, Some(scan)), "not started: {jobs}");
     ok(&call(&app, sid, &rx, 5, json!({"type": "network/info"})));
     // The scan ends with its result.
+    r.sim.with(|s| s.hold = None);
     loop {
         let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
         if f["type"] == "job_result" && f["job"] == scan && f["partial"] == false {

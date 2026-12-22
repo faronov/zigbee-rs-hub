@@ -165,6 +165,10 @@ pub struct SimState {
     /// Requests with this ID wait, unanswered, while set; cleared, the NCP
     /// takes them in order (a slow answer).
     pub hold: Option<u16>,
+    /// Held requests the NCP takes now, in order, while `hold` stays set:
+    /// a test lets one through and holds the next (one pass of a scan at
+    /// a time).
+    pub release_held: u32,
     /// A stuck stack: every request swallowed (no response), a reboot
     /// included, while the link still acknowledges frames.
     pub stuck: bool,
@@ -514,6 +518,7 @@ impl SimNcp {
             flash_size: 0,
             stall: None,
             hold: None,
+            release_held: 0,
             stuck: false,
             retries_served: 0,
             aps: Vec::new(),
@@ -896,8 +901,19 @@ impl SimNcp {
                 after = rest;
                 ready.into_iter().map(|(_, a)| a).collect()
             };
-            if !held.is_empty() && self.with(|s| s.hold.is_none()) {
-                for (header, payload) in std::mem::take(&mut held) {
+            let release = match held.len() {
+                0 => 0,
+                n => self.with(|s| match s.hold {
+                    None => n,
+                    Some(_) => {
+                        let k = n.min(s.release_held as usize);
+                        s.release_held -= k as u32;
+                        k
+                    }
+                }),
+            };
+            if release > 0 {
+                for (header, payload) in held.drain(..release).collect::<Vec<_>>() {
                     let (id, tid) = (header.msg_id, header.tid);
                     let (rsp, actions) = self.handle(&RawMessage { header, payload: &payload });
                     let ep = zigbee_zrhp::msg::home_endpoint(id).unwrap_or(Endpoint::System);
