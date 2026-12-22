@@ -178,6 +178,31 @@ fn zrhp_line(cfg: &Config) -> Line {
     }
 }
 
+/// The ZiGate's serial port as a link: a USB adapter unplugged and plugged
+/// in again power-cycles the radio, its restart frames sent while the port
+/// was closed. The backend checks the radio after each reopen, and its
+/// watchdog holds while the port is lost.
+#[cfg(feature = "zigate")]
+struct ReopenedPort(SerialLink);
+
+#[cfg(feature = "zigate")]
+impl std::fmt::Debug for ReopenedPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ReopenedPort({})", self.0.path())
+    }
+}
+
+#[cfg(feature = "zigate")]
+impl hub_coord::watchdog::RemoteLink for ReopenedPort {
+    fn down(&self) -> Option<&'static str> {
+        (!self.0.status().connected).then_some("the radio's serial port is lost")
+    }
+
+    fn connections(&self) -> u32 {
+        self.0.status().reopens.saturating_add(1)
+    }
+}
+
 /// A remote radio's UART rate: the configured `baud` only (the bridge's).
 fn remote_baud(cfg: &Config) -> Option<u32> {
     cfg.baud_set.then_some(cfg.baud)
@@ -519,6 +544,7 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
                 Source::Serial(link) => {
                     opts.baud = cfg.baud;
                     opts.flow_control = cfg.flow == Flow::RtsCts;
+                    opts.remote = Some(Arc::new(ReopenedPort(link.clone())));
                     let port: hub_zigate::DynTransport = Box::new(link.port());
                     info.serial = Some(link);
                     Backend::zigate(port, hub_zigate::SystemClock::default(), opts, store)

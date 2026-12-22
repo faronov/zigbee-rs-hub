@@ -25,6 +25,8 @@ pub mod ty {
     pub const LEAVE_INDICATION: u16 = 0x8048;
     pub const RESTART_NOT_FACTORY_NEW: u16 = 0x8006;
     pub const RESTART_FACTORY_NEW: u16 = 0x8007;
+    /// The stock raw data indication: never sent with passthrough on.
+    pub const DATA_INDICATION: u16 = 0x8002;
     pub const APS_DATA_ACK: u16 = 0x8011;
     pub const APS_DATA_CONFIRM: u16 = 0x8012;
     pub const APS_DATA_CONFIRM_FAILED: u16 = 0x8702;

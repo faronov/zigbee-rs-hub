@@ -1034,7 +1034,8 @@ impl Ncp {
         }
     }
 
-    /// `nwk` sends the hub an APS frame (ZCL passthrough on).
+    /// `nwk` sends the hub an APS frame: `0x8D35` with passthrough on, else
+    /// the stock raw `0x8002`.
     #[allow(clippy::too_many_arguments)]
     pub fn incoming(
         &mut self,
@@ -1052,6 +1053,15 @@ impl Ncp {
             mode::PASSTHROUGH_ZCL
         };
         if self.mode & on == 0 {
+            let mut d = vec![0x00];
+            d.extend_from_slice(&profile.to_be_bytes());
+            d.extend_from_slice(&cluster.to_be_bytes());
+            d.extend_from_slice(&[src_ep, dst_ep, addr_mode::NWK]);
+            d.extend_from_slice(&nwk.to_be_bytes());
+            d.push(addr_mode::NWK);
+            d.extend_from_slice(&[0x00, 0x00]);
+            d.extend_from_slice(payload);
+            self.emit(ty::DATA_INDICATION, &d, lqi);
             return;
         }
         let ind = self.indication(nwk, src_ep, dst_ep, profile, cluster, payload, false);

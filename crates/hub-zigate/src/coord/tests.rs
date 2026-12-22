@@ -637,6 +637,36 @@ fn noise_on_the_line_does_not_end_the_session() {
     rig.finish();
 }
 
+/// A USB adapter unplugged and plugged in again: the radio restarted while
+/// the port was closed. The first stock indication starts a new session,
+/// not the keepalive minutes later (JN5169 HIL).
+#[test]
+fn a_stock_indication_finds_a_restart_whose_frames_were_lost() {
+    let (sim, transport, clock) = Sim::new(SimConfig::default());
+    let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
+    let link = Arc::new(Mutex::new(LinkReport::default()));
+    let o = ZigateOptions {
+        link: Some(link.clone()),
+        watchdog: None,
+        ..opts()
+    };
+    let (coord, _) =
+        ZigateCoordinator::start(transport, clock, o, BackendConfig::default(), q.clone()).unwrap();
+    let t = Instant::now();
+    let sessions = || link.lock().unwrap().sessions;
+    while sessions() < 1 {
+        assert!(t.elapsed() < T);
+        thread::sleep(Duration::from_millis(5));
+    }
+    sim.ncp(|n| n.silent_reset());
+    sim.ncp(|n| n.incoming(0x1234, 1, 1, 0x0104, 0x0006, &[0x18, 0x01, 0x0A], 200));
+    while sessions() < 2 || sim.ncp(|n| n.mode()) != crate::msg::mode::ALL {
+        assert!(t.elapsed() < T, "{:?}", coord.status());
+        thread::sleep(Duration::from_millis(5));
+    }
+    coord.shutdown();
+}
+
 #[test]
 fn the_keepalive_finds_a_restart_whose_frames_were_lost() {
     let (sim, transport, clock) = Sim::new(SimConfig::default());

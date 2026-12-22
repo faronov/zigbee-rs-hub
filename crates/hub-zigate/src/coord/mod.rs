@@ -149,9 +149,10 @@ pub struct ZigateOptions {
     pub watchdog: Option<hub_coord::watchdog::WatchdogConfig>,
     /// Where the watchdog keeps its backoff across hub restarts.
     pub watchdog_store: Option<Arc<dyn hub_coord::watchdog::WatchdogStore>>,
-    /// A remote radio's link (`hub-link`): the watchdog holds while it is
-    /// down, and after each new connection the session checks the radio's
-    /// boot nonce (a restart meanwhile went nowhere).
+    /// A remote radio's link (`hub-link`), or a serial port opened again
+    /// after it was lost: the watchdog holds while it is down, and after
+    /// each new connection the session checks the radio's boot nonce (a
+    /// restart meanwhile went nowhere).
     pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
 }
 

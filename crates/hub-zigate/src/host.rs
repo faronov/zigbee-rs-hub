@@ -253,6 +253,7 @@ pub fn is_event(t: u16) -> bool {
             | ty::APS_DATA_CONFIRM
             | ty::APS_DATA_CONFIRM_FAILED
             | ty::MGMT_NWK_UPDATE_RSP
+            | ty::DATA_INDICATION
     )
 }
 

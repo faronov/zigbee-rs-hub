@@ -364,6 +364,9 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     link_seen: u32,
     /// The next reconnect check after one that timed out (ms).
     link_check_at: u64,
+    /// A stock frame came that passthrough suppresses: the radio may have
+    /// restarted unseen (a power cycle while the port was closed).
+    mode_suspect: bool,
     report_at: u64,
 }
 
@@ -422,6 +425,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             wd_hold: None,
             link_seen: 0,
             link_check_at: 0,
+            mode_suspect: false,
             report_at: 0,
             opts,
         }
@@ -440,6 +444,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             self.watchdog_tick();
             if self.up && !self.lost {
                 self.check_reconnect();
+            }
+            if self.up && !self.lost && self.mode_suspect {
+                self.check_mode();
             }
             if self.lost {
                 self.lose_session();
@@ -999,9 +1006,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
     }
 
-    /// A remote radio's link connected again: the radio's boot nonce and
-    /// IEEE must be the session's (its restart frames went nowhere while
-    /// the link was down).
+    /// The radio's link connected again (a remote radio's, a reopened
+    /// serial port): the radio's boot nonce and IEEE must be the session's
+    /// (its restart frames went nowhere while the link was down).
     fn check_reconnect(&mut self) {
         let Some(n) = self.opts.remote.as_ref().map(|r| r.connections()) else {
             return;
@@ -1049,6 +1056,32 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 debug!("zigate: after the reconnect: {e}");
                 self.link_seen = n;
             }
+        }
+    }
+
+    /// A stock data indication came in the session: passthrough is still
+    /// on, or the radio restarted unseen (its restart frames sent while the
+    /// port was closed: a USB adapter unplugged and plugged in again).
+    fn check_mode(&mut self) {
+        self.mode_suspect = false;
+        let state = self
+            .host
+            .hub_call(ty::HUB_NET_STATE, msg::hub_request)
+            .and_then(|d| {
+                HubNetState::decode(&d).map_err(|e| HostError::Malformed {
+                    ty: ty::HUB_NET_STATE_RSP,
+                    why: e.to_string(),
+                })
+            });
+        match state {
+            Ok(s) if s.mode != mode::ALL => {
+                warn!("zigate: passthrough is off: the radio restarted unseen");
+                self.lost = true;
+            }
+            Ok(_) => debug!("zigate: a stock data indication with passthrough on"),
+            Err(e) if is_link_error(&e) => self.link_error(&e),
+            // The watchdog's keepalive checks the mode too.
+            Err(e) => debug!("zigate: checking the mode: {e}"),
         }
     }
 
@@ -1418,6 +1451,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 _ => self.restarted(),
             },
             ty::RESTART_FACTORY_NEW | ty::RESTART_NOT_FACTORY_NEW => self.restarted(),
+            ty::DATA_INDICATION if self.up && !self.lost => {
+                self.mode_suspect = true;
+            }
             _ => {}
         }
     }
