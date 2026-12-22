@@ -14,13 +14,14 @@ step_s32c1i_flag() {
 # the MQTT bridge on its own client (no esp-mqtt, no TLS), the hubdata store, PSRAM.
 s3mg21_symbols() {  # ELF, image name
   syms=$("$nm" -C "$1")
-  for s in mbedtls_ssl_handshake esp_mqtt_client_init 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' 'hub_znp::' \
+  for s in mbedtls_ssl_handshake mbedtls_sha512_ mbedtls_gcm_ esp_aes_gcm_ \
+           esp_mqtt_client_init 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' 'hub_znp::' \
            'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::' 'zrh_gateway::eth::'; do
     if grep -q "$s" <<<"$syms"; then echo "$s linked into $2"; exit 1; fi
   done
   for s in 'hub_ezsp::' 'EzspCoordinator as hub_coord::coord::Coordinator' 'zrh_gateway::geckoflash::job_thread' \
            'hub_core::gecko::stream::StreamError' 'hub_core::gecko::pinned::' 'hub_mqtt::' 'zrh_gateway::hubdata::ram_only_reason' \
-           esp_psram_init; do
+           esp_psram_init mbedtls_sha1_starts mbedtls_sha256_starts mbedtls_cipher_cmac_starts; do
     grep -q "$s" <<<"$syms" || { echo "$2 has no $s"; exit 1; }
   done
 }
