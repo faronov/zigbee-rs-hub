@@ -48,6 +48,10 @@ CONFIG_MBEDTLS_PEM_PARSE_C=n
 CONFIG_MBEDTLS_PEM_WRITE_C=n
 CONFIG_MBEDTLS_X509_CRL_PARSE_C=n
 CONFIG_MBEDTLS_X509_CSR_PARSE_C=n
+# Neither console variant uses TLS, GCMP or GMAC in the app. WPA2/PMF
+# keeps SHA-1, SHA-256 and AES-CMAC; Ed25519 has its own SHA-512 in Rust.
+CONFIG_MBEDTLS_SHA512_C=n
+CONFIG_MBEDTLS_GCM_C=n
 CONFIG_LWIP_IP_FORWARD=n
 
 # No ESP-IDF error name table (about 7 KB of flash), as the 4 MB images:

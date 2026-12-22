@@ -191,6 +191,11 @@ crash report's panic message names no file and line
 ([crash-reports.md](crash-reports.md)); its backtrace and the release's ELF
 archive still locate the panic.
 
+Both console variants leave mbedTLS's SHA-512 and GCM out of the app
+(about 2.9 KB on ESP-IDF 5.5.6). WPA2-Personal and protected management
+frames retain SHA-1, SHA-256 and AES-CMAC. Ed25519 uses its own SHA-512
+in Rust, and the updater keeps its separate HTTPS configuration.
+
 ## Questions for the first run
 
 - Do the radio's UART, RTS/CTS, reset and bootloader entry work on the
