@@ -324,7 +324,10 @@ fn devices_silent_together_become_unavailable_over_several_ticks() {
         ticks += 1;
         assert!(ticks <= 20, "{} of 20 after {ticks} ticks", gone(&hub));
     }
-    assert!(ticks > 1 && most < 32, "{most} events in a tick, {ticks} ticks");
+    assert!(
+        ticks > 1 && most < 32,
+        "{most} events in a tick, {ticks} ticks"
+    );
 }
 
 /// The restore at the start queues nothing ([`Hub::set_quiet`]).
