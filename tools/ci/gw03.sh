@@ -44,10 +44,14 @@ step_check_size() {
   tools="$(dirname "$nm")"
   elf=target/xtensa-esp32-espidf/release/zrh-gw03
   syms=$("$nm" -C "$elf")
-  for s in mbedtls_ssl_handshake esp_mqtt_client_init esp_psram_init 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' \
+  for s in mbedtls_ssl_handshake mbedtls_aria_ esp_mqtt_client_init esp_psram_init 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' \
            'hub_znp::' 'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::' \
            '>::recheck_configure' 'hub_devices::hub::ace::'; do
     if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-gw03"; exit 1; fi
+  done
+  # WPA2-Personal and protected management frames still need these.
+  for s in mbedtls_sha1_starts mbedtls_sha256_starts mbedtls_cipher_cmac_starts; do
+    grep -q "$s" <<<"$syms" || { echo "zrh-gw03 has no $s"; exit 1; }
   done
   # The EFR32's streamed flasher (geckoflash: the sealed-GBL check, the pinned images' SHA-256 and the Gecko
   # bootloader's transfer; the first pass's Ledger lives in geckoflash::Check).
