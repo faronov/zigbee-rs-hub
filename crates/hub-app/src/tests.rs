@@ -413,6 +413,51 @@ fn registry_survives_an_app_restart() {
     r.sim.stop();
 }
 
+/// Device `i` of a network of plugs (On/Off, metering), as an import
+/// brings it.
+pub(crate) fn plug(i: u16) -> hub_devices::hub::import::ImportedDevice {
+    use hub_devices::fingerprint::{EndpointFp, Fingerprint};
+    hub_devices::hub::import::ImportedDevice {
+        ieee: DEV + u64::from(i),
+        nwk: 0x2000 + i,
+        name: Some(format!("Plug {i}")),
+        fp: Fingerprint {
+            manufacturer_name: Some("zigbee-rs".into()),
+            model_id: Some("SIM-PLUG".into()),
+            endpoints: vec![EndpointFp { ep: 1, profile: 260, device_id: 81, in_clusters: vec![0, 3, 6, 0x0702, 0x0B04], out_clusters: vec![] }],
+            ..Fingerprint::default()
+        },
+        node_desc: None,
+        attrs: vec![],
+        partial: false,
+    }
+}
+
+/// The restore at the start queues no events (nobody hears them; with
+/// every device's queued to its end, a hub without PSRAM did not boot).
+#[test]
+fn restoring_devices_at_the_start_does_not_fill_the_event_queue() {
+    use hub_devices::{Hub, HubConfig as EngineConfig, resolve::MemoryCatalog, transport::MockTransport};
+    const N: u16 = 12;
+    let mut e = Hub::new(MockTransport::default(), EngineConfig::default(), Box::new(MemoryCatalog::default()));
+    let mut store = Store::volatile();
+    for i in 0..N {
+        e.import_device(&plug(i), hub_devices::hub::import::IMPORT_VERIFY, 0).unwrap();
+        let id = format!("zb:{:016x}", DEV + u64::from(i));
+        let record = crate::registry::encode(&e.snapshot_device(&id).unwrap());
+        store.kv_put(&format!("dev/{id}"), &record).unwrap();
+    }
+    assert!(e.drain_events().len() > 5 * usize::from(N), "their events, if queued");
+    let r = rig(store);
+    let app = App::start(r.ncp.clone(), cfg());
+    assert!(app.wait(T, |s| s.restored == usize::from(N)));
+    let peak = app.status().events_peak;
+    assert!(peak < usize::from(N), "{peak} events queued at once");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 /// A device in the NCP's tables whose stored record cannot be decoded is
 /// not imported (a device made then would replace the record within
 /// seconds, its name and settings lost), nor replaced by any other device

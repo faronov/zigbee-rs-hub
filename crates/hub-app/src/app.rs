@@ -400,6 +400,9 @@ pub struct AppStatus {
     /// [`AppConfig::catalog_unavailable`], or the store's open failed);
     /// `None` while it runs, or on a host without one.
     pub catalog_unavailable: Option<String>,
+    /// The most events the engine ever queued at once.
+    #[cfg(test)]
+    pub(crate) events_peak: usize,
 }
 
 /// The app thread's mailbox. Only [`Input::Text`] comes from a client's
@@ -1266,6 +1269,10 @@ impl Runner {
         st.devices = self.engine.devices().count();
         st.sessions = self.sinks.len();
         st.restored = self.registry.restored;
+        #[cfg(test)]
+        {
+            st.events_peak = self.engine.events_peak();
+        }
         st.registry_writes = self.registry.writes;
         st.registry_errors = self.registry.errors;
         st.registry_pending = self.registry.pending();
