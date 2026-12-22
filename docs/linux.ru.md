@@ -27,7 +27,7 @@ serial-over-TCP в локальной сети. Это один статичес
 | `mips`, `mipsel` | да, по возможности (soft-float, без `--radio sim`; попадают в релиз, если их nightly-сборка прошла) | нет | роутеры с OpenWrt и RAM от 64 MB (ниже) |
 
 ## Радио
-<!-- source: #radios sha256:9a269fb0f1a4 -->
+<!-- source: #radios sha256:4a7a695e7519 -->
 
 | Радио | Чип, прошивка | `radio` | `backend` | `baud`, `flow`, `reset` |
 |---|---|---|---|---|
@@ -36,6 +36,7 @@ serial-over-TCP в локальной сети. Это один статичес
 | SMLIGHT SLZB-06M, SLZB-06MG24 (и другие мосты EmberZNet: XZG/ZigStar, ESPHome `stream_server`) | EFR32, EmberZNet 6.7+ (EZSP 8+) | `tcp://192.168.1.30:6638` (IP-адрес моста; имя `.local` — ниже) | `ezsp` (или `auto`) | собственная скорость моста |
 | NCP zigbee-rs (платы EFR32MG24, Silicon Labs BRD4187 через VCOM WSTK) | ZRHP | `/dev/ttyACM0` | `zrhp` (или `auto`) | 115200, `none` |
 | NCP zigbee-rs на nRF52840 DK (через виртуальный COM-порт его J-Link OB) | nRF52840, ZRHP | `/dev/serial/by-id/usb-SEGGER_J-Link_<serial>-if00` | `zrhp` (или `auto`) | 1000000, `none`; `write_chunk` `auto`: запись по 64 байта (ниже) |
+| NCP zigbee-rs на плате nRF52840 с собственным USB (ProMicro, совместимая с nice!nano, Nordic nRF52840 Dongle PCA10059) | nRF52840, ZRHP; проверено на ProMicro с NCP 0.1.11 и хабом 0.7.3 (2026-12-22); PCA10059 — в USB-порту хаба на ESP32-S31 | `/dev/serial/by-id/usb-Zigbee-RS_nRF52840-ProMicro-NCP_<serial>-if00` (ProMicro) | `zrhp` (или `auto`) | 115200 (USB CDC игнорирует скорость), `none`; права на порт: [Последовательные порты](#последовательные-порты) |
 | SONOFF ZBDongle-P (и другие стики TI) | TI CC2652P/P7, CC1352P, координатор Z-Stack 3.x.0 (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (или `auto`) | 115200, `none`, рекомендуется `dtr-rts`; **экспериментально** ([docs/znp-backend.md](znp-backend.ru.md): проверено на одном ZBDongle-P) |
 | SMLIGHT SLZB-06, -06P7, UZG-01, HamGeek HMG-01 Plus (радио TI за TCP-мостом) | TI CC2652P/P7, Z-Stack 3.x.0 | `tcp://…:6638` | `znp` (или `auto`) | собственная скорость моста; **экспериментально** (хостовые тесты и стик CC2652P за локальным мостом; на этих платах ещё не запускалось) |
 
@@ -172,14 +173,18 @@ Unit запускает демон от динамического пользо�
 затем войдите в систему заново.
 
 ### Последовательные порты
-<!-- source: #serial-ports sha256:75d16d84c929 -->
+<!-- source: #serial-ports sha256:5be8374d02b7 -->
 
 Называйте радио через `/dev/serial/by-id/…`, а не `/dev/ttyUSB0`: номер
 зависит от порядка, в котором найдены адаптеры. `ls -l /dev/serial/by-id/`
 их перечисляет. `firmware/linux/dist/99-zigbee-rs-hub.rules` (в
 `/etc/udev/rules.d/`) даёт распространённым адаптерам группу `dialout` и
 короткое имя `/dev/zigbee`; `udevadm info -q property /dev/ttyUSB0`
-показывает vendor и product ID адаптера.
+показывает vendor и product ID адаптера. Для NCP zigbee-rs на собственном USB
+(`/dev/ttyACM*`) в этих правилах записи нет: порт остаётся в группе, заданной
+дистрибутивом (обычно `dialout`), или в той, что задаёт ваше правило udev, и
+пользователь хаба должен состоять в этой группе (её показывает
+`stat -Lc '%G %a' /dev/serial/by-id/…`).
 
 ModemManager опрашивает новые последовательные порты и может занять
 Zigbee-адаптер на несколько секунд; отключите его (`systemctl disable --now
