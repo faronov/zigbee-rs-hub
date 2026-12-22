@@ -2,4 +2,4 @@
 # (docs/lilygo-t-eth.md): zrh-lite-znp's settings (firmware/lite/sdkconfig.defaults,
 # applied before this file), its safeboot table (firmware/lite/partitions-safeboot.csv)
 # and bootloader; only the image's name differs. Not released yet: CI builds it.
-CONFIG_APP_PROJECT_VER="zrh-tipoe-0.7.3"
+CONFIG_APP_PROJECT_VER="zrh-tipoe-0.7.4"
