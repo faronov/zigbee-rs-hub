@@ -224,7 +224,7 @@ Zigbee 3.0 mains routers.
 | Interview | Complete in about 2 s through ZDO passthrough and ZCL (node and simple descriptors, Basic). |
 | Requests | ZDO and ZCL through `HUB_APS_SEND` acknowledged; to a switched-off device `NotDelivered` (APS no ack); a device's OTA query answered by the hub. |
 | RESET button | The restart frames seen, a new session in about a second, passthrough on again. |
-| USB adapter unplugged and plugged in | The port opened again in 1.8 s, but the radio had restarted unseen: passthrough stayed off until the keepalive found it five minutes later, and joins meanwhile were left with partial interviews. Fixed since (below). |
+| USB adapter unplugged and plugged in | The port opened again in 1.8 s, but the radio had restarted unseen: passthrough stayed off until the keepalive found it five minutes later, and joins meanwhile were left with partial interviews. Fixed (below); with the fix, two more unplugs: a new session 0.15–0.35 s after the port opened again. |
 
 Found and fixed (the firmware's fixes in
 [zigate-jn5169-firmware PR 2](https://github.com/faronov/zigate-jn5169-firmware/pull/2);
@@ -250,9 +250,11 @@ the hub keeps its workarounds for the earlier image):
   sent again (Requests), and queued requests follow the new address.
 
 Two sleepy remotes, re-paired, were interviewed in the 30 s after their
-join. Still open: the fixes above on hardware, a sleepy device's queued
-requests at its next frame, its reports, group commands and broadcasts with a sniffer, the energy scan,
-the network map, a night of traffic, a TCP bridge, the stock firmware's
+join; requests queued for them went out at their next frame, and their
+button events (on, off, brightness) came through. Hub-side toggles of
+the plug: 4 of 4, 62–83 ms. Still open: the firmware's fixes on hardware,
+group commands and broadcasts with a sniffer, the energy scan, the
+network map, a night of traffic, a TCP bridge, the stock firmware's
 refusal and the `JN5169_M00_ETSI` image.
 
 ## HIL checklist
