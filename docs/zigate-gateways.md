@@ -10,6 +10,15 @@ Xiaomi Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) and Aqara Hub
 root). The same binary runs on any armv7 Linux with a ZiGate on a serial
 port or behind `ser2net`.
 
+> **Only for an expendable test network.** Flashing erases the radio's
+> whole flash, and these steps erase its EEPROM too: the network the
+> gateway had is gone, and every device must be paired again. The radio's
+> current firmware cannot be backed up (OpenLumi's programmer cannot read
+> the flash; read-protected JN5169 parts refuse reads at all), so the
+> vendor's original image may be impossible to restore. The gateway's
+> radio becomes a coordinator: a gateway that worked as a router
+> (Lumi-Router) stops routing for its old network.
+
 **Status: test build, not a release; neither gateway has run it.** One
 JN5169 module (without PA/LNA, on a USB-UART, the hub on macOS) has run
 the Hub NCP image with this hub: the session; adopting the network left
@@ -18,11 +27,10 @@ interviews of a mains plug and two sleepy remotes; requests queued for
 a sleepy remote sent at its next frame; button events of two remotes;
 plug toggles from the hub (62–83 ms); the RESET button; the USB adapter
 unplugged and plugged in (twice with the fix: a new session within
-0.35 s). The images carry three firmware fixes of that run. Not tested:
-any OpenLumi gateway, `jnflash` with these images, the RF output (the
-limits are the variant tables'), group commands and broadcasts, a night
-of traffic. Details: [zigate-backend.md](zigate-backend.md) (Hardware
-run) in the hub's repository.
+0.35 s). Not tested: any OpenLumi gateway, `jnflash`, the RF output (the
+limits are the variant tables'), group commands and broadcasts. Details:
+[zigate-backend.md](zigate-backend.md) (Hardware run) in the hub's
+repository.
 
 ## Kit
 
@@ -47,65 +55,85 @@ run) in the hub's repository.
 > SKY66112's control lines; on a board without that front end those
 > lines go to whatever is wired there. The other images leave a front end
 > off: on ZHWG11LM the radio is deaf and mute, and LEGACY drives it
-> without a limit (overdrive). `cat /tmp/sysinfo/board_name` says
-> `xiaomi,dgnwg05lm` or `aqara,zhwg11lm`.
+> without a limit (overdrive). Each gateway's section below checks the
+> board first.
 
 ## Before you start
 
-- **The existing network.** A ZiGate coordinator image keeps its network
-  in the JN5169's EEPROM. Flashed without `--erasepdm`, the Hub NCP image
-  runs it on: the hub takes it as its own, the devices stay joined, the
-  hub lists them; interview each again in the web UI. With `--erasepdm`
-  every device must be paired again; use it when the radio ran anything
-  but a ZiGate coordinator (Lumi-Router, a vendor image).
-- **The router role goes away**: a gateway running Lumi-Router becomes the
-  coordinator of its own network.
-- **No backup of the radio's firmware**: OpenLumi's programmer cannot read
-  the flash, and read-protected JN5169 parts refuse reads at all. The
-  vendor's original radio firmware may be impossible to restore; the way
-  back is a public image (below).
-- **Room**: `free -m` (the hub took 7–10 MB of RAM with a few devices),
+- `which jnflash jnprogrammer`: both present (OpenLumi package
+  `jntools`). Its version, for the report: `opkg list-installed jntools`
+  (OpenLumi 22.03, 23.05) or `apk list -I jntools` (24.10, 25.12). With
+  `0.11-2`, `jnflash` always exits 0: only its output tells success.
+- Room: `free -m` (the hub took 7–10 MB of RAM with a few devices),
   `df -h /overlay` (the binary 6.9 MB plus about 6 MB of data).
+- **Copy** the hub and your board's image from your computer (OpenWrt's
+  Dropbear has no SFTP, hence `-O`):
 
-## Steps
+  ```sh
+  scp -O zigbee-rs-hub-*-linux-armv7 jn5169-hub-ncp-BOARD-*.bin root@GATEWAY:/tmp/
+  ```
 
-1. **Copy** the hub and the board's image (from your computer; OpenWrt's
-   Dropbear has no SFTP, hence `-O`):
+- **Stop whatever holds `/dev/ttymxc1`** (those installed: `ls
+  /etc/init.d`), and keep it from starting at boot:
 
-   ```sh
-   scp -O zigbee-rs-hub-*-linux-armv7 jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin root@GATEWAY:/tmp/
-   ```
+  ```sh
+  /etc/init.d/zigbee2mqtt stop; /etc/init.d/zigbee2mqtt disable
+  /etc/init.d/zesp32 stop;      /etc/init.d/zesp32 disable
+  /etc/init.d/homeassistant stop   # ZHA: or remove its ZiGate integration
+  for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && echo $f; done
+  ```
 
-   On the gateway, compare with `SHA256SUMS`: `sha256sum /tmp/zigbee-rs-hub-* /tmp/jn5169-*.bin`.
+  The last line must print nothing (it names `/proc/PID/fd/N` of a
+  holder).
 
-2. **Stop whatever holds `/dev/ttymxc1`** (those installed:
-   `ls /etc/init.d`), and keep it from starting at boot:
+## Flash: Xiaomi DGNWG05LM
 
-   ```sh
-   /etc/init.d/zigbee2mqtt stop; /etc/init.d/zigbee2mqtt disable
-   /etc/init.d/zesp32 stop;      /etc/init.d/zesp32 disable
-   /etc/init.d/homeassistant stop   # ZHA: or remove its ZiGate integration
-   for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && echo $f; done
-   ```
+```sh
+cat /tmp/sysinfo/board_name      # must print xiaomi,dgnwg05lm: else stop here
+echo "5188e6620cfc31916564af1900e3202c8a6fcc532892808dccf60c9455374f51  /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin" | sha256sum -c -
+```
 
-   The last line must print nothing (it names `/proc/PID/fd/N` of a
-   holder).
+Only after `OK`, the one flash command:
 
-3. **Flash** with OpenLumi's `jnflash` (package `jntools`, in the
-   gateways' images):
+```sh
+jnflash /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin --eraseeeprom
+```
 
-   ```sh
-   jnflash /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin              # keeps the network
-   jnflash /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin --erasepdm   # erases it
-   ```
+## Flash: Aqara ZHWG11LM
 
-   `jnflash` uses `/dev/ttymxc1` (`PORT=` to change it), holds the
-   JN5169's program pin (GPIO 40) low, pulses its reset (GPIO 41), writes
-   with `jnprogrammer` (the flash is erased first), and resets the chip
-   into the new image, also after a failed write. `--erasepdm` erases the
-   EEPROM after a successful write. Nothing is read back.
+```sh
+cat /tmp/sysinfo/board_name      # must print aqara,zhwg11lm: else stop here
+echo "c60d812ec1e6077fc6540c4b6a47cefe5366e8cf9dc791d88d55f98f47eb2a2f  /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin" | sha256sum -c -
+```
 
-4. **Check** (read only):
+Only after `OK`, the one flash command:
+
+```sh
+jnflash /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin --eraseeeprom
+```
+
+## What the flash does, success and failure
+
+`jnflash` uses `/dev/ttymxc1`, holds the JN5169's program pin (GPIO 40)
+low, pulses its reset (GPIO 41), runs `jnprogrammer` (it erases the
+**whole** flash, then writes the image), and resets the chip into the
+new image, also after a failure. `--eraseeeprom` makes `jnprogrammer`
+erase the EEPROM (the persistent data) after a good write: another
+firmware's records there (Lumi-Router's, a router's, a vendor's) are not
+taken over. Use `--eraseeeprom`, not `--erasepdm`: `--erasepdm` works
+only with `jntools` 0.11-3; with 0.11-2 `jnprogrammer` refuses it,
+writes nothing, and the wrapper still exits 0.
+
+- **Success**: the output ends with `Success!` and has no `Error` line.
+- **`Error …` or interrupted** (power, SSH): run the same command again.
+  The bootloader is in the chip's ROM, so a half-written flash does not
+  lock you out; the radio has no working firmware until a write
+  completes. `Error reading module information`: something still holds
+  the port, or it is not this board.
+
+## Check, then run
+
+1. **Check** (read only):
 
    ```sh
    chmod +x /tmp/zigbee-rs-hub-*-linux-armv7
@@ -114,26 +142,33 @@ run) in the hub's repository.
 
    Expected: `"hub_abi": "1.0"`, `"rf_module": "JN5169_M00_ETSI"` (or
    `"ZHWG11LM_SKY66112"`), `"found": "ZiGate 3.23 with the Hub NCP ABI 1.0 …"`.
-   *stock* in `found`: the write did not happen. No answer: something
-   still holds the port, or the chip waits in its bootloader (flash again).
+   *stock* in `found`, or no answer: the write did not happen; flash
+   again.
 
-5. **Run** it in the foreground, with its data on persistent storage:
+2. **Install** with the data on persistent storage, and make the API
+   token yourself, so that it is never printed:
 
    ```sh
    cp /tmp/zigbee-rs-hub-*-linux-armv7 /usr/bin/zigbee-rs-hub
-   mkdir -p /etc/zigbee-rs-hub/data
-   zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data \
-     --matter false --log-level debug 2>&1 | tee /tmp/hub.log
+   umask 077; mkdir -p /etc/zigbee-rs-hub/data
+   [ -s /etc/zigbee-rs-hub/data/token ] || tr -dc a-f0-9 </dev/urandom | head -c 24 >/etc/zigbee-rs-hub/data/token
    ```
 
-   It prints the API token at the first start (also in
-   `/etc/zigbee-rs-hub/data/token`). Ctrl-C stops it.
+3. **Run** it in the foreground (Ctrl-C stops it):
 
-6. **Open** `http://GATEWAY:8080/`, give the token, then: the network
-   (the adopted one, or form one), Permit join, pair a device, its page
-   (interview, entities, commands).
+   ```sh
+   zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false
+   ```
 
-Optional, **start at boot** (procd; output in `logread -e zigbee-rs-hub`):
+4. **Open** `http://GATEWAY:8080/` and give the token (`cat
+   /etc/zigbee-rs-hub/data/token`). The page is reachable from the whole
+   LAN; every request needs the token. To keep it off the LAN, add
+   `--listen 127.0.0.1` and use `ssh -L 8080:127.0.0.1:8080
+   root@GATEWAY`. Then: form a network, Permit join, pair a device, its
+   page (interview, entities, commands).
+
+Optional, **start at boot** (procd; the output goes to the system log, a
+ring buffer in RAM: `logread -e zigbee-rs-hub`):
 
 ```sh
 cat > /etc/init.d/zigbee-rs-hub <<'EOF'
@@ -159,27 +194,33 @@ the test build with one without the ZiGate backend.
 
 ## What to send back
 
-- The gateway, the image file, `cat /etc/openwrt_release`, `free -m`,
-  `df -h /overlay`, the `--probe` output.
-- `/tmp/hub.log` (or `logread -e zigbee-rs-hub`); `--log-level trace`
-  adds every radio frame. Key frames are shortened and the network key is
-  not in the log; device IEEE addresses are.
-- What you did, expected and saw, with the time; the web UI's Diagnostics
-  card (Refresh, then Logs); for a misbehaving device, Report device
-  support on its page.
+- The gateway, the image file, `cat /etc/openwrt_release`, the `jntools`
+  version, the `jnflash` output, `free -m`, `df -h /overlay`, the
+  `--probe` output.
+- The log: the web UI's Diagnostics card (Refresh, then Logs), or with
+  the boot script `logread -e zigbee-rs-hub > /tmp/zigbee-rs-hub.log`
+  (bounded: the system log's ring). The log has no key and no token (the
+  token you made is only read); it has device IEEE addresses. Never send
+  the `data` directory or its `token`. More detail only when asked:
+  `--log-level debug` (or `trace`: every radio frame) in the boot script,
+  so that it stays in the bounded ring.
+- What you did, expected and saw, with the time; for a misbehaving
+  device, Report device support on its page.
 
 ## Way back
 
-Stop the hub first (Ctrl-C, or `/etc/init.d/zigbee-rs-hub disable` and
-`stop`).
+Stop the hub first (Ctrl-C, or `/etc/init.d/zigbee-rs-hub stop` and
+`disable`), check the board as above, then one command with the image
+for **that** board:
 
-- **OpenLumi's ZiGate firmware 3.24**
+- **DGNWG05LM**: OpenLumi's ZiGate firmware 3.24
   ([`ZigbeeNodeControlBridge_JN5169_COORDINATOR_115200.bin`](https://github.com/openlumi/ZiGate/releases/tag/20260908-0737--4764))
-  for zigbee2mqtt, ZHA or Zesp: `jnflash FILE` (keeps the network) or
-  `jnflash FILE --erasepdm`.
-- **Lumi-Router 26.10.0**
-  ([releases](https://github.com/igorlistopad/Lumi-Router-JN5169/releases/tag/26.10.0)):
-  `LumiRouter-DGNWG05LM.bin` or `LumiRouter-ZHWG11LM.bin` with
-  `--erasepdm`, then join it to the other network.
+  for zigbee2mqtt, ZHA or Zesp, or Lumi-Router 26.10.0
+  ([`LumiRouter-DGNWG05LM.bin`](https://github.com/igorlistopad/Lumi-Router-JN5169/releases/tag/26.10.0)):
+  `jnflash FILE --eraseeeprom`.
+- **ZHWG11LM**: Lumi-Router 26.10.0
+  ([`LumiRouter-ZHWG11LM.bin`](https://github.com/igorlistopad/Lumi-Router-JN5169/releases/tag/26.10.0)),
+  which sets its SKY66112 up: `jnflash FILE --eraseeeprom`. Not ZiGate
+  3.24: it has no settings for this front end.
 - The vendor's original radio firmware: only from a backup that could be
   read, which OpenLumi's tools do not make.
