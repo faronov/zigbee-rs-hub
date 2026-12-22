@@ -13,6 +13,9 @@
 //! - A ZiGate with the Hub NCP ABI image (`--backend zigate`, feature
 //!   `zigate`): it runs, `--probe --backend zigate` names it, and a stock
 //!   ZiGate firmware is refused.
+//!
+//! `ZRH_SMOKE_BIN` runs another build of the daemon (a static musl binary
+//! under QEMU), as in `smoke.rs`.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -23,6 +26,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value as J, json};
 use tungstenite::Message;
+
+fn binary() -> PathBuf {
+    std::env::var_os("ZRH_SMOKE_BIN").map_or_else(
+        || PathBuf::from(env!("CARGO_BIN_EXE_zigbee-rs-hub")),
+        PathBuf::from,
+    )
+}
 
 /// One end of a byte stream to a simulated NCP.
 trait Ncp: Send + 'static {
@@ -141,7 +151,7 @@ struct Daemon {
 impl Daemon {
     fn start(radio_port: u16, data: &Path, extra: &[&str]) -> Daemon {
         let port = free_port();
-        let child = Command::new(env!("CARGO_BIN_EXE_zigbee-rs-hub"))
+        let child = Command::new(binary())
             .arg("--radio")
             .arg(format!("tcp://127.0.0.1:{radio_port}"))
             .args(["--token", "tcp-radio-test-token", "--listen"])
@@ -339,7 +349,7 @@ fn a_z_stack_radio_over_tcp_is_found_and_used() {
 fn probe_prints_what_answers() {
     let probe = |ncp: Box<dyn FnOnce() -> u16>| {
         let radio = ncp();
-        let out = Command::new(env!("CARGO_BIN_EXE_zigbee-rs-hub"))
+        let out = Command::new(binary())
             .arg("--radio")
             .arg(format!("tcp://127.0.0.1:{radio}"))
             .arg("--probe")
@@ -562,7 +572,7 @@ fn a_zigate_over_tcp_runs_on_backend_zigate() {
 #[test]
 fn probe_with_backend_zigate_names_the_image() {
     let probe = |radio: u16| {
-        let out = Command::new(env!("CARGO_BIN_EXE_zigbee-rs-hub"))
+        let out = Command::new(binary())
             .arg("--radio")
             .arg(format!("tcp://127.0.0.1:{radio}"))
             .args(["--backend", "zigate", "--probe"])
