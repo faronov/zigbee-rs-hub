@@ -7,7 +7,9 @@ backend), a backup tool for the radio, and the JN5169 **Hub NCP**
 coordinator images for the i.MX6ULL
 gateways running [OpenLumi](https://openlumi.github.io/) (OpenWrt):
 Xiaomi Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) and Aqara Hub
-**ZHWG11LM**. Everything below is typed in the gateway's shell (SSH as
+**ZHWG11LM**. This is stage 2; stage 1, a read-only backup of the radio,
+comes first: [zigate-gateways-backup.md](zigate-gateways-backup.md).
+Everything below is typed in the gateway's shell (SSH as
 root). The same binary runs on any armv7 Linux with a ZiGate on a serial
 port or behind `ser2net`.
 

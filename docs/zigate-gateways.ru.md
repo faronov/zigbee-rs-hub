@@ -2,13 +2,15 @@
 <!-- source: zigate-gateways.md sha256:e3b0c44298fc -->
 
 # Тестовый комплект: хаб на шлюзах с JN5169
-<!-- source: #test-kit-the-hub-on-jn5169-gateways sha256:74c90871d335 -->
+<!-- source: #test-kit-the-hub-on-jn5169-gateways sha256:8791c510c6d4 -->
 
 Для тестировщиков: хаб для Linux (один статический бинарник armv7 с
 бэкендом ZiGate), инструмент резервного копирования радио и координаторные
 образы **Hub NCP** для JN5169 на шлюзах
 i.MX6ULL с [OpenLumi](https://openlumi.github.io/) (OpenWrt): Xiaomi
 Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) и Aqara Hub **ZHWG11LM**.
+Это этап 2; сначала идёт этап 1, резервная копия радио только для
+чтения: [zigate-gateways-backup.ru.md](zigate-gateways-backup.ru.md).
 Всё ниже набирается в оболочке шлюза (SSH под root). Тот же бинарник
 работает на любом Linux armv7 с ZiGate на последовательном порту или за
 `ser2net`.
