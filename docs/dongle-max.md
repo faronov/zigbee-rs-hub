@@ -993,8 +993,8 @@ from the code); `info`, `hub/system` `heap` and `cpu` measure it (HIL).
 | **Free: Ethernet uplink, MQTT off** | **≈ 186** |
 | MQTT on: bridge thread 16, esp-mqtt task 5, its buffers 2 | −23 |
 | **Free: Ethernet uplink, MQTT on** | **≈ 163** |
-| Wi-Fi station up (driver task, 6 static RX buffers, driver state, the network thread 5) | −39 |
-| **Free: Wi-Fi uplink, MQTT on** | **≈ 124** |
+| Wi-Fi station up (driver task, 6 static RX buffers, driver state, the network thread 6) | −40 |
+| **Free: Wi-Fi uplink, MQTT on** | **≈ 123** |
 | A maintenance job running (network map, scans: 12 KiB stack), a claim (8 KiB) | −12 |
 
 Target: ≥ 40 KB minimum free in every case. The rest of the application

@@ -149,9 +149,9 @@ full catalog's bank code, the OTA image store) and the same static RAM.
 Stacks (`tools/check-gateway-stacks.sh`, with the recursions' stated
 depths of `tools/stack-recursion.txt`; 0.7.3's code with the stacks as
 sized since): the main task's deepest path 6 480 B of its 7 168 B budget,
-the hub's start thread 5 296 B of 11 264 B, the network thread 3 792 B
-of 4 096 B (5 KiB), the application thread 22 464 B of 24 576 B (its 28 KiB less 4 KiB for the calls through trait objects the
-check does not see), the HTTP server 3 232 B of 4 096 B (5 KiB: a setup
+the hub's start thread 5 712 B of 11 264 B, the network thread 4 880 B
+of 5 120 B (6 KiB), the application thread 22 464 B of 24 576 B (its 28 KiB less 4 KiB for the calls through trait objects the
+check does not see), the HTTP server 3 568 B of 4 096 B (5 KiB: a setup
 page's POST, its JSON 2 deep at most), the ZNP worker 6 176 B of 7 168 B
 (11 KiB). The first test build's application thread, 28 KiB as now, ran
 past the end of its stack on a unit: after a catalog commit, resolving

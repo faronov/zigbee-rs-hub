@@ -363,16 +363,16 @@ install stores the credentials; the station then starts as above.
 |---|---|---|---|
 | Devices (`max_devices`) | 24 | **25** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
 | Devices' interview knowledge in RAM (`cold_cache`) | 4 | **2** | the others' is read from the device's stored record when needed ([no-psram.md](no-psram.md#cold-device-data)) |
-| Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 17 devices (`zrh-lite`, estimated) |
+| Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 16 devices (`zrh-lite`, estimated) |
 | WebSocket queue per client / all | 16 / 32 KiB | 12 / 24 KiB | one browser tab and Home Assistant |
 | Requests waiting per client / all | 20 / 36 KiB | 20 / 24 KiB | one 16 KiB frame and small requests |
 | Snapshot pieces | 4 KiB | 3 KiB | |
 | HTTP server stack | 8 KiB | 5 KiB | high water 2.3 KB; the deepest path 3.5 KB (a setup page's POST, its JSON refused unparsed beyond 2 levels), checked in CI |
 | HTTP sockets | 3, no purge | 3, no purge | |
-| Application thread | 28 KiB | 28 KiB (28 in 0.6.0, 32 until 0.7.3) | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP), measured before the app's construction (~11 KB) left its stack; 0.6.0's 28 KiB overflowed into the heap on a GW90-TI (a definition decoded as a device was resolved again after a catalog commit, 33 KB deep). The deepest path, with the recursions' stated depths (`tools/stack-recursion.txt`), 22.5 KB on `zrh-gw90`, checked in CI with 4 KiB kept for calls through trait objects (`tools/check-gateway-stacks.sh`); that commit's path takes 20.4 KB now ([no-psram.md](no-psram.md#the-application-threads-28-kib)) |
+| Application thread | 28 KiB | 28 KiB (28 in 0.6.0, 32 until 0.7.4) | high water 23.7 KB (ZRHP, 1 device), 20.0 KB (ZNP), measured before the app's construction (~11 KB) left its stack; 0.6.0's 28 KiB overflowed into the heap on a GW90-TI (a definition decoded as a device was resolved again after a catalog commit, 33 KB deep). The deepest path, with the recursions' stated depths (`tools/stack-recursion.txt`), 22.5 KB on `zrh-gw90`, checked in CI with 4 KiB kept for calls through trait objects (`tools/check-gateway-stacks.sh`); that commit's path takes 20.4 KB now ([no-psram.md](no-psram.md#the-application-threads-28-kib)) |
 | ZRHP driver / lifecycle threads (`zrh-lite`) | 7 / 7 KiB | 7 / 7 KiB (8 / 8 and a 7 KiB pump thread before, and a 4 KiB reader thread) | the deepest paths 5.3 / 3.8 KB, checked in CI with 1 / 3 KiB kept for the interrupt frame and the calls through trait objects (`tools/zrhp-stacks.sh`); high water 4.7 / 2.9 KB after the API load. The coordinator's pump runs on the lifecycle's thread (no `zrhp-pump`). No reader thread: the UART driver's event task (`ncp-uart-ev`) rings the driver, which reads the port itself (`PortRx::set_bell`) |
-| ZNP worker thread (`zrh-lite-znp`) | — | 11 KiB (20, the backend's default, in 0.6.0; 12 until 0.7.3) | high water 3.5 KB without a session; deepest path 6.2 KB, checked in CI with 4 KiB kept for the UART and the reset line |
-| Network thread | 5 KiB | 5 KiB (6 until 0.7.3) | deepest path 3.8 KB, checked in CI with 1 KiB kept for the interrupt frame; high water 3.2 KB |
+| ZNP worker thread (`zrh-lite-znp`) | — | 11 KiB (20, the backend's default, in 0.6.0; 12 until 0.7.4) | high water 3.5 KB without a session; deepest path 6.2 KB, checked in CI with 4 KiB kept for the UART and the reset line |
+| Network thread | 6 KiB | 6 KiB | deepest path 4.9 KB (a captive DNS answer lwIP has no memory for, 1.6 KB of it the log line), checked in CI with 1 KiB kept for the interrupt frame |
 | Maintenance jobs | a long-lived 12 KiB thread | a 12 KiB thread per job, only while it runs (refused when its stack is not free) | a backup job took 29 KB at its peak |
 | `ncp-uart-ev`, esp_timer | 3 / 3.5 KiB | 2 / 2.5 KiB | high water 0.9 / 0.8 KB |
 | Diagnostics frames | 8 per device, 3 KiB for all | 8 per device, 1 KiB for all (2 KiB until 0.7.1) | over the budget the device holding the most loses its oldest: every device's 8 up to about 5 devices, 2 each at 20 |
@@ -575,11 +575,11 @@ the ZNP worker 12 KiB: the room at peak is 4.1 KB less on `zrh-lite` and
 4.1 KB more on `zrh-lite-znp`; `zrh-lite`'s host core takes 7.66 KB less
 ([above](#where-the-zrhp-host-cores-heap-goes): measured on the host, the
 ESP32's bytes from the 32-bit layouts), so its room is 3.6 KB more than
-0.6.0's (the columns "0.7"). After 0.7.3 the stacks are sized to their
-checked paths again: the application thread 28 KiB, the network thread
-5, the ZNP worker 11 and the EZSP worker 12, so 5 KiB more on `zrh-lite`
-and 6 KiB more on `zrh-lite-znp`, `zrh-gw90` and `zrh-gw03`
-([below](#stacks-after-073)).
+0.6.0's (the columns "0.7"). After 0.7.4 the stacks are sized to their
+checked paths again: the application thread 28 KiB, the ZNP worker 11
+and the EZSP worker 12, so 4 KiB more on `zrh-lite` and 5 KiB more on
+`zrh-lite-znp`, `zrh-gw90` and `zrh-gw03`
+([below](#stacks-after-074)).
 
 `zrh-lite` (ZRHP, measured with its session and one device):
 
@@ -657,8 +657,8 @@ NCP, a network up, 12 devices) measured on the host:
 So EZSP takes 0.7 KB more at the start and the same per device. Its
 worker thread takes 1 KiB more stack: 12 KiB (`hub::EZSP_WORKER_STACK`,
 deepest path 7.8 KB, checked in CI) against the ZNP worker's 11 KiB. The
-room at peak is then ~99 KB on Ethernet: **36** catalog / 44 generic
-devices. On Wi-Fi it is ~77 KB, 28 / 33; the joining guard stops at about
+room at peak is then ~98 KB on Ethernet: **36** catalog / 43 generic
+devices. On Wi-Fi it is ~76 KB, 27 / 33; the joining guard stops at about
 25. `max_devices` is held at `zrh-lite-znp`'s **33** until a ZB-GW03 is
 measured (`LITE_EZSP_MAX_DEVICES`).
 
@@ -669,16 +669,16 @@ than one device (per-device figures from the probe), this release's ZRHP
 host core on an ESP32 (its 7.66 KB from the host's measurement and the
 32-bit layouts).
 
-#### Stacks after 0.7.3
+#### Stacks after 0.7.4
 
-By the same method, the figures above with the stacks' 5.1 KB
-(`zrh-lite`) and 6.1 KB (`zrh-lite-znp`, `zrh-gw90`) more (their sizes'
+By the same method, the figures above with the stacks' 4.1 KB
+(`zrh-lite`) and 5.1 KB (`zrh-lite-znp`, `zrh-gw90`) more (their sizes'
 difference, not measured on a unit):
 
 | | Room at peak, Ethernet | Catalog / generic devices | Room at peak, Wi-Fi | Catalog / generic devices | Joining guard on Wi-Fi |
 |---|---:|---:|---:|---:|---:|
-| `zrh-lite` | ~76.9 KB | 27 / 33 | ~54.9 KB | 19 / 23 | ~17 |
-| `zrh-lite-znp`, `zrh-gw90` | ~101 KB | 37 / 44 | ~79 KB | 28 / 34 | ~26 |
+| `zrh-lite` | ~75.9 KB | 27 / 33 | ~53.9 KB | 19 / 22 | ~16 |
+| `zrh-lite-znp`, `zrh-gw90` | ~100 KB | 37 / 44 | ~78 KB | 28 / 34 | ~26 |
 
 `max_devices` stays 25 and 33 until measured.
 

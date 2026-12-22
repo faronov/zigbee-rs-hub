@@ -472,11 +472,11 @@ unit; [lite-edition.md](lite-edition.md#device-caps)):
 | The backend's own share at the start | 991 B | 395 B |
 | Worker thread stack | 12 KiB (`hub::EZSP_WORKER_STACK`; deepest path 7.8 KB) | 11 KiB |
 
-From `zrh-lite-znp`'s room at peak (~101 KB on Ethernet, ~79 KB on Wi-Fi),
+From `zrh-lite-znp`'s room at peak (~100 KB on Ethernet, ~78 KB on Wi-Fi),
 take away the worker's 1 KiB more and the 0.7 KB more heap. That leaves
-about 99 KB and 77 KB. At 2.57 KB per catalog device (2.14 KB per
-generic one) after the 5.0 KB fixed, that is about **36 catalog / 44
-generic devices on Ethernet** and **28 / 33 on Wi-Fi**. The cap is held
+about 98 KB and 76 KB. At 2.57 KB per catalog device (2.14 KB per
+generic one) after the 5.0 KB fixed, that is about **36 catalog / 43
+generic devices on Ethernet** and **27 / 33 on Wi-Fi**. The cap is held
 at `zrh-lite-znp`'s **33** until a unit is measured. On Wi-Fi the
 joining guard (48 KiB free) stops at about 25 catalog devices.
 

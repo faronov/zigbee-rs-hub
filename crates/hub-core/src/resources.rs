@@ -449,7 +449,7 @@ pub const NO_PSRAM_COLD_CACHE: usize = 4;
 pub const LITE_COLD_CACHE: usize = 2;
 
 /// Devices of the lite edition on Ethernet (see [`Resources::max_devices`];
-/// on Wi-Fi the joining guard stops earlier, at about 17, estimated): what the
+/// on Wi-Fi the joining guard stops earlier, at about 16, estimated): what the
 /// measured heap holds of catalog devices at ~2.57 KB each with their
 /// link history (generic devices: ~2.14 KB, 24), the devices' interview
 /// knowledge read from their records, plus the 7.66 KB the ZRHP host core no longer
@@ -458,25 +458,25 @@ pub const LITE_COLD_CACHE: usize = 2;
 /// the driver left free (no reader thread), the 3.18 KB of the link's
 /// payload arenas (`tests/backend_heap.rs`) and the 7.0 KB the pump on
 /// the lifecycle's thread left free (no `zrhp-pump` thread;
-/// docs/lite-edition.md, "Device caps"). The network thread's 1 KiB less
-/// leaves room for 27; not raised until measured.
+/// docs/lite-edition.md, "Device caps"). That leaves room for 27; not
+/// raised until measured.
 pub const LITE_MAX_DEVICES: usize = 25;
 
 /// Devices of the lite edition's ZNP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
 /// 26): the ZRHP image's budget in 0.6.0 plus the ~40 KB the ZNP backend
 /// left free then, at ~2.57 KB per catalog device (generic: 40). The ZNP
-/// worker's 9 KiB and the network thread's 1 KiB less than when measured
-/// leave room for 37; not raised until measured
+/// worker's 9 KiB less than when measured leave room for 37; not raised
+/// until measured
 /// (docs/lite-edition.md, "Device caps").
 pub const LITE_ZNP_MAX_DEVICES: usize = 33;
 
 /// Devices of the lite edition's EZSP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
-/// 25): the ZNP image's room at peak (~101 KB on Ethernet, ~79 KB on Wi-Fi)
+/// 25): the ZNP image's room at peak (~100 KB on Ethernet, ~78 KB on Wi-Fi)
 /// less the EZSP worker's 1 KiB more stack (12 KiB against 11) and the
 /// 0.7 KB more heap the EZSP backend took on the host, at ~2.57 KB per
-/// catalog device: 36 on Ethernet (generic: 44), 28 on Wi-Fi. Held at the
+/// catalog device: 36 on Ethernet (generic: 43), 27 on Wi-Fi. Held at the
 /// ZNP image's 33 until measured on a unit (docs/lite-edition.md, "Device
 /// caps").
 pub const LITE_EZSP_MAX_DEVICES: usize = 33;

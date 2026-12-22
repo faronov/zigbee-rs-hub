@@ -38,7 +38,10 @@ function pointer: edges from CALLER (or its GCC clones, `NAME$isra$0`) to
 every function whose name contains PATTERN (the trait's implementations,
 the handlers a C library calls; each must match). `CALLER=+BYTES` allows
 BYTES for what CALLER calls without a disassembly (the ROM's newlib: its
-`vfprintf`, its stdio), as a callee of that frame. `--task-if WHEN
+`vfprintf`, its stdio), as a callee of that frame. `CALLER=-NAME` takes
+CALLER's direct call of the function NAME (exact) out: one that is never
+made, for the reason stated next to it; the call must be there, so the
+line goes when the code does. `--task-if WHEN
 NAME=SIZE:ROOT` checks a task only when a function's name contains WHEN
 (a backend's worker thread in an image with that backend).
 
@@ -679,6 +682,15 @@ def apply_edges(g, edges):
             for c in callers:
                 g.callees[c].add(a)
             print(f"edge: {caller} -> {pattern[1:]} B allowed")
+            continue
+        if pattern.startswith("-"):
+            gone = set(g.find(pattern[1:]))
+            if not callers or any(not g.callees[c] & gone for c in callers):
+                print(f"--edge {e}: " + ("caller not in the ELF" if not callers else "it makes no such call") + ": remove the line")
+                return 2
+            for c in callers:
+                g.callees[c] -= gone
+            print(f"edge: {caller} -> {pattern[1:]} left out")
             continue
         callees = [a for a, n in g.name.items() if pattern in n]
         if not callers or not callees:
