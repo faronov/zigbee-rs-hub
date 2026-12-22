@@ -39,6 +39,11 @@ impl ReadDue {
     pub(crate) fn new() -> Self {
         Self(Self::DUE | TRIES)
     }
+    /// Its request is out already, sent in the session before: not due, but
+    /// again when that request gets lost.
+    fn held() -> Self {
+        Self(TRIES - 1)
+    }
     pub(crate) fn is_due(self) -> bool {
         self.0 & Self::DUE != 0
     }
@@ -165,19 +170,19 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             let queried = self.startup_queries.iter().any(|(_, q)| *q == d.id);
             for e in &mut d.entities {
-                if !e.read.is_due() && !unknown(e) {
-                    continue;
-                }
                 let mut left = Reads::of(e);
+                let mut held = left.tuya && queried;
                 left.tuya &= !queried;
                 for p in self.pending.values() {
                     if p.purpose == Purpose::Startup && p.device == d.id {
-                        left.without(&p.req);
+                        held |= left.without(&p.req);
                     }
                 }
-                e.read = if left.requests() > 0 {
+                e.read = if (e.read.is_due() || unknown(e)) && left.requests() > 0 {
                     n += 1;
                     ReadDue::new()
+                } else if held {
+                    ReadDue::held()
                 } else {
                     ReadDue::default()
                 };
@@ -240,19 +245,21 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         let out = |p: &&Pending| p.purpose == Purpose::Startup;
         let open = self.pending.values().filter(out).count() + self.startup_queries.len();
-        let (mut reads, mut uids) = (Reads::default(), Vec::new());
+        // The entities read, each with what is not sent yet.
+        let (mut reads, mut left) = (Reads::default(), Vec::new());
         for (i, e) in d.entities.iter().enumerate() {
             if !e.read.is_due() {
                 continue;
             }
             let mut more = reads.clone();
             more.add(e);
-            // (One that needs more than the budget goes alone.)
-            if open + more.requests() > max && !(open == 0 && uids.is_empty()) {
+            // An entity that alone needs more than the budget goes when
+            // nothing else is out: it would never be read otherwise.
+            if open + more.requests() > max && !(open == 0 && left.is_empty()) {
                 break;
             }
             reads = more;
-            uids.push(i);
+            left.push((i, Reads::of(e)));
         }
         for ((ep, cluster, mfr), attrs) in &reads.attrs {
             for a in attrs.chunks(Reads::CHUNK) {
@@ -261,13 +268,17 @@ impl<T: ZigbeeTransport> Hub<T> {
                     return;
                 };
                 let (req, tsn) = (self.zcl_request(d, *ep, *cluster, &f), f.header.tsn);
-                // Refused (no session, a full queue): they stay marked.
+                // Refused (no session, a full queue): what is left stays
+                // marked.
                 if self
-                    .transmit(id, req, Purpose::Startup, tsn, false, 0, now)
+                    .transmit(id, req.clone(), Purpose::Startup, tsn, false, 0, now)
                     .is_err()
                 {
                     return;
                 }
+                self.startup_sent(id, &mut left, |r| {
+                    r.without(&req);
+                });
             }
         }
         if reads.tuya {
@@ -279,11 +290,28 @@ impl<T: ZigbeeTransport> Hub<T> {
                     .map(|r| (r, id.to_string())),
             );
         }
-        if let Some(d) = self.devices.get_mut(id) {
-            for i in uids {
-                d.entities[i].read.sent();
+        self.startup_sent(id, &mut left, |r| r.tuya = false);
+    }
+
+    /// A request of `id` was taken: `took` leaves out what it reads. The
+    /// entities with nothing `left` are read, their marks go.
+    fn startup_sent(
+        &mut self,
+        id: &str,
+        left: &mut Vec<(usize, Reads)>,
+        took: impl Fn(&mut Reads),
+    ) {
+        let Some(d) = self.devices.get_mut(id) else {
+            return;
+        };
+        left.retain_mut(|(i, r)| {
+            took(r);
+            let more = r.requests() > 0;
+            if let Some(e) = d.entities.get_mut(*i).filter(|_| !more) {
+                e.read.sent();
             }
-        }
+            more
+        });
     }
 
     /// A read of a sleepy device got no answer: marked for its next wake.

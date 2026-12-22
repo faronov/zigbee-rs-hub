@@ -505,6 +505,53 @@ fn a_new_session_does_not_double_the_reads_under_way() {
     assert_eq!((hub.transport.open.len(), hub.pending.len()), (open, open));
 }
 
+/// The radio still holds a sleepy device's reads when the next session
+/// starts, then cannot deliver them: the device is asked at its next wake.
+#[test]
+fn reads_held_over_a_new_session_are_made_again_when_they_fail() {
+    use crate::transport::{CoordError, Outcome, Terminal};
+    let (_, mut hub) = started_again(vec![sensor()]);
+    hub.transport.manual = true;
+    let battery = [(0x0021, TypedValue::uint(ZclType::U8, 170))];
+    let wake = |hub: &mut Hub<MockTransport>, t: u64| {
+        hub.on_aps_indication(sensor().report(1, 0x0001, None, &battery), T0 + t);
+        reads_of(hub, 0x1234, 0x0402)
+    };
+    hub.refresh_unknown(T0 + 60_000);
+    assert_eq!(wake(&mut hub, 61_000), 1);
+    hub.refresh_unknown(T0 + 62_000);
+    assert_eq!(wake(&mut hub, 63_000), 0, "held, not sent twice");
+    for (rid, _) in std::mem::take(&mut hub.transport.open) {
+        let lost = Terminal::NotDelivered(CoordError::Timeout);
+        hub.on_outcome(rid, Outcome::Done(lost), T0 + 70_000);
+    }
+    assert_eq!(wake(&mut hub, 90_000), 1);
+}
+
+/// The radio refuses in the middle of a device's reads: those it took are
+/// not sent again.
+#[test]
+fn reads_accepted_before_a_refusal_are_not_sent_twice() {
+    let (_, mut hub) = started_again(vec![sensor()]);
+    let battery = [(0x0021, TypedValue::uint(ZclType::U8, 170))];
+    let wake = |hub: &mut Hub<MockTransport>, t: u64| {
+        hub.on_aps_indication(sensor().report(1, 0x0001, None, &battery), T0 + t);
+        let sent = hub.transport.take();
+        let read = |c| {
+            let of = |s: &&Sent| matches!(s, Sent::Aps(a) if a.cluster == c && a.payload[2] == 0);
+            sent.iter().filter(of).count()
+        };
+        [read(0x0402), read(0x0405)]
+    };
+    hub.refresh_unknown(T0 + 60_000);
+    hub.transport.fail_after = Some(2);
+    let first = wake(&mut hub, 61_000);
+    assert!(first.contains(&1) && first.contains(&0), "{first:?}");
+    hub.transport.fail_after = None;
+    let second = wake(&mut hub, 62_000);
+    assert_eq!([first[0] + second[0], first[1] + second[1]], [1, 1]);
+}
+
 /// Requests of others waiting for answers do not hold the reads back.
 #[test]
 fn other_requests_do_not_hold_the_startup_reads_back() {
