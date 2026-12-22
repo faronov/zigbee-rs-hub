@@ -47,8 +47,9 @@ update keeps all data.
 - **Tuya EF00** frames get the Default Response they ask for (#347).
 - **Wi-Fi:** the driver's timer assert seen once after 23 h up is guarded
   in every ESP image and its updater (`hub/system` `wifi.timer_skips`).
-- **Smaller images:** zrh-gw03 about 86 KB smaller (JSON out of line,
-  mbedTLS trims, shallow Debug), the lite edition about 7 KB smaller.
+- **Smaller images:** 40 to 47 KB less in every image (JSON built out
+  of line), 83 KB less in zrh-gw03 (also mbedTLS and sdkconfig trims,
+  shallow Debug).
 - **New boards:** `zrh-s3-mg21-usj` (Egony S3-MG21 on a V5LAN rev1.1S,
   console on the Super Mini's USB-C) and `zrh-mp10` (SONOFF Dongle-MP10,
   untested; the radio update writes its CC2674P10).
