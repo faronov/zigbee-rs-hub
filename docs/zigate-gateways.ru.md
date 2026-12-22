@@ -42,13 +42,13 @@ USB-UART, хаб на macOS) с образом Hub NCP: сессия; приня
 репозитории хаба.
 
 ## Комплект
-<!-- source: #kit sha256:3e020ae2c44f -->
+<!-- source: #kit sha256:9e563e712456 -->
 
 | Файл | Что |
 |---|---|
 | `zigbee-rs-hub-<версия>-linux-armv7` | хаб: статический (musl), armv7 hard-float, 6,9 МБ; версия кончается на `-zigate-test.N` |
 | `jn5169-hub-ncp-*.bin` | образы радио, названные по плате (таблица ниже) |
-| `jn516x-tool-linux-armv7` | делает резервную копию радио (флеш-память и EEPROM), сверяет и восстанавливает её; статический, 3,5 МБ; исходник: [hwlab](https://github.com/faronov/hwlab) `cmd/jn516x-tool` |
+| `jn516x-tool-linux-armv7` | делает резервную копию радио (флеш-память и EEPROM), сверяет, прошивает и восстанавливает; статический, 3,5 МБ; исходник: [hwlab](https://github.com/faronov/hwlab) `cmd/jn516x-tool` |
 | `zigate-gateways.md`, `zigate-gateways.ru.md` | это руководство |
 | `SHA256SUMS` | контрольные суммы |
 
@@ -98,94 +98,75 @@ USB-UART, хаб на macOS) с образом Hub NCP: сессия; приня
   Последняя строка не должна ничего вывести (она называет
   `/proc/PID/fd/N` того, кто держит порт).
 
-## Резервная копия радио
-<!-- source: #back-up-the-radio sha256:eb61b8d26337 -->
+## Сначала резервная копия радио (этап 1)
+<!-- source: #back-up-the-radio-first-stage-1 sha256:f7fd70384caf -->
 
-Порядок для обоих шлюзов: остановить службы (выше), `info`, `backup`,
-скопировать копию со шлюза, прошить (раздел платы ниже), `--probe`, хаб.
-
-```sh
-chmod +x /tmp/jn516x-tool-linux-armv7
-/tmp/jn516x-tool-linux-armv7 info
-```
-
-`info` сбрасывает JN5169 в загрузчик (GPIO 40 и 41, как `jnflash`),
-читает, что это за чип, и сбрасывает его обратно в прошивку; ничего не
-меняет. Смотрите на `protection`: `level 0 (no protection)` и `backup
-possible` — или `level 1`: защита от чтения, копия невозможна. `EEPROM
-access` называет расширение NXP в `/usr/share/iot/`, которое ставит
-пакет OpenLumi `jntools`; без него копия содержит только флеш-память и
-говорит об этом.
+Этот этап — только для шлюза с **проверенной резервной копией** радио с
+этапа 1 ([zigate-gateways-backup.ru.md](zigate-gateways-backup.ru.md)):
+`backup` и `verify` прошли, а копия на вашем компьютере прошла
+`sha256sum -c SHA256SUMS`. В копии сетевой ключ, ключи связи и счётчики
+кадров: **никому её не передавайте**, и в отчёте тоже. Если `/tmp` с тех
+пор очистился (перезагрузка), скопируйте её обратно:
 
 ```sh
-/tmp/jn516x-tool-linux-armv7 backup /tmp/jn-backup
+scp -O -r ./jn-backup-ШЛЮЗ root@ШЛЮЗ:/tmp/jn-backup
 ```
-
-Инструмент читает флеш-память дважды и EEPROM дважды (оценка по скорости
-линии, на шлюзе не замерялось: около минуты на 1 МБод, около десяти,
-если быстрая скорость не заработала и он продолжает на 38400 Бод) и
-сохраняет их, только если оба чтения совпали, с манифестом (чип, MAC,
-SHA-256). Код выхода 3: чип защищён от чтения, ничего прочитать не
-удалось; тогда прошивка безвозвратно сотрёт старую прошивку и сеть.
-Только если вы с этим согласны, зафиксируйте это командой `backup
---allow-no-backup /tmp/jn-backup` и продолжайте.
-
-**Скопируйте копию со шлюза** (с компьютера; `/tmp` — это RAM):
-
-```sh
-scp -O -r root@ШЛЮЗ:/tmp/jn-backup ./jn-backup-ШЛЮЗ
-```
-
-В копии сетевой ключ, ключи связи и счётчики кадров: **никому её не
-передавайте**, и в отчёте тоже.
 
 ## Прошивка: Xiaomi DGNWG05LM
-<!-- source: #flash-xiaomi-dgnwg05lm sha256:5716bfafe776 -->
+<!-- source: #flash-xiaomi-dgnwg05lm sha256:3747ed1b5368 -->
 
 ```sh
 cat /tmp/sysinfo/board_name      # должно быть xiaomi,dgnwg05lm: иначе остановитесь
-echo "5188e6620cfc31916564af1900e3202c8a6fcc532892808dccf60c9455374f51  /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin" | sha256sum -c -
+echo "94c6707e51a2ab9a5607dac683afbde9f79685d6d3cdf5108bb066987997504a  /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin" | sha256sum -c -
 ```
 
 Только после `OK` — единственная команда прошивки:
 
 ```sh
-jnflash /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin --eraseeeprom
+/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-backup /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin
 ```
 
 ## Прошивка: Aqara ZHWG11LM
-<!-- source: #flash-aqara-zhwg11lm sha256:3fff3c4c2dd4 -->
+<!-- source: #flash-aqara-zhwg11lm sha256:6012167fe1b1 -->
 
 ```sh
 cat /tmp/sysinfo/board_name      # должно быть aqara,zhwg11lm: иначе остановитесь
-echo "c60d812ec1e6077fc6540c4b6a47cefe5366e8cf9dc791d88d55f98f47eb2a2f  /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin" | sha256sum -c -
+echo "fa42132988c8a71666c7e114e318195bd9ab5895c798b67e973e55174af0fe05  /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin" | sha256sum -c -
 ```
 
 Только после `OK` — единственная команда прошивки:
 
 ```sh
-jnflash /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin --eraseeeprom
+/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-backup /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin
 ```
 
 ## Что делает прошивка, успех и неудача
-<!-- source: #what-the-flash-does-success-and-failure sha256:be28a59cd4c2 -->
+<!-- source: #what-the-flash-does-success-and-failure sha256:9fecdbb61bbb -->
 
-`jnflash` работает с `/dev/ttymxc1`, держит вывод программирования
-JN5169 (GPIO 40) в нуле, даёт импульс сброса (GPIO 41), запускает
-`jnprogrammer` (он стирает **всю** флеш-память, затем пишет образ) и
-сбрасывает чип в новый образ — и после неудачи тоже. С `--eraseeeprom`
-`jnprogrammer` после удачной записи стирает EEPROM (постоянные данные):
-записи другой прошивки там (Lumi-Router, роутера, производителя) не
-подхватываются. Пишите `--eraseeeprom`, не `--erasepdm`: `--erasepdm`
-работает только с `jntools` 0.11-3; с 0.11-2 `jnprogrammer` его не
-принимает, ничего не пишет, а обёртка всё равно завершается с кодом 0.
+Прежде чем что-либо менять, `flash` проверяет образ (собран для этого
+чипа), плату по радионастройкам образа (образ ZHWG11LM на DGNWG05LM и
+наоборот отвергается), копию (этого чипа, с EEPROM, флеш-память чипа
+всё ещё совпадает с ней) и доступ к EEPROM. Затем стирает **всю**
+флеш-память, стирает EEPROM (старую сеть: начало с чистого листа, все
+устройства сопрягать заново), пишет образ, заголовок загрузки последним,
+читает его обратно, сбрасывает чип и спрашивает у новой прошивки версию.
 
-- **Успех**: вывод кончается строкой `Success!`, строк `Error` нет.
-- **`Error …` или обрыв** (питание, SSH): повторите ту же команду.
-  Загрузчик — в ПЗУ чипа, так что недописанная флеш-память не отрезает
-  путь; рабочей прошивки у радио нет, пока запись не завершится.
-  `Error reading module information`: порт ещё кто-то держит, или это не
-  та плата.
+- **Успех**: `flashed … EEPROM erased; image read back equal` и `the new
+  firmware answers: version 3.23`.
+- **Отказ** (другая плата, копия другого чипа, в копии нет EEPROM,
+  флеш-память изменилась после копии): ничего не изменено; пришлите вывод.
+- **Ошибка после стирания или обрыв** (питание, SSH): повторите ту же
+  команду. У чипа тогда нет загрузочного образа, он запускает только свой
+  загрузчик (в ПЗУ), так что ничего наполовину не заработает; проверка
+  копии больше не сходится со стёртой флеш-памятью, поэтому для повтора
+  нужен `--no-backup` вместо `--backup …` (ваша копия остаётся путём
+  назад).
+
+Запасной путь, только если инструмент не запускается: `jnflash FILE
+--eraseeeprom` из OpenLumi (`--erasepdm` работает только с `jntools`
+0.11-3; с 0.11-2 `jnprogrammer` его не принимает, ничего не пишет, а
+обёртка всё равно завершается с кодом 0; успех — это `Success!` и
+`--probe` ниже).
 
 ## Проверка и запуск хаба
 <!-- source: #probe-then-run-the-hub sha256:bc4ec2183a1f -->
@@ -249,10 +230,10 @@ echo /etc/zigbee-rs-hub/ >> /etc/sysupgrade.conf   # sysupgrade сохранит
 бы тестовую сборку сборкой без бэкенда ZiGate.
 
 ## Что прислать
-<!-- source: #what-to-send-back sha256:0360bdda4179 -->
+<!-- source: #what-to-send-back sha256:068d4b7d9175 -->
 
 - Шлюз, файл образа, `cat /etc/openwrt_release`, версию `jntools`, вывод
-  `jn516x-tool info` и `backup` (не саму копию), вывод `jnflash`,
+  `jn516x-tool info` и `backup` (не саму копию), вывод `flash`,
   `free -m`, `df -h /overlay`, вывод `--probe`.
 - Журнал: карточка Diagnostics веб-интерфейса (Refresh, затем Logs) или,
   со скриптом запуска, `logread -e zigbee-rs-hub > /tmp/zigbee-rs-hub.log`

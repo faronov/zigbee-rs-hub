@@ -43,7 +43,7 @@ repository.
 |---|---|
 | `zigbee-rs-hub-<version>-linux-armv7` | the hub: static (musl), armv7 hard-float, 6.9 MB; the version ends in `-zigate-test.N` |
 | `jn5169-hub-ncp-*.bin` | the radio images, named by board (table below) |
-| `jn516x-tool-linux-armv7` | backs up, checks and restores the radio (flash and EEPROM); static, 3.5 MB; source: [hwlab](https://github.com/faronov/hwlab) `cmd/jn516x-tool` |
+| `jn516x-tool-linux-armv7` | backs up, checks, flashes and restores the radio (flash and EEPROM); static, 3.5 MB; source: [hwlab](https://github.com/faronov/hwlab) `cmd/jn516x-tool` |
 | `zigate-gateways.md`, `zigate-gateways.ru.md` | this guide |
 | `SHA256SUMS` | checksums |
 
@@ -92,90 +92,71 @@ repository.
   The last line must print nothing (it names `/proc/PID/fd/N` of a
   holder).
 
-## Back up the radio
+## Back up the radio first (stage 1)
 
-The order for both gateways: stop the services (above), `info`, `backup`,
-copy the backup off the gateway, flash (the board's section below),
-`--probe`, the hub.
-
-```sh
-chmod +x /tmp/jn516x-tool-linux-armv7
-/tmp/jn516x-tool-linux-armv7 info
-```
-
-`info` resets the JN5169 into its bootloader (GPIO 40 and 41, as
-`jnflash`), reads what it is, and resets it back into its firmware; it
-changes nothing. Look at `protection`: `level 0 (no protection)` and
-`backup possible`, or `level 1`: read protected, no backup possible.
-`EEPROM access` names NXP's extension in `/usr/share/iot/`, which
-OpenLumi's `jntools` installs; without it the backup has the flash only
-and says so.
+This stage is only for a gateway with a **verified backup** of its radio
+from stage 1 ([zigate-gateways-backup.md](zigate-gateways-backup.md)):
+`backup` and `verify` passed and the copy on your computer passed
+`sha256sum -c SHA256SUMS`. The backup holds the network key, the link keys
+and the frame counters: **never share it**, not in a report either. If
+`/tmp` was cleared since (a reboot), copy it back:
 
 ```sh
-/tmp/jn516x-tool-linux-armv7 backup /tmp/jn-backup
+scp -O -r ./jn-backup-GATEWAY root@GATEWAY:/tmp/jn-backup
 ```
-
-It reads the flash twice and the EEPROM twice (estimated from the bit
-rate, not timed on a gateway: about a minute at 1 MBd, about ten if the
-fast speed fails and it goes on at 38400 Bd), and stores them only when both reads
-agree, with a manifest (chip, MAC, SHA-256). Exit status 3: the chip is
-read protected, nothing could be read; flashing then erases the old
-firmware and network for good. Only if you accept that, record it with
-`backup --allow-no-backup /tmp/jn-backup` and go on.
-
-**Copy the backup off the gateway** (from your computer; `/tmp` is RAM):
-
-```sh
-scp -O -r root@GATEWAY:/tmp/jn-backup ./jn-backup-GATEWAY
-```
-
-The backup holds the network key, the link keys and the frame counters:
-**never share it**, not in a report either.
 
 ## Flash: Xiaomi DGNWG05LM
 
 ```sh
 cat /tmp/sysinfo/board_name      # must print xiaomi,dgnwg05lm: else stop here
-echo "5188e6620cfc31916564af1900e3202c8a6fcc532892808dccf60c9455374f51  /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin" | sha256sum -c -
+echo "94c6707e51a2ab9a5607dac683afbde9f79685d6d3cdf5108bb066987997504a  /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin" | sha256sum -c -
 ```
 
 Only after `OK`, the one flash command:
 
 ```sh
-jnflash /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin --eraseeeprom
+/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-backup /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin
 ```
 
 ## Flash: Aqara ZHWG11LM
 
 ```sh
 cat /tmp/sysinfo/board_name      # must print aqara,zhwg11lm: else stop here
-echo "c60d812ec1e6077fc6540c4b6a47cefe5366e8cf9dc791d88d55f98f47eb2a2f  /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin" | sha256sum -c -
+echo "fa42132988c8a71666c7e114e318195bd9ab5895c798b67e973e55174af0fe05  /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin" | sha256sum -c -
 ```
 
 Only after `OK`, the one flash command:
 
 ```sh
-jnflash /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin --eraseeeprom
+/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-backup /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin
 ```
 
 ## What the flash does, success and failure
 
-`jnflash` uses `/dev/ttymxc1`, holds the JN5169's program pin (GPIO 40)
-low, pulses its reset (GPIO 41), runs `jnprogrammer` (it erases the
-**whole** flash, then writes the image), and resets the chip into the
-new image, also after a failure. `--eraseeeprom` makes `jnprogrammer`
-erase the EEPROM (the persistent data) after a good write: another
-firmware's records there (Lumi-Router's, a router's, a vendor's) are not
-taken over. Use `--eraseeeprom`, not `--erasepdm`: `--erasepdm` works
-only with `jntools` 0.11-3; with 0.11-2 `jnprogrammer` refuses it,
-writes nothing, and the wrapper still exits 0.
+Before it changes anything, `flash` checks the image (built for this
+chip), the board against the image's radio settings (it refuses the
+ZHWG11LM image on the DGNWG05LM and the reverse), the backup (this chip's,
+with the EEPROM, the chip's flash still equal to it) and that the EEPROM
+can be reached. Then it erases the **whole** flash, erases the EEPROM (the
+old network: a fresh start, pair every device again), writes the image
+with its boot header last, reads it back, resets the chip and asks the new
+firmware for its version.
 
-- **Success**: the output ends with `Success!` and has no `Error` line.
-- **`Error …` or interrupted** (power, SSH): run the same command again.
-  The bootloader is in the chip's ROM, so a half-written flash does not
-  lock you out; the radio has no working firmware until a write
-  completes. `Error reading module information`: something still holds
-  the port, or it is not this board.
+- **Success**: `flashed … EEPROM erased; image read back equal` and `the
+  new firmware answers: version 3.23`.
+- **Refused** (another board, a backup of another chip, no EEPROM in the
+  backup, the flash changed since the backup): nothing was changed; send
+  the output.
+- **An error after the erase, or interrupted** (power, SSH): run the same
+  command again. The chip then has no bootable image and starts only its
+  bootloader (in ROM), so it cannot run half of anything; the backup check
+  no longer matches the erased flash, so the repeat needs `--no-backup`
+  instead of `--backup …` (your backup stays your way back).
+
+Fallback, only if the tool cannot run: OpenLumi's `jnflash FILE
+--eraseeeprom` (`--erasepdm` works only with `jntools` 0.11-3; with 0.11-2
+`jnprogrammer` refuses it, writes nothing, and the wrapper still exits 0;
+success is `Success!` and the `--probe` below).
 
 ## Probe, then run the hub
 
@@ -242,7 +223,7 @@ the test build with one without the ZiGate backend.
 
 - The gateway, the image file, `cat /etc/openwrt_release`, the `jntools`
   version, the output of `jn516x-tool info` and `backup` (not the backup
-  itself), the `jnflash` output, `free -m`, `df -h /overlay`, the
+  itself), the `flash` output, `free -m`, `df -h /overlay`, the
   `--probe` output.
 - The log: the web UI's Diagnostics card (Refresh, then Logs), or with
   the boot script `logread -e zigbee-rs-hub > /tmp/zigbee-rs-hub.log`
