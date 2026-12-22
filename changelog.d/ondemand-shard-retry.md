@@ -9,10 +9,12 @@
   manifest is no longer held back with it. A device whose definition the
   hub already keeps resolves from it without a fetch
   ([docs/device-support.md](docs/device-support.md#93-on-demand-fetch)).
-- **On demand, a newer definition the hub has no room for is retried**: the
-  shard stays `stale` (in `catalog/status` too) and the hub fetches it again
-  at most hourly, instead of marking it current and never renewing the
-  definition for that release.
+- **On demand, a definition the hub has no room for is retried**: a newer
+  release's renewal, a better match than the one that fit, or the second
+  of two that do not fit together. The shard stays `stale` (in
+  `catalog/status` too) and the hub fetches it again at most hourly; a
+  record stored from the shard is no longer evicted by the next one, so a
+  full area settles.
 - **A reporting retry parked for a sleepy IAS zone keeps its tries and its
   place** when the zone's enrollment goes again (a coordinator change)
   before the failed configure's backoff ends: it goes right after the

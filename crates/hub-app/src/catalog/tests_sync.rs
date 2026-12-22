@@ -74,6 +74,8 @@ struct Mirror {
     broken_at: Mutex<Option<(String, usize)>>,
     /// Requests: file and the offset asked from.
     log: Mutex<Vec<(String, u64)>>,
+    /// File and count: once it was asked for this often, it is gone (404).
+    gone_after: Mutex<Option<(String, usize)>>,
 }
 
 impl Mirror {
@@ -122,6 +124,10 @@ impl Fetch for Mirror {
             return Err(format!("{url}: HTTP 404"));
         };
         self.log.lock().unwrap().push((name.to_string(), from));
+        let gone = self.gone_after.lock().unwrap().as_ref().is_some_and(|(n, c)| n == name && self.asked(n).len() > *c);
+        if gone {
+            return Err(format!("{url}: HTTP 404"));
+        }
         if self.offline.load(Ordering::Relaxed) {
             return Err(format!("{url}: connect: network unreachable"));
         }
@@ -555,12 +561,17 @@ fn model_shard(model: &str) -> u8 {
 /// A definition `id` of `model` (a model-only match), `pad` bytes of
 /// description.
 fn item(id: &str, model: &str, revision: u32, pad: usize) -> Item {
+    item_with(id, model, revision, pad, 0)
+}
+
+/// [`item`] with a priority (it wins a tie of match scores).
+fn item_with(id: &str, model: &str, revision: u32, pad: usize, priority: i32) -> Item {
     let d = "x".repeat(pad);
     let src = format!(
         "zdef: 1\nid: {id}\nrevision: {revision}\nvendor: Test\nmodel: {model}\ndescription: \"{d}\"\n\
-         match: [{{model: {model}}}]\n"
+         priority: {priority}\nmatch: [{{model: {model}}}]\n"
     );
-    Item::new(model, zdefc::compile_str(&src, zdefc::Format::Yaml, &Default::default()).unwrap().cbor).unwrap()
+    Item::new(id, zdefc::compile_str(&src, zdefc::Format::Yaml, &Default::default()).unwrap().cbor).unwrap()
 }
 
 /// A mains device of `model` (the manufacturer, code and endpoint of
@@ -700,6 +711,19 @@ fn a_shard_fetched_for_one_device_is_fetched_again_for_another() {
     assert_eq!(runs(&hub, &id(5)).map(|r| r.1), Some(LayerSource::Generic));
 }
 
+/// A device of a model whose key shards include one above its model key's
+/// shard: the model, that shard (`lo`), the higher one (`hi`).
+fn two_shard_model() -> (String, u8, u8) {
+    (0..)
+        .find_map(|i| {
+            let m = format!("SIM-TWO-{i}");
+            let lo = model_shard(&m);
+            let hi = dev_fp(&m).iter().map(|k| zdef::bank::shard_of(*k)).filter(|n| *n > lo).max()?;
+            Some((m, lo, hi))
+        })
+        .unwrap()
+}
+
 /// A device's keys span two shards: its definition is in the lower one,
 /// and the higher one (fetched first) differs from the installed manifest
 /// (the mirror moved on to a newer release). The run checks the manifest
@@ -708,14 +732,7 @@ fn a_shard_fetched_for_one_device_is_fetched_again_for_another() {
 #[test]
 fn a_manifest_recheck_does_not_hold_back_the_shards_not_fetched_yet() {
     // The device's model key in shard `lo`, another of its keys in `hi`.
-    let (model, lo, hi) = (0..)
-        .find_map(|i| {
-            let m = format!("SIM-TWO-{i}");
-            let lo = model_shard(&m);
-            let hi = dev_fp(&m).iter().map(|k| zdef::bank::shard_of(*k)).filter(|n| *n > lo).max()?;
-            Some((m, lo, hi))
-        })
-        .unwrap();
+    let (model, lo, hi) = two_shard_model();
     let other = (0..).map(|i| format!("SIM-OTHER-{i}")).find(|m| model_shard(m) == hi).unwrap();
     let release = |serial: u16| {
         release_of(vec![item("test/two", &model, 1, 0), item("test/other", &other, u32::from(serial), 0)], serial)
@@ -793,4 +810,152 @@ fn a_renewal_without_room_stays_stale_and_is_retried_hourly() {
     assert_eq!(mirror.asked(&name).len(), 3);
     assert_eq!(svc.status(&hub)["stale"], json!([shard]));
     assert!(runs_old(&hub));
+}
+
+/// As [`a_manifest_recheck_does_not_hold_back_the_shards_not_fetched_yet`],
+/// but the higher shard is gone from the mirror after the manifest check
+/// (a brief outage): the run ends offline. The lower shard, never tried,
+/// is not held back with it: the next manifest check (the failed run's
+/// retry) fetches it; the failed one waits for its hour.
+#[test]
+fn an_outage_after_a_manifest_recheck_holds_back_no_shard_it_did_not_try() {
+    let (model, lo, hi) = two_shard_model();
+    let other = (0..).map(|i| format!("SIM-OTHER-{i}")).find(|m| model_shard(m) == hi).unwrap();
+    let release = |serial: u16| {
+        release_of(vec![item("test/two", &model, 1, 0), item("test/other", &other, u32::from(serial), 0)], serial)
+    };
+    let (lo_name, hi_name) = (format!("shard-{lo:02x}.cbor"), format!("shard-{hi:02x}.cbor"));
+    let mirror = Mirror::new(&release(1));
+    let mut svc = on_demand_service(&mirror);
+    let mut hub = Hub::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
+    let mut sim = Sim::default();
+    let now = 1_000;
+    settle(&mut svc, &mut hub, now, |_, _| true);
+    mirror.set(&release(2));
+    *mirror.gone_after.lock().unwrap() = Some((hi_name.clone(), 1));
+    let ieee = 0x5a52_5300_0000_0d01;
+    let id = format!("zb:{ieee:016x}");
+    sim.devices.push(sim_dev(ieee, &model));
+    sim.join(&mut hub, ieee, now);
+    assert_eq!(listed(&hub, &svc, &id), Some(vec![lo, hi]));
+    settle(&mut svc, &mut hub, now, |_, _| true);
+    let st = svc.status(&hub);
+    assert_eq!(st["manifest"]["catalog_serial"], 2, "{st}");
+    assert!(st["sync"]["last_error"].as_str().is_some_and(|e| e.contains(&hi_name)), "{st}");
+    assert_eq!(mirror.asked(&lo_name).len(), 0);
+    let hi_asked = mirror.asked(&hi_name).len();
+    let manifests = mirror.asked("manifest.cose").len();
+    // No run of its own for the shard left (and no manifest check) at once.
+    settle(&mut svc, &mut hub, now + 60_000, |_, _| true);
+    assert_eq!(mirror.asked("manifest.cose").len(), manifests);
+    let retry = now + st["sync"]["next_check_s"].as_u64().unwrap() * 1000 + 1_000;
+    assert!(retry < now + sync::SHARD_RETRY_MS, "{st}");
+    settle(&mut svc, &mut hub, retry, |h, _| runs(h, &id) == Some(("test/two".into(), LayerSource::Fetched)));
+    assert_eq!(mirror.asked(&lo_name).len(), 1);
+    assert_eq!(mirror.asked(&hi_name).len(), hi_asked, "the failed shard waits for its hour");
+}
+
+/// A pinned record of `pad` bytes: a device of a model of its own (not in
+/// shard `not`) runs it. Its model and its definition.
+fn pin_model(not: u8, pad: usize) -> (String, Item) {
+    let m = (0..).map(|i| format!("SIM-PIN-{i}")).find(|m| model_shard(m) != not).unwrap();
+    let it = item("test/pin", &m, 1, pad);
+    (m, it)
+}
+
+/// The first fetch of a shard: the device's better definition does not
+/// fit beside a pinned record, a smaller one of the same shard does and
+/// the device runs it. The shard is stale (it had no tag before), and the
+/// better one is fetched again hourly, the device keeping the smaller.
+#[test]
+fn a_better_definition_without_room_on_a_first_fetch_stays_stale() {
+    let model = "SIM-FALLBACK-0";
+    let shard = model_shard(model);
+    let name = format!("shard-{shard:02x}.cbor");
+    let (pin, pin_def) = pin_model(shard, 15_000);
+    let files = release_of(
+        vec![pin_def, item_with("test/better", model, 1, 20_000, 10), item_with("test/fallback", model, 1, 0, 0)],
+        1,
+    );
+    let mirror = Mirror::new(&files);
+    let mut svc = on_demand_service(&mirror);
+    let mut hub = Hub::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
+    let mut sim = Sim::default();
+    let now = 1_000;
+    settle(&mut svc, &mut hub, now, |_, _| true);
+    let (p, q) = (0x5a52_5300_0000_0e01, 0x5a52_5300_0000_0e02);
+    let (pid, qid) = (format!("zb:{p:016x}"), format!("zb:{q:016x}"));
+    sim.devices.push(sim_dev(p, &pin));
+    sim.join(&mut hub, p, now);
+    settle(&mut svc, &mut hub, now, |h, _| runs(h, &pid) == Some(("test/pin".into(), LayerSource::Fetched)));
+    sim.devices.push(sim_dev(q, model));
+    sim.join(&mut hub, q, now);
+    let fallback = Some(("test/fallback".to_string(), LayerSource::Fetched));
+    settle(&mut svc, &mut hub, now, |h, _| runs(h, &qid) == fallback);
+    assert_eq!(mirror.asked(&name).len(), 1);
+    assert_eq!(svc.status(&hub)["stale"], json!([shard]));
+    for t in [60_000, 30 * 60_000] {
+        settle(&mut svc, &mut hub, now + t, |_, _| true);
+    }
+    assert_eq!(mirror.asked(&name).len(), 1);
+    settle(&mut svc, &mut hub, now + sync::SHARD_RETRY_MS, |_, _| true);
+    assert_eq!(mirror.asked(&name).len(), 2);
+    assert_eq!(svc.status(&hub)["stale"], json!([shard]));
+    assert_eq!(runs(&hub, &qid), fallback);
+    assert_eq!(runs(&hub, &pid), Some(("test/pin".into(), LayerSource::Fetched)));
+}
+
+/// Two devices' definitions in one shard do not fit together beside a
+/// pinned record. The record stored first stays (it is pinned while the
+/// second is appended); the second counts as failed: its device stays
+/// listed, the shard stale, and the hourly retry changes nothing (no
+/// eviction back and forth between the two).
+#[test]
+fn two_definitions_of_one_shard_without_room_for_both_settle() {
+    let a = "SIM-PAIR-0".to_string();
+    let shard = model_shard(&a);
+    let b = (1..).map(|i| format!("SIM-PAIR-{i}")).find(|m| model_shard(m) == shard).unwrap();
+    let name = format!("shard-{shard:02x}.cbor");
+    let (pin, pin_def) = pin_model(shard, 14_000);
+    let files =
+        release_of(vec![pin_def, item("test/pair-a", &a, 1, 10_000), item("test/pair-b", &b, 1, 10_000)], 1);
+    let mirror = Mirror::new(&files);
+    let mut svc = on_demand_service(&mirror);
+    let mut hub = Hub::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
+    let mut sim = Sim::default();
+    let mut now = 1_000;
+    settle(&mut svc, &mut hub, now, |_, _| true);
+    let ieee = |i: u64| 0x5a52_5300_0000_0f00 + i;
+    let id = |i: u64| format!("zb:{:016x}", ieee(i));
+    sim.devices.push(sim_dev(ieee(1), &pin));
+    sim.join(&mut hub, ieee(1), now);
+    settle(&mut svc, &mut hub, now, |h, _| runs(h, &id(1)) == Some(("test/pin".into(), LayerSource::Fetched)));
+    for (i, m) in [(2, &a), (3, &b)] {
+        sim.devices.push(sim_dev(ieee(i), m));
+        sim.join(&mut hub, ieee(i), now);
+    }
+    // Which one resolved, and the other one (generic, still listed).
+    let outcome = |h: &Hub<MockTransport>, s: &CatalogService| {
+        let fetched = |i| runs(h, &id(i)).is_some_and(|r| r.1 == LayerSource::Fetched);
+        let (won, lost) = match (fetched(2), fetched(3)) {
+            (true, false) => (2, 3),
+            (false, true) => (3, 2),
+            other => panic!("one of the two: {other:?}"),
+        };
+        assert_eq!(listed(h, s, &id(lost)), Some(vec![shard]), "the other one is still to fetch");
+        assert_eq!(listed(h, s, &id(won)), None);
+        won
+    };
+    settle(&mut svc, &mut hub, now, |h, _| runs(h, &id(2)).is_some_and(|r| r.1 == LayerSource::Fetched)
+        || runs(h, &id(3)).is_some_and(|r| r.1 == LayerSource::Fetched));
+    let won = outcome(&hub, &svc);
+    assert_eq!(mirror.asked(&name).len(), 1);
+    assert_eq!(svc.status(&hub)["stale"], json!([shard]));
+    for n in 1..=3u64 {
+        now += 30 * 60_000;
+        settle(&mut svc, &mut hub, now, |_, _| true);
+        assert_eq!(mirror.asked(&name).len(), 1 + (n as usize) / 2, "at most hourly");
+        assert_eq!(outcome(&hub, &svc), won, "the same one keeps its definition");
+    }
+    assert_eq!(runs(&hub, &id(1)), Some(("test/pin".into(), LayerSource::Fetched)));
 }

@@ -195,15 +195,19 @@ pub struct Sync {
     kicked: Option<bool>,
     failures: u32,
     last_error: Option<String>,
-    /// When each shard's download started that has not succeeded since
-    /// (failed, cancelled, or not all its records could be stored: no
-    /// room), or a run that stopped or went offline left it: fetched
-    /// again automatically after [`SHARD_RETRY_MS`]. A
+    /// When each shard's own download started that has not succeeded
+    /// since (failed, cancelled, or not all its records could be stored:
+    /// no room): fetched again automatically after [`SHARD_RETRY_MS`]. A
     /// shard that succeeded leaves it: a device paired later that lists
     /// it gets it at once (only what matched the devices then was kept).
-    /// Marked when its own download starts, not when it is planned (a run
-    /// that rechecks the manifest plans again).
+    /// Only shards whose download was attempted: not when a run plans
+    /// them, nor those a run that stopped or went offline had left.
     tried: BTreeMap<u8, Millis>,
+    /// No automatic run for shards alone before this (a run went offline
+    /// on a shard, or was stopped, [`SHARD_RETRY_MS`] earlier): the shards
+    /// it had left are not tried one run (and manifest check) each. A
+    /// manifest the mirror served since lifts it.
+    shards_hold: Millis,
     /// The bank bytes saved for a resume.
     saved_at: u32,
     /// Engine time of the last successful check in this boot.
@@ -226,6 +230,7 @@ impl Sync {
             failures: 0,
             last_error: None,
             tried: BTreeMap::new(),
+            shards_hold: 0,
             saved_at: 0,
             checked_at: None,
             now: 0,
@@ -520,7 +525,7 @@ fn due<T: ZigbeeTransport>(sync: &mut Sync, svc: &CatalogService, hub: &Hub<T>, 
     let wants_files = files && (svc.wanted_bank().is_some() || svc.wanted_web().is_some());
     let files = files && (manifest || wants_files);
     // Shards are planned after the manifest when it is checked.
-    let shards = if manifest {
+    let shards = if manifest || (!forced && now < sync.shards_hold) {
         Vec::new()
     } else {
         plan(sync, svc, hub, now, cfg.auto_fetch || forced, cfg.auto_update || forced, forced)
@@ -712,6 +717,8 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                         Err(e) if e.contains("older than") => log::debug!("catalog: {e}"),
                         Err(e) => run.error(e),
                     }
+                    // The mirror answers: the shards' turn again.
+                    sync.shards_hold = 0;
                 }
                 Err(e) => {
                     run.offline = e != CANCELLED;
@@ -747,6 +754,7 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                     // the installed manifest's after a check of the
                     // mirror's: the other shards wait for their next turn.
                     run.offline = true;
+                    sync.shards_hold = now + SHARD_RETRY_MS;
                     run.error(format!("shard-{n:02x}.cbor: {e}"));
                 }
             }
@@ -809,12 +817,9 @@ fn save_progress(sync: &mut Sync, svc: &mut CatalogService) {
 /// Ends the run: the outcome, when to check next.
 fn finish(sync: &mut Sync, svc: &mut CatalogService, now: Millis) {
     let Some(run) = sync.run.take() else { return };
-    // Stopped (`catalog/abort`), or offline (no route, or the mirror
-    // still serves another release): the shards it had left wait too.
-    if run.cancelled || run.offline {
-        for n in &run.shards {
-            sync.tried.insert(*n, now);
-        }
+    // Stopped (`catalog/abort`) with shards left: they wait too.
+    if run.cancelled && !run.shards.is_empty() {
+        sync.shards_hold = now + SHARD_RETRY_MS;
     }
     // Dropping its end lets the thread return.
     sync.worker = None;

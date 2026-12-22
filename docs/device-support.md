@@ -2096,9 +2096,11 @@ GET {base}/bank-8m.zdb            bank for 8 MB hubs
 - A fetched definition goes to the local area (9.2), then resolution
   reruns. Automatic fetches of a shard that failed are rate-limited (at
   most hourly, per shard however many devices list it); a definition the
-  local area has no room for counts as a failure: the shard stays unchecked
-  for the device, or `stale` when it renews a definition of an older
-  release (the device keeps that one), until it is stored. A shard fetched
+  local area has no room for counts as a failure: the shard is `stale`
+  (and unchecked for a device left without a definition) until it is
+  stored, the devices keeping what they run. Records a shard stored stay
+  while the rest of it is stored: the one that does not fit beside them
+  fails, whatever the order, so a full area settles. A shard fetched
   for other devices is fetched again at once for a device it was not
   checked for (the hub keeps only the definitions that matched the devices
   then), and a device whose definition the local area already holds
@@ -2292,7 +2294,10 @@ answers and the `hubdata` bytes are the same (`catalog_noslot_golden`,
   manifest come into RAM (at most the scratch and manifest areas).
 - **Offline.** A failed run changes nothing the hub has; it is retried
   after 15 min, doubling up to 6 h (a shard whose download failed at most
-  hourly), and `catalog/status` `sync.last_error` says why.
+  hourly; after a run that went offline on a shard, no run for shards
+  alone for an hour unless a manifest check gets through: the shards it
+  had not tried are not marked), and `catalog/status` `sync.last_error`
+  says why.
 - **Memory on the ESP hubs.** mbedTLS allocates from PSRAM first
   (`CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC`, the allocator `zrh_espapp::alloc::init`
   sets; internal RAM only without PSRAM): the TLS session and the parsed roots
