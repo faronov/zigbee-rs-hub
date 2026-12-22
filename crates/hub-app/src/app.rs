@@ -963,6 +963,9 @@ impl Runner {
             self.api.set_link(Some(l.info()));
         }
         let now = self.now();
+        // Restored devices produce added events; nobody is subscribed yet,
+        // and their snapshots are what the store holds.
+        self.engine.set_quiet(true);
         let mut registry = std::mem::take(&mut self.registry);
         registry.load(&*self.records, &mut self.engine, now);
         self.registry = registry;
@@ -985,8 +988,7 @@ impl Runner {
         // What works without the NCP, until its session is up (the
         // platform's; the hooks' as they come).
         self.set_maintenance(false, None);
-        // Restored devices produce added events; nobody is subscribed yet,
-        // and their snapshots are what the store holds.
+        self.engine.set_quiet(false);
         let _ = self.engine.drain_events();
     }
 
