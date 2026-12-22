@@ -272,8 +272,14 @@ Two sleepy remotes, re-paired, were interviewed in the 30 s after their
 join; requests queued for them went out at their next frame, and their
 button events (on, off, brightness) came through. Hub-side toggles of
 the plug: 4 of 4, 62–83 ms. An `M00_ETSI` build with the firmware's three
-fixes then ran on the module: the network was reported up directly, the
-key export unlocked on the first try, no stale slot was listed. Still
+fixes then ran on the module (a second blind whole-flash program, the
+EEPROM kept): the session was up 0.12 s after the start with the network
+up, the key export unlocked on the first try, no stale slot was listed,
+and the backup was complete with no link keys (the flash TCLK sector was
+erased with the flash). The plug and both remotes went on working without
+being paired again: devices that use the network key alone survive a
+whole-flash erase that keeps the EEPROM. The gateways guide still erases
+the EEPROM and promises nothing. Still
 open: the reviewed images (persisted-state check, bit 12) on hardware,
 group commands and broadcasts with a sniffer, the energy scan, the
 network map, a night of traffic, a TCP bridge, the stock firmware's
