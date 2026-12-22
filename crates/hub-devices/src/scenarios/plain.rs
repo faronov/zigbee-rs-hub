@@ -14,7 +14,11 @@ const SENSOR: u64 = 0x00158d0001a2b3c4;
 const LIGHT: u64 = 0x0017880100aabbcc;
 
 fn sensor() -> SimDevice {
-    SimDevice::new(SENSOR, 0x1234, LogicalType::EndDevice, false, 0x1037)
+    sensor_at(SENSOR, 0x1234)
+}
+
+fn sensor_at(ieee: u64, nwk: u16) -> SimDevice {
+    SimDevice::new(ieee, nwk, LogicalType::EndDevice, false, 0x1037)
         .endpoint(
             1,
             0x0104,
@@ -299,6 +303,45 @@ fn last_values_come_back_marked_restored_until_a_report() {
         (json!(22.0), None)
     );
     assert_eq!(d.record().get("link_stale"), None, "measured again");
+}
+
+/// Devices that time out together (the radio is gone) do so over several
+/// ticks: their entities' states never fill the outbox at once.
+#[test]
+fn devices_silent_together_become_unavailable_over_several_ticks() {
+    let mut hub = hub_with(&[]);
+    let mut sim = Sim::default();
+    for i in 0..20 {
+        sim.devices.push(sensor_at(SENSOR + i, 0x1234 + i as u16));
+        sim.join(&mut hub, SENSOR + i, T0);
+    }
+    hub.drain_events();
+    let gone = |hub: &Hub<_>| hub.devices().filter(|d| !d.available).count();
+    let (later, mut ticks, mut most) = (T0 + 26 * 3_600_000, 0, 0);
+    while gone(&hub) < 20 {
+        hub.tick(later + ticks * 1000);
+        most = most.max(hub.drain_events().len());
+        ticks += 1;
+        assert!(ticks <= 20, "{} of 20 after {ticks} ticks", gone(&hub));
+    }
+    assert!(ticks > 1 && most < 32, "{most} events in a tick, {ticks} ticks");
+}
+
+/// The restore at the start queues nothing ([`Hub::set_quiet`]).
+#[test]
+fn a_quiet_restore_queues_no_events() {
+    let mut hub = hub_with(&[]);
+    let mut sim = Sim::default();
+    sim.devices.push(sensor());
+    sim.join(&mut hub, SENSOR, T0);
+    let snap = hub.snapshot_device("zb:00158d0001a2b3c4").unwrap();
+    let mut restored = hub_with(&[]);
+    restored.set_quiet(true);
+    restored.restore_device(snap, None, T0).unwrap();
+    assert!(restored.drain_events().is_empty());
+    restored.set_quiet(false);
+    restored.tick(T0 + 26 * 3_600_000);
+    assert!(!restored.drain_events().is_empty());
 }
 
 /// A battery device silent beyond its availability timeout: unavailable,

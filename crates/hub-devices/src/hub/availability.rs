@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// Events of one tick beyond which it finds no further device unavailable.
+const UNAVAILABLE_BACKLOG: usize = 16;
+
 impl<T: ZigbeeTransport> Hub<T> {
     /// Availability timeout of a passive device, s (4.6).
     pub fn availability_timeout_s(&self, d: &Device) -> Option<u64> {
@@ -58,11 +61,16 @@ impl<T: ZigbeeTransport> Hub<T> {
         )
     }
 
-    pub(super) fn availability_tick(&mut self, id: &str, now: Millis) {
+    /// `queued`: the events in the outbox when the tick began.
+    pub(super) fn availability_tick(&mut self, id: &str, queued: usize, now: Millis) {
         let Some(d) = self.devices.get(id) else {
             return;
         };
-        if !d.available {
+        // A device that goes unavailable queues a state message for each of
+        // its entities. When all go at once (the radio is gone), the rest
+        // wait for the next tick, after these are sent: 64 devices' took
+        // the 110 KB a hub without PSRAM had free.
+        if !d.available || self.events.len() >= queued + UNAVAILABLE_BACKLOG {
             return;
         }
         let silence = now.saturating_sub(d.last_seen.get().unwrap_or(now));
