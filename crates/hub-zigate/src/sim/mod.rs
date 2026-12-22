@@ -1021,6 +1021,11 @@ impl Ncp {
         self.out.truncate(keep);
     }
 
+    /// Sends a frame as given (a capture of a real radio's).
+    pub fn frame(&mut self, t: u16, data: &[u8], lqi: u8) {
+        self.emit(t, data, lqi);
+    }
+
     /// `nwk` polls: the frames held for it go out.
     pub fn child_poll(&mut self, nwk: u16) {
         let (mine, rest): (Vec<_>, Vec<_>) = self.indirect.drain(..).partition(|(n, _)| *n == nwk);

@@ -711,6 +711,49 @@ pub struct ApsInd {
 }
 
 impl ApsInd {
+    /// The stock raw `0x8002` data indication, sent with passthrough off:
+    /// `status, profile, cluster, src_ep, dst_ep, src_mode, src, dst_mode,
+    /// dst, payload` (an address 8 bytes in IEEE mode, else 2).
+    pub fn decode_stock(d: &[u8]) -> R<Self> {
+        let mut r = Reader::new(d);
+        let addr = |r: &mut Reader<'_>, mode: u8| -> R<u64> {
+            Ok(if mode == addr_mode::IEEE {
+                r.u64()?
+            } else {
+                u64::from(r.u16()?)
+            })
+        };
+        let status = r.u8()?;
+        let profile = r.u16()?;
+        let cluster = r.u16()?;
+        let src_ep = r.u8()?;
+        let dst_ep = r.u8()?;
+        let src_mode = r.u8()?;
+        let src = addr(&mut r, src_mode)?;
+        let dst_mode = r.u8()?;
+        let dst = addr(&mut r, dst_mode)?;
+        let flags = match dst_mode {
+            addr_mode::GROUP => ind_flag::GROUP,
+            addr_mode::NWK if dst >= 0xFFF8 => ind_flag::BROADCAST,
+            _ => 0,
+        };
+        Ok(Self {
+            flags,
+            status,
+            security_status: 0,
+            profile,
+            cluster,
+            src_ep,
+            dst_ep,
+            src_mode,
+            src,
+            dst_mode,
+            dst,
+            rx_time: 0,
+            payload: r.rest().to_vec(),
+        })
+    }
+
     pub fn decode(d: &[u8]) -> R<Self> {
         let mut r = Reader::new(d);
         version(&mut r)?;
@@ -1553,6 +1596,33 @@ pub fn version_string(v: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|k| u8::from_str_radix(&s[k..k + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// Stock `0x8002` frames a JN5169 sent with passthrough off (HIL).
+    #[test]
+    fn a_stock_data_indication_decodes() {
+        let ota = ApsInd::decode_stock(&hex("0001040019010102c78c020000010001007c11001104000402"))
+            .unwrap();
+        assert_eq!((ota.profile, ota.cluster), (0x0104, 0x0019));
+        assert_eq!((ota.src_ep, ota.dst_ep), (1, 1));
+        assert_eq!(
+            (ota.src_mode, ota.src, ota.dst),
+            (addr_mode::NWK, 0xC78C, 0)
+        );
+        assert_eq!(ota.flags, 0);
+        assert_eq!(ota.payload, hex("010001007c11001104000402"));
+        let identify = ApsInd::decode_stock(&hex("00010400030100023eb302ffff010001")).unwrap();
+        assert_eq!((identify.cluster, identify.dst), (0x0003, 0xFFFF));
+        assert_eq!(identify.flags, ind_flag::BROADCAST);
+        assert_eq!(identify.payload, hex("010001"));
+        assert!(ApsInd::decode_stock(&hex("0001040003")).is_err());
+    }
 
     #[test]
     fn hub_info_is_61_bytes_with_the_documented_offsets() {

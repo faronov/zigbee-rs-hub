@@ -638,8 +638,9 @@ fn noise_on_the_line_does_not_end_the_session() {
 }
 
 /// A USB adapter unplugged and plugged in again: the radio restarted while
-/// the port was closed. The first stock indication starts a new session,
-/// not the keepalive minutes later (JN5169 HIL).
+/// the port was closed, passthrough off. The first stock indication is
+/// delivered and starts a new session, not the keepalive minutes later
+/// (JN5169 HIL: the interviews of three devices stalled).
 #[test]
 fn a_stock_indication_finds_a_restart_whose_frames_were_lost() {
     let (sim, transport, clock) = Sim::new(SimConfig::default());
@@ -659,12 +660,35 @@ fn a_stock_indication_finds_a_restart_whose_frames_were_lost() {
         thread::sleep(Duration::from_millis(5));
     }
     sim.ncp(|n| n.silent_reset());
-    sim.ncp(|n| n.incoming(0x1234, 1, 1, 0x0104, 0x0006, &[0x18, 0x01, 0x0A], 200));
+    // The JN5169's Node_Desc_rsp of an IKEA plug after it was plugged in
+    // again (HIL): delivered, then the new session.
+    let rsp = hex("0000008002000002c78c02000001008cc701408e7c11525200002c520000");
+    sim.ncp(|n| n.frame(crate::msg::ty::DATA_INDICATION, &rsp, 0x8c));
     while sessions() < 2 || sim.ncp(|n| n.mode()) != crate::msg::mode::ALL {
         assert!(t.elapsed() < T, "{:?}", coord.status());
         thread::sleep(Duration::from_millis(5));
     }
+    let mut got = None;
+    q.drain(usize::MAX, |e| {
+        if let CoordEvent::Indication(i) = e
+            && i.cluster == 0x8002
+        {
+            got = Some(i);
+        }
+    });
+    let i = got.expect("the Node_Desc_rsp delivered");
+    assert_eq!((i.profile, i.src_ep, i.dst_ep), (0, 0, 0));
+    assert_eq!(i.src_nwk, 0xC78C);
+    assert_eq!(&i.payload[..4], &[0x01, 0x00, 0x8C, 0xC7]);
+    assert_eq!(i.payload.len(), 17);
     coord.shutdown();
+}
+
+fn hex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|k| u8::from_str_radix(&s[k..k + 2], 16).unwrap())
+        .collect()
 }
 
 #[test]

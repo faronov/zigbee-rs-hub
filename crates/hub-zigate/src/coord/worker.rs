@@ -1451,8 +1451,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 _ => self.restarted(),
             },
             ty::RESTART_FACTORY_NEW | ty::RESTART_NOT_FACTORY_NEW => self.restarted(),
+            // Passthrough is off (the radio restarted unseen): the frame is
+            // delivered still (a response the engine waits for), and the
+            // mode is checked at once.
             ty::DATA_INDICATION if self.up && !self.lost => {
                 self.mode_suspect = true;
+                match ApsInd::decode_stock(&f.data) {
+                    Ok(i) => self.on_indication(i, f.lqi),
+                    Err(_) => self.stats.bad_events += 1,
+                }
             }
             _ => {}
         }
