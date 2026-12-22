@@ -233,7 +233,7 @@ Zigbee 3.0 mains routers.
 
 | Step | Result |
 |---|---|
-| Flashing | The module's JN5169 is read-protected: no flash backup, a whole-flash erase, then the image. The EEPROM kept the stock firmware's network. |
+| Flashing | The module's JN5169 is read-protected: no flash backup, a whole-flash erase, then the image. Before, the module ran its owner's custom ZiGate build (version 3.23, but not the stock image: it answered `0x0D0F` with status 1, not 2 "unhandled"); the EEPROM kept that build's network. |
 | Session | Up in under a second (after the fixes below): `HUB_INFO`, passthrough on, the network, the network key. |
 | Ownership | A new data directory took the radio's network as its own. |
 | Backup with keys | Completes: the network key with the live NWK counter, the TC link key. |
@@ -277,7 +277,7 @@ key export unlocked on the first try, no stale slot was listed. Still
 open: the reviewed images (persisted-state check, bit 12) on hardware,
 group commands and broadcasts with a sniffer, the energy scan, the
 network map, a night of traffic, a TCP bridge, the stock firmware's
-refusal.
+refusal (the module never ran a stock image).
 
 ## HIL checklist
 
