@@ -78,4 +78,4 @@ CONFIG_ESP_TIMER_TASK_STACK_SIZE=2560
 # the names (firmware/gw90/sdkconfig.defaults).
 CONFIG_ESP_ERR_TO_NAME_LOOKUP=n
 
-CONFIG_APP_PROJECT_VER="zrh-lite-0.7.3"
+CONFIG_APP_PROJECT_VER="zrh-lite-0.7.4"

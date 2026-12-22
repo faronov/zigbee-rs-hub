@@ -10,6 +10,192 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.4 (2026-12-22)
+
+A hotfix for hubs on an ESP32 without PSRAM: with about 12 devices or more
+on Wi-Fi (16 on Ethernet) they ran out of memory at every start on 0.7.2
+and 0.7.3 and stayed in their updater. This concerns the eWeLink ZB-GW03
+(`zrh-gw03`, where it was reproduced), the AVATTO GW90-TI (`zrh-gw90`),
+the HamGeek HMG-01 Plus (`zrh-lite`, `zrh-lite-znp`) and gateways of the
+same design. Hubs with PSRAM and the Linux hub did not have this problem.
+How many devices such a hub takes now is under *Known limitations*. The
+images are those of 0.7.3, all at 0.7.4; the updater stays `zrh-safeboot`
+0.2.3 and the API 1.16. An update keeps all data.
+
+### Highlights
+
+- **Hubs without PSRAM start again with many devices.** Restoring the
+  devices at the start no longer queues a message for each of their
+  entities. The devices, the network and the settings of a hub that did
+  not start are still there: install 0.7.4 from its updater (next
+  section).
+- **Losing the radio no longer uses up their memory**: devices become
+  unavailable one after another instead of all in one second.
+- **After a start the hub reads the devices' states one device a second**,
+  not all at once: the last known values show first and are read again
+  within about a minute, those of a sleepy device when it next sends
+  something.
+- **On demand:** a definition file fetched for one device is fetched again
+  at once when another device needs it, instead of up to an hour later.
+
+### Getting 0.7.4 onto a hub that no longer starts
+
+Such a hub restarts a few times, then stays in its **updater**: a small
+page titled "zigbee-rs hub: updater" at the hub's address. Home Assistant
+shows the hub as unavailable. Nothing has to be erased and no cable is
+needed. (Only a hub with more devices than one without PSRAM takes does not
+stay up on 0.7.4 either: *Known limitations*.)
+
+1. Open `http://<the hub's IP address>/` in a browser. Use the IP address
+   the hub had (your router lists it): the `.local` name does not answer
+   in the updater. If neither Ethernet nor the saved Wi-Fi works, join the
+   open Wi-Fi network `zrh-safeboot-XXXX` after about a minute and open
+   `http://192.168.4.1/`.
+2. Enter the hub's API token in the field **API token** (next to *Start
+   the hub*): the token you logged in to the hub's web page with. A
+   browser that logged in at this same address still has it, and the
+   field can stay empty.
+3. Under **Install from GitHub** leave the tag empty and press
+   **Install**. The updater downloads the newest release, checks its
+   signature and writes it (about two minutes).
+4. **The updater's page usually comes back once more**, now with
+   "Hub firmware: … 0.7.4": it counts the crashes before the update as
+   reset button presses. Press **Start the hub**. The hub's own page opens
+   after about 20 seconds, with all devices.
+
+Without Internet access, download your board's app file from this release,
+choose it under **Upload an image** and press **Upload** instead of step 3:
+`zrh-gw03-0.7.4-app.bin` (ZB-GW03), `zrh-gw90-0.7.4-app.bin` (GW90-TI),
+`zrh-lite-0.7.4-app.bin` or `zrh-lite-znp-0.7.4-app.bin` (HMG-01 Plus: the
+one it ran).
+
+Keep the page open meanwhile: without a visitor the updater starts the
+installed version again after 10 minutes or more. If the page is not
+there, wait a minute and reload it. Without a browser:
+`curl -X POST -H "Authorization: Bearer $TOKEN" http://<ip>/install`, then
+the same with `/boot`. A hub whose updater put the previous release back by
+itself after a failed update runs: update it as usual.
+
+### Upgrading from 0.7.x or 0.6.x
+
+- **Data:** an update keeps the network, the devices and the settings.
+- **The hub:** Settings › Firmware › Check online and Install, or Home
+  Assistant's update entity (integration 0.13.0 or later). The Dongle Max
+  and the Linux hub update as before.
+- **The updater** is unchanged since 0.7.3 (0.2.3). A hub with an older one
+  can install `zrh-safeboot-0.2.3-<board>.bin` once it runs 0.7.4
+  ([docs/safeboot.md](docs/safeboot.md#updating-the-updater)); 0.7.4 does
+  not need it.
+
+### Changes
+
+- **S3-MG21 and S3-MG21-USJ apps about 2.9 KB smaller**: omit mbedTLS's
+  unused SHA-512 and GCM without changing Wi-Fi, signature verification
+  or the HTTPS updater ([docs/egony-s3-mg21.md](docs/egony-s3-mg21.md#size)).
+- **zrh-gw03 about 5.8 KB smaller**: no unused ARIA cipher and a smaller
+  SHA-256 software fallback when the ESP32's hardware is busy. The updater
+  keeps its own TLS configuration
+  ([docs/zb-gw03.md](docs/zb-gw03.md#size-and-memory)).
+
+### Fixes
+
+- **Less memory after a restart with many devices**: once the radio was up,
+  the hub asked every restored device for all its unknown states at once,
+  and a Tuya device once per entity. On a gateway without PSRAM the waiting
+  requests could use up the memory and restart the hub. It now asks one
+  device a second, reads each attribute once and sends a Tuya device one
+  query; a sleepy device is asked when it next sends something. After a
+  radio reset it asks again for what is still unknown.
+- **A device imported again right after an import removed it is stored**: the
+  second import wrote its record and then ran the deletion the first had left
+  for later. The hub said `stored: true`, but the device was gone if the power
+  failed in the next seconds.
+- **On demand, a shard fetched for one device is fetched again at once for
+  another**: a device paired within the hour whose definition is in a shard
+  the hub had just fetched for another model (or for the device's previous
+  identity) waited up to an hour for it and was configured generically
+  first. Only a shard whose download failed waits for its hourly retry,
+  and a shard a run had not downloaded yet when it rechecked the mirror's
+  manifest is no longer held back with it. A device whose definition the
+  hub already keeps resolves from it without a fetch
+  ([docs/device-support.md](docs/device-support.md#93-on-demand-fetch)).
+- **On demand, a definition the hub has no room for is retried**: a newer
+  release's renewal, a better match than the one that fit, or the second
+  of two that do not fit together. The shard stays `stale` (in
+  `catalog/status` too) and the hub fetches it again at most hourly; a
+  record stored from the shard is no longer evicted by the next one, so a
+  full area settles.
+- **A reporting retry parked for a sleepy IAS zone keeps its tries and its
+  place** when the zone's enrollment goes again (a coordinator change)
+  before the failed configure's backoff ends: it goes right after the
+  enrollment instead of being dropped and retried later from the start.
+- **Hubs without PSRAM boot again with many devices**: restoring the devices
+  at the start queued a message for each of their entities, only to drop them
+  all. 0.7.2 and 0.7.3 on a zrh-gw03 ran out of memory at every start with 12
+  devices of 6 models on Wi-Fi (10 started with 1.2 KB to spare) or 16
+  without Wi-Fi, and stayed in the updater.
+- **Losing the radio no longer uses up the memory**: devices that become
+  unavailable together do so one a second (up to 64 devices within about a
+  minute, more of them a few a second) instead of all at once.
+- **A job started right after another one's result is no longer refused
+  for low memory.** The job thread was marked free only after it had sent
+  its result. On a hub with a fragmented heap, a client that started the
+  next scan or diagnostics as soon as the result came could get `busy`
+  ("low memory … try again when the running job ended") although no job
+  was running.
+- **Restored devices' states are read after a restore**: when a network
+  restore (e.g. after switching the radio to the zigbee-rs NCP) or
+  `network/registry/adopt` loads the stored devices after the start, the
+  hub now reads their unknown or restored states, as after a restart; a
+  sleepy device gets the reads when it next sends something. Before, the one-time read
+  had already run (with no devices) and their values stayed stale until
+  the devices reported.
+- **Alarm panel: `alarm/set` no longer arms out of an alarm or its entry
+  delay.** While the panel is `pending` or `triggered`, an armed state is
+  refused with `invalid_state` (not ready), as a keypad's Arm is (0x05);
+  before, it cancelled the entry delay or the alarm without the code.
+  Disarming ends them
+  ([device-support 5.4](docs/device-support.md#54-client-clusters--events-remotes)).
+
+### Known limitations
+
+- **How many devices a hub without PSRAM takes** depends on how many
+  different models they are: devices of one model share its definition.
+  Measured on Wi-Fi with a browser page and a second client open:
+  - 33 devices of 6 models started and ran on the ZB-GW03's image (5.6 KB
+    of memory left at the lowest point, while the radio was missing);
+  - **with every device another model, count on about 12.** 16 ran on the
+    ZB-GW03's image but ran out of memory within a minute on the HMG-01
+    Plus's with a zigbee-rs radio; 20 were on the edge, and with 24 the
+    hub restarted again and again.
+
+  Joining closes by itself below 48 KB of free memory, so pairing devices
+  one by one stops in time. The devices a hub has from before, or those an
+  import brings at once, can exceed the limit.
+- **A hub with too many devices restarts until it stays in its updater,
+  and the updater cannot remove devices.** Plug in an Ethernet cable and
+  start the hub from the updater's page: it leaves Wi-Fi off then, which
+  frees about 25 KB (in the lab 24 different models started without Wi-Fi,
+  28 did not; not tried with a cable on such a board). Open the hub's page
+  and remove devices with *Force remove*. If it does not stay up on
+  Ethernet either, a serial adapter is needed:
+  `esptool erase-region 0x3C0000 0x40000` (ZB-GW03, HMG-01 Plus) or
+  `esptool erase-region 0x800000 0x800000` (GW90-TI) deletes the hub's
+  devices and its other data; the Wi-Fi settings and the API token stay,
+  and the devices are paired again.
+- **Importing a Zigbee2MQTT or ZHA network into a hub without PSRAM** works
+  with few devices only. On the ZB-GW03's image 6 devices were imported
+  (the page lost its connection: reload it), and 10 with one restart of
+  the hub. With 14 and 24 the hub restarted at every try, with no other
+  page open too, and came back by itself with the network but without the
+  devices. A hub that already has devices refuses such an import ("low
+  memory") and keeps them. For a larger network use a hub with PSRAM or
+  the Linux hub until a later release.
+- **Taking over stored devices** (`network/registry/adopt`, 14 and 24
+  tried) or deleting them all (`network/registry/clear`, 24 tried)
+  restarts such a hub once. It comes back by itself with the change done;
+  taking over loses no device.
+
 ## 0.7.3 (2026-12-22)
 
 A device on demand gets its catalog definition before it is configured,
