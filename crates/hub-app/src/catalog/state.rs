@@ -12,6 +12,9 @@ pub const KEY: &str = "cat/state";
 
 /// Bytes of a shard's SHA-256 kept to tell its releases apart.
 pub const SHARD_TAG: usize = 8;
+/// The tag of a shard to fetch again whatever the release: no release has
+/// it.
+pub const STALE: [u8; SHARD_TAG] = [0; SHARD_TAG];
 
 /// A bank download to continue: the file's SHA-256, the slot and the bytes
 /// written (whole sectors).
@@ -97,10 +100,11 @@ impl CatalogState {
     }
 
     /// Only the shards `keep` holds (the local area no longer has records
-    /// of the others). Whether anything went.
+    /// of the others) and those [`STALE`] (whose records could not all be
+    /// stored: fetched again until they are). Whether anything went.
     pub fn retain_shards(&mut self, keep: &[u8]) -> bool {
         let before = self.shards.len();
-        self.shards.retain(|(n, _)| keep.binary_search(n).is_ok());
+        self.shards.retain(|(n, t)| *t == STALE || keep.binary_search(n).is_ok());
         self.shards.len() != before
     }
 

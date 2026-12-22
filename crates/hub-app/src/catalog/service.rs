@@ -746,7 +746,7 @@ impl CatalogService {
                     return Err(vf(format!("shard {n:02x}: SHA-256 differs from the installed manifest")));
                 }
                 let bytes = self.flash.lock().unwrap().view(self.store.map.scratch.offset, writer.len());
-                self.install_shard(hub, n as u8, &bytes, req["device"].as_str(), now)
+                self.install_shard(hub, n as u8, &bytes, req["device"].as_str(), now).map(|r| r.0)
             }
             #[cfg(feature = "catalog-full")]
             Upload::Bank(ins) => {
@@ -863,7 +863,11 @@ impl CatalogService {
     /// Takes the records of a checked shard that match devices resolving to
     /// generic only (or `device`), or that would outrank the fetched
     /// definition of a device, keeps those the hub can run, re-resolves
-    /// those devices.
+    /// those devices. With the result, whether every record to keep was
+    /// stored: if not (no room), the shard stays unchecked for those
+    /// devices and is `stale` (a tag no release has), so that it is
+    /// fetched again (a device a smaller record resolved meanwhile is no
+    /// fetch target).
     #[inline(never)]
     pub(crate) fn install_shard<T: ZigbeeTransport>(
         &mut self,
@@ -872,7 +876,7 @@ impl CatalogService {
         shard: &[u8],
         device: Option<&str>,
         now: Millis,
-    ) -> Result<J, ApiError> {
+    ) -> Result<(J, bool), ApiError> {
         // (device, fingerprint, the (score, priority) a record must beat,
         // the fetched definition it runs: a newer release of it replaces it).
         type Target = (String, hub_devices::fingerprint::Fingerprint, Option<(u32, i32)>, Option<String>);
@@ -977,11 +981,14 @@ impl CatalogService {
                 }
                 continue;
             }
+            // Pinned: what the devices run, and what this shard stored
+            // already (its devices run it once resolution reruns below): a
+            // record that does not fit beside them fails, whatever the order.
             let keep = |x: &hub_devices::bankcat::Fetched| {
                 zdef::codec::peek_summary(&x.cbor, &Default::default())
                     .ok()
                     .and_then(|s| s.id)
-                    .is_some_and(|id| used.contains(&id) || id == d.id)
+                    .is_some_and(|id| used.contains(&id) || stored.contains(&id) || id == d.id)
             };
             // Stored again with every key it is known under (the newest
             // record of a definition is the one read).
@@ -1030,9 +1037,11 @@ impl CatalogService {
             info!("catalog: {} fetched definitions stored", stored.len());
             self.touch(now);
         }
-        // The release this shard came from, for a later update.
+        // The release this shard came from, for a later update; a shard
+        // whose records could not all be stored is stale.
+        let complete = failed.is_empty();
         if let Some(h) = self.store.manifest_shard(number) {
-            self.state.note_shard(number, state::tag(&h));
+            self.state.note_shard(number, if complete { state::tag(&h) } else { state::STALE });
         }
         self.state.retain_shards(&self.store.local.shards());
         self.state_dirty = true;
@@ -1060,7 +1069,7 @@ impl CatalogService {
         }
         let r = obj!({"definitions": stored, "skipped": skipped, "refused": why, "devices": devices});
         self.event("definition_fetched", r.clone());
-        Ok(r)
+        Ok((r, complete))
     }
 }
 

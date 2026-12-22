@@ -25,8 +25,8 @@
 //! bytes, `cat/state`) are read back for the hash and the download asks
 //! for the rest. Failures leave what the hub has untouched (a hub without
 //! Internet keeps every definition it has) and are retried later
-//! ([`RETRY_MIN_MS`] doubling up to [`RETRY_MAX_MS`]; a shard at most
-//! hourly).
+//! ([`RETRY_MIN_MS`] doubling up to [`RETRY_MAX_MS`]; a shard that
+//! failed at most hourly).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -61,7 +61,8 @@ pub const CHECK_EVERY_MS: Millis = 24 * 3_600_000;
 pub const RETRY_MIN_MS: Millis = 15 * 60_000;
 /// The longest wait between failed checks.
 pub const RETRY_MAX_MS: Millis = 6 * 3_600_000;
-/// A shard is fetched again automatically at most this often.
+/// A shard whose download failed is fetched again automatically at most
+/// this often.
 pub const SHARD_RETRY_MS: Millis = 3_600_000;
 /// Attempts per file in a run (each continues where the last stopped).
 pub const ATTEMPTS: u32 = 3;
@@ -194,8 +195,26 @@ pub struct Sync {
     kicked: Option<bool>,
     failures: u32,
     last_error: Option<String>,
-    /// When each shard was last fetched automatically.
+    /// When each shard's own download started that has not succeeded
+    /// since (failed, cancelled, or not all its records could be stored:
+    /// no room): fetched again automatically after [`SHARD_RETRY_MS`]. A
+    /// shard that succeeded leaves it: a device paired later that lists
+    /// it gets it at once (only what matched the devices then was kept).
+    /// Only shards whose download was attempted: not when a run plans
+    /// them, nor those a run that stopped or went offline had left.
     tried: BTreeMap<u8, Millis>,
+    /// The shards a run that went offline on a shard (or was stopped) had
+    /// left, a bit each: not fetched automatically until `held_until`
+    /// ([`SHARD_RETRY_MS`] later), so that they do not cost a run (and a
+    /// manifest check) each. Other shards start a run at once; a manifest
+    /// the mirror serves (installed or the same) lifts the hold, and a
+    /// device whose configure waits for its definition (one that joined or
+    /// was interviewed since) takes its shards out of it, once.
+    held: [u64; 4],
+    held_until: Millis,
+    /// The devices that took their shards out of the hold, or were
+    /// waiting for a definition when it began.
+    released: Vec<String>,
     /// The bank bytes saved for a resume.
     saved_at: u32,
     /// Engine time of the last successful check in this boot.
@@ -218,6 +237,9 @@ impl Sync {
             failures: 0,
             last_error: None,
             tried: BTreeMap::new(),
+            held: [0; 4],
+            held_until: 0,
+            released: Vec::new(),
             saved_at: 0,
             checked_at: None,
             now: 0,
@@ -482,9 +504,18 @@ fn plan<T: ZigbeeTransport>(
     if svc.store.manifest.is_none() {
         return Vec::new();
     }
+    if now >= sync.held_until {
+        unhold(sync);
+    }
     let mut v: Vec<u8> = if stale { svc.stale_shards() } else { Vec::new() };
     if missing {
-        for (_, shards, _) in to_fetch(hub, &svc.store, manifest_version(&svc.store)) {
+        for (d, shards, _) in to_fetch(hub, &svc.store, manifest_version(&svc.store)) {
+            if sync.held != [0; 4] && d.configure.held && !sync.released.contains(&d.id) {
+                sync.released.push(d.id.clone());
+                for n in &shards {
+                    hold_bit(&mut sync.held, *n, false);
+                }
+            }
             for n in shards {
                 if let Err(i) = v.binary_search(&n) {
                     v.insert(i, n);
@@ -492,11 +523,28 @@ fn plan<T: ZigbeeTransport>(
             }
         }
     }
-    v.retain(|n| manual || sync.tried.get(n).is_none_or(|t| now.saturating_sub(*t) >= SHARD_RETRY_MS));
-    for n in &v {
-        sync.tried.insert(*n, now);
-    }
+    v.retain(|n| {
+        manual
+            || (!held(&sync.held, *n) && sync.tried.get(n).is_none_or(|t| now.saturating_sub(*t) >= SHARD_RETRY_MS))
+    });
     v
+}
+
+/// Whether shard `n` is held ([`Sync::held`]).
+fn held(bits: &[u64; 4], n: u8) -> bool {
+    bits[usize::from(n / 64)] >> (n % 64) & 1 == 1
+}
+
+/// Holds shard `n`, or lets it go.
+fn hold_bit(bits: &mut [u64; 4], n: u8, on: bool) {
+    let (w, b) = (usize::from(n / 64), 1u64 << (n % 64));
+    if on { bits[w] |= b } else { bits[w] &= !b }
+}
+
+/// Lifts the hold of every shard.
+fn unhold(sync: &mut Sync) {
+    sync.held = [0; 4];
+    sync.released = Vec::new();
 }
 
 /// A run, if one is due.
@@ -592,6 +640,7 @@ fn step<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &mut
         }
         let Some(n) = r.shards.pop() else { break };
         let Some(sha) = svc.store.manifest_shard(n) else { continue };
+        sync.tried.insert(n, now);
         let max = svc.store.map.scratch.size;
         let name = format!("shard-{n:02x}.cbor");
         #[cfg(feature = "host-storage")]
@@ -701,6 +750,9 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                                 info!("catalog: manifest {}.{} installed", m.catalog_date, m.catalog_serial);
                                 svc.manifest_installed(&m, before, now);
                             }
+                            // The mirror serves the release: the shards' turn again.
+                            sync.held = [0; 4];
+                            sync.released = Vec::new();
                         }
                         // The mirror lags behind a release a client installed.
                         Err(e) if e.contains("older than") => log::debug!("catalog: {e}"),
@@ -720,10 +772,13 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
             });
             match r {
                 Ok(bytes) => match svc.install_shard(hub, n, &bytes, None, now) {
-                    Ok(v) => info!(
-                        "catalog: shard {n:02x}: {}",
-                        v["definitions"].as_array().map_or(0, |a| a.len())
-                    ),
+                    Ok((v, complete)) => {
+                        info!("catalog: shard {n:02x}: {}", v["definitions"].as_array().map_or(0, |a| a.len()));
+                        // Everything stored: no retry limit.
+                        if complete {
+                            sync.tried.remove(&n);
+                        }
+                    }
                     Err(e) => run.error(format!("shard {n:02x}: {}", e.message)),
                 },
                 Err(e) if e.contains(DIFFERS) && !run.rechecked => {
@@ -738,6 +793,17 @@ fn on_msg<T: ZigbeeTransport>(sync: &mut Sync, svc: &mut CatalogService, hub: &m
                     // the installed manifest's after a check of the
                     // mirror's: the other shards wait for their next turn.
                     run.offline = true;
+                    for n in &run.shards {
+                        hold_bit(&mut sync.held, *n, true);
+                    }
+                    sync.held_until = now + SHARD_RETRY_MS;
+                    // The devices waiting for a definition now were this
+                    // run's: they do not take their shards out of the hold.
+                    for (d, _, _) in to_fetch(hub, &svc.store, manifest_version(&svc.store)) {
+                        if d.configure.held && !sync.released.contains(&d.id) {
+                            sync.released.push(d.id.clone());
+                        }
+                    }
                     run.error(format!("shard-{n:02x}.cbor: {e}"));
                 }
             }
@@ -800,6 +866,13 @@ fn save_progress(sync: &mut Sync, svc: &mut CatalogService) {
 /// Ends the run: the outcome, when to check next.
 fn finish(sync: &mut Sync, svc: &mut CatalogService, now: Millis) {
     let Some(run) = sync.run.take() else { return };
+    // Stopped (`catalog/abort`): the shards it had left wait too.
+    if run.cancelled {
+        for n in &run.shards {
+            hold_bit(&mut sync.held, *n, true);
+        }
+        sync.held_until = now + SHARD_RETRY_MS;
+    }
     // Dropping its end lets the thread return.
     sync.worker = None;
     sync.doing = None;
