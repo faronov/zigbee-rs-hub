@@ -1024,3 +1024,45 @@ fn the_keepalive_finds_a_restart_whose_frames_were_lost() {
     }
     coord.shutdown();
 }
+
+#[test]
+fn a_network_the_radio_reports_down_later_goes_down_and_up_again() {
+    let (sim, transport, clock) = Sim::new(SimConfig::default());
+    let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
+    let o = ZigateOptions {
+        watchdog: Some(hub_coord::watchdog::WatchdogConfig {
+            probe_every: Duration::from_millis(300),
+            grace: Duration::ZERO,
+            ..Default::default()
+        }),
+        ..opts()
+    };
+    let (coord, _) =
+        ZigateCoordinator::start(transport, clock, o, BackendConfig::default(), q.clone()).unwrap();
+    let t = Instant::now();
+    let mut log = Vec::new();
+    let mut wait = |what: &str, f: &dyn Fn(&[CoordEvent]) -> bool| {
+        while !f(&log) {
+            q.drain(usize::MAX, |e| log.push(e));
+            assert!(t.elapsed() < T, "{what}: {log:#?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait("up", &|l| {
+        l.contains(&CoordEvent::NetworkState(NetChange::Up))
+    });
+    sim.ncp(|n| n.set_network_up(false));
+    wait("down", &|l| {
+        l.contains(&CoordEvent::NetworkState(NetChange::Down))
+    });
+    assert_eq!(coord.status().network_state, NetState::FormedDown);
+    sim.ncp(|n| n.set_network_up(true));
+    wait("up again", &|l| {
+        l.iter()
+            .filter(|e| **e == CoordEvent::NetworkState(NetChange::Up))
+            .count()
+            == 2
+    });
+    assert_eq!(coord.status().network_state, NetState::Up);
+    coord.shutdown();
+}

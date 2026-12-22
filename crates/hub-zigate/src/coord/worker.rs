@@ -36,6 +36,8 @@ pub const COMMAND_CAP: usize = 2048;
 /// is given up, [`RECONNECT_RETRY_MS`] apart.
 const RECONNECT_TRIES: u32 = 3;
 const RECONNECT_RETRY_MS: u64 = 1_000;
+/// A stored network down in a ready session is asked for this often.
+const DOWN_POLL_MS: u64 = 5_000;
 
 /// IEEE → short address entries kept for IEEE-addressed requests.
 const NWK_CACHE: usize = 256;
@@ -393,6 +395,8 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     link_check_at: u64,
     /// Reconnect checks that timed out in a row.
     link_timeouts: u32,
+    /// The next poll of a stored network that is down (ms).
+    down_poll_at: u64,
     /// The one reset of a silent radio is spent until a session comes up;
     /// further ones are the watchdog's, within its budget.
     silent_reset_spent: bool,
@@ -461,6 +465,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             link_seen: 0,
             link_check_at: 0,
             link_timeouts: 0,
+            down_poll_at: 0,
             silent_reset_spent: false,
             mode_suspect: false,
             busy: None,
@@ -1198,7 +1203,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 warn!("zigate: passthrough is off: the radio restarted unseen");
                 self.lost = true;
             }
-            Ok(_) => debug!("zigate: a stock data indication with passthrough on"),
+            Ok(s) => {
+                debug!("zigate: a stock data indication with passthrough on");
+                self.reconcile_network(&s);
+            }
             Err(e) if is_link_error(&e) => self.link_error(&e),
             // The watchdog's keepalive checks the mode too.
             Err(e) => debug!("zigate: checking the mode: {e}"),
@@ -1232,6 +1240,21 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
         self.dispatch(false);
         self.tick_permit();
+        self.poll_network_down();
+    }
+
+    /// A stored network down in a ready session is asked for every
+    /// [`DOWN_POLL_MS`]: the radio raises no frame when it comes up.
+    fn poll_network_down(&mut self) {
+        let now = self.now();
+        if self.net != NetState::FormedDown || now < self.down_poll_at {
+            return;
+        }
+        self.down_poll_at = now + DOWN_POLL_MS;
+        match self.net_state() {
+            Ok(ns) => self.reconcile_network(&ns),
+            Err(e) => self.link_error(&e),
+        }
     }
 
     /// Reads the UART only (the application is behind).
@@ -1397,15 +1420,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     timeout,
                 ) {
                     Ok(a) => {
+                        let ns = a.rsp.and_then(|f| HubNetState::decode(&f.data).ok());
                         // Passthrough off: the radio restarted and its
                         // restart frames were lost.
-                        let off = a
-                            .rsp
-                            .and_then(|f| HubNetState::decode(&f.data).ok())
-                            .is_some_and(|s| s.mode != mode::ALL);
+                        let off = ns.as_ref().is_some_and(|s| s.mode != mode::ALL);
                         if off && self.up {
                             warn!("zigate: passthrough is off: the radio restarted unseen");
                             self.lost = true;
+                        } else if let Some(ns) = ns.filter(|_| self.up) {
+                            self.reconcile_network(&ns);
                         }
                         true
                     }
@@ -1625,6 +1648,26 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// The network came up in the session (a formation): read again, the
     /// ownership reported.
+    /// A `HUB_NET_STATE` read in the session: a network the radio reports
+    /// down after it was up (a stack start it refused later) goes down,
+    /// and comes up again when it reports up.
+    pub(super) fn reconcile_network(&mut self, ns: &HubNetState) {
+        let state = self.node_state_of(ns);
+        match (self.net, state) {
+            (NetState::Up, node_state::DOWN) => {
+                warn!("zigate: the radio reports its network down");
+                self.net = NetState::FormedDown;
+                self.publish();
+                self.out.emit(CoordEvent::NetworkState(NetChange::Down));
+            }
+            (NetState::FormedDown, node_state::UP) => {
+                info!("zigate: the radio reports its network up again");
+                self.network_came_up();
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn network_came_up(&mut self) {
         match self.net_state().and_then(|ns| {
             self.take_network(&ns)?;

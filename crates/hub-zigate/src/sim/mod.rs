@@ -1237,6 +1237,12 @@ impl Ncp {
         self.manuf
     }
 
+    /// The stack reports its network up or down from now on (a start it
+    /// refused, or accepted again).
+    pub fn set_network_up(&mut self, up: bool) {
+        self.nwk_started = up;
+    }
+
     /// `f` changes every `OCB_LINK_KEY` answer from now on.
     pub fn tamper_link_key(&mut self, f: Option<fn(&mut OcbLinkKey)>) {
         self.tamper_link_key = f;
