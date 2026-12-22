@@ -3959,6 +3959,59 @@ fn the_network_and_its_devices_move_from_the_ezsp_ncp_to_the_zrhp_ncp() {
 /// Identify queued for it goes out at its next poll.
 #[test]
 fn a_sleepy_child_the_ezsp_ncp_did_not_list_keeps_polling_after_the_switch_to_zrhp() {
+    let (rig, sid, rx, zsim, answered) = sleepy_child_switched_to_zrhp();
+    answered.lock().unwrap().clear();
+    let c = call(&rig.app, sid, &rx, 4, json!({"type": "entities/command", "uid": format!("{SLEEPY_SENSOR_ID}:1:identify"), "command": "press"}));
+    assert_eq!(ok(&c)["status"], "queued", "{c}");
+    thread::sleep(Duration::from_millis(300));
+    assert!(!answered.lock().unwrap().iter().any(identify_to_sensor), "queued while it sleeps");
+    // At each poll the hub releases what waits for the sensor, one frame
+    // at a time (the next once the NCP confirmed the one before: at the
+    // next poll). The hub's read of the restored devices' unknown states,
+    // made once the restore loaded them, may have queued its temperature
+    // before the Identify: then the Identify goes out at the poll after.
+    let to_sensor = || answered.lock().unwrap().iter().filter(|r| r.dst == ApsDst::Nwk(SLEEPY_SENSOR_NWK)).count();
+    for poll in 1..=2 {
+        zsim.child_poll(SLEEPY_SENSOR_NWK);
+        // The poll's frame went to the NCP, which holds it for the next one.
+        wait(&format!("a frame released at poll {poll}"), || {
+            to_sensor() >= poll && zsim.with(|s| s.indirect.iter().any(|f| f.0 == SLEEPY_SENSOR_NWK))
+        });
+        if answered.lock().unwrap().iter().any(identify_to_sensor) {
+            break;
+        }
+    }
+    let sent: Vec<_> = answered.lock().unwrap().iter().map(|r| (r.cluster, r.payload.clone())).collect();
+    assert!(answered.lock().unwrap().iter().any(identify_to_sensor), "Identify delivered at its poll (or the next): {sent:x?}");
+    rig.finish();
+}
+
+/// After the switch to the zigbee-rs NCP the hub starts on records it
+/// cannot open yet (the empty NCP runs no network); the restore of the
+/// network kept before the switch opens and loads them once the hub has
+/// read the (then none) restored devices' unknown states. The restored
+/// sleepy sensor's temperature is read all the same, at its next poll, as
+/// after a restart.
+#[test]
+fn the_restored_states_are_read_after_the_switch_to_zrhp() {
+    let (rig, _sid, _rx, zsim, answered) = sleepy_child_switched_to_zrhp();
+    answered.lock().unwrap().clear();
+    let read = |r: &ApsRequest| {
+        r.dst == ApsDst::Nwk(SLEEPY_SENSOR_NWK) && r.cluster == 0x0402 && r.payload.get(2) == Some(&0x00)
+    };
+    wait("its temperature read at a poll", || {
+        zsim.child_poll(SLEEPY_SENSOR_NWK);
+        answered.lock().unwrap().iter().any(read)
+    });
+    rig.finish();
+}
+
+/// [`a_sleepy_child_the_ezsp_ncp_did_not_list_keeps_polling_after_the_switch_to_zrhp`]
+/// up to the switch: the sleepy sensor, interviewed on EZSP, restored onto
+/// the zigbee-rs NCP as its sleepy child, the registry loaded; asleep, it
+/// answers no identity re-read. The rig, the session, the NCP simulator
+/// and the requests the devices saw.
+fn sleepy_child_switched_to_zrhp() -> (Rig, u64, Receiver<String>, hub_ncp::sim::SimNcp, Arc<Mutex<Vec<ApsRequest>>>) {
     use hub_ezsp::ezsp::types::{ApsKeyMetadata, key_bitmask};
     const CHIP_EUI64: [u8; 8] = [0x5A, 0x51, 0, 0, 0, 0, 1, 2];
     let flash = SharedFlash::new();
@@ -4004,31 +4057,7 @@ fn a_sleepy_child_the_ezsp_ncp_did_not_list_keeps_polling_after_the_switch_to_zr
     assert_eq!(zsim.with(|s| s.sleepy.clone()), [(SLEEPY_SENSOR.to_le_bytes(), SLEEPY_SENSOR_NWK)], "restored as its sleepy child");
     wait("the restored network owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
     wait("the registry loaded", || devices_list(&rig.app, sid, &rx).len() == 1);
-    answered.lock().unwrap().clear();
-    let c = call(&rig.app, sid, &rx, 4, json!({"type": "entities/command", "uid": format!("{SLEEPY_SENSOR_ID}:1:identify"), "command": "press"}));
-    assert_eq!(ok(&c)["status"], "queued", "{c}");
-    thread::sleep(Duration::from_millis(300));
-    assert!(!answered.lock().unwrap().iter().any(identify_to_sensor), "queued while it sleeps");
-    // At each poll the hub releases what waits for the sensor, one frame
-    // at a time (the next once the NCP confirmed the one before: at the
-    // next poll). The hub's one-time read of the restored devices' unknown
-    // states may have queued its temperature before the Identify (whether
-    // it ran before the registry was loaded depends on timing): then the
-    // Identify goes out at the poll after.
-    let to_sensor = || answered.lock().unwrap().iter().filter(|r| r.dst == ApsDst::Nwk(SLEEPY_SENSOR_NWK)).count();
-    for poll in 1..=2 {
-        zsim.child_poll(SLEEPY_SENSOR_NWK);
-        // The poll's frame went to the NCP, which holds it for the next one.
-        wait(&format!("a frame released at poll {poll}"), || {
-            to_sensor() >= poll && zsim.with(|s| s.indirect.iter().any(|f| f.0 == SLEEPY_SENSOR_NWK))
-        });
-        if answered.lock().unwrap().iter().any(identify_to_sensor) {
-            break;
-        }
-    }
-    let sent: Vec<_> = answered.lock().unwrap().iter().map(|r| (r.cluster, r.payload.clone())).collect();
-    assert!(answered.lock().unwrap().iter().any(identify_to_sensor), "Identify delivered at its poll (or the next): {sent:x?}");
-    rig.finish();
+    (rig, sid, rx, zsim, answered)
 }
 
 /// `tx_power` of the NETWORK records of the simulated ZRHP NCP's last restore.
