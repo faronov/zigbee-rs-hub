@@ -1,8 +1,9 @@
 //! Catalog over a signed bank read in place (spec 9.1; feature `bank`): the
 //! hub memory-maps the active bank from `hubdata` and looks definitions up
 //! by the index keys of a fingerprint; only the block buffer, the inflater
-//! and the candidates' decoded definitions take heap (format 2 banks keep
-//! their string table in flash as well). The bank and the fetched
+//! and the chosen definition decoded take heap (format 2 banks keep their
+//! string table in flash as well): a resolution ranks the candidates from
+//! their heads, one at a time ([`Catalog::best`]). The bank and the fetched
 //! definitions are [`Held`] bytes: they stay as they are while read.
 //!
 //! Fetched definitions (9.2, 9.3) are a [`FetchedCatalog`]: standalone CBOR
@@ -17,18 +18,20 @@ use std::sync::Arc;
 use serde_json::Value as J;
 #[cfg(feature = "bank")]
 use zdef::bank::{BLOCK_MAX, Bank, BankError, IndexEntry, Inflate, Strings};
-use zdef::codec::{DecodeOptions, peek_summary};
+use zdef::codec::{DecodeOptions, decode_head, peek_summary};
 use zdef::matching::{Identity, lookup_hashes};
 
 use crate::fingerprint::Fingerprint;
 use crate::held::Held;
 use crate::model::{Definition, LayerSource};
-use crate::resolve::Catalog;
 #[cfg(feature = "bank")]
 use crate::resolve::DefSummary;
+use crate::resolve::{Catalog, best_match, missing_features, skip_unsupported};
 #[cfg(feature = "bank")]
 use crate::zdef_adapter::adapt;
-use crate::zdef_adapter::{zdef_fingerprint, zdef_gp_fingerprint};
+use crate::zdef_adapter::{
+    adapt_to_resolve, load_to_resolve, zdef_fingerprint, zdef_gp_fingerprint, zdef_score,
+};
 
 /// A JSON object from `{"key": expression, …}` through `Value::from`:
 /// much less code than `crate::json!`, which serializes every value
@@ -48,6 +51,143 @@ pub fn fingerprint_keys(fp: &Fingerprint) -> Vec<u64> {
         Some(g) => lookup_hashes(Identity::Gp(&zdef_gp_fingerprint(g))),
         None => lookup_hashes(Identity::Zigbee(&zdef_fingerprint(fp))),
     }
+}
+
+/// The features [`Definition::used_features`] finds in the entities and the
+/// sections [`decode_head`] skips.
+const UNREAD_FEATURES: &[&str] = &[
+    "expr-v1",
+    "tuya",
+    "gp",
+    "struct.zcl_tagged",
+    "codec.tuya_schedule_day",
+    "codec.tuya_schedule_week",
+    "codec.bcd_time",
+    "codec.hhmm",
+    "codec.ascii",
+    "codec.utf16be_hex",
+    "codec.bitmap_flags",
+];
+
+/// Where a matching definition is read from.
+enum At {
+    /// Held decoded (built in).
+    Held(Arc<Definition>),
+    #[cfg(feature = "bank")]
+    Bank(BankLocation),
+    /// Index in [`FetchedCatalog::defs`].
+    Fetched(usize),
+}
+
+/// The order of matching definitions (3.3): score, priority, source,
+/// revision.
+type Rank = (u32, i32, LayerSource, u32);
+
+/// A matching definition, known from its head ([`decode_head`]).
+struct Match {
+    rank: Rank,
+    at: At,
+    /// Needs a feature this hub lacks, or may (its head does not tell).
+    lacks: bool,
+}
+
+/// The [`Match`] of the definition `item`, `None` when it does not match
+/// `fp` or cannot be decoded.
+#[inline(never)]
+fn rank(
+    item: &[u8],
+    opts: &DecodeOptions<'_>,
+    source: LayerSource,
+    at: At,
+    fp: &Fingerprint,
+    features: &[&str],
+) -> Option<Match> {
+    let head = decode_head(item, opts).ok()?;
+    let score = zdef_score(&head, fp)?;
+    let d = adapt_to_resolve(head, source, None).ok()?;
+    Some(Match {
+        rank: (score, d.priority, source, d.revision),
+        at,
+        lacks: !heads_suffice(features) || !missing_features(&d, features).is_empty(),
+    })
+}
+
+/// The catalogs of a choice.
+struct Sources<'a> {
+    #[cfg(feature = "bank")]
+    bank: Option<&'a BankCatalog>,
+    fetched: Option<&'a FetchedCatalog>,
+}
+
+impl Sources<'_> {
+    /// The definition at `at` decoded to be resolved.
+    #[inline(never)]
+    fn load(&self, at: &At) -> Option<Arc<Definition>> {
+        let d = match at {
+            At::Held(d) => return Some(d.clone()),
+            #[cfg(feature = "bank")]
+            At::Bank(loc) => self.bank?.load_with(*loc, false).ok()?,
+            At::Fetched(i) => {
+                load_to_resolve(&self.fetched?.defs.get(*i)?.cbor, LayerSource::Fetched).ok()?
+            }
+        };
+        Some(Arc::new(d))
+    }
+}
+
+/// [`best_match`] over a bank's and the fetched definitions and `held`
+/// ones, decoding whole only the one chosen (the next best when it is
+/// corrupt) and those refused for a missing feature, one at a time.
+#[inline(never)]
+fn choose(
+    held: Vec<Arc<Definition>>,
+    sources: Sources<'_>,
+    fp: &Fingerprint,
+    features: &[&str],
+    skipped: &mut Vec<String>,
+) -> Option<(Arc<Definition>, u32)> {
+    let mut found: Vec<Match> = Vec::new();
+    if let Some((d, score)) = best_match(held, fp, features, skipped) {
+        found.push(Match {
+            rank: (score, d.priority, d.source, d.revision),
+            at: At::Held(d),
+            lacks: false,
+        });
+    }
+    #[cfg(feature = "bank")]
+    if let Some(b) = sources.bank {
+        b.matches(fp, features, &mut found);
+    }
+    if let Some(f) = sources.fetched {
+        f.matches(fp, features, &mut found);
+    }
+    // Named in the candidates' order, and only when it does decode.
+    found.retain(|m| {
+        !m.lacks
+            || sources
+                .load(&m.at)
+                .is_some_and(|d| !skip_unsupported(&d, features, skipped))
+    });
+    while !found.is_empty() {
+        // The first of equals.
+        let mut best = 0;
+        for i in 1..found.len() {
+            if found[i].rank > found[best].rank {
+                best = i;
+            }
+        }
+        let m = found.remove(best);
+        if let Some(d) = sources.load(&m.at) {
+            return Some((d, m.rank.0));
+        }
+    }
+    None
+}
+
+/// Whether the heads tell all that `features` decides: no feature they do
+/// not show is missing.
+fn heads_suffice(features: &[&str]) -> bool {
+    UNREAD_FEATURES.iter().all(|f| features.contains(f))
 }
 
 #[cfg(feature = "bank")]
@@ -134,6 +274,12 @@ impl BankCatalog {
 
     /// Decodes the definition in `(block, slot)`.
     pub fn load_at(&self, loc: BankLocation) -> Result<Definition, String> {
+        self.load_with(loc, true)
+    }
+
+    /// [`Self::load_at`]; without `keep` only to be resolved
+    /// ([`adapt_to_resolve`]).
+    fn load_with(&self, loc: BankLocation, keep: bool) -> Result<Definition, String> {
         let e = IndexEntry {
             key_hash: 0,
             block: loc.block,
@@ -153,6 +299,7 @@ impl BankCatalog {
             .encode()
             .ok()
             .map(|b| zdef::ContentHash::of(&b).to_string());
+        let adapt = if keep { adapt } else { adapt_to_resolve };
         let mut d = adapt(zd, LayerSource::Catalog, hash).map_err(|e| e.0)?;
         d.source = LayerSource::Catalog;
         Ok(d)
@@ -214,6 +361,43 @@ impl BankCatalog {
         seen.into_iter()
             .map(|(block, slot)| BankLocation { block, slot })
             .collect()
+    }
+
+    /// The definitions that match `fp`, in the order of
+    /// [`Catalog::candidates`]; each block is inflated once.
+    fn matches(&self, fp: &Fingerprint, features: &[&str], out: &mut Vec<Match>) {
+        let locs = self.locations(fp);
+        if locs.is_empty() {
+            return;
+        }
+        let opts = DecodeOptions {
+            strings: Some(&self.strings),
+        };
+        let Work {
+            mut inflate,
+            mut buf,
+        } = self.work();
+        let mut block = None;
+        for loc in locs {
+            if block.map(|(b, _)| b) != Some(loc.block) {
+                let n = self
+                    .bank
+                    .inflate_block(inflate.as_mut(), loc.block, &mut buf)
+                    .unwrap_or(0);
+                block = Some((loc.block, n));
+            }
+            let n = block.map_or(0, |(_, n)| n);
+            if let Ok(item) = zdef::bank::block_slot(&buf[..n], loc.slot) {
+                out.extend(rank(
+                    item,
+                    &opts,
+                    LayerSource::Catalog,
+                    At::Bank(loc),
+                    fp,
+                    features,
+                ));
+            }
+        }
     }
 
     /// Definition `id` as a device of `fp` finds it: its standalone CBOR
@@ -281,6 +465,19 @@ impl Catalog for BankCatalog {
             .filter_map(|loc| self.load_at(loc).ok())
             .map(Arc::new)
             .collect()
+    }
+
+    fn best(
+        &self,
+        fp: &Fingerprint,
+        features: &[&str],
+        skipped: &mut Vec<String>,
+    ) -> Option<(Arc<Definition>, u32)> {
+        let sources = Sources {
+            bank: Some(self),
+            fetched: None,
+        };
+        choose(Vec::new(), sources, fp, features, skipped)
     }
 
     fn get(&self, id: &str) -> Option<Arc<Definition>> {
@@ -382,6 +579,37 @@ impl FetchedCatalog {
             .collect()
     }
 
+    /// The records a device of `fp` finds.
+    fn hits(&self, fp: &Fingerprint) -> Vec<&Fetched> {
+        let keys = fingerprint_keys(fp);
+        // Matching first: a superseding record has the keys of the one it
+        // supersedes, so it matches as well.
+        let hits = self
+            .defs
+            .iter()
+            .filter(|f| f.keys.iter().any(|k| keys.contains(k)))
+            .collect();
+        Self::current(hits)
+    }
+
+    /// The definitions that match `fp`, in the order of
+    /// [`Catalog::candidates`].
+    fn matches(&self, fp: &Fingerprint, features: &[&str], out: &mut Vec<Match>) {
+        for f in self.hits(fp) {
+            let Some(i) = self.defs.iter().position(|x| std::ptr::eq(x, f)) else {
+                continue;
+            };
+            out.extend(rank(
+                &f.cbor,
+                &DecodeOptions::default(),
+                LayerSource::Fetched,
+                At::Fetched(i),
+                fp,
+                features,
+            ));
+        }
+    }
+
     fn load(f: &Fetched) -> Option<Definition> {
         let mut d = crate::zdef_adapter::load_cbor(&f.cbor, LayerSource::Fetched).ok()?;
         d.source = LayerSource::Fetched;
@@ -399,19 +627,25 @@ impl FetchedCatalog {
 
 impl Catalog for FetchedCatalog {
     fn candidates(&self, fp: &Fingerprint) -> Vec<Arc<Definition>> {
-        let keys = fingerprint_keys(fp);
-        // Matching first: a superseding record has the keys of the one it
-        // supersedes, so it matches as well.
-        let hits = self
-            .defs
-            .iter()
-            .filter(|f| f.keys.iter().any(|k| keys.contains(k)))
-            .collect();
-        Self::current(hits)
+        self.hits(fp)
             .into_iter()
             .filter_map(Self::load)
             .map(Arc::new)
             .collect()
+    }
+
+    fn best(
+        &self,
+        fp: &Fingerprint,
+        features: &[&str],
+        skipped: &mut Vec<String>,
+    ) -> Option<(Arc<Definition>, u32)> {
+        let sources = Sources {
+            #[cfg(feature = "bank")]
+            bank: None,
+            fetched: Some(self),
+        };
+        choose(Vec::new(), sources, fp, features, skipped)
     }
 
     fn get(&self, id: &str) -> Option<Arc<Definition>> {
@@ -455,6 +689,20 @@ impl Catalog for StoreCatalog {
         }
         v.extend(self.fetched.candidates(fp));
         v
+    }
+
+    fn best(
+        &self,
+        fp: &Fingerprint,
+        features: &[&str],
+        skipped: &mut Vec<String>,
+    ) -> Option<(Arc<Definition>, u32)> {
+        let sources = Sources {
+            #[cfg(feature = "bank")]
+            bank: self.bank.as_ref(),
+            fetched: Some(&self.fetched),
+        };
+        choose(self.builtin.candidates(fp), sources, fp, features, skipped)
     }
 
     fn get(&self, id: &str) -> Option<Arc<Definition>> {

@@ -48,7 +48,7 @@
 # The calls through trait objects and function pointers the disassembly
 # does not show are added as edges (tools/stack-edges.txt): the API's
 # requests to the catalog service, the catalog's lookups in a resolution
-# (they decode the definitions found, as the devices are resolved again
+# (they decode the definition chosen, as the devices are resolved again
 # after a catalog commit: 0.6.0's crash path), the HTTP server's handlers.
 # The application thread and the workers keep 4 KiB besides the interrupt
 # frame, the coprocessor area and the canary for the other calls through

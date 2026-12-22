@@ -1290,7 +1290,8 @@ pub struct Definition {
     pub vendor: String,
     /// `model`.
     pub model: String,
-    /// Match clauses (empty for fragments).
+    /// Match clauses (empty for fragments, and in a definition adapted
+    /// only to be resolved: its [`zdef`](Self::zdef) has them).
     pub matches: Vec<MatchClause>,
     /// White labels.
     pub white_label: Vec<WhiteLabel>,
@@ -1324,8 +1325,9 @@ pub struct Definition {
     pub source: LayerSource,
     /// SHA-256 of the standalone CBOR (8.6), hex; set by the store.
     pub content_hash: Option<String>,
-    /// The `zdef` definition this was adapted from (matching, VM
-    /// constants).
+    /// The `zdef` definition this was adapted from (matching, its CBOR);
+    /// only its match clauses and extension keys in a definition adapted
+    /// to be resolved (`zdef_adapter::adapt_to_resolve`).
     pub zdef: Option<std::sync::Arc<zdef::Definition>>,
 }
 
@@ -1420,7 +1422,12 @@ impl Definition {
         if self.tuya.is_some() {
             add("tuya");
         }
-        if self.gp.is_some() || self.matches.iter().any(|m| m.gp.is_some()) {
+        let gp_match = self.matches.iter().any(|m| m.gp.is_some())
+            || self
+                .zdef
+                .as_ref()
+                .is_some_and(|z| z.match_.iter().any(|m| m.gp.is_some()));
+        if self.gp.is_some() || gp_match {
             add("gp");
         }
         for t in &self.templates {

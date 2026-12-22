@@ -87,6 +87,7 @@ pub fn peek_summary(bytes: &[u8], opts: &DecodeOptions<'_>) -> Result<Summary, D
         consts: &[],
         names: Vec::new(),
         in_part: false,
+        head: false,
     };
     let mut out = Summary::default();
     let mut k = d.keys()?;
@@ -105,6 +106,27 @@ pub fn peek_summary(bytes: &[u8], opts: &DecodeOptions<'_>) -> Result<Summary, D
         }
     }
     Ok(out)
+}
+
+/// Decodes what choosing between definitions needs (spec 3.3) and skips the
+/// rest: `id`, `revision`, `model`, the match clauses, `requires`,
+/// `priority`, and what the vendor templates' own requirements depend on
+/// (`templates`, `device`, `endpoints`). Whatever fails here fails
+/// [`decode_with`] too; the reverse does not hold (the entities are not
+/// read).
+#[inline(never)]
+pub fn decode_head(bytes: &[u8], opts: &DecodeOptions<'_>) -> Result<Definition, DecodeError> {
+    let mut d = D {
+        r: Reader::new(bytes),
+        strings: opts.strings,
+        consts: &[],
+        names: Vec::new(),
+        in_part: false,
+        head: true,
+    };
+    let def = d.top()?;
+    d.r.finish()?;
+    Ok(def)
 }
 
 /// Decodes a standalone definition or fragment.
@@ -145,6 +167,8 @@ struct D<'a, 't, 'c> {
     /// [`D::entity`] (some 1.5 KB of frame on the ESP32) recurses one
     /// level at most.
     in_part: bool,
+    /// Only what [`decode_head`] reads.
+    head: bool,
 }
 
 /// Sets a field read once (map keys are strictly ascending, so the slot is
@@ -180,6 +204,7 @@ pub fn decode_with(bytes: &[u8], opts: &DecodeOptions<'_>) -> Result<Definition,
             consts: &[],
             names: Vec::new(),
             in_part: false,
+            head: false,
         };
         let mut found = Vec::new();
         let mut k = d.keys()?;
@@ -199,9 +224,11 @@ pub fn decode_with(bytes: &[u8], opts: &DecodeOptions<'_>) -> Result<Definition,
         consts: &consts,
         names: Vec::new(),
         in_part: false,
+        head: false,
     };
-    let def = d.top(&consts)?;
+    let mut def = d.top()?;
     d.r.finish()?;
+    def.consts = consts;
     Ok(def)
 }
 
@@ -1263,7 +1290,7 @@ impl D<'_, '_, '_> {
         })
     }
 
-    fn top(&mut self, consts: &[Const]) -> DR<Definition> {
+    fn top(&mut self) -> DR<Definition> {
         let mut def = Definition::new(Kind::Definition);
         let mut have_kind = false;
         let mut k = self.keys()?;
@@ -1286,6 +1313,9 @@ impl D<'_, '_, '_> {
                         return err(at, DecodeErrorKind::UnsupportedMajor(m));
                     }
                 }
+                3 | 5 | 7 | 10 | 12..=16 | 18 | 19 | 23 | 31 if self.head => {
+                    self.r.skip()?;
+                }
                 1 => set(&mut def.id, self.text()?),
                 2 => set(&mut def.revision, self.u32_()?),
                 3 => set(&mut def.vendor, self.text()?),
@@ -1297,14 +1327,17 @@ impl D<'_, '_, '_> {
                         let c = self.clause()?;
                         def.match_.push(c);
                     }
-                    self.names = def.match_names().into_iter().map(String::from).collect();
                 }
                 7 => {
+                    // Copied for the white labels only, and not kept while
+                    // the entities are read.
+                    self.names = def.match_names().into_iter().map(String::from).collect();
                     let n = self.r.array()?;
                     for _ in 0..n {
                         let w = self.white_label()?;
                         def.white_label.push(w);
                     }
+                    self.names = Vec::new();
                 }
                 8 => put(&mut def.requires, self.u16s()?),
                 9 => set(&mut def.device, self.device()?),
@@ -1342,9 +1375,9 @@ impl D<'_, '_, '_> {
                         def.ignore.push(r);
                     }
                 }
+                // Read first ([`decode_with`]).
                 17 => {
                     self.r.skip()?;
-                    def.consts = consts.to_vec();
                 }
                 18 => set(&mut def.source, self.text()?),
                 19 => set(&mut def.mfr, self.u16_()?),
@@ -1361,6 +1394,7 @@ impl D<'_, '_, '_> {
                     self.code(SelfDescription::from_code, "self_description")?,
                 ),
                 31 => set(&mut def.x_wasm, self.r.skip()?.to_vec()),
+                _ if self.head => self.other(key, "top")?,
                 _ => self.keep(key, &mut def.ext, "top")?,
             }
         }
