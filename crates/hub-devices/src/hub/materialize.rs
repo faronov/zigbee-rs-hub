@@ -309,6 +309,10 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// says so with `pushed: true` for local automations (`reported`
     /// triggers); the API drops it.
     pub(crate) fn publish(&mut self, uid: &str, pushed: bool) {
+        // Nor do the groups count as told of it.
+        if self.quiet {
+            return;
+        }
         let Some((d, e)) = self.entity(uid) else {
             return;
         };

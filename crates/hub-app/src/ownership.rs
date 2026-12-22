@@ -128,6 +128,8 @@ impl Runner {
     /// devices are in, their last values; then the rules and the OTA
     /// device states. Loaded ones are not read again. How many devices.
     pub(super) fn load_network(&mut self, now: Millis) -> usize {
+        // Many devices at once: their events go out in batches.
+        let held = self.engine.hold_events(true);
         let n = if self.registry.loaded { 0 } else { self.registry.load_network(&*self.records, &mut self.engine, now) };
         // Devices loaded after the start (a restore, an adoption) get the
         // read of their unknown states too, even if it was made before.
@@ -158,6 +160,7 @@ impl Runner {
         self.with_automations(|a, w, _| a.prime(w));
         let known: Vec<(u64, u16)> = self.engine.devices().filter_map(|d| Some((d.ieee()?, d.nwk()?))).collect();
         self.engine.transport.nwk.extend(known);
+        self.engine.hold_events(held);
         n
     }
 

@@ -276,7 +276,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                 && d.name.is_some()
             {
                 dev.user_name = d.name.clone();
+                let held = self.hold_device(&id, false);
                 self.emit(HubEvent::DeviceUpdated(id));
+                self.held_done(held);
             }
             return Ok(action);
         }

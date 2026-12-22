@@ -128,26 +128,28 @@ impl Runner {
     /// would have been refused (`low_memory`), and the event `join_closed`
     /// (topic `network`) says why. Opening checks the heap once; devices
     /// that join during the window are checked here. Devices restored at
-    /// boot or imported are bounded by the device limit only.
-    pub(super) fn guard_joining(&mut self, events: &[hub_devices::hub::HubEvent], now: Millis) {
+    /// boot or imported are bounded by the device limit only. Whether it
+    /// closed joining.
+    pub(super) fn guard_joining(&mut self, events: &[hub_devices::hub::HubEvent], now: Millis) -> bool {
         let Some(min) = self.cfg.join_min_free else {
-            return;
+            return false;
         };
         if self.engine.transport.permit_join_s() == 0
             || !events.iter().any(|e| matches!(e, hub_devices::hub::HubEvent::DeviceAdded(_)))
         {
-            return;
+            return false;
         }
         let Some((free, _)) = self.cfg.platform.as_ref().and_then(|p| p.heap()) else {
-            return;
+            return false;
         };
         if free >= min {
-            return;
+            return false;
         }
         warn!("app: {free} B of internal RAM free, below {min} B: joining closed");
         let _ = self.engine.permit_join(0, None, false, false, now);
         let text = format!("{{\"topic\":\"join_closed\",\"reason\":\"low_memory\",\"free\":{free},\"min\":{min}}}");
         self.engine.app_event_text("network", text);
+        true
     }
 
     /// The devices and groups of a migration (`network/import`): into the
@@ -159,6 +161,8 @@ impl Runner {
         // unverified) opened them: their stored devices load first, so
         // that the imported ones replace or keep them, and not the other
         // way round at the next tick.
+        // The events of all go out in batches, once the import is complete.
+        let held = self.engine.hold_events(true);
         self.check_registry(now);
         let mut a = crate::migrate::Applied::default();
         for d in &b.devices {
@@ -196,6 +200,7 @@ impl Runner {
         let open = kv::with(&*self.records, |s| s.gate()) == hub_store::Gate::Open;
         a.stored = self.registry.loaded && open && self.registry.errors == errors;
         a.pending = self.engine.imported_pending();
+        self.engine.hold_events(held);
         info!(
             "app: imported {} new, {} replaced, {} kept, {} failed, {} removed, {} groups (stored {})",
             a.counts.new, a.counts.replace, a.counts.keep, a.failed, a.removed, a.groups, a.stored

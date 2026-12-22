@@ -548,7 +548,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         });
     }
 
-    fn group_event(&mut self, id: u16) {
+    pub(super) fn group_event(&mut self, id: u16) {
         self.zg.dirty = true;
         match self.zg.get(id) {
             Some(g) => {
@@ -752,7 +752,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Rebuilds group `id`'s entities when members, scenes or the members'
     /// entities changed; emits the device and entity events.
-    fn zg_sync(&mut self, id: u16) {
+    pub(super) fn zg_sync(&mut self, id: u16) {
         let Some(g) = self.zg.get(id).filter(|g| !g.deleting) else {
             let old = self.zg.get_mut(id).and_then(|g| g.ents.take());
             self.zg_entities_removed(id, old);
@@ -2220,7 +2220,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             let g = group_from(&v).ok_or("not a group")?;
             let id = g.id;
             self.zg.insert(g);
-            self.zg_sync(id);
+            self.group_imported(id, false);
         } else if let Some(d) = key.strip_prefix(BIND_KEY) {
             let entries = |k: &str| -> Vec<(BindEntry, &J)> {
                 v[k].as_array()
@@ -2309,8 +2309,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
             };
             changed += 1;
-            self.zg_sync(id);
-            self.group_event(id);
+            self.group_imported(id, true);
             if join {
                 self.hub_membership(id, true, GroupTail::None, None, now);
             }

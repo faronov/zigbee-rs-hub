@@ -6,6 +6,7 @@
 use super::*;
 use crate::device::InterviewStep;
 use crate::hub::import::*;
+use crate::json;
 use crate::testutil::sim::{Sim, SimDevice};
 use crate::transport::{ApsRequest, Sent};
 use crate::zcl::{TypedValue, ZclType, ZclValue};
@@ -601,4 +602,116 @@ fn imported_groups_join_the_hubs_without_device_traffic() {
     let renamed = [serde_json::json!({"id": 0x1001, "name": "Other", "members": []})];
     assert_eq!(hub.zg_merge_groups(&renamed, T0 + 2), 0);
     assert_eq!(hub.zg.groups[0].name, "Living room");
+}
+
+/// The stored devices load and a migration's follow in one call (an import
+/// that opens the records): held back, the events are the same ones, in
+/// the same order, a few at a time.
+#[test]
+fn held_events_of_a_load_are_the_same_in_batches() {
+    const N: u16 = 33;
+    let at = |i: u16| (PLUG + u64::from(i), 0x5A01 + i);
+    let gone = "zb:00158d0001a2b3c4";
+    let sources: Vec<ImportedDevice> = (0..N).map(|i| imported(&plug(at(i).0, at(i).1))).collect();
+    let stored: Vec<_> = {
+        let mut hub = hub_with(&[]);
+        for d in &sources {
+            hub.import_device(d, IMPORT_VERIFY, T0).unwrap();
+        }
+        let ids: Vec<String> = hub.devices().map(|d| d.id.clone()).collect();
+        ids.iter()
+            .map(|i| hub.snapshot_device(i).unwrap())
+            .collect()
+    };
+    let group = json!({"id": 7, "name": "Desk", "members": [
+        {"device": "zb:5a52530000000001", "ep": 1}, {"device": "zb:5a52530000000002", "ep": 1}], "scenes": []});
+    let load = |held: bool| {
+        let mut hub = hub_with(&[]);
+        // Known before: a device the load removes, one it replaces with
+        // another entity.
+        hub.import_device(&imported(&sensor()), IMPORT_VERIFY, T0)
+            .unwrap();
+        let mut other = sources[3].clone();
+        other.fp.endpoints[0].in_clusters = vec![0, 3, 0x0402];
+        hub.import_device(&other, IMPORT_VERIFY, T0).unwrap();
+        hub.drain_events();
+        // A client of every topic: what it is sent.
+        let mut api = crate::api::ApiServer::new("hub", "secret");
+        api.connect_as(1);
+        let topics = ["devices", "entities", "groups", "network"];
+        for m in [
+            json!({"type": "auth", "token": "secret"}),
+            json!({"id": 1, "type": "subscribe", "topics": topics}),
+        ] {
+            api.handle_text(&mut hub, 1, &m.to_string(), T0);
+        }
+        hub.network_event(json!({"topic": "before"}));
+        hub.hold_events(held);
+        for s in &stored {
+            hub.restore_device(s.clone(), None, T0).unwrap();
+        }
+        hub.forget_device(gone);
+        hub.zg_merge_groups(std::slice::from_ref(&group), T0);
+        hub.hold_events(false);
+        hub.network_event(json!({"topic": "after"}));
+        let (mut out, mut most) = (Vec::new(), 0);
+        loop {
+            let more = hub.release_events(16);
+            let events = hub.drain_events();
+            most = most.max(events.len());
+            out.extend(api.pump_events(&mut hub, events));
+            if !more {
+                break;
+            }
+        }
+        (out, most)
+    };
+    let (at_once, all) = load(false);
+    let (batches, most) = load(true);
+    assert!(all > 33 * 5, "{all} events");
+    assert!(most < 32, "{most} events at once");
+    assert!(at_once.len() > 33 * 5, "{} frames", at_once.len());
+    assert_eq!(batches, at_once);
+}
+
+/// A device whose events are still held is removed: nothing says it is
+/// there afterwards.
+#[test]
+fn a_device_removed_before_its_held_events_go_is_not_announced() {
+    let mut hub = hub_with(&[]);
+    hub.hold_events(true);
+    for i in 0..4 {
+        hub.import_device(
+            &imported(&plug(PLUG + i, 0x5A01 + i as u16)),
+            IMPORT_VERIFY,
+            T0,
+        )
+        .unwrap();
+    }
+    hub.hold_events(false);
+    assert!(hub.release_events(1));
+    hub.drain_events();
+    let last = "zb:5a52530000000004";
+    hub.forget_device(last);
+    let mut events = Vec::new();
+    while hub.release_events(1) {
+        events.extend(hub.drain_events());
+    }
+    events.extend(hub.drain_events());
+    let of_last: Vec<bool> = events
+        .iter()
+        .filter_map(|e| match e {
+            HubEvent::EntityRemoved(uid) if uid.starts_with(last) => Some(true),
+            HubEvent::DeviceRemoved(id) if id == last => Some(true),
+            HubEvent::EntityAdded(uid) | HubEvent::EntityUpdated(uid) if uid.starts_with(last) => {
+                Some(false)
+            }
+            HubEvent::DeviceAdded(id) | HubEvent::DeviceUpdated(id) if id == last => Some(false),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        of_last.len() > 1 && of_last.iter().all(|gone| *gone),
+        "{of_last:?}"
+    );
 }

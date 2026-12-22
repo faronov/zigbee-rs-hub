@@ -187,6 +187,11 @@ pub(crate) fn result(id: u64, r: Result<serde_json::Value, hub_devices::hub::Api
     })
 }
 
+/// Events handed out together after an input: the events of devices loaded
+/// at once are queued, and the clients' frames made, this many at a time
+/// (a device's own are not split).
+const EVENT_BATCH: usize = 16;
+
 /// Period of [`SessionSink::keepalive`].
 pub const KEEPALIVE_S: u64 = 30;
 
@@ -1231,20 +1236,33 @@ impl Runner {
         // Automations act on the events; what their commands change follows
         // in the next round (a few rounds here, the rest at the next input
         // or tick).
-        for _ in 0..4 {
+        let (mut rounds, mut closed) = (0, false);
+        while rounds < 4 {
             self.engine.end_refused();
+            // Devices loaded together come a few at a time, all of them
+            // before the next input.
+            let more = self.engine.release_events(EVENT_BATCH);
             let events = self.engine.drain_events();
             if events.is_empty() {
                 break;
             }
+            rounds += u32::from(!more);
             self.registry.note(&events, now);
             self.note_added(&events);
             self.mfr_events(&events, now);
-            self.guard_joining(&events, now);
+            closed = closed || self.guard_joining(&events, now);
             self.last.note(&events, &self.engine);
             self.with_automations(|a, w, clk| a.observe(&events, w, clk));
-            for (sid, frame) in self.api.pump_events(&mut self.engine, events) {
-                self.send_owned(sid, frame);
+            // Each batch's frames are sent before the next one's are made.
+            let mut events = events.into_iter();
+            loop {
+                let batch: Vec<_> = events.by_ref().take(EVENT_BATCH).collect();
+                if batch.is_empty() {
+                    break;
+                }
+                for (sid, frame) in self.api.pump_events(&mut self.engine, batch) {
+                    self.send_owned(sid, frame);
+                }
             }
         }
         // The refusals of the last round's commands: their events go out

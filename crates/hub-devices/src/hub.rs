@@ -45,6 +45,7 @@ pub mod ace;
 mod availability;
 pub(crate) mod control;
 mod dispatch;
+mod hold;
 pub(crate) mod ikea;
 pub mod import;
 mod interview;
@@ -609,6 +610,9 @@ pub struct Hub<T: ZigbeeTransport> {
     pub(crate) events: Vec<HubEvent>,
     /// [`Self::set_quiet`].
     quiet: bool,
+    /// [`Self::hold_events`].
+    hold: bool,
+    held: Option<Box<hold::Held>>,
     /// The most events queued at once.
     #[cfg(any(test, feature = "sim"))]
     events_peak: usize,
@@ -832,6 +836,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             next_ticket: 1,
             events: Vec::new(),
             quiet: false,
+            hold: false,
+            held: None,
             #[cfg(any(test, feature = "sim"))]
             events_peak: 0,
             schema_decoder: None,
@@ -1195,6 +1201,10 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// traffic (a removed device; the hub's records of a network cleared).
     pub fn forget_device(&mut self, id: &str) {
         self.removal_gone(id);
+        let held = self.hold_device(id, false);
+        if !held {
+            self.unhold_device(id);
+        }
         self.awaiting_auth.retain(|(x, _)| x != id);
         if let Some(d) = self.devices.remove(id) {
             for e in &d.entities {
@@ -1207,6 +1217,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.defs.purge();
         self.purge_schemas();
         self.emit(HubEvent::DeviceRemoved(id.to_string()));
+        self.held_done(held);
     }
 
     /// Distinct entity definitions the devices' entities share.

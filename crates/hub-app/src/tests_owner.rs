@@ -21,7 +21,7 @@ use serde_json::{Value as J, json};
 use crate::backend::Report;
 use crate::{App, Backend, Records};
 use crate::baseline;
-use crate::tests::{T, call, cfg, form, ok, rig, rig_with, session};
+use crate::tests::{T, call, cfg, form, ok, plug, rig, rig_with, session};
 use crate::tests_baseline::SharedMem;
 
 const KV_PUT: u8 = 0x20;
@@ -282,6 +282,55 @@ fn adopt_keeps_the_devices_imported_meanwhile_and_their_last_values() {
     assert!(after.contains_key(&st), "{after:?}");
     let values = |b: &[u8]| crate::laststate::decode(b).unwrap()["e"].clone();
     assert_eq!(values(&after[&st]), values(&stored_st));
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// Adopting the records of many devices: the event queue stays short, and
+/// a client gets every device with its entities and their states, in the
+/// records' order, after the answer.
+#[test]
+fn adopting_many_devices_keeps_the_event_queue_short() {
+    use hub_devices::{Hub, HubConfig, resolve::MemoryCatalog, transport::MockTransport};
+    const N: u16 = 33;
+    let mem = foreign();
+    let mut store = Store::open(Box::new(mem.clone())).unwrap();
+    let mut e = Hub::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
+    let mut uid = String::new();
+    for i in 0..N {
+        let d = plug(i);
+        e.import_device(&d, hub_devices::hub::import::IMPORT_VERIFY, 0).unwrap();
+        let id = hub_devices::hub::zigbee_id(d.ieee);
+        store.kv_put(&format!("dev/{id}"), &crate::registry::encode(&e.snapshot_device(&id).unwrap())).unwrap();
+        uid = format!("{id}:1:switch");
+    }
+    let last = uid.trim_end_matches(":1:switch").to_string();
+    store.kv_put(&format!("st/{last}"), json!({"e": {"1:switch": {"v": true, "c": 1, "r": 1}}}).to_string().as_bytes()).unwrap();
+    let r = rig(store);
+    let app = App::start(r.ncp.clone(), cfg());
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    ok(&call(&app, sid, &rx, 1, json!({"type": "subscribe", "topics": ["devices", "entities", "network"]})));
+    let mut frames = frames_until(&app, sid, &rx, 2, json!({"type": "network/registry/adopt", "confirm": true}));
+    assert!(ok(frames.last().unwrap())["restored"].as_u64() >= Some(u64::from(N)));
+    assert!(!frames.iter().any(|f| f["event"]["topic"] == "device_added"), "the answer first");
+    frames.extend(frames_until(&app, sid, &rx, 3, json!({"type": "devices/list"})));
+    let of = |topic: &str| -> Vec<&J> { frames.iter().map(|f| &f["event"]).filter(|e| e["topic"] == topic).collect() };
+    let added: Vec<&str> = of("device_added").iter().filter_map(|e| e["device"]["id"].as_str()).collect();
+    let listed: Vec<&str> = ok(frames.last().unwrap()).as_array().unwrap().iter().filter_map(|d| d["id"].as_str()).collect();
+    assert_eq!(added, listed);
+    assert!(added.len() >= usize::from(N));
+    let entities = of("entity_added");
+    assert!(entities.len() >= 2 * usize::from(N), "{}", entities.len());
+    assert_eq!(of("entity_state").len(), entities.len());
+    let state = of("entity_state").into_iter().find(|e| e["uid"] == *uid).cloned();
+    assert_eq!(state.unwrap()["state"], true, "the kept value, as the entity has it");
+    let topics: Vec<&str> = frames.iter().filter_map(|f| f["event"]["topic"].as_str()).collect();
+    let at = |t: &str| topics.iter().rposition(|x| *x == t).unwrap();
+    assert!(at("network_updated") > at("entity_state"), "after the devices");
+    let peak = app.status().events_peak;
+    assert!(peak < 48, "{peak} events queued at once");
     app.shutdown();
     r.ncp.shutdown();
     r.sim.stop();

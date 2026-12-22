@@ -1253,3 +1253,87 @@ fn an_import_over_another_network_drops_its_ncp_imported_devices() {
     assert!(r.ncp.with_store(|s| s.kv_get(&format!("dev/{PLUG_ID}"))).is_some());
     app.shutdown();
 }
+
+/// A client that takes `room` frames and then falls behind.
+struct Behind {
+    room: usize,
+    closed: Arc<AtomicBool>,
+}
+
+impl crate::SessionSink for Behind {
+    fn send(&mut self, _: &str) -> bool {
+        self.room = self.room.saturating_sub(1);
+        self.room > 0
+    }
+    fn close(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Many devices in one import: the event queue stays short, a client gets
+/// every device in the document's order, one that falls behind is closed
+/// as ever, and the devices are stored.
+#[test]
+fn importing_many_devices_keeps_the_event_queue_short() {
+    const N: u64 = 33;
+    let rig = Rig::new(Kind::Zrhp, true);
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let mut doc = document(sim_ieee(Kind::Zrhp));
+    let ids: Vec<String> = (0..N).rev().map(|i| format!("5a525300000001{i:02x}")).collect();
+    doc["devices"] = ids
+        .iter()
+        .enumerate()
+        .map(|(i, ieee)| {
+            let mut d = plug_entry();
+            d["ieee"] = format!("0x{ieee}").into();
+            d["nwk"] = (0x2000 + i).into();
+            d["endpoints"][0]["in"] = json!([0, 3, 6, 0x0702, 0x0B04]);
+            d
+        })
+        .collect();
+    let member = |i: usize| json!({"ieee": ids[i], "ep": 1});
+    doc["groups"] = json!([{"id": 4097, "name": "Desk", "members": [member(0), member(32)]}]);
+    ok(&call(&rig.app, sid, &rx, 1, json!({"type": "subscribe", "topics": ["devices", "entities", "groups"]})));
+    let closed = Arc::new(AtomicBool::new(false));
+    let slow = rig.app.connect(Box::new(Behind { room: 20, closed: closed.clone() })).unwrap();
+    rig.app.text(slow, json!({"type": "auth", "token": "secret"}).to_string());
+    rig.app.text(slow, json!({"id": 1, "type": "subscribe", "topics": ["devices", "entities"]}).to_string());
+
+    rig.app.text(sid, json!({"id": 2, "type": "network/import", "document": doc, "force": true, "confirm": true}).to_string());
+    let mut events: Vec<J> = Vec::new();
+    let res = loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(T * 3).unwrap()).unwrap();
+        match f["type"].as_str() {
+            Some("result") if f["id"] == 2 => break ok(&f).clone(),
+            _ => events.push(f["event"].clone()),
+        }
+    };
+    assert_eq!((res["devices"]["new"].as_u64(), res["stored"].as_bool()), (Some(N), Some(true)), "{res}");
+    // The rest of them, up to the answer of a request after the import.
+    rig.app.text(sid, json!({"id": 3, "type": "devices/list"}).to_string());
+    let list = loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
+        if f["type"] == "result" && f["id"] == 3 {
+            break ok(&f).as_array().unwrap().len();
+        }
+        events.push(f["event"].clone());
+    };
+    let of = |topic: &str| events.iter().filter(|e| e["topic"] == topic).collect::<Vec<_>>();
+    let added: Vec<String> = of("device_added")
+        .iter()
+        .filter_map(|e| e["device"]["id"].as_str()?.strip_prefix("zb:").map(String::from))
+        .collect();
+    assert_eq!(added, ids, "in the document's order");
+    assert!(list >= ids.len());
+    assert!(of("entity_state").len() >= 2 * ids.len());
+    let at = |t: &str| events.iter().rposition(|e| e["topic"] == t).unwrap();
+    assert!(at("group_updated") > at("device_added"), "the group once its members are there");
+    let peak = rig.app.status().events_peak;
+    assert!(peak < 48, "{peak} events queued at once");
+    assert!(closed.load(Ordering::SeqCst), "the client that fell behind");
+    for i in &ids {
+        assert!(kv::with(&*rig.kv, |s| s.get(&format!("dev/zb:{i}")).is_some()), "{i}");
+    }
+    rig.finish();
+}
