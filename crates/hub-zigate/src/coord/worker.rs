@@ -20,7 +20,9 @@ use hub_coord::{
 use log::{debug, info, warn};
 
 use super::admin::{Answer, Job, Slot};
-use super::convert::{capabilities, host_error, hub_error, is_link_error, zps_error};
+use super::convert::{
+    capabilities, host_error, hub_error, is_link_error, resource_busy, zps_error,
+};
 use super::{LinkReport, ZigateOptions};
 use crate::frame::Frame;
 use crate::host::{Clock, Expect, HostError, Key, Transport, ZigateHost, is_restart};
@@ -35,6 +37,14 @@ const NWK_CACHE: usize = 256;
 /// A request that timed out keeps its APS counter this long for its late
 /// outcome.
 const EXPIRED_GRACE_MS: u64 = 120_000;
+/// A data request the radio refused for want of a resource is sent again
+/// after this long, doubling up to [`BUSY_RETRY_MAX_MS`], until its
+/// timeout.
+const BUSY_RETRY_MS: u64 = 100;
+const BUSY_RETRY_MAX_MS: u64 = 1_000;
+/// `ZPS_NWK_ENUM_FRAME_IS_BUFFERED`: a unicast waits for its route; its
+/// outcome follows.
+const NWK_FRAME_BUFFERED: u8 = 0xD4;
 /// Key export attempts while the radio answers `LOCKED`
 /// ([`Worker::with_unlocked`]).
 const OCB_TRIES: u32 = 32;
@@ -288,6 +298,18 @@ pub(super) struct Inflight {
     pub(super) acked: bool,
 }
 
+/// A data request the radio refused as busy, waiting to be sent again.
+pub(super) struct BusyHold {
+    id: RequestId,
+    req: ApsRequest,
+    timeout: Duration,
+    /// When it is refused for good (its timeout from the first refusal).
+    until: u64,
+    at: u64,
+    backoff: u64,
+    error: CoordError,
+}
+
 /// An admin ZDO request waiting for its response.
 pub(super) struct ZdoWait {
     pub(super) nwk: u16,
@@ -367,6 +389,9 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     /// A stock frame came that passthrough suppresses: the radio may have
     /// restarted unseen (a power cycle while the port was closed).
     mode_suspect: bool,
+    /// The data request the radio refused for want of a resource, sent
+    /// again before any other.
+    busy: Option<BusyHold>,
     report_at: u64,
 }
 
@@ -426,6 +451,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             link_seen: 0,
             link_check_at: 0,
             mode_suspect: false,
+            busy: None,
             report_at: 0,
             opts,
         }
@@ -970,6 +996,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.done(id, Terminal::Unknown(session_lost()));
             }
         }
+        if let Some(h) = self.busy.take() {
+            self.done(h.id, Terminal::Refused(h.error));
+        }
         for w in std::mem::take(&mut self.zdo) {
             w.slot.answer(Answer::Zdo(Err(session_lost())));
         }
@@ -1095,6 +1124,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
         for w in self.zdo.drain(..) {
             w.slot.answer(Answer::Zdo(Err(CoordError::LinkDown)));
+        }
+        if let Some(h) = self.busy.take() {
+            self.done(h.id, Terminal::Refused(CoordError::LinkDown));
         }
         self.state = SessionState::Stopped;
         self.publish();
@@ -1339,11 +1371,39 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if nwk >= 0xFFF8 {
             return;
         }
+        if let Some(old) = self.nwk_of(ieee).filter(|old| *old != nwk) {
+            self.readdress(old, nwk);
+        }
         self.nwk_cache.retain(|(i, n)| *i != ieee && *n != nwk);
         if self.nwk_cache.len() >= NWK_CACHE {
             self.nwk_cache.pop_front();
         }
         self.nwk_cache.push_back((ieee, nwk));
+    }
+
+    /// A device's new short address (a rejoin, a re-pairing): its data
+    /// requests not on the radio yet go to it, not to the old one (which
+    /// the radio would hold for a route discovery that fails).
+    fn readdress(&mut self, old: u16, new: u16) {
+        let mut n = 0;
+        let held = self.busy.as_mut().map(|h| &mut h.req);
+        for req in self
+            .fifo
+            .iter_mut()
+            .filter_map(|(_, c)| match &mut **c {
+                Cmd::Aps { req, .. } => Some(req),
+                _ => None,
+            })
+            .chain(held)
+        {
+            if req.dst == ApsDst::Nwk(old) {
+                req.dst = ApsDst::Nwk(new);
+                n += 1;
+            }
+        }
+        if n > 0 {
+            debug!("zigate: {n} requests to 0x{old:04X} go to 0x{new:04X}");
+        }
     }
 
     pub(super) fn nwk_of(&self, ieee: u64) -> Option<u16> {
@@ -1574,6 +1634,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let Some(k) = self.inflight.iter().position(|f| f.counter == Some(c.seq)) else {
             return;
         };
+        // Held for route discovery (a device that left or moved): the
+        // radio still has it, its outcome follows.
+        if c.status == NWK_FRAME_BUFFERED {
+            debug!(
+                "zigate: APS counter {}: buffered for route discovery",
+                c.seq
+            );
+            return;
+        }
         if failed {
             let f = self.inflight.remove(k);
             self.end_outcome(f, Terminal::NotDelivered(zps_error(c.status)));
@@ -1644,6 +1713,20 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// Runs the next queued request, if it may go now.
     fn step_queue(&mut self) -> bool {
+        if let Some(h) = self.busy.as_ref() {
+            let now = self.now();
+            let full = self.waiting() >= usize::from(self.opts.max_in_flight.max(1));
+            if (now < h.until && (now < h.at || full)) || !self.traffic_open() {
+                return false;
+            }
+            let h = self.busy.take().expect("held");
+            if now >= h.until {
+                self.done(h.id, Terminal::Refused(h.error));
+            } else {
+                self.send_aps_after(h.id, h.req, h.timeout, Some((h.until, h.backoff)));
+            }
+            return true;
+        }
         if self.fifo.is_empty() {
             return false;
         }
@@ -1755,19 +1838,38 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// Sends `a`: its APS counter once the radio took it.
     pub(super) fn send(&mut self, a: &ApsSend) -> Result<Result<u8, CoordError>, HostError> {
+        self.host.take_extended();
         let d = self.host.hub_call(ty::HUB_APS_SEND, |t| a.encode(t))?;
         let r = ApsSendRsp::decode(&d).map_err(|e| HostError::Malformed {
             ty: ty::HUB_APS_SEND,
             why: e.to_string(),
         })?;
+        let extended = self.host.take_extended();
         Ok(if r.status == hub_status::OK {
             Ok(r.aps_counter)
+        } else if let Some(busy) = extended
+            .filter(|_| r.status == hub_status::STACK_REFUSED)
+            .and_then(resource_busy)
+        {
+            Err(busy)
         } else {
             Err(hub_error(r.status, r.zps_status))
         })
     }
 
     fn send_aps(&mut self, id: RequestId, req: ApsRequest, timeout: Duration) {
+        self.send_aps_after(id, req, timeout, None);
+    }
+
+    /// `prior`: the refusal window and back-off of a request the radio
+    /// refused as busy before.
+    fn send_aps_after(
+        &mut self,
+        id: RequestId,
+        req: ApsRequest,
+        timeout: Duration,
+        prior: Option<(u64, u64)>,
+    ) {
         let a = match self.aps_send(&req) {
             Ok(a) => a,
             Err(e) => return self.done(id, Terminal::Refused(e)),
@@ -1800,6 +1902,26 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     owner: Owner::Request(id),
                     deadline,
                     acked,
+                });
+            }
+            Ok(Err(e)) if *e.meaning() == CoordError::Busy => {
+                let now = self.now();
+                let (until, backoff) = match prior {
+                    Some((until, b)) => (until, (b * 2).min(BUSY_RETRY_MAX_MS)),
+                    None => (
+                        now.saturating_add(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)),
+                        BUSY_RETRY_MS,
+                    ),
+                };
+                debug!("zigate: request {} again in {backoff} ms: {e}", id.0);
+                self.busy = Some(BusyHold {
+                    id,
+                    req,
+                    timeout,
+                    until,
+                    at: now + backoff,
+                    backoff,
+                    error: e,
                 });
             }
             Ok(Err(e)) => self.done(id, Terminal::Refused(e)),

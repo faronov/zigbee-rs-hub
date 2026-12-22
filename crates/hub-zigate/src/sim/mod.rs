@@ -123,6 +123,8 @@ pub struct Ncp {
     held: VecDeque<Vec<u8>>,
     indirect: Vec<(u16, Vec<u8>)>,
     busy: u32,
+    no_ack_handle: u32,
+    route_pending: Vec<u16>,
     unreachable: Vec<u16>,
     stall: Option<u16>,
     sent: Vec<ApsSend>,
@@ -167,6 +169,8 @@ impl Ncp {
             held: VecDeque::new(),
             indirect: Vec::new(),
             busy: 0,
+            no_ack_handle: 0,
+            route_pending: Vec::new(),
             unreachable: Vec::new(),
             stall: None,
             sent: Vec::new(),
@@ -587,6 +591,13 @@ impl Ncp {
         } else if self.busy > 0 {
             self.busy -= 1;
             st = hub_status::NO_BUFFER;
+        } else if self.no_ack_handle > 0 && a.flags & tx_flag::ACK != 0 {
+            // As the JN5169 out of APS ACK handles: the extended status
+            // first, then the refusal.
+            self.no_ack_handle -= 1;
+            self.emit(ty::EXTENDED_STATUS, &[0x83], 0);
+            st = hub_status::STACK_REFUSED;
+            zps = 0xA3;
         } else if a.payload.len() > usize::from(self.cfg.max_payload) {
             st = hub_status::STACK_REFUSED;
             zps = ZPS_ASDU_TOO_LONG;
@@ -639,6 +650,26 @@ impl Ncp {
             seq: counter,
         };
         let mut frames: Vec<(u16, Vec<u8>)> = Vec::new();
+        if unicast && self.route_pending.contains(&nwk) {
+            // As a JN5169 unicast to an address that left: buffered for a
+            // route discovery at once, its failure later (released).
+            self.outcome(ty::APS_DATA_CONFIRM_FAILED, &confirm(0xD4).encode(), 0);
+            let last = if a.flags & tx_flag::ACK != 0 {
+                let ack = ApsAck {
+                    status: 0xA7,
+                    dst: nwk,
+                    dst_ep: a.dst_ep,
+                    cluster: a.cluster,
+                    seq: counter,
+                };
+                (ty::APS_DATA_ACK, ack.encode())
+            } else {
+                (ty::APS_DATA_CONFIRM_FAILED, confirm(0xD0).encode())
+            };
+            let b = encode_with_lqi(last.0, &last.1, 0).expect("fits");
+            self.held.push_back(b);
+            return;
+        }
         if unicast && self.unreachable.contains(&nwk) {
             frames.push((ty::APS_DATA_CONFIRM_FAILED, confirm(MAC_NO_ACK).encode()));
         } else {
@@ -987,6 +1018,22 @@ impl Ncp {
     pub fn release_confirms(&mut self) {
         while let Some(b) = self.held.pop_front() {
             self.out.extend(b);
+        }
+    }
+
+    /// The next `n` acknowledged APS sends are refused as ZPS refuses them
+    /// out of APS ACK handles (`0x9999` `0x83`, then `STACK_REFUSED` with
+    /// `0xA3`).
+    pub fn refuse_ack_handles(&mut self, n: u32) {
+        self.no_ack_handle = n;
+    }
+
+    /// Unicasts to `nwk` wait for a route discovery (`0xD4` at once) that
+    /// fails: their outcome waits for [`Self::release_confirms`].
+    pub fn set_route_pending(&mut self, nwk: u16, on: bool) {
+        self.route_pending.retain(|n| *n != nwk);
+        if on {
+            self.route_pending.push(nwk);
         }
     }
 

@@ -33,13 +33,15 @@ pub fn zps_text(s: u8) -> Option<&'static str> {
         0xC3 => "NWK: not permitted",
         0xC7 => "NWK: neighbour table full",
         0xC8 => "NWK: unknown device",
-        0xCB => "NWK: frame counter exhausted",
-        0xCC => "NWK: no key",
-        0xCE => "NWK: no routing capacity",
-        0xCF => "NWK: route discovery failed",
-        0xD0 => "NWK: route error",
-        0xD1 => "NWK: broadcast table full",
-        0xD2 => "NWK: frame not buffered",
+        0xCC => "NWK: frame counter exhausted",
+        0xCD => "NWK: no key",
+        0xCE => "NWK: CCM failure",
+        0xCF => "NWK: no routing capacity",
+        0xD0 => "NWK: route discovery failed",
+        0xD1 => "NWK: route error",
+        0xD2 => "NWK: broadcast table full",
+        0xD3 => "NWK: frame not buffered",
+        0xD4 => "NWK: frame buffered for route discovery",
         0xE1 => "MAC: channel access failure",
         0xE9 => "MAC: no acknowledgement",
         0xF0 => "MAC: transaction expired",
@@ -51,10 +53,10 @@ pub fn zps_text(s: u8) -> Option<&'static str> {
 /// What a ZPS status means.
 pub fn zps_kind(s: u8) -> Kind {
     match s {
-        0xCF | 0xD0 | 0xC8 | 0xA9 => Kind::NoRoute,
-        0xAE | 0xC7 | 0xCE | 0xD1 | 0xF1 => Kind::TableFull,
+        0xD0 | 0xD1 | 0xC8 | 0xA9 => Kind::NoRoute,
+        0xAE | 0xC7 | 0xCF | 0xD2 | 0xF1 => Kind::TableFull,
         0xA0 => Kind::TooLarge,
-        0xAD | 0xCB | 0xCC => Kind::Security,
+        0xAD | 0xCC | 0xCD | 0xCE => Kind::Security,
         0xA6 | 0xC1 => Kind::InvalidParameter,
         0xA3 | 0xC2 | 0xC3 => Kind::InvalidState,
         0xA4 | 0xA5 => Kind::NotFound,
@@ -76,6 +78,28 @@ pub fn zps_error(s: u8) -> CoordError {
             kind: zps_kind(s),
         },
     }
+}
+
+/// A ZPS refusal for want of a resource, by the extended status that came
+/// with it (`0x9999`, `ZPS_XS_E_NO_FREE_*`: retrying may succeed).
+pub fn resource_busy(extended: u8) -> Option<CoordError> {
+    let what = match extended {
+        0x80 => "no free NPDU",
+        0x81 => "no free APDU",
+        0x82 => "no free data request handle",
+        0x83 => "no free APS acknowledgement handle",
+        0x84 => "no free fragment record",
+        0x85 => "no free MCPS request",
+        0x86 => "the loopback busy",
+        0x87 => "no free extended address entry",
+        0x8A => "no free routing table entry",
+        0x8B => "no free broadcast transaction entry",
+        _ => return None,
+    };
+    Some(CoordError::described(
+        CoordError::Busy,
+        format!("the radio's stack: {what} (extended status 0x{extended:02X})"),
+    ))
 }
 
 /// A typed hub status (`HUB_APS_SEND` and the other hub commands) with its

@@ -29,7 +29,7 @@ impl Harness for Zigate {
         backend: BackendKind::Zigate,
         ownership: OwnershipModel::NcpNv,
         command_cap: COMMAND_CAP,
-        busy: BusyRefusal::Reported,
+        busy: BusyRefusal::Retried,
         child_polls: ChildPolls::NotReported,
         traffic_gate: true,
         held_network: HeldNetwork::UpTrafficGated,

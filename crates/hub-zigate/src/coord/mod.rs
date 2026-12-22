@@ -52,9 +52,13 @@
 //! Terminals: an acknowledged unicast ends on `0x8011` (status 0
 //! `Delivered`, else `NotDelivered`) or `0x8702`; anything else on `0x8012`
 //! (`Sent`) or `0x8702`; a deadline ([`ZigateOptions::confirm_timeout`] by
-//! default) ends it `Unknown(Timeout)`. Requests waiting for a terminal are
+//! default) ends it `Unknown(Timeout)`; a `0x8702` with `0xD4` (buffered for
+//! a route discovery) is not a terminal. Requests waiting for a terminal are
 //! limited to [`ZigateOptions::max_in_flight`] (ZPS takes 3 acknowledged
-//! APSDE requests at once). Every request except APS data is a barrier.
+//! APSDE requests at once). A request ZPS refuses for want of a resource
+//! (`0x9999` extended status `0x80`-`0x8B`) or `NO_BUFFER` is sent again,
+//! before any other, until its timeout. Every request except APS data is a
+//! barrier.
 //!
 //! [`Coordinator`]: hub_coord::Coordinator
 //! [`NetworkAdmin`]: hub_coord::NetworkAdmin

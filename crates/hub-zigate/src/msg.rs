@@ -25,6 +25,9 @@ pub mod ty {
     pub const LEAVE_INDICATION: u16 = 0x8048;
     pub const RESTART_NOT_FACTORY_NEW: u16 = 0x8006;
     pub const RESTART_FACTORY_NEW: u16 = 0x8007;
+    /// ZPS extended status (`vfExtendedStatusCallBack`): one byte, sent as
+    /// ZPS refuses a request for want of a resource (`0x80`-`0x8B`).
+    pub const EXTENDED_STATUS: u16 = 0x9999;
     /// The stock raw data indication: never sent with passthrough on.
     pub const DATA_INDICATION: u16 = 0x8002;
     pub const APS_DATA_ACK: u16 = 0x8011;

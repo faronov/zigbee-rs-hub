@@ -134,9 +134,16 @@ answering with `0x0011`.
 The APS counter of `0x8D32` correlates the outcome: an acknowledged unicast
 ends on `0x8011` (status 0 `Delivered`) or `0x8702`; anything else on
 `0x8012` (`Sent`) or `0x8702`; after 60 s (or the request's deadline)
-`Unknown(Timeout)`. At most three requests wait for their outcome (ZPS:
-three acknowledged APSDE requests at once); more wait in order. Other
-broadcast addresses are refused. ZLL frames go out with the Home
+`Unknown(Timeout)`. A `0x8702` with `0xD4` (the frame buffered for a route
+discovery: a device that left or moved) is not an outcome; the outcome
+follows. At most three requests wait for their outcome (ZPS: three
+acknowledged APSDE requests at once); more wait in order. A request ZPS
+refuses for want of a resource (`0x9999` extended status `0x80`-`0x8B`,
+then `0xA3` or `0xC2`) or `NO_BUFFER` is sent again after 100 ms, doubling
+up to 1 s, before any other, until its timeout; then it ends
+`Refused(Busy)`. Requests still queued for a device that comes back with a
+new short address go to the new one. Other broadcast addresses are
+refused. ZLL frames go out with the Home
 Automation profile of the firmware's endpoint 1.
 
 Events: `0x8D35` (passthrough) → APS indications (LQI from the frame's
@@ -230,10 +237,19 @@ the hub keeps its workarounds for the earlier image):
 - After the whole-flash erase the image listed five flash TCLK slots of a
   stale IEEE without keys. The backup notes each and completes.
 - The unseen restart: the session now checks the radio after the serial
-  port opens again and when a stock data indication comes (Session).
+  port opens again and when a stock data indication comes (Session); the
+  stock indication itself is delivered (the interviews of three devices
+  stalled on Node_Desc_rsp and Active_EP_rsp that came as `0x8002`).
+- Around re-pairings: a unicast to the old address came back `0x8702`
+  `0xD4` (buffered for a route discovery), taken as its failure while the
+  radio still held it; with several requests out the radio refused more
+  (`0x9999` `0x83`/`0x85`, no free APS ACK handle or MCPS request), and an
+  interview needed two rounds. `0xD4` is no outcome now, such refusals are
+  sent again (Requests), and queued requests follow the new address.
 
-Still open: the fixes above on hardware, a sleepy end device and its
-reports, group commands and broadcasts with a sniffer, the energy scan,
+Two sleepy remotes, re-paired, were interviewed in the 30 s after their
+join. Still open: the fixes above on hardware, a sleepy device's queued
+requests at its next frame, its reports, group commands and broadcasts with a sniffer, the energy scan,
 the network map, a night of traffic, a TCP bridge, the stock firmware's
 refusal and the `JN5169_M00_ETSI` image.
 

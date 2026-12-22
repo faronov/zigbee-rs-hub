@@ -300,6 +300,7 @@ pub struct ZigateHost<T: Transport, C: Clock> {
     /// Frames read, not looked at yet.
     inbox: VecDeque<Frame>,
     events: VecDeque<Frame>,
+    extended: Option<u8>,
     counters: HostCounters,
     rx: Vec<u8>,
     token: u16,
@@ -315,6 +316,7 @@ impl<T: Transport, C: Clock> ZigateHost<T, C> {
             deframer: Deframer::new(true),
             inbox: VecDeque::new(),
             events: VecDeque::new(),
+            extended: None,
             counters: HostCounters::default(),
             rx: vec![0; 512],
             token: 0,
@@ -409,10 +411,21 @@ impl<T: Transport, C: Clock> ZigateHost<T, C> {
         Ok(n)
     }
 
+    /// The ZPS extended status that came since the last look
+    /// ([`ty::EXTENDED_STATUS`]): it comes just before the refusal of the
+    /// request it is about.
+    pub fn take_extended(&mut self) -> Option<u8> {
+        self.extended.take()
+    }
+
     /// An unrequested frame: queued when it is news, else counted.
     fn route(&mut self, f: Frame) {
         if is_restart(f.ty) {
             self.counters.restarts += 1;
+        }
+        if f.ty == ty::EXTENDED_STATUS {
+            self.extended = f.data.first().copied();
+            return;
         }
         if !is_event(f.ty) {
             if matches!(f.ty >> 8, 0x80 | 0x8D) {

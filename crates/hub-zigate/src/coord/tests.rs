@@ -377,6 +377,86 @@ fn aps_requests_are_addressed_as_the_abi_wants() {
     rig.finish();
 }
 
+/// JN5169 HIL: out of APS ACK handles (`0x9999` `0x83`), ZPS refuses a
+/// request as illegal; the backend sends it again itself, so an interview
+/// step is not lost to it.
+#[test]
+fn a_refusal_for_want_of_ack_handles_is_sent_again() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    rig.sim.ncp(|n| n.refuse_ack_handles(2));
+    let id = rig.submit(Request::Aps(aps(ApsDst::Nwk(DEVICE), true)));
+    assert_eq!(rig.outcome(id), Terminal::Delivered);
+    assert_eq!(rig.sim.ncp(|n| n.sent().len()), 1);
+    // A real refusal stays one.
+    let id = rig.submit(Request::Aps(aps(ApsDst::Nwk(0xFFF9), true)));
+    assert!(matches!(rig.outcome(id), Terminal::Refused(_)));
+    rig.finish();
+}
+
+/// JN5169 HIL: a unicast to an address that left is buffered for a route
+/// discovery (`0x8702` `0xD4`): not its outcome, which comes later.
+#[test]
+fn a_frame_buffered_for_route_discovery_waits_for_its_outcome() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    rig.sim.ncp(|n| n.set_route_pending(0x4444, true));
+    let id = rig.submit(Request::Aps(aps(ApsDst::Nwk(0x4444), true)));
+    thread::sleep(Duration::from_millis(300));
+    rig.drain();
+    assert!(
+        !rig.log
+            .iter()
+            .any(|e| matches!(e, CoordEvent::Done { id: i, .. } if *i == id)),
+        "{:#?}",
+        rig.log
+    );
+    rig.sim.ncp(|n| n.release_confirms());
+    let t = rig.outcome(id);
+    assert!(
+        matches!(&t, Terminal::NotDelivered(e) if matches!(e.meaning(), CoordError::NoAck(_))),
+        "{t:?}"
+    );
+    rig.finish();
+}
+
+/// A device re-paired with a new short address: its requests still
+/// queued go to the new address.
+#[test]
+fn queued_requests_follow_a_new_short_address() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    let ieee = 0x0015_8D00_00AB_CD02;
+    rig.sim.ncp(|n| n.join(ieee, 0x4444, 0x80, false));
+    rig.until("joined", |l| {
+        l.iter()
+            .any(|e| matches!(e, CoordEvent::DeviceJoined { nwk: 0x4444, .. }))
+    });
+    rig.sim.ncp(|n| n.hold_confirms(true));
+    let busy: Vec<_> = (0..3)
+        .map(|_| rig.submit(Request::Aps(aps(ApsDst::Nwk(DEVICE), true))))
+        .collect();
+    let queued = rig.submit(Request::Aps(aps(ApsDst::Nwk(0x4444), true)));
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(rig.sim.ncp(|n| n.sent().len()), 3);
+    rig.sim.ncp(|n| n.join(ieee, 0x5555, 0x80, false));
+    rig.until("joined again", |l| {
+        l.iter()
+            .any(|e| matches!(e, CoordEvent::DeviceJoined { nwk: 0x5555, .. }))
+    });
+    rig.sim.ncp(|n| {
+        n.hold_confirms(false);
+        n.release_confirms();
+    });
+    for id in busy {
+        assert_eq!(rig.outcome(id), Terminal::Delivered);
+    }
+    assert_eq!(rig.outcome(queued), Terminal::Delivered);
+    let last = rig.sim.ncp(|n| n.sent().last().cloned()).unwrap();
+    assert_eq!((last.mode, last.dst), (dst_mode::NWK, 0x5555));
+    rig.finish();
+}
+
 #[test]
 fn control_requests_reach_the_radio() {
     let mut rig = Rig::start(SimConfig {
