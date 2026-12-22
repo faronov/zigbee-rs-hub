@@ -420,7 +420,7 @@ ZCL, общую настройку которых оно просит (расш�
 **Reconfigure**.
 
 ### 5.4 Клиентские кластеры → события (пульты)
-<!-- source: #54-client-clusters--events-remotes sha256:22152f0707c1 -->
+<!-- source: #54-client-clusters--events-remotes sha256:505ff82d8070 -->
 
 Команды On/Off, Level, Scenes, Color Control, Window Covering и IAS ACE от
 привязанных пультов становятся сущностью события `action` (`on`, `off`,
@@ -477,7 +477,10 @@ fire panic, police panic) и получают Default Response, если про�
 (тревога, 0x07). Постановка (с клавиатуры или `alarm/set`) идёт через
 `exit_delay_s`, `pending` — через `entry_delay_s` к `triggered` (burglar);
 снятие с клавиатуры требует код (`alarm/set` — запрос авторизованной
-сессии; переданный `code` должен быть верным). Каждая клавиатура,
+сессии; переданный `code` должен быть верным). Во время тревоги или
+задержки на вход постановка отклоняется — и Arm с клавиатуры (не готова,
+0x05), и `alarm/set` в состояние охраны (`invalid_state`): из них выводит
+снятие с охраны. Каждая клавиатура,
 услышанная после запуска (до 16), получает Panel Status Changed (0x04)
 при смене состояния. Сама по зонам панель тревогу не включает — это
 делают автоматизации (`alarm/set` `pending` или `triggered`). Настройки и
@@ -1100,14 +1103,16 @@ NCP тогда называет `starting`; раньше был `busy` с
 **Remove**; в консоли платы — `api {"type":"devices/remove","device":"<id>","force":true}`.
 
 ### 14.3 Сущности
-<!-- source: #143-entities sha256:bc6c5ef69b22 -->
+<!-- source: #143-entities sha256:8d1b166f9b18 -->
 
 `entities/list`, `entities/states`, `entities/command` (имена сервисов
 HA), `entities/refresh`, `entities/update`, `entities/delete` (только
 осиротевшие), `entities/reporting`, `reporting/defaults/get|set`;
 охранная панель (5.4, API 1.16): `alarm/get` (состояние и настройки, но
 не код; событие `alarm_panel` темы `network` при изменении), `alarm/set`
-(`state`, необязательный `code`), `alarm/config` (`enabled`, `code`,
+(`state`, необязательный `code`; `invalid_state`, пока панель выключена,
+а также для состояния охраны во время `pending` или `triggered` — сначала
+снять с охраны; `invalid_code` при неверном коде), `alarm/config` (`enabled`, `code`,
 `arm_requires_code`, `exit_delay_s`, `entry_delay_s`).
 
 ### 14.4 Описания и каталог

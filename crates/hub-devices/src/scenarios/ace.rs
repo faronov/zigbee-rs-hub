@@ -258,6 +258,48 @@ fn exit_and_entry_delays_and_alarms_are_told_truthfully() {
 }
 
 #[test]
+fn the_api_cannot_arm_out_of_an_alarm_or_its_entry_delay() {
+    let (mut hub, _) = joined();
+    hub.alarm_config(
+        &json!({"code": "1234", "enabled": true, "entry_delay_s": 20}),
+        T0,
+    )
+    .unwrap();
+    hub.alarm_set("pending", None, T0 + 1000).unwrap();
+    hub.transport.take();
+    hub.drain_events();
+    // As a keypad's Arm (0x05 not ready): refused, with the code too, and
+    // nothing changes or is told.
+    for (state, code) in [("armed_away", None), ("armed_home", Some("1234"))] {
+        let e = hub.alarm_set(state, code, T0 + 2000).unwrap_err();
+        assert_eq!(e.code, "invalid_state", "{state}");
+        assert!(e.message.contains("not ready to arm"), "{}", e.message);
+    }
+    assert_eq!(hub.alarm_panel().record(T0 + 2000)["state"], "pending");
+    assert_eq!(hub.alarm_panel().record(T0 + 2000)["seconds_remaining"], 19);
+    assert!(sent(&mut hub).is_empty());
+    assert!(hub.drain_events().is_empty());
+    hub.tick(T0 + 21_000);
+    hub.transport.take();
+    assert_eq!(hub.alarm_panel().record(T0)["state"], "triggered");
+    let e = hub
+        .alarm_set("armed_night", Some("1234"), T0 + 22_000)
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_state");
+    // A wrong code is still that first.
+    let e = hub
+        .alarm_set("armed_night", Some("9"), T0 + 22_000)
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_code");
+    assert_eq!(hub.alarm_panel().record(T0)["state"], "triggered");
+    // Disarming is the way out; then arming works again.
+    hub.alarm_set("disarmed", Some("1234"), T0 + 23_000)
+        .unwrap();
+    hub.alarm_set("armed_away", None, T0 + 24_000).unwrap();
+    assert_eq!(hub.alarm_panel().record(T0)["state"], "armed_away");
+}
+
+#[test]
 fn keypads_get_their_zones_and_bypass_is_refused() {
     let (mut hub, s) = joined();
     hub.alarm_config(&json!({"code": "1234", "enabled": true}), T0)

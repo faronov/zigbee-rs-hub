@@ -743,7 +743,8 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "alarm/get": R("The alarm panel: its state and settings (never the code)", complete=True, result=ref("alarm_panel"), since="1.16"),
     "alarm/set": R(
         "Sets the alarm panel's state (arming through the exit delay, `pending` through the entry delay); `code`, when "
-        "given, must be the panel's",
+        "given, must be the panel's. An armed state while `pending` or `triggered` is refused (`invalid_state`, not "
+        "ready: disarm first)",
         {"state": enum("disarmed", "armed_home", "armed_night", "armed_away", "pending", "triggered"), "code": opt(S)},
         ("state",),
         complete=True,
