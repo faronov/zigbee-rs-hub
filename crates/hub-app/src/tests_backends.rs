@@ -3540,15 +3540,19 @@ fn zrhp_a_new_device_is_interviewed_once_the_ncp_authorizes_it() {
     let answered = Arc::new(Mutex::new(Vec::new()));
     rig.devices(vec![plug()], answered.clone());
     let (sid, rx) = session(&rig.app);
+    let joined = Instant::now();
     rig.link.join(PLUG, PLUG_NWK);
     wait("listed", || call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": "zb:5a52530000000001"}))["success"] == true);
     thread::sleep(Duration::from_millis(1_500));
     assert!(answered.lock().unwrap().is_empty(), "nothing sent before the authorization");
     let ev = EvtDeviceAuthorized { nwk: PLUG_NWK, ieee: zigbee_zrhp::types::Ieee::from_u64(PLUG), result: 0, link_key_type: 0 };
     zsim.inject_event(zigbee_zrhp::msg::ids::EVT_DEVICE_AUTHORIZED, hub_ncp::driver::encode_body(&ev).unwrap());
-    let t = Instant::now();
+    // The hub's fallback starts the interview 5 s after it took the join,
+    // which came after `joined`: a request before then is the
+    // authorization's, however long each step took.
+    wait("the interview's first request", || !answered.lock().unwrap().is_empty());
+    assert!(joined.elapsed() < Duration::from_secs(5), "at the authorization, not at the fallback: {:?}", joined.elapsed());
     wait("interviewed", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
-    assert!(t.elapsed() < Duration::from_secs(3), "at the authorization, not at the fallback: {:?}", t.elapsed());
     rig.finish();
 }
 
@@ -4453,9 +4457,12 @@ fn link_health_on_every_backend() {
             wait(&format!("{kind:?}: rejoin {k}"), || dev(6)["rejoins"].as_u64() >= Some(r0 + k));
         }
         // A rejoin forgets the path until it is heard again (EmberZNet: its
-        // next Route Record): the same one, no change.
-        let before = dev(7)["frames"].as_u64().unwrap();
+        // next Route Record): the same one, no change. Waited for by the
+        // path, not by a frame count: the device's answers to what the hub
+        // sent it after the rejoin are frames too.
         rig.link.route(PLUG_NWK, PLUG, &[]);
+        wait(&format!("{kind:?}: the path again"), || dev(7)["route"]["path"] == json!([PLUG_NWK, 0]));
+        let before = dev(7)["frames"].as_u64().unwrap();
         rig.link.indicate(&plug_frame(30, -100));
         wait(&format!("{kind:?}: heard again"), || dev(7)["frames"].as_u64() > Some(before));
         let d = dev(7);

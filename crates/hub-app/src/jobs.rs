@@ -353,6 +353,18 @@ pub type BgBody = Box<dyn FnOnce(&Bg) -> Result<String, ApiError> + Send>;
 /// Ends the job on the board even if its body panics.
 struct Done(Shared, u64);
 
+impl Done {
+    /// The job ended: off the board and, on the worker, the worker free
+    /// (`idle`), before its result goes out: a client that starts the next
+    /// job on it is not refused `busy`, nor given a thread of its own.
+    fn ended(self, idle: Option<&AtomicBool>) {
+        drop(self);
+        if let Some(b) = idle {
+            b.store(false, Ordering::Release);
+        }
+    }
+}
+
 impl Drop for Done {
     fn drop(&mut self) {
         if let Ok(mut b) = self.0.lock() {
@@ -361,7 +373,11 @@ impl Drop for Done {
     }
 }
 
-type Task = Box<dyn FnOnce() + Send>;
+type Entry = Box<dyn FnOnce() + Send>;
+
+/// A job's task; on the worker it gets the worker's busy flag, which it
+/// clears when the job ended ([`Done::ended`]).
+type Task = Box<dyn FnOnce(Option<&AtomicBool>) + Send>;
 
 /// The long-lived job thread, started with the app while the heap is
 /// still in one piece. A thread per job needs its whole stack in one free
@@ -382,7 +398,7 @@ impl Worker {
         let slot: Arc<(Mutex<Option<Task>>, std::sync::Condvar)> = Arc::default();
         let busy = Arc::new(AtomicBool::new(false));
         let (s, b) = (slot.clone(), busy.clone());
-        let main: Task = Box::new(move || {
+        let main: Entry = Box::new(move || {
             loop {
                 let task = {
                     let mut g = s.0.lock().unwrap();
@@ -393,8 +409,7 @@ impl Worker {
                         g = s.1.wait(g).unwrap();
                     }
                 };
-                task();
-                b.store(false, Ordering::Release);
+                task(Some(&b));
             }
         });
         spawn_task("hub-job", stack, main).ok()?;
@@ -445,7 +460,7 @@ pub fn run(
     let bg = Bg { job, kind, board: board.clone(), cancel, out: out.clone(), sid };
     let done = Done(board.clone(), job);
     let platform = exec.platform;
-    let task: Task = Box::new(move || {
+    let task: Task = Box::new(move |idle| {
         let r = body(&bg);
         if let Some(hw) = platform.as_ref().and_then(|p| p.stack_high_water()) {
             log::info!("admin: {kind} done, stack high water {hw} B free");
@@ -454,7 +469,7 @@ pub fn run(
             log::warn!("admin: {kind}: {}", e.message);
         }
         if let Some(id) = reply {
-            drop(done);
+            done.ended(idle);
             out(JobOut::Reply(sid, r.unwrap_or_else(|e| crate::admin::frame(id, Err(e)))));
             return;
         }
@@ -475,9 +490,7 @@ pub fn run(
             }
             Err(e) => (end_text("job_result", job, kind, Some(&e), cancelled), false),
         };
-        // Ended before its result goes out: a client that starts the next
-        // job on it is not refused `busy`.
-        drop(done);
+        done.ended(idle);
         if let Ok(f) = frame {
             out(JobOut::Reply(sid, f));
         }
@@ -497,11 +510,11 @@ pub fn run(
         },
         None => task,
     };
-    spawn_task("hub-job2", exec.stack, task).map_err(|e| ApiError::new("failed", format!("job thread: {e}")))
+    spawn_task("hub-job2", exec.stack, Box::new(move || task(None))).map_err(|e| ApiError::new("failed", format!("job thread: {e}")))
 }
 
 /// The one thread entry for jobs (one generic instance in the firmware).
-fn spawn_task(name: &str, stack: usize, task: Task) -> std::io::Result<()> {
+fn spawn_task(name: &str, stack: usize, task: Entry) -> std::io::Result<()> {
     hub_coord::thread::spawn(name, stack, task).map(drop)
 }
 
@@ -528,6 +541,30 @@ mod tests {
         assert_eq!(b.progress_events()[0]["cancelling"], true);
         b.finish(job);
         assert!(b.progress_events().is_empty(), "non-background jobs have no events");
+    }
+
+    /// A job on the worker frees it before its result goes out, a
+    /// request/response one and a background one: a client that starts the
+    /// next job on that result finds the worker idle (with a fragmented
+    /// heap it was refused `busy`: no block for a thread of its own).
+    #[test]
+    fn the_worker_is_free_when_a_jobs_result_goes_out() {
+        let worker = Worker::start(64 * 1024).unwrap();
+        let busy = worker.busy.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let out: Out = Arc::new(move |o| {
+            if let JobOut::Reply(..) = o {
+                tx.lock().unwrap().send(busy.load(Ordering::Acquire)).unwrap();
+            }
+        });
+        let board = Shared::default();
+        for reply in [Some(7), None] {
+            let (job, cancel) = board.lock().unwrap().start(Lane::Heavy, "energy_scan", reply.is_none(), 1, Duration::ZERO).unwrap();
+            let exec = Exec { worker: Some(&worker), stack: 64 * 1024, platform: None };
+            run(board.clone(), job, "energy_scan", cancel, out.clone(), 1, exec, reply, Box::new(|_| Ok("{}".into()))).unwrap();
+            assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(false), "{reply:?}: the worker still busy");
+        }
     }
 
     /// A result with room after it becomes its frame in its own block; one
