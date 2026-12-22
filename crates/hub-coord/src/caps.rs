@@ -60,6 +60,10 @@ pub struct RadioOps {
     /// The TX power range `(min, max)` in dBm the NCP reports (ZRHP
     /// capacities 20/21); `None` when it reports none.
     pub tx_power_range: Option<(i8, i8)>,
+    /// Forming takes a PAN ID and a network key; `false`: the NCP picks
+    /// both itself (ZiGate), and `network/reset` refuses a `pan_id` before
+    /// it erases anything.
+    pub form_ids: bool,
 }
 
 /// Backup and restore support.

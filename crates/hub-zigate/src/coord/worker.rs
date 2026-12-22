@@ -32,6 +32,11 @@ use crate::msg::{self, *};
 /// [`CoordError::Busy`] (design §3.5, as the other backends).
 pub const COMMAND_CAP: usize = 2048;
 
+/// `HUB_INFO` asked this often after a new connection before the session
+/// is given up, [`RECONNECT_RETRY_MS`] apart.
+const RECONNECT_TRIES: u32 = 3;
+const RECONNECT_RETRY_MS: u64 = 1_000;
+
 /// IEEE → short address entries kept for IEEE-addressed requests.
 const NWK_CACHE: usize = 256;
 /// A request that timed out keeps its APS counter this long for its late
@@ -386,6 +391,11 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     link_seen: u32,
     /// The next reconnect check after one that timed out (ms).
     link_check_at: u64,
+    /// Reconnect checks that timed out in a row.
+    link_timeouts: u32,
+    /// The one reset of a silent radio is spent until a session comes up;
+    /// further ones are the watchdog's, within its budget.
+    silent_reset_spent: bool,
     /// A stock frame came that passthrough suppresses: the radio may have
     /// restarted unseen (a power cycle while the port was closed).
     mode_suspect: bool,
@@ -450,6 +460,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             wd_hold: None,
             link_seen: 0,
             link_check_at: 0,
+            link_timeouts: 0,
+            silent_reset_spent: false,
             mode_suspect: false,
             busy: None,
             report_at: 0,
@@ -468,8 +480,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 break;
             }
             self.watchdog_tick();
-            if self.up && !self.lost {
-                self.check_reconnect();
+            if self.up && !self.lost && !self.check_reconnect() {
+                // A new connection not verified yet: nothing goes out, no
+                // admin job runs, until the radio is known to be the
+                // session's (or a new session starts).
+                if !self.lost {
+                    self.keep_link();
+                }
+                continue;
             }
             if self.up && !self.lost && self.mode_suspect {
                 self.check_mode();
@@ -543,9 +561,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// `HUB_INFO`, through restart frames of a boot still under way; a
-    /// radio that does not answer is reset once.
+    /// radio that does not answer is reset once until a session comes up
+    /// (later start attempts leave resets to the watchdog's budget).
     fn hub_info(&mut self) -> Result<HubInfo, HostError> {
-        let mut reset = false;
         let mut restarts = 0;
         loop {
             match self.host.hub_call(ty::HUB_INFO, msg::hub_info_request) {
@@ -556,8 +574,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     });
                 }
                 Err(HostError::NcpReset) if restarts < 3 => restarts += 1,
-                Err(HostError::Timeout { .. }) if !reset => {
-                    reset = true;
+                Err(HostError::Timeout { .. }) if !self.silent_reset_spent => {
+                    self.silent_reset_spent = true;
                     info!("zigate: the radio does not answer: resetting it (0x0011)");
                     self.host.send(ty::RESET, &[])?;
                     let _ = self
@@ -1014,6 +1032,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// events that came meanwhile.
     fn announce(&mut self) {
         self.link_seen = self.opts.remote.as_ref().map_or(0, |r| r.connections());
+        self.link_timeouts = 0;
+        self.silent_reset_spent = false;
         self.epoch = self.epoch.wrapping_add(1).max(1);
         self.gate.session_up(self.epoch);
         self.up = true;
@@ -1098,21 +1118,26 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// The radio's link connected again (a remote radio's, a reopened
-    /// serial port): the radio's boot nonce and IEEE must be the session's
-    /// (its restart frames went nowhere while the link was down).
-    fn check_reconnect(&mut self) {
+    /// serial port): the radio's boot nonce, IEEE and mode must be the
+    /// session's (its restart frames went nowhere while the link was
+    /// down). `false` while the connection is not verified: the caller
+    /// holds traffic and admin jobs back. A radio that does not answer
+    /// [`RECONNECT_TRIES`] times, or answers otherwise, gets a new session.
+    fn check_reconnect(&mut self) -> bool {
         let Some(n) = self.opts.remote.as_ref().map(|r| r.connections()) else {
-            return;
+            return true;
         };
-        if n == self.link_seen
-            || self.now() < self.link_check_at
+        if n == self.link_seen {
+            return true;
+        }
+        if self.now() < self.link_check_at
             || self
                 .opts
                 .remote
                 .as_ref()
                 .is_some_and(|r| r.down().is_some())
         {
-            return;
+            return false;
         }
         // Asked once, no reset: a slow bridge is not a silent radio.
         let info = self
@@ -1132,22 +1157,26 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             {
                 debug!("zigate: the radio link connected again; the radio kept its session");
                 self.link_seen = n;
+                self.link_timeouts = 0;
+                return true;
             }
             Ok(_) => {
                 warn!(
                     "zigate: the radio restarted or changed while the link was down: a new session"
                 );
-                self.link_seen = n;
                 self.lost = true;
             }
             Err(e) if is_link_error(&e) => self.link_error(&e),
-            // Asked again a little later (the watchdog sees the timeouts).
-            Err(HostError::Timeout { .. }) => self.link_check_at = self.now() + 5_000,
+            Err(HostError::Timeout { .. }) if self.link_timeouts + 1 < RECONNECT_TRIES => {
+                self.link_timeouts += 1;
+                self.link_check_at = self.now() + RECONNECT_RETRY_MS;
+            }
             Err(e) => {
-                debug!("zigate: after the reconnect: {e}");
-                self.link_seen = n;
+                warn!("zigate: the radio is not verified after the reconnect ({e}): a new session");
+                self.lost = true;
             }
         }
+        false
     }
 
     /// A stock data indication came in the session: passthrough is still

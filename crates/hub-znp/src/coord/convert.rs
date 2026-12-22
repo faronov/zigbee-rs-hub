@@ -164,6 +164,7 @@ pub fn capabilities(max_in_flight: u16, max_asdu: u16) -> Capabilities {
             channel: true,
             tx_power: true,
             tx_power_range: None,
+            form_ids: true,
         },
         backup: BackupSupport {
             export: true,

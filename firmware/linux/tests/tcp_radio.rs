@@ -570,6 +570,28 @@ fn a_zigate_over_tcp_runs_on_backend_zigate() {
 
 #[cfg(feature = "zigate")]
 #[test]
+fn a_reset_with_a_pan_id_the_zigate_cannot_take_erases_nothing() {
+    let (sim, radio) = zigate_bridge(None);
+    let data = data_dir("tcp-zigate-reset");
+    let d = Daemon::start(radio, &data, &["--backend", "zigate"]);
+    let mut c = d.client();
+    let i = c.until("network/info", "up", |i| i["state"] == "up");
+    assert_eq!(i["form_pan_id"], false, "{i}");
+    let r = c.call(json!({"type": "network/reset", "confirm": "RESET", "channel": 20, "pan_id": 0x1A2B, "skip_backup": true}));
+    assert_eq!(r["error"]["code"], "invalid_value", "{r}");
+    // Refused before the reset: the radio keeps its network.
+    assert!(sim.ncp(|n| n.network().is_some()));
+    assert!(!sim.ncp(|n| {
+        n.commands()
+            .contains(&hub_zigate::msg::ty::ERASE_PERSISTENT_DATA)
+    }));
+    drop(c);
+    d.stop();
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+#[cfg(feature = "zigate")]
+#[test]
 fn probe_with_backend_zigate_names_the_image() {
     let probe = |radio: u16| {
         let out = Command::new(binary())

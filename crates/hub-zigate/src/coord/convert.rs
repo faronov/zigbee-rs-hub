@@ -210,6 +210,8 @@ pub fn capabilities(info: &HubInfo, max_in_flight: u16) -> Capabilities {
             channel: false,
             tx_power: false,
             tx_power_range: None,
+            // The firmware picks the PAN ID and the network key.
+            form_ids: false,
         },
         backup: BackupSupport {
             export: true,

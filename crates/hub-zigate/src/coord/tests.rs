@@ -281,7 +281,11 @@ fn another_firmwares_persisted_state_is_a_mismatch_until_reset() {
     );
     // Not formed over, not backed up: erased first.
     assert!(rig.admin.form(FormParams::default()).is_err());
-    assert!(rig.admin.backup_export(false, &mut Items(Vec::new())).is_err());
+    assert!(
+        rig.admin
+            .backup_export(false, &mut Items(Vec::new()))
+            .is_err()
+    );
     rig.admin.leave_reset(false).unwrap();
     assert_eq!(rig.coord().status().ownership, NetworkOwnership::NoNetwork);
     rig.admin.form(FormParams::default()).unwrap();
@@ -297,7 +301,8 @@ fn another_firmwares_persisted_state_is_a_mismatch_until_reset() {
 
 #[test]
 fn a_stored_network_not_the_coordinators_is_not_observed() {
-    let cases: [(&str, fn(&mut crate::msg::HubNetState)); 5] = [
+    type Case = (&'static str, fn(&mut crate::msg::HubNetState));
+    let cases: [Case; 5] = [
         ("router", |s| s.device_type = 1),
         ("address", |s| s.nwk = 0x1234),
         ("ieee", |s| s.ieee ^= 1),
@@ -347,6 +352,13 @@ fn a_silent_radio_is_reset_once_then_asked_again() {
         thread::sleep(Duration::from_millis(5));
     }
     assert!(sim.ncp(|n| n.commands().contains(&ty::RESET)));
+    // Later attempts do not reset it again (the watchdog's, budgeted).
+    let attempts = || sim.ncp(|n| n.commands().iter().filter(|c| **c == ty::HUB_INFO).count());
+    while attempts() < 6 {
+        assert!(t.elapsed() < T);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(sim.ncp(|n| n.resets()), 1);
     sim.ncp(|n| n.stall(None));
     while coord.status().session != SessionState::Ready {
         assert!(t.elapsed() < T, "{:?}", coord.status());
@@ -785,6 +797,123 @@ fn the_backup_exports_keys_counters_and_devices() {
             .any(|i| matches!(i, BackupItem::Device(d) if d.link.is_none()))
     );
     rig.finish();
+}
+
+#[test]
+fn a_link_key_not_exported_as_listed_fails_the_keyed_backup() {
+    let key = [0x77; 16];
+    // What, the image's capabilities, the answer's change, a keyed backup.
+    type Case = (&'static str, u32, fn(&mut crate::msg::OcbLinkKey), bool);
+    let cases: [Case; 4] = [
+        ("another device's key", 0x1BFF, |k| k.eui64 ^= 1, false),
+        (
+            "locked",
+            0x1BFF,
+            |k| k.status = crate::msg::ocb_status::LOCKED,
+            false,
+        ),
+        (
+            "listed without a key",
+            0x1BFF,
+            |k| k.status = crate::msg::ocb_status::NOT_FOUND,
+            false,
+        ),
+        // An older image lists slots a flash erase emptied.
+        (
+            "stale slot of an older image",
+            0x3FF,
+            |k| k.status = crate::msg::ocb_status::NOT_FOUND,
+            true,
+        ),
+    ];
+    for (what, hub_caps, f, keyed_ok) in cases {
+        let mut rig = Rig::start(SimConfig {
+            link_keys: vec![(DEVICE_IEEE, key)],
+            hub_caps,
+            ..SimConfig::default()
+        });
+        rig.up();
+        rig.sim.ncp(|n| n.tamper_link_key(Some(f)));
+        let mut items = Items(Vec::new());
+        let r = rig.admin.backup_export(true, &mut items);
+        assert_eq!(r.is_ok(), keyed_ok, "{what}: {r:?}");
+        if keyed_ok {
+            assert!(
+                items
+                    .0
+                    .iter()
+                    .any(|i| matches!(i, BackupItem::Device(d) if d.link.is_none())),
+                "{what}"
+            );
+        }
+        // Without keys the backup goes on.
+        rig.admin
+            .backup_export(false, &mut Items(Vec::new()))
+            .unwrap();
+        rig.finish();
+    }
+}
+
+/// A link whose connections the test counts.
+#[derive(Debug, Default)]
+struct Link(std::sync::atomic::AtomicU32);
+
+impl hub_coord::watchdog::RemoteLink for Link {
+    fn down(&self) -> Option<&'static str> {
+        None
+    }
+    fn connections(&self) -> u32 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn nothing_goes_out_after_a_reconnect_until_the_radio_is_verified() {
+    let (sim, transport, clock) = Sim::new(SimConfig::default());
+    let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
+    let link = Arc::new(Link::default());
+    let o = ZigateOptions {
+        host: crate::host::HostConfig {
+            command_timeout: Duration::from_millis(200),
+            ..Default::default()
+        },
+        remote: Some(link.clone()),
+        ..opts()
+    };
+    let backend = BackendConfig {
+        endpoints: vec![hub_endpoint()],
+    };
+    let (mut coord, admin) = ZigateCoordinator::start(transport, clock, o, backend, q).unwrap();
+    let t = Instant::now();
+    while coord.status().session != SessionState::Ready {
+        assert!(t.elapsed() < T, "{:?}", coord.status());
+        thread::sleep(Duration::from_millis(5));
+    }
+    // The port opened again; the radio does not answer yet.
+    sim.ncp(|n| n.stall(Some(ty::HUB_INFO)));
+    link.0.store(1, std::sync::atomic::Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(50));
+    let sent = sim.ncp(|n| n.sent().len());
+    coord
+        .submit(Request::Aps(aps(ApsDst::Nwk(DEVICE), true)), None)
+        .unwrap();
+    let scan = thread::spawn(move || admin.energy_scan(1 << 15, 1));
+    thread::sleep(Duration::from_millis(900));
+    assert_eq!(sim.ncp(|n| n.sent().len()), sent, "sent before the check");
+    assert!(
+        !sim.ncp(|n| n.commands().contains(&ty::MGMT_NWK_UPDATE)),
+        "admin before the check"
+    );
+    // It answers: the same boot, the same session; then both go out.
+    sim.ncp(|n| n.stall(None));
+    while sim.ncp(|n| n.sent().len()) == sent {
+        assert!(t.elapsed() < T);
+        thread::sleep(Duration::from_millis(5));
+    }
+    let _ = scan.join().unwrap();
+    assert!(sim.ncp(|n| n.commands().contains(&ty::MGMT_NWK_UPDATE)));
+    assert_eq!(sim.ncp(|n| n.resets()), 0, "no reset");
+    coord.shutdown();
 }
 
 #[test]

@@ -658,6 +658,11 @@ impl Admin {
         if q.pan_id.is_some_and(|p| p == 0 || p >= 0xFFF7) {
             return fail(bad("pan_id: 0x0001–0xFFF6"));
         }
+        // Refused here, before anything is erased: the backend's form
+        // would refuse it after the reset.
+        if q.pan_id.is_some() && ctx.status.caps.as_ref().is_some_and(|c| !c.radio.form_ids) {
+            return fail(bad("pan_id: this radio picks the PAN ID itself; leave pan_id out"));
+        }
         let epid = match q.ext_pan_id.as_deref().map(|h| {
             let digits: String = h.chars().filter(|c| c.is_ascii_hexdigit()).collect();
             let mut b = [0u8; 8];

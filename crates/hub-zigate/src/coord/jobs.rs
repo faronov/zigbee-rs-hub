@@ -395,8 +395,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// One flash TCLK slot's key (key export, unlocked again while the
-    /// radio answers `LOCKED`).
-    fn flash_link_key(&mut self, index: u8) -> Result<Option<OcbLinkKey>, HostError> {
+    /// radio answers `LOCKED`): `Some(None)` when the slot holds no key
+    /// (`NOT_FOUND`, or no TC link key available), `None` when the export
+    /// failed (still locked, another status).
+    fn flash_link_key(&mut self, index: u8) -> Result<Option<Option<OcbLinkKey>>, HostError> {
         let k = self.with_unlocked(|w, txn| {
             let a = w.host.call(
                 ty::OCB_LINK_KEY,
@@ -413,13 +415,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         why: e.to_string(),
                     }
                 })?;
-            Ok(if k.status == ocb_status::OK {
-                Ok(k)
-            } else {
-                Err(k.status)
+            Ok(match k.status {
+                ocb_status::OK if k.available & ocb_avail::TC_LINK_KEY != 0 => Ok(Some(k)),
+                ocb_status::OK | ocb_status::NOT_FOUND => Ok(None),
+                s => Err(s),
             })
         })?;
-        Ok(k.filter(|k| k.available & ocb_avail::TC_LINK_KEY != 0))
+        Ok(k)
     }
 
     fn backup(&mut self, keys: bool) -> Result<Vec<BackupItem>, CoordError> {
@@ -434,6 +436,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             ),
             HostError::Malformed { why, .. } if why == "no network" => {
                 invalid_state("the radio has no network")
+            }
+            // A device's link key would be missing: no keyed backup.
+            HostError::Malformed { why, .. } if why.contains("flash TCLK slot") => {
+                CoordError::Other(format!("incomplete key export: {why}").into())
             }
             e => err(e),
         })
@@ -490,13 +496,38 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     hashed: false,
                 });
             }
+            // Images with RESUMED_NETWORK_UP list a slot only while its key
+            // is readable; older ones list slots whose key a flash erase
+            // took (no key to lose: the radio cannot use it either).
+            let listed_readable = self
+                .hub
+                .as_ref()
+                .is_some_and(|h| h.hub_caps & hub_cap::RESUMED_NETWORK_UP != 0);
             for row in self.table(table::FLASH_TCLK)? {
-                match self.flash_link_key(row.index)? {
-                    Some(k) => links.push((row.ieee.unwrap_or(k.eui64), k.key)),
-                    None => warn!(
-                        "zigate: backup: no key in flash TCLK slot {} ({:?})",
-                        row.index, row.ieee
-                    ),
+                let slot = row.index;
+                match self.flash_link_key(slot)? {
+                    Some(Some(k)) if k.index != slot || row.ieee.is_some_and(|i| i != k.eui64) => {
+                        return Err(refuse(&format!(
+                            "link key of flash TCLK slot {slot} is not its device's"
+                        )));
+                    }
+                    Some(Some(k)) => links.push((k.eui64, k.key)),
+                    Some(None) if !listed_readable => {
+                        warn!(
+                            "zigate: backup: no key in flash TCLK slot {slot} ({:?})",
+                            row.ieee
+                        )
+                    }
+                    Some(None) => {
+                        return Err(refuse(&format!(
+                            "flash TCLK slot {slot} is listed but holds no key"
+                        )));
+                    }
+                    None => {
+                        return Err(refuse(&format!(
+                            "the link key of flash TCLK slot {slot} was not exported"
+                        )));
+                    }
                 }
             }
         }

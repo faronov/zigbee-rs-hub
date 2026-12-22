@@ -128,6 +128,8 @@ pub struct Ncp {
     rejected: bool,
     /// Changes every `HUB_NET_STATE` answer (a test hook).
     tamper: Option<fn(&mut HubNetState)>,
+    /// Changes every `OCB_LINK_KEY` answer (a test hook).
+    tamper_link_key: Option<fn(&mut OcbLinkKey)>,
     mode: u8,
     nonce: u32,
     rng: u64,
@@ -174,6 +176,7 @@ impl Ncp {
             nwk_started: false,
             rejected: cfg.persist_rejected,
             tamper: None,
+            tamper_link_key: None,
             link_keys: cfg.link_keys.clone(),
             cfg,
             mode: 0,
@@ -1009,7 +1012,7 @@ impl Ncp {
                     (true, Some(_)) => ocb_status::OK,
                 };
                 let (eui64, key) = found.unwrap_or((0, [0; 16]));
-                let rsp = OcbLinkKey {
+                let mut rsp = OcbLinkKey {
                     txn,
                     status,
                     kind,
@@ -1025,6 +1028,9 @@ impl Ncp {
                     aps_out: 0,
                     aps_in: 0,
                 };
+                if let Some(f) = self.tamper_link_key {
+                    f(&mut rsp);
+                }
                 self.emit(ty::OCB_LINK_KEY_RSP, &rsp.encode(), 0);
             }
             _ => {}
@@ -1229,6 +1235,11 @@ impl Ncp {
 
     pub fn manufacturer_code(&self) -> u16 {
         self.manuf
+    }
+
+    /// `f` changes every `OCB_LINK_KEY` answer from now on.
+    pub fn tamper_link_key(&mut self, f: Option<fn(&mut OcbLinkKey)>) {
+        self.tamper_link_key = f;
     }
 
     /// `f` changes every `HUB_NET_STATE` answer from now on.

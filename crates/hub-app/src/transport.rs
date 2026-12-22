@@ -428,6 +428,11 @@ pub fn network_info(st: &CoordStatus, tx_power_requested: Option<i8>, registry: 
             o[k] = v.into();
         }
     }
+    // The radio picks the PAN ID itself (ZiGate): `network/reset` and
+    // `network/form` refuse `pan_id`. Absent: it takes one.
+    if st.caps.as_ref().is_some_and(|c| !c.radio.form_ids) {
+        o["form_pan_id"] = false.into();
+    }
     if let Some(r) = registry {
         o["registry"] = registry_json(r);
     }

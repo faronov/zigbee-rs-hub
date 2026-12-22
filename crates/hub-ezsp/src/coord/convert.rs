@@ -268,6 +268,7 @@ pub fn capabilities(config: &BTreeMap<u8, u16>, max_payload: Option<u8>) -> Capa
             tx_power: true,
             // EmberZNet reports no range.
             tx_power_range: None,
+            form_ids: true,
         },
         backup: BackupSupport {
             export: true,

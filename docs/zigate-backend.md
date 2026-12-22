@@ -95,7 +95,8 @@ flow = "none"
 
 1. `HUB_INFO` (`0x0D30`): ABI 1.x with ZCL/ZDO passthrough, APS send,
    broadcast classes and table pages. A radio that does not answer is
-   reset (`0x0011`) once. A stock image answers `UNHANDLED`: its version
+   reset (`0x0011`) once until a session comes up; after that, resets are
+   the NCP health watchdog's, within its budget. A stock image answers `UNHANDLED`: its version
    (`0x0010`) is logged and the session is **incompatible**
    (`hub/system` `radio.zigate.incompatible` says why).
 2. `HUB_SET_MODE` (`0x0D31`): ZCL and ZDO passthrough on. The firmware then
@@ -104,9 +105,16 @@ flow = "none"
    reset clears the modes; every session sets them again.
 3. `HUB_NET_STATE` (`0x0D33`): the stored network (waited for while it
    starts), its PAN ID, extended PAN ID, channel, key sequence and live
-   NWK frame counter. A network the image reports as stored but not up is
-   confirmed with `0x0024`: a running coordinator answers `0x8024` status
-   4 (already on a network) and changes nothing.
+   NWK frame counter. An image with capability bit 12 reports a network it
+   resumed at boot as up; one it reports stored but not up is waited for
+   and stays down. On an older image such a network is confirmed with
+   `0x0024`: a running coordinator answers `0x8024` status 4 (already on
+   a network) and changes nothing. The stored network is the hub's to
+   observe only for a coordinator at address 0 with the radio's own IEEE
+   and a valid PAN ID, extended PAN ID and channel; anything else, and
+   node state 3 (bit 11: another firmware's or a corrupt persisted
+   state), is a `mismatch` without a network: not formed over, not backed
+   up, until `network/reset` erases it.
 4. With a network: the key export (`0x0D20`–`0x0D22`, the 30-second
    unlock) reads the network key once, for the ownership's key ID.
 5. `Ownership`, `Up`, the network up; then the events that came meanwhile.
@@ -115,8 +123,11 @@ A restart (`0x8006`/`0x8007`, or `0x8D3F` with a new boot nonce) or a
 serial failure ends the session: `Down`, every request on the radio ends
 `Unknown`, and a new session starts. A restart whose frames were lost (a
 USB adapter unplugged and plugged in again power-cycles the radio) leaves
-passthrough off. The session checks the radio's boot nonce and modes after
-the serial port or the TCP link opens again, at once when a stock data
+passthrough off. The session checks the radio's boot nonce, IEEE and modes
+after the serial port or the TCP link opens again, and sends nothing, nor
+runs an admin job, until they match: no answer in three tries a second
+apart, or another answer, starts a new session. It checks at once when a
+stock data
 indication (`0x8002`) comes, and in the keepalive: the NCP health watchdog
 (`hub_coord::watchdog`) sends `HUB_NET_STATE` and resets a radio that stops
 answering with `0x0011`.
@@ -157,7 +168,9 @@ rejoin by its flag); Device_annce reaches the engine as a ZDO indication;
 
 - **Form**: `0x0021` channel mask, `0x0020` extended PAN ID, `0x0024`, then
   `0x8024`. The ZiGate picks the PAN ID and the network key: a request that
-  names either is refused.
+  names either is refused; `network/reset` refuses a `pan_id` before it
+  erases anything, and the web UI hides the field (`network/info`
+  `form_pan_id` false).
 - **Network reset**: `0x0012` erases the radio's persistent data; it
   restarts without a network (no NWK leave is announced).
 - **Energy scan**: `0x004A` (Mgmt_NWK_Update_req to the coordinator itself,
@@ -171,7 +184,11 @@ rejoin by its flag); Device_annce reaches the engine as a ZDO indication;
 - **Backup export**: the network, the network key with the live NWK frame
   counter, the TC link key with its APS counter, devices from the address
   map, the MAC table and the neighbours (children marked), and the unique
-  link keys of the flash TCLK area (`0x0D34` table 2, `0x0D23`).
+  link keys of the flash TCLK area (`0x0D34` table 2, `0x0D23`). A keyed
+  export fails when a listed slot's key is not exported (still locked,
+  missing on an image with bit 12) or is another device's or slot's: a
+  backup without a device's key is no basis for a reset. Images before bit
+  12 list slots a flash erase emptied; those are skipped with a warning.
 
 ## Capabilities
 
@@ -237,7 +254,9 @@ the hub keeps its workarounds for the earlier image):
   which the image runs with a 1 ms period: about half of the unlocks and
   unlocked reads were refused as locked. The hub tries up to 32 times.
 - After the whole-flash erase the image listed five flash TCLK slots of a
-  stale IEEE without keys. The backup notes each and completes.
+  stale IEEE without keys. On such an image the backup notes each and
+  completes; on an image that lists only readable slots, a slot without
+  its key fails the keyed backup.
 - The unseen restart: the session now checks the radio after the serial
   port opens again and when a stock data indication comes (Session); the
   stock indication itself is delivered (the interviews of three devices
@@ -252,10 +271,13 @@ the hub keeps its workarounds for the earlier image):
 Two sleepy remotes, re-paired, were interviewed in the 30 s after their
 join; requests queued for them went out at their next frame, and their
 button events (on, off, brightness) came through. Hub-side toggles of
-the plug: 4 of 4, 62–83 ms. Still open: the firmware's fixes on hardware,
+the plug: 4 of 4, 62–83 ms. An `M00_ETSI` build with the firmware's three
+fixes then ran on the module: the network was reported up directly, the
+key export unlocked on the first try, no stale slot was listed. Still
+open: the reviewed images (persisted-state check, bit 12) on hardware,
 group commands and broadcasts with a sniffer, the energy scan, the
 network map, a night of traffic, a TCP bridge, the stock firmware's
-refusal and the `JN5169_M00_ETSI` image.
+refusal.
 
 ## HIL checklist
 

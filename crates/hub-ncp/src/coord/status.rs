@@ -101,6 +101,7 @@ pub fn capabilities(n: &Negotiated) -> Capabilities {
             channel: true,
             tx_power: n.has(caps::TX_POWER),
             tx_power_range: n.tx_power_range,
+            form_ids: true,
         },
         backup: BackupSupport {
             export: n.has(caps::BACKUP_RESTORE),
