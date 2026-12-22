@@ -32,7 +32,7 @@ Contents: [Kit](#kit) · [Which image](#which-image) ·
 | `jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin` | ZHWG11LM (SKY66112 front end) |
 | `jn5169-hub-ncp-module-JN5169_M00_ETSI.bin` | a JN5169 module or stick without PA/LNA in the EU (the same image as DGNWG05LM's) |
 | `jn5169-hub-ncp-module-LEGACY.bin` | the stock ZiGate's radio settings (the image the hardware run used) |
-| `docs/` | this guide and the backend's page, English and Russian |
+| `docs/` | this guide, the backend's page and the Linux hub's guide (`linux.md`), English and Russian |
 | `SHA256SUMS`, `STATUS.md` | checksums; what was tested |
 
 ## Which image
@@ -47,7 +47,7 @@ leaves the FEM off: the radio is deaf and mute, or overdrives the FEM.
 | Xiaomi DGNWG05LM | JN5169, no FEM | `…-DGNWG05LM-JN5169_M00_ETSI.bin` | +8 dBm (NXP JN5169-001-M00, ETSI) |
 | Aqara ZHWG11LM | JN5169 + SKY66112 | `…-ZHWG11LM-ZHWG11LM_SKY66112.bin` | JN5169 −2 dBm, channel 26 −10 dBm; FEM on |
 | ZiGate v1, a JN5169 module without PA/LNA (EU) | JN5169 | `…-module-JN5169_M00_ETSI.bin` | +8 dBm |
-| the same, stock ZiGate radio settings | JN5169 | `…-module-LEGACY.bin` | the stock call: NXP's high-power mode of the JN5168-M05 (a module with PA), FEM lines on |
+| the same, stock ZiGate radio settings | JN5169 | `…-module-LEGACY.bin` | no module limit: the chip's own maximum (+10 dBm); the stock call, NXP's high-power mode of the JN5168-M05 (a module with PA), FEM lines on |
 | GTW360 and other armv7 Linux boxes | their own radio (nRF52840, CC2652 in known GTW360 units) | none: use a ZiGate on USB or `ser2net` | |
 
 Another JN5169 board: build the image of its variant
