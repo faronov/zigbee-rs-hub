@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// Ticks (s) within which devices that time out together are all marked
+/// unavailable: up to this many devices, one a tick.
+const UNAVAILABLE_TICKS: usize = 64;
+
 impl<T: ZigbeeTransport> Hub<T> {
     /// Availability timeout of a passive device, s (4.6).
     pub fn availability_timeout_s(&self, d: &Device) -> Option<u64> {
@@ -58,7 +62,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         )
     }
 
-    pub(super) fn availability_tick(&mut self, id: &str, now: Millis) {
+    /// How many devices a tick may mark unavailable. Each queues its record
+    /// and a state message for every entity, which every client gets a copy
+    /// of. When all go at once (the radio is gone), the rest wait for the
+    /// next ticks, after these are sent: 64 devices' took the 110 KB a hub
+    /// without PSRAM had free.
+    pub(super) fn unavailable_a_tick(&self) -> usize {
+        self.devices.len().div_ceil(UNAVAILABLE_TICKS)
+    }
+
+    /// `left`: how many more devices this tick may mark unavailable.
+    pub(super) fn availability_tick(&mut self, id: &str, left: &mut usize, now: Millis) {
         let Some(d) = self.devices.get(id) else {
             return;
         };
@@ -80,9 +94,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.devices.get_mut(id).unwrap().wait.check = Some((3, now));
                     self.availability_probe(id, now);
                 }
-                Some((left, next)) if now >= next => {
-                    if left == 0 {
-                        self.set_unavailable(id, "no_response", now);
+                Some((probes, next)) if now >= next => {
+                    if probes == 0 {
+                        self.timed_out(id, "no_response", left, now);
                     } else {
                         self.availability_probe(id, now);
                     }
@@ -93,8 +107,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         if let Some(t) = self.availability_timeout_s(d) {
             if silence >= t * 1000 {
-                self.set_unavailable(id, "timeout", now);
+                self.timed_out(id, "timeout", left, now);
             }
+        }
+    }
+
+    fn timed_out(&mut self, id: &str, why: &'static str, left: &mut usize, now: Millis) {
+        if *left > 0 {
+            *left -= 1;
+            self.set_unavailable(id, why, now);
         }
     }
 

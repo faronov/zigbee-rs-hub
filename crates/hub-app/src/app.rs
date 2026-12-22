@@ -400,6 +400,9 @@ pub struct AppStatus {
     /// [`AppConfig::catalog_unavailable`], or the store's open failed);
     /// `None` while it runs, or on a host without one.
     pub catalog_unavailable: Option<String>,
+    /// The most events the engine ever queued at once.
+    #[cfg(test)]
+    pub(crate) events_peak: usize,
 }
 
 /// The app thread's mailbox. Only [`Input::Text`] comes from a client's
@@ -963,6 +966,9 @@ impl Runner {
             self.api.set_link(Some(l.info()));
         }
         let now = self.now();
+        // Restored devices produce added events; nobody is subscribed yet,
+        // and their snapshots are what the store holds.
+        self.engine.set_quiet(true);
         let mut registry = std::mem::take(&mut self.registry);
         registry.load(&*self.records, &mut self.engine, now);
         self.registry = registry;
@@ -985,8 +991,7 @@ impl Runner {
         // What works without the NCP, until its session is up (the
         // platform's; the hooks' as they come).
         self.set_maintenance(false, None);
-        // Restored devices produce added events; nobody is subscribed yet,
-        // and their snapshots are what the store holds.
+        self.engine.set_quiet(false);
         let _ = self.engine.drain_events();
     }
 
@@ -1264,6 +1269,10 @@ impl Runner {
         st.devices = self.engine.devices().count();
         st.sessions = self.sinks.len();
         st.restored = self.registry.restored;
+        #[cfg(test)]
+        {
+            st.events_peak = self.engine.events_peak();
+        }
         st.registry_writes = self.registry.writes;
         st.registry_errors = self.registry.errors;
         st.registry_pending = self.registry.pending();

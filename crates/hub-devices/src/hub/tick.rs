@@ -154,8 +154,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
         }
         let ids: Vec<String> = self.devices.keys().cloned().collect();
+        let mut unavailable = self.unavailable_a_tick();
         for id in ids {
-            self.tick_device(&id, now);
+            self.tick_device(&id, &mut unavailable, now);
             self.finish_fast_poll(&id, now);
         }
         // What the devices' rarely used parts no longer hold goes, and
@@ -312,7 +313,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
-    fn tick_device(&mut self, id: &str, now: Millis) {
+    fn tick_device(&mut self, id: &str, unavailable: &mut usize, now: Millis) {
         let Some(d) = self.devices.get_mut(id) else {
             return;
         };
@@ -335,7 +336,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         self.fire_due(id, now);
         // Availability.
-        self.availability_tick(id, now);
+        self.availability_tick(id, unavailable, now);
         // The interview's configure: a wait for the definition that ends
         // (it came, the shards had none, time is up), and the deadline.
         let (held, started, configuring) = self.devices.get(id).map_or((false, None, false), |d| {

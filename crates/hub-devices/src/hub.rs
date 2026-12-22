@@ -607,6 +607,11 @@ pub struct Hub<T: ZigbeeTransport> {
     pub frame_tap: bool,
     pub(crate) next_ticket: u64,
     pub(crate) events: Vec<HubEvent>,
+    /// [`Self::set_quiet`].
+    quiet: bool,
+    /// The most events queued at once.
+    #[cfg(any(test, feature = "sim"))]
+    events_peak: usize,
     schema_decoder: Option<Box<dyn SchemaDecoder>>,
     /// Decoded self-descriptions by schema hash, shared by the devices
     /// announcing it ([`Self::live_schema`]): the devices own them, an
@@ -826,6 +831,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             frame_tap: false,
             next_ticket: 1,
             events: Vec::new(),
+            quiet: false,
+            #[cfg(any(test, feature = "sim"))]
+            events_peak: 0,
             schema_decoder: None,
             schema_cache: Vec::new(),
             gp: Default::default(),
@@ -949,6 +957,14 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Installs the self-description decoder (zdef).
     pub fn set_schema_decoder(&mut self, d: Box<dyn SchemaDecoder>) {
         self.schema_decoder = Some(d);
+    }
+
+    /// Quiet: events are dropped instead of queued. For the restore at the
+    /// start, whose events nobody hears: queued to its end, every device's
+    /// (a state message an entity) took more memory than the devices
+    /// themselves, and a hub without PSRAM did not boot with 20 of them.
+    pub fn set_quiet(&mut self, quiet: bool) {
+        self.quiet = quiet;
     }
 
     /// Takes the outbox.
@@ -1113,7 +1129,19 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     pub(crate) fn emit(&mut self, e: HubEvent) {
-        self.events.push(e);
+        if !self.quiet {
+            self.events.push(e);
+            #[cfg(any(test, feature = "sim"))]
+            {
+                self.events_peak = self.events_peak.max(self.events.len());
+            }
+        }
+    }
+
+    /// The most events ever queued at once (tests).
+    #[cfg(any(test, feature = "sim"))]
+    pub fn events_peak(&self) -> usize {
+        self.events_peak
     }
 
     // ------------------------------------------------------------------
