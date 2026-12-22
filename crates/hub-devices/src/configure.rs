@@ -1163,19 +1163,23 @@ impl<T: ZigbeeTransport> Hub<T> {
             if done == Some(true) || queued.contains(&op.key) {
                 continue;
             }
+            // One taken back behind the enrollment was going out already:
+            // it goes on (with its tries, in its place).
+            let taken_back = d.configure.deferred.iter().any(|(k, _)| **k == op.key);
             // An op that failed is retried when its retry is due, not
             // during the interview (one pass); the IAS enrollment also
             // during the interview, and once at once (a zone not enrolled
             // soon leaves).
             let enroll = ias_enroll_key(&op.key);
             if done == Some(false)
+                && !taken_back
                 && !(enroll && (ias_now || due))
                 && (d.interview == InterviewStep::Configure || !due)
             {
                 continue;
             }
             // Never sent (a failed one is retried).
-            if redefined && sets_setting(d, &op.kind) && done.is_none() {
+            if redefined && !taken_back && sets_setting(d, &op.kind) && done.is_none() {
                 d.k_mut().configure_done.insert(Sym::from(op.key), true);
                 continue;
             }

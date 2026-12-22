@@ -1286,3 +1286,108 @@ fn a_bind_taken_back_names_the_current_coordinator() {
         .clone();
     assert_eq!(a.payload.get(13..21), Some(&new.to_le_bytes()[..]));
 }
+
+#[cfg(not(feature = "no-config-recheck"))]
+/// A sleepy zone's failed bind and reporting are retried when due: the
+/// bind fails again (its next retry an hour away) and the reporting waits
+/// for the zone's wake, sent twice already. The coordinator changes
+/// meanwhile: at the zone's next frame its enrollment goes again first,
+/// then that reporting (its last try, not three more an hour later), then
+/// the binds to the new coordinator.
+#[test]
+fn a_reporting_parked_when_the_enrollment_is_redone_keeps_its_tries() {
+    let mut hub = hub();
+    let mut sim = Sim::default();
+    sim.devices.push(motion());
+    sim.join(&mut hub, MOTION, T0);
+    assert!(enrolled(&mut sim));
+    let ops = |hub: &Hub<MockTransport>, p: &str| -> Vec<String> {
+        let d = hub.device(ID).unwrap();
+        let mut keys: Vec<String> = d
+            .k()
+            .configure_done
+            .keys()
+            .filter(|k| k.starts_with(p))
+            .map(|k| k.to_string())
+            .collect();
+        keys.sort();
+        keys
+    };
+    let (report, bind) = (
+        ops(&hub, "report:")[0].clone(),
+        ops(&hub, "bind:")[0].clone(),
+    );
+    sim.dev(MOTION).silent_configure = true;
+    sim.dev(MOTION)
+        .zdo_silent
+        .insert(crate::zdo::cluster::BIND_REQ);
+    // Both failed before, the bind more than once: their retry is due.
+    let mut t = T0 + 60_000;
+    {
+        let d = hub.devices.get_mut(ID).unwrap();
+        d.k_mut()
+            .configure_done
+            .insert(report.as_str().into(), false);
+        d.k_mut().configure_done.insert(bind.as_str().into(), false);
+        d.configure.backoff_s = 1_800;
+        d.configure.retry_at = crate::device::Stamp::at(t);
+    }
+    let tries = |hub: &Hub<MockTransport>| {
+        hub.device(ID).unwrap().wait.queue.iter().find_map(|q| {
+            matches!(&q.purpose, crate::hub::Purpose::Configure(k) if *k == report)
+                .then_some(q.tries)
+        })
+    };
+    let bind_failed_again = |hub: &Hub<MockTransport>, t: u64| {
+        let d = hub.device(ID).unwrap();
+        d.k().configure_done.get(bind.as_str()) == Some(&false)
+            && d.configure
+                .retry_at
+                .get()
+                .is_some_and(|r| r > t + 1_800_000)
+    };
+    wake(&mut hub, &mut sim, t);
+    while !(tries(&hub) == Some(2) && bind_failed_again(&hub, t)) {
+        t += 25_000;
+        assert!(t < T0 + 3_600_000, "no reporting parked twice");
+        hub.tick(t);
+        sim.run(&mut hub, t);
+        if tries(&hub) != Some(2) && !parked(&hub).is_empty() {
+            wake(&mut hub, &mut sim, t + 1);
+        }
+    }
+    hub.cfg.coordinator_ieee = 0x0012_4b00_0000_00bb;
+    hub.coordinator_changed();
+    sim.log.clear();
+    // Until the zone's configure has gone out (its retry not due yet).
+    let start = t;
+    loop {
+        wake(&mut hub, &mut sim, t + 1);
+        t += 25_000;
+        hub.tick(t);
+        sim.run(&mut hub, t);
+        let d = hub.device(ID).unwrap();
+        if d.configure.queue.is_empty() && !d.configure.in_flight && parked(&hub).is_empty() {
+            break;
+        }
+        assert!(t < start + 1_800_000, "the configure never ended");
+    }
+    let this_report =
+        |a: &ApsRequest| reporting(a) && matches!(a.dst, crate::transport::ApsDst::Nwk(0x71BE));
+    let sent = sim.aps().iter().filter(|a| this_report(a)).count();
+    assert_eq!(sent, 1, "{report} sent {sent} more times");
+    let d = hub.device(ID).unwrap();
+    assert_eq!(d.k().configure_done.get(report.as_str()), Some(&false));
+    let any_bind = |a: &ApsRequest| a.profile == 0 && a.cluster == 0x0021;
+    let at = |f: &dyn Fn(&ApsRequest) -> bool| first(&sim, f).unwrap();
+    let order = [
+        at(&cie_write),
+        at(&enroll_rsp),
+        at(&this_report),
+        at(&any_bind),
+    ];
+    assert!(
+        order.is_sorted(),
+        "CIE, enroll, reporting, binds: {order:?}"
+    );
+}
