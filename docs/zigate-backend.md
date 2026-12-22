@@ -14,21 +14,22 @@ is described in the firmware's `docs/HUB_NCP_ABI.md` (the commands) and
 `docs/HUB_COORDINATOR_AUDIT.md` (what the hub needs and what the firmware
 provides).
 
-**Status: host-tested, not hardware-qualified.** The backend passes the
+**Status: partly hardware-tested.** The backend passes the
 coordinator contract suite (`hub_coord::testkit`, all eleven scenarios)
 against the simulated Hub NCP image of `hub_zigate::sim`, its own tests
 (session, stock firmware refusal, addressing, events, control requests,
 forming, network reset, energy scan, tables, ZDO, backup export, noise on
 the line), a remote radio over a loopback TCP bridge, and the Linux
-daemon end to end over TCP. No JN5169 has run it yet: the HIL checklist
-below is open. **Linux only** (`firmware/linux`, cargo feature `zigate`,
+daemon end to end over TCP. One JN5169 has run it: the
+[hardware run](#hardware-run) lists what ran, what it found and what is
+still open. **Linux only** (`firmware/linux`, cargo feature `zigate`,
 on by default there); no ESP image carries it.
 
 Contents: [Targets](#targets) · [Firmware](#firmware) ·
 [Configuration](#configuration) · [Session](#session) ·
 [Requests](#requests) · [Administration](#administration) ·
 [Capabilities](#capabilities) · [Limitations](#limitations) ·
-[HIL checklist](#hil-checklist)
+[Hardware run](#hardware-run) · [HIL checklist](#hil-checklist)
 
 ## Targets
 
@@ -37,8 +38,9 @@ a PiZiGate on a Raspberry Pi's UART, or a ZiGate behind a serial-over-TCP
 bridge (ZiGate Ethernet, `ser2net`). The image has RF module variants
 (the firmware's `docs/RF_MODULE_VARIANTS.md`): `LEGACY` (stock behaviour)
 or the module's own variant (NXP JN5169-001 modules, Ebyte E75, Aqara
-ZHWG11LM), which caps the TX power per module and channel. The variant is
-reported in `network/info` `ncp.board` (`JN5169 (<variant>)`).
+ZHWG11LM), which caps the TX power per module and channel. A module without
+PA/LNA in the EU fits `JN5169_M00_ETSI` (+8 dBm). The variant is reported
+in `network/info` `ncp.board` (`JN5169 (<variant>)`).
 
 ## Firmware
 
@@ -51,16 +53,19 @@ Flash Programmer), with the board in its flash mode (the ZiGate's switch
 or button, the PiZiGate's GPIO):
 
 1. read and keep the whole flash first: it is the only way back to the
-   previous firmware;
+   previous firmware. Some modules' JN5169 is read-protected (CRP): the
+   read is refused, and only a whole-flash erase lets the new image in;
+   the EEPROM, with the previous firmware's network, stays;
 2. write the Hub NCP image, then reset the board into its run mode;
 3. check it: `zigbee-rs-hub --radio /dev/ttyUSB0 --backend zigate --probe`
    prints the firmware version, `hub_abi` `1.0`, the RF module and the
    IEEE address; a stock image is reported as such.
 
 A network the previous firmware formed stays in the JN5169's persistent
-memory. The hub reports it as the radio's network and keeps its own
-records closed until the operator adopts it or resets the network
-(`docs/linux.md`, Radios).
+memory, and the hub reports it as the radio's network. A hub whose records
+carry no network yet (a new data directory) takes it as its own; a hub
+whose records are another network's keeps them closed until the operator
+adopts the radio's network or resets it (`docs/linux.md`, Radios).
 
 ## Configuration
 
@@ -97,17 +102,22 @@ flow = "none"
    reset clears the modes; every session sets them again.
 3. `HUB_NET_STATE` (`0x0D33`): the stored network (waited for while it
    starts), its PAN ID, extended PAN ID, channel, key sequence and live
-   NWK frame counter.
+   NWK frame counter. A network the image reports as stored but not up is
+   confirmed with `0x0024`: a running coordinator answers `0x8024` status
+   4 (already on a network) and changes nothing.
 4. With a network: the key export (`0x0D20`–`0x0D22`, the 30-second
    unlock) reads the network key once, for the ownership's key ID.
 5. `Ownership`, `Up`, the network up; then the events that came meanwhile.
 
 A restart (`0x8006`/`0x8007`, or `0x8D3F` with a new boot nonce) or a
 serial failure ends the session: `Down`, every request on the radio ends
-`Unknown`, and a new session starts. The NCP health watchdog
-(`hub_coord::watchdog`) sends `HUB_NET_STATE` as its keepalive and resets
-a radio that stops answering with `0x0011`; a keepalive that finds
-passthrough off (a restart whose frames were lost) ends the session too.
+`Unknown`, and a new session starts. A restart whose frames were lost (a
+USB adapter unplugged and plugged in again power-cycles the radio) leaves
+passthrough off. The session checks the radio's boot nonce and modes after
+the serial port or the TCP link opens again, at once when a stock data
+indication (`0x8002`) comes, and in the keepalive: the NCP health watchdog
+(`hub_coord::watchdog`) sends `HUB_NET_STATE` and resets a radio that stops
+answering with `0x0011`.
 
 ## Requests
 
@@ -164,7 +174,8 @@ rejoin by its flag); Device_annce reaches the engine as a ZDO indication;
 
 ## Limitations
 
-- **Not hardware-qualified**: everything above ran against the simulator.
+- **Partly hardware-tested**: one JN5169 module, one host, three routers
+  ([hardware run](#hardware-run)); the rest ran against the simulator.
 - **Stock firmware** (3.1e, 3.21 and the default image of this firmware) is
   refused, not run in a degraded mode: it answers ZCL itself (Default
   Responses, the OTA server), deduplicates raw frames by sequence number and
@@ -186,6 +197,45 @@ rejoin by its flag); Device_annce reaches the engine as a ZDO indication;
   `znp`); `hub/system` `radio.backend` is `zigate`.
 - **Linux builds with default features** only: not in the MIPS builds
   (`--no-default-features`) nor in any ESP image.
+
+## Hardware run
+
+The first run: a JN5169 module without PA/LNA (from a Xiaomi plug) on a
+CH340 USB-UART at 115200 Bd, the daemon (a debug build) on macOS, the Hub
+NCP image `LEGACY` of the firmware's `hub-ncp-abi` branch, and three
+Zigbee 3.0 mains routers.
+
+| Step | Result |
+|---|---|
+| Flashing | The module's JN5169 is read-protected: no flash backup, a whole-flash erase, then the image. The EEPROM kept the stock firmware's network. |
+| Session | Up in under a second (after the fixes below): `HUB_INFO`, passthrough on, the network, the network key. |
+| Ownership | A new data directory took the radio's network as its own. |
+| Backup with keys | Completes: the network key with the live NWK counter, the TC link key. |
+| Permit join, joins | Device_annce (`0x004D`), leave (`0x8048`) and rejoin events; three routers joined. |
+| Interview | Complete in about 2 s through ZDO passthrough and ZCL (node and simple descriptors, Basic). |
+| Requests | ZDO and ZCL through `HUB_APS_SEND` acknowledged; to a switched-off device `NotDelivered` (APS no ack); a device's OTA query answered by the hub. |
+| RESET button | The restart frames seen, a new session in about a second, passthrough on again. |
+| USB adapter unplugged and plugged in | The port opened again in 1.8 s, but the radio had restarted unseen: passthrough stayed off until the keepalive found it five minutes later, and joins meanwhile were left with partial interviews. Fixed since (below). |
+
+Found and fixed (the firmware's fixes in
+[zigate-jn5169-firmware PR 2](https://github.com/faronov/zigate-jn5169-firmware/pull/2);
+the hub keeps its workarounds for the earlier image):
+
+- The image reported a network it resumes at boot as stored, not up: BDB
+  reports `BDB_EVENT_INIT_SUCCESS` and ZPS no `ZPS_EVENT_NWK_STARTED`. The
+  session waited 30 s for it; now `0x0024` confirms it at once (Session).
+- The key export's 30-second unlock window read the JN5169 tick timer,
+  which the image runs with a 1 ms period: about half of the unlocks and
+  unlocked reads were refused as locked. The hub tries up to 32 times.
+- After the whole-flash erase the image listed five flash TCLK slots of a
+  stale IEEE without keys. The backup notes each and completes.
+- The unseen restart: the session now checks the radio after the serial
+  port opens again and when a stock data indication comes (Session).
+
+Still open: the fixes above on hardware, a sleepy end device and its
+reports, group commands and broadcasts with a sniffer, the energy scan,
+the network map, a night of traffic, a TCP bridge, the stock firmware's
+refusal and the `JN5169_M00_ETSI` image.
 
 ## HIL checklist
 
