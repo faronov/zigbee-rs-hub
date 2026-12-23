@@ -355,7 +355,7 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     pub(super) up: bool,
     pub(super) lost: bool,
     pub(super) state: SessionState,
-    epoch: u32,
+    pub(super) epoch: u32,
     retry_at: u64,
     boot_until: u64,
     backoff_ms: u64,

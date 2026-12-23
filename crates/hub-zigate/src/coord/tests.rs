@@ -1106,3 +1106,38 @@ fn a_network_the_radio_reports_down_later_goes_down_and_up_again() {
     assert_eq!(coord.status().network_state, NetState::Up);
     coord.shutdown();
 }
+
+/// A network reset or formation checked in one session runs in no other: a
+/// restart between the check and the job refuses it before anything is
+/// sent.
+#[test]
+fn admin_mutations_are_bound_to_their_session() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    let old = rig.coord().status().epoch.unwrap();
+    rig.sim.ncp(|n| n.spontaneous_reset());
+    let t = Instant::now();
+    let new = loop {
+        rig.drain();
+        let st = rig.coord().status();
+        if let (SessionState::Ready, Some(e)) = (st.session, st.epoch)
+            && e != old
+        {
+            break e;
+        }
+        assert!(t.elapsed() < T, "no new session");
+        thread::sleep(Duration::from_millis(5));
+    };
+    let changed = hub_coord::session_changed();
+    assert_eq!(rig.admin.leave_reset_in(old, false), Err(changed.clone()));
+    assert_eq!(
+        rig.admin.form_in(old, FormParams::default()).map(|_| ()),
+        Err(changed)
+    );
+    let cmds = rig.sim.ncp(|n| n.commands().to_vec());
+    assert!(!cmds.contains(&ty::ERASE_PERSISTENT_DATA), "{cmds:04X?}");
+    assert!(rig.sim.ncp(|n| n.network().is_some()), "nothing was erased");
+    rig.admin.leave_reset_in(new, false).unwrap();
+    assert!(rig.sim.ncp(|n| n.network().is_none()));
+    rig.finish();
+}

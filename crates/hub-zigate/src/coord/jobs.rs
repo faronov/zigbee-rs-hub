@@ -47,7 +47,14 @@ fn err(e: HostError) -> CoordError {
 
 impl<T: Transport, C: Clock> Worker<T, C> {
     pub(super) fn run_job(&mut self, job: Job) {
-        let Job { op, slot } = job;
+        // Bound to a session: another one since the caller checked (a
+        // restart, a reconnect that found another boot) runs nothing.
+        if job.epoch.is_some_and(|e| {
+            self.state != hub_coord::SessionState::Ready || self.lost || self.epoch != e
+        }) {
+            return job.fail(hub_coord::session_changed());
+        }
+        let Job { op, slot, .. } = job;
         match op {
             Op::Form(p) => {
                 self.wd_hold = Some("form");
