@@ -16,11 +16,10 @@ port or behind `ser2net`.
 > **Everything on the radio is replaced.** Flashing erases the radio's
 > whole flash, and these steps always erase its EEPROM (the persistent
 > data) too: the old radio firmware and the network it held are gone, and
-> every device must be paired again. Take the backup below first: it is
-> the only way back to the old firmware and network. A read-protected
-> JN5169 refuses to be read; then there is no backup and the vendor's
-> image may be impossible to restore (the tool tells, before anything is
-> changed). The gateway's radio becomes a coordinator: a gateway that
+> every device must be paired again. A verified backup from stage 1 comes
+> first: it is the only way back to the old firmware and network. A
+> read-protected JN5169 refuses to be read: without a backup a gateway is
+> not eligible for this stage. The gateway's radio becomes a coordinator: a gateway that
 > worked as a router (Lumi-Router) stops routing for its old network.
 
 **Status: test build, not a release; neither gateway has run it.** One
@@ -91,35 +90,63 @@ repository.
 
   Both lines must say `OK`; otherwise copy again.
 
-- **Stop whatever holds `/dev/ttymxc1`** (those installed: `ls
-  /etc/init.d`), and keep it from starting at boot:
+## Is this gateway eligible?
 
-  ```sh
-  /etc/init.d/zigbee2mqtt stop; /etc/init.d/zigbee2mqtt disable
-  /etc/init.d/zesp32 stop;      /etc/init.d/zesp32 disable
-  /etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable   # if ZHA uses the ZiGate (or remove that integration, then start it again)
-  for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && echo $f; done
-  ```
+Go on only when all three hold; otherwise stop here (nothing was changed,
+every service still runs):
 
-  The last line must print nothing (it names `/proc/PID/fd/N` of a
-  holder).
+1. Stage 1 ([zigate-gateways-backup.md](zigate-gateways-backup.md)) ended
+   with `RESULT: backup complete and checked` on this gateway.
+2. Its copy on your computer passed `sha256sum -c SHA256SUMS`, with the
+   sums of its report.
+3. The Zigbee network on this gateway is **expendable**: every device on
+   it will be paired again, and you accept that the old network may not
+   come back (the restore has not run on a gateway yet).
 
-## Back up the radio first (stage 1)
-
-This stage is only for a gateway with a **verified backup** of its radio
-from stage 1 ([zigate-gateways-backup.md](zigate-gateways-backup.md)):
-its script ended with `RESULT: backup complete and checked`, and the copy
-on your computer passed `sha256sum -c SHA256SUMS` with the sums of its
-report. The backup holds the network key, the link keys and the frame
-counters: **never share it**, not in a report either. Copy it (back) to
-the gateway:
+The backup holds the network key, the link keys and the frame counters:
+**never share it**, not in a report either. Copy it to a **new** directory
+on the gateway (`mkdir` fails when the name exists: then pick another new
+name and use it everywhere below; copying into an existing directory
+would nest the backup one level deeper):
 
 ```sh
-scp -O -r ./jn-backup-DATE root@GATEWAY:/tmp/jn-backup
+ssh root@GATEWAY mkdir /tmp/jn-copy
+scp -O -r ./jn-backup-DATE root@GATEWAY:/tmp/jn-copy/
 ```
 
-`flash` checks it again before it changes anything (this chip's, with its
-EEPROM, the chip's flash still equal to it).
+On the gateway, check **that** copy:
+
+```sh
+cd /tmp/jn-copy/jn-backup-DATE && sha256sum -c SHA256SUMS && /tmp/jn516x-tool-linux-armv7 check /tmp/jn-copy/jn-backup-DATE
+```
+
+Every file `OK`, and `check` prints `flash … and EEPROM … match the
+manifest` with the factory MAC of the stage-1 report. `(no EEPROM copy)`,
+another MAC or any error: stop here. Below, `/tmp/jn-copy/jn-backup-DATE`
+is this checked copy; `flash` checks it once more before it changes
+anything (this chip's, with its EEPROM, the chip's flash still equal to
+it).
+
+## Stop the radio's services
+
+Only now: note which services take `/dev/ttymxc1`, stop them and keep them
+from starting at boot (the list goes to `/root`, which survives a
+restart):
+
+```sh
+: > /root/zrh-stopped
+for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s enabled || /etc/init.d/$s running; } && echo $s >> /root/zrh-stopped; done
+echo homeassistant >> /root/zrh-stopped   # only if ZHA uses the ZiGate (or remove that integration and restart Home Assistant instead)
+for s in $(cat /root/zrh-stopped); do /etc/init.d/$s stop; /etc/init.d/$s disable; done
+for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && echo $f; done
+```
+
+The last line must print nothing (it names `/proc/PID/fd/N` of a holder).
+To give up before the flash, start exactly those again:
+
+```sh
+for s in $(cat /root/zrh-stopped); do /etc/init.d/$s enable; /etc/init.d/$s start; done
+```
 
 ## Flash: Xiaomi DGNWG05LM
 
@@ -131,7 +158,7 @@ The one flash command (`--sha256` is this image's; the tool refuses any
 other file, a truncated copy included):
 
 ```sh
-/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-backup --sha256 bef68eaec3e3de87d440a066d85400dd37c7514db28b05c7398e5feb6bb844f3 /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin
+/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-copy/jn-backup-DATE --sha256 bef68eaec3e3de87d440a066d85400dd37c7514db28b05c7398e5feb6bb844f3 /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin
 ```
 
 ## Flash: Aqara ZHWG11LM
@@ -144,45 +171,48 @@ The one flash command (`--sha256` is this image's; the tool refuses any
 other file, a truncated copy included):
 
 ```sh
-/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-backup --sha256 ae8f2fe52de0fa44a33823d2b7c8da5383fadb1d68dc6aa2f84588a042ef8360 /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin
+/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-copy/jn-backup-DATE --sha256 ae8f2fe52de0fa44a33823d2b7c8da5383fadb1d68dc6aa2f84588a042ef8360 /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin
 ```
 
 ## What the flash does, success and failure
 
 Before it changes anything, `flash` checks the image (its SHA-256, complete
-by its own header, built for this chip), the board against the image's radio settings (it refuses the
-ZHWG11LM image on the DGNWG05LM and the reverse), the backup (this chip's,
-with the EEPROM, the chip's flash still equal to it) and that the EEPROM
-can be reached. Then it erases the **whole** flash, erases the EEPROM (the
-old network: a fresh start, pair every device again), writes the image
-with its boot header last, reads it back, resets the chip and asks the new
-firmware for its version.
+by its own header, built for this chip), the board against the image's
+radio settings (it refuses the ZHWG11LM image on the DGNWG05LM and the
+reverse), the backup (this chip's, with the EEPROM, the chip's flash still
+equal to it) and that the EEPROM can be reached. Then it erases the
+**whole** flash, erases the EEPROM (the old network: a fresh start, pair
+every device again), writes the image with its boot header last, reads it
+back, resets the chip and asks the new firmware for its version.
 
 - **Success**: `flashed … EEPROM erased; image read back equal` and `the
   new firmware answers: version 3.23`.
 - **Refused** (another board, a backup of another chip, no EEPROM in the
   backup, the flash changed since the backup): nothing was changed; send
   the output.
-- **Interrupted, or an error after the erase** (Ctrl-C, a dropped SSH
-  session): do not repeat blindly; look first:
+- **Interrupted, an error, or the power lost**: do not repeat blindly.
+  1. After a power loss (the gateway restarted) `/tmp` is empty: copy the
+     kit and check it as in *Before you start*, then copy the backup to a
+     new directory and check that copy as in *Is this gateway eligible?*.
+     Check that nothing holds `/dev/ttymxc1` (the services stay disabled).
+  2. Ask what the flash holds, with your board's image and the digest of
+     its flash command:
 
-  ```sh
-  /tmp/jn516x-tool-linux-armv7 info
-  ```
+     ```sh
+     /tmp/jn516x-tool-linux-armv7 info --image /tmp/jn5169-hub-ncp-BOARD-….bin --sha256 HEX
+     ```
 
-  - `application   none`: the flash was interrupted before its last step
-    (the boot header is written last), so the chip starts only its
-    bootloader (in ROM) and cannot run half of anything. Repeat the same
-    flash command with `--retry` after `--backup /tmp/jn-backup`: the
-    backup is checked again as before, only the flash must now hold no
-    boot header instead of being equal to it.
-  - `application   present`: the image is complete; run the probe below.
-    The Hub NCP ABI there: done. Anything else: send the outputs.
-- **Power lost** (the gateway restarted): `/tmp` is RAM and is empty now.
-  Copy the hub, the tool, the image, `SHA256SUMS` and your backup again
-  from your computer, check them all again (the steps above and stage 1's
-  `sha256sum -c` of the backup), stop the services again, then `info` as
-  above.
+  3. Decide by its `application` line:
+
+     | `application` | What the flash holds | Next |
+     |---|---|---|
+     | `the image, verified` | the new image, complete and equal to the file | the probe below |
+     | `none`, `invalid`, `the image, interrupted`, `the image, corrupt` | the flash was erased and the write did not end (no boot header, a broken one, or the image's bytes incomplete or wrong) | the same flash command with `--retry` after `--backup …`: the backup is checked again as before, only the flash must now be one of these instead of equal to it |
+     | `another application` | another firmware: the old one when the power went before the erase | the same flash command without `--retry`; it goes on only while the flash still equals the backup. `not the backup's`: stop and send the outputs |
+     | `unknown`, or an error | the tool could not read it | `info` again, or power the gateway off and on; then send the outputs |
+
+     Only `the image, verified` shows that the new image is installed: an
+     answer of the Hub NCP ABI to the probe alone does not.
 - **Exit status 5**, `the chip may still be in its bootloader`: the tool
   could not return the chip to its firmware (GPIO): run `jn516x-tool info`
   once more, or power the gateway off and on.
@@ -213,7 +243,8 @@ has no other flasher.
    Exit status 0
    and `"usable": true` only for the right image: `"hub_abi": "1.0"`, the
    board's `"rf_module"`, `"found": "ZiGate 3.23 with the Hub NCP ABI 1.0 …"`.
-   *stock* in `found`: the write did not happen; flash again. `run --probe
+   *stock* in `found`: another firmware runs; ask `info --image` and decide
+   as in *What the flash does* (never flash again blindly). `run --probe
    again`: the radio did not answer `HUB_INFO` (busy or booting): wait a
    few seconds and ask again.
 
@@ -284,23 +315,32 @@ the test build with one without the ZiGate backend.
 ## Way back
 
 **Your own backup** brings back the old firmware and network. Stop the hub
-first (Ctrl-C, or `/etc/init.d/zigbee-rs-hub stop` and `disable`), copy
-the backup and the tool to `/tmp`, then:
+first (Ctrl-C, or `/etc/init.d/zigbee-rs-hub stop` and `disable`). When
+`/tmp` no longer holds them (a restart empties it), copy the tool and check
+it as in *Before you start*, and copy the backup to a new directory and
+check that copy as in *Is this gateway eligible?*. Then:
 
 ```sh
-/tmp/jn516x-tool-linux-armv7 restore --confirm-restore FACTORY_MAC /tmp/jn-backup
+/tmp/jn516x-tool-linux-armv7 restore --confirm-restore FACTORY_MAC /tmp/jn-copy/jn-backup-DATE
 ```
 
 `FACTORY_MAC` is the one `info` printed; a backup of another chip is
 refused. The tool erases the whole flash, writes the backup's EEPROM, then
 its flash with the boot header last, and reads both back. Interrupted
-before its end, `info` says `application   none`: run the restore again.
-Interrupted during the final read-back (no `read back equal` printed),
-`info` says `application   present`: the restored firmware may start,
-unverified; run the restore again all the same. The old network comes back as it was when
-the backup was taken: its frame counters go back to that time, and some
+before its end, `info` says `application   none` or `invalid`: run the
+restore again. Interrupted during the final read-back (no `read back
+equal` printed), `info` says `application   present, unverified`: the
+restored firmware may start, unverified; run the restore again all the
+same. The old network comes back as it was when the backup was taken: its frame counters go back to that time, and some
 devices may ignore the coordinator until they join again. Devices paired
 with the hub meanwhile are not in it.
+
+The services stopped for the flash are started again only by you, once
+the restore ended well:
+
+```sh
+for s in $(cat /root/zrh-stopped); do /etc/init.d/$s enable; /etc/init.d/$s start; done
+```
 
 This stage is only for gateways with a verified backup, so the backup is
 the way back. Public images exist for each board outside this procedure
