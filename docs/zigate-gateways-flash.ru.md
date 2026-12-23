@@ -33,7 +33,7 @@ Xiaomi Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) и Aqara Hub
 (пределы — из таблиц вариантов).
 
 ## Комплект
-<!-- source: #kit sha256:4b8c65ed8341 -->
+<!-- source: #kit sha256:1835245a0415 -->
 
 | Файл | Что |
 |---|---|
@@ -43,6 +43,7 @@ Xiaomi Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) и Aqara Hub
 | `jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin` | образ для ZHWG11LM (усилитель SKY66112 включён, его пределы) |
 | `zigate-gateways-flash.md`, `.ru.md` | это руководство |
 | `LICENSES.md`, `LICENSE-APACHE`, `LICENSE-MIT` (хаб), `LICENSE-MIT-hwlab` (инструмент) | лицензии этих файлов |
+| `THIRD-PARTY-NOTICES.md`, `COPYRIGHT-library.html` | тексты лицензий и уведомлений всего, что в них входит (крейты, модули Go, musl, стандартная библиотека Rust, исходники прошивки) |
 | `SHA256SUMS` | контрольные суммы |
 
 Только эти два шлюза. **Никогда не путайте образы:** образ ZHWG11LM

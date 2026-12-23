@@ -39,6 +39,7 @@ bootloader only), the RF output (the limits are the variant tables').
 | `jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin` | the ZHWG11LM's image (SKY66112 front end on, its limits) |
 | `zigate-gateways-flash.md`, `.ru.md` | this guide |
 | `LICENSES.md`, `LICENSE-APACHE`, `LICENSE-MIT` (the hub), `LICENSE-MIT-hwlab` (the tool) | the licenses of these files |
+| `THIRD-PARTY-NOTICES.md`, `COPYRIGHT-library.html` | the license and notice texts of everything inside them (crates, Go modules, musl, the Rust standard library, the firmware's sources) |
 | `SHA256SUMS` | checksums |
 
 Only these two gateways. **Never cross the images:** the ZHWG11LM image
