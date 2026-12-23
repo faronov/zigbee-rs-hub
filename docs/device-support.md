@@ -1971,8 +1971,10 @@ definitions enter the table, the largest saving first.
 - **Lookup**: hash the device's `(manufacturer, model)` (and `(*, model)`
   with the model as reported, in lowercase and in uppercase, 6.2, and the
   fingerprint key), binary-search the index (read in place from the
-  memory-mapped bank), inflate the block, decode the definition, re-check
-  the full clause (6.2), score (3.3).
+  memory-mapped bank), inflate the block, decode each candidate's head
+  (its match clauses, priority, revision, `requires` and templates),
+  re-check the full clause (6.2), score (3.3), and decode the chosen
+  definition only (the next best when it is corrupt).
 - **RAM without PSRAM** (format 2, measured on the host with a counting
   allocator, `cargo test -p zdefc --test bank_heap -- --nocapture`,
   `ZDEF_BANK=bank-4m.zdb` for the release bank): the bank (index, string

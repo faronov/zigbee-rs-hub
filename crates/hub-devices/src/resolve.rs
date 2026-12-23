@@ -37,6 +37,18 @@ pub const HUB_FEATURES: &[&str] = &[
 pub trait Catalog {
     /// Candidate definitions for a fingerprint.
     fn candidates(&self, fp: &Fingerprint) -> Vec<Arc<Definition>>;
+    /// What [`best_match`] picks of [`candidates`](Self::candidates), with
+    /// the same `skipped`. A catalog that decodes its definitions chooses
+    /// from their match clauses and decodes the chosen one only, to be
+    /// resolved and dropped (`zdef_adapter::adapt_to_resolve`).
+    fn best(
+        &self,
+        fp: &Fingerprint,
+        features: &[&str],
+        skipped: &mut Vec<String>,
+    ) -> Option<(Arc<Definition>, u32)> {
+        best_match(self.candidates(fp), fp, features, skipped)
+    }
     /// A definition by ID (pinning, API).
     fn get(&self, id: &str) -> Option<Arc<Definition>>;
     /// All definitions held decoded or small enough to decode at once
@@ -377,6 +389,24 @@ pub fn missing_features(d: &Definition, features: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// Whether this hub lacks a feature of `d`, reported in `skipped` then.
+pub(crate) fn skip_unsupported(
+    d: &Definition,
+    features: &[&str],
+    skipped: &mut Vec<String>,
+) -> bool {
+    let missing = missing_features(d, features);
+    if missing.is_empty() {
+        return false;
+    }
+    skipped.push(format!(
+        "definition_skipped: {} requires {}",
+        d.id,
+        missing.join(", ")
+    ));
+    true
+}
+
 /// Picks the best definition among candidates (3.3 ties: priority, user
 /// over catalog, fetched over bank, newer revision). Skipped definitions
 /// are reported in `skipped`.
@@ -389,13 +419,7 @@ pub fn best_match(
     let mut best: Option<(Arc<Definition>, u32)> = None;
     for d in cands {
         let Some(s) = score(&d, fp) else { continue };
-        let missing = missing_features(&d, features);
-        if !missing.is_empty() {
-            skipped.push(format!(
-                "definition_skipped: {} requires {}",
-                d.id,
-                missing.join(", ")
-            ));
+        if skip_unsupported(&d, features, skipped) {
             continue;
         }
         let better = match &best {
@@ -667,6 +691,73 @@ fn apply_patch(e: &mut EntityDef, p: &EntityPatch) {
     }
 }
 
+/// The merged entities by endpoint and key.
+type Merged = BTreeMap<(u8, String), Box<ResolvedEntity>>;
+
+/// Adds an entity, or replaces the one of its endpoint and key; `order`:
+/// the keys as first added.
+fn put(merged: &mut Merged, order: &mut Vec<(u8, String)>, r: ResolvedEntity) {
+    let k = (r.ep, r.def.key.clone());
+    if !merged.contains_key(&k) {
+        order.push(k.clone());
+    }
+    merged.insert(k, Box::new(r));
+}
+
+/// A definition layer's entities on their way into the merge.
+struct Layer<'a> {
+    fp: &'a Fingerprint,
+    source: LayerSource,
+    merged: &'a mut Merged,
+    order: &'a mut Vec<(u8, String)>,
+    /// The generic `action` entity whose remote events go to the first
+    /// `action` of the layer ([`crate::templates::with_remote`]).
+    remote: Option<EntityDef>,
+}
+
+impl Layer<'_> {
+    /// The templates' entities, then the definition's: `own` moved, `kept`
+    /// copied. Out of line: under [`resolve`]'s frame the definition is
+    /// decoded.
+    #[inline(never)]
+    fn add_all(&mut self, templates: Vec<EntityDef>, own: Vec<EntityDef>, kept: &[EntityDef]) {
+        // Copied one at a time: built piece by piece, they hold more room
+        // than they need, and the device keeps them.
+        for e in templates {
+            self.add(e.clone(), true);
+        }
+        for e in own {
+            self.add(e, false);
+        }
+        for e in kept {
+            self.add(e.clone(), false);
+        }
+    }
+
+    #[inline(never)]
+    fn add(&mut self, mut def: EntityDef, template: bool) {
+        if let Some(p) = &def.present_if {
+            let v = p.eval(&ExprCtx::with_x(Value::Null, &FpEnv(self.fp)));
+            if v.truthy() != Some(true) {
+                return;
+            }
+        }
+        let ep = default_endpoint(&def, self.fp);
+        def.ep = Some(ep);
+        if def.key == "action" && def.platform == Platform::Event {
+            if let Some(g) = self.remote.take() {
+                crate::templates::with_remote(&mut def, g, template);
+            }
+        }
+        let r = ResolvedEntity {
+            def: Arc::new(def),
+            ep,
+            source: self.source,
+        };
+        put(self.merged, self.order, r);
+    }
+}
+
 /// Resolves one device.
 pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
     let fp = input.fp;
@@ -681,19 +772,25 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
         Some(p) if p.source == LayerSource::User => (None, Some((p, None))),
         Some(p) => (Some((p, None)), None),
         None => (
-            best_match(
-                input.catalog.candidates(fp),
-                fp,
-                input.features,
-                &mut skipped,
-            )
-            .map(|(d, s)| (d, Some(s))),
-            best_match(input.user.candidates(fp), fp, input.features, &mut skipped)
+            input
+                .catalog
+                .best(fp, input.features, &mut skipped)
+                .map(|(d, s)| (d, Some(s))),
+            input
+                .user
+                .best(fp, input.features, &mut skipped)
                 .map(|(d, s)| (d, Some(s))),
         ),
     };
     // A user definition replaces the catalog definition (3.3).
-    let chosen = user.or(catalog);
+    let mut chosen = user.or(catalog);
+    // The entities of a definition decoded for this resolution move into
+    // it; those of one the catalog keeps are copied.
+    let mut own: Vec<EntityDef> = chosen
+        .as_mut()
+        .and_then(|(d, _)| Arc::get_mut(d))
+        .map(|d| std::mem::take(&mut d.entities))
+        .unwrap_or_default();
     let selfdesc_mode = chosen
         .as_ref()
         .map_or(SelfDescMode::Over, |(d, _)| d.self_description);
@@ -743,17 +840,8 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
     // Boxed values: the Xtensa LLVM backend (Rust 1.90.0.0) fails
     // instruction selection ("Cannot select: Constant<5376>") on the btree
     // node code of this map with ~488-byte values inline.
-    let mut merged: BTreeMap<(u8, String), Box<ResolvedEntity>> = BTreeMap::new();
+    let mut merged: Merged = BTreeMap::new();
     let mut order: Vec<(u8, String)> = Vec::new();
-    let put = |merged: &mut BTreeMap<(u8, String), Box<ResolvedEntity>>,
-               order: &mut Vec<(u8, String)>,
-               r: ResolvedEntity| {
-        let k = (r.ep, r.def.key.clone());
-        if !merged.contains_key(&k) {
-            order.push(k.clone());
-        }
-        merged.insert(k, Box::new(r));
-    };
     for mut e in (input.generic)(power) {
         let device_level = matches!(e.value.binding, Binding::DeviceField(_));
         let ep = e.ep.unwrap_or(0);
@@ -797,7 +885,6 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
     }
 
     // Definition layers: replace by key, add new keys.
-    let env = FpEnv(fp);
     for (d, s) in &layers {
         res.layers.push(LayerRef {
             source: d.source,
@@ -811,36 +898,23 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
         });
         // Family templates (17.4): their entities first, so that the
         // definition's own replace them; generic entities they stand for go.
-        let x = crate::templates::expand(d);
-        let mut remote = crate::templates::drop_generic(&mut merged, &x);
-        let n = x.entities.len();
-        for (i, e) in x.entities.iter().chain(&d.entities).enumerate() {
-            if let Some(p) = &e.present_if {
-                let v = p.eval(&ExprCtx::with_x(Value::Null, &env));
-                if v.truthy() != Some(true) {
-                    continue;
-                }
-            }
-            let ep = default_endpoint(e, fp);
-            let mut def = e.clone();
-            def.ep = Some(ep);
-            if def.key == "action" && def.platform == Platform::Event {
-                if let Some(g) = remote.take() {
-                    crate::templates::with_remote(&mut def, g, i < n);
-                }
-            }
-            put(
-                &mut merged,
-                &mut order,
-                ResolvedEntity {
-                    def: Arc::new(def),
-                    ep,
-                    source: d.source,
-                },
-            );
-        }
+        let mut x = crate::templates::expand(d);
+        let remote = crate::templates::drop_generic(&mut merged, &x);
+        let moved = if chosen.as_ref().is_some_and(|(c, _)| std::ptr::eq(&**c, *d)) {
+            std::mem::take(&mut own)
+        } else {
+            Vec::new()
+        };
+        let mut layer = Layer {
+            fp,
+            source: d.source,
+            merged: &mut merged,
+            order: &mut order,
+            remote,
+        };
+        layer.add_all(std::mem::take(&mut x.entities), moved, &d.entities);
         res.configure.extend(d.configure.iter().cloned());
-        res.configure.extend(x.configure.iter().cloned());
+        res.configure.append(&mut x.configure);
         res.lumi |= x.lumi;
         res.electrical_poll |= x.poll;
         if let Some(c) = d.join_mfr_code() {

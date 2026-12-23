@@ -934,7 +934,7 @@ impl CatalogService {
         for (rk, _req, cbor) in recs {
             let d = match zdef::load(cbor, &every)
                 .map_err(|e| e.to_string())
-                .and_then(|zd| hub_devices::zdef_adapter::adapt(zd, LayerSource::Fetched, None).map_err(|e| e.0))
+                .and_then(|zd| hub_devices::zdef_adapter::adapt_to_resolve(zd, LayerSource::Fetched, None).map_err(|e| e.0))
             {
                 Ok(d) => d,
                 Err(e) => {

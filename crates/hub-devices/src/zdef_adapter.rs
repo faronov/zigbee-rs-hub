@@ -332,11 +332,13 @@ fn entity(cx: &Cx, e: &z::Entity) -> Result<EntityDef, AdaptError> {
         e.ep.or(e.zcl.and_then(|z| z.ep))
             .or(m.struct_.as_ref().and_then(|s| s.ep));
     d.value = value_def(cx, e)?;
+    d.parts.reserve_exact(m.parts.len());
     for (k, pe) in &m.parts {
         let name = zdef::keys::sub_name(u64::from(*k))
             .ok_or_else(|| AdaptError(format!("unknown part key {k}")))?;
         d.parts.push((name.to_string(), value_def(cx, pe)?));
     }
+    d.triggers.reserve_exact(m.triggers.len());
     for t in &m.triggers {
         let source = if let Some(c) = t.cmd {
             TriggerSource::Cmd {
@@ -353,12 +355,8 @@ fn entity(cx: &Cx, e: &z::Entity) -> Result<EntityDef, AdaptError> {
         } else {
             return Err(AdaptError("trigger without source".into()));
         };
-        let mut attrs: Vec<(String, Expr)> = t
-            .attrs
-            .iter()
-            .map(|(k, x)| (k.clone(), cx.expr(x)))
-            .collect();
-        attrs.extend(m.attrs.iter().map(|(k, x)| (k.clone(), cx.expr(x))));
+        let mut attrs: Vec<(String, Expr)> = Vec::with_capacity(t.attrs.len() + m.attrs.len());
+        attrs.extend((t.attrs.iter().chain(&m.attrs)).map(|(k, x)| (k.clone(), cx.expr(x))));
         d.triggers.push(Trigger {
             source,
             when: cx.opt_expr(&t.when),
@@ -552,22 +550,50 @@ fn configure(cx: &Cx, op: &z::ConfigureOp) -> ConfigureOp {
     }
 }
 
-/// Converts a loaded `zdef` definition.
+/// Converts a loaded `zdef` definition. The result keeps all of it
+/// ([`Definition::zdef`]: what the hub stores, sends and lists it from).
 pub fn adapt(
     zd: z::Definition,
     source: LayerSource,
     content_hash: Option<String>,
 ) -> Result<Definition, AdaptError> {
-    let def = Arc::new(zd);
+    build(zd, source, content_hash, true)
+}
+
+/// [`adapt`] for a definition that is only resolved, then dropped: `zd` is
+/// taken apart as it is converted, so that the two never hold the same
+/// data. [`Definition::zdef`] keeps what a resolution reads (the match
+/// clauses and the extension keys), and [`Definition::matches`] is empty.
+pub fn adapt_to_resolve(
+    zd: z::Definition,
+    source: LayerSource,
+    content_hash: Option<String>,
+) -> Result<Definition, AdaptError> {
+    build(zd, source, content_hash, false)
+}
+
+/// `v`'s value: a copy when `v` is kept, else moved out of it.
+fn take<T: Clone + Default>(v: &mut T, keep: bool) -> T {
+    if keep { v.clone() } else { std::mem::take(v) }
+}
+
+/// [`adapt`]; the parts that need much stack are out of line: a template's
+/// parameters are decoded, and the definition was, under this frame.
+#[inline(never)]
+fn build(
+    mut zd: z::Definition,
+    source: LayerSource,
+    content_hash: Option<String>,
+    keep: bool,
+) -> Result<Definition, AdaptError> {
     let of = content_hash
         .as_deref()
         .and_then(|h| u64::from_str_radix(h.get(..16)?, 16).ok())
         .unwrap_or(0);
     let cx = Cx {
-        consts: def.consts.as_slice().into(),
+        consts: take(&mut zd.consts, keep).into(),
         of,
     };
-    let zd = &*def;
     let source = if zd.is_fragment() {
         LayerSource::SelfDescription
     } else {
@@ -581,21 +607,38 @@ pub fn adapt(
         }
     });
     let mut d = Definition::new(id, source);
+    identity(&mut d, &mut zd, keep);
+    behaviour(&mut d, &cx, &mut zd, keep);
+    entities(&mut d.entities, &cx, &mut zd.entities, keep)?;
+    if !keep {
+        zd.entities = Vec::new();
+    }
+    templates(&mut d.templates, &zd);
+    // What the family templates need that this firmware lacks is required
+    // (refused and named like a missing feature, 8.5).
+    let lacks = crate::templates::unsupported(&d);
+    d.requires.extend(lacks);
+    d.mfr = zd.mfr;
+    d.content_hash = content_hash;
+    d.zdef = Some(Arc::new(zd));
+    Ok(d)
+}
+
+/// The names, versions, match clauses and required features of `zd`.
+#[inline(never)]
+fn identity(d: &mut Definition, zd: &mut z::Definition, keep: bool) {
     d.revision = zd.revision.unwrap_or(1);
-    d.vendor = zd.vendor.clone().unwrap_or_default();
-    d.model = zd.model.clone().unwrap_or_default();
-    d.matches = zd.match_.iter().map(clause).collect();
-    d.white_label = zd
-        .white_label
-        .iter()
-        .map(|w| WhiteLabel {
-            vendor: w.vendor.clone().unwrap_or_else(|| d.vendor.clone()),
-            model: w.model.clone().unwrap_or_else(|| d.model.clone()),
-            select: zdef::model::WhiteLabel {
-                vendor: None,
-                model: None,
-                ..w.clone()
-            },
+    d.vendor = take(&mut zd.vendor, keep).unwrap_or_default();
+    d.model = take(&mut zd.model, keep).unwrap_or_default();
+    if keep {
+        d.matches = zd.match_.iter().map(clause).collect();
+    }
+    d.white_label = take(&mut zd.white_label, keep)
+        .into_iter()
+        .map(|mut w| WhiteLabel {
+            vendor: w.vendor.take().unwrap_or_else(|| d.vendor.clone()),
+            model: w.model.take().unwrap_or_else(|| d.model.clone()),
+            select: w,
         })
         .collect();
     // A code this build does not know stays, as `feature N`: no hub has a
@@ -604,6 +647,13 @@ pub fn adapt(
     // being run without it.
     d.requires = zd.requires.iter().map(|f| feature_name(*f)).collect();
     d.priority = zd.priority.unwrap_or(0) as i32;
+    d.endpoints = crate::vecmap::btree_map(take(&mut zd.endpoints, keep));
+}
+
+/// The device fields, generic knobs, configure ops, rules and flags of
+/// `zd`.
+#[inline(never)]
+fn behaviour(d: &mut Definition, cx: &Cx, zd: &mut z::Definition, keep: bool) {
     if let Some(dev) = &zd.device {
         d.device = DeviceFields {
             power: dev.power.and_then(|p| PowerKind::parse(p.as_str())),
@@ -627,13 +677,15 @@ pub fn adapt(
             disable: g.disable.unwrap_or(false),
         };
     }
-    d.endpoints = crate::vecmap::btree_map(zd.endpoints.iter().cloned());
     d.self_description = match zd.self_description {
         Some(z::SelfDescription::Ignore) => SelfDescMode::Ignore,
         Some(z::SelfDescription::Under) => SelfDescMode::Under,
         _ => SelfDescMode::Over,
     };
-    d.configure = zd.configure.iter().map(|o| configure(&cx, o)).collect();
+    d.configure = zd.configure.iter().map(|o| configure(cx, o)).collect();
+    if !keep {
+        zd.configure = Vec::new();
+    }
     d.ignore = zd
         .ignore
         .iter()
@@ -643,11 +695,6 @@ pub fn adapt(
             cmd: r.cmd,
         })
         .collect();
-    d.entities = zd
-        .entities
-        .iter()
-        .map(|e| entity(&cx, e))
-        .collect::<Result<_, _>>()?;
     d.tuya = zd.tuya.as_ref().map(|t| {
         let mut f = TuyaFlags::default();
         f.time_sync = match t.time_sync {
@@ -679,25 +726,39 @@ pub fn adapt(
         security_min: g.security_min,
         ignore_commands: g.ignore_commands.clone(),
     });
-    d.templates = zd
-        .templates
-        .iter()
-        .map(|t| crate::model::Template {
+}
+
+/// `from` converted; unless it is kept, each entity is freed as soon as it
+/// is converted.
+#[inline(never)]
+fn entities(
+    to: &mut Vec<EntityDef>,
+    cx: &Cx,
+    from: &mut [z::Entity],
+    keep: bool,
+) -> Result<(), AdaptError> {
+    to.reserve_exact(from.len());
+    for e in from {
+        to.push(entity(cx, e)?);
+        if !keep {
+            *e = z::Entity::default();
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn templates(to: &mut Vec<Template>, zd: &z::Definition) {
+    to.reserve_exact(zd.templates.len());
+    for t in &zd.templates {
+        to.push(Template {
             name: t.name.as_str().to_string(),
             params: t
                 .params
                 .as_deref()
                 .map_or(serde_json::Value::Null, crate::templates::params_from_cbor),
-        })
-        .collect();
-    // What the family templates need that this firmware lacks is required
-    // (refused and named like a missing feature, 8.5).
-    let lacks = crate::templates::unsupported(&d);
-    d.requires.extend(lacks);
-    d.mfr = zd.mfr;
-    d.content_hash = content_hash;
-    d.zdef = Some(def.clone());
-    Ok(d)
+        });
+    }
 }
 
 /// The name of feature `code` (8.5); `feature N` for a code this build
@@ -736,9 +797,18 @@ pub fn hub_features() -> zdef::HubFeatures {
 /// The hub's load path for CBOR (catalog, uploads, fetched definitions,
 /// self-descriptions): `zdef::load` + [`adapt`].
 pub fn load_cbor(cbor: &[u8], source: LayerSource) -> Result<Definition, AdaptError> {
+    load_with(cbor, source, true)
+}
+
+/// [`load_cbor`] with [`adapt_to_resolve`].
+pub fn load_to_resolve(cbor: &[u8], source: LayerSource) -> Result<Definition, AdaptError> {
+    load_with(cbor, source, false)
+}
+
+fn load_with(cbor: &[u8], source: LayerSource, keep: bool) -> Result<Definition, AdaptError> {
     let zd = zdef::load(cbor, &hub_features()).map_err(|e| AdaptError(e.to_string()))?;
     let hash = zdef::ContentHash::of(cbor);
-    adapt(zd, source, Some(format!("{hash}")))
+    build(zd, source, Some(format!("{hash}")), keep)
 }
 
 /// The engine fingerprint as a `zdef` identity.

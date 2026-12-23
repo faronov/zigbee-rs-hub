@@ -21,9 +21,12 @@ esp_log_va=+1536
 hub_devices::api::ApiServer::handle_head=as hub_devices::api::ApiExtension<T>>::request
 hub_devices::api::ApiServer::handle_text_frames=as hub_devices::api::ApiExtension<T>>::request
 # The catalog's lookups in a resolution (`Catalog`: they decode the
-# definitions found, as the devices are resolved again after a commit:
-# 0.6.0's crash path).
-hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::candidates
+# definition chosen, as the devices are resolved again after a commit:
+# 0.6.0's crash path), the user definitions' (the trait's own `best`), and
+# the API's (`definitions/list` of a device).
+hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::best
+hub_devices::resolve::resolve=hub_devices::resolve::Catalog::best
+hub_devices::api::ApiServer::dispatch=as hub_devices::resolve::Catalog>::candidates
 hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::get
 
 # The HTTP server's task (esp_http_server's `httpd_thread`): the handlers
