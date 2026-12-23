@@ -16,7 +16,7 @@ use hub_coord::install_code::PendingCode;
 use hub_coord::{
     BackupItem, BackupSink, ChannelChange, CoordError, CoordStatus, Diagnostics, EnergyChannel,
     FormParams, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder, RestoreOptions,
-    RestoreReport, TablesRead,
+    RestoreReport, RestoreStarts, TablesRead,
 };
 
 use super::backup::{BlobEncoder, Plan};
@@ -72,6 +72,9 @@ pub(crate) enum Answer {
     Diagnostics(Diagnostics),
     Backup(Result<Vec<BackupItem>, CoordError>),
     Restore(Result<RestoreReport, CoordError>),
+    /// A leave: the session generation the radio is in afterwards.
+    Left(Result<u32, CoordError>),
+    Check(Result<RestoreStarts, CoordError>),
     Removed(Result<bool, CoordError>),
     Codes(Vec<PendingCode>),
 }
@@ -122,9 +125,9 @@ impl Job {
     pub(crate) fn fail(self, e: CoordError) {
         let a = match self.op {
             Op::Form(_) => Answer::Form(Err(e)),
-            Op::LeaveReset(_) | Op::RestoreCheck(..) | Op::InstallCodeAdd { .. } => {
-                Answer::Unit(Err(e))
-            }
+            Op::LeaveReset(_) => Answer::Left(Err(e)),
+            Op::RestoreCheck(..) => Answer::Check(Err(e)),
+            Op::InstallCodeAdd { .. } => Answer::Unit(Err(e)),
             Op::InstallCodeRemove(_) => Answer::Removed(Err(e)),
             Op::InstallCodes => Answer::Codes(Vec::new()),
             Op::Backup { .. } => Answer::Backup(Err(e)),
@@ -157,6 +160,20 @@ pub struct ZnpAdmin {
 }
 
 impl ZnpAdmin {
+    fn restore_in(
+        &self,
+        epoch: Option<u32>,
+        blob: RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<RestoreReport, CoordError> {
+        let plan = Plan::decode(&blob.0)?;
+        drop(blob);
+        match self.run_in(Op::Restore(Box::new(plan), o), epoch) {
+            Some(Answer::Restore(r)) => r,
+            _ => stopped(),
+        }
+    }
+
     fn run(&self, op: Op) -> Option<Answer> {
         self.run_in(op, None)
     }
@@ -194,14 +211,16 @@ impl NetworkAdmin for ZnpAdmin {
         }
     }
 
+    /// The NV wipe resets the NCP: the session after it, once the job
+    /// saw the same radio link come back.
     fn leave_reset_in(
         &self,
         epoch: u32,
         _announce: bool,
         expect: Option<hub_coord::Expected>,
-    ) -> Result<(), CoordError> {
+    ) -> Result<u32, CoordError> {
         match self.run_in(Op::LeaveReset(expect), Some(epoch)) {
-            Some(Answer::Unit(r)) => r,
+            Some(Answer::Left(r)) => r,
             _ => stopped(),
         }
     }
@@ -218,7 +237,7 @@ impl NetworkAdmin for ZnpAdmin {
     /// here (`announce` has no effect).
     fn leave_reset(&self, _announce: bool) -> Result<(), CoordError> {
         match self.run(Op::LeaveReset(None)) {
-            Some(Answer::Unit(r)) => r,
+            Some(Answer::Left(r)) => r.map(|_| ()),
             _ => stopped(),
         }
     }
@@ -310,9 +329,17 @@ impl NetworkAdmin for ZnpAdmin {
     }
 
     fn restore_check(&self, blob: &RestoreBlob, o: RestoreOptions) -> Result<(), CoordError> {
+        self.restore_check_starts(blob, o).map(|_| ())
+    }
+
+    fn restore_check_starts(
+        &self,
+        blob: &RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<Option<RestoreStarts>, CoordError> {
         let plan = Plan::decode(&blob.0)?;
         match self.run(Op::RestoreCheck(Box::new(plan), o)) {
-            Some(Answer::Unit(r)) => r,
+            Some(Answer::Check(r)) => r.map(Some),
             _ => stopped(),
         }
     }
@@ -322,12 +349,16 @@ impl NetworkAdmin for ZnpAdmin {
         blob: RestoreBlob,
         o: RestoreOptions,
     ) -> Result<RestoreReport, CoordError> {
-        let plan = Plan::decode(&blob.0)?;
-        drop(blob);
-        match self.run(Op::Restore(Box::new(plan), o)) {
-            Some(Answer::Restore(r)) => r,
-            _ => stopped(),
-        }
+        self.restore_in(None, blob, o)
+    }
+
+    fn backup_restore_in(
+        &self,
+        generation: u32,
+        blob: RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<RestoreReport, CoordError> {
+        self.restore_in(Some(generation), blob, o)
     }
 
     /// `APP_CNF_BDB_ADD_INSTALLCODE` with the derived key (Z-Stack takes

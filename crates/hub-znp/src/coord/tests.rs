@@ -1685,8 +1685,42 @@ fn admin_mutations_are_bound_to_their_session() {
         Err(changed)
     );
     assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
-    r.admin.leave_reset_in(new, false, None).unwrap();
+    // The NV wipe resets the NCP: the leave reports the session after it,
+    // which the formation binds to.
+    let after = r.admin.leave_reset_in(new, false, None).unwrap();
+    assert_ne!(after, new);
     assert!(!r.sim.ncp(|n| n.running()));
+    assert_eq!(
+        r.admin.form_in(new, FormParams::default()).map(|_| ()),
+        Err(hub_coord::session_changed())
+    );
+    r.admin.form_in(after, FormParams::default()).unwrap();
+    r.finish();
+}
+
+/// The radio's link connected again while a job reset the NCP (another
+/// radio may be behind the bridge): the part after the reset does not run.
+#[test]
+fn a_reset_job_stops_when_the_link_connected_again() {
+    let link = Arc::new(Link::default());
+    link.connections
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    let mut r = Rig::with(SimConfig::default(), o);
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    // The session after the reset waits at its first question while the
+    // link connects again.
+    r.sim.ncp(|n| n.stall(Some((0x01, 0x01))));
+    let admin = r.admin.clone();
+    let job = thread::spawn(move || admin.leave_reset_in(epoch, false, None));
+    thread::sleep(Duration::from_millis(500));
+    link.connections
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    r.sim.ncp(|n| n.stall(None));
+    let e = job.join().unwrap().map(|_| ()).unwrap_err();
+    assert!(e.to_string().contains("connected again"), "{e}");
     r.finish();
 }
 

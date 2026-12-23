@@ -394,6 +394,16 @@ pub struct RestoreOptions {
     pub aps_margin: u32,
 }
 
+/// The first outgoing frame counters of a restore
+/// ([`NetworkAdmin::restore_check_starts`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RestoreStarts {
+    /// The network key's (NWK) frame counter.
+    pub nwk: u32,
+    /// The highest APS (link key) frame counter.
+    pub aps: u32,
+}
+
 impl Default for RestoreOptions {
     fn default() -> Self {
         Self {
@@ -714,18 +724,24 @@ pub trait NetworkAdmin: Send + Sync {
 
     /// [`leave_reset`](Self::leave_reset) only in session `epoch`
     /// ([`form_in`](Self::form_in)) and, with `expect`, only while the
-    /// radio's network is that one ([`Expected`]).
+    /// radio's network is that one ([`Expected`]). Returns the generation
+    /// the radio is in afterwards, which the formation or restore that
+    /// follows binds to: `epoch` itself, or the session after the backend's
+    /// own reset of the radio once the backend verified it as the same
+    /// radio. The default reads it after the leave, a window like
+    /// [`form_in`](Self::form_in)'s.
     fn leave_reset_in(
         &self,
         epoch: u32,
         announce: bool,
         expect: Option<Expected>,
-    ) -> Result<(), CoordError> {
+    ) -> Result<u32, CoordError> {
         same_epoch(self, epoch)?;
         if let (Some(e), Some(st)) = (expect, self.status()) {
             e.check(Expected::of(&st))?;
         }
-        self.leave_reset(announce)
+        self.leave_reset(announce)?;
+        self.admin_generation().ok_or_else(session_changed)
     }
 
     /// [`bring_up_stored`](Self::bring_up_stored) only in session `epoch`
@@ -840,6 +856,17 @@ pub trait NetworkAdmin: Send + Sync {
         Ok(())
     }
 
+    /// [`restore_check`](Self::restore_check), with the first outgoing
+    /// frame counters the restore would start from where the backend
+    /// computes them before it changes anything (`None`: it does not).
+    fn restore_check_starts(
+        &self,
+        blob: &RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<Option<RestoreStarts>, CoordError> {
+        self.restore_check(blob, o).map(|()| None)
+    }
+
     /// Restores a network into the NCP.
     fn backup_restore(
         &self,
@@ -848,6 +875,20 @@ pub trait NetworkAdmin: Send + Sync {
     ) -> Result<RestoreReport, CoordError> {
         let _ = (blob, o);
         Err(CoordError::Unsupported)
+    }
+
+    /// [`backup_restore`](Self::backup_restore) only in session
+    /// `generation` ([`form_in`](Self::form_in)): the backends compare it
+    /// before the restore's first change; the resets of the restore itself
+    /// go on only on the same radio.
+    fn backup_restore_in(
+        &self,
+        generation: u32,
+        blob: RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<RestoreReport, CoordError> {
+        same_epoch(self, generation)?;
+        self.backup_restore(blob, o)
     }
 
     /// NCP firmware update, if the backend supports it.

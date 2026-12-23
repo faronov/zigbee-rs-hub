@@ -598,7 +598,10 @@ impl Admin {
         }
         let may_restore = ctx.records.may_restore(stage.restore.ext_pan_id);
         let (t, owned) = tag(&ctx);
-        let same = same_network(ctx.status, t.as_ref(), owned, &stage.restore);
+        // After an interrupted restore the radio may hold a part of it
+        // only, whatever its identity says: restored again.
+        let interrupted = super::restoring::get(&**ctx.records);
+        let same = interrupted.is_none() && same_network(ctx.status, t.as_ref(), owned, &stage.restore);
         if more {
             let mut r = json!({"staged_devices": stage.ieees.len(), "devices": rows});
             if started {
@@ -872,7 +875,12 @@ impl Admin {
             ..
         } = st;
         let skipped = staged.skip;
-        let (nwk_margin, aps_margin) = margins(&restore);
+        let interrupted = super::restoring::get(&**ctx.records);
+        let (nwk_margin, aps_margin) = super::restoring::margins(
+            interrupted.as_ref(),
+            (restore.nwk_counter, restore.aps_counter),
+            margins(&restore),
+        );
         let ropts = RestoreOptions {
             allow_ieee_change: o.allow_ieee_change,
             ieee_write_once: o.ieee_write_once,
@@ -890,13 +898,16 @@ impl Admin {
         );
         let started = self.spawn("import", ctx.out.clone(), sid, id, move |out| {
             let _hold = Hold(hold);
-            let ocb::Restore { encoder, ext_pan_id, key_id, coordinator_ieee, pan_id, channel, devices: net_devices, .. } = restore;
+            let ocb::Restore { encoder, ext_pan_id, key_id, coordinator_ieee, pan_id, channel, devices: net_devices, nwk_counter, aps_counter, .. } = restore;
             let mut previous = None;
             let mut report = None;
             if !same {
                 let blob = encoder.finish();
+                let Some(epoch) = epoch else {
+                    return Err(ApiError::new("invalid_state", "the radio's session is not ready: nothing was changed; ask again"));
+                };
                 // A refusal (e.g. an IEEE the NCP cannot take) changes nothing.
-                net.restore_check(&blob, ropts).map_err(restore_error)?;
+                let starts = net.restore_check_starts(&blob, ropts).map_err(restore_error)?;
                 // One snapshot decides the backup and what the erase expects.
                 let snap = net.status();
                 let snap_state = snap.as_ref().map_or(NetState::None, |s| s.network_state);
@@ -910,16 +921,24 @@ impl Admin {
                 }
                 out(JobOut::Replacing);
                 let replaced = replace(&*net, &*records, || {
-                    if ncp_nv && snap_state != NetState::None {
-                        super::backup::leave_reset_bound(&*net, epoch, expect)?;
-                    }
-                    records.forming(Some(ext_pan_id));
-                    net.backup_restore(blob, ropts).map_err(restore_error)
+                    let radio = super::restoring::Radio {
+                        net: &*net,
+                        records: &*records,
+                        generation: epoch,
+                        erase: ncp_nv && snap_state != NetState::None,
+                        expect,
+                        kind: "import",
+                        ext_pan_id,
+                        backup: (nwk_counter, aps_counter),
+                        now_s,
+                    };
+                    super::restoring::restore(&radio, blob, ropts, starts)
                 });
                 match replaced {
                     Ok(r) => report = Some(r),
                     Err(e) => return failed_with_backup(id, e, previous.as_ref()),
                 }
+                super::restoring::clear(&*records);
                 // The devices go in once their records can be stored (the
                 // backend's report of the restored network re-tags them).
                 if let Err(e) = wait_writable(&*records, "no device was imported; import again (the restore is not repeated)") {

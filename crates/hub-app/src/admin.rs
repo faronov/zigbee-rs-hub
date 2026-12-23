@@ -59,6 +59,7 @@ pub use import::ESTIMATED;
 
 mod backup;
 mod ncp;
+pub(crate) mod restoring;
 mod nethealth;
 mod settings;
 mod system;

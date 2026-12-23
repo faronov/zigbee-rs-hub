@@ -50,6 +50,11 @@ pub struct Restore {
     /// The backup carries a TCLK frame counter (else use
     /// [`UNKNOWN_APS_MARGIN`]).
     pub tclk_counter_known: bool,
+    /// The network key's frame counter in the backup.
+    pub nwk_counter: u32,
+    /// The highest APS frame counter in the backup (the TC link key's and
+    /// the devices' link keys').
+    pub aps_counter: u32,
     /// Coordinator IEEE (wire order).
     pub coordinator_ieee: [u8; 8],
     /// PAN ID.
@@ -228,9 +233,12 @@ pub fn to_restore(o: &J, encoder: Box<dyn RestoreEncoder>, policy: DevicePolicy)
         .get("channel_mask")
         .and_then(J::as_array)
         .map_or(0, |a| a.iter().filter_map(J::as_u64).filter(|c| (11..=26).contains(c)).fold(0u32, |m, c| m | 1 << c));
+    let tclk_tx = tclk_counter.map_or(0, |c| c.min(u64::from(u32::MAX)) as u32);
     let mut r = Restore {
         encoder,
         tclk_counter_known: tclk_counter.is_some(),
+        nwk_counter: u32_of(nk, "frame_counter")?,
+        aps_counter: tclk_tx,
         coordinator_ieee: ieee,
         pan_id,
         ext_pan_id: epid,
@@ -262,7 +270,7 @@ pub fn to_restore(o: &J, encoder: Box<dyn RestoreEncoder>, policy: DevicePolicy)
         BackupItem::TcLinkKey {
             key: tclk_key,
             tc_ieee,
-            tx_counter: tclk_counter.map_or(0, |c| c.min(u64::from(u32::MAX)) as u32),
+            tx_counter: tclk_tx,
             hashed: false,
         },
     )?;
@@ -321,6 +329,9 @@ pub fn add_devices(r: &mut Restore, devices: &J) -> Result<(), String> {
             child: is_child.then_some(BackupChild { capability: 0x80, timeout_exp: 8 }),
             link,
         };
+        if let Some(l) = &d.link {
+            r.aps_counter = r.aps_counter.max(l.tx_counter);
+        }
         match &mut r.pending {
             Some(pending) => {
                 pending.try_reserve(1).map_err(|_| "out of memory".to_string())?;

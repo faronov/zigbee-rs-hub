@@ -1447,4 +1447,63 @@ fn a_load_is_told_as_fast_as_clients_read_while_the_hub_goes_on() {
     assert!(!text.contains("\"device_added\""), "told twice");
     closed.store(true, Ordering::SeqCst);
     rig.finish();
+
+/// An import cut after the radio took the imported network's identity
+/// (formed, not yet verified): the radio runs that network, but the retry
+/// restores it again instead of taking it as the same one, and then the
+/// marker is gone.
+#[test]
+fn ezsp_an_import_after_an_interrupted_one_restores_the_radio_again() {
+    let doc = document(sim_ieee(Kind::Ezsp));
+    let req = json!({"type": "network/import", "document": doc, "force": true, "confirm": true, "skip_backup": true});
+    let whole = {
+        let rig = rig(Kind::Ezsp);
+        let (sid, rx) = session(&rig.app);
+        let before = rig.radio_commands();
+        ok(&call_long(&rig.app, sid, &rx, 1, req.clone()));
+        let n = rig.radio_commands() - before;
+        rig.finish();
+        n as u32
+    };
+    // From the end of the radio's part back: the first cut after which the
+    // radio runs the imported network.
+    let mut seen = false;
+    for k in (whole / 2..whole)
+        .rev()
+        .step_by((whole as usize / 16).max(1))
+    {
+        let rig = rig(Kind::Ezsp);
+        let (sid, rx) = session(&rig.app);
+        rig.cut_after(k);
+        if call_long(&rig.app, sid, &rx, 2, req.clone())["success"] == true {
+            rig.finish();
+            continue;
+        }
+        rig.power_cycle();
+        let mut i = J::Null;
+        let up = (0..100).any(|_| {
+            thread::sleep(Duration::from_millis(100));
+            i = info(&rig.app, sid, &rx);
+            i["state"] == "up" && i["ext_pan_id"] == "a1a1a1a1a1a1a1a1"
+        });
+        if !up {
+            rig.finish();
+            continue;
+        }
+        assert_eq!(i["restore_pending"]["kind"], "import", "cut after {k}: {i}");
+        let r = call_long(&rig.app, sid, &rx, 3, req.clone());
+        assert_eq!(
+            ok(&r)["network"]["action"],
+            "restored",
+            "cut after {k}: {r}"
+        );
+        wait("the restored network owned", || {
+            info(&rig.app, sid, &rx)["ownership"] == "owned"
+        });
+        assert!(info(&rig.app, sid, &rx).get("restore_pending").is_none());
+        rig.finish();
+        seen = true;
+        break;
+    }
+    assert!(seen, "no cut left the radio on the imported network");
 }
