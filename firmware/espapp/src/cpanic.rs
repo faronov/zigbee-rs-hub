@@ -482,6 +482,11 @@ static mut ALLOC_FAIL: [u32; 5] = [0; 5];
 const ALLOC_MAGIC: u32 = 0x414C_4331;
 
 unsafe extern "C" fn alloc_failed(size: usize, caps: u32, _function: *const c_char) {
+    // A block the IRAM heap could not take goes to DRAM (`crate::iram`).
+    #[cfg(esp_idf_esp32_iram_as_8bit_accessible_memory)]
+    if caps & sys::MALLOC_CAP_IRAM_8BIT != 0 {
+        return;
+    }
     // SAFETY: plain word stores; a lost update between threads only miscounts.
     let a = unsafe { &mut *(&raw mut ALLOC_FAIL) };
     a[1] = a[1].wrapping_add(1);

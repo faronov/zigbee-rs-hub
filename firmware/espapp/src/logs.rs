@@ -204,7 +204,8 @@ pub fn dram_heap() -> (usize, usize) {
 }
 
 /// `Platform::data_heap_free`: internal RAM and, on modules with it, the
-/// PSRAM Rust data prefer.
+/// PSRAM Rust data prefer. Not the IRAM heap ([`crate::iram`]): what a
+/// request stages needs DRAM as well, and that is what runs out.
 pub fn data_heap_free() -> usize {
     unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_8BIT) }
 }
@@ -245,6 +246,13 @@ pub fn heap_json() -> serde_json::Value {
     // A no-PSRAM image: the Rust heap's share of it.
     if let Some((live, peak, blocks)) = crate::alloc::rust_heap() {
         v["rust"] = hub_devices::json!({"bytes": live, "peak": peak, "blocks": blocks});
+    }
+    // The IRAM heap of Rust data: a heap of its own, not in `free`.
+    #[cfg(esp_idf_esp32_iram_as_8bit_accessible_memory)]
+    {
+        let i = crate::iram::stats();
+        v["iram"] = hub_devices::json!({"total": i.total, "free": i.free, "min_free": i.min_free, "largest_block": i.largest_block,
+            "to_dram": {"count": i.to_dram.0, "bytes": i.to_dram.1}});
     }
     // With PSRAM: Rust allocations it could not take, which went to
     // internal RAM instead.

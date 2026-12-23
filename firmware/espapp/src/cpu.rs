@@ -243,11 +243,16 @@ pub fn atomics() -> String {
         ("bare S32C1I, PSRAM", sys::MALLOC_CAP_SPIRAM, true),
         ("bare S32C1I, internal", sys::MALLOC_CAP_INTERNAL, true),
     ];
-    #[cfg(not(esp_idf_spiram))]
+    #[cfg(esp_idf_esp32_iram_as_8bit_accessible_memory)]
+    let words = [
+        ("Rust AtomicU32, DRAM", sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT, false),
+        ("Rust AtomicU32, IRAM", crate::iram::CAPS, false),
+    ];
+    #[cfg(all(not(esp_idf_spiram), not(esp_idf_esp32_iram_as_8bit_accessible_memory)))]
     let words = [("Rust AtomicU32 (S32C1I), internal", sys::MALLOC_CAP_INTERNAL, false)];
     #[cfg(all(esp_idf_spiram, target_arch = "riscv32"))] let words = RISCV_WORDS;
     for (label, caps, bare) in words {
-        let word = unsafe { sys::heap_caps_calloc(1, 4, caps | sys::MALLOC_CAP_8BIT) } as usize;
+        let word = unsafe { sys::heap_caps_calloc(1, 4, if cfg!(esp_idf_esp32_iram_as_8bit_accessible_memory) { caps } else { caps | sys::MALLOC_CAP_8BIT }) } as usize;
         if word == 0 {
             s += &format!("{label}: no memory\r\n");
             continue;

@@ -231,7 +231,7 @@ remote-radio = ["ezsp", "dep:hub-link", "hub-app/remote-radio"]
 embuild = "0.33"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_heap_task_tracking)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp_wifi_softap_support)", "cfg(esp_idf_esp_console_usb_serial_jtag)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "cfg(esp_idf_heap_task_tracking)", "cfg(esp_idf_spiram)", "cfg(esp_idf_esp32_iram_as_8bit_accessible_memory)", "cfg(esp_idf_esp_wifi_softap_support)", "cfg(esp_idf_esp_console_usb_serial_jtag)"] }
 
 # The Wi-Fi driver's legacy timers guarded (firmware/components/
 # wifi_timer_guard), built by every image crate that depends on this one
