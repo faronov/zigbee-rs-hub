@@ -68,8 +68,23 @@ Ethernet's driver was started in this image without a cable: it took about
 5 KB of DRAM (its DMA buffers can only come from there), and the hub went
 on over Wi-Fi.
 
+**Measured with `zrh-gw03` itself** (a build of this change without the RTC
+memory; the development board without a radio, over Wi-Fi; the requests of
+Home Assistant and of a browser, both from the first second):
+
+| Devices, all of different models | Least DRAM free | Largest block |
+|---|---:|---:|
+| 12 | 120.7 KB | 127.0 KB |
+| 24 | 103.4 KB | 114.7 KB |
+| 24, 13 minutes with 37 page loads | 88.7 KB | 98.3 KB |
+| 24, the released 0.7.4 | **out of memory at each of 4 starts** | – |
+
+The atomics lost nothing in ten runs in either memory. The update from
+0.7.4 and the way back kept devices, settings and token; an image reset
+before it had confirmed itself was replaced by 0.7.4 from the release.
+
 Not measured: Ethernet with traffic, an EmberZNet (EZSP) radio on one
-core, joins and reports of real devices.
+core, joins and reports of real devices, a real loss of power.
 
 ## How it works
 
