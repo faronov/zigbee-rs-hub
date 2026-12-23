@@ -27,7 +27,7 @@ serial-over-TCP в локальной сети. Это один статичес
 | `mips`, `mipsel` | да, по возможности (soft-float, без `--radio sim`; попадают в релиз, если их nightly-сборка прошла) | нет | роутеры с OpenWrt и RAM от 64 MB (ниже) |
 
 ## Радио
-<!-- source: #radios sha256:1dfd22846f5a -->
+<!-- source: #radios sha256:fa5c11f71d56 -->
 
 | Радио | Чип, прошивка | `radio` | `backend` | `baud`, `flow`, `reset` |
 |---|---|---|---|---|
