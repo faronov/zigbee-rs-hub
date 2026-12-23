@@ -205,10 +205,16 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             Op::Diagnostics => Answer::Diagnostics(self.diagnostics()),
             Op::Backup { keys } => Answer::Backup(self.backup_items(keys)),
-            Op::RestoreCheck(plan, o) => Answer::Check(
-                self.restore_check(&plan, o)
-                    .map(|(nwk, _, aps)| RestoreStarts { nwk, aps }),
-            ),
+            // The indications that came while the check read are applied
+            // before its answer: the caller's next status shows them.
+            Op::RestoreCheck(plan, o) => {
+                let r = Answer::Check(
+                    self.restore_check(&plan, o)
+                        .map(|(nwk, _, aps)| RestoreStarts { nwk, aps }),
+                );
+                self.dispatch(true);
+                r
+            }
             Op::Restore(plan, o) => {
                 self.codes.clear();
                 return self.restore_start(plan, o, slot);

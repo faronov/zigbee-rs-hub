@@ -2802,6 +2802,36 @@ fn ezsp_backup_restores_onto_a_new_dongle() {
 /// network, the key, the seed and the device's link key; the frame
 /// counter starts past the backup's; the records are tagged with the
 /// restored network.
+/// ZNP: `network/restore` without `force` is admitted on a blank stick;
+/// the stick's network comes up while the job reads (its check): the job
+/// refuses on the network it was not admitted on (`network_changed`), no
+/// NV cleared, nothing restored; a request decided anew needs `force`.
+#[cfg(feature = "znp")]
+#[test]
+fn znp_a_restore_admitted_on_a_blank_stick_refuses_a_network_that_came_up() {
+    use hub_znp::command::{Callback, id};
+    let src = Rig::znp(znp_sim(true, 0xDD), Store::volatile());
+    let (sid, rx) = session(&src.app);
+    wait("owned", || info(&src.app, sid, &rx)["ownership"] == "owned");
+    let backup = ok(&call(&src.app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
+    src.finish();
+
+    let rig = Rig::znp(znp_sim(false, 0xEE), Store::volatile());
+    let sim = rig.znp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("no network", || info(&rig.app, sid, &rx)["ownership"] == "no_network");
+    let cleared = |sim: &hub_znp::sim::Sim| sim.ncp(|n| n.requests().iter().filter(|r| **r == (0x01, 0x12)).count());
+    let before = cleared(&sim);
+    sim.ncp(|n| {
+        n.callbacks_before_answer_to((0x01, id::SYS_NV_LENGTH), vec![Callback::StateChange { state: hub_znp::types::dev_state::ZB_COORD }])
+    });
+    let r = call(&rig.app, sid, &rx, 2, json!({"type": "network/restore", "backup": backup}));
+    assert_eq!(r["error"]["code"], "network_changed", "{r}");
+    assert_eq!(cleared(&sim), before, "the NV was cleared");
+    assert_ne!(sim.ncp(|n| n.network().ext_pan_id), [0xDD; 8], "restored");
+    rig.finish();
+}
+
 #[cfg(feature = "znp")]
 #[test]
 fn znp_backup_restores_onto_a_new_stick() {

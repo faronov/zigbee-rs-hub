@@ -864,6 +864,10 @@ impl Admin {
             .as_ref()
             .is_some_and(|c| c.ownership == OwnershipModel::NcpNv);
         let epoch = net.admin_generation();
+        // The network `force` was decided on: the job goes on only while the
+        // radio's is that one (same token).
+        let boot_id = self.boot_id();
+        let admitted = super::network_token(boot_id, s, epoch, ctx.records.held_identity().as_deref());
         let source = self.source.clone();
         let now_s = ctx.now_s;
         let Stage {
@@ -909,8 +913,12 @@ impl Admin {
                 };
                 // A refusal (e.g. an IEEE the NCP cannot take) changes nothing.
                 let starts = net.restore_check_starts(&blob, ropts).map_err(restore_error)?;
-                // One snapshot decides the backup and what the erase expects.
+                // One snapshot decides the backup and what the erase expects:
+                // the network the request was admitted on, still.
                 let snap = net.status();
+                if snap.as_ref().and_then(|s| super::network_token(boot_id, s, net.admin_generation(), records.held_identity().as_deref())) != admitted {
+                    return Err(super::backup::network_changed());
+                }
                 let snap_state = snap.as_ref().map_or(NetState::None, |s| s.network_state);
                 let expect = snap.as_ref().map(hub_coord::Expected::of);
                 if snap_state == NetState::Up && !o.skip_backup {
@@ -933,7 +941,8 @@ impl Admin {
                         backup: (nwk_counter, aps_counter),
                         now_s,
                     };
-                    super::restoring::restore(&radio, blob, ropts, starts)
+                    let made = super::backup::Made { network: (ext_pan_id, pan_id, channel), ieee: None };
+                    super::restoring::restore(&radio, blob, ropts, starts).map(|r| (r, made))
                 });
                 match replaced {
                     Ok(r) => report = Some(r),
