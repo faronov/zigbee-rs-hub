@@ -448,7 +448,10 @@ fn foreign(backend: &str, sim: &dyn Fn(u8) -> Box<dyn Ncp>) {
     let d = Daemon::start(bridge(sim(0xDD)), &data, &["--backend", backend]);
     let mut c = d.client();
     if backend == "ezsp" {
-        c.until("network/info", "held", |i| i["held"]["channel"] == 15);
+        // Adopted once the session is ready (before, `invalid_state`).
+        c.until("network/info", "held", |i| {
+            i["held"]["channel"] == 15 && i["session"] == "ready"
+        });
         let a = c.call(json!({"type": "network/adopt", "confirm": "ADOPT"}));
         assert_eq!(a["success"], true, "{a}");
     }

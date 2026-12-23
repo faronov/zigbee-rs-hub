@@ -1188,7 +1188,11 @@ impl SimZnp {
         if self.mute || self.stalled == Some((f.subsystem, f.id)) {
             return;
         }
-        if self.early.as_ref().is_some_and(|(c, _)| *c == (f.subsystem, f.id)) {
+        if self
+            .early
+            .as_ref()
+            .is_some_and(|(c, _)| *c == (f.subsystem, f.id))
+        {
             let (_, cbs) = self.early.take().unwrap();
             for cb in cbs {
                 self.callback(cb);

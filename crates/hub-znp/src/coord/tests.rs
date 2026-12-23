@@ -1764,7 +1764,10 @@ fn a_reconnect_check_answered_after_the_limit_releases_no_job() {
     let job = thread::spawn(move || admin.leave_reset_in(epoch, false, None));
     let t = Instant::now();
     while !job.is_finished() {
-        assert!(t.elapsed() < Duration::from_secs(15), "the job waits for ever");
+        assert!(
+            t.elapsed() < Duration::from_secs(15),
+            "the job waits for ever"
+        );
         thread::sleep(Duration::from_millis(50));
     }
     assert!(job.join().unwrap().is_err());

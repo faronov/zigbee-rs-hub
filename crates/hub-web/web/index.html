@@ -321,9 +321,9 @@ function call(type,p={},q){return new Promise((ok,no)=>{if(!ws||ws.readyState!=1
 function rmBan(g){const w=g&&g.warning,b=$("#rmban");b.classList.toggle("hide",!w);if(w)b.textContent=w}
 function stBan(s){const u=s&&s.state=="unavailable",b=$("#stban");b.classList.toggle("hide",!u);if(u)b.textContent="Host store unavailable ("+s.error+"): the hub runs in RAM only, devices paired now are lost at the next restart"}
 // network/reset of a stored network that is not up: only after a
-// separate, typed confirmation, with the same network token. A network
-// that is not the confirmed one any more: shown anew, decided anew.
-function act(type,p){return call(type,p).catch(e=>{if(e.code=="stored_network_not_up"&&!p.skip_backup&&prompt(e.message+"\n\nIrreversible: type ERASE to go on")=="ERASE")return act(type,{...p,skip_backup:!0});if(e.code=="network_changed")call("network/info").then(setNet).catch(()=>{});toast(type+": "+e.message);throw e})}
+// separate, typed confirmation, with the same network token. After a
+// refusal the network is shown anew (one no longer confirmed: decided anew).
+function act(type,p){return call(type,p).catch(e=>{if(e.code=="stored_network_not_up"&&!p.skip_backup&&prompt(e.message+"\n\nIrreversible: type ERASE to go on")=="ERASE")return act(type,{...p,skip_backup:!0});call("network/info").then(setNet,()=>{});toast(type+": "+e.message);throw e})}
 {const m=/[#&]token=([^&]+)/.exec(location.hash);if(m){localStorage.setItem("zrhToken",decodeURIComponent(m[1]));const v=location.hash.slice(1).split("&").filter(x=>!x.startsWith("token=")).join("&");history.replaceState(null,"",location.pathname+(v?"#"+v:""))}}
 function connect(){
  // Without a token too: a session through Home Assistant's ingress is
@@ -858,7 +858,7 @@ $("#nrb").onclick=e=>{
  // The network shown now is the one confirmed (its token), whatever comes meanwhile.
  const n=net,p={confirm:"RESET",token:n.token},c=$("#nch").value,pan=$("#npan").value.trim(),ep=$("#nepid").value.trim(),tx=$("#ntx").value;
  if(c)p.channel=+c;if(pan)p.pan_id=parseInt(pan,16);if(ep)p.ext_pan_id=ep;if(tx!=="")p.tx_power=+tx;if($("#nlv").checked)p.leave=!0;
- if(!confirm("Leave the current network"+(n.pan_id!=null?" (PAN "+hex(n.pan_id,4)+", channel "+n.channel+")":"")+" and form a new one? All devices must be paired again."))return;
+ if(!confirm("Leave the current network"+(n.pan_id!=null?" (PAN "+hex(n.pan_id,4)+")":"")+" and form a new one? All devices must be paired again."))return;
  busy(e.target,act("network/reset",p).then(r=>{kept(r.previous_backup);$("#nconf").value="";toast("New network: PAN "+hex(r.network.pan_id,4)+", channel "+r.network.channel)})).catch(()=>{})};
 // An IANA zone as a POSIX TZ string (hub/time/set): the zone's offsets from
 // Intl hour by hour this year and next; its two changes a year become

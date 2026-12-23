@@ -1008,7 +1008,11 @@ impl SimNcp {
         for cb in std::mem::take(&mut self.early) {
             self.callback(cb);
         }
-        if self.early_status.as_ref().is_some_and(|(f, _)| *f == h.frame_id) {
+        if self
+            .early_status
+            .as_ref()
+            .is_some_and(|(f, _)| *f == h.frame_id)
+        {
             let (_, kinds) = self.early_status.take().unwrap();
             for k in kinds {
                 let status = Self::st(v, StatusFamily::Ember, k);

@@ -3034,7 +3034,11 @@ fn a_leave_applies_the_statuses_of_its_reads_before_the_token() {
     let mut rig = Rig::new(sim(13));
     let epoch = rig.next_up();
     // Up -> down; then from down: up and down again (ABA), and up.
-    for kinds in [vec![NetworkDown], vec![NetworkUp, NetworkDown], vec![NetworkUp]] {
+    for kinds in [
+        vec![NetworkDown],
+        vec![NetworkUp, NetworkDown],
+        vec![NetworkUp],
+    ] {
         let st = rig.coord().status();
         let seen = hub_coord::Expected::of(&st);
         rig.sim
