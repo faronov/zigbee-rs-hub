@@ -2229,7 +2229,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     ) -> Result<Vec<TableRow>, HostError> {
         let mut rows = Vec::new();
         let mut start = 0u8;
-        for _ in 0..32 {
+        // A cursor that does not advance, or more pages than a table has,
+        // leaves the rows incomplete: an error when they must be complete.
+        let stuck = || HostError::Malformed {
+            ty: ty::HUB_TABLE_PAGE,
+            why: format!("table {table}: the page cursor does not advance"),
+        };
+        for page in 0..32 {
             let d = self
                 .host
                 .hub_call(ty::HUB_TABLE_PAGE, |t| msg::table_request(t, table, start))?;
@@ -2247,7 +2253,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 break;
             }
             rows.extend(p.rows);
-            if p.next == 0xFF || p.next <= start {
+            if p.next == 0xFF {
+                return Ok(rows);
+            }
+            if p.next <= start || page == 31 {
+                if complete {
+                    return Err(stuck());
+                }
                 break;
             }
             start = p.next;

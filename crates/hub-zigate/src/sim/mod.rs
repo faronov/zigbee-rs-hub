@@ -137,6 +137,10 @@ pub struct Ncp {
     tamper_link_key: Option<fn(&mut OcbLinkKey)>,
     /// A `HUB_TABLE_PAGE` table whose pages fail (`NO_BUFFER`).
     failing_table: Option<u8>,
+    /// A `HUB_TABLE_PAGE` table whose cursor does not advance.
+    stuck_table: Option<u8>,
+    /// The next `.1` commands of type `.0` are answered `BUSY`.
+    busy_commands: (u16, u32),
     mode: u8,
     nonce: u32,
     rng: u64,
@@ -185,6 +189,8 @@ impl Ncp {
             tamper: None,
             tamper_link_key: None,
             failing_table: None,
+            stuck_table: None,
+            busy_commands: (0, 0),
             link_keys: cfg.link_keys.clone(),
             cfg,
             mode: 0,
@@ -314,6 +320,10 @@ impl Ncp {
         self.commands.push(f.ty);
         if self.stall == Some(f.ty) {
             return;
+        }
+        if self.busy_commands.0 == f.ty && self.busy_commands.1 > 0 {
+            self.busy_commands.1 -= 1;
+            return self.status(f.ty, status::BUSY, 0);
         }
         let hub = (ty::HUB_INFO..=ty::HUB_LINK_KEY).contains(&f.ty)
             || (ty::OCB_CHALLENGE..=ty::OCB_LINK_KEY).contains(&f.ty);
@@ -888,6 +898,11 @@ impl Ncp {
             }
             _ => 0xFF,
         };
+        let next = if self.stuck_table == Some(table) {
+            start
+        } else {
+            next
+        };
         let st = if table > 2 {
             hub_status::INVALID_PARAMETER
         } else if self.failing_table == Some(table) {
@@ -1259,6 +1274,18 @@ impl Ncp {
     /// Every page of `HUB_TABLE_PAGE` table `t` fails from now on.
     pub fn fail_table(&mut self, t: Option<u8>) {
         self.failing_table = t;
+    }
+
+    /// The cursor of `HUB_TABLE_PAGE` table `t` does not advance from now
+    /// on: every page names its own start as the next one.
+    pub fn stick_table(&mut self, t: Option<u8>) {
+        self.stuck_table = t;
+    }
+
+    /// The next `n` commands of type `t` are answered `BUSY` (the outer
+    /// `0x8000`).
+    pub fn busy_commands(&mut self, t: u16, n: u32) {
+        self.busy_commands = (t, n);
     }
 
     /// `f` changes every `OCB_LINK_KEY` answer from now on.

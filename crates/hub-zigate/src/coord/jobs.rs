@@ -146,10 +146,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     self.network_came_up();
                 }
                 Ok(_) => {}
-                Err(e) => {
+                Err(e) if is_link_error(&e) => {
                     self.link_error(&e);
                     return Err(err(e));
                 }
+                // A poll that failed is asked again until the deadline;
+                // the formation, already started, is not repeated.
+                Err(e) => warn!("zigate: network state while forming: {e}"),
             }
         }
         info!("zigate: network formed");

@@ -644,6 +644,30 @@ fn a_formation_without_its_report_is_seen_in_the_network_state() {
     rig.finish();
 }
 
+/// A network state poll that fails for a while is asked again within the
+/// formation's deadline; the formation itself is not repeated.
+#[test]
+fn a_failed_network_state_poll_is_asked_again_not_the_formation() {
+    let mut rig = Rig::start(SimConfig {
+        network: None,
+        devices: Vec::new(),
+        formed_report_lost: true,
+        ..SimConfig::default()
+    });
+    rig.up();
+    rig.sim.ncp(|n| n.busy_commands(ty::HUB_NET_STATE, 2));
+    let n = rig.admin.form(FormParams::default()).unwrap();
+    assert!((11..=26).contains(&n.channel));
+    assert_eq!(rig.coord().status().network_state, NetState::Up);
+    let cmds = rig.sim.ncp(|n| n.commands().to_vec());
+    assert_eq!(
+        cmds.iter().filter(|c| **c == ty::START_NETWORK).count(),
+        1,
+        "{cmds:04X?}"
+    );
+    rig.finish();
+}
+
 #[test]
 fn a_network_is_formed_and_erased() {
     let mut rig = Rig::start(SimConfig {
@@ -883,6 +907,28 @@ fn a_refused_table_page_fails_a_keyed_backup() {
         });
         rig.up();
         rig.sim.ncp(|n| n.fail_table(Some(t)));
+        let r = rig.admin.backup_export(true, &mut Items(Vec::new()));
+        assert!(r.is_err(), "table {t}: {r:?}");
+        if t != table::FLASH_TCLK {
+            rig.admin
+                .backup_export(false, &mut Items(Vec::new()))
+                .unwrap();
+        }
+        rig.finish();
+    }
+}
+
+/// A table cursor that does not advance fails a keyed backup (its rows
+/// would be incomplete); a backup without keys goes on.
+#[test]
+fn a_stuck_table_cursor_fails_a_keyed_backup() {
+    for t in [table::FLASH_TCLK, table::ADDRESS_MAP, table::MAC] {
+        let mut rig = Rig::start(SimConfig {
+            link_keys: vec![(DEVICE_IEEE, [7; 16])],
+            ..SimConfig::default()
+        });
+        rig.up();
+        rig.sim.ncp(|n| n.stick_table(Some(t)));
         let r = rig.admin.backup_export(true, &mut Items(Vec::new()));
         assert!(r.is_err(), "table {t}: {r:?}");
         if t != table::FLASH_TCLK {
