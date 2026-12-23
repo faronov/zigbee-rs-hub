@@ -369,6 +369,9 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     /// (`0x8024` status 4 to `0x0024`).
     running_in: Option<u32>,
     pub(super) net: NetState,
+    /// [`CoordStatus::revision`]: every network-state report the worker
+    /// applies (`0x8024`, a `HUB_NET_STATE` read that changed it).
+    pub(super) rev: u32,
     pub(super) network: Option<NetworkParams>,
     pub(super) ownership: NetworkOwnership,
     incompatible: Option<String>,
@@ -443,6 +446,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             boot_nonce: 0,
             running_in: None,
             net: NetState::None,
+            rev: 0,
             network: None,
             ownership: NetworkOwnership::Unknown,
             incompatible: None,
@@ -1260,7 +1264,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// Reads the UART only (the application is behind).
-    fn keep_link(&mut self) {
+    pub(super) fn keep_link(&mut self) {
         self.report(false);
         if let Err(e) = self.host.pump(self.opts.poll) {
             self.link_error(&e);
@@ -1359,6 +1363,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             permit_join_s,
             // The JN5169 image always runs its stack.
             fault: None,
+            revision: self.rev,
         };
     }
 
@@ -1591,8 +1596,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 Err(_) => self.stats.bad_events += 1,
             },
             ty::NETWORK_JOINED_FORMED => match Formed::decode(&f.data) {
-                Ok(fm) if fm.up() && self.net != NetState::Up => self.network_came_up(),
-                Ok(_) => {}
+                Ok(fm) => {
+                    // A network-state report: another revision, published.
+                    self.rev = self.rev.wrapping_add(1);
+                    if fm.up() && self.net != NetState::Up {
+                        self.network_came_up();
+                    }
+                    self.publish();
+                }
                 Err(_) => self.stats.bad_events += 1,
             },
             ty::MGMT_NWK_UPDATE_RSP => {
@@ -1657,12 +1668,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let state = self.node_state_of(ns);
         match (self.net, state) {
             (NetState::Up, node_state::DOWN) => {
+                self.rev = self.rev.wrapping_add(1);
                 warn!("zigate: the radio reports its network down");
                 self.net = NetState::FormedDown;
                 self.publish();
                 self.out.emit(CoordEvent::NetworkState(NetChange::Down));
             }
             (NetState::FormedDown, node_state::UP) => {
+                self.rev = self.rev.wrapping_add(1);
                 info!("zigate: the radio reports its network up again");
                 self.network_came_up();
             }

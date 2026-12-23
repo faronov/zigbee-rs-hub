@@ -63,12 +63,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             Op::LeaveReset(expect) => {
                 self.wd_hold = Some("network reset");
-                // The network the caller decided on, still the worker's:
-                // one that came up or changed since is not erased.
-                let now = hub_coord::Expected::from_parts(self.net, self.network.as_ref());
-                let r = expect
-                    .map_or(Ok(()), |e| e.check(now))
-                    .and_then(|()| self.leave_reset());
+                // The network the caller decided on, still the radio's: one
+                // that came up, went down or changed since is not erased.
+                let r = self.expected(expect).and_then(|()| self.leave_reset());
                 slot.answer(Answer::Generation(r));
             }
             Op::EnergyScan { mask, exp } => {
@@ -96,6 +93,32 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 slot.answer(Answer::Backup(r));
             }
         }
+    }
+
+    /// [`hub_coord::Expected`] against the radio right before the erase:
+    /// its network state read (`HUB_NET_STATE`, which may change it), the
+    /// UART read and every queued report applied, then compared.
+    fn expected(&mut self, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+        let Some(e) = expect else { return Ok(()) };
+        match self.net_state() {
+            Ok(ns) => self.reconcile_network(&ns),
+            Err(e) => {
+                self.link_error(&e);
+                return Err(err(e));
+            }
+        }
+        self.keep_link();
+        self.dispatch(true);
+        if self.lost {
+            return Err(CoordError::LinkDown);
+        }
+        let ieee = self.info.as_ref().and_then(|i| i.ieee);
+        e.check(hub_coord::Expected::from_parts(
+            self.net,
+            self.network.as_ref(),
+            ieee,
+            self.rev,
+        ))
     }
 
     fn status_call(&mut self, t: u16, data: &[u8]) -> Result<(), CoordError> {

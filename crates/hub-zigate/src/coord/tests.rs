@@ -1200,6 +1200,30 @@ fn admin_mutations_are_bound_to_their_session() {
     rig.finish();
 }
 
+/// A network-state report the radio sent after the caller looked (here
+/// an unsolicited `0x8024` for the same network: same state and identity,
+/// another revision) refuses the leave; the radio's network is read and
+/// its queued reports applied first.
+#[test]
+fn a_leave_after_a_network_report_since_the_token_is_refused() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    let st = rig.coord().status();
+    let epoch = st.epoch.unwrap();
+    let seen = hub_coord::Expected::of(&st);
+    rig.sim.ncp(|n| n.report_formed());
+    let r = rig.admin.leave_reset_in(epoch, false, Some(seen));
+    assert!(
+        r.as_ref().is_err_and(hub_coord::is_network_changed),
+        "{r:?}"
+    );
+    assert!(rig.sim.ncp(|n| n.network().is_some()), "nothing was erased");
+    let seen = hub_coord::Expected::of(&rig.coord().status());
+    rig.admin.leave_reset_in(epoch, false, Some(seen)).unwrap();
+    assert!(rig.sim.ncp(|n| n.network().is_none()));
+    rig.finish();
+}
+
 /// Another radio that answers after the reset (a swapped module behind a
 /// bridge) is not returned as the reset radio's successor: nothing is
 /// formed on it.

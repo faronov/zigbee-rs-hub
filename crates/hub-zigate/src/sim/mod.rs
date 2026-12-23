@@ -1275,6 +1275,20 @@ impl Ncp {
         self.nwk_started = up;
     }
 
+    /// An unsolicited `0x8024` for the stored network (status 4, already
+    /// on a network): a network-state report the host did not ask for.
+    pub fn report_formed(&mut self) {
+        if let Some(n) = self.network {
+            let f = Formed {
+                status: formed::ON_A_NETWORK,
+                nwk: 0,
+                ieee: self.cfg.ieee,
+                channel: n.channel,
+            };
+            self.emit(ty::NETWORK_JOINED_FORMED, &f.encode(), 0);
+        }
+    }
+
     /// Another radio from the next boot on: `HUB_INFO` reports `ieee`.
     pub fn set_ieee(&mut self, ieee: u64) {
         self.cfg.ieee = ieee;
