@@ -20,6 +20,8 @@ use crate::msg::{self, *};
 
 /// How long the radio takes to boot after `0x0012`.
 const ERASE_BOOT: Duration = Duration::from_secs(5);
+/// How often the network state is asked while a formation is pending.
+const FORM_POLL_MS: u64 = 1000;
 /// The NWK frame counter is persisted every 2¹⁰ frames
 /// (`NwkFcSaveCountBitShift`): after a power loss it resumes up to this
 /// much higher.
@@ -116,12 +118,32 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             self.status_call(ty::SET_EXT_PANID, &u64::from_le_bytes(e).to_be_bytes())?;
         }
         self.status_call(ty::START_NETWORK, &[])?;
+        // The 0x8024 report may never come (an image whose report latch a
+        // failed start of this boot consumed): the network state is asked
+        // too, every FORM_POLL_MS.
         let deadline = self.now() + self.opts.formation_timeout.as_millis() as u64;
-        if !self.wait(deadline, |w| w.net == NetState::Up) {
-            return Err(CoordError::described(
-                CoordError::Timeout,
-                "the network did not come up",
-            ));
+        loop {
+            let poll_at = (self.now() + FORM_POLL_MS).min(deadline);
+            if self.wait(poll_at, |w| w.net == NetState::Up) {
+                break;
+            }
+            if self.lost || self.now() >= deadline {
+                return Err(CoordError::described(
+                    CoordError::Timeout,
+                    "the network did not come up",
+                ));
+            }
+            match self.net_state() {
+                Ok(ns) if self.node_state_of(&ns) == node_state::UP => {
+                    info!("zigate: the network is up (no formation report)");
+                    self.network_came_up();
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    self.link_error(&e);
+                    return Err(err(e));
+                }
+            }
         }
         info!("zigate: network formed");
         self.network.ok_or(CoordError::Timeout)

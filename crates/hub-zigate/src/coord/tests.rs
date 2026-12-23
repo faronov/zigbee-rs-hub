@@ -627,6 +627,24 @@ fn control_requests_reach_the_radio() {
 }
 
 #[test]
+fn a_formation_without_its_report_is_seen_in_the_network_state() {
+    let mut rig = Rig::start(SimConfig {
+        network: None,
+        devices: Vec::new(),
+        formed_report_lost: true,
+        ..SimConfig::default()
+    });
+    rig.up();
+    let n = rig.admin.form(FormParams::default()).unwrap();
+    assert!((11..=26).contains(&n.channel));
+    rig.until("network up", |l| {
+        l.contains(&CoordEvent::NetworkState(NetChange::Up))
+    });
+    assert_eq!(rig.coord().status().network_state, NetState::Up);
+    rig.finish();
+}
+
+#[test]
 fn a_network_is_formed_and_erased() {
     let mut rig = Rig::start(SimConfig {
         network: None,

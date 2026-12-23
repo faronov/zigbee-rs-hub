@@ -93,6 +93,10 @@ pub struct SimConfig {
     /// The persisted state is another firmware's: node state 3, the node
     /// runs factory new until erased or formed.
     pub persist_rejected: bool,
+    /// A formation raises no `0x8024` (images whose report latch an
+    /// earlier failed start of the same boot consumed): only
+    /// `HUB_NET_STATE` tells the network is up.
+    pub formed_report_lost: bool,
 }
 
 impl Default for SimConfig {
@@ -112,6 +116,7 @@ impl Default for SimConfig {
             hub_caps: 0x1BFF,
             resume_fails: false,
             persist_rejected: false,
+            formed_report_lost: false,
         }
     }
 }
@@ -378,6 +383,9 @@ impl Ncp {
                     formed::FORMED
                 };
                 let n = self.network.unwrap();
+                if st == formed::FORMED && self.cfg.formed_report_lost {
+                    return;
+                }
                 let fm = Formed {
                     status: st,
                     nwk: 0,
