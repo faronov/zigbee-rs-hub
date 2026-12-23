@@ -1174,18 +1174,18 @@ impl ApiServer {
                 content_hash,
                 format,
             } => {
-                let mut all = hub.user_definitions().all();
-                all.extend(hub.catalog().all());
-                let d = all
-                    .into_iter()
-                    .find(|d| {
-                        id.as_ref().is_some_and(|i| *i == d.id)
-                            || content_hash.as_ref().is_some_and(|h| {
-                                d.content_hash
-                                    .as_deref()
-                                    .is_some_and(|x| x.starts_with(h.as_str()))
-                            })
-                    })
+                let is = |d: &Definition| {
+                    id.as_ref().is_some_and(|i| *i == d.id)
+                        || content_hash.as_ref().is_some_and(|h| {
+                            d.content_hash
+                                .as_deref()
+                                .is_some_and(|x| x.starts_with(h.as_str()))
+                        })
+                };
+                let d = hub
+                    .user_definitions()
+                    .find(&is)
+                    .or_else(|| hub.catalog().find(&is))
                     // A bank is searched by `id` only.
                     .or_else(|| id.as_deref().and_then(|i| hub.catalog().get(i)))
                     .ok_or_else(|| ApiError::new("not_found", "no such definition"))?;

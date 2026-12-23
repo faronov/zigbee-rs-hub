@@ -54,6 +54,11 @@ pub trait Catalog {
     /// All definitions held decoded or small enough to decode at once
     /// (API listing; a bank returns none, see [`Catalog::list`]).
     fn all(&self) -> Vec<Arc<Definition>>;
+    /// The first of [`all`](Self::all) that `is` the one looked for. A
+    /// catalog that decodes its definitions holds one at a time.
+    fn find(&self, is: &dyn Fn(&Definition) -> bool) -> Option<Arc<Definition>> {
+        self.all().into_iter().find(|d| is(d))
+    }
     /// A page of identity summaries matching `query` (substring of `id`,
     /// vendor or model, case-insensitive): `(total matches, page)`.
     fn list(&self, offset: usize, limit: usize, query: Option<&str>) -> (usize, Vec<DefSummary>) {

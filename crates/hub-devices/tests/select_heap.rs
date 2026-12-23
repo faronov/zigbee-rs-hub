@@ -227,3 +227,50 @@ fn entities_decoded_to_be_resolved_hold_no_spare_room() {
     }
     assert!(n > 50, "{n} entities");
 }
+
+/// The stored definitions are listed (the web page's search) and looked up
+/// without all of them decoded at once: a hub without PSRAM ran out of
+/// memory listing the six of its 24 devices.
+#[test]
+fn stored_definitions_are_listed_without_decoding_them() {
+    use hub_devices::bankcat::StoreCatalog;
+    use hub_devices::resolve::list_defs;
+    let cat = StoreCatalog {
+        fetched: catalog(&[
+            "tests/fixtures/ts011f/ts011f_plug_1.yaml",
+            "tests/fixtures/ts011f/ts011f_plug_2.yaml",
+            "tests/fixtures/ts011f/ts011f_plug_3.yaml",
+            "tests/fixtures/ts011f/ts011f_3_gang.yaml",
+            "../hub-app/tests/lite_retained/aqara-wxkg11lm.yaml",
+            "../hub-app/tests/lite_retained/tuya-ts0601-thermostat-3.yaml",
+        ]),
+        ..Default::default()
+    };
+    let all = cat.all();
+    let (whole, _) = heap(|| cat.all());
+    let find = all[4].content_hash.clone();
+    for (offset, limit, query) in [
+        (0, 200, None),
+        (0, 2, None),
+        (3, 2, None),
+        (0, 30, Some("ts011F")),
+        (1, 1, Some("ts011F")),
+        (0, 30, Some("nothing")),
+        (9, 30, None),
+    ] {
+        let want = list_defs(&all, offset, limit, query);
+        assert_eq!(
+            cat.list(offset, limit, query),
+            want,
+            "{offset} {limit} {query:?}"
+        );
+        let (peak, _) = heap(|| cat.list(offset, limit, query));
+        assert!(peak < 4096, "{offset} {limit} {query:?}: {peak} B");
+    }
+    let (one, _) = heap(|| {
+        let d = cat.find(&|d| d.content_hash == find).unwrap();
+        assert_eq!(d.id, all[4].id);
+    });
+    println!("6 definitions: all decoded {whole} B, one looked up {one} B");
+    assert!(one * 2 < whole, "{one} of {whole}");
+}

@@ -24,9 +24,7 @@ use zdef::matching::{Identity, lookup_hashes};
 use crate::fingerprint::Fingerprint;
 use crate::held::Held;
 use crate::model::{Definition, LayerSource};
-#[cfg(feature = "bank")]
-use crate::resolve::DefSummary;
-use crate::resolve::{Catalog, best_match, missing_features, skip_unsupported};
+use crate::resolve::{Catalog, DefSummary, best_match, missing_features, skip_unsupported};
 #[cfg(feature = "bank")]
 use crate::zdef_adapter::adapt;
 use crate::zdef_adapter::{
@@ -490,36 +488,15 @@ impl Catalog for BankCatalog {
     }
 
     fn list(&self, offset: usize, limit: usize, query: Option<&str>) -> (usize, Vec<DefSummary>) {
-        let q = query.map(str::to_lowercase);
         let opts = DecodeOptions {
             strings: Some(&self.strings),
         };
-        let mut total = 0;
-        let mut out = Vec::new();
+        let mut page = Page::new(offset, limit, query, LayerSource::Catalog);
         let _ = self.for_each(|_, item| {
-            let Ok(s) = peek_summary(item, &opts) else {
-                return true;
-            };
-            let hit = q.as_deref().is_none_or(|q| {
-                [&s.id, &s.vendor, &s.model]
-                    .iter()
-                    .any(|f| f.as_deref().is_some_and(|x| x.to_lowercase().contains(q)))
-            });
-            if hit {
-                if total >= offset && out.len() < limit {
-                    out.push(DefSummary {
-                        id: s.id.unwrap_or_default(),
-                        revision: s.revision.unwrap_or(1) as u32,
-                        vendor: s.vendor.unwrap_or_default(),
-                        model: s.model.unwrap_or_default(),
-                        source: LayerSource::Catalog,
-                    });
-                }
-                total += 1;
-            }
+            page.see(item, &opts);
             true
         });
-        (total, out)
+        (page.total, page.out)
     }
 
     fn status(&self) -> J {
@@ -535,6 +512,54 @@ pub struct Fetched {
     pub keys: Vec<u64>,
     /// Standalone CBOR (in place in the local area of `hubdata`).
     pub cbor: Held,
+}
+
+/// A page of [`Catalog::list`], from the definitions' first fields: none is
+/// decoded.
+struct Page {
+    offset: usize,
+    limit: usize,
+    query: Option<String>,
+    source: LayerSource,
+    total: usize,
+    out: Vec<DefSummary>,
+}
+
+impl Page {
+    fn new(offset: usize, limit: usize, query: Option<&str>, source: LayerSource) -> Self {
+        Self {
+            offset,
+            limit,
+            query: query.map(str::to_lowercase),
+            source,
+            total: 0,
+            out: Vec::new(),
+        }
+    }
+
+    fn see(&mut self, cbor: &[u8], opts: &DecodeOptions) {
+        let Ok(s) = peek_summary(cbor, opts) else {
+            return;
+        };
+        let hit = self.query.as_deref().is_none_or(|q| {
+            [&s.id, &s.vendor, &s.model]
+                .iter()
+                .any(|f| f.as_deref().is_some_and(|x| x.to_lowercase().contains(q)))
+        });
+        if !hit {
+            return;
+        }
+        if self.total >= self.offset && self.out.len() < self.limit {
+            self.out.push(DefSummary {
+                id: s.id.unwrap_or_default(),
+                revision: s.revision.unwrap_or(1) as u32,
+                vendor: s.vendor.unwrap_or_default(),
+                model: s.model.unwrap_or_default(),
+                source: self.source,
+            });
+        }
+        self.total += 1;
+    }
 }
 
 /// Fetched definitions (9.2, 9.3), decoded on demand.
@@ -665,6 +690,22 @@ impl Catalog for FetchedCatalog {
             .map(Arc::new)
             .collect()
     }
+
+    fn find(&self, is: &dyn Fn(&Definition) -> bool) -> Option<Arc<Definition>> {
+        Self::current(self.defs.iter().collect())
+            .into_iter()
+            .filter_map(Self::load)
+            .find(|d| is(d))
+            .map(Arc::new)
+    }
+
+    fn list(&self, offset: usize, limit: usize, query: Option<&str>) -> (usize, Vec<DefSummary>) {
+        let mut page = Page::new(offset, limit, query, LayerSource::Fetched);
+        for f in Self::current(self.defs.iter().collect()) {
+            page.see(&f.cbor, &DecodeOptions::default());
+        }
+        (page.total, page.out)
+    }
 }
 
 /// The catalog the engine resolves against: the active bank (if any), the
@@ -718,15 +759,22 @@ impl Catalog for StoreCatalog {
         v
     }
 
-    #[cfg(feature = "bank")]
+    fn find(&self, is: &dyn Fn(&Definition) -> bool) -> Option<Arc<Definition>> {
+        self.builtin.find(is).or_else(|| self.fetched.find(is))
+    }
+
     fn list(&self, offset: usize, limit: usize, query: Option<&str>) -> (usize, Vec<DefSummary>) {
-        let (mut total, mut out) = crate::resolve::list_defs(&self.all(), offset, limit, query);
-        if let Some(b) = &self.bank {
+        let (mut total, mut out) = self.builtin.list(offset, limit, query);
+        let mut more = |c: &dyn Catalog| {
             let skip = offset.saturating_sub(total);
-            let room = limit.saturating_sub(out.len());
-            let (n, more) = b.list(skip, room, query);
+            let (n, page) = c.list(skip, limit.saturating_sub(out.len()), query);
             total += n;
-            out.extend(more);
+            out.extend(page);
+        };
+        more(&self.fetched);
+        #[cfg(feature = "bank")]
+        if let Some(b) = &self.bank {
+            more(b);
         }
         (total, out)
     }
