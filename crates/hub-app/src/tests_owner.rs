@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::Receiver;
 
 use hub_coord::{BackendKind, CoordStatus, OwnerTag, RegistryState};
@@ -19,9 +19,9 @@ use hub_vecmap::VecMap;
 use serde_json::{Value as J, json};
 
 use crate::backend::Report;
-use crate::{App, Backend, Records};
+use crate::{App, AppConfig, Backend, Records};
 use crate::baseline;
-use crate::tests::{T, call, cfg, form, ok, rig, rig_with, session};
+use crate::tests::{T, call, cfg, form, ok, plug, rig, rig_with, session};
 use crate::tests_baseline::SharedMem;
 
 const KV_PUT: u8 = 0x20;
@@ -451,6 +451,8 @@ struct Racy {
     /// 0: before, 1: foreign, 2: as the host core says.
     phase: AtomicU8,
     hits: AtomicU8,
+    /// Device records are refused (`storage full`).
+    full: AtomicBool,
 }
 
 impl Racy {
@@ -473,6 +475,7 @@ struct Spy<'a> {
     kv: &'a mut dyn Kv,
     after: &'a str,
     hit: &'a Cell<bool>,
+    full: bool,
 }
 
 impl Kv for Spy<'_> {
@@ -487,6 +490,9 @@ impl Kv for Spy<'_> {
         self.kv.holds(key, value)
     }
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
+        if self.full && key.starts_with("dev/") {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         self.kv.put(key, value)
     }
     fn put_freeing(&mut self, key: &str, value: &[u8], freed: usize) -> io::Result<()> {
@@ -511,7 +517,7 @@ impl KvStore for Racy {
             } else {
                 kv
             };
-            f(&mut Spy { kv, after: self.after, hit: &hit });
+            f(&mut Spy { kv, after: self.after, hit: &hit, full: self.full.load(Ordering::SeqCst) });
         });
         if hit.get() && self.hits.fetch_add(1, Ordering::SeqCst) + 1 == self.reads {
             let next = if self.start_foreign { 2 } else { 1 };
@@ -570,7 +576,7 @@ fn racy_start_with(
         store.kv_put(&format!("ota/d/{RACE_PLUG}"), &st.to_bytes()).unwrap();
     }
     let r = rig(store);
-    let racy = Arc::new(Racy { hub: r.ncp.clone(), after, reads, start_foreign, phase: AtomicU8::new(0), hits: AtomicU8::new(0) });
+    let racy = Arc::new(Racy { hub: r.ncp.clone(), after, reads, start_foreign, phase: AtomicU8::new(0), hits: AtomicU8::new(0), full: AtomicBool::new(false) });
     let mut backend = Backend::zrhp(r.ncp.clone());
     backend.kv = racy.clone();
     let app = App::start_backend(backend, cfg(), None);
@@ -820,4 +826,184 @@ fn state_triggers_compare_with_the_restored_values() {
         r.ncp.shutdown();
         r.sim.stop();
     }
+}
+
+/// The records of [`many_devices`] and groups of them, as the store holds
+/// them: every plug is off by its last values but the last one, which is
+/// on; groups 2 to 17 have two plugs each, group 17 the last one.
+fn many_devices(n: u16) -> Vec<(String, J)> {
+    use hub_devices::{Hub, HubConfig, resolve::MemoryCatalog, transport::MockTransport};
+    let mut e = Hub::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
+    let mut out = Vec::new();
+    let id = |i: u16| hub_devices::hub::zigbee_id(plug(i).ieee);
+    for i in 0..n {
+        e.import_device(&plug(i), hub_devices::hub::import::IMPORT_VERIFY, 0).unwrap();
+        let record = e.snapshot_device(&id(i)).unwrap().to_bytes();
+        out.push((format!("dev/{}", id(i)), serde_json::from_slice(&record).unwrap()));
+        out.push((format!("st/{}", id(i)), json!({"e": {"1:switch": {"v": i + 1 == n, "c": 1, "r": 1}}})));
+    }
+    for g in 2..=17u16 {
+        let member = |i: u16| json!({"device": id(i), "endpoint": 1, "state": "ok"});
+        let last = if g == 17 { n - 1 } else { g + 1 };
+        let group = json!({"id": g, "name": format!("Group {g}"), "hub_member": false, "members": [member(g), member(last)], "scenes": []});
+        out.push((format!("grp/{g:04x}"), group));
+    }
+    out
+}
+
+/// What a client is told while [`many_devices`] load, up to the answer of
+/// a request sent after they did.
+fn told_until_loaded(app: &App, sid: u64, rx: &Receiver<String>, n: usize) -> Vec<J> {
+    assert!(app.wait(T, |s| s.devices >= n), "{:?}", app.status());
+    let frames = frames_until(app, sid, rx, 90, json!({"type": "devices/list"}));
+    frames.into_iter().filter(|f| f["type"] == "event").map(|f| f["event"].clone()).collect()
+}
+
+/// Every device and group once, before its entities; the states last, as
+/// the entities have them.
+fn check_told(events: &[J], n: usize) {
+    let of = |topic: &str| events.iter().filter(|e| e["topic"] == topic).collect::<Vec<_>>();
+    let ids = |v: Vec<&J>, k: &str| -> Vec<String> { v.iter().map(|e| e[k]["id"].as_str().unwrap().to_string()).collect() };
+    let added = ids(of("device_added"), "device");
+    let (devices, groups): (Vec<&String>, Vec<&String>) = added.iter().partition(|d| !d.starts_with("grp:"));
+    assert!(devices.len() >= n && devices.is_sorted_by(|a, b| a < b), "{devices:?}");
+    assert_eq!(groups.len(), 16);
+    let updated: Vec<u64> = of("group_updated").iter().filter_map(|e| e["group"]["id"].as_u64()).filter(|g| *g > 1).collect();
+    assert_eq!(updated, (2..=17).collect::<Vec<u64>>());
+    let on: Vec<&str> = of("entity_state").iter().filter(|e| e["state"] == true).filter_map(|e| e["uid"].as_str()).collect();
+    let last = hub_devices::hub::zigbee_id(plug(n as u16 - 1).ieee);
+    assert_eq!(on, [format!("{last}:1:switch").as_str(), "grp:0011:0:switch"]);
+    let uids: Vec<&str> = of("entity_state").iter().filter_map(|e| e["uid"].as_str()).collect();
+    let set: std::collections::BTreeSet<&&str> = uids.iter().collect();
+    assert_eq!(set.len(), uids.len(), "each state once");
+    assert_eq!(uids.len(), of("entity_added").len());
+}
+
+/// Adopting the records of many devices: the event queue stays short; a
+/// client gets everything once after the answer, one that connects right
+/// behind the request has it all in its snapshot.
+#[test]
+#[cfg(feature = "json-migration")]
+fn adopting_many_devices_keeps_the_event_queue_short() {
+    const N: usize = 33;
+    let mem = foreign();
+    let mut store = Store::open(Box::new(mem.clone())).unwrap();
+    for (k, v) in many_devices(N as u16) {
+        store.kv_put(&k, v.to_string().as_bytes()).unwrap();
+    }
+    let r = rig(store);
+    let app = App::start(r.ncp.clone(), cfg());
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    let topics = json!({"type": "subscribe", "topics": ["devices", "entities", "groups", "network"]});
+    ok(&call(&app, sid, &rx, 1, topics.clone()));
+    app.text(sid, json!({"id": 2, "type": "network/registry/adopt", "confirm": true}).to_string());
+    let (late, rx2) = session(&app);
+    let sub = frames_until(&app, late, &rx2, 1, topics);
+    let snap: J = serde_json::from_str(&rx2.recv_timeout(T).unwrap()).unwrap();
+    assert_eq!((sub.len(), &snap["event"]["topic"]), (1, &J::from("snapshot")));
+    let events = told_until_loaded(&app, sid, &rx, N);
+    check_told(&events, N);
+    let topics: Vec<&str> = events.iter().filter_map(|e| e["topic"].as_str()).collect();
+    let at = |t: &str| topics.iter().rposition(|x| *x == t).unwrap();
+    assert!(at("network_updated") > at("entity_state"), "after what was loaded");
+    let count = |k: &str| snap["event"][k].as_array().unwrap().len();
+    let all = topics.iter().filter(|t| **t == "device_added").count();
+    assert_eq!((count("devices"), count("groups")), (all, 16));
+    let later = told_until_loaded(&app, late, &rx2, N);
+    assert!(later.iter().all(|e| e["topic"] != "device_added" && e["topic"] != "entity_added"), "{later:?}");
+    let peak = app.status().events_peak;
+    assert!(peak < 48, "{peak} events queued at once");
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// The same when a tick finds the records readable: the tick goes on with
+/// the engine's (its groups' upkeep) before anything is told. State
+/// triggers of a group compare with its restored state, and the rules can
+/// command it.
+#[test]
+#[cfg(feature = "json-migration")]
+fn records_readable_later_load_on_a_tick_in_batches() {
+    const N: usize = 33;
+    let mut extra = many_devices(N as u16);
+    let uid = "grp:0011:0:switch";
+    let mut on = rule("on");
+    on["triggers"] = json!([{"type": "state", "uid": uid, "op": "equals", "value": true}]);
+    let mut off = rule("off");
+    off["conditions"] = json!([{"type": "state", "uid": uid, "op": "equals", "value": true}]);
+    off["actions"] = json!([{"type": "command", "uid": uid, "command": "turn_off"}]);
+    extra.push(("auto/on".into(), on));
+    extra.push(("auto/off".into(), off));
+    let extra: Vec<(&str, J)> = extra.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    let (_mem, r, racy, app) = racy_start_with("dev/", 0, true, &extra);
+    let (sid, rx) = session(&app);
+    assert!(racy.foreign());
+    ok(&call(&app, sid, &rx, 1, json!({"type": "subscribe", "topics": ["devices", "entities", "groups"]})));
+    racy.settle();
+    let events = told_until_loaded(&app, sid, &rx, N);
+    check_told(&events, N);
+    let peak = app.status().events_peak;
+    assert!(peak < 48, "{peak} events queued at once");
+    let list = ok(&call(&app, sid, &rx, 2, json!({"type": "automations/list"}))).clone();
+    let on = list["rules"].as_array().unwrap().iter().find(|x| x["id"] == "on").unwrap();
+    assert_eq!(on["runs"], 0, "restored, not switched on: {on}");
+    let run = call(&app, sid, &rx, 3, json!({"type": "automations/run", "automation": "off", "conditions": true}));
+    let trace = &ok(&run)["trace"];
+    assert_eq!(trace["actions"].as_array().map(Vec::len), Some(1), "its condition holds: {run}");
+    assert_ne!(trace["actions"][0]["error"]["code"], "not_found", "{run}");
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// An import whose devices the store refuses removes none of the hub's.
+#[test]
+fn an_import_that_is_not_stored_removes_nothing() {
+    use crate::tests::{import, import_entry, stop};
+    let (_mem, r, racy, app) = racy_start_with("dev/", 0, false, &[]);
+    let (sid, rx) = session(&app);
+    let list = |from: u16| (from..from + 3).map(|i| import_entry(i, "SIM-PLUG", 1)).collect::<Vec<_>>();
+    ok(&import(&app, sid, &rx, 1, "a1", list(0), json!({"remove_missing": true})));
+    let key = |i: u16| format!("dev/zb:{}", import_entry(i, "", 1)["ieee"].as_str().unwrap());
+    let stored = || (0..5).filter(|i| r.ncp.with_store(|s| s.kv_get(&key(*i)).is_some())).collect::<Vec<_>>();
+    assert_eq!(stored(), [0, 1, 2]);
+    racy.full.store(true, Ordering::SeqCst);
+    let res = import(&app, sid, &rx, 2, "a1", list(2), json!({"remove_missing": true}));
+    let res = ok(&res);
+    assert_eq!((&res["stored"], &res["removed"], &res["devices"]["new"]), (&json!(false), &json!(0), &json!(2)), "{res}");
+    assert_eq!(stored(), [0, 1, 2], "the hub's own stay");
+    racy.full.store(false, Ordering::SeqCst);
+    let res = import(&app, sid, &rx, 3, "a1", list(2), json!({"remove_missing": true}));
+    assert_eq!(ok(&res)["stored"], true, "{res}");
+    assert_eq!(stored(), [2, 3, 4]);
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// Records the hub cannot read yet count for the device limit: the
+/// import's restore makes them its own and they load first.
+#[test]
+fn records_an_import_makes_readable_count_for_the_device_limit() {
+    use crate::tests::{import, import_entry, stop};
+    let mem = foreign();
+    let mut store = Store::open(Box::new(mem.clone())).unwrap();
+    let known = store.kv_keys("dev/").len();
+    assert!(known > 0);
+    store.kv_put("dev/zb:5a525300000000f1", b"{}").unwrap();
+    let r = rig(store);
+    let app = App::start(r.ncp.clone(), AppConfig { max_devices: Some(known + 1), ..cfg() });
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    let info = || ok(&call(&app, sid, &rx, 9, json!({"type": "network/info"}))).clone();
+    let before = info();
+    assert_eq!(before["registry"]["state"], "foreign");
+    let res = import(&app, sid, &rx, 1, "a1", vec![import_entry(0, "SIM-PLUG", 1)], json!({}));
+    assert_eq!(res["error"]["code"], "device_limit", "{res}");
+    assert_eq!(info()["ext_pan_id"], before["ext_pan_id"]);
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
 }

@@ -538,6 +538,12 @@ impl KvStore for NcpNvRecords {
 }
 
 impl Records for NcpNvRecords {
+    fn hidden_devices(&self) -> Vec<String> {
+        let store = self.store();
+        let closed = gate(&self.state()) == Gate::Closed;
+        if closed { store.kv_keys(crate::registry::DEV) } else { Vec::new() }
+    }
+
     fn registry(&self) -> RegistryState {
         self.state().registry
     }

@@ -128,26 +128,28 @@ impl Runner {
     /// would have been refused (`low_memory`), and the event `join_closed`
     /// (topic `network`) says why. Opening checks the heap once; devices
     /// that join during the window are checked here. Devices restored at
-    /// boot or imported are bounded by the device limit only.
-    pub(super) fn guard_joining(&mut self, events: &[hub_devices::hub::HubEvent], now: Millis) {
+    /// boot or imported are bounded by the device limit only. Whether it
+    /// closed joining.
+    pub(super) fn guard_joining(&mut self, events: &[hub_devices::hub::HubEvent], now: Millis) -> bool {
         let Some(min) = self.cfg.join_min_free else {
-            return;
+            return false;
         };
         if self.engine.transport.permit_join_s() == 0
             || !events.iter().any(|e| matches!(e, hub_devices::hub::HubEvent::DeviceAdded(_)))
         {
-            return;
+            return false;
         }
         let Some((free, _)) = self.cfg.platform.as_ref().and_then(|p| p.heap()) else {
-            return;
+            return false;
         };
         if free >= min {
-            return;
+            return false;
         }
         warn!("app: {free} B of internal RAM free, below {min} B: joining closed");
         let _ = self.engine.permit_join(0, None, false, false, now);
         let text = format!("{{\"topic\":\"join_closed\",\"reason\":\"low_memory\",\"free\":{free},\"min\":{min}}}");
         self.engine.app_event_text("network", text);
+        true
     }
 
     /// The devices and groups of a migration (`network/import`): into the
@@ -159,10 +161,15 @@ impl Runner {
         // unverified) opened them: their stored devices load first, so
         // that the imported ones replace or keep them, and not the other
         // way round at the next tick.
+        self.engine.begin_load();
         self.check_registry(now);
         let mut a = crate::migrate::Applied::default();
-        for d in &b.devices {
-            match self.engine.import_device(d, b.mode, now) {
+        let listed: Vec<u64> = b.devices.iter().map(|d| d.ieee).collect();
+        let mut unstored = 0;
+        // Each is dropped once it is in, and stored at once: an import cut
+        // short goes on from there when it is repeated.
+        for d in b.devices {
+            match self.engine.import_device(&d, b.mode, now) {
                 Ok(action) => a.counts.add(action),
                 Err(e) => {
                     warn!("app: import of {:016x}: {e}", d.ieee);
@@ -170,12 +177,29 @@ impl Runner {
                 }
             }
             self.engine.transport.nwk.insert(d.ieee, d.nwk);
+            let id = hub_devices::hub::zigbee_id(d.ieee);
+            drop(d);
+            if self.engine.device(&id).is_some() {
+                // A stored record that could not be loaded gives way, as
+                // when the device is paired again.
+                self.registry.release(&id);
+                unstored += usize::from(!self.registry.store_device(&*self.records, &mut self.engine, &id));
+            }
+            // What its record holds leaves RAM again, as at the start.
+            #[cfg(feature = "cold-data")]
+            if self.engine.cold_over() {
+                self.engine.trim_cold();
+            }
         }
-        if b.remove_missing {
+        // Not when a device of the import is missing itself, or would be at
+        // the next restart.
+        if b.remove_missing && a.failed + unstored > 0 {
+            warn!("app: import: {} devices failed, {unstored} not stored: none removed", a.failed);
+        } else if b.remove_missing {
             let gone: Vec<String> = self
                 .engine
                 .devices()
-                .filter(|d| d.ieee().is_some_and(|i| !b.devices.iter().any(|x| x.ieee == i)))
+                .filter(|d| d.ieee().is_some_and(|i| !listed.contains(&i)))
                 .map(|d| d.id.clone())
                 .collect();
             for id in &gone {
@@ -187,14 +211,14 @@ impl Runner {
         if b.replaces {
             // Before the forced flush below stores them: the replaced
             // network's NCP-imported devices the import does not list.
-            let keep: Vec<u64> = b.devices.iter().map(|d| d.ieee).collect();
-            self.drop_replaced_imports(&keep);
+            self.drop_replaced_imports(&listed);
         }
+        self.loaded();
         let errors = self.registry.errors;
         self.registry.flush(&*self.records, &mut self.engine, now, true);
         self.note_unsaved();
         let open = kv::with(&*self.records, |s| s.gate()) == hub_store::Gate::Open;
-        a.stored = self.registry.loaded && open && self.registry.errors == errors;
+        a.stored = self.registry.loaded && open && self.registry.errors == errors && unstored == 0;
         a.pending = self.engine.imported_pending();
         info!(
             "app: imported {} new, {} replaced, {} kept, {} failed, {} removed, {} groups (stored {})",

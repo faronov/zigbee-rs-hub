@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use std::sync::atomic::AtomicUsize;
+
 use hub_devices::hub::ApiError;
 
 use super::*;
@@ -1252,4 +1254,170 @@ fn an_import_over_another_network_drops_its_ncp_imported_devices() {
     assert_eq!(r.ncp.with_store(|s| s.kv_get(&format!("dev/{old_id}"))), None, "no record of it");
     assert!(r.ncp.with_store(|s| s.kv_get(&format!("dev/{PLUG_ID}"))).is_some());
     app.shutdown();
+}
+
+/// A client that takes `room` frames and then falls behind.
+struct Behind {
+    room: usize,
+    closed: Arc<AtomicBool>,
+}
+
+impl crate::SessionSink for Behind {
+    fn send(&mut self, _: &str) -> bool {
+        self.room = self.room.saturating_sub(1);
+        self.room > 0
+    }
+    fn close(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Many devices in one import: the event queue stays short, a client gets
+/// every device in the document's order, one that falls behind is closed
+/// as ever, and the devices are stored.
+#[test]
+fn importing_many_devices_keeps_the_event_queue_short() {
+    const N: u64 = 33;
+    let rig = Rig::new(Kind::Zrhp, true);
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let mut doc = document(sim_ieee(Kind::Zrhp));
+    let ids: Vec<String> = (0..N).rev().map(|i| format!("5a525300000001{i:02x}")).collect();
+    doc["devices"] = ids
+        .iter()
+        .enumerate()
+        .map(|(i, ieee)| {
+            let mut d = plug_entry();
+            d["ieee"] = format!("0x{ieee}").into();
+            d["nwk"] = (0x2000 + i).into();
+            d["endpoints"][0]["in"] = json!([0, 3, 6, 0x0702, 0x0B04]);
+            d
+        })
+        .collect();
+    let member = |i: usize| json!({"ieee": ids[i], "ep": 1});
+    doc["groups"] = json!([{"id": 4097, "name": "Desk", "members": [member(0), member(32)]}]);
+    ok(&call(&rig.app, sid, &rx, 1, json!({"type": "subscribe", "topics": ["devices", "entities", "groups"]})));
+    let closed = Arc::new(AtomicBool::new(false));
+    let slow = rig.app.connect(Box::new(Behind { room: 20, closed: closed.clone() })).unwrap();
+    rig.app.text(slow, json!({"type": "auth", "token": "secret"}).to_string());
+    rig.app.text(slow, json!({"id": 1, "type": "subscribe", "topics": ["devices", "entities"]}).to_string());
+
+    rig.app.text(sid, json!({"id": 2, "type": "network/import", "document": doc, "force": true, "confirm": true}).to_string());
+    let mut events: Vec<J> = Vec::new();
+    let res = loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(T * 3).unwrap()).unwrap();
+        match f["type"].as_str() {
+            Some("result") if f["id"] == 2 => break ok(&f).clone(),
+            _ => events.push(f["event"].clone()),
+        }
+    };
+    assert_eq!((res["devices"]["new"].as_u64(), res["stored"].as_bool()), (Some(N), Some(true)), "{res}");
+    // The rest of them, up to the answer of a request after the import.
+    rig.app.text(sid, json!({"id": 3, "type": "devices/list"}).to_string());
+    let list = loop {
+        let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
+        if f["type"] == "result" && f["id"] == 3 {
+            break ok(&f).as_array().unwrap().len();
+        }
+        events.push(f["event"].clone());
+    };
+    let of = |topic: &str| events.iter().filter(|e| e["topic"] == topic).collect::<Vec<_>>();
+    let added: Vec<String> = of("device_added")
+        .iter()
+        .filter_map(|e| e["device"]["id"].as_str()?.strip_prefix("zb:").map(String::from))
+        .collect();
+    assert_eq!(added, ids, "in the document's order");
+    assert!(list >= ids.len());
+    assert!(of("entity_state").len() >= 2 * ids.len());
+    let at = |t: &str| events.iter().rposition(|e| e["topic"] == t).unwrap();
+    assert!(at("group_updated") > at("device_added"), "the group once its members are there");
+    let peak = rig.app.status().events_peak;
+    assert!(peak < 48, "{peak} events queued at once");
+    assert!(closed.load(Ordering::SeqCst), "the client that fell behind");
+    for i in &ids {
+        assert!(kv::with(&*rig.kv, |s| s.get(&format!("dev/zb:{i}")).is_some()), "{i}");
+    }
+    rig.finish();
+}
+
+/// A WebSocket client: what it was sent and the network has not taken yet,
+/// at most 16 KB, as `firmware/espapp` counts it.
+struct Wire {
+    frames: std::sync::mpsc::Sender<String>,
+    backlog: Arc<AtomicUsize>,
+    most: Arc<AtomicUsize>,
+    closed: Arc<AtomicBool>,
+}
+
+impl crate::SessionSink for Wire {
+    fn send(&mut self, text: &str) -> bool {
+        let n = self.backlog.fetch_add(text.len(), Ordering::SeqCst) + text.len();
+        self.most.fetch_max(n, Ordering::SeqCst);
+        n <= 16 * 1024 && self.frames.send(text.to_string()).is_ok()
+    }
+    fn pieces(&self) -> Option<crate::Pieces> {
+        Some(crate::Pieces { size: 4096, backlog: 4096, held: 16 * 1024 })
+    }
+    fn backlog(&self) -> usize {
+        self.backlog.load(Ordering::SeqCst)
+    }
+    fn send_piece(&mut self, text: String, _: bool, _: bool) -> bool {
+        self.send(&text)
+    }
+    fn close(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Clients get what a load tells at their own speed: one that reads is not
+/// dropped and never has more than a batch queued; one that does not read
+/// holds the hub up for a moment only.
+#[test]
+fn a_load_goes_no_faster_than_its_clients_read() {
+    let rig = Rig::new(Kind::Zrhp, true);
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let connect = |drain: usize| {
+        let (tx, frames) = std::sync::mpsc::channel();
+        let (backlog, most, closed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let id = rig.app.connect(Box::new(Wire { frames: tx, backlog: backlog.clone(), most: most.clone(), closed: closed.clone() })).unwrap();
+        let stop = closed.clone();
+        thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                backlog.fetch_sub(backlog.load(Ordering::SeqCst).min(drain), Ordering::SeqCst);
+                thread::sleep(Duration::from_millis(2));
+            }
+        });
+        rig.app.text(id, json!({"type": "auth", "token": "secret"}).to_string());
+        rig.app.text(id, json!({"id": 1, "type": "subscribe", "topics": ["devices", "entities"]}).to_string());
+        (frames, most, closed)
+    };
+    let (frames, most, closed) = connect(1000);
+    let (_unread, _, stuck) = connect(0);
+    let mut doc = document(sim_ieee(Kind::Zrhp));
+    doc["devices"] = (0..33u64)
+        .map(|i| {
+            let mut d = plug_entry();
+            d["ieee"] = format!("0x5a525300000001{i:02x}").into();
+            d["nwk"] = (0x2000 + i).into();
+            d["endpoints"][0]["in"] = json!([0, 3, 6, 0x0702, 0x0B04]);
+            d
+        })
+        .collect();
+    let t = std::time::Instant::now();
+    ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/import", "document": doc, "force": true, "confirm": true})));
+    ok(&call(&rig.app, sid, &rx, 3, json!({"type": "hub/info"})));
+    let took = t.elapsed();
+    let (mut added, mut bytes) = (0, 0);
+    while let Ok(f) = frames.recv_timeout(Duration::from_millis(500)) {
+        added += usize::from(f.contains("\"device_added\"") && f.contains("Desk plug"));
+        bytes += f.len();
+    }
+    assert!(!closed.load(Ordering::SeqCst) && added == 33, "{added} devices, {bytes} B");
+    let most = most.load(Ordering::SeqCst);
+    assert!(bytes > 60 * 1024 && most < 8 * 1024, "{most} B queued at once of {bytes}");
+    assert!(stuck.load(Ordering::SeqCst), "it does not read: dropped");
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    closed.store(true, Ordering::SeqCst);
+    rig.finish();
 }

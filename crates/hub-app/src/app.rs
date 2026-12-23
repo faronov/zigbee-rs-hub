@@ -187,6 +187,13 @@ pub(crate) fn result(id: u64, r: Result<serde_json::Value, hub_devices::hub::Api
     })
 }
 
+/// Events of devices loaded together that are made at once: the clients
+/// take them before the next ones are ([`Runner::let_drain`]). A record or
+/// an entity is about a kilobyte for each client; with 16 the two clients
+/// of a hub without PSRAM had their whole budgets queued (50 KB with the
+/// network's buffers).
+const LOAD_BATCH: usize = 4;
+
 /// Period of [`SessionSink::keepalive`].
 pub const KEEPALIVE_S: u64 = 30;
 
@@ -1118,7 +1125,12 @@ impl Runner {
                 JobOut::Reply(sid, frame) => self.send_owned(sid, frame),
                 JobOut::Event(body) => self.engine.network_event(body),
                 JobOut::Groups(list) => {
+                    self.engine.begin_load();
                     self.engine.zg_replace_groups(&list, now);
+                    self.loaded();
+                    // The answer follows: they are stored by then.
+                    self.note_touched(now);
+                    self.registry.flush(&*self.records, &mut self.engine, now, true);
                     info!("app: {} groups from the restored backup", self.engine.zg.groups.len());
                 }
                 // A network formed, reset or restored: the removed devices
@@ -1215,6 +1227,18 @@ impl Runner {
         out
     }
 
+    /// The devices a load touched are stored (or their records deleted)
+    /// whatever their events do.
+    fn note_touched(&mut self, now: Millis) {
+        for id in self.engine.take_touched() {
+            let gone = self.engine.device(&id).is_none();
+            self.registry.touched(&id, gone, now);
+            if !id.starts_with("grp:") {
+                self.last.touched(&id, gone);
+            }
+        }
+    }
+
     fn after_input(&mut self) {
         let now = self.now();
         self.settled();
@@ -1231,20 +1255,34 @@ impl Runner {
         // Automations act on the events; what their commands change follows
         // in the next round (a few rounds here, the rest at the next input
         // or tick).
-        for _ in 0..4 {
+        // What was loaded together is told first, a few devices at a time,
+        // all of it before the next input; what these rounds cause follows.
+        let (mut rounds, mut closed) = (0, false);
+        let mut patience = route::Patience::default();
+        loop {
             self.engine.end_refused();
-            let events = self.engine.drain_events();
-            if events.is_empty() {
-                break;
+            self.note_touched(now);
+            let mut events = self.engine.loaded_events(LOAD_BATCH);
+            let loaded = !events.is_empty();
+            if !loaded {
+                if rounds == 4 {
+                    break;
+                }
+                rounds += 1;
+                events = self.engine.drain_events();
+                if events.is_empty() {
+                    break;
+                }
             }
             self.registry.note(&events, now);
             self.note_added(&events);
             self.mfr_events(&events, now);
-            self.guard_joining(&events, now);
+            closed = closed || self.guard_joining(&events, now);
             self.last.note(&events, &self.engine);
             self.with_automations(|a, w, clk| a.observe(&events, w, clk));
-            for (sid, frame) in self.api.pump_events(&mut self.engine, events) {
-                self.send_owned(sid, frame);
+            self.tell(events);
+            if loaded {
+                self.let_drain(&mut patience);
             }
         }
         // The refusals of the last round's commands: their events go out

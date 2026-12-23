@@ -2531,7 +2531,7 @@ fn a_job_without_a_stack_block_is_refused_busy_with_its_figures() {
     ok(&call(&app, sid, &rx, 6, json!({"type": "network/diagnostics"})));
 }
 
-/// An import's staging keeps 64 KiB free in the heap its data come from
+/// An import's staging keeps 24 KiB free in the heap its data come from
 /// (`Platform::data_heap_free`, PSRAM included), not in byte-accessible
 /// internal RAM: with little of that but ample PSRAM (the Dongle Max) it is
 /// staged; with both low it is refused `busy` and dropped. A platform that
@@ -2559,14 +2559,14 @@ fn an_import_is_staged_by_the_heap_its_data_come_from() {
     });
     let stage = |id: u64| call(&app, sid, &rx, id, json!({"type": "network/import/preview", "document": doc, "more": true}));
     let next = |id: u64| call(&app, sid, &rx, id, json!({"type": "network/import/preview", "devices": [], "more": true}));
-    *p.heap.lock().unwrap() = Some((40 * 1024, 20 * 1024));
+    *p.heap.lock().unwrap() = Some((20 * 1024, 10 * 1024));
     *p.data_heap.lock().unwrap() = Some(1500 * 1024);
     assert_eq!(ok(&stage(1))["staged_devices"], 0);
     assert_eq!(ok(&next(2))["staged_devices"], 0, "still staged");
-    *p.data_heap.lock().unwrap() = Some(40 * 1024);
+    *p.data_heap.lock().unwrap() = Some(20 * 1024);
     let low = next(3);
     assert_eq!(err_code(&low), "busy");
-    assert!(low["error"]["message"].as_str().unwrap().contains("low memory (40 KB free)"), "{low}");
+    assert!(low["error"]["message"].as_str().unwrap().contains("low memory (20 KB free)"), "{low}");
     assert_eq!(err_code(&next(4)), "invalid_value", "the staging was dropped");
     assert_eq!(err_code(&stage(5)), "busy");
     // No data heap figure: byte-accessible internal RAM decides.
@@ -2574,6 +2574,139 @@ fn an_import_is_staged_by_the_heap_its_data_come_from() {
     assert_eq!(err_code(&stage(6)), "busy");
     *p.heap.lock().unwrap() = Some((80 * 1024, 40 * 1024));
     ok(&stage(7));
+}
+
+/// An import of `devices` that puts the radio on network `ext` (each byte)
+/// with `force` and `confirm`.
+pub(crate) fn import(app: &App, sid: u64, rx: &Receiver<String>, id: u64, ext: &str, devices: Vec<J>, more: J) -> J {
+    let doc = json!({
+        "format": "zigbee-rs-hub/import", "version": 1, "source": {"kind": "z2m", "name": "Zigbee2MQTT 2.1.3"}, "devices": devices,
+        "network": {
+            "metadata": {"format": "zigpy/open-coordinator-backup", "version": 1, "source": "zigbee-herdsman@3.2.0", "internal": {}},
+            "stack_specific": {"zstack": {"tclk_seed": "77777777777777777777777777777777"}},
+            "coordinator_ieee": "020100000000515a", "pan_id": "1b2c", "extended_pan_id": ext.repeat(8),
+            "nwk_update_id": 0, "security_level": 5, "channel": 15, "channel_mask": [15],
+            "network_key": {"key": "8899aabbccddeeff0011223344556677", "sequence_number": 0, "frame_counter": 5000},
+            "devices": []
+        }
+    });
+    let mut req = json!({"type": "network/import", "document": doc, "force": true, "confirm": true});
+    for (k, v) in more.as_object().unwrap() {
+        req[k] = v.clone();
+    }
+    call(app, sid, rx, id, req)
+}
+
+/// Device `i` of an import, of `model`, with `eps` endpoints (several: a
+/// metering strip).
+pub(crate) fn import_entry(i: u16, model: &str, eps: u8) -> J {
+    let clusters = if eps > 1 { [0x0006, 0x0702, 0x0B04] } else { [0, 3, 6] };
+    let ep = |e: u8| json!({"id": e, "profile": 260, "device_id": 81, "in": clusters, "out": []});
+    json!({"ieee": format!("{:016x}", DEV + u64::from(i)), "nwk": 0x2000 + i, "name": format!("Plug {i}"), "type": "router",
+        "manufacturer": "zigbee-rs", "model": model, "power_source": 1, "endpoints": (1..=eps).map(ep).collect::<Vec<_>>()})
+}
+
+fn ext_pan_id(app: &App, sid: u64, rx: &Receiver<String>) -> J {
+    ok(&call(app, sid, rx, 90, json!({"type": "network/info"})))["ext_pan_id"].clone()
+}
+
+/// An import the hub has no memory for is refused before the radio leaves
+/// its network: by the endpoints of its devices, not by their number or
+/// their models' names (what definitions make of them is kept once).
+#[test]
+fn an_import_without_the_memory_for_it_changes_nothing() {
+    let r = rig(Store::volatile());
+    r.ncp.form(hub_ncp::FormRequest::default()).unwrap();
+    let p = Arc::new(TestPlatform::default());
+    let app = admin_app(&r, Some(p.clone()));
+    let (sid, rx) = session(&app);
+    let before = ext_pan_id(&app, sid, &rx);
+    *p.heap.lock().unwrap() = Some((95 * 1024, 60 * 1024));
+    // Imported once with one endpoint, now with all it has.
+    let small = import(&app, sid, &rx, 1, "a1", vec![import_entry(0, "SIM-STRIP", 1)], json!({}));
+    assert_eq!(ok(&small)["stored"], true, "{small}");
+    assert_ne!(ext_pan_id(&app, sid, &rx), before);
+    for (i, eps, needs) in [(0, 14, "these devices need"), (1, 14, "these devices need"), (1, 200, "with 200 endpoints needs")] {
+        let low = import(&app, sid, &rx, 2, "a2", vec![import_entry(i, "SIM-STRIP", eps)], json!({}));
+        assert_eq!(err_code(&low), "busy", "{low}");
+        let m = low["error"]["message"].as_str().unwrap();
+        assert!(m.contains("95 KB free") && m.contains(needs) && m.contains("nothing was changed"), "{m}");
+        assert_eq!(ext_pan_id(&app, sid, &rx), "a1a1a1a1a1a1a1a1", "the radio's network stays");
+    }
+    // Generic devices, every one another model.
+    let fleet: Vec<J> = (0..24).map(|i| import_entry(i, &format!("SIM-PLUG-{i}"), 1)).collect();
+    let done = import(&app, sid, &rx, 3, "a3", fleet.clone(), json!({}));
+    let n = |k: &str| ok(&done)["devices"][k].as_u64();
+    assert_eq!((n("new"), n("replace"), &ok(&done)["stored"]), (Some(23), Some(1), &json!(true)), "{done}");
+    // What is left with them in is enough to repeat an import cut short.
+    *p.heap.lock().unwrap() = Some((45 * 1024, 30 * 1024));
+    let again = import(&app, sid, &rx, 4, "a3", fleet, json!({}));
+    assert_eq!((&ok(&again)["network"]["action"], &ok(&again)["devices"]["replace"]), (&json!("same"), &json!(24)), "{again}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// An import that would exceed the hub's device limit, or for whose records
+/// the store has no room, is refused before the radio leaves its network;
+/// nothing is removed for it.
+#[test]
+fn an_import_beyond_the_device_limit_or_the_store_changes_nothing() {
+    let r = rig(Store::volatile());
+    r.ncp.form(hub_ncp::FormRequest::default()).unwrap();
+    let app = App::start(r.ncp.clone(), AppConfig { max_devices: Some(5), ..cfg() });
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    let list = |from: u16| (from..from + 4).map(|i| import_entry(i, "SIM-PLUG", 1)).collect::<Vec<_>>();
+    ok(&import(&app, sid, &rx, 1, "a1", list(0), json!({})));
+    let unchanged = |what: &str| {
+        assert_eq!(ext_pan_id(&app, sid, &rx), "a1a1a1a1a1a1a1a1", "{what}: the radio's network stays");
+        let devices = ok(&call(&app, sid, &rx, 91, json!({"type": "devices/list"}))).as_array().unwrap().len();
+        let stored = r.ncp.with_store(|s| s.kv_keys("dev/").len());
+        assert_eq!((devices, stored), (4, 4), "{what}");
+    };
+    unchanged("imported");
+    let full = import(&app, sid, &rx, 2, "a2", list(2), json!({"remove_missing": true}));
+    assert_eq!(err_code(&full), "device_limit", "{full}");
+    unchanged("beyond the limit");
+    let filled = r.ncp.with_store(|s| (0..3000u32).take_while(|i| s.kv_put(&format!("x/{i:04}"), &[*i as u8; 100]).is_ok()).count());
+    assert!(filled < 3000);
+    let full = import(&app, sid, &rx, 3, "a2", vec![import_entry(4, "SIM-PLUG", 1)], json!({"remove_missing": true}));
+    assert_eq!(err_code(&full), "store_full", "{full}");
+    unchanged("a full store");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// `network/registry/clear` deletes a record that could not be read, too:
+/// the device imported afterwards is stored.
+#[test]
+fn a_device_whose_unreadable_record_was_cleared_is_stored() {
+    let r = rig(Store::volatile());
+    r.ncp.form(hub_ncp::FormRequest::default()).unwrap();
+    let key = format!("dev/{}", hub_devices::hub::zigbee_id(DEV));
+    r.ncp.with_store(|s| s.kv_put(&key, &[0xB7, 0x7F, 1])).unwrap();
+    let app = admin_app(&r, None);
+    assert!(app.wait(T, |s| s.registry_unreadable.0 == 1), "{:?}", app.status().registry_unreadable);
+    let (sid, rx) = session(&app);
+    ok(&call(&app, sid, &rx, 1, json!({"type": "network/registry/clear", "confirm": true})));
+    assert!(app.wait(T, |s| s.registry_unreadable.0 == 0), "deleted");
+    let done = import(&app, sid, &rx, 2, "a1", vec![import_entry(0, "SIM-PLUG", 1)], json!({}));
+    assert_eq!(ok(&done)["stored"], true, "{done}");
+    let stored = || r.ncp.with_store(|s| s.kv_get(&key)).is_some_and(|v| v.len() > 3);
+    assert!(stored(), "with the answer");
+    // Not cleared: the import replaces it, as pairing the device again does.
+    stop(&app);
+    r.ncp.with_store(|s| s.kv_put(&key, &[0xB7, 0x7F, 1])).unwrap();
+    let app = admin_app(&r, None);
+    assert!(app.wait(T, |s| s.registry_unreadable.0 == 1));
+    let (sid, rx) = session(&app);
+    let done = import(&app, sid, &rx, 2, "a2", vec![import_entry(0, "SIM-PLUG", 1)], json!({}));
+    assert_eq!((&ok(&done)["stored"], stored()), (&json!(true), true), "{done}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
 }
 
 #[test]

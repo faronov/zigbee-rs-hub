@@ -82,7 +82,7 @@ fn groups_hub_membership_groupcast_store_replay_and_backup() {
     head["devices"] = json!([]);
     let res = call(&app, sid, &rx, 6, json!({"type": "network/restore", "backup": head, "force": true, "skip_backup": true}));
     ok(&res);
-    assert!(wait(|| r.ncp.with_store(|s| s.kv_get("grp/0001").is_some())), "group restored");
+    assert!(r.ncp.with_store(|s| s.kv_get("grp/0001").is_some()), "stored with the answer");
     let l = call(&app, sid, &rx, 7, json!({"type": "groups/list"}));
     assert_eq!(ok(&l)[0]["name"], "Kitchen");
     app.shutdown();

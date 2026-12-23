@@ -22,6 +22,37 @@ enum Queued {
     Snapshot(hub_devices::api::SnapshotStream, usize),
 }
 
+/// The longest a load waits for its clients, and for one that takes
+/// nothing (longer than a lost TCP segment takes to be sent again).
+const LOAD_WAIT: Duration = Duration::from_secs(10);
+const STUCK: Duration = Duration::from_millis(1500);
+
+/// What is left of the waits of one load ([`Runner::let_drain`]).
+#[derive(Default)]
+pub(super) struct Patience {
+    waited: Duration,
+    stuck: Vec<SessionId>,
+}
+
+/// A frame to session `sid`'s sink, or behind its snapshot still being
+/// sent. `false`: the session is to be dropped.
+fn push(
+    sinks: &mut VecMap<SessionId, Box<dyn SessionSink>>,
+    outboxes: &mut VecMap<SessionId, Outbox>,
+    sid: SessionId,
+    frame: String,
+) -> bool {
+    let Some(sink) = sinks.get_mut(&sid) else { return true };
+    let Some(out) = outboxes.get_mut(&sid) else { return sink.send_owned(frame) };
+    out.held += frame.len();
+    if out.held > sink.pieces().map_or(0, |p| p.held) {
+        warn!("api: session {sid}: {} B held behind its snapshot, dropping it", out.held);
+        return false;
+    }
+    out.items.push_back(Queued::Frame(frame));
+    true
+}
+
 /// Request prefixes of optional services and why a build without their
 /// hook lacks them: such requests answer `unsupported`, not
 /// `invalid_format`.
@@ -78,7 +109,7 @@ impl Runner {
     /// automations, the app's checks before the engine's own requests,
     /// then the engine with the catalog.
     #[inline(never)]
-    fn route(&mut self, sid: SessionId, head: Head, now: Millis) {
+    fn route(&mut self, sid: SessionId, mut head: Head, now: Millis) {
         let ty = head.ty.as_str();
         #[cfg(feature = "ota")]
         if crate::ota::TYPES.contains(&ty) {
@@ -94,7 +125,7 @@ impl Runner {
                 self.last.flush(&*self.records, &self.engine, now, true);
                 self.removed.flush(&*self.records, now);
             }
-            for frame in self.admin_request(sid, &head, now) {
+            for frame in self.admin_request(sid, &mut head, now) {
                 self.send_owned(sid, frame);
             }
             return;
@@ -203,7 +234,7 @@ impl Runner {
     }
 
     /// A maintenance request (`admin`), with what it may need from here.
-    fn admin_request(&mut self, sid: SessionId, head: &Head, now: Millis) -> Vec<String> {
+    fn admin_request(&mut self, sid: SessionId, head: &mut Head, now: Millis) -> Vec<String> {
         if head.ty.starts_with("network/registry/") {
             return vec![self.registry_request(head, now)];
         }
@@ -223,6 +254,7 @@ impl Runner {
                         router: d.ident().logical_type() == Some(hub_devices::zdo::LogicalType::Router),
                         end_device: d.ident().logical_type() == Some(hub_devices::zdo::LogicalType::EndDevice),
                         rx_on: d.ident().rx_on_when_idle(),
+                        entities: d.entities.len(),
                     })
                 })
                 .collect()
@@ -230,7 +262,7 @@ impl Runner {
         let status = self.status.clone();
         let sessions = self.sinks.len();
         let inbound = self.inbound.stats();
-        let mfr = self.mfr.json(now);
+        let mfr = &self.mfr;
         let app_facts = || {
             let a = status.lock().unwrap().clone();
             #[cfg_attr(not(feature = "cold-data"), allow(unused_mut))]
@@ -251,7 +283,7 @@ impl Runner {
                 // API 1.11: the clients' request bytes waiting for the app.
                 "inbound": {"queued": inbound.queued, "high_water": inbound.high_water, "refused": inbound.refused},
                 // The coordinator's manufacturer code (LUMI joins).
-                "manufacturer_code": mfr,
+                "manufacturer_code": mfr.json(now),
             });
             // A catalog store the firmware expected and the app does not have.
             if let Some(why) = &a.catalog_unavailable {
@@ -299,6 +331,7 @@ impl Runner {
             preview: &preview,
             api: &mut self.api,
             known: &known,
+            max_devices: self.cfg.max_devices,
             app_facts: &app_facts,
             members: &members,
             aps,
@@ -309,6 +342,62 @@ impl Runner {
         self.admin.handle(ctx, sid, head)
     }
 
+    /// The frames of `events` to their sessions, each as it is made. A
+    /// session that takes no more is dropped.
+    pub(super) fn tell(&mut self, events: Vec<hub_devices::hub::HubEvent>) {
+        let Self { api, engine, sinks, outboxes, automations, .. } = self;
+        let refused = api.pump_to(engine, events, &mut |sid, frame| {
+            if sid == AUTOMATIONS_SESSION {
+                // A command result that followed later.
+                if let Some((id, r)) = reply(&frame) {
+                    automations.command_result(id, r.map(|_| ()));
+                }
+                return true;
+            }
+            push(sinks, outboxes, sid, frame)
+        });
+        for sid in refused {
+            self.drop_session(sid);
+        }
+    }
+
+    /// Before the next batch of a load is made: the clients take what they
+    /// were sent, as between the pieces of a snapshot. Without this each
+    /// had its whole budget queued, and was then dropped, however fast it
+    /// reads. A client that takes nothing for [`STUCK`] is not waited for
+    /// again (it is dropped once its budget is full), and all of a load's
+    /// waits end after [`LOAD_WAIT`].
+    pub(super) fn let_drain(&mut self, p: &mut Patience) {
+        let start = Instant::now();
+        let mut last: Vec<(SessionId, usize, Instant)> = Vec::new();
+        while start.elapsed() + p.waited < LOAD_WAIT {
+            self.pump_outboxes(self.now());
+            let mut wait = false;
+            for (sid, sink) in &self.sinks {
+                let Some(pieces) = sink.pieces().filter(|_| !p.stuck.contains(sid)) else { continue };
+                let backlog = sink.backlog();
+                if backlog <= pieces.backlog && !self.outboxes.contains_key(sid) {
+                    continue;
+                }
+                match last.iter_mut().find(|l| l.0 == *sid) {
+                    Some(l) if l.1 == backlog && l.2.elapsed() >= STUCK => {
+                        p.stuck.push(*sid);
+                        continue;
+                    }
+                    Some(l) if l.1 == backlog => {}
+                    Some(l) => (l.1, l.2) = (backlog, Instant::now()),
+                    None => last.push((*sid, backlog, Instant::now())),
+                }
+                wait = true;
+            }
+            if !wait {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        p.waited += start.elapsed();
+    }
+
     pub(super) fn send(&mut self, sid: SessionId, frame: &str) {
         if sid == AUTOMATIONS_SESSION {
             // A command result that followed later.
@@ -317,11 +406,12 @@ impl Runner {
             }
             return;
         }
-        if self.outboxes.contains_key(&sid) {
-            self.hold(sid, frame.to_string());
-        } else if let Some(sink) = self.sinks.get_mut(&sid)
-            && !sink.send(frame)
-        {
+        let taken = if self.outboxes.contains_key(&sid) {
+            push(&mut self.sinks, &mut self.outboxes, sid, frame.to_string())
+        } else {
+            self.sinks.get_mut(&sid).is_none_or(|sink| sink.send(frame))
+        };
+        if !taken {
             self.drop_session(sid);
         }
     }
@@ -331,11 +421,7 @@ impl Runner {
         if sid == AUTOMATIONS_SESSION {
             return self.send(sid, &frame);
         }
-        if self.outboxes.contains_key(&sid) {
-            self.hold(sid, frame);
-        } else if let Some(sink) = self.sinks.get_mut(&sid)
-            && !sink.send_owned(frame)
-        {
+        if !push(&mut self.sinks, &mut self.outboxes, sid, frame) {
             self.drop_session(sid);
         }
     }
@@ -364,19 +450,6 @@ impl Runner {
                 }
             }
         }
-    }
-
-    /// A frame behind a snapshot still being sent.
-    fn hold(&mut self, sid: SessionId, frame: String) {
-        let limit = self.sinks.get(&sid).and_then(|s| s.pieces()).map_or(0, |p| p.held);
-        let Some(out) = self.outboxes.get_mut(&sid) else { return };
-        out.held += frame.len();
-        if out.held > limit {
-            warn!("api: session {sid}: {} B held behind its snapshot, dropping it", out.held);
-            self.drop_session(sid);
-            return;
-        }
-        out.items.push_back(Queued::Frame(frame));
     }
 
     /// Sends what the sinks of snapshots in progress can take now.

@@ -90,6 +90,18 @@ impl LastValues {
         }
     }
 
+    /// A load made, changed or removed (`gone`) device `id`.
+    pub fn touched(&mut self, id: &str, gone: bool) {
+        if gone {
+            self.dirty.remove(id);
+            self.slow.remove(id);
+            self.removed.insert(id.to_string());
+        } else {
+            self.removed.remove(id);
+            self.slow.insert(id.to_string());
+        }
+    }
+
     /// Notes engine events (before they go to the API).
     #[inline(never)]
     pub fn note<T: ZigbeeTransport>(&mut self, events: &[HubEvent], engine: &Engine<T>) {
@@ -108,11 +120,7 @@ impl LastValues {
                 HubEvent::DeviceUpdated(id) => {
                     self.slow.insert(id.clone());
                 }
-                HubEvent::DeviceRemoved(id) => {
-                    self.dirty.remove(id);
-                    self.slow.remove(id);
-                    self.removed.insert(id.clone());
-                }
+                HubEvent::DeviceRemoved(id) => self.touched(id, true),
                 // Removed and added again before the flush: its values stay.
                 HubEvent::DeviceAdded(id) => {
                     self.removed.remove(id);

@@ -44,6 +44,12 @@ pub trait Records: KvStore {
     /// Whose the network-scoped records are (`network/info.registry`).
     fn registry(&self) -> RegistryState;
 
+    /// Keys of the stored device records the gate hides ([`Gate::Closed`](hub_store::Gate)):
+    /// the engine loads them once a restore makes them this hub's.
+    fn hidden_devices(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// `network/registry/adopt`: the records become this backend's, of the
     /// NCP's network as the backend reports it `now`.
     fn adopt(&self, now: Report<'_>) -> io::Result<RegistryState>;

@@ -13,7 +13,7 @@
 
 use serde_json::{Map, Value as J};
 
-use crate::device::{Millis, Stamp, time_synced, wall_ms};
+use crate::device::{Device, Millis, Stamp, time_synced, wall_ms};
 use crate::expr::Value;
 use crate::hub::Hub;
 use crate::transport::ZigbeeTransport;
@@ -79,14 +79,18 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Puts kept values back on a restored device: entity states not
     /// reported since start (marked `restored`), `last_seen`, LQI, RSSI
-    /// (marked `link_stale`). Returns the number of states restored.
+    /// (marked `link_stale`); `entity_state` and `device_updated` follow.
+    /// Returns the number of states restored.
     pub fn restore_last_values(&mut self, id: &str, v: &J, now: Millis) -> usize {
         let J::Object(v) = v else {
             return 0;
         };
+        self.touch(id);
         let Some(d) = self.device_mut(id) else {
             return 0;
         };
+        let link = |d: &Device| (d.last_seen.get(), d.lqi, d.rssi);
+        let before = link(d);
         if let Some(t) = engine_ms(v.get("seen"), now) {
             d.last_seen = Stamp::at(d.last_seen.get().map_or(t, |s| s.max(t).min(now)));
         }
@@ -104,9 +108,12 @@ impl<T: ZigbeeTransport> Hub<T> {
                 .and_then(|r| i8::try_from(r).ok());
             d.link_stale |= d.rssi.is_some();
         }
-        let mut n = 0;
-        let Some(J::Object(es)) = v.get("e") else {
-            return 0;
+        let updated = link(d) != before;
+        let mut restored = Vec::new();
+        let none = Map::new();
+        let es = match v.get("e") {
+            Some(J::Object(es)) => es,
+            _ => &none,
         };
         for e in d.entities.iter_mut() {
             let s = &mut e.state;
@@ -125,8 +132,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             s.set_changed(engine_ms(o.get("c"), now).into());
             s.set_reported(engine_ms(o.get("r"), now).into());
             s.set_restored(true);
-            n += 1;
+            restored.push(e.uid(id));
         }
-        n
+        if updated {
+            self.updated(id);
+        }
+        for uid in &restored {
+            self.publish_state(uid);
+        }
+        restored.len()
     }
 }

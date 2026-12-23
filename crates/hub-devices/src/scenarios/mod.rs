@@ -16,6 +16,7 @@ mod groups;
 mod heap;
 mod ias;
 mod import;
+mod load;
 mod lumi;
 mod memory;
 mod merge;

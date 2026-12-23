@@ -8,7 +8,7 @@
 #![cfg(feature = "zrhp")]
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -187,15 +187,23 @@ impl Net {
     /// The app with the no-PSRAM profile's limits on a formed network whose
     /// `n` simulated devices answer it (not joined yet).
     fn start(n: u16) -> Net {
+        Self::start_on(n, Store::volatile(), true)
+    }
+
+    /// [`start`](Self::start) on the records in `store`; `form`: a network
+    /// first.
+    fn start_on(n: u16, store: Store, form: bool) -> Net {
         let r = Resources::no_psram();
         let (host, ncp_end) = pipe::pair();
         let sim = SimNcp::start(ncp_end);
         let (rx_end, tx_end) = host.split();
         let mut hc = HubConfig::default();
         hc.driver.lines = vec![Line::BR_DEFAULT];
-        let ncp = Ncp::start(hc, rx_end, tx_end, None, Store::volatile(), rng());
+        let ncp = Ncp::start(hc, rx_end, tx_end, None, store, rng());
         assert!(ncp.wait_ready(T));
-        ncp.form(FormRequest { channel_mask: 1 << 15, ..FormRequest::default() }).unwrap();
+        if form {
+            ncp.form(FormRequest { channel_mask: 1 << 15, ..FormRequest::default() }).unwrap();
+        }
         let cfg = AppConfig {
             api_token: "secret".into(),
             builtin_catalog: r.builtin_catalog,
@@ -326,5 +334,64 @@ fn the_device_limit_refuses_joining_and_further_devices() {
     thread::sleep(Duration::from_millis(500));
     let list = call(&net.app, sid, &rx, 4, json!({"type": "devices/list"}));
     assert_eq!(list["result"].as_array().map(Vec::len), Some(usize::from(n)), "{list}");
+    net.finish();
+}
+
+/// A connected client that reads everything at once (its frames are not
+/// the hub's heap).
+struct Reads(Arc<AtomicUsize>);
+
+impl hub_app::SessionSink for Reads {
+    fn send(&mut self, text: &str) -> bool {
+        self.0.fetch_add(usize::from(text.contains("\"device_added\"")), Ordering::SeqCst);
+        true
+    }
+}
+
+/// The stored devices load after the start (their records adopted) with a
+/// client subscribed: what this takes besides the devices themselves does
+/// not grow with their number.
+#[test]
+fn adopting_the_devices_needs_little_heap_besides_theirs() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let n = Resources::no_psram().max_devices.unwrap() as u16;
+    let mut store = Store::volatile();
+    let mut sim = hub_devices::testutil::sim::Sim::default();
+    let mut src = hub_devices::Hub::new(
+        hub_devices::transport::MockTransport::default(),
+        hub_devices::HubConfig::default(),
+        Box::new(hub_devices::resolve::MemoryCatalog::default()),
+    );
+    for i in 0..n {
+        let d = device(i);
+        let ieee = d.ieee;
+        sim.devices.push(d);
+        sim.join(&mut src, ieee, 1_000);
+        let id = hub_devices::hub::zigbee_id(ieee);
+        store.kv_put(&format!("dev/{id}"), &hub_app::registry::encode(&src.snapshot_device(&id).unwrap())).unwrap();
+    }
+    drop((src, sim));
+    // Another backend's records: hidden until they are adopted.
+    let tag = hub_coord::OwnerTag::new(hub_coord::BackendKind::Ezsp, None);
+    store.kv_put(hub_store::OWNER_KEY, tag.encode().as_bytes()).unwrap();
+    let net = Net::start_on(0, store, false);
+    let app = &net.app;
+    let added = Arc::new(AtomicUsize::new(0));
+    let reader = app.connect(Box::new(Reads(added.clone()))).unwrap();
+    app.text(reader, json!({"type": "auth", "token": "secret"}).to_string());
+    app.text(reader, json!({"id": 1, "type": "subscribe", "topics": ["devices", "entities"]}).to_string());
+    let (sid, rx) = session(app);
+    call(app, sid, &rx, 1, json!({"type": "hub/info"}));
+    let base = live();
+    PEAK.store(base, Ordering::SeqCst);
+    let r = call(app, sid, &rx, 2, json!({"type": "network/registry/adopt", "confirm": true}));
+    assert_eq!(r["result"]["restored"], n, "{r}");
+    call(app, sid, &rx, 3, json!({"type": "hub/info"}));
+    let (peak, after) = (PEAK.load(Ordering::SeqCst), live());
+    eprintln!("adopting {n} devices: the hub holds {} B more, at the peak {} B more than that", after - base, peak - after);
+    assert_eq!(added.load(Ordering::SeqCst), usize::from(n));
+    // 24.5 KB measured (64-bit); 213 KB with every device's events queued
+    // and the clients' frames made before the first was sent.
+    assert!(peak - after < 40 * 1024, "{} B besides the devices", peak - after);
     net.finish();
 }

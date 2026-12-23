@@ -26,9 +26,11 @@
 use crate::configure::{build_ops, configure_hash};
 use crate::device::{Device, DeviceKind, InterviewStep, Millis};
 use crate::fingerprint::Fingerprint;
+use crate::hub::load::hash;
 use crate::hub::{DevEnv, Hub, HubEvent, Purpose, zigbee_id};
+use crate::model::LayerSource;
 use crate::persist::{AttrSnap, DeviceSnapshot, SNAPSHOT_VERSION, persistent_value};
-use crate::resolve::LayerRef;
+use crate::resolve::{LayerRef, ResolvedEntity};
 use crate::transport::ZigbeeTransport;
 use crate::zcl::{ZclValue, cluster as cl};
 use crate::zdo::{self, NodeDescriptor};
@@ -122,10 +124,13 @@ pub struct ImportPreview {
     pub model: Option<String>,
     /// Entities.
     pub entities: usize,
+    /// The entity definitions among them the hub does not hold yet, a hash
+    /// each: equal ones are kept once for all devices.
+    pub new_defs: Vec<u32>,
 }
 
 /// The snapshot an imported device is restored from.
-fn snapshot(d: &ImportedDevice, mode: u8) -> DeviceSnapshot {
+pub fn snapshot(d: &ImportedDevice, mode: u8) -> DeviceSnapshot {
     let fp = &d.fp;
     let basic_ep = fp
         .endpoints
@@ -241,8 +246,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         let r = self.resolution_of(&dev);
         let ident = dev.ident();
+        // The definition an entity is of (a generic one: its layer alone).
+        let of = |e: &ResolvedEntity| {
+            let layer = r.layers.last().filter(|_| e.source != LayerSource::Generic);
+            let d = &e.def;
+            let texts = (&d.key, &d.unit, &d.device_class);
+            hash(&(layer.map(|l| &l.id), texts, d.ep, d.parts.len())) as u32
+        };
+        let new_defs = r.entities.iter().filter(|e| !self.defs.holds(&e.def));
         ImportPreview {
             action,
+            new_defs: new_defs.map(of).collect(),
             vendor: r
                 .vendor
                 .as_deref()
@@ -271,6 +285,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let id = zigbee_id(d.ieee);
         let action = self.import_action(d.ieee);
         if action == ImportAction::Keep {
+            self.touch(&id);
             if let Some(dev) = self.devices.get_mut(&id)
                 && dev.user_name.is_none()
                 && d.name.is_some()

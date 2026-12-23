@@ -11,10 +11,10 @@ use crate::transport::{ApsRequest, Sent};
 use crate::zcl::{TypedValue, ZclType, ZclValue};
 use crate::zdo::LogicalType;
 
-const PLUG: u64 = 0x5A52_5300_0000_0001;
-const SENSOR: u64 = 0x00158d0001a2b3c4;
+pub(super) const PLUG: u64 = 0x5A52_5300_0000_0001;
+pub(super) const SENSOR: u64 = 0x00158d0001a2b3c4;
 
-fn plug(ieee: u64, nwk: u16) -> SimDevice {
+pub(super) fn plug(ieee: u64, nwk: u16) -> SimDevice {
     SimDevice::new(ieee, nwk, LogicalType::Router, true, 0x1234)
         .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0006], &[])
         .basic("zigbee-rs", "SIM-PLUG", 1)
@@ -26,7 +26,7 @@ fn plug(ieee: u64, nwk: u16) -> SimDevice {
         )
 }
 
-fn sensor() -> SimDevice {
+pub(super) fn sensor() -> SimDevice {
     SimDevice::new(SENSOR, 0x4321, LogicalType::EndDevice, false, 0x1037)
         .endpoint(
             1,
@@ -40,7 +40,7 @@ fn sensor() -> SimDevice {
 }
 
 /// What another coordinator's interview of `dev` recorded.
-fn imported(dev: &SimDevice) -> ImportedDevice {
+pub(super) fn imported(dev: &SimDevice) -> ImportedDevice {
     let mut sim = Sim::default();
     sim.devices.push(dev.clone());
     let mut src = hub_with(&[]);

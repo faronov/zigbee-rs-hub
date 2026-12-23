@@ -54,6 +54,8 @@ use crate::topology::{self, Known, ScanOpts};
 mod icode;
 #[path = "admin_import.rs"]
 mod import;
+#[cfg(feature = "mem-bench")]
+pub use import::ESTIMATED;
 
 mod backup;
 mod ncp;
@@ -200,6 +202,8 @@ pub struct Ctx<'a> {
     pub api: &'a mut ApiServer,
     /// Devices the engine knows.
     pub known: &'a dyn Fn() -> Vec<Known>,
+    /// Devices the engine holds at most.
+    pub max_devices: Option<usize>,
     /// Application facts for `hub/system`.
     pub app_facts: &'a dyn Fn() -> J,
     /// The engine's Zigbee devices for the health page, in the engine's
@@ -436,8 +440,14 @@ impl Admin {
 
     /// Handle one request; returns frames to send now (a job's frame
     /// follows through [`Ctx::out`]).
-    pub fn handle(&mut self, ctx: Ctx<'_>, sid: SessionId, head: &Head) -> Vec<String> {
+    pub fn handle(&mut self, ctx: Ctx<'_>, sid: SessionId, head: &mut Head) -> Vec<String> {
         let id = head.id;
+        // Taken apart as it is staged: a batch of devices parsed is several
+        // times its text.
+        if matches!(head.ty.as_str(), "network/import" | "network/import/preview") {
+            let v = std::mem::take(&mut head.v);
+            return self.import(ctx, sid, id, v, head.ty == "network/import/preview");
+        }
         let v = &head.v;
         let r = match head.ty.as_str() {
             "hub/system" => Ok(self.system(&ctx)),
@@ -503,8 +513,6 @@ impl Admin {
                 None => Err(bad("job: the job ID")),
             },
             "network/restore" => return self.restore(ctx, sid, id, v),
-            "network/import/preview" => return self.import(ctx, sid, id, v, true),
-            "network/import" => return self.import(ctx, sid, id, v, false),
             #[cfg(any(feature = "zrhp", feature = "ezsp", feature = "znp"))]
             "network/install_code/add" | "network/install_code/remove" | "network/install_code/list" => {
                 return self.install_code(ctx, sid, head);

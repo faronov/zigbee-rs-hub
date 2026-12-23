@@ -48,6 +48,7 @@ mod dispatch;
 pub(crate) mod ikea;
 pub mod import;
 mod interview;
+mod load;
 pub(crate) mod lumi;
 mod materialize;
 pub mod netlog;
@@ -612,6 +613,11 @@ pub struct Hub<T: ZigbeeTransport> {
     pub(crate) events: Vec<HubEvent>,
     /// [`Self::set_quiet`].
     quiet: bool,
+    /// Loads begun and not ended ([`Self::begin_load`]).
+    loading: u8,
+    load: Option<Box<load::Load>>,
+    /// [`Self::take_touched`].
+    touched: crate::vecmap::VecSet<String>,
     /// The most events queued at once.
     #[cfg(any(test, feature = "sim"))]
     events_peak: usize,
@@ -840,6 +846,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             next_ticket: 1,
             events: Vec::new(),
             quiet: false,
+            loading: 0,
+            load: None,
+            touched: Default::default(),
             #[cfg(any(test, feature = "sim"))]
             events_peak: 0,
             schema_decoder: None,
@@ -1139,13 +1148,20 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     pub(crate) fn emit(&mut self, e: HubEvent) {
-        if !self.quiet {
+        if !self.quiet && (self.load.is_none() || !self.withheld(&e)) {
             self.events.push(e);
-            #[cfg(any(test, feature = "sim"))]
-            {
-                self.events_peak = self.events_peak.max(self.events.len());
-            }
+            self.peak(0);
         }
+    }
+
+    /// `more`: events taken out for a batch.
+    fn peak(&mut self, more: usize) {
+        #[cfg(any(test, feature = "sim"))]
+        {
+            self.events_peak = self.events_peak.max(self.events.len() + more);
+        }
+        #[cfg(not(any(test, feature = "sim")))]
+        let _ = more;
     }
 
     /// The most events ever queued at once (tests).
@@ -1204,6 +1220,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Drops a device, its entities and what waits for it, without network
     /// traffic (a removed device; the hub's records of a network cleared).
     pub fn forget_device(&mut self, id: &str) {
+        self.touch(id);
         self.removal_gone(id);
         self.awaiting_auth.retain(|(x, _)| x != id);
         if let Some(d) = self.devices.remove(id) {
@@ -1396,6 +1413,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub fn state_of(&self, uid: &str) -> Option<J> {
         self.entity(uid)
             .map(|(d, e)| e.state_msg(&d.id, d.available))
+            .or_else(|| self.zg_state_of(uid))
     }
 
     /// Diagnostics of a device (`devices/diagnostics`).

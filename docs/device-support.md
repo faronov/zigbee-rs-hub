@@ -3641,7 +3641,10 @@ with `registry_read_only`):
 clears them; `network/reset` and `network/restore` take them for the new
 network too. Adopting keeps devices the hub met meanwhile (an NCP import,
 a join): the stored record replaces each in place (`device_updated`, no
-removal; its last values stay). Records written before the tag existed are tagged for the
+removal; its last values stay). Everything is loaded before clients are
+told of it, a few devices at a time: what is new or changed, then the
+groups with a `group_updated` each; states filled from the kept last values
+send `entity_state`. Records written before the tag existed are tagged for the
 stored network at the first start. Each kind of network record (devices
 with their groups and bindings, last values, automations, OTA device
 states) is loaded once, on its own: when the records turn foreign between

@@ -150,6 +150,15 @@ impl DefTable {
         def
     }
 
+    /// Whether a definition equal to `def` is kept.
+    pub fn holds(&self, def: &Arc<EntityDef>) -> bool {
+        let at = self.defs.partition_point(|d| order(d) < order(def));
+        let mut same = self.defs[at..].iter();
+        same.by_ref()
+            .take_while(|d| order(d) == order(def))
+            .any(|d| **d == **def)
+    }
+
     /// Forgets the definitions no entity uses any more.
     pub fn purge(&mut self) {
         self.defs.retain(|d| Arc::strong_count(d) > 1);
