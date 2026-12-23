@@ -160,6 +160,15 @@ impl NetworkAdmin for ZrhpAdmin {
         self.form_session(p, None)
     }
 
+    /// The host's session generation, not the NCP's cookie: a reboot that
+    /// keeps the cookie is another session for destructive calls.
+    fn admin_generation(&self) -> Option<u32> {
+        if status::status(&self.hub, &self.facts).session != hub_coord::SessionState::Ready {
+            return None;
+        }
+        self.hub.session_generation()
+    }
+
     fn form_in(&self, epoch: u32, p: FormParams) -> Result<NetworkParams, CoordError> {
         self.form_session(p, Some(epoch))
     }

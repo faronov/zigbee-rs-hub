@@ -859,7 +859,7 @@ impl Admin {
             .caps
             .as_ref()
             .is_some_and(|c| c.ownership == OwnershipModel::NcpNv);
-        let epoch = s.epoch;
+        let epoch = net.admin_generation();
         let source = self.source.clone();
         let now_s = ctx.now_s;
         let Stage {

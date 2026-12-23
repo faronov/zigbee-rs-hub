@@ -1981,10 +1981,10 @@ fn set_boost_moves_a_running_session_to_another_rate() {
 #[test]
 fn mutations_bound_to_a_session_are_refused_after_a_reboot() {
     let (hub, sim) = formed(15);
-    let old = hub.client().session().unwrap().link.peer_cookie;
+    let old = hub.session_generation().unwrap();
     reboot(&hub, &sim);
     assert!(hub.wait_ready(T));
-    let new = hub.client().session().unwrap().link.peer_cookie;
+    let new = hub.session_generation().unwrap();
     assert_ne!(old, new);
     let bound = |c| CallOpts { session: Some(c), ..CallOpts::default() };
     assert_eq!(hub.client().call(&SysEcho { data: Rest(b"x") }, bound(old)).unwrap_err(), Error::SessionChanged);
@@ -1995,6 +1995,34 @@ fn mutations_bound_to_a_session_are_refused_after_a_reboot() {
     assert!(hub.store_state().network.is_some(), "nothing was erased");
     hub.leave_reset_in(false, Some(new)).unwrap();
     assert!(hub.store_state().network.is_none());
+    hub.shutdown();
+    sim.stop();
+}
+
+/// An NCP that reboots keeping its cookie is another session: a call bound
+/// to the session before the reboot, waiting while it reboots, is refused,
+/// and so is a network reset bound to it.
+#[test]
+fn a_same_cookie_reboot_is_another_session_for_bound_calls() {
+    let (hub, sim) = formed(15);
+    let generation = hub.session_generation().unwrap();
+    sim.with(|s| s.same_cookie_reboots = true);
+    let cookie = sim.state().cookie;
+    let boots = sim.state().boots;
+    sim.reboot();
+    while sim.state().boots == boots {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Issued while the NCP reboots: held, then refused at release.
+    let c = hub.client().clone();
+    let waiting = std::thread::spawn(move || {
+        c.call(&SysEcho { data: Rest(b"x") }, CallOpts { session: Some(generation), ..CallOpts::default() })
+    });
+    assert!(hub.wait_ready(T));
+    assert_eq!(sim.state().cookie, cookie, "the NCP kept its cookie");
+    assert_eq!(waiting.join().unwrap().unwrap_err(), Error::SessionChanged);
+    assert_eq!(hub.leave_reset_in(false, Some(generation)).unwrap_err(), Error::SessionChanged);
+    assert!(hub.store_state().network.is_some(), "nothing was erased");
     hub.shutdown();
     sim.stop();
 }

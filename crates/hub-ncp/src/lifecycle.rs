@@ -1600,11 +1600,17 @@ impl Hub {
         Ok(record)
     }
 
-    /// `Err(SessionChanged)` unless the current session is the one of peer
-    /// cookie `session` (`None`: any).
+    /// The session generation destructive calls bind to
+    /// ([`CallOpts::session`]); `None` without a session.
+    pub fn session_generation(&self) -> Option<u32> {
+        self.inner.client.session().map(|_| self.inner.client.generation())
+    }
+
+    /// `Err(SessionChanged)` unless the current session is generation
+    /// `session` (`None`: any).
     pub(crate) fn same_session(&self, session: Option<u32>) -> Result<(), Error> {
         match session {
-            Some(c) if self.inner.client.session().map(|s| s.link.peer_cookie) != Some(c) => Err(Error::SessionChanged),
+            Some(g) if self.session_generation() != Some(g) => Err(Error::SessionChanged),
             _ => Ok(()),
         }
     }

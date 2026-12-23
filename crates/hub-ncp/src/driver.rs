@@ -353,8 +353,9 @@ pub struct CallOpts {
     pub during_resume: bool,
     /// Wait for a completion event after a `SUCCESS` response.
     pub confirm: Option<Confirm>,
-    /// Send only in the session of this peer cookie; another one fails
-    /// the call with [`Error::SessionChanged`] before it is sent.
+    /// Send only in this session generation ([`Client::generation`]);
+    /// another one fails the call with [`Error::SessionChanged`] before it
+    /// is sent.
     pub session: Option<u32>,
 }
 
@@ -706,6 +707,10 @@ struct Shared {
     /// none in time: the NCP health watchdog's signals.
     responses: AtomicU32,
     timeouts: AtomicU32,
+    /// The host's session generation: a new one with every link session
+    /// (a resync and a reboot that keeps the NCP's cookie included); 0
+    /// before the first. Destructive calls bind to it ([`CallOpts::session`]).
+    generation: AtomicU32,
     /// Requests the driver's table holds without allocating, after its
     /// last pass.
     #[cfg(test)]
@@ -883,6 +888,13 @@ impl Client {
         stopped
     }
 
+    /// The current session generation (0 before the first session): a
+    /// new one with every link session, unlike the NCP's cookie, which a
+    /// resync and a reboot that keeps it share.
+    pub fn generation(&self) -> u32 {
+        self.shared.generation.load(Ordering::SeqCst)
+    }
+
     /// Current negotiated session.
     pub fn session(&self) -> Option<Arc<NcpSession>> {
         self.shared.session.lock().unwrap().clone()
@@ -1018,6 +1030,7 @@ where
         reader_done: AtomicBool::new(false),
         responses: AtomicU32::new(0),
         timeouts: AtomicU32::new(0),
+        generation: AtomicU32::new(0),
         #[cfg(test)]
         pending_room: std::sync::atomic::AtomicUsize::new(0),
         #[cfg(test)]
@@ -1699,6 +1712,8 @@ impl<T: PortTx> Driver<T> {
             self.line()
         );
         self.session = Some(info);
+        let g = self.shared.generation.load(Ordering::SeqCst).wrapping_add(1).max(1);
+        self.shared.generation.store(g, Ordering::SeqCst);
         self.resync = same;
         self.renegotiated = false;
         self.established_at = Instant::now();
@@ -2099,7 +2114,7 @@ impl<T: PortTx> Driver<T> {
                 self.held.push(tid);
                 continue;
             }
-            if p.opts.session.is_some_and(|c| self.session.map(|s| s.peer_cookie) != Some(c)) {
+            if p.opts.session.is_some_and(|g| self.shared.generation.load(Ordering::SeqCst) != g) {
                 self.fail(tid, Error::SessionChanged);
                 continue;
             }

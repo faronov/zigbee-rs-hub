@@ -618,8 +618,22 @@ pub trait NetworkAdmin: Send + Sync {
         Err(CoordError::Unsupported)
     }
 
+    /// The session generation destructive calls bind to
+    /// ([`form_in`](Self::form_in) and the others): a new one with every
+    /// session the backend could not prove to be the same NCP instance.
+    /// The default is [`CoordStatus::epoch`]; ZRHP's changes with every
+    /// link session (its epoch, the NCP's cookie, survives a reboot that
+    /// keeps the cookie).
+    fn admin_generation(&self) -> Option<u32> {
+        self.status().and_then(|s| {
+            (s.session == crate::SessionState::Ready)
+                .then_some(s.epoch)
+                .flatten()
+        })
+    }
+
     /// [`form`](Self::form) only in session `epoch` (the
-    /// [`CoordStatus::epoch`] the caller decided on): another session, a
+    /// [`admin_generation`](Self::admin_generation) the caller decided on): another session, a
     /// restart or a reconnect since, is refused with [`session_changed`]
     /// before anything is sent. The default compares the status first, a
     /// window open until the request is sent; the backends compare on the
@@ -794,8 +808,8 @@ pub trait NetworkAdmin: Send + Sync {
 }
 
 fn same_epoch<A: NetworkAdmin + ?Sized>(a: &A, epoch: u32) -> Result<(), CoordError> {
-    match a.status() {
-        Some(s) if s.session == crate::SessionState::Ready && s.epoch == Some(epoch) => Ok(()),
+    match a.admin_generation() {
+        Some(g) if g == epoch => Ok(()),
         _ => Err(session_changed()),
     }
 }

@@ -439,7 +439,7 @@ impl Admin {
             ));
         }
         let ncp_nv = st.caps.as_ref().is_some_and(|c| c.ownership == OwnershipModel::NcpNv);
-        let epoch = st.epoch;
+        let epoch = ctx.net.admin_generation();
         let known = (ctx.known)();
         let source = self.source.clone();
         let now_s = ctx.now_s;
@@ -543,7 +543,7 @@ impl Admin {
         }
         // While the session negotiates, its capabilities, network and
         // ownership are not known yet: nothing is decided on them.
-        let (SessionState::Ready, Some(_), Some(epoch)) = (ctx.status.session, ctx.status.caps.as_ref(), ctx.status.epoch) else {
+        let (SessionState::Ready, Some(_), Some(epoch)) = (ctx.status.session, ctx.status.caps.as_ref(), ctx.net.admin_generation()) else {
             return fail(ApiError::new(
                 "invalid_state",
                 "the radio's session is not ready (negotiating or down): nothing was changed; ask again when network/info shows it ready",
@@ -632,7 +632,7 @@ impl Admin {
             // The session the request was checked against, still: another
             // one (a restart, a reconnect) is checked again by a new request.
             let same_session = || {
-                net.status().is_some_and(|s| s.session == SessionState::Ready && s.epoch == Some(epoch) && s.caps.is_some())
+                net.status().is_some_and(|s| s.session == SessionState::Ready && s.caps.is_some()) && net.admin_generation() == Some(epoch)
             };
             if !same_session() {
                 return Err(ApiError::new("invalid_state", "the radio's session changed since the request: nothing was changed; ask again"));
