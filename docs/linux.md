@@ -111,7 +111,9 @@ over TCP (the backends reset the radio in software: Z-Stack with
 `SYS_RESET_REQ`), and Wi-Fi bridges are less reliable than Ethernet ones.
 Z-Stack has no link layer of its own: after each new connection the hub
 checks that the radio kept its session (a Z-Stack that restarted while the
-bridge was away gets a new one). The radio is this configuration's: the
+bridge was away gets a new one). EmberZNet starts a new session (an ASH
+reset) after each new connection: another radio behind the bridge is
+verified as at a start, and nothing checked before it runs on it. The radio is this configuration's: the
 web UI has no Zigbee radio card here and `hub/radio/set` is refused
 (`hub/radio` reports what runs).
 

@@ -2981,3 +2981,39 @@ fn admin_mutations_are_bound_to_their_session() {
     assert!(rig.commands().contains(&id::LEAVE_NETWORK));
     rig.finish();
 }
+
+/// A remote radio's link that the test reconnects.
+#[derive(Debug, Default)]
+struct Link(std::sync::atomic::AtomicU32);
+
+impl hub_coord::watchdog::RemoteLink for Link {
+    fn down(&self) -> Option<&'static str> {
+        None
+    }
+    fn connections(&self) -> u32 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// The radio's link connected again (another radio may be behind the
+/// bridge now): a new session verifies it, and a mutation checked in the
+/// old one is refused, nothing erased.
+#[test]
+fn a_reconnected_link_is_a_new_session() {
+    let link = Arc::new(Link::default());
+    link.0.store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    let mut rig = Rig::with(sim(13), o, Faults::none(), EVENT_SLOTS);
+    let old = rig.next_up();
+    link.0.store(2, std::sync::atomic::Ordering::SeqCst);
+    let new = rig.next_up();
+    assert_ne!(old, new);
+    assert_eq!(
+        rig.admin.leave_reset_in(old, false),
+        Err(hub_coord::session_changed())
+    );
+    assert!(!rig.commands().contains(&id::LEAVE_NETWORK));
+    assert!(rig.sim.ncp(|n| n.network_up()), "nothing was erased");
+    rig.finish();
+}

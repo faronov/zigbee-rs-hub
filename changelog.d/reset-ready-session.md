@@ -9,7 +9,8 @@
   reconnect after the check refuses them (`invalid_state`, nothing changed).
   ZRHP binds them to the host's own session generation (a reboot that keeps
   the NCP's cookie is another session); ZNP runs no admin job before a
-  reconnected radio is verified. `network/restore` and `network/import`
+  reconnected radio is verified, and EmberZNet starts a new session when the
+  radio's TCP link connects again. `network/restore` and `network/import`
   bind their leave too.
 - **A stored network that is not up is replaced only with its waiver**
   (API 1.17): `network/reset` answers `stored_network_not_up` with a

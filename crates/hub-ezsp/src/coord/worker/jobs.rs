@@ -8,10 +8,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     pub(super) fn admin(&mut self, job: Job) {
         // Bound to a session: another one since the caller checked (a
         // restart, a reconnect) runs nothing.
-        if job
-            .epoch
-            .is_some_and(|e| self.state != SessionState::Ready || self.lost || self.epoch != e)
-        {
+        if job.epoch.is_some_and(|e| {
+            self.state != SessionState::Ready || self.lost || self.relinked() || self.epoch != e
+        }) {
             return job.fail(hub_coord::session_changed());
         }
         let Job { op, slot, .. } = job;
