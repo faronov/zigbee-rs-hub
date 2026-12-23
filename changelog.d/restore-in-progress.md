@@ -18,3 +18,9 @@
   binding on (EZSP checks the IEEE after each reset of the restore, ZNP that
   the radio's link did not connect again). The formation after a network
   reset's erase is bound to the session the radio is in after it.
+- **A restore or import runs only on the network it was admitted on, and
+  binds only the network it made**: the network token of the status that
+  decided `force` and `confirm` is compared when the job reads the radio
+  (`network_changed`); the records become a restored, imported or formed
+  network's only while the radio runs it, else the request answers
+  `in_doubt` with the previous backup.

@@ -299,6 +299,7 @@ mod tests {
                 ownership: hub_coord::NetworkOwnership::Unknown,
                 permit_join_s: 0,
                 fault: None,
+                revision: 0,
             })
         };
         assert!(
@@ -312,5 +313,39 @@ mod tests {
         assert!(get(&records).is_some());
         finish(&net(NetState::Up, 0xEE), &records, [0xEE; 8]).unwrap();
         assert!(get(&records).is_none());
+    }
+
+    /// A job that made network X binds the records to X only while the
+    /// radio runs X: a reconnect to another radio running Y between the
+    /// formation and the binding binds nothing (in_doubt); X itself is
+    /// bound.
+    #[test]
+    fn replace_binds_only_the_network_it_made() {
+        use super::super::backup::{Made, replace};
+        use hub_coord::{NetworkIdentity, NetworkOwnership, RegistryState};
+        let params = |e: u8| NetworkParams { pan_id: u16::from(e), ext_pan_id: [e; 8], channel: 15, nwk_update_id: 0, key_seq: 0, tx_power: None };
+        let radio = |e: u8| {
+            let n = params(e);
+            let id = NetworkIdentity { ext_pan_id: n.ext_pan_id, key_id: None, pan_id: n.pan_id, channel: 15, key_seq: 0, coordinator_ieee: [e; 8] };
+            Radio(CoordStatus {
+                session: hub_coord::SessionState::Ready,
+                epoch: Some(u32::from(e)),
+                ncp: None,
+                caps: None,
+                network_state: NetState::Up,
+                network: Some(n),
+                ownership: NetworkOwnership::Observed(id),
+                permit_join_s: 0,
+                fault: None,
+                revision: 0,
+            })
+        };
+        let x = params(0x11);
+        let records = NcpNvRecords::open(hub_coord::BackendKind::Znp, Store::volatile());
+        let r = replace(&radio(0x22), &records, || Ok(((), Made::of(&x, None))));
+        assert_eq!(r.unwrap_err().code, "in_doubt");
+        assert_eq!(records.registry(), RegistryState::Untagged, "Y was bound");
+        replace(&radio(0x11), &records, || Ok(((), Made::of(&x, None)))).unwrap();
+        assert_eq!(records.registry(), RegistryState::Owned);
     }
 }
