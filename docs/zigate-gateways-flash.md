@@ -29,11 +29,11 @@ bootloader only), the RF output (the limits are the variant tables').
 | File | What |
 |---|---|
 | `zigbee-rs-hub-<version>-linux-armv7` | the hub: static (musl), armv7 hard-float, 7.0 MB |
-| `jn516x-tool-linux-armv7` | flashes the radio (and reads it: `info`); static, 3.5 MB |
+| `jn516x-tool-linux-armv7` | flashes the radio (and reads it: `info`); static, 3.5 MB; from [hwlab](https://github.com/faronov/hwlab) commit `b7de0e7` (`cmd/jn516x-tool`), sha256 `3e3443eca40e55fa05d03973225bc27cce83f2ad2f0a8bc7e95c910479e6af2b` |
 | `jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin` | the DGNWG05LM's image (JN5169 without a front end, +8 dBm, ETSI) |
 | `jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin` | the ZHWG11LM's image (SKY66112 front end on, its limits) |
 | `zigate-gateways-flash.md`, `.ru.md` | this guide |
-| `LICENSES.md` | the licenses of these files |
+| `LICENSES.md`, `LICENSE-APACHE`, `LICENSE-MIT` (the hub), `LICENSE-MIT-hwlab` (the tool) | the licenses of these files |
 | `SHA256SUMS` | checksums |
 
 Only these two gateways. **Never cross the images:** the ZHWG11LM image

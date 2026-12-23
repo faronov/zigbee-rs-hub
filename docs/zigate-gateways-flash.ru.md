@@ -28,16 +28,16 @@ Xiaomi Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) и Aqara Hub
 (пределы — из таблиц вариантов).
 
 ## Комплект
-<!-- source: #kit sha256:017af9c32f08 -->
+<!-- source: #kit sha256:4b8c65ed8341 -->
 
 | Файл | Что |
 |---|---|
 | `zigbee-rs-hub-<версия>-linux-armv7` | хаб: статический (musl), armv7 hard-float, 7,0 МБ |
-| `jn516x-tool-linux-armv7` | прошивает радио (и читает его: `info`); статический, 3,5 МБ |
+| `jn516x-tool-linux-armv7` | прошивает радио (и читает его: `info`); статический, 3,5 МБ; из [hwlab](https://github.com/faronov/hwlab), коммит `b7de0e7` (`cmd/jn516x-tool`), sha256 `3e3443eca40e55fa05d03973225bc27cce83f2ad2f0a8bc7e95c910479e6af2b` |
 | `jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin` | образ для DGNWG05LM (JN5169 без усилителя, +8 дБм, ETSI) |
 | `jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin` | образ для ZHWG11LM (усилитель SKY66112 включён, его пределы) |
 | `zigate-gateways-flash.md`, `.ru.md` | это руководство |
-| `LICENSES.md` | лицензии этих файлов |
+| `LICENSES.md`, `LICENSE-APACHE`, `LICENSE-MIT` (хаб), `LICENSE-MIT-hwlab` (инструмент) | лицензии этих файлов |
 | `SHA256SUMS` | контрольные суммы |
 
 Только эти два шлюза. **Никогда не путайте образы:** образ ZHWG11LM
