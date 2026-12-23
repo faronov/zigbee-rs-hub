@@ -216,7 +216,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Err(e) => return Err(self.admin_error(e)),
         };
         let raised = floor > plan.nwk_counter;
-        let start = u64::from(plan.nwk_counter.max(floor)) + u64::from(o.nwk_margin);
+        // Never below the minimum starts (an interrupted attempt's).
+        let start = (u64::from(plan.nwk_counter.max(floor)) + u64::from(o.nwk_margin))
+            .max(u64::from(o.min_starts.nwk));
         if start >= COUNTER_CEILING {
             return Err(invalid(
                 "the network frame counter plus its margin passes 2^32",
@@ -234,7 +236,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 "a link key frame counter plus its margin passes 2^32",
             ));
         }
-        Ok((start as u32, raised, aps + o.aps_margin))
+        Ok((
+            start as u32,
+            raised,
+            (aps + o.aps_margin).max(o.min_starts.aps),
+        ))
     }
 
     /// The restore, first part (zigpy-znp `write_network_info`): the
@@ -434,7 +440,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             .chain(plan.tc_counter)
             .max()
             .unwrap_or(0)
-            .saturating_add(o.aps_margin);
+            .saturating_add(o.aps_margin)
+            .max(o.min_starts.aps);
         Ok(())
     }
 
@@ -468,7 +475,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             let at = addr.len() as u16;
             if let Some(l) = d.link {
-                let tx = l.tx_counter.saturating_add(o.aps_margin);
+                let tx = l
+                    .tx_counter
+                    .saturating_add(o.aps_margin)
+                    .max(o.min_starts.aps);
                 match security::find_shift(&d.ieee, &l.key, &seed) {
                     Some(shift) if hashed.len() < tclk_slots => {
                         user |= addr_mgr_user::SECURITY;

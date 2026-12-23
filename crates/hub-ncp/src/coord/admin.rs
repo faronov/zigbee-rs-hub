@@ -43,6 +43,8 @@ impl ZrhpAdmin {
             allow_ieee_change: o.allow_ieee_change,
             nwk_margin: o.nwk_margin,
             aps_margin: o.aps_margin,
+            min_nwk: o.min_starts.nwk,
+            min_aps: o.min_starts.aps,
         };
         let r = self
             .hub

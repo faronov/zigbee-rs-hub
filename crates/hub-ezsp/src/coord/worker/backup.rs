@@ -92,13 +92,18 @@ pub(super) fn start_counters(
     };
     let (n, n_margin, n_raised, n_unknown) = pick(nwk, live.map(|l| l.nwk), o.nwk_margin);
     let (a, a_margin, a_raised, a_unknown) = pick(aps, live.map(|l| l.aps), o.aps_margin);
-    let up = |v: u32, m: u32| v.checked_add(m)?.checked_next_multiple_of(PERSIST_STEP);
-    let Some(nwk_start) = up(n, n_margin) else {
+    // Never below the minimum starts (an interrupted attempt's).
+    let up = |v: u32, m: u32, min: u32| {
+        v.checked_add(m)?
+            .max(min)
+            .checked_next_multiple_of(PERSIST_STEP)
+    };
+    let Some(nwk_start) = up(n, n_margin, o.min_starts.nwk) else {
         return Err(refused(
             "the network key's frame counter plus the margin passes 2^32: the network needs a new network key first",
         ));
     };
-    let Some(aps_start) = up(a, a_margin) else {
+    let Some(aps_start) = up(a, a_margin, o.min_starts.aps) else {
         return Err(refused("the APS frame counter plus the margin passes 2^32"));
     };
     Ok(Counters {
@@ -546,7 +551,17 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 aps: Some(r.aps.unwrap_or(0)),
             })
         };
-        let backup = (plan.nwk_counter, plan.tc_link.map_or(0, |t| t.tx_counter));
+        // EmberZNet has one outgoing APS counter for every link key: above
+        // the trust center's and each device's in the backup (a device
+        // drops frames below what it saw under its key).
+        let aps = plan
+            .devices
+            .iter()
+            .filter_map(|(_, d)| d.link.map(|l| l.tx_counter))
+            .chain(plan.tc_link.map(|t| t.tx_counter))
+            .max()
+            .unwrap_or(0);
+        let backup = (plan.nwk_counter, aps);
         start_counters(backup, live, o)
     }
 

@@ -4966,10 +4966,11 @@ fn interrupted_restore(kind: Kind) {
             // After a cut past the marker the retry starts above anything
             // the interrupted attempt may have used.
             let whole_start = whole["nwk_fc_start"].as_u64().unwrap();
-            let above = !pending || (start >= backup_fc + 20_000 && start > whole_start);
+            let (aps, whole_aps) = (rep["aps_fc_start"].as_u64().unwrap(), whole["aps_fc_start"].as_u64().unwrap());
+            let above = !pending || (start >= backup_fc + 20_000 && start > whole_start && aps > whole_aps);
             assert!(
                 above && start >= whole_start,
-                "{kind:?} cut after {k}: the retry starts above the interrupted attempt ({start}, whole {whole_start}): {rep}"
+                "{kind:?} cut after {k}: the retry starts above the interrupted attempt (NWK {start}, whole {whole_start}; APS {aps}, whole {whole_aps}): {rep}"
             );
             wait("the restored network owned", || {
                 let i = info(&rig.app, sid, &rx);

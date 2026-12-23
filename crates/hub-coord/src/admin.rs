@@ -392,6 +392,10 @@ pub struct RestoreOptions {
     /// Added to the APS frame counter (2²⁰ when the backup has no TCLK
     /// counter).
     pub aps_margin: u32,
+    /// The lowest first frame counters the restore may start from, whatever
+    /// the backup and the margins give: above those an interrupted attempt
+    /// may have used. Every backend enforces both.
+    pub min_starts: RestoreStarts,
 }
 
 /// The first outgoing frame counters of a restore
@@ -411,6 +415,7 @@ impl Default for RestoreOptions {
             ieee_write_once: false,
             nwk_margin: 10_000,
             aps_margin: 10_000,
+            min_starts: RestoreStarts::default(),
         }
     }
 }

@@ -103,29 +103,44 @@ pub(crate) fn clear(records: &dyn Records) {
     }
 }
 
-/// The margins of an attempt: those asked, raised after an interrupted
-/// attempt so that its counters start `margins` above the ones that
-/// attempt may have used (a repeated restore never goes back below them).
-pub(crate) fn margins(
-    marker: Option<&Marker>,
-    backup: (u32, u32),
-    (nwk, aps): (u32, u32),
-) -> (u32, u32) {
-    let Some(m) = marker else { return (nwk, aps) };
+/// The options of an attempt: after an interrupted one its first counters
+/// start at least the margins above the highest the interrupted attempts
+/// may have used ([`RestoreOptions::min_starts`], which every backend
+/// enforces, whatever counters the backup holds); an unreadable marker
+/// raises the margins to 2²⁰ instead.
+pub(crate) fn options(marker: Option<&Marker>, mut o: RestoreOptions) -> RestoreOptions {
+    let Some(m) = marker else { return o };
     if m.kind == UNKNOWN {
-        return (nwk.max(UNKNOWN_MARGIN), aps.max(UNKNOWN_MARGIN));
+        o.nwk_margin = o.nwk_margin.max(UNKNOWN_MARGIN);
+        o.aps_margin = o.aps_margin.max(UNKNOWN_MARGIN);
+        return o;
     }
-    let raise = |start: u32, backup: u32, margin: u32| {
-        let want = u64::from(start) + u64::from(margin);
-        margin.max(
-            want.saturating_sub(u64::from(backup))
-                .min(u64::from(u32::MAX)) as u32,
-        )
+    o.min_starts = RestoreStarts {
+        nwk: m.nwk_start.saturating_add(o.nwk_margin),
+        aps: m.aps_start.saturating_add(o.aps_margin),
     };
-    (
-        raise(m.nwk_start, backup.0, nwk),
-        raise(m.aps_start, backup.1, aps),
-    )
+    o
+}
+
+/// Removes the marker once the radio runs the restored network
+/// (`ext_pan_id`, up); otherwise it stays and the request fails: the
+/// restore is still pending.
+pub(crate) fn finish(
+    net: &dyn NetworkAdmin,
+    records: &dyn Records,
+    ext_pan_id: [u8; 8],
+) -> Result<(), ApiError> {
+    let runs = net.status().is_some_and(|s| {
+        s.network_state == NetState::Up && s.network.is_some_and(|n| n.ext_pan_id == ext_pan_id)
+    });
+    if !runs {
+        return Err(ApiError::new(
+            "failed",
+            "the restore ended, but the radio does not run the restored network: the restore stays pending; restore again",
+        ));
+    }
+    clear(records);
+    Ok(())
 }
 
 /// What a radio restore needs besides the backend.
@@ -158,8 +173,16 @@ pub(crate) fn restore(
 ) -> Result<RestoreReport, ApiError> {
     let before = get(r.records);
     let starts = starts.unwrap_or(RestoreStarts {
-        nwk: r.backup.0.saturating_add(o.nwk_margin),
-        aps: r.backup.1.saturating_add(o.aps_margin),
+        nwk: r
+            .backup
+            .0
+            .saturating_add(o.nwk_margin)
+            .max(o.min_starts.nwk),
+        aps: r
+            .backup
+            .1
+            .saturating_add(o.aps_margin)
+            .max(o.min_starts.aps),
     });
     let m = Marker {
         kind: r.kind.into(),
@@ -184,14 +207,110 @@ pub(crate) fn restore(
     let mut generation = r.generation;
     let left = r.erase;
     if left {
-        generation = r.net.leave_reset_in(generation, false, r.expect).map_err(|e| {
-            refused(&e, false);
-            ncp_error("leave/reset", e)
-        })?;
+        generation = r
+            .net
+            .leave_reset_in(generation, false, r.expect)
+            .map_err(|e| {
+                refused(&e, false);
+                ncp_error("leave/reset", e)
+            })?;
     }
     r.records.forming(Some(r.ext_pan_id));
     r.net.backup_restore_in(generation, blob, o).map_err(|e| {
         refused(&e, left);
         super::backup::restore_error(e)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NcpNvRecords;
+    use hub_coord::{CoordStatus, NetworkParams};
+    use hub_store::Store;
+
+    fn marker(nwk: u32, aps: u32) -> Marker {
+        Marker {
+            kind: "restore".into(),
+            ext_pan_id: "ee".repeat(8),
+            nwk_start: nwk,
+            aps_start: aps,
+            attempts: 1,
+            since: 0,
+        }
+    }
+
+    /// A retry starts the margin above the interrupted attempt's starts as
+    /// absolute minimums, whatever counters the backup holds (TC 1,000 and
+    /// a device's 50,000 gave the same APS start twice with raised margins).
+    #[test]
+    fn a_retry_starts_above_the_interrupted_attempt() {
+        let o = RestoreOptions::default();
+        let r = options(Some(&marker(20_480, 12_288)), o);
+        assert_eq!(
+            r.min_starts,
+            RestoreStarts {
+                nwk: 30_480,
+                aps: 22_288
+            }
+        );
+        assert_eq!((r.nwk_margin, r.aps_margin), (o.nwk_margin, o.aps_margin));
+        assert_eq!(options(None, o), o);
+        let u = options(
+            Some(&Marker {
+                kind: UNKNOWN.into(),
+                ..marker(0, 0)
+            }),
+            o,
+        );
+        assert_eq!(
+            (u.nwk_margin, u.aps_margin),
+            (UNKNOWN_MARGIN, UNKNOWN_MARGIN)
+        );
+    }
+
+    struct Radio(CoordStatus);
+    impl NetworkAdmin for Radio {
+        fn status(&self) -> Option<CoordStatus> {
+            Some(self.0.clone())
+        }
+    }
+
+    /// The marker goes only when the radio runs the restored network, up.
+    #[test]
+    fn the_marker_stays_until_the_radio_runs_the_restored_network() {
+        let records = NcpNvRecords::open(hub_coord::BackendKind::Ezsp, Store::volatile());
+        put(&records, &marker(1, 1)).unwrap();
+        let net = |state, epid| {
+            Radio(CoordStatus {
+                session: hub_coord::SessionState::Ready,
+                epoch: Some(1),
+                ncp: None,
+                caps: None,
+                network_state: state,
+                network: Some(NetworkParams {
+                    pan_id: 1,
+                    ext_pan_id: [epid; 8],
+                    channel: 15,
+                    nwk_update_id: 0,
+                    key_seq: 0,
+                    tx_power: None,
+                }),
+                ownership: hub_coord::NetworkOwnership::Unknown,
+                permit_join_s: 0,
+                fault: None,
+            })
+        };
+        assert!(
+            finish(&net(NetState::Up, 0xDD), &records, [0xEE; 8]).is_err(),
+            "another network"
+        );
+        assert!(
+            finish(&net(NetState::FormedDown, 0xEE), &records, [0xEE; 8]).is_err(),
+            "not up"
+        );
+        assert!(get(&records).is_some());
+        finish(&net(NetState::Up, 0xEE), &records, [0xEE; 8]).unwrap();
+        assert!(get(&records).is_none());
+    }
 }
