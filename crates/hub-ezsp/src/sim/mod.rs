@@ -360,6 +360,7 @@ pub struct SimNcp {
     random: u16,
     /// Callbacks sent just before the next response.
     early: Vec<Callback>,
+    early_status: Option<(u16, Vec<StatusKind>)>,
     /// The last `permitJoining` duration.
     permit: u8,
     /// `removeDevice` calls: `(dest_short, dest_long, target_long)`.
@@ -450,6 +451,7 @@ impl SimNcp {
             mute: false,
             random: 0x1234,
             early: Vec::new(),
+            early_status: None,
             permit: 0,
             removals: Vec::new(),
             now: 0,
@@ -774,6 +776,13 @@ impl SimNcp {
         self.early.push(cb);
     }
 
+    /// Sends a stack status of each `kinds` right before the response to
+    /// the next command with this frame ID (a network that comes up or
+    /// goes down while the host reads), not changing the NCP's own state.
+    pub fn stack_status_before_response_to(&mut self, frame_id: u16, kinds: Vec<StatusKind>) {
+        self.early_status = Some((frame_id, kinds));
+    }
+
     /// Commands with this frame ID get no response (and have no effect)
     /// until cleared.
     pub fn stall(&mut self, frame_id: Option<u16>) {
@@ -998,6 +1007,13 @@ impl SimNcp {
         };
         for cb in std::mem::take(&mut self.early) {
             self.callback(cb);
+        }
+        if self.early_status.as_ref().is_some_and(|(f, _)| *f == h.frame_id) {
+            let (_, kinds) = self.early_status.take().unwrap();
+            for k in kinds {
+                let status = Self::st(v, StatusFamily::Ember, k);
+                self.callback(Callback::StackStatus { status });
+            }
         }
         self.respond(h.sequence, resp);
         if let Some(fault) = self.fault_after_response.take() {

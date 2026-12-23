@@ -769,7 +769,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             report.notes.push((0, restore_note::COUNTERS_UNKNOWN));
         }
         if self.net != NetState::None || self.ownership != NetworkOwnership::NoNetwork {
-            self.leave_reset()?;
+            self.leave_reset(None)?;
         }
         if let Err(e) = self.expect_ok(&Command::ClearKeyTable) {
             if is_link_error(&e) {

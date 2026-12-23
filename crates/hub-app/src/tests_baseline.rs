@@ -56,6 +56,8 @@ const WIRE_ORDER: Order = Order::Exact;
 const VOLATILE: &[&str] = &[
     "/time",
     "/time_utc",
+    // Per start of the hub (`boot_id`).
+    "/token",
     "/duration_ms",
     "/seq",
     "/metadata/internal/creation_time",

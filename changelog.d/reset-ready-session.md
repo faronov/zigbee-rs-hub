@@ -15,12 +15,21 @@
   received before its session changed answers "outcome unknown", not
   "nothing was sent". `network/restore` and `network/import`
   bind their leave too.
-- **A stored network that is not up is replaced only with its waiver**
-  (API 1.17): `network/reset` answers `stored_network_not_up` with a
-  `waiver` bound to the radio session, the network and its state; the same
-  request with `skip_backup` and that `waiver` replaces it. Anything changed
-  since refuses the waiver, also a stale one sent when the radio runs a
-  network. One snapshot decides the backup, the waiver and the erase, and
-  the backend refuses the leave when its network is no longer that one (it
-  came up or changed while the job waited).
-  The web UI asks to type ERASE before it sends the waiver.
+- **`network/reset` confirms the network the client was shown** (API 1.17):
+  `network/info` has a `token` (this start of the hub, the radio and its
+  session, the network's state and identity, a held network in full, and a
+  revision every network-state indication raises). A reset that erases a
+  network needs it (`token_required` without), and refuses
+  (`network_changed`, nothing changed, no backup) when the radio's network
+  is another one: it came up, went down or changed, also and back again,
+  or the radio or the hub restarted. The token is compared at the start,
+  right before the erase, and its network once more by the code that sends
+  the leave, after the indications that came during its preparatory reads
+  (EZSP, ZNP), or by the ZRHP driver when it takes the leave for the wire.
+  A stored network that is not up (no backup possible) is replaced with
+  `skip_backup` and the same token. The web UI sends the token of the
+  network it shows when RESET is confirmed and asks to type ERASE before
+  `skip_backup`.
+- **A request that timed out unsent never goes out later** (ZRHP), and a
+  leave or formation sent without an answer before the link reset answers
+  `in_doubt`, keeping `previous_backup`.

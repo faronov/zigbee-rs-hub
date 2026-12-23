@@ -29,5 +29,6 @@
   "time": "<volatile>",
   "time_synced": true,
   "time_utc": "<volatile>",
+  "token": "<volatile>",
   "tx_power": 8
 }

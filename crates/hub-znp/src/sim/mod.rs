@@ -197,6 +197,8 @@ pub struct SimZnp {
     /// The confirms of the frames waiting for a sleepy child's poll.
     indirect: Vec<(u16, Frame)>,
     stalled: Option<(u8, u8)>,
+    slow: Option<(u8, u8, u64)>,
+    early: Option<((u8, u8), Vec<Callback>)>,
     mute: bool,
     booting_until: u64,
     removals: Vec<([u8; 8], u16)>,
@@ -278,6 +280,8 @@ impl SimZnp {
             sleepy: BTreeSet::new(),
             indirect: Vec::new(),
             stalled: None,
+            slow: None,
+            early: None,
             mute: false,
             booting_until: 0,
             removals: Vec::new(),
@@ -619,6 +623,19 @@ impl SimZnp {
     /// The NCP stops answering `(subsystem, id)` (`None`: answers again).
     pub fn stall(&mut self, cmd: Option<(u8, u8)>) {
         self.stalled = cmd;
+    }
+
+    /// The NCP answers `(subsystem, id)` only after `ms` (virtual), the
+    /// answer's effect at once (`None`: at once again).
+    pub fn slow(&mut self, cmd: Option<(u8, u8, u64)>) {
+        self.slow = cmd;
+    }
+
+    /// Sends `cbs` right before the answer to the next `(subsystem, id)`
+    /// (a device state that changes while the host reads), not changing
+    /// the NCP's own state.
+    pub fn callbacks_before_answer_to(&mut self, cmd: (u8, u8), cbs: Vec<Callback>) {
+        self.early = Some((cmd, cbs));
     }
 
     /// A stuck stack: no frame of the host gets an answer (nor has an
@@ -1171,6 +1188,12 @@ impl SimZnp {
         if self.mute || self.stalled == Some((f.subsystem, f.id)) {
             return;
         }
+        if self.early.as_ref().is_some_and(|(c, _)| *c == (f.subsystem, f.id)) {
+            let (_, cbs) = self.early.take().unwrap();
+            for cb in cbs {
+                self.callback(cb);
+            }
+        }
         let req = match Request::decode(&f) {
             Ok(Some(r)) => r,
             Ok(None) | Err(_) => {
@@ -1662,7 +1685,12 @@ impl SimZnp {
 
     /// The SRSP goes before the indications the request scheduled.
     fn answer(&mut self, req: &Frame, r: Response) {
-        let due = self.now + 1;
+        let due = self.now
+            + 1
+            + match self.slow {
+                Some((s, i, ms)) if (s, i) == (req.subsystem, req.id) => ms,
+                _ => 0,
+            };
         let at = self
             .out
             .iter()

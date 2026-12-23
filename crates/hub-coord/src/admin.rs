@@ -583,30 +583,49 @@ pub fn session_changed() -> CoordError {
     )
 }
 
-/// The radio's network a destructive call was decided on
-/// ([`NetworkAdmin::leave_reset_in`]): its state and identity in one
-/// snapshot of the status. The backend compares them with its own right
-/// before it sends the call, on the thread that sends it: a network that
-/// came up, went down or changed since refuses it ([`network_changed`]).
+/// The network token's backend part: the radio's network a destructive
+/// call was decided on ([`NetworkAdmin::leave_reset_in`]), from one
+/// snapshot of the status: its state and identity, the coordinator's IEEE
+/// and the network revision ([`crate::CoordStatus::revision`]). The session
+/// is the call's own `epoch`. The code that transmits the call compares it
+/// with what it holds right before it sends it, after the indications that
+/// came are applied: a network that came up, went down (also and back
+/// again), changed or is another radio's refuses it ([`network_changed`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Expected {
     /// The network state.
     pub state: crate::NetState,
     /// The network's extended PAN ID, PAN ID and channel.
     pub network: Option<([u8; 8], u16, u8)>,
+    /// The coordinator's IEEE address, where the backend knows it.
+    pub ieee: Option<[u8; 8]>,
+    /// [`crate::CoordStatus::revision`].
+    pub revision: u32,
 }
 
 impl Expected {
     /// What `st` reports.
     pub fn of(st: &crate::CoordStatus) -> Self {
-        Self::from_parts(st.network_state, st.network.as_ref())
+        Self::from_parts(
+            st.network_state,
+            st.network.as_ref(),
+            st.ncp.as_ref().and_then(|n| n.ieee),
+            st.revision,
+        )
     }
 
     /// What a backend holds now.
-    pub fn from_parts(state: crate::NetState, network: Option<&crate::NetworkParams>) -> Self {
+    pub fn from_parts(
+        state: crate::NetState,
+        network: Option<&crate::NetworkParams>,
+        ieee: Option<[u8; 8]>,
+        revision: u32,
+    ) -> Self {
         Self {
             state,
             network: network.map(|n| (n.ext_pan_id, n.pan_id, n.channel)),
+            ieee,
+            revision,
         }
     }
 

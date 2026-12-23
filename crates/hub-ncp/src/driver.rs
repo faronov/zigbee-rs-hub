@@ -250,6 +250,9 @@ pub enum Error {
     /// The call was bound to a session ([`CallOpts::session`]) that is not
     /// the current one: nothing was sent.
     SessionChanged,
+    /// The call was bound to a network revision ([`CallOpts::network`])
+    /// that is not the current one when it was to go out: nothing was sent.
+    NetworkChanged,
     /// Anything else.
     Other(String),
 }
@@ -267,6 +270,7 @@ impl fmt::Display for Error {
             Self::Codec => f.write_str("encode/decode error"),
             Self::Closed => f.write_str("driver stopped"),
             Self::SessionChanged => f.write_str("the NCP session changed since the request was checked: nothing was sent"),
+            Self::NetworkChanged => f.write_str("the NCP's network changed since the request was checked: nothing was sent"),
             Self::Other(s) => f.write_str(s),
         }
     }
@@ -357,6 +361,11 @@ pub struct CallOpts {
     /// another one fails the call with [`Error::SessionChanged`] before it
     /// is sent.
     pub session: Option<u32>,
+    /// Send only while the network revision is this one
+    /// ([`Client::network_revision`]), compared when the driver takes the
+    /// call for the wire: another one fails it with
+    /// [`Error::NetworkChanged`], nothing sent.
+    pub network: Option<u32>,
 }
 
 impl Default for CallOpts {
@@ -366,6 +375,7 @@ impl Default for CallOpts {
             during_resume: false,
             confirm: None,
             session: None,
+            network: None,
         }
     }
 }
@@ -711,6 +721,9 @@ struct Shared {
     /// (a resync and a reboot that keeps the NCP's cookie included); 0
     /// before the first. Destructive calls bind to it ([`CallOpts::session`]).
     generation: AtomicU32,
+    /// The network revision: every `EVT_NETWORK_STATE` the driver received,
+    /// counted as it receives it ([`CallOpts::network`]).
+    net_rev: AtomicU32,
     /// Requests the driver's table holds without allocating, after its
     /// last pass.
     #[cfg(test)]
@@ -895,6 +908,12 @@ impl Client {
         self.shared.generation.load(Ordering::SeqCst)
     }
 
+    /// The network revision: raised by every `EVT_NETWORK_STATE` as the
+    /// driver receives it ([`CallOpts::network`]).
+    pub fn network_revision(&self) -> u32 {
+        self.shared.net_rev.load(Ordering::SeqCst)
+    }
+
     /// Current negotiated session.
     pub fn session(&self) -> Option<Arc<NcpSession>> {
         self.shared.session.lock().unwrap().clone()
@@ -1031,6 +1050,7 @@ where
         responses: AtomicU32::new(0),
         timeouts: AtomicU32::new(0),
         generation: AtomicU32::new(0),
+        net_rev: AtomicU32::new(0),
         #[cfg(test)]
         pending_room: std::sync::atomic::AtomicUsize::new(0),
         #[cfg(test)]
@@ -1173,13 +1193,19 @@ struct Pending {
 struct Outgoing {
     tid: Option<u16>,
     bytes: Vec<u8>,
+    /// [`CallOpts::network`].
+    network: Option<u32>,
 }
 
-/// Per-endpoint FIFOs that record which request TIDs went into a frame.
+/// Per-endpoint FIFOs that record which request TIDs went into a frame,
+/// and which were dropped instead: bound to another network revision than
+/// `rev` when they were to go out.
 #[derive(Default)]
 struct OutQueues {
     q: [VecDeque<Outgoing>; 5],
     sent: Vec<u16>,
+    stale: Vec<u16>,
+    rev: u32,
 }
 
 impl OutQueues {
@@ -1189,6 +1215,12 @@ impl OutQueues {
     fn clear(&mut self) {
         self.q.iter_mut().for_each(VecDeque::clear);
         self.sent.clear();
+    }
+    /// A request that ended unsent (timed out, failed) never goes out.
+    fn remove(&mut self, tid: u16) {
+        for q in &mut self.q {
+            q.retain(|o| o.tid != Some(tid));
+        }
     }
 }
 
@@ -1203,6 +1235,11 @@ impl TxSource for OutQueues {
         let q = &mut self.q[ep as usize - 1];
         let mut n = 0;
         while let Some(front) = q.front() {
+            if front.network.is_some_and(|r| r != self.rev) {
+                let o = q.pop_front().unwrap();
+                self.stale.extend(o.tid);
+                continue;
+            }
             if n + front.bytes.len() > buf.len() {
                 break;
             }
@@ -1500,7 +1537,7 @@ impl<T: PortTx> Driver<T> {
                     msg::home_endpoint(msg_id),
                     encode_message(Kind::Response, false, msg_id, tid, &payload),
                 ) {
-                    self.out.push(ep, Outgoing { tid: None, bytes });
+                    self.out.push(ep, Outgoing { tid: None, bytes, network: None });
                 }
             }
             Input::ResumeDone => {
@@ -1555,6 +1592,9 @@ impl<T: PortTx> Driver<T> {
             if let Some(p) = self.pending.get_mut(&tid) {
                 p.state = PState::Sent(at);
             }
+        }
+        for tid in std::mem::take(&mut self.out.stale) {
+            self.fail(tid, Error::NetworkChanged);
         }
         self.drain_link();
     }
@@ -1749,6 +1789,13 @@ impl<T: PortTx> Driver<T> {
                 self.on_response(m)
             }
             Kind::Event => {
+                // Counted as received: a call bound to the revision before
+                // it is not sent after it, whatever the lifecycle made of
+                // the event yet.
+                if m.msg_id == ids::EVT_NETWORK_STATE {
+                    self.out.rev = self.out.rev.wrapping_add(1);
+                    self.shared.net_rev.store(self.out.rev, Ordering::SeqCst);
+                }
                 if m.msg_id == ids::EVT_NCP_READY {
                     match m.decode::<EvtNcpReady>() {
                         Ok(ready) => {
@@ -1884,6 +1931,7 @@ impl<T: PortTx> Driver<T> {
             Outgoing {
                 tid: Some(tid),
                 bytes,
+                network: None,
             },
         );
     }
@@ -2126,11 +2174,13 @@ impl<T: PortTx> Driver<T> {
             match encode_message(Kind::Request, p.retry, p.msg_id, tid, &p.payload) {
                 Ok(bytes) => {
                     let ep = p.endpoint;
+                    let network = p.opts.network;
                     self.out.push(
                         ep,
                         Outgoing {
                             tid: Some(tid),
                             bytes,
+                            network,
                         },
                     );
                     self.pending.get_mut(&tid).unwrap().state = PState::Queued(now);
@@ -2147,6 +2197,7 @@ impl<T: PortTx> Driver<T> {
             reply.send(Err(error));
         }
         self.held.retain(|t| *t != tid);
+        self.out.remove(tid);
     }
 
     fn deadline(&self, p: &Pending) -> Instant {

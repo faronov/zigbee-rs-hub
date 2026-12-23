@@ -2053,6 +2053,73 @@ fn a_leave_decided_on_another_network_is_refused() {
     sim.stop();
 }
 
+/// Every credit of the ZIGBEE endpoint used up, none coming back: what
+/// the host sends there next waits in its queue, unsent.
+fn exhaust_zigbee_credit(hub: &Hub, sim: &SimNcp) {
+    use zigbee_zrhp::types::Endpoint;
+    sim.with(|s| s.withhold_credit = Some(Endpoint::Zigbee));
+    // The NCP grants 8 (`LinkConfig::ncp`); one call a frame.
+    for _ in 0..8 {
+        hub.client().call_empty(ids::NWK_GET_INFO, CallOpts::default()).unwrap();
+    }
+}
+
+fn leaves_on_wire(sim: &SimNcp) -> usize {
+    sim.state().requests.iter().filter(|(id, _)| *id == ids::NWK_LEAVE_RESET).count()
+}
+
+/// A leave bound to a network revision that waits for transmit credit is
+/// compared again when the driver takes it for the wire: an
+/// `EVT_NETWORK_STATE` received meanwhile (the same session, the same
+/// state) refuses it, nothing sent.
+#[test]
+fn a_leave_queued_without_credit_is_refused_after_a_network_event() {
+    let (hub, sim) = formed(15);
+    let generation = hub.session_generation().unwrap();
+    let rev = hub.network_revision();
+    exhaust_zigbee_credit(&hub, &sim);
+    let h = hub.clone();
+    let leave = std::thread::spawn(move || h.leave_reset_bound(false, Some(generation), Some(rev)));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!leave.is_finished());
+    assert_eq!(leaves_on_wire(&sim), 0, "sent without credit");
+    let ev = zigbee_zrhp::msg::network::EvtNetworkState { state: 2, reason: 0, zb_status: 0, req_tid: 0 };
+    let mut b = vec![0u8; 16];
+    let n = zigbee_zrhp::codec::encode_into(&ev, &mut b).unwrap();
+    b.truncate(n);
+    sim.inject_event(ids::EVT_NETWORK_STATE, b);
+    let t = std::time::Instant::now();
+    while hub.network_revision() == rev && t.elapsed() < T {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    sim.with(|s| s.withhold_credit = None);
+    assert_eq!(leave.join().unwrap().unwrap_err(), Error::NetworkChanged);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(leaves_on_wire(&sim), 0, "sent after the network event");
+    assert!(hub.store_state().network.is_some(), "nothing was erased");
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A request that timed out unsent (no transmit credit) leaves the
+/// driver's outgoing queue too: it never goes out later, when credit comes
+/// back without any change of session or network.
+#[test]
+fn a_request_that_timed_out_unsent_is_never_sent() {
+    use zigbee_zrhp::msg::network::NwkLeaveReset;
+    let (hub, sim) = formed(15);
+    exhaust_zigbee_credit(&hub, &sim);
+    let r = hub.client().call(&NwkLeaveReset { flags: 0 }, CallOpts::timeout(Duration::from_millis(300)));
+    assert_eq!(r.unwrap_err(), Error::Timeout);
+    sim.with(|s| s.withhold_credit = None);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(leaves_on_wire(&sim), 0, "the timed-out leave went out later");
+    hub.client().call_empty(ids::NWK_GET_INFO, CallOpts::default()).unwrap();
+    assert_eq!(sim.state().network_state, 2, "the network is intact");
+    hub.shutdown();
+    sim.stop();
+}
+
 /// A bound formation the NCP already received is not "never sent" after a
 /// same-cookie reboot: its outcome is unknown, and the store keeps the
 /// network being formed (unconfirmed) instead of going back.

@@ -50,8 +50,9 @@ struct ResetReq {
     ext_pan_id: Option<String>,
     tx_power: Option<i8>,
     skip_backup: bool,
-    /// The waiver of a `stored_network_not_up` refusal (API 1.17).
-    waiver: Option<String>,
+    /// API 1.17: `network/info` `token` of the network the client decided
+    /// on ([`crate::admin::network_token`]).
+    token: Option<String>,
     /// The coordinator announces its leave (an explicit "leave network").
     leave: bool,
 }
@@ -72,7 +73,7 @@ impl ResetReq {
             ext_pan_id: text(v, "ext_pan_id")?.map(str::to_string),
             tx_power: num(v, "tx_power")?,
             skip_backup: flag(v, "skip_backup", false)?,
-            waiver: text(v, "waiver")?.map(str::to_string),
+            token: text(v, "token")?.map(str::to_string),
             leave: flag(v, "leave", false)?,
         })
     }
@@ -620,6 +621,7 @@ impl Admin {
         let now_s = ctx.now_s;
         let skip_backup = q.skip_backup;
         let tx_power = q.tx_power;
+        let boot_id = self.boot_id();
         // Only the operator's "leave" is announced on air: the replaced
         // network stays restorable from its kept backup, its routers still
         // knowing the coordinator.
@@ -639,13 +641,20 @@ impl Admin {
             if !same_session() {
                 return Err(ApiError::new("invalid_state", "the radio's session changed since the request: nothing was changed; ask again"));
             }
-            // One snapshot decides the state, the ownership, the waiver's
-            // condition and what the erase expects: the backend refuses
-            // the erase when the network is no longer this one (it came up,
-            // went down or changed, also while the job waited its turn).
+            // One snapshot decides the state, the ownership and what the
+            // erase expects, and gives the network token the client's
+            // confirmation is compared with: the network it was shown, still
+            // (this app's start, this radio and session, this network in
+            // this state and revision). The backend compares the token's
+            // network again right before it sends the erase.
             let Some(snap) = net.status() else {
                 return Err(ApiError::new("invalid_state", "the radio's session changed since the request: nothing was changed; ask again"));
             };
+            let token_of = |st: &CoordStatus| network_token(boot_id, st, net.admin_generation(), records.held_identity().as_deref());
+            let token = token_of(&snap);
+            if q.token.is_some() && q.token != token {
+                return Err(network_changed());
+            }
             let expect = Expected::of(&snap);
             let state = if mode == Replace::Reset { snap.network_state } else { NetState::None };
             // An NCP whose stored network is unknown (an EZSP session that
@@ -653,34 +662,27 @@ impl Admin {
             // records' (mismatch: another radio's records) is left too:
             // the reset replaces whatever it stores.
             let stored = mode == Replace::Reset && matches!(snap.ownership, NetworkOwnership::Unknown | NetworkOwnership::Mismatch { .. });
+            let erase = state != NetState::None || stored;
+            // An erase is confirmed only for the network the client saw.
+            if mode == Replace::Reset && erase && q.token.is_none() {
+                return Err(ApiError::new(
+                    "token_required",
+                    "network/reset erases the radio's network: send `token` from network/info, the network you confirm (API 1.17); nothing was changed",
+                ));
+            }
             // A stored network that is not up cannot be backed up: it is
-            // replaced only with the waiver of this very condition (this
-            // session, this network, this state), with skip_backup.
-            let down = if mode == Replace::Reset { not_up(&snap, &*records, epoch) } else { None };
-            let waived = match (&down, &q.waiver) {
-                (Some(d), Some(w)) if skip_backup && *w == d.token => true,
-                (Some(d), _) => {
-                    return Err(ApiError::new(
-                        "stored_network_not_up",
-                        format!(
-                            "the radio stores a network that is not up ({}), so no backup can be taken of it: nothing was changed; \
-                             to replace it without one, send skip_backup with this waiver",
-                            d.condition
-                        ),
-                    )
-                    .with_waiver(d.token.clone()));
-                }
-                // A waiver confirms the erase of that network only: the
-                // radio no longer stores one that is not up (it runs now,
-                // or it is another radio), so the confirmation is stale.
-                (None, Some(_)) => {
-                    return Err(ApiError::new(
-                        "invalid_state",
-                        "the waiver was for a stored network that is not up, and the radio's network is not that one now (it runs, or another radio): nothing was changed; ask again",
-                    ));
-                }
-                (None, None) => false,
-            };
+            // replaced only with skip_backup, the token confirming it.
+            if let Some(condition) = if mode == Replace::Reset { not_up(&snap, &*records) } else { None }
+                && !skip_backup
+            {
+                return Err(ApiError::new(
+                    "stored_network_not_up",
+                    format!(
+                        "the radio stores a network that is not up ({condition}), so no backup can be taken of it: nothing was changed; \
+                         to replace it without one, send skip_backup with the same token"
+                    ),
+                ));
+            }
             if state == NetState::Up && !skip_backup {
                 let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
                     ApiError::new(&e.code, format!("automatic backup failed ({}); nothing was changed; set skip_backup to reset anyway", e.message))
@@ -702,14 +704,13 @@ impl Admin {
                 if !same_session() {
                     return Err(ApiError::new("invalid_state", "the radio's session changed during the backup: nothing was erased; ask again"));
                 }
-                // And the condition the request was decided on.
-                if mode == Replace::Reset && net.status().and_then(|s| not_up(&s, &*records, epoch)).map(|d| d.token) != down.as_ref().map(|d| d.token.clone()) {
-                    return Err(ApiError::new("invalid_state", "the radio's network changed since the request: nothing was erased; ask again"));
+                // And the network the request was decided on.
+                if net.status().and_then(|s| token_of(&s)) != token {
+                    return Err(network_changed());
                 }
-                if waived {
-                    warn!("admin: network reset of a stored network that is not up, without a backup (waived)");
+                if erase && backup.is_none() {
+                    warn!("admin: network reset without a backup (skip_backup)");
                 }
-                let erase = state != NetState::None || stored;
                 if erase {
                     net.leave_reset_in(epoch, announce, Some(expect)).map_err(|e| ncp_error("leave/reset", e))?;
                 }
@@ -757,34 +758,26 @@ pub(crate) fn leave_reset_bound(net: &dyn NetworkAdmin, epoch: Option<u32>, expe
     .map_err(|e| ncp_error("leave/reset", e))
 }
 
-/// A stored network that is not up, which no backup can be taken of.
-struct NotUp {
-    /// `formed_down`, `held`, `unknown` or `mismatch`.
-    condition: &'static str,
-    /// The waiver of this condition: session generation, condition and
-    /// the network's identity as the backend and the records report it.
-    token: String,
-}
-
-/// The radio's stored network when it is not up (`None`: up, or none).
-fn not_up(st: &CoordStatus, records: &dyn Records, generation: u32) -> Option<NotUp> {
-    use sha2::{Digest, Sha256};
-    let condition = match (&st.network_state, &st.ownership) {
+/// Why the radio's stored network is not up (`formed_down`, `held`,
+/// `unknown`, `mismatch`), which no backup can be taken of; `None`: up, or
+/// none.
+fn not_up(st: &CoordStatus, records: &dyn Records) -> Option<&'static str> {
+    Some(match (&st.network_state, &st.ownership) {
         (NetState::Up, _) => return None,
         (NetState::FormedDown, _) => "formed_down",
         (_, NetworkOwnership::Mismatch { .. }) => "mismatch",
         (_, NetworkOwnership::Unknown) if records.held().is_some() => "held",
         (_, NetworkOwnership::Unknown) => "unknown",
         _ => return None,
-    };
-    let identity = format!(
-        "{:?}|{:?}|{}",
-        st.network.map(|n| (n.pan_id, n.ext_pan_id, n.channel)),
-        st.ownership,
-        records.held().map(|h| h.to_string()).unwrap_or_default()
-    );
-    let mut h = Sha256::new();
-    h.update(format!("zrh-reset-waiver/1|{generation}|{condition}|{identity}"));
-    let token = h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect();
-    Some(NotUp { condition, token })
+    })
+}
+
+/// The refusal of a destructive request whose network is no longer the
+/// one the client confirmed (API 1.17 `network_changed`).
+pub(crate) fn network_changed() -> ApiError {
+    ApiError::new(
+        "network_changed",
+        "the radio's network is not the one you confirmed (it came up, went down or changed, or the radio or the hub restarted): \
+         nothing was changed; look at network/info again and decide anew",
+    )
 }

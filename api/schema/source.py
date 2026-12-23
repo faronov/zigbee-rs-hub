@@ -97,7 +97,10 @@ DEFS: dict[str, Any] = {
                 "internal_error, network_not_up (1.15), ncp_layout_mismatch (1.15), insufficient_space (1.15: no "
                 "room on the Linux hub's file system for a download or an upload, the message says how much is needed "
                 "and available), stored_network_not_up (1.17: `network/reset` of a stored network that is not up, "
-                "which no backup can be taken of; it carries `waiver`); a minor version may add codes",
+                "which no backup can be taken of: `skip_backup` with the same `token` replaces it), token_required "
+                "(1.17: a `network/reset` that would erase a network, sent without `token`), network_changed (1.17: "
+                "the radio's network is not the one the `token` confirmed; nothing was changed), in_doubt (1.17: sent, "
+                "but the NCP's link reset before it answered: it may have been done); a minor version may add codes",
             ),
             "message": S,
             "reason": desc(
@@ -106,11 +109,6 @@ DEFS: dict[str, Any] = {
                 "`ncp_layout_mismatch`: the code)",
             ),
             "hint": desc(S, "API 1.15: what the operator can do about it, for people"),
-            "waiver": desc(
-                S,
-                "API 1.17, `stored_network_not_up`: the waiver of that condition (this radio session, this network, "
-                "this state); `network/reset` takes it back with `skip_backup` to replace the network without a backup",
-            ),
         },
         ("code", "message"),
     ),
@@ -267,6 +265,12 @@ DEFS: dict[str, Any] = {
                 "session": S,
                 "ownership": S,
                 "registry": O,
+                "token": desc(
+                    S,
+                    "API 1.17: the network token, what `network/reset` confirms: this start of the hub, the radio and "
+                    "its session, the network's state and identity and every network-state change since; absent while "
+                    "the session is not ready",
+                ),
                 "fault": desc(
                     obj(
                         {"code": enum("ncp_layout_mismatch"), "message": S, "hint": S, "flash_kib": U},
@@ -699,7 +703,11 @@ REQUESTS: dict[str, dict[str, Any]] = {
             "pan_id": U,
             "ext_pan_id": S,
             "skip_backup": B,
-            "waiver": desc(S, "API 1.17: the `waiver` of a `stored_network_not_up` refusal, with `skip_backup`"),
+            "token": desc(
+                S,
+                "API 1.17: `network/info` `token` of the network the client decided on; required when the reset erases "
+                "a network (`token_required` without it, `network_changed` when the radio's network is another one now)",
+            ),
         },
         result=O,
     ),

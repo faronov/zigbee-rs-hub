@@ -173,13 +173,18 @@ impl NetworkAdmin for ZrhpAdmin {
         self.form_session(p, Some(epoch))
     }
 
-    /// The network compared right before the call goes to the link (no
-    /// queue in between): the store and the NCP's last report.
+    /// With `expect`: the NCP's network is read first (an earlier call may
+    /// have changed it unseen), then compared; the driver compares the
+    /// network revision again when it takes the leave for the wire (an
+    /// `EVT_NETWORK_STATE` received meanwhile refuses it, nothing sent).
     fn leave_reset_in(&self, epoch: u32, announce: bool, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
         if let Some(e) = expect {
+            if self.hub.read_network_in(epoch).map_err(coord_error)? {
+                return Err(hub_coord::network_changed());
+            }
             e.check(hub_coord::Expected::of(&status::status(&self.hub, &self.facts)))?;
         }
-        self.hub.leave_reset_in(announce, Some(epoch)).map_err(coord_error)
+        self.hub.leave_reset_bound(announce, Some(epoch), expect.map(|e| e.revision)).map_err(coord_error)
     }
 
     fn leave_reset(&self, announce: bool) -> Result<(), CoordError> {

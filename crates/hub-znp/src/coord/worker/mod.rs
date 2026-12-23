@@ -375,6 +375,9 @@ struct Worker<T: Transport, C: Clock> {
     caps: Option<Arc<Capabilities>>,
     ieee: [u8; 8],
     net: NetState,
+    /// [`CoordStatus::revision`]: every device state indication the worker
+    /// applies.
+    rev: u32,
     network: Option<NetworkParams>,
     ownership: NetworkOwnership,
     key_readable: Option<bool>,
@@ -479,6 +482,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             caps: None,
             ieee: [0; 8],
             net: NetState::None,
+            rev: 0,
             network: None,
             ownership: NetworkOwnership::Unknown,
             key_readable: None,
@@ -698,6 +702,20 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             return;
         }
         match self.ncp_kept_session() {
+            // A check that answered only after the limit verifies nothing
+            // in time: the held jobs do not go on with it.
+            Ok(None)
+                if self.now().saturating_sub(since)
+                    >= self.opts.reconnect_check_limit.as_millis() as u64 =>
+            {
+                warn!(
+                    "znp: the NCP was verified only after {:?} after the reconnect: a new session",
+                    self.opts.reconnect_check_limit
+                );
+                self.link_seen = n;
+                self.relink_since = None;
+                self.lost = true;
+            }
             Ok(None) => {
                 debug!("znp: the radio link connected again; the NCP kept its session");
                 self.link_seen = n;
@@ -986,6 +1004,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             },
             permit_join_s,
             fault: None,
+            revision: self.rev,
         };
     }
 
@@ -1131,6 +1150,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     fn on_state(&mut self, state: u8) {
+        self.rev = self.rev.wrapping_add(1);
         match state {
             dev_state::ZB_COORD => {
                 if self.net != NetState::Up {

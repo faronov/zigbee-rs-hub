@@ -2221,33 +2221,26 @@ fn a_stick_with_a_foreign_network_stays_down_until_the_operator_decides() {
     // The operator's reset leaves (nothing up: nothing on air, no backup of
     // a network that is not the hub's) and forms.
     // A held network is not up, so it cannot be backed up: replaced only
-    // when the operator waives the backup.
-    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET"}));
+    // with skip_backup and the token of the network shown (network/info).
+    let tok = |i: &J| i["token"].as_str().unwrap().to_string();
+    let w = tok(&info(&rig.app, sid, &rx));
+    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "token": w}));
     assert_eq!(r["error"]["code"], "stored_network_not_up", "{r}");
-    let waiver = r["error"]["waiver"].as_str().unwrap().to_string();
-    // skip_backup alone does not do: only the waiver of this condition.
-    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true}));
-    assert_eq!(r["error"]["code"], "stored_network_not_up", "{r}");
-    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "waiver": waiver}));
-    assert_eq!(r["error"]["code"], "stored_network_not_up", "without skip_backup: {r}");
-    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "waiver": "00"}));
-    assert_eq!(r["error"]["code"], "stored_network_not_up", "another waiver: {r}");
-    assert!(!sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)), "left without a waiver");
-    // Another session of the stick (a restart): the waiver was this one's.
+    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "token": null}));
+    assert_eq!(r["error"]["code"], "token_required", "{r}");
+    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "token": "00"}));
+    assert_eq!(r["error"]["code"], "network_changed", "another token: {r}");
+    assert!(!sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)), "left unconfirmed");
+    // Another session of the stick (a restart): the token was this one's.
     sim.ncp(|n| n.spontaneous_reset(hub_ezsp::ash::ResetCode::WATCHDOG));
-    let mut again = String::new();
-    wait("a new session's waiver", || {
-        let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "waiver": waiver}));
-        if r["error"]["code"] == "stored_network_not_up" && r["error"]["waiver"].as_str().is_some_and(|w| w != waiver) {
-            again = r["error"]["waiver"].as_str().unwrap().to_string();
-            return true;
-        }
-        assert!(r["success"] != true, "the old session's waiver replaced it: {r}");
-        false
+    wait("a new session's token", || {
+        let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "token": w}));
+        assert!(r["success"] != true, "the old session's token replaced it: {r}");
+        r["error"]["code"] == "network_changed" && info(&rig.app, sid, &rx)["token"].as_str().is_some_and(|t| t != w)
     });
-    assert!(!sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)), "left with another session's waiver");
-    let waiver = again;
-    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "waiver": waiver}));
+    assert!(!sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)), "left with another session's token");
+    let w = tok(&info(&rig.app, sid, &rx));
+    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "token": w}));
     let formed = ok(&r)["network"].clone();
     assert!(ok(&r)["previous_backup"].is_null(), "{r}");
     assert!(sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)));
@@ -2264,20 +2257,25 @@ fn a_stick_with_a_foreign_network_stays_down_until_the_operator_decides() {
     let (sid, rx) = session(&rig.app);
     wait("owned again", || info(&rig.app, sid, &rx)["ownership"] == "owned");
     assert!(rig.ezsp.as_ref().unwrap().ncp(|n| n.commands().contains(&id::NETWORK_INIT)));
-    // The waiver typed for the held network is stale for this one, which
-    // runs: refused, nothing changed.
-    let r = call(&rig.app, sid, &rx, 5, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "waiver": waiver}));
-    assert_eq!(r["error"]["code"], "invalid_state", "a stale confirmation: {r}");
+    // The token confirmed for the held network is stale for this one,
+    // which runs (and for this start of the hub): refused, nothing changed.
+    let r = call(&rig.app, sid, &rx, 5, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "token": w}));
+    assert_eq!(r["error"]["code"], "network_changed", "a stale confirmation: {r}");
     assert!(info(&rig.app, sid, &rx)["ownership"] == "owned", "nothing changed");
     rig.finish();
 
-    // Another stick with another network: held.
+    // Another stick with another network: held. The token of the first
+    // stick's held network, from another start of the hub, confirms
+    // nothing here, however alike the two held networks look.
     let mut other = ezsp_sim(true, 0xEE);
     other.eui64 = hub_ezsp::ezsp::types::Eui64([0x77; 8]);
     let rig = Rig::ezsp_fresh(other, flash.store());
     let (sid, rx) = session(&rig.app);
     wait("held", || info(&rig.app, sid, &rx)["held"].is_object());
     assert!(!rig.ezsp.as_ref().unwrap().ncp(|n| n.network_up()));
+    let r = call(&rig.app, sid, &rx, 5, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "token": w}));
+    assert_eq!(r["error"]["code"], "network_changed", "another hub start's token: {r}");
+    assert!(!rig.ezsp.as_ref().unwrap().ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)), "left with another start's token");
     rig.finish();
 
     // A blank stick on a fresh hub: nothing held, `network/form` forms.

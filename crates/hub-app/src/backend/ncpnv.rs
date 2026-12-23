@@ -741,6 +741,10 @@ impl Records for NcpNvRecords {
     fn held(&self) -> Option<J> {
         self.held_json()
     }
+
+    fn held_identity(&self) -> Option<String> {
+        self.state().held.map(|h| format!("{h:?}"))
+    }
 }
 
 #[cfg(test)]
@@ -1138,6 +1142,7 @@ mod tests {
             ownership: o.clone(),
             permit_join_s: 0,
             fault: None,
+            revision: 0,
         }
     }
 

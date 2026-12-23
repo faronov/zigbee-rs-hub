@@ -127,6 +127,8 @@ pub struct CoordTransport {
     /// The hub's records: whose they are (`network/info.registry`), and
     /// whether device traffic may go to the NCP.
     pub records: Option<Arc<dyn Records>>,
+    /// The app's `boot_id` ([`crate::admin::network_token`]).
+    pub boot_id: u32,
     /// The remote radio's link (`network/info.radio`).
     #[cfg(feature = "remote-radio")]
     pub remote: Option<hub_link::TcpLink>,
@@ -153,6 +155,7 @@ impl CoordTransport {
             control: VecDeque::new(),
             counters: ApsCounters::default(),
             records: None,
+            boot_id: 0,
             #[cfg(feature = "remote-radio")]
             remote: None,
             waiting: Vec::new(),
@@ -346,6 +349,8 @@ impl ZigbeeTransport for CoordTransport {
 
     fn network_info(&mut self) -> Option<serde_json::Value> {
         let mut st = self.coord.status();
+        let held = self.records.as_ref().and_then(|r| r.held_identity());
+        let token = crate::admin::network_token(self.boot_id, &st, self.admin.admin_generation(), held.as_deref());
         let registry = self.records.as_ref().map(|r| r.registry());
         // An NCP-held network as the hub decided it.
         if let Some(o) = self.records.as_ref().and_then(|r| r.ownership(&st.ownership)) {
@@ -355,6 +360,10 @@ impl ZigbeeTransport for CoordTransport {
         // A stored network the session held down (`network/adopt`).
         if let Some(h) = self.records.as_ref().and_then(|r| r.held()) {
             o["held"] = h;
+        }
+        // API 1.17: what `network/reset` confirms.
+        if let Some(t) = token {
+            o["token"] = t.into();
         }
         #[cfg(feature = "remote-radio")]
         if let Some(l) = &self.remote {

@@ -163,6 +163,12 @@ pub trait Records: KvStore {
         None
     }
 
+    /// The held network in full (its extended PAN ID too), for the network
+    /// token ([`crate::admin::network_token`]); `None`: nothing held.
+    fn held_identity(&self) -> Option<String> {
+        None
+    }
+
     /// `hub/system`'s `store` and `ncp` objects.
     fn system(&self, st: &CoordStatus) -> (serde_json::Value, serde_json::Value);
 }

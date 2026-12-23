@@ -186,6 +186,7 @@ impl<C, J> Shared<C, J> {
                 ownership: NetworkOwnership::Unknown,
                 permit_join_s: 0,
                 fault: None,
+                revision: 0,
             }),
             tx_power: Mutex::new(tx_power),
             stopped: AtomicBool::new(false),

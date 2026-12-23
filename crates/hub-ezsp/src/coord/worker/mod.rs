@@ -414,6 +414,8 @@ struct Worker<T: Transport, C: Clock> {
     max_payload: Option<u8>,
     eui64: Eui64,
     net: NetState,
+    /// [`CoordStatus::revision`]: every stack status the worker applies.
+    rev: u32,
     network: Option<NetworkParams>,
     ownership: NetworkOwnership,
     key_exportable: Option<bool>,
@@ -567,6 +569,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             max_payload: None,
             eui64: Eui64::default(),
             net: NetState::None,
+            rev: 0,
             network: None,
             ownership: NetworkOwnership::Unknown,
             key_exportable: None,
@@ -915,6 +918,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             },
             permit_join_s,
             fault: None,
+            revision: self.rev,
         };
     }
 
@@ -941,8 +945,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     fn hold(&mut self, ev: HostEvent) {
         match ev {
             HostEvent::Callback(Callback::StackStatus { status }) => match status.kind() {
-                StatusKind::NetworkUp => self.net = NetState::Up,
-                StatusKind::NetworkDown => self.net = NetState::FormedDown,
+                StatusKind::NetworkUp => {
+                    self.rev = self.rev.wrapping_add(1);
+                    self.net = NetState::Up
+                }
+                StatusKind::NetworkDown => {
+                    self.rev = self.rev.wrapping_add(1);
+                    self.net = NetState::FormedDown
+                }
                 _ => {}
             },
             HostEvent::LinkLost(_) => self.lost = true,
@@ -1198,6 +1208,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     fn on_stack_status(&mut self, status: Status) {
+        self.rev = self.rev.wrapping_add(1);
         match status.kind() {
             StatusKind::NetworkUp => {
                 self.net = NetState::Up;

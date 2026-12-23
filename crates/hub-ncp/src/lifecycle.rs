@@ -865,7 +865,7 @@ impl Hub {
     }
 
     fn opts(&self, timeout: Duration) -> CallOpts {
-        CallOpts { timeout, during_resume: true, confirm: None, session: None }
+        CallOpts { timeout, during_resume: true, ..CallOpts::default() }
     }
 
     fn resume(&self, session: &NcpSession) -> Result<(), Error> {
@@ -1132,7 +1132,7 @@ impl Hub {
         Ok(())
     }
 
-    fn get_network_info(&self, opts: CallOpts) -> Result<NetworkInfo, Error> {
+    pub(crate) fn get_network_info(&self, opts: CallOpts) -> Result<NetworkInfo, Error> {
         let rsp = self.inner.client.call_empty(ids::NWK_GET_INFO, opts)?;
         let r: NwkGetInfoRsp = rsp.body()?;
         let nwk = NetworkInfo {
@@ -1580,7 +1580,7 @@ impl Hub {
         let outcome = match self.inner.client.call_raw(NwkForm::ID, &driver::encode_body(&body)?, opts) {
             Ok(o) => o,
             Err(e) => {
-                if matches!(e, Error::Status(_) | Error::Rejected(_) | Error::SessionChanged) {
+                if matches!(e, Error::Status(_) | Error::Rejected(_) | Error::SessionChanged | Error::NetworkChanged) {
                     self.form_undone(before, registry_before);
                 }
                 return Err(e);

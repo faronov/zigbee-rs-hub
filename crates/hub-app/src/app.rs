@@ -896,8 +896,10 @@ impl Runner {
             resolve_later: cfg.load_min_free.is_some(),
             ..HubConfig::default()
         };
+        let mut admin = Admin::new(cfg.platform.clone(), cfg.hub_name.clone());
         let mut transport = CoordTransport::new(coord, net.clone());
         transport.records = Some(records.clone());
+        transport.boot_id = admin.boot_id();
         let mut engine = Engine::new(transport, hub_cfg, catalog);
         #[cfg(feature = "cold-data")]
         if cfg.cold_cache.is_some() {
@@ -915,7 +917,6 @@ impl Runner {
         let mut api = ApiServer::new(cfg.hub_name.clone(), cfg.api_token.clone());
         #[cfg(feature = "ota")]
         api.set_info("ota", ota.info());
-        let mut admin = Admin::new(cfg.platform.clone(), cfg.hub_name.clone());
         admin.job_stack = cfg.admin_stack;
         admin.keep_maps_up_to(cfg.kept_map_bytes);
         admin.paths = Arc::new(Mutex::new(crate::paths::Paths::new(cfg.passive_paths)));

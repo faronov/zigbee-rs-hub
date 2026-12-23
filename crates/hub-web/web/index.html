@@ -321,8 +321,9 @@ function call(type,p={},q){return new Promise((ok,no)=>{if(!ws||ws.readyState!=1
 function rmBan(g){const w=g&&g.warning,b=$("#rmban");b.classList.toggle("hide",!w);if(w)b.textContent=w}
 function stBan(s){const u=s&&s.state=="unavailable",b=$("#stban");b.classList.toggle("hide",!u);if(u)b.textContent="Host store unavailable ("+s.error+"): the hub runs in RAM only, devices paired now are lost at the next restart"}
 // network/reset of a stored network that is not up: only after a
-// separate, typed confirmation, with the waiver of that very condition.
-function act(type,p){return call(type,p).catch(e=>{if(e.waiver&&!p.waiver&&prompt(e.message+"\n\nIrreversible: type ERASE to go on")=="ERASE")return act(type,{...p,skip_backup:!0,waiver:e.waiver});toast(type+": "+e.message);throw e})}
+// separate, typed confirmation, with the same network token. A network
+// that is not the confirmed one any more: shown anew, decided anew.
+function act(type,p){return call(type,p).catch(e=>{if(e.code=="stored_network_not_up"&&!p.skip_backup&&prompt(e.message+"\n\nIrreversible: type ERASE to go on")=="ERASE")return act(type,{...p,skip_backup:!0});if(e.code=="network_changed")call("network/info").then(setNet).catch(()=>{});toast(type+": "+e.message);throw e})}
 {const m=/[#&]token=([^&]+)/.exec(location.hash);if(m){localStorage.setItem("zrhToken",decodeURIComponent(m[1]));const v=location.hash.slice(1).split("&").filter(x=>!x.startsWith("token=")).join("&");history.replaceState(null,"",location.pathname+(v?"#"+v:""))}}
 function connect(){
  // Without a token too: a session through Home Assistant's ingress is
@@ -374,7 +375,7 @@ function onMsg(m,tok){
   // A scan started before (by this page or another client) is still running?
   call("network/events").then(r=>{nlog=r;nlDraw()}).catch(()=>{});
   for(const k in JOB)delete JOB[k];call("network/jobs").then(j=>{for(const r of j.running)if(KINDS.includes(r.kind)){JOB[r.kind]=r.job;jobProg(r)}jobUi()}).catch(()=>{});return}
- if(m.type=="result"){const p=pend[m.id];if(!p)return;if(p.q&&m.success&&m.result&&m.result.status=="queued"){p.q(m.result);return}delete pend[m.id];kept(m.previous_backup);if(m.success)p.ok(m.result);else{const e=m.error||{},x=new Error((e.message||e.code||"failed")+(e.hint?" ("+e.hint+")":""));x.waiver=e.waiver;p.no(x)}return}
+ if(m.type=="result"){const p=pend[m.id];if(!p)return;if(p.q&&m.success&&m.result&&m.result.status=="queued"){p.q(m.result);return}delete pend[m.id];kept(m.previous_backup);if(m.success)p.ok(m.result);else{const e=m.error||{},x=new Error((e.message||e.code||"failed")+(e.hint?" ("+e.hint+")":""));x.code=e.code;p.no(x)}return}
  if(m.type=="job_result"){jobRes(m);return}
 // ota:start
  if(m.type=="ota/block_needed"){uiDo("ota",()=>otNeed(m));return}
@@ -854,9 +855,10 @@ $("#rsf").onchange=async e=>{
  catch(err){$("#bks").textContent="";toast("restore: "+err.message)}};
 $("#nrb").onclick=e=>{
  if($("#nconf").value!="RESET")return toast("Type RESET to confirm");
- const p={confirm:"RESET"},c=$("#nch").value,pan=$("#npan").value.trim(),ep=$("#nepid").value.trim(),tx=$("#ntx").value;
+ // The network shown now is the one confirmed (its token), whatever comes meanwhile.
+ const n=net,p={confirm:"RESET",token:n.token},c=$("#nch").value,pan=$("#npan").value.trim(),ep=$("#nepid").value.trim(),tx=$("#ntx").value;
  if(c)p.channel=+c;if(pan)p.pan_id=parseInt(pan,16);if(ep)p.ext_pan_id=ep;if(tx!=="")p.tx_power=+tx;if($("#nlv").checked)p.leave=!0;
- if(!confirm("Leave the current network and form a new one? All devices must be paired again."))return;
+ if(!confirm("Leave the current network"+(n.pan_id!=null?" (PAN "+hex(n.pan_id,4)+", channel "+n.channel+")":"")+" and form a new one? All devices must be paired again."))return;
  busy(e.target,act("network/reset",p).then(r=>{kept(r.previous_backup);$("#nconf").value="";toast("New network: PAN "+hex(r.network.pan_id,4)+", channel "+r.network.channel)})).catch(()=>{})};
 // An IANA zone as a POSIX TZ string (hub/time/set): the zone's offsets from
 // Intl hour by hour this year and next; its two changes a year become

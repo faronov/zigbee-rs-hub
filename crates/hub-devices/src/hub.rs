@@ -169,29 +169,19 @@ pub struct ApiError {
     pub message: String,
     /// ZCL status name for `zcl_status`.
     #[serde(default)]
-    pub zcl_status: Option<Box<str>>,
-    /// API 1.17: the waiver of `stored_network_not_up`, which
-    /// `network/reset` takes back to replace that network without a backup.
-    #[serde(default)]
-    pub waiver: Option<Box<str>>,
+    pub zcl_status: Option<String>,
 }
 
 impl serde::Serialize for ApiError {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let why = why::of(&self.code, &self.message);
-        let n = 2
-            + usize::from(self.zcl_status.is_some())
-            + usize::from(self.waiver.is_some())
-            + 2 * usize::from(why.is_some());
+        let n = 2 + usize::from(self.zcl_status.is_some()) + 2 * usize::from(why.is_some());
         let mut st = s.serialize_struct("ApiError", n)?;
         st.serialize_field("code", &self.code)?;
         st.serialize_field("message", &self.message)?;
         if let Some(z) = &self.zcl_status {
             st.serialize_field("zcl_status", z)?;
-        }
-        if let Some(w) = &self.waiver {
-            st.serialize_field("waiver", w)?;
         }
         if let Some(w) = why {
             st.serialize_field("reason", w.reason)?;
@@ -219,13 +209,7 @@ impl ApiError {
             code: code.into(),
             message: message.into(),
             zcl_status: None,
-            waiver: None,
         }
-    }
-    /// The error with a `waiver` (API 1.17, `stored_network_not_up`).
-    pub fn with_waiver(mut self, w: impl Into<Box<str>>) -> Self {
-        self.waiver = Some(w.into());
-        self
     }
     /// Its reason (API 1.15).
     pub fn reason(&self) -> Option<&'static str> {
@@ -248,7 +232,6 @@ impl ApiError {
             code: "zcl_status".into(),
             message: format!("device answered {}", st.name()),
             zcl_status: Some(st.name().into()),
-            waiver: None,
         }
     }
 }

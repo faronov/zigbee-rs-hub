@@ -1741,6 +1741,67 @@ fn admin_jobs_wait_for_the_reconnect_check() {
     r.finish();
 }
 
+/// A reconnect check that started within the limit but answered only
+/// after it verifies nothing in time: the held job does not run on it.
+#[test]
+fn a_reconnect_check_answered_after_the_limit_releases_no_job() {
+    let link = Arc::new(Link::default());
+    link.connections
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    o.reconnect_check_limit = Duration::from_secs(2);
+    let mut r = Rig::with(SimConfig::default(), o);
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    // SYS_GET_EXT_ADDR, the check's first question, answers after 3 s:
+    // within the request's timeout, beyond the limit.
+    r.sim.ncp(|n| n.slow(Some((0x01, 0x04, 3_000))));
+    link.connections
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(300));
+    let admin = r.admin.clone();
+    let job = thread::spawn(move || admin.leave_reset_in(epoch, false, None));
+    let t = Instant::now();
+    while !job.is_finished() {
+        assert!(t.elapsed() < Duration::from_secs(15), "the job waits for ever");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(job.join().unwrap().is_err());
+    r.sim.ncp(|n| n.slow(None));
+    r.wait_up(2);
+    assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
+    r.finish();
+}
+
+/// A device state indication that came while the leave read the frame
+/// counter floor (queued by the host, not yet applied by the worker) is
+/// applied before the token is compared: a network that went down or came
+/// up, or came up and went down again (the same state and identity,
+/// another revision), refuses the NV wipe.
+#[test]
+fn a_leave_applies_the_indications_of_its_reads_before_the_token() {
+    use crate::types::dev_state::{HOLD, ZB_COORD};
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    let state = |s| Callback::StateChange { state: s };
+    // Up -> down; then from down: up and down again (ABA), and up.
+    for states in [vec![HOLD], vec![ZB_COORD, HOLD], vec![ZB_COORD]] {
+        let seen = hub_coord::Expected::of(&r.coord().status());
+        let cbs = states.iter().map(|s| state(*s)).collect();
+        r.sim
+            .ncp(|n| n.callbacks_before_answer_to((0x01, crate::command::id::SYS_NV_LENGTH), cbs));
+        let res = r.admin.leave_reset_in(epoch, false, Some(seen));
+        assert!(
+            res.as_ref().is_err_and(hub_coord::is_network_changed),
+            "{states:?}: {res:?}"
+        );
+        assert!(r.sim.ncp(|n| n.running()), "{states:?}: erased");
+    }
+    r.finish();
+}
+
 /// A network reset decided on another network than the radio's is refused
 /// by the worker right before the NV wipe.
 #[test]

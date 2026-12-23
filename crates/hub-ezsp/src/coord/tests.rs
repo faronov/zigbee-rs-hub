@@ -3023,6 +3023,33 @@ fn a_reconnected_link_is_a_new_session() {
 
 /// A network reset decided on another network than the radio's (it came
 /// up, went down or changed since the snapshot, also while the job waited
+/// A stack status that came while the leave read the network's counters
+/// (queued by the host, not yet applied by the worker) is applied before
+/// the token is compared: a network that went down or came up, or came up
+/// and went down again (the same state and identity, another revision),
+/// refuses the leave.
+#[test]
+fn a_leave_applies_the_statuses_of_its_reads_before_the_token() {
+    use crate::ezsp::types::StatusKind::{NetworkDown, NetworkUp};
+    let mut rig = Rig::new(sim(13));
+    let epoch = rig.next_up();
+    // Up -> down; then from down: up and down again (ABA), and up.
+    for kinds in [vec![NetworkDown], vec![NetworkUp, NetworkDown], vec![NetworkUp]] {
+        let st = rig.coord().status();
+        let seen = hub_coord::Expected::of(&st);
+        rig.sim
+            .ncp(|n| n.stack_status_before_response_to(id::GET_VALUE, kinds.clone()));
+        let r = rig.admin.leave_reset_in(epoch, false, Some(seen));
+        assert!(
+            r.as_ref().is_err_and(hub_coord::is_network_changed),
+            "{kinds:?}: {r:?}"
+        );
+        assert!(!rig.commands().contains(&id::LEAVE_NETWORK), "{kinds:?}");
+    }
+    assert!(rig.sim.ncp(|n| n.network_up()), "nothing was erased");
+    rig.finish();
+}
+
 /// in the queue) is refused by the worker right before the leave.
 #[test]
 fn a_leave_decided_on_another_network_is_refused() {

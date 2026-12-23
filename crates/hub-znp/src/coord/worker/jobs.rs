@@ -65,10 +65,23 @@ fn parse_rtg(p: &[u8]) -> Option<(u8, u8, Vec<Route>)> {
 
 impl<T: Transport, C: Clock> Worker<T, C> {
     /// The network the caller decided on is still the one the worker
-    /// holds ([`hub_coord::Expected`]).
-    fn expected(&self, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
-        let now = hub_coord::Expected::from_parts(self.net, self.network.as_ref());
-        expect.map_or(Ok(()), |e| e.check(now))
+    /// holds ([`hub_coord::Expected`]): compared after the UART was read
+    /// and every indication that came (during the job's reads too) was
+    /// applied, right before the mutation.
+    fn expected(&mut self, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+        let Some(e) = expect else { return Ok(()) };
+        self.keep_link();
+        self.dispatch(true);
+        if self.lost {
+            return Err(CoordError::LinkDown);
+        }
+        let ieee = self.info.as_ref().and_then(|i| i.ieee);
+        e.check(hub_coord::Expected::from_parts(
+            self.net,
+            self.network.as_ref(),
+            ieee,
+            self.rev,
+        ))
     }
 
     pub(super) fn admin(&mut self, job: Job) {
@@ -98,13 +111,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.codes.clear();
                 return self.form_start(p, slot);
             }
-            Op::LeaveReset(expect) => {
-                if let Err(e) = self.expected(expect) {
-                    return slot.answer(Answer::Unit(Err(e)));
-                }
-                self.codes.clear();
-                return self.leave_start(slot);
-            }
+            Op::LeaveReset(expect) => return self.leave_start(expect, slot),
             Op::EnergyScan { mask, exp } => Answer::Energy(self.energy_scan(mask, exp)),
             Op::ChangeChannel(ch) => Answer::Channel(self.change_channel(ch)),
             Op::SetTxPower(dbm) => Answer::TxPower(self.set_tx_power(dbm)),
@@ -501,15 +508,26 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// Leaves the network: its NWK frame counter kept as a floor for a
     /// restore, the NV cleared, the NCP reset (a new session, which must
-    /// report no network).
-    fn leave_start(&mut self, slot: Arc<Slot>) {
-        let r = (|| -> Result<(), HostError> {
-            if self.net != NetState::None {
-                self.left_fc = Some(self.frame_counter_floor()?);
+    /// report no network). With `expect` ([`hub_coord::Expected`]) only on
+    /// that network: the floor is read first, then the token is compared,
+    /// then the NV is cleared with nothing in between.
+    fn leave_start(&mut self, expect: Option<hub_coord::Expected>, slot: Arc<Slot>) {
+        let floor = if self.net != NetState::None {
+            match self.frame_counter_floor() {
+                Ok(f) => Some(f),
+                Err(e) => return slot.answer(Answer::Unit(Err(self.admin_error(e)))),
             }
-            self.clear_nv()
-        })();
-        if let Err(e) = r {
+        } else {
+            None
+        };
+        if let Err(e) = self.expected(expect) {
+            return slot.answer(Answer::Unit(Err(e)));
+        }
+        self.codes.clear();
+        if floor.is_some() {
+            self.left_fc = floor;
+        }
+        if let Err(e) = self.clear_nv() {
             let e = self.admin_error(e);
             slot.answer(Answer::Unit(Err(e)));
             return;
