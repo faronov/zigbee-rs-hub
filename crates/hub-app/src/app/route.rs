@@ -62,19 +62,50 @@ impl Default for TellingLoad {
     }
 }
 
-/// A frame to session `sid`'s sink, or behind its snapshot still being
-/// sent. `false`: the session is to be dropped.
+/// A subscription whose snapshot waits: for a load to be told, for another
+/// client's snapshot, or for memory.
+pub(super) struct Waiting {
+    sid: SessionId,
+    subscription: u64,
+    since: Instant,
+}
+
+/// The longest a snapshot waits for another client's or for memory; then it
+/// begins. Home Assistant gives a snapshot 15 s, all of it.
+#[cfg(not(test))]
+const SNAPSHOT_WAIT: Duration = Duration::from_secs(8);
+#[cfg(test)]
+const SNAPSHOT_WAIT: Duration = Duration::from_secs(2);
+
+/// Less than [`AppConfig::load_min_free`] is free.
+pub(super) fn low_memory(cfg: &AppConfig) -> bool {
+    cfg.load_min_free.is_some_and(|min| cfg.platform.as_ref().and_then(|p| p.heap()).is_some_and(|(free, _)| free < min))
+}
+
+/// Whether a sink has more unsent than it should before the next message is
+/// made for it; with `low` memory, anything.
+fn is_slow(sink: &dyn SessionSink, low: bool) -> bool {
+    sink.pieces().is_some_and(|p| sink.backlog() > if low { 0 } else { p.backlog })
+}
+
+/// A frame to session `sid`'s sink, or behind what it has not been sent
+/// yet. `false`: the session is to be dropped.
 fn push(
     sinks: &mut VecMap<SessionId, Box<dyn SessionSink>>,
     outboxes: &mut VecMap<SessionId, Outbox>,
+    cfg: &AppConfig,
     sid: SessionId,
     frame: String,
 ) -> bool {
     let Some(sink) = sinks.get_mut(&sid) else { return true };
-    let Some(out) = outboxes.get_mut(&sid) else { return sink.send_owned(frame) };
+    // Now, with the message made: that takes some KB.
+    if !outboxes.contains_key(&sid) && !(low_memory(cfg) && is_slow(&**sink, true)) {
+        return sink.send_owned(frame);
+    }
+    let out = outboxes.entry(sid).or_default();
     out.held += frame.len();
     if out.held > sink.pieces().map_or(0, |p| p.held) {
-        warn!("api: session {sid}: {} B held behind its snapshot, dropping it", out.held);
+        warn!("api: session {sid}: {} B held for it, dropping it", out.held);
         return false;
     }
     out.items.push_back(Queued::Frame(frame));
@@ -381,21 +412,31 @@ impl Runner {
     }
 
     /// The frames of `events` to their sessions, each as it is made. A
-    /// session that takes no more is dropped.
+    /// session that takes no more is dropped, one that is slow is held
+    /// ([`ApiServer::hold`]): looked at for every event, as memory may run
+    /// short with the one before.
     pub(super) fn tell(&mut self, events: Vec<hub_devices::hub::HubEvent>) {
-        let Self { api, engine, sinks, outboxes, automations, .. } = self;
-        let refused = api.pump_to(engine, events, &mut |sid, frame| {
-            if sid == AUTOMATIONS_SESSION {
-                // A command result that followed later.
-                if let Some((id, r)) = reply(&frame) {
-                    automations.command_result(id, r.map(|_| ()));
+        for event in events {
+            let low = self.low_memory();
+            for (sid, sink) in &self.sinks {
+                if self.outboxes.contains_key(sid) || is_slow(&**sink, low) {
+                    self.api.hold(*sid);
                 }
-                return true;
             }
-            push(sinks, outboxes, sid, frame)
-        });
-        for sid in refused {
-            self.drop_session(sid);
+            let Self { api, engine, sinks, outboxes, automations, cfg, .. } = self;
+            let refused = api.pump_to(engine, vec![event], &mut |sid, frame| {
+                if sid == AUTOMATIONS_SESSION {
+                    // A command result that followed later.
+                    if let Some((id, r)) = reply(&frame) {
+                        automations.command_result(id, r.map(|_| ()));
+                    }
+                    return true;
+                }
+                push(sinks, outboxes, cfg, sid, frame)
+            });
+            for sid in refused {
+                self.drop_session(sid);
+            }
         }
     }
 
@@ -443,30 +484,26 @@ impl Runner {
         low || !behind.is_empty()
     }
 
+    /// A command result that followed later, for the automations.
+    fn to_automations(&mut self, frame: &str) {
+        if let Some((id, r)) = reply(frame) {
+            self.automations.command_result(id, r.map(|_| ()));
+        }
+    }
+
     pub(super) fn send(&mut self, sid: SessionId, frame: &str) {
         if sid == AUTOMATIONS_SESSION {
-            // A command result that followed later.
-            if let Some((id, r)) = reply(frame) {
-                self.automations.command_result(id, r.map(|_| ()));
-            }
-            return;
+            return self.to_automations(frame);
         }
-        let taken = if self.outboxes.contains_key(&sid) {
-            push(&mut self.sinks, &mut self.outboxes, sid, frame.to_string())
-        } else {
-            self.sinks.get_mut(&sid).is_none_or(|sink| sink.send(frame))
-        };
-        if !taken {
-            self.drop_session(sid);
-        }
+        self.send_owned(sid, frame.to_string());
     }
 
     /// [`send`](Self::send) of a frame the caller no longer needs.
     pub(super) fn send_owned(&mut self, sid: SessionId, frame: String) {
         if sid == AUTOMATIONS_SESSION {
-            return self.send(sid, &frame);
+            return self.to_automations(&frame);
         }
-        if !push(&mut self.sinks, &mut self.outboxes, sid, frame) {
+        if !push(&mut self.sinks, &mut self.outboxes, &self.cfg, sid, frame) {
             self.drop_session(sid);
         }
     }
@@ -476,20 +513,59 @@ impl Runner {
             Frame::Text(t) => self.send_owned(sid, t),
             // While a load is told: once it is, so that the snapshot has
             // everything and nothing of it is told again.
-            Frame::Snapshot(snap) if self.engine.load_pending() && snap.subscription().is_some() => {
-                let id = snap.subscription().unwrap_or_default();
-                self.api.postpone(sid, id);
-                self.waiting.push((sid, id));
-            }
-            Frame::Snapshot(snap) => self.send_stream(sid, Stream::Snapshot(snap)),
+            // Or while another one is sent, or memory is short.
+            Frame::Snapshot(snap) => match snap.subscription() {
+                Some(id) if self.engine.load_pending() || !self.waiting.is_empty() || !self.may_snapshot(sid) => {
+                    self.api.postpone(sid, id);
+                    self.waiting.retain(|w| (w.sid, w.subscription) != (sid, id));
+                    self.waiting.push(Waiting { sid, subscription: id, since: Instant::now() });
+                }
+                _ => self.send_stream(sid, Stream::Snapshot(snap)),
+            },
         }
     }
 
-    /// The snapshots of the subscriptions made while a load was told.
+    /// Whether a snapshot to session `sid` may begin now: where memory is
+    /// tight ([`AppConfig::load_min_free`]) one client gets one at a time,
+    /// and with that much free. A client's own next one follows its first.
+    fn may_snapshot(&self, sid: SessionId) -> bool {
+        if self.cfg.load_min_free.is_none() || self.sinks.get(&sid).is_none_or(|s| s.pieces().is_none()) {
+            return true;
+        }
+        let sending = |o: &Outbox| o.items.iter().any(|i| matches!(i, Queued::Stream(s, _) if matches!(**s, Stream::Snapshot(_))));
+        if self.outboxes.get(&sid).is_some_and(sending) {
+            return true;
+        }
+        !self.outboxes.values().any(sending) && !self.low_memory()
+    }
+
+    /// What held clients missed, once they take it.
+    pub(super) fn catch_up(&mut self) {
+        let held: Vec<SessionId> = self.sinks.keys().copied().filter(|s| self.api.is_held(*s)).collect();
+        for sid in held {
+            loop {
+                let low = self.low_memory();
+                if self.outboxes.contains_key(&sid) || self.sinks.get(&sid).is_none_or(|s| is_slow(&**s, low)) {
+                    break;
+                }
+                let Some(frames) = self.api.owed(&mut self.engine, sid) else { break };
+                for f in frames {
+                    self.send_owned(sid, f);
+                }
+            }
+        }
+    }
+
+    /// The snapshots that waited, the first first.
     pub(super) fn begin_waiting(&mut self) {
-        for (sid, id) in std::mem::take(&mut self.waiting) {
-            if let Some(snap) = self.api.begin(&self.engine, sid, id) {
-                self.send_stream(sid, Stream::Snapshot(snap));
+        while let Some(w) = self.waiting.first() {
+            if w.since.elapsed() < SNAPSHOT_WAIT && !self.may_snapshot(w.sid) {
+                return;
+            }
+            let w = self.waiting.remove(0);
+            if let Some(snap) = self.api.begin(&self.engine, w.sid, w.subscription) {
+                info!("api: session {}: its snapshot begins after {} ms", w.sid, w.since.elapsed().as_millis());
+                self.send_stream(w.sid, Stream::Snapshot(snap));
             }
         }
     }
@@ -534,11 +610,12 @@ impl Runner {
             };
             let mut ok = true;
             while ok {
+                let low = low_memory(&self.cfg);
                 match out.items.front_mut() {
                     None => break,
                     Some(Queued::Frame(f)) => {
                         let backlog = sink.backlog();
-                        if backlog > 0 && (backlog > p.backlog || backlog + f.len() > p.held) {
+                        if backlog > 0 && (low || backlog > p.backlog || backlog + f.len() > p.held) {
                             break;
                         }
                         let Some(Queued::Frame(f)) = out.items.pop_front() else { unreachable!() };
@@ -546,7 +623,7 @@ impl Runner {
                         ok = sink.send_owned(f);
                     }
                     Some(Queued::Stream(stream, cost)) => {
-                        if sink.backlog() > p.backlog {
+                        if is_slow(&**sink, low) {
                             break;
                         }
                         let cost = *cost;

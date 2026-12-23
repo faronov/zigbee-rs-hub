@@ -41,36 +41,50 @@ impl Admin {
         self.platform.as_ref().ok_or_else(|| ApiError::new("unsupported", "no platform settings here"))
     }
 
-    pub(super) fn system(&self, ctx: &Ctx<'_>) -> J {
-        let mut v = self.platform.as_ref().map(|p| p.system()).unwrap_or_else(|| json!({}));
-        if let Some(o) = v.as_object_mut() {
-            o.insert("app".into(), (ctx.app_facts)());
-            let (mut store, ncp) = ctx.records.system(ctx.status);
-            remembered_state(&mut store, &ctx.records.stats(), ctx.store_state);
-            o.insert("store".into(), store);
-            o.insert("ncp".into(), ncp);
-            o.insert("time".into(), ctx.now_s.into());
-            o.insert("time_synced".into(), hub_devices::device::time_synced().into());
-            o.insert("boot_id".into(), format!("{:08x}", self.boot_id).into());
-            if let Some(c) = o.get_mut("crash").and_then(J::as_object_mut) {
+    /// `hub/system`, written member by member: a tree of it all took 20 KB
+    /// of an ESP32's heap, and clients ask for it every few seconds.
+    #[inline(never)]
+    pub(super) fn system(&self, ctx: &Ctx<'_>, id: u64) -> Result<String, ApiError> {
+        let mut w = Jw::result(id, 3 * 1024)?;
+        w.obj();
+        #[cfg(feature = "remote-radio")]
+        let mut radio = self.remote.as_ref().map(|l| crate::radio::status_json(&l.status()));
+        let mut put = |k: &str, mut v: J| {
+            if k == "crash"
+                && let Some(c) = v.as_object_mut()
+            {
                 let (records, unacked) = crash::counts(&**ctx.records);
                 c.insert("records".into(), records.into());
                 c.insert("unacked".into(), unacked.into());
             }
+            // The platform's own facts of the radio (the Linux daemon's
+            // setting and detection) keep theirs.
             #[cfg(feature = "remote-radio")]
-            if let Some(l) = &self.remote {
-                let link = crate::radio::status_json(&l.status());
-                match (o.get_mut("radio"), link) {
-                    // The platform's own facts of the radio (the Linux
-                    // daemon's setting and detection) keep theirs.
-                    (Some(J::Object(r)), J::Object(link)) => r.extend(link),
-                    (_, link) => {
-                        o.insert("radio".into(), link);
-                    }
-                }
+            if k == "radio"
+                && let (J::Object(r), Some(J::Object(link))) = (&mut v, &mut radio)
+            {
+                r.extend(std::mem::take(link));
+                radio = None;
             }
+            w.key(k).raw(&v.to_string());
+        };
+        if let Some(p) = &self.platform {
+            p.system_parts(&mut put);
         }
-        v
+        put("app", (ctx.app_facts)());
+        let (mut store, ncp) = ctx.records.system(ctx.status);
+        remembered_state(&mut store, &ctx.records.stats(), ctx.store_state);
+        put("store", store);
+        put("ncp", ncp);
+        put("time", ctx.now_s.into());
+        put("time_synced", hub_devices::device::time_synced().into());
+        put("boot_id", format!("{:08x}", self.boot_id).into());
+        #[cfg(feature = "remote-radio")]
+        if let Some(link) = radio {
+            w.key("radio").raw(&link.to_string());
+        }
+        w.end_obj();
+        w.finish()
     }
 
     /// The previous boot's crash from the platform into the host store

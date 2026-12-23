@@ -3198,7 +3198,13 @@ code feels familiar:
     clients are told as fast as they read; one that keeps the hub waiting
     for more than 4 s in all is closed. A subscription made meanwhile has
     its answer at once and its snapshot when that is done, with no events
-    before. Give a snapshot 15 s.
+    before. On a hub without PSRAM a snapshot also waits, for up to 8 s,
+    while another client's is sent or memory is short. Give a snapshot 15 s.
+    While a client takes less than comes (also behind its own snapshot), an
+    ESP hub does not send it every `entity_state` and `device_updated`: once
+    it has caught up it gets one for each entity and device that changed, as
+    they are then. What happened in between is not told; `entity_event` and
+    all other events are sent each.
   - A request is read only with room for it next to the client's requests
     the hub has not handled yet (`hub/system` `app.inbound`: `queued`
     bytes, `high_water`, `refused` frames). The ESP hubs close a client

@@ -1222,9 +1222,163 @@ fn automation_lists_are_sent_in_pieces() {
             }
             got.push(text.parse::<J>().unwrap());
         }
-        assert_eq!(got[0], call(&app, whole, &answers, i, json!({"type": ty})));
+        // The minute may have changed between the two.
+        let timeless = |mut v: J| {
+            v["result"].as_object_mut().map(|r| r.remove("local_time"));
+            v
+        };
+        assert_eq!(timeless(got[0].take()), timeless(call(&app, whole, &answers, i, json!({"type": ty}))));
         assert_eq!((&got[1]["id"], &got[1]["result"]["name"]), (&json!(9), &json!("Flur \u{2600}")));
     }
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// Where memory is short one client's snapshot goes at a time, above a
+/// floor of free memory; another client has its answer at once, waits
+/// without events or a close, and then gets all there is.
+#[test]
+fn snapshots_wait_for_their_turn_and_for_memory() {
+    let r = rig(Store::volatile());
+    let p = Arc::new(TestPlatform::default());
+    let app = App::start(
+        r.ncp.clone(),
+        AppConfig { platform: Some(p.clone()), load_min_free: Some(30_000), ..cfg() },
+    );
+    assert!(app.wait(T, |s| s.endpoint_registered && s.session_up));
+    let free = |n: usize| *p.heap.lock().unwrap() = Some((n, n));
+    free(50_000);
+    let connect = |busy: usize, held: usize| {
+        let (tx, rx) = mpsc::channel();
+        let busy = Arc::new(std::sync::atomic::AtomicUsize::new(busy));
+        let closed = Arc::new(AtomicBool::new(false));
+        let sid = app.connect(Box::new(PieceSink { tx, busy: busy.clone(), held, closed: closed.clone() })).unwrap();
+        app.text(sid, json!({"type": "auth", "token": "secret"}).to_string());
+        app.text(sid, json!({"id": 1, "type": "subscribe", "topics": ["devices", "groups"]}).to_string());
+        let next = move |ms: u64| rx.recv_timeout(Duration::from_millis(ms)).ok();
+        for what in ["auth_required", "auth_ok", "\"success\":true"] {
+            let f = next(5000).unwrap();
+            assert!(f.0.contains(what) && f.1.is_none(), "{f:?}");
+        }
+        (sid, next, busy, closed)
+    };
+    // The text of a snapshot in pieces, nothing else between them.
+    let snapshot = |next: &dyn Fn(u64) -> Option<(String, Option<(bool, bool)>)>| -> J {
+        let mut text = String::new();
+        loop {
+            let (piece, flags) = next(5000).unwrap();
+            let (first, last) = flags.unwrap_or_else(|| panic!("a frame: {piece}"));
+            assert_eq!(first, text.is_empty());
+            text += &piece;
+            if last {
+                break serde_json::from_str(&text).unwrap();
+            }
+        }
+    };
+    let names = |s: &J| s["event"]["groups"].as_array().unwrap().iter().map(|g| g["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (_, a, a_busy, _) = connect(1, 64 * 1024);
+    let (b_sid, b, _, b_closed) = connect(0, 200);
+    let (c_sid, c, ..) = connect(0, 200);
+    // More events than a client may have held: none of them is sent, and
+    // requests are answered.
+    let (d_sid, d) = session(&app);
+    for i in 1..=6 {
+        ok(&call(&app, d_sid, &d, i, json!({"type": "groups/create", "name": format!("Room {i}")})));
+    }
+    assert_eq!(b(200), None, "its turn has not come");
+    app.text(b_sid, json!({"id": 2, "type": "hub/info"}).to_string());
+    let answer: J = serde_json::from_str(&b(5000).unwrap().0).unwrap();
+    assert_eq!((&answer["id"], &answer["success"]), (&json!(2), &json!(true)));
+    app.disconnect(c_sid);
+    a_busy.store(0, Ordering::SeqCst);
+    assert_eq!(names(&snapshot(&a)), Vec::<String>::new());
+    assert_eq!(names(&snapshot(&b)).len(), 6, "all there is by then");
+    ok(&call(&app, d_sid, &d, 7, json!({"type": "groups/create", "name": "Attic"})));
+    assert!(b(5000).unwrap().0.contains("Attic"), "the events after it");
+    assert!(!b_closed.load(Ordering::SeqCst));
+    assert_eq!(c(100), None, "it was gone before its turn");
+    // Below the floor: until memory is free, or for SNAPSHOT_WAIT.
+    free(20_000);
+    let (_, e, ..) = connect(0, 200);
+    assert!(e(300).is_none());
+    free(40_000);
+    assert_eq!(names(&snapshot(&e)).len(), 7);
+    free(20_000);
+    let t = std::time::Instant::now();
+    let (_, f, ..) = connect(0, 200);
+    assert_eq!(names(&snapshot(&f)).len(), 7);
+    let waited = t.elapsed();
+    assert!(waited > Duration::from_millis(1900) && waited < Duration::from_secs(4), "{waited:?}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// A client that takes nothing for a while is not sent every report, which
+/// would close it: when it goes on, it is told how things are by then, once.
+/// Its requests are answered in turn. The others get every report.
+#[test]
+fn a_slow_client_is_told_how_things_are_once_it_takes_more() {
+    let r = rig(Store::volatile());
+    let app = App::start(r.ncp.clone(), cfg());
+    assert!(app.wait(T, |s| s.endpoint_registered && s.session_up));
+    let (sid, rx) = session(&app);
+    ok(&import(&app, sid, &rx, 1, "a1", vec![import_entry(0, "SIM-PLUG", 1)], json!({})));
+    ok(&call(&app, sid, &rx, 2, json!({"type": "subscribe", "topics": ["entities"]})));
+    let (tx, client) = mpsc::channel();
+    let busy = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let closed = Arc::new(AtomicBool::new(false));
+    let c = app.connect(Box::new(PieceSink { tx, busy: busy.clone(), held: 4000, closed: closed.clone() })).unwrap();
+    app.text(c, json!({"type": "auth", "token": "secret"}).to_string());
+    app.text(c, json!({"id": 1, "type": "subscribe", "topics": ["devices", "entities"]}).to_string());
+    let next = |ms: u64| client.recv_timeout(Duration::from_millis(ms)).ok();
+    while next(1500).is_some() {}
+    busy.store(1, Ordering::SeqCst);
+    let uid = "zb:00158d0001a2b3c4:1:switch";
+    let on = |f: &str| {
+        let v: J = f.parse().unwrap();
+        (v["event"]["topic"] == "entity_state" && v["event"]["uid"] == uid).then(|| v["event"]["state"] == true)
+    };
+    const N: u8 = 41;
+    for i in 0..N {
+        let ind = zigbee_zrhp::msg::data::EvtApsDataIndication {
+            dst_mode: 0x02,
+            dst: 0,
+            dst_ep: 1,
+            src_nwk: 0x2000,
+            src_ieee: Ieee::from_u64(DEV),
+            src_ep: 1,
+            profile: 0x0104,
+            cluster: 6,
+            flags: zigbee_zrhp::msg::data::indication_flags::SRC_IEEE_VALID,
+            lqi: 177,
+            rssi: -61,
+            last_hop_nwk: 0x2000,
+            aps_counter: i,
+            key_source: 0,
+            rx_time_ms: 5,
+            asdu: zigbee_zrhp::codec::Bytes16(&[0x18, i, 0x0A, 0x00, 0x00, 0x10, (i + 1) % 2]),
+        };
+        r.sim.inject_event(ids::EVT_APS_DATA_INDICATION, hub_ncp::driver::encode_body(&ind).unwrap());
+    }
+    let mut all = Vec::new();
+    while all.len() < usize::from(N) {
+        all.extend(on(&rx.recv_timeout(T).unwrap()));
+    }
+    assert!(all.iter().enumerate().all(|(i, x)| *x == (i % 2 == 0)), "{all:?}");
+    app.text(c, json!({"id": 7, "type": "hub/info"}).to_string());
+    assert!(next(200).is_none_or(|f| f.0.contains("\"id\":7")), "more than it can take");
+    assert!(!closed.load(Ordering::SeqCst));
+    busy.store(0, Ordering::SeqCst);
+    let mut got = Vec::new();
+    while let Some((f, _)) = next(1500) {
+        got.push(f);
+    }
+    assert_eq!(got.iter().filter_map(|f| on(f)).collect::<Vec<_>>(), [true], "{got:?}");
+    let uids: Vec<J> = got.iter().map(|f| f.parse::<J>().unwrap()["event"]["uid"].clone()).filter(|u| !u.is_null()).collect();
+    assert!(uids.iter().all(|u| uids.iter().filter(|x| *x == u).count() == 1), "{uids:?}");
+    assert!(!closed.load(Ordering::SeqCst));
     stop(&app);
     r.ncp.shutdown();
     r.sim.stop();

@@ -127,9 +127,10 @@ pub struct Resources {
     pub ws_min_free: Option<usize>,
     /// Internal heap free for clients to be told more of what was loaded
     /// together (an import, an adoption): with less the hub waits for the
-    /// network to take what it has, some seconds at most. A device that
-    /// shows new attributes is resolved again with as much. `None`: always,
-    /// and at once.
+    /// network to take what it has, some seconds at most. Nor is anything
+    /// queued behind what a client has not taken, a snapshot begun, or a
+    /// device that shows new attributes resolved again. `None`: always, and
+    /// at once, several clients' snapshots together.
     pub load_min_free: Option<usize>,
     /// Images without PSRAM, on a board with Ethernet: the internal heap
     /// the Wi-Fi station needs free to start while Ethernet has no

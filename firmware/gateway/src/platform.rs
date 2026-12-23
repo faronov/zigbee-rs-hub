@@ -60,65 +60,47 @@ fn reboot_soon(why: &'static str) -> Result<(), String> {
 }
 
 impl hub_app::Platform for Gateway {
-    fn system(&self) -> J {
+    fn system_parts(&self, put: &mut dyn FnMut(&str, J)) {
         let r = zrh_espapp::resources::get();
         let desc = unsafe { &*sys::esp_app_get_description() };
         let version = unsafe { std::ffi::CStr::from_ptr(desc.version.as_ptr()) }.to_string_lossy().into_owned();
-        let mut v = json!({
-            "version": version,
-            "board": board().name,
-            "uptime_s": logs::uptime_s(),
-            "heap": logs::heap_json(),
-            "wifi": net::wifi_info(),
-            "ethernet": net::eth_info(),
-            "reset_reason": unsafe { sys::esp_reset_reason() },
-            "crash": zrh_espapp::cpanic::system_json(),
-            "build": {"features": features(), "psram": PSRAM},
-            "memory_mode": r.memory_mode(),
-            "limits": {
-                "http_sockets": r.http_sockets,
-                "ws_client_bytes": r.ws_client_bytes,
-                "ws_total_bytes": r.ws_total_bytes,
-                "ota_streams": r.ota_streams,
-            },
+        put("version", version.into());
+        put("board", board().name.into());
+        put("uptime_s", json!(logs::uptime_s()));
+        put("heap", logs::heap_json());
+        put("wifi", json!(net::wifi_info()));
+        put("ethernet", json!(net::eth_info()));
+        put("reset_reason", json!(unsafe { sys::esp_reset_reason() }));
+        put("crash", zrh_espapp::cpanic::system_json());
+        put("build", json!({"features": features(), "psram": PSRAM}));
+        put("memory_mode", json!(r.memory_mode()));
+        let mut limits = json!({
+            "http_sockets": r.http_sockets,
+            "ws_client_bytes": r.ws_client_bytes,
+            "ws_total_bytes": r.ws_total_bytes,
+            "ota_streams": r.ota_streams,
         });
-        #[cfg(feature = "files")]
-        {
-            v["storage"] = crate::files::status_json();
-        }
-        #[cfg(feature = "hubdata")]
-        {
-            v["storage"] = crate::hubdata::status_json();
-        }
-        #[cfg(feature = "self-update")]
-        {
-            v["firmware"] = crate::update::status();
-        }
-        #[cfg(feature = "safeboot")]
-        {
-            v["firmware"] = if crate::safeboot::present() { crate::safeboot::status() } else { crate::safeboot::usb_only() };
-        }
-        #[cfg(feature = "ezsp")]
-        {
-            v["ncp_update"] = crate::ncp::status_json();
-        }
-        #[cfg(feature = "ti-bsl")]
-        {
-            v["ncp_bsl"] = crate::bsl::status_json();
-        }
-        #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
-        {
-            v["ncp_update"] = crate::tiflash::status_json();
-        }
-        #[cfg(feature = "gecko-stream")]
-        {
-            v["ncp_update"] = crate::geckoflash::status_json();
-        }
-        v["network_mode"] = net::mode().into();
         if let Some(m) = r.max_devices {
-            v["limits"]["max_devices"] = m.into();
+            limits["max_devices"] = m.into();
         }
-        v
+        put("limits", limits);
+        #[cfg(feature = "files")]
+        put("storage", crate::files::status_json());
+        #[cfg(feature = "hubdata")]
+        put("storage", crate::hubdata::status_json());
+        #[cfg(feature = "self-update")]
+        put("firmware", crate::update::status());
+        #[cfg(feature = "safeboot")]
+        put("firmware", if crate::safeboot::present() { crate::safeboot::status() } else { crate::safeboot::usb_only() });
+        #[cfg(feature = "ezsp")]
+        put("ncp_update", crate::ncp::status_json());
+        #[cfg(feature = "ti-bsl")]
+        put("ncp_bsl", crate::bsl::status_json());
+        #[cfg(all(feature = "ti-bsl", not(feature = "ezsp")))]
+        put("ncp_update", crate::tiflash::status_json());
+        #[cfg(feature = "gecko-stream")]
+        put("ncp_update", crate::geckoflash::status_json());
+        put("network_mode", net::mode().into());
     }
     fn heap(&self) -> Option<(usize, usize)> {
         Some(logs::dram_heap())
