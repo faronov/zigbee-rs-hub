@@ -1175,7 +1175,10 @@ fn admin_mutations_are_bound_to_their_session() {
         thread::sleep(Duration::from_millis(5));
     };
     let changed = hub_coord::session_changed();
-    assert_eq!(rig.admin.leave_reset_in(old, false), Err(changed.clone()));
+    assert_eq!(
+        rig.admin.leave_reset_in(old, false, None),
+        Err(changed.clone())
+    );
     assert_eq!(
         rig.admin.form_in(old, FormParams::default()).map(|_| ()),
         Err(changed)
@@ -1183,7 +1186,39 @@ fn admin_mutations_are_bound_to_their_session() {
     let cmds = rig.sim.ncp(|n| n.commands().to_vec());
     assert!(!cmds.contains(&ty::ERASE_PERSISTENT_DATA), "{cmds:04X?}");
     assert!(rig.sim.ncp(|n| n.network().is_some()), "nothing was erased");
-    rig.admin.leave_reset_in(new, false).unwrap();
+    rig.admin.leave_reset_in(new, false, None).unwrap();
+    assert!(rig.sim.ncp(|n| n.network().is_none()));
+    rig.finish();
+}
+
+/// A network reset decided on another network than the radio's (it came
+/// up, went down or changed since, also while the job waited) is refused
+/// by the worker right before the erase.
+#[test]
+fn a_leave_decided_on_another_network_is_refused() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    let st = rig.coord().status();
+    assert_eq!(st.network_state, NetState::Up);
+    let epoch = st.epoch.unwrap();
+    let seen = hub_coord::Expected::of(&st);
+    let down = hub_coord::Expected {
+        state: NetState::FormedDown,
+        ..seen
+    };
+    let other = hub_coord::Expected {
+        network: seen.network.map(|(e, p, c)| (e, p ^ 1, c)),
+        ..seen
+    };
+    for e in [down, other] {
+        let r = rig.admin.leave_reset_in(epoch, false, Some(e));
+        assert!(
+            r.as_ref().is_err_and(hub_coord::is_network_changed),
+            "{r:?}"
+        );
+    }
+    assert!(rig.sim.ncp(|n| n.network().is_some()), "nothing was erased");
+    rig.admin.leave_reset_in(epoch, false, Some(seen)).unwrap();
     assert!(rig.sim.ncp(|n| n.network().is_none()));
     rig.finish();
 }

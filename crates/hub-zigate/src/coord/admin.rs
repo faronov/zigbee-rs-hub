@@ -18,7 +18,8 @@ use super::worker::{Msg, Shared};
 #[derive(Debug, Clone)]
 pub(crate) enum Op {
     Form(FormParams),
-    LeaveReset,
+    /// With the network the caller decided on ([`hub_coord::Expected`]).
+    LeaveReset(Option<hub_coord::Expected>),
     EnergyScan {
         mask: u32,
         exp: u8,
@@ -96,7 +97,7 @@ impl Job {
     pub(crate) fn fail(self, e: CoordError) {
         let a = match self.op {
             Op::Form(_) => Answer::Form(Err(e)),
-            Op::LeaveReset => Answer::Unit(Err(e)),
+            Op::LeaveReset(_) => Answer::Unit(Err(e)),
             Op::EnergyScan { .. } => Answer::Energy(Err(e)),
             Op::Tables { routes } => Answer::Tables(TablesRead {
                 neighbors: Err(e.clone()),
@@ -162,8 +163,13 @@ impl NetworkAdmin for ZigateAdmin {
         }
     }
 
-    fn leave_reset_in(&self, epoch: u32, _announce: bool) -> Result<(), CoordError> {
-        match self.run_in(Op::LeaveReset, Some(epoch)) {
+    fn leave_reset_in(
+        &self,
+        epoch: u32,
+        _announce: bool,
+        expect: Option<hub_coord::Expected>,
+    ) -> Result<(), CoordError> {
+        match self.run_in(Op::LeaveReset(expect), Some(epoch)) {
             Some(Answer::Unit(r)) => r,
             _ => stopped(),
         }
@@ -182,7 +188,7 @@ impl NetworkAdmin for ZigateAdmin {
     /// `0x0012` erases the radio's persistent data and restarts it; no NWK
     /// leave is announced (`announce` has no effect).
     fn leave_reset(&self, _announce: bool) -> Result<(), CoordError> {
-        match self.run(Op::LeaveReset) {
+        match self.run(Op::LeaveReset(None)) {
             Some(Answer::Unit(r)) => r,
             _ => stopped(),
         }

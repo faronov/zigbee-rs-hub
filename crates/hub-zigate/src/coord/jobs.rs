@@ -61,9 +61,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 let r = self.form(p);
                 slot.answer(Answer::Form(r));
             }
-            Op::LeaveReset => {
+            Op::LeaveReset(expect) => {
                 self.wd_hold = Some("network reset");
-                let r = self.leave_reset();
+                // The network the caller decided on, still the worker's:
+                // one that came up or changed since is not erased.
+                let now = hub_coord::Expected::from_parts(self.net, self.network.as_ref());
+                let r = expect
+                    .map_or(Ok(()), |e| e.check(now))
+                    .and_then(|()| self.leave_reset());
                 slot.answer(Answer::Unit(r));
             }
             Op::EnergyScan { mask, exp } => {
