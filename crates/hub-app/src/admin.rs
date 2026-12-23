@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hub_coord::{
-    BackendKind, Beacon, Capabilities, CoordError, CoordStatus, Diagnostics, EnergyChannel, Expected, FormParams, Kind, NetState, NetworkAdmin,
+    BackendKind, Beacon, Capabilities, CoordError, CoordStatus, Diagnostics, EnergyChannel, Expected, FormParams, Kind, Made, NetState, NetworkAdmin,
     NetworkOwnership, OwnershipModel, RegistryState, RestoreOptions, SessionState,
 };
 use hub_devices::api::{ApiServer, SessionId};

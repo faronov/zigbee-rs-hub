@@ -2024,7 +2024,7 @@ fn a_same_cookie_reboot_is_another_session_for_bound_calls() {
     assert_eq!(hub.leave_reset_in(false, Some(generation)).unwrap_err(), Error::SessionChanged);
     let stream = hub.backup_export(true).unwrap();
     assert_eq!(
-        hub.backup_restore_in(&stream, crate::lifecycle::RestoreOptions::default(), Some(generation)).unwrap_err(),
+        hub.backup_restore_in(&stream, crate::lifecycle::RestoreOptions::default(), Some(generation), None).unwrap_err(),
         Error::SessionChanged
     );
     assert!(hub.store_state().network.is_some(), "nothing was erased");

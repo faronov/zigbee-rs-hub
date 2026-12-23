@@ -841,16 +841,55 @@ fn a_restore_is_bound_to_its_session() {
     let new = a.next_up();
     assert_ne!(old, new);
     let changed = hub_coord::session_changed();
+    let seen = hub_coord::Expected::of(&a.coord().status());
     let r = a
         .admin
-        .backup_restore_in(old, blob(&items), margins(10_000));
+        .backup_restore_in(old, seen, blob(&items), margins(10_000));
     assert_eq!(r.map(|_| ()), Err(changed));
     assert!(!a.commands().contains(&id::LEAVE_NETWORK));
     assert!(a.sim.ncp(|n| n.network_up()), "nothing was erased");
-    assert_eq!(a.admin.leave_reset_in(new, false, None), Ok(new));
-    a.admin
-        .backup_restore_in(new, blob(&items), margins(10_000))
+    // The leave reports the radio it left (same session, no network): the
+    // restore that follows must find exactly that.
+    let left = a.admin.leave_reset_in(new, false, Some(seen)).unwrap();
+    assert_eq!(left.generation, new);
+    assert_eq!(left.network.network, None);
+    let restored = a
+        .admin
+        .backup_restore_in(new, left.network, blob(&items), margins(10_000))
         .unwrap();
+    // What the restore made, as the backend reports it: the backup's
+    // network on this coordinator, up.
+    let made = restored.made.expect("the restore reports what it made");
+    assert_eq!(made.network.state, NetState::Up);
+    assert!(made.is(a.admin.admin_generation(), &a.coord().status()));
+    a.finish();
+}
+
+/// A restore finds the radio as it was decided on: a network that came up
+/// on the blank radio since (a formation by another client) refuses it
+/// before anything changes.
+#[test]
+fn a_restore_refuses_a_radio_that_is_not_the_expected_one() {
+    let mut a = Rig::new(source(13));
+    let epoch = a.next_up();
+    let items = export(&mut a, true);
+    let left = a.admin.leave_reset_in(epoch, false, None).unwrap();
+    // The blank radio gets a network meanwhile.
+    a.admin
+        .form_in(left.generation, hub_coord::FormParams::default())
+        .unwrap();
+    let before = a.commands().len();
+    let r = a
+        .admin
+        .backup_restore_in(left.generation, left.network, blob(&items), margins(10_000));
+    assert!(
+        r.as_ref().is_err_and(hub_coord::is_network_changed),
+        "{r:?}"
+    );
+    assert!(
+        !a.commands()[before..].contains(&id::CLEAR_KEY_TABLE),
+        "the restore changed the radio"
+    );
     a.finish();
 }
 

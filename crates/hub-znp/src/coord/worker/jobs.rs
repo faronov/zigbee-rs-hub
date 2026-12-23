@@ -78,7 +78,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// holds ([`hub_coord::Expected`]): compared after the UART was read
     /// and every indication that came (during the job's reads too) was
     /// applied, right before the mutation.
-    fn expected(&mut self, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+    pub(super) fn expected(
+        &mut self,
+        expect: Option<hub_coord::Expected>,
+    ) -> Result<(), CoordError> {
         let Some(e) = expect else { return Ok(()) };
         self.keep_link();
         self.dispatch(true);
@@ -97,6 +100,20 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             ieee,
             self.rev,
         ))
+    }
+
+    /// The radio as a mutation of this worker left it ([`hub_coord::Made`]).
+    pub(super) fn made(&self) -> hub_coord::Made {
+        let ieee = self.info.as_ref().and_then(|i| i.ieee);
+        hub_coord::Made {
+            generation: self.epoch,
+            network: hub_coord::Expected::from_parts(
+                self.net,
+                self.network.as_ref(),
+                ieee,
+                self.rev,
+            ),
+        }
     }
 
     pub(super) fn admin(&mut self, job: Job) {
@@ -215,9 +232,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.dispatch(true);
                 r
             }
-            Op::Restore(plan, o) => {
+            Op::Restore(plan, o, expect) => {
                 self.codes.clear();
-                return self.restore_start(plan, o, slot);
+                return self.restore_start(plan, o, expect, slot);
             }
             Op::InstallCodeAdd { ieee, key, ttl } => {
                 Answer::Unit(self.install_code_add(ieee, key, ttl))
@@ -309,11 +326,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         match p {
             Pending::Form(params, slot, _) => {
                 let r = self.form_finish(params);
-                slot.answer(Answer::Form(r));
+                slot.answer(Answer::Form(r.map(|n| (n, self.made()))));
             }
             Pending::Leave(slot, _) => {
                 let r = if self.ownership == NetworkOwnership::NoNetwork {
-                    Ok(self.epoch)
+                    Ok(self.made())
                 } else {
                     Err(CoordError::described(
                         CoordError::DeliveryUnknown,
@@ -323,7 +340,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 slot.answer(Answer::Left(r));
             }
             Pending::Restore(r, slot, _) => {
-                let r = self.restore_finish(*r);
+                let r = self.restore_finish(*r).map(|mut rep| {
+                    rep.made = Some(self.made());
+                    rep
+                });
                 slot.answer(Answer::Restore(r));
             }
         }
@@ -598,7 +618,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         // Every read first: the items' lengths too.
         let lens = match self.clear_nv_lengths() {
             Ok(l) => l,
-            Err(e) => return slot.answer(Answer::Unit(Err(self.admin_error(e)))),
+            Err(e) => return slot.answer(Answer::Left(Err(self.admin_error(e)))),
         };
         if let Err(e) = self.expected(expect) {
             return slot.answer(Answer::Left(Err(e)));
