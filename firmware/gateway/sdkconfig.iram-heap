@@ -9,6 +9,10 @@
 # second core's cache (32 KiB of IRAM) becomes heap too.
 CONFIG_FREERTOS_UNICORE=y
 CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY=y
+# One core would also make 8 KiB of RTC memory heap that counts as DRAM but
+# takes no DMA: the admission checks would count it, and a stack there would
+# be cut short in a crash report (tools/release-images.py checks it is off).
+CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n
 
 # Code out of IRAM: Wi-Fi's fast paths and the ring buffers run from flash
 # (as firmware/hub). FreeRTOS and the heap stay in IRAM (15 KB): in flash

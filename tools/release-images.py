@@ -922,6 +922,11 @@ def check_lite_sdkconfig(text: str) -> None:
                  "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set"):
         if want not in lines:
             raise ReleaseError(f"the lite build's sdkconfig lacks {want}")
+    # The IRAM heap (firmware/gateway/sdkconfig.iram-heap): one core, and no RTC memory among the DRAM.
+    if "CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY=y" in lines:
+        for want in ("CONFIG_FREERTOS_UNICORE=y", "# CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set"):
+            if want not in lines:
+                raise ReleaseError(f"an IRAM heap's sdkconfig lacks {want}")
 
 
 def lite_bootloader(target: str | None = None) -> Path:

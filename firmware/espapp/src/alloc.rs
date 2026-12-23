@@ -162,17 +162,19 @@ unsafe fn internal_realloc(ptr: *mut u8, _: Layout, new_size: usize) -> *mut u8 
 #[cfg(all(not(esp_idf_spiram), esp_idf_esp32_iram_as_8bit_accessible_memory))]
 unsafe fn internal_alloc(layout: Layout) -> *mut u8 {
     use crate::iram;
-    use hub_core::iram_heap::{Pool, place};
+    use hub_core::iram_heap::place;
     let take = |pool| core::ptr::NonNull::new(unsafe { caps_alloc(layout, iram::caps(pool)) });
-    match place(layout.align(), layout.size(), take) {
-        Some((p, pool)) => {
-            if pool == Pool::Dram && Pool::preferred(layout.align(), layout.size()) == Pool::Iram {
-                iram::missed(layout.size());
-            }
-            p.as_ptr()
-        }
-        None => core::ptr::null_mut(),
+    place(layout.align(), layout.size(), take).map_or(core::ptr::null_mut(), |(p, pool)| placed(p, pool, layout.align(), layout.size()))
+}
+
+/// The block, counted when it prefers IRAM and is in DRAM.
+#[cfg(all(not(esp_idf_spiram), esp_idf_esp32_iram_as_8bit_accessible_memory))]
+fn placed(p: core::ptr::NonNull<u8>, pool: hub_core::iram_heap::Pool, align: usize, size: usize) -> *mut u8 {
+    use hub_core::iram_heap::Pool;
+    if pool == Pool::Dram && Pool::preferred(align, size) == Pool::Iram {
+        crate::iram::missed(size);
     }
+    p.as_ptr()
 }
 
 #[cfg(all(not(esp_idf_spiram), esp_idf_esp32_iram_as_8bit_accessible_memory))]
@@ -187,7 +189,7 @@ unsafe fn internal_realloc(ptr: *mut u8, layout: Layout, new_size: usize) -> *mu
         sys::heap_caps_free(ptr.cast::<c_void>());
         Some(p)
     };
-    hub_core::iram_heap::resize(here, layout.align(), new_size, stay, take).map_or(core::ptr::null_mut(), NonNull::as_ptr)
+    hub_core::iram_heap::resize(here, layout.align(), new_size, stay, take).map_or(core::ptr::null_mut(), |(p, pool)| placed(p, pool, layout.align(), new_size))
 }
 
 unsafe impl GlobalAlloc for PreferPsram {

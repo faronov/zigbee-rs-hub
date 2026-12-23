@@ -284,6 +284,17 @@ class LiteImageTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
                 release_images.check_lite_sdkconfig(bad)
 
+    def test_sdkconfig_of_an_iram_heap_has_one_core_and_no_rtc_heap(self):
+        good = ('CONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE="4MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n'
+                "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set\nCONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY=y\nCONFIG_FREERTOS_UNICORE=y\n"
+                "# CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set\n")
+        release_images.check_lite_sdkconfig(good)
+        # ESP-IDF's default with one core: 8 KiB of RTC memory counted as DRAM.
+        for bad in (good.replace("# CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set", "CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=y"),
+                    good.replace("CONFIG_FREERTOS_UNICORE=y", "# CONFIG_FREERTOS_UNICORE is not set")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(release_images.ReleaseError, "IRAM heap"):
+                release_images.check_lite_sdkconfig(bad)
+
     def test_entries_list_the_shared_parts_and_install_with_an_erase(self):
         parts = release_images.partitions(release_images.ROOT / release_images.LITE_CSV)
         app_off, slot = parts[release_images.LITE_APP_PARTITION]

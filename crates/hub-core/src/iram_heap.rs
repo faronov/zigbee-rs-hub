@@ -46,12 +46,11 @@ pub fn place<T>(align: usize, size: usize, mut take: impl FnMut(Pool) -> Option<
 /// A block of `here` resized: it stays in its heap while its new size
 /// prefers it, else it moves; whichever fails, the other way is tried
 /// (`stay` resizes in the block's heap, `take` moves it to another one).
-pub fn resize<T>(here: Pool, align: usize, size: usize, stay: impl FnOnce() -> Option<T>, take: impl FnOnce(Pool) -> Option<T>) -> Option<T> {
-    if Pool::preferred(align, size) == here {
-        stay().or_else(|| take(here.other()))
-    } else {
-        take(here.other()).or_else(stay)
-    }
+/// With the heap it is in then.
+pub fn resize<T>(here: Pool, align: usize, size: usize, stay: impl FnOnce() -> Option<T>, take: impl FnOnce(Pool) -> Option<T>) -> Option<(T, Pool)> {
+    let stay = || stay().map(|b| (b, here));
+    let take = || take(here.other()).map(|b| (b, here.other()));
+    if Pool::preferred(align, size) == here { stay().or_else(take) } else { take().or_else(stay) }
 }
 
 #[cfg(test)]
@@ -84,7 +83,7 @@ mod tests {
     #[test]
     fn a_resized_block_moves_only_when_it_outgrows_its_heap_or_it_is_full() {
         let grow = |here, align, size, left: [usize; 2]| {
-            resize(here, align, size, || (left[here as usize] >= size).then_some(("stays", here)), |p| from(left, size)(p).map(|p| ("moves", p)))
+            resize(here, align, size, || (left[here as usize] >= size).then_some("stays"), |p| from(left, size)(p).map(|_| "moves"))
         };
         let big = IRAM_BLOCK_MAX * 2;
         assert_eq!(grow(Pool::Iram, 4, 80, [100, 100]), Some(("stays", Pool::Iram)));

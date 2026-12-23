@@ -4,9 +4,9 @@
 //!
 //! The IRAM no code uses and the second core's cache are heap with
 //! `MALLOC_CAP_IRAM_8BIT` and neither `MALLOC_CAP_DEFAULT`, `_8BIT` nor
-//! `_DMA`: C code, drivers, DMA buffers and thread stacks never get it, and
-//! what counts DRAM (`logs::DRAM_CAPS`, the admission checks) does not see
-//! it. [`crate::alloc`] places blocks by `hub_core::iram_heap`.
+//! `_DMA`: `malloc`, drivers' and DMA buffers and thread stacks never get it
+//! (the two C allocations that can: docs/iram-heap.md), and what counts DRAM
+//! (`logs::DRAM_CAPS`, the admission checks) does not see it. [`crate::alloc`] places blocks by `hub_core::iram_heap`.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -18,7 +18,8 @@ pub const CAPS: u32 = sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_IRAM_8BIT;
 /// Where the heap can be: the second core's cache and SRAM0's IRAM.
 const ADDRESSES: core::ops::Range<usize> = 0x4007_8000..0x400A_0000;
 
-/// Blocks that prefer IRAM and went to DRAM since boot, and their bytes.
+/// Blocks that prefer IRAM and DRAM took since boot (new, or resized there),
+/// and their bytes.
 static TO_DRAM: AtomicUsize = AtomicUsize::new(0);
 static TO_DRAM_BYTES: AtomicUsize = AtomicUsize::new(0);
 
@@ -47,7 +48,8 @@ pub struct Stats {
     pub free: usize,
     pub min_free: usize,
     pub largest_block: usize,
-    /// Blocks that prefer it and went to DRAM since boot, and their bytes.
+    /// Blocks that prefer it and DRAM took since boot (new, or resized
+    /// there: a growing one counts each time), and their bytes.
     pub to_dram: (usize, usize),
 }
 
