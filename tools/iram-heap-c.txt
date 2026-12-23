@@ -1,21 +1,47 @@
-# C functions that use S32C1I or the FPU's loads and stores in an image with
-# the IRAM heap, and why none of it is on Rust's memory (tools/check-iram-heap.py,
-# docs/iram-heap.md). `<kind> <function>...`; one that is not listed fails the
-# CI, one listed that has none left too. A new line needs its reason: whose
-# memory does the function work on, and can a Rust pointer get there?
+# What tools/check-iram-heap.py finds outside Rust in an image with the IRAM
+# heap, reviewed (docs/iram-heap.md). One that is not listed, another number
+# than listed and one that has none left fail the CI.
+#
+#   <kind> <function> <how many>   S32C1I, L32AI, S32RI, the FPU's or MAC16
+#       loads and stores. A new line, or another number, needs its reason:
+#       whose memory does each work on, and can a Rust pointer get there?
+#   slots <function> <offset> <stride> <count>   code that a computed jump of
+#       an assembly function reaches (`addx8 a5, a4, a5; jx a5`).
+#   gap <function> <bytes>   code behind that function that nothing reaches.
 
 # wpa_supplicant's event loop (ESP-IDF's port/eloop.c): its static state and
 # the timeouts it allocates itself (C heap: DRAM).
-s32c1i eloop_lifecycle_lock eloop_timeout_put
+s32c1i eloop_lifecycle_lock 1
+s32c1i eloop_timeout_put 1
+s32c1i eloop_run 2
+s32c1i eloop_destroy 1
 
-# The Ethernet driver's own object (esp_eth.c: allocated by it from
-# MALLOC_CAP_DEFAULT; its state and reference count).
-s32c1i esp_eth_decrease_reference esp_eth_driver_uninstall esp_eth_increase_reference esp_eth_start esp_eth_stop
+# The Ethernet driver's own object (esp_eth.c: allocated by it with
+# MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, DRAM; its state, link and references).
+s32c1i esp_eth_driver_uninstall 2
+s32c1i esp_eth_start 1
+s32c1i esp_eth_stop 2
+s32c1i esp_eth_increase_reference 1
+s32c1i esp_eth_decrease_reference 1
 
 # Called on: the SHA engine's static owner (mbedtls port), the IPC's static
 # slots, FreeRTOS spinlocks (none on one core) and pthread_once's control,
 # which its caller supplies: the check refuses a Rust function that calls it.
-s32c1i esp_cpu_compare_and_set
+s32c1i esp_cpu_compare_and_set 1
 
 # The PHY library's and the APLL's frequency arithmetic: locals and statics.
-fpu ram_rfpll_set_freq rtc_clk_apll_coeff_calc
+fpu ram_rfpll_set_freq 1
+fpu rtc_clk_apll_coeff_calc 1
+
+# FreeRTOS saves and restores the 16 FPU registers in the save area at the
+# end of the stack of the task that used them. Stacks are DRAM.
+fpu _xt_coproc_exc 32
+
+# ESP-IDF's emulation itself: the store's register (a7..a15, a8..a15), the
+# load's (a5..a15). Its a2 and jump bases: xtensa_loadstore_handler.S.
+slots LoadStoreErrorHandler 0x16c 8 9
+slots AlignmentErrorHandler 0x19c 8 8
+slots AlignmentErrorHandler 0x1dc 16 11
+
+# libstdc++'s catch block of `new (nothrow)`: the image has no C++ exceptions.
+gap _ZnajRKSt9nothrow_t 16

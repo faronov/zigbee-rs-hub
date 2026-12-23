@@ -17,12 +17,14 @@ step_s32c1i_flag() {
 }
 
 # Nothing in the linked image corrupts data in IRAM (docs/iram-heap.md), and the scan for it works:
-# it finds S32C1I and the FPU in Rust built without the flags.
+# it finds S32C1I and the FPU in each function of the control, Rust built without the flags. And the
+# one Rust function that runs with the flash caches off is in IRAM and calls and loads nothing.
 iram_heap() {
   od="$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)"
   tools/check-iram-heap.py "$od" target/xtensa-esp32-espidf/release/zrh-gw03
   cargo +"$ESP_TOOLCHAIN" rustc -q --release -Zbuild-std=core --target xtensa-esp32-none-elf --manifest-path tools/s32c1i-control/Cargo.toml --target-dir target/s32c1i-control -- --emit=obj -Zfunction-sections=no
   tools/check-iram-heap.py --control "$od" target/s32c1i-control/xtensa-esp32-none-elf/release/deps/s32c1i_control-*.o
+  tools/check-iram-fn.py "$od" target/xtensa-esp32-espidf/release/zrh-gw03 'zrh_gateway::lines::write_with_flash_idle'
 }
 
 step_build() {
