@@ -70,8 +70,8 @@ impl fmt::Display for GpdId {
     }
 }
 
-/// `R_GP_SINK` record.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// `R_GP_SINK` record. Its `Debug` hides the key.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GpSinkRecord {
     /// GPD.
     pub gpd_id: GpdId,
@@ -95,6 +95,24 @@ pub struct GpSinkRecord {
     pub frame_counter: u32,
     /// Groupcast radius.
     pub groupcast_radius: u8,
+}
+
+impl fmt::Debug for GpSinkRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GpSinkRecord")
+            .field("gpd_id", &self.gpd_id)
+            .field("device_id", &self.device_id)
+            .field("communication_mode", &self.communication_mode)
+            .field("group", &self.group)
+            .field("assigned_alias", &self.assigned_alias)
+            .field("flags", &self.flags)
+            .field("security_level", &self.security_level)
+            .field("key_type", &self.key_type)
+            .field("has_key", &self.key.is_some())
+            .field("frame_counter", &self.frame_counter)
+            .field("groupcast_radius", &self.groupcast_radius)
+            .finish()
+    }
 }
 
 /// `EVT_GP_FRAME.result` values.
@@ -263,8 +281,8 @@ pub mod pairing_actions {
     pub const SEND_GP_PAIRING: u8 = 0x08;
 }
 
-/// `GP_PAIRING_CONFIGURATION` (0x0A08).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// `GP_PAIRING_CONFIGURATION` (0x0A08). Its `Debug` hides the key.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PairingConfiguration {
     /// Target NWK.
     pub dst: u16,
@@ -308,6 +326,20 @@ pub struct PairingConfiguration {
     pub server_clusters: Vec<u16>,
     /// Client clusters.
     pub client_clusters: Vec<u16>,
+}
+
+impl fmt::Debug for PairingConfiguration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PairingConfiguration")
+            .field("dst", &self.dst)
+            .field("actions", &self.actions)
+            .field("gpd_id", &self.gpd_id)
+            .field("communication_mode", &self.communication_mode)
+            .field("groups", &self.groups)
+            .field("security_level", &self.security_level)
+            .field("frame_counter", &self.frame_counter)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `GP_PAIRING_CONFIGURATION.flags`.

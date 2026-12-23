@@ -1029,12 +1029,13 @@ GPD не опрашиваются; доступность только пасс�
 у выключателей доступности нет.
 
 ### 13.7 Ввод в эксплуатацию (WebSocket)
-<!-- source: #137-commissioning-ux-websocket sha256:097d31aca103 -->
+<!-- source: #137-commissioning-ux-websocket sha256:f7473cd4144f -->
 
 `gp/commissioning/open` (до 600 с, с прокси, выход после первого
 сопряжения), `gp/commissioning/close`, `gp/commissioning/status`, события
 `gp/commissioning`, `gp/pending`, `gp/commissioned`, `gp/failed`;
-`gp/devices/list|remove`, `gp/config`.
+`gp/devices/list|remove`, `gp/config`. Ключ GPD API не возвращает: `sink.has_key`
+показывает, известен ли он хабу.
 
 ### 13.8 Привязки GP (D23)
 <!-- source: #138-gp-bindings-d23 sha256:9fe566319d83 -->

@@ -1121,7 +1121,14 @@ impl ApiServer {
                     if let Some(g) = &d.gp {
                         r["security_level"] = g.security_level.into();
                         r["frame_counter"] = g.frame_counter.into();
-                        r["sink"] = serde_json::to_value(&g.sink).unwrap_or_default();
+                        // The record without the GPD's key: with it anyone
+                        // could send as this device.
+                        let mut sink = serde_json::to_value(&g.sink).unwrap_or_default();
+                        if let (Some(o), Some(s)) = (sink.as_object_mut(), &g.sink) {
+                            o.remove("key");
+                            o.insert("has_key".into(), s.key.is_some().into());
+                        }
+                        r["sink"] = sink;
                     }
                     r
                 })
