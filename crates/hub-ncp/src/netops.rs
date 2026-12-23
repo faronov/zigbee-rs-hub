@@ -393,14 +393,18 @@ impl Hub {
     /// adopt it into the store. The NCP's previous network, if any, is
     /// replaced at commit; the caller confirms that with the operator.
     pub fn backup_restore(&self, stream: &[u8], opts: RestoreOptions) -> Result<RestoreReport, Error> {
-        self.backup_restore_in(stream, opts, None)
+        self.backup_restore_in(stream, opts, None, None)
     }
+
 
     /// [`Self::backup_restore`] only in session generation `session`
     /// ([`Self::leave_reset_in`]): another link session since is refused
     /// before anything is sent or stored, and each call of the restore is
-    /// released to the link only in that session.
-    pub fn backup_restore_in(&self, stream: &[u8], opts: RestoreOptions, session: Option<u32>) -> Result<RestoreReport, Error> {
+    /// released to the link only in that session. The commit goes out only
+    /// while the network revision is `revision` ([`CallOpts::network`]): the
+    /// network the restore was decided on, still, when the driver takes
+    /// it for the wire.
+    pub fn backup_restore_in(&self, stream: &[u8], opts: RestoreOptions, session: Option<u32>, revision: Option<u32>) -> Result<RestoreReport, Error> {
         self.same_session(session)?;
         let bound = CallOpts { session, ..CallOpts::default() };
         let _hold = self.watchdog_hold("restore");
@@ -467,7 +471,7 @@ impl Hub {
                 let put: BkpRestorePutRsp = rsp.body()?;
                 report.notes.extend(put.notes.iter().map(|n| (n.index, n.note)));
             }
-            let opts = CallOpts { session, ..CallOpts::timeout(Duration::from_secs(60)) };
+            let opts = CallOpts { session, network: revision, ..CallOpts::timeout(Duration::from_secs(60)) };
             // The NCP drops its install keys with the network it replaces.
             self.install_codes_clear();
             let rsp = c.call(&BkpRestoreCommit { txn: b.txn }, opts);

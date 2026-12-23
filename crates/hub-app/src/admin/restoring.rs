@@ -151,8 +151,9 @@ pub(crate) struct Radio<'a> {
     pub(crate) generation: u32,
     /// The network the NCP stores goes first (`NcpNv`, one stored).
     pub(crate) erase: bool,
-    /// The radio's network that erase was decided on.
-    pub(crate) expect: Option<Expected>,
+    /// The radio's network the request was admitted on (the erase and,
+    /// without one, the restore compare it).
+    pub(crate) expect: Expected,
     pub(crate) kind: &'static str,
     pub(crate) ext_pan_id: [u8; 8],
     /// The backup's NWK and highest APS frame counters.
@@ -200,23 +201,29 @@ pub(crate) fn restore(
     // Refused before anything changed (another session since the check):
     // a marker of this attempt alone goes again.
     let refused = |e: &CoordError, left: bool| {
-        if before.is_none() && !left && hub_coord::is_session_changed(e) {
+        if before.is_none()
+            && !left
+            && (hub_coord::is_session_changed(e) || hub_coord::is_network_changed(e))
+        {
             clear(r.records);
         }
     };
-    let mut generation = r.generation;
+    // The restore finds the admitted network, or the blank one the erase
+    // left in the session the backend verified after it.
+    let (mut generation, mut expect) = (r.generation, r.expect);
     let left = r.erase;
     if left {
-        generation = r
+        let made = r
             .net
-            .leave_reset_in(generation, false, r.expect)
+            .leave_reset_in(generation, false, Some(r.expect))
             .map_err(|e| {
                 refused(&e, false);
                 ncp_error("leave/reset", e)
             })?;
+        (generation, expect) = (made.generation, made.network);
     }
     r.records.forming(Some(r.ext_pan_id));
-    r.net.backup_restore_in(generation, blob, o).map_err(|e| {
+    r.net.backup_restore_in(generation, expect, blob, o).map_err(|e| {
         refused(&e, left);
         super::backup::restore_error(e)
     })
@@ -315,37 +322,63 @@ mod tests {
         assert!(get(&records).is_none());
     }
 
-    /// A job that made network X binds the records to X only while the
-    /// radio runs X: a reconnect to another radio running Y between the
-    /// formation and the binding binds nothing (in_doubt); X itself is
-    /// bound.
+    /// A job that made network X on coordinator A (the backend's [`Made`])
+    /// binds the records to X only while the radio runs X with A, in that
+    /// session: radio B running Y, and radio B running a network with X's
+    /// extended PAN ID, PAN ID and channel but another coordinator, bind
+    /// nothing (in_doubt); A running X is bound.
     #[test]
     fn replace_binds_only_the_network_it_made() {
-        use super::super::backup::{Made, replace};
-        use hub_coord::{NetworkIdentity, NetworkOwnership, RegistryState};
+        use super::super::backup::replace;
+        use hub_coord::{Made, NcpInfo, NetworkIdentity, NetworkOwnership, RegistryState};
+        use std::sync::Arc;
         let params = |e: u8| NetworkParams { pan_id: u16::from(e), ext_pan_id: [e; 8], channel: 15, nwk_update_id: 0, key_seq: 0, tx_power: None };
-        let radio = |e: u8| {
+        let st = |e: u8, coordinator: u8| {
             let n = params(e);
-            let id = NetworkIdentity { ext_pan_id: n.ext_pan_id, key_id: None, pan_id: n.pan_id, channel: 15, key_seq: 0, coordinator_ieee: [e; 8] };
-            Radio(CoordStatus {
+            let id = NetworkIdentity { ext_pan_id: n.ext_pan_id, key_id: None, pan_id: n.pan_id, channel: 15, key_seq: 0, coordinator_ieee: [coordinator; 8] };
+            CoordStatus {
                 session: hub_coord::SessionState::Ready,
-                epoch: Some(u32::from(e)),
-                ncp: None,
+                epoch: Some(7),
+                ncp: Some(Arc::new(NcpInfo {
+                    fw: String::new(),
+                    protocol: (0, 0),
+                    build_id: [0; 8],
+                    chip: 0,
+                    ieee: Some([coordinator; 8]),
+                    flash_size: 0,
+                    board: String::new(),
+                    product: String::new(),
+                    baud: 0,
+                    flow_control: false,
+                })),
                 caps: None,
                 network_state: NetState::Up,
                 network: Some(n),
                 ownership: NetworkOwnership::Observed(id),
                 permit_join_s: 0,
                 fault: None,
-                revision: 0,
-            })
+                revision: 3,
+            }
         };
-        let x = params(0x11);
+        struct Gen(CoordStatus);
+        impl NetworkAdmin for Gen {
+            fn status(&self) -> Option<CoordStatus> {
+                Some(self.0.clone())
+            }
+            fn admin_generation(&self) -> Option<u32> {
+                Some(7)
+            }
+        }
+        let made = Made::of(7, &st(0x11, 0xA1));
         let records = NcpNvRecords::open(hub_coord::BackendKind::Znp, Store::volatile());
-        let r = replace(&radio(0x22), &records, || Ok(((), Made::of(&x, None))));
-        assert_eq!(r.unwrap_err().code, "in_doubt");
-        assert_eq!(records.registry(), RegistryState::Untagged, "Y was bound");
-        replace(&radio(0x11), &records, || Ok(((), Made::of(&x, None)))).unwrap();
+        for (other, why) in [(st(0x22, 0xB2), "B running Y"), (st(0x11, 0xB2), "B with X's identity")] {
+            let r = replace(&Gen(other), &records, || Ok(((), Some(made))));
+            assert_eq!(r.unwrap_err().code, "in_doubt", "{why}");
+            assert_eq!(records.registry(), RegistryState::Untagged, "{why} was bound");
+        }
+        let r = replace(&Gen(st(0x11, 0xA1)), &records, || Ok(((), None)));
+        assert_eq!(r.unwrap_err().code, "in_doubt", "no report of what was made");
+        replace(&Gen(st(0x11, 0xA1)), &records, || Ok(((), Some(made)))).unwrap();
         assert_eq!(records.registry(), RegistryState::Owned);
     }
 }

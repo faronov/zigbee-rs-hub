@@ -676,8 +676,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// second moves the frame counters past those used before the first:
     /// [`PERSIST_STEP`]), its counters read back into the report. The
     /// answer goes to `slot` once done.
-    pub(super) fn restore_start(&mut self, plan: Box<Plan>, o: RestoreOptions, slot: Arc<Slot>) {
-        let r = self.restore_begin(&plan, o);
+    pub(super) fn restore_start(
+        &mut self,
+        plan: Box<Plan>,
+        o: RestoreOptions,
+        expect: Option<hub_coord::Expected>,
+        slot: Arc<Slot>,
+    ) {
+        let r = self.restore_begin(&plan, o, expect);
         let (report, step) = match r {
             Ok(x) => x,
             Err(e) => return slot.answer(Answer::Restore(Err(e))),
@@ -757,7 +763,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         r.report.nwk_fc_start,
                         r.report.aps_fc_start
                     );
-                    std::mem::take(&mut r.report)
+                    let mut report = std::mem::take(&mut r.report);
+                    report.made = Some(self.made());
+                    report
                 });
                 r.slot.answer(Answer::Restore(result));
             }
@@ -782,8 +790,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         &mut self,
         plan: &Plan,
         o: RestoreOptions,
+        expect: Option<hub_coord::Expected>,
     ) -> Result<(RestoreReport, Step), CoordError> {
         let (ieee, c) = self.restore_plan(plan, o)?;
+        // The reads first; then the network the restore was decided on (or
+        // the blank one its leave left), before the first change.
+        self.expected(expect)?;
         let mut report = RestoreReport {
             nwk_fc_start: c.nwk_start,
             aps_fc_start: c.aps_start,

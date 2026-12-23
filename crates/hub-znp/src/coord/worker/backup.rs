@@ -248,7 +248,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// (so that every network item exists), another reset, then the
     /// network written into the NV before Z-Stack starts it. The session
     /// ends with the first reset; the second part runs in the next one.
-    pub(super) fn restore_start(&mut self, plan: Box<Plan>, o: RestoreOptions, slot: Arc<Slot>) {
+    pub(super) fn restore_start(
+        &mut self,
+        plan: Box<Plan>,
+        o: RestoreOptions,
+        expect: Option<hub_coord::Expected>,
+        slot: Arc<Slot>,
+    ) {
         let at = self.relink();
         let (start, raised, _) = match self.restore_check(&plan, o) {
             Ok(x) => x,
@@ -257,6 +263,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 return;
             }
         };
+        // The reads first; then the network the restore was decided on (or
+        // the blank one its leave left), before the NV is written.
+        if let Err(e) = self.expected(expect) {
+            slot.answer(Answer::Restore(Err(e)));
+            return;
+        }
         let mut report = RestoreReport {
             nwk_fc_start: start,
             ..RestoreReport::default()

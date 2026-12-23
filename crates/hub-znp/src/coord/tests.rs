@@ -1687,7 +1687,7 @@ fn admin_mutations_are_bound_to_their_session() {
     assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
     // The NV wipe resets the NCP: the leave reports the session after it,
     // which the formation binds to.
-    let after = r.admin.leave_reset_in(new, false, None).unwrap();
+    let after = r.admin.leave_reset_in(new, false, None).unwrap().generation;
     assert_ne!(after, new);
     assert!(!r.sim.ncp(|n| n.running()));
     assert_eq!(

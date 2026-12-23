@@ -49,7 +49,8 @@ pub(crate) enum Op {
         keys: bool,
     },
     RestoreCheck(Box<Plan>, RestoreOptions),
-    Restore(Box<Plan>, RestoreOptions),
+    /// With the network the restore must find ([`hub_coord::Expected`]).
+    Restore(Box<Plan>, RestoreOptions, Option<hub_coord::Expected>),
     InstallCodeAdd {
         ieee: u64,
         key: [u8; 16],
@@ -62,7 +63,8 @@ pub(crate) enum Op {
 /// The answer to an [`Op`].
 #[derive(Debug)]
 pub(crate) enum Answer {
-    Form(Result<NetworkParams, CoordError>),
+    /// The network formed and the radio as the formation left it.
+    Form(Result<(NetworkParams, hub_coord::Made), CoordError>),
     Unit(Result<(), CoordError>),
     Energy(Result<Vec<EnergyChannel>, CoordError>),
     Channel(Result<ChannelChange, CoordError>),
@@ -72,8 +74,8 @@ pub(crate) enum Answer {
     Diagnostics(Diagnostics),
     Backup(Result<Vec<BackupItem>, CoordError>),
     Restore(Result<RestoreReport, CoordError>),
-    /// A leave: the session generation the radio is in afterwards.
-    Left(Result<u32, CoordError>),
+    /// A leave: the radio as it left it ([`hub_coord::Made`]).
+    Left(Result<hub_coord::Made, CoordError>),
     Check(Result<RestoreStarts, CoordError>),
     Removed(Result<bool, CoordError>),
     Codes(Vec<PendingCode>),
@@ -163,12 +165,13 @@ impl ZnpAdmin {
     fn restore_in(
         &self,
         epoch: Option<u32>,
+        expect: Option<hub_coord::Expected>,
         blob: RestoreBlob,
         o: RestoreOptions,
     ) -> Result<RestoreReport, CoordError> {
         let plan = Plan::decode(&blob.0)?;
         drop(blob);
-        match self.run_in(Op::Restore(Box::new(plan), o), epoch) {
+        match self.run_in(Op::Restore(Box::new(plan), o, expect), epoch) {
             Some(Answer::Restore(r)) => r,
             _ => stopped(),
         }
@@ -205,6 +208,15 @@ impl NetworkAdmin for ZnpAdmin {
     }
 
     fn form_in(&self, epoch: u32, p: FormParams) -> Result<NetworkParams, CoordError> {
+        self.form_made_in(epoch, p).map(|(n, _)| n)
+    }
+
+    /// What the formation made, as the job that formed saw it.
+    fn form_made_in(
+        &self,
+        epoch: u32,
+        p: FormParams,
+    ) -> Result<(NetworkParams, hub_coord::Made), CoordError> {
         match self.run_in(Op::Form(p), Some(epoch)) {
             Some(Answer::Form(r)) => r,
             _ => stopped(),
@@ -218,7 +230,7 @@ impl NetworkAdmin for ZnpAdmin {
         epoch: u32,
         _announce: bool,
         expect: Option<hub_coord::Expected>,
-    ) -> Result<u32, CoordError> {
+    ) -> Result<hub_coord::Made, CoordError> {
         match self.run_in(Op::LeaveReset(expect), Some(epoch)) {
             Some(Answer::Left(r)) => r,
             _ => stopped(),
@@ -227,7 +239,7 @@ impl NetworkAdmin for ZnpAdmin {
 
     fn form(&self, p: FormParams) -> Result<NetworkParams, CoordError> {
         match self.run(Op::Form(p)) {
-            Some(Answer::Form(r)) => r,
+            Some(Answer::Form(r)) => r.map(|(n, _)| n),
             _ => stopped(),
         }
     }
@@ -349,16 +361,17 @@ impl NetworkAdmin for ZnpAdmin {
         blob: RestoreBlob,
         o: RestoreOptions,
     ) -> Result<RestoreReport, CoordError> {
-        self.restore_in(None, blob, o)
+        self.restore_in(None, None, blob, o)
     }
 
     fn backup_restore_in(
         &self,
         generation: u32,
+        expect: hub_coord::Expected,
         blob: RestoreBlob,
         o: RestoreOptions,
     ) -> Result<RestoreReport, CoordError> {
-        self.restore_in(Some(generation), blob, o)
+        self.restore_in(Some(generation), Some(expect), blob, o)
     }
 
     /// `APP_CNF_BDB_ADD_INSTALLCODE` with the derived key (Z-Stack takes

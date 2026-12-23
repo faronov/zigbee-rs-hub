@@ -920,7 +920,9 @@ impl Admin {
                     return Err(super::backup::network_changed());
                 }
                 let snap_state = snap.as_ref().map_or(NetState::None, |s| s.network_state);
-                let expect = snap.as_ref().map(hub_coord::Expected::of);
+                let Some(expect) = snap.as_ref().map(hub_coord::Expected::of) else {
+                    return Err(super::backup::network_changed());
+                };
                 if snap_state == NetState::Up && !o.skip_backup {
                     let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
                         ApiError::new(&e.code, format!("automatic backup before the import failed ({}); set skip_backup to import anyway", e.message))
@@ -941,8 +943,11 @@ impl Admin {
                         backup: (nwk_counter, aps_counter),
                         now_s,
                     };
-                    let made = super::backup::Made { network: (ext_pan_id, pan_id, channel), ieee: None };
-                    super::restoring::restore(&radio, blob, ropts, starts).map(|r| (r, made))
+                    super::restoring::restore(&radio, blob, ropts, starts).map(|r| {
+                        // The imported network, as the backend left the radio.
+                        let made = r.made.filter(|m| m.network.network.is_some_and(|(e, p, c)| (e, p, c) == (ext_pan_id, pan_id, channel)));
+                        (r, made)
+                    })
                 });
                 match replaced {
                     Ok(r) => report = Some(r),
