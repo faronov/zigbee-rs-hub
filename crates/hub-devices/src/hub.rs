@@ -317,9 +317,15 @@ pub enum HubEvent {
     Frame(J),
     /// Network topic events (`permit_join` …), from the host core.
     Network(J),
-    /// Groups topic events (14.9): `group_updated`, `group_removed`,
-    /// `bindings_updated`, `group_membership`, `group_view`, `scene_view`,
-    /// `group_error`.
+    /// Group `id` changed (`group_updated`): its record is made when it is
+    /// told, as a device's. One of 12 members took 8 KB as a tree, and a
+    /// device that wakes up changes every group it is to join.
+    GroupUpdated(u16),
+    /// The ZDO bindings of this device changed (`bindings_updated`): as
+    /// [`GroupUpdated`](Self::GroupUpdated).
+    BindingsUpdated(String),
+    /// The other groups topic events (14.9): `group_removed`,
+    /// `group_membership`, `group_view`, `scene_view`, `group_error`.
     Groups {
         /// Event name.
         kind: String,

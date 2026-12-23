@@ -98,6 +98,8 @@ fn kinds(events: &[HubEvent]) -> Vec<String> {
         .iter()
         .filter_map(|e| match e {
             HubEvent::Groups { kind, .. } => Some(kind.clone()),
+            HubEvent::GroupUpdated(_) => Some("group_updated".into()),
+            HubEvent::BindingsUpdated(_) => Some("bindings_updated".into()),
             _ => None,
         })
         .collect()
@@ -760,26 +762,18 @@ fn an_outstanding_group_step_is_not_queued_again() {
     assert!(groups(&hub).is_empty(), "a duplicate went out");
 }
 
-/// The `bindings_updated` events' pending states of the remote.
-fn pending_states(events: &[HubEvent]) -> Vec<String> {
-    events
-        .iter()
-        .filter_map(|e| match e {
-            HubEvent::Groups { kind, body }
-                if kind == "bindings_updated" && body["device"] == IDR =>
-            {
-                Some(
-                    body["pending"]
-                        .as_array()?
-                        .iter()
-                        .map(|p| p["state"].as_str().unwrap_or("").to_string())
-                        .collect::<Vec<_>>()
-                        .join(","),
-                )
-            }
-            _ => None,
-        })
-        .collect()
+/// The remote's pending bindings as each `bindings_updated` event since
+/// the last call tells them.
+fn pending_states(hub: &mut Hub<MockTransport>) -> Vec<String> {
+    let of_remote = |e: &HubEvent| matches!(e, HubEvent::BindingsUpdated(d) if d == IDR);
+    let n = hub.drain_events().iter().filter(|e| of_remote(e)).count();
+    let record = hub.bindings_list(Some(IDR)).pop();
+    let states = record.map_or(String::new(), |r| {
+        let pending = r["pending"].as_array().unwrap().iter();
+        let states: Vec<&str> = pending.map(|p| p["state"].as_str().unwrap()).collect();
+        states.join(",")
+    });
+    vec![states; n]
 }
 
 fn bind_to_l1(hub: &mut Hub<MockTransport>, t: u64) {
@@ -805,7 +799,7 @@ fn a_sleepy_remote_s_queue_goes_out_on_any_uplink() {
     let s = sim.dev(REMOTE).clone();
     let annce = crate::zdo::device_annce(1, s.nwk, REMOTE, s.node.mac_capabilities);
     hub.on_aps_indication(s.ind(0, 0, 0x0013, annce), t + 1000);
-    assert_eq!(pending_states(&hub.drain_events()), ["pending"]);
+    assert_eq!(pending_states(&mut hub), ["pending"]);
     sim.run(&mut hub, t + 1000);
     assert!(
         sim.dev(REMOTE)
@@ -893,11 +887,11 @@ fn a_sleepy_remote_s_poll_sends_its_queue() {
     hub.drain_events();
     hub.on_child_poll(Some(0x0017880100aa00ff), 0x7777, false, t + 500);
     assert!(hub.transport.aps().is_empty());
-    assert!(pending_states(&hub.drain_events()).is_empty());
+    assert!(pending_states(&mut hub).is_empty());
 
     sim.dev(REMOTE).nwk = 0x4444;
     hub.on_child_poll(Some(REMOTE), 0x4444, false, t + 1000);
-    assert_eq!(pending_states(&hub.drain_events()), ["pending"]);
+    assert_eq!(pending_states(&mut hub), ["pending"]);
     assert_eq!(hub.device(IDR).unwrap().nwk(), Some(0x4444));
     sim.run(&mut hub, t + 1000);
     assert!(
@@ -978,11 +972,11 @@ fn a_sleepy_device_s_response_timeout_runs_from_the_delivery() {
     hub.on_outcome(id, Terminal::Delivered.into(), t + 16_000);
     hub.tick(t + 26_000);
     assert!(
-        pending_states(&hub.drain_events()).is_empty(),
+        pending_states(&mut hub).is_empty(),
         "still waiting for the answer"
     );
     hub.tick(t + 37_000);
-    assert_eq!(pending_states(&hub.drain_events()), ["queued"]);
+    assert_eq!(pending_states(&mut hub), ["queued"]);
 }
 
 /// A remote that rejoined under another short address gets what waited

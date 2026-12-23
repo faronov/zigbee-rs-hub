@@ -306,7 +306,12 @@ impl Registry {
                 HubEvent::EntityRemoved(uid) if !self.removed.contains(device_of_uid(uid)) => {
                     device_of_uid(uid).to_string()
                 }
-                HubEvent::Groups { kind, .. } if matches!(kind.as_str(), "group_updated" | "group_removed" | "bindings_updated") => {
+                HubEvent::GroupUpdated(_) | HubEvent::BindingsUpdated(_) => {
+                    self.zg_dirty = true;
+                    self.dirty_since.get_or_insert(now);
+                    continue;
+                }
+                HubEvent::Groups { kind, .. } if kind == "group_removed" => {
                     self.zg_dirty = true;
                     self.dirty_since.get_or_insert(now);
                     continue;

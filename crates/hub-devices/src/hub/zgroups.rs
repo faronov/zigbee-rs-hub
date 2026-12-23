@@ -668,15 +668,13 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// `group_updated`, or `group_removed` when clients knew it (`listed`).
     pub(super) fn zg_record_event(&self, id: u16, listed: bool) -> Option<HubEvent> {
-        let (kind, body) = match self.zg.get(id) {
-            Some(g) => ("group_updated", json!({"group": self.group_record(g)})),
-            None if listed => ("group_removed", json!({"group": id})),
-            None => return None,
-        };
-        Some(HubEvent::Groups {
-            kind: kind.into(),
-            body,
-        })
+        match self.zg.get(id) {
+            Some(_) => Some(HubEvent::GroupUpdated(id)),
+            None => listed.then(|| HubEvent::Groups {
+                kind: "group_removed".into(),
+                body: json!({"group": id}),
+            }),
+        }
     }
 
     /// Group `id`'s entities as a load compares them: their uids, a hash of
@@ -706,11 +704,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     fn bindings_event(&mut self, dev: &str) {
         self.zg.dirty = true;
-        let body = match self.zg.bindings.iter().find(|b| b.device == dev) {
-            Some(b) => self.bindings_record(b),
-            None => json!({"device": dev, "table": [], "pending": []}),
-        };
-        self.zg_event("bindings_updated", body);
+        self.emit(HubEvent::BindingsUpdated(dev.to_string()));
     }
 
     /// A sleepy device's groups or bindings requests left its send queue

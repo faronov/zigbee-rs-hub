@@ -1526,6 +1526,7 @@ impl ApiServer {
             let topic = match &ev {
                 HubEvent::EntityState(_) => Some("entities"),
                 HubEvent::DeviceUpdated(_) => Some("devices"),
+                HubEvent::GroupUpdated(_) | HubEvent::BindingsUpdated(_) => Some("groups"),
                 _ => None,
             };
             // Nobody to make it for.
@@ -1603,6 +1604,34 @@ impl ApiServer {
                         body["topic"] = "network".into();
                     }
                     ("network", body)
+                }
+                HubEvent::GroupUpdated(id) => {
+                    #[derive(serde::Serialize)]
+                    struct Updated<G> {
+                        group: G,
+                        topic: &'static str,
+                    }
+                    // Gone since: `group_removed` follows.
+                    let text = hub.zg_group_item(id).map(|group| {
+                        let topic = "group_updated";
+                        text_of(&Updated { group, topic })
+                    });
+                    if let Some(text) = text.and_then(|t| String::from_utf8(t).ok()) {
+                        self.publish_to("groups", &text, to, out);
+                    }
+                    return;
+                }
+                HubEvent::BindingsUpdated(device) => {
+                    let mut text = match hub.zg_binding_item(&device) {
+                        Some(b) => text_of(&b),
+                        None => text_of(&json!({"device": device, "table": [], "pending": []})),
+                    };
+                    text.pop();
+                    text.extend_from_slice(b",\"topic\":\"bindings_updated\"}");
+                    if let Ok(text) = String::from_utf8(text) {
+                        self.publish_to("groups", &text, to, out);
+                    }
+                    return;
                 }
                 HubEvent::Groups { kind, mut body } => {
                     body["topic"] = kind.into();

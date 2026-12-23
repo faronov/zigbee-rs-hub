@@ -748,3 +748,56 @@ fn groups_and_bindings_are_saved_as_text() {
     }
     assert!(again.zg_export().eq(records));
 }
+
+/// A device that wakes up changes every group it is to join: the events of
+/// them are not their records (24 groups of 24 members: 180 KB on 32 bits,
+/// with no client connected), and each is told on its own.
+#[test]
+fn a_change_of_many_groups_takes_one_record_at_a_time() {
+    let (mut hub, mut api, s) = with_groups_and_bindings(24);
+    let id = hub
+        .devices()
+        .find(|d| d.ieee().is_some())
+        .unwrap()
+        .id
+        .clone();
+    let groups: Vec<J> = hub.groups_list();
+    let pending: Vec<J> = groups
+        .iter()
+        .cloned()
+        .map(|mut g| {
+            for m in g["members"].as_array_mut().unwrap() {
+                m["state"] = "pending".into();
+            }
+            g
+        })
+        .collect();
+    hub.zg_replace_groups(&pending, T0);
+    hub.drain_events();
+    let ((), peak, _) = peak_and_largest(|| hub.zg_queue_changed(&id));
+    eprintln!("24 groups changed: peak {peak} B");
+    assert!(peak < 6 * 1024, "{peak}");
+    let sub = json!({"id": 9, "type": "subscribe", "topics": ["groups"]});
+    api.handle_text(&mut hub, s, &sub.to_string(), T0);
+    let (mut told, mut worst) = (0, 0);
+    for ev in hub.drain_events() {
+        let mut texts = Vec::new();
+        let ((), peak, _) = peak_and_largest(|| {
+            api.pump_to(&mut hub, vec![ev], &mut |_, text| {
+                texts.push(text);
+                true
+            });
+        });
+        worst = worst.max(peak);
+        for text in texts {
+            let v: J = serde_json::from_str(&text).unwrap();
+            if v["event"]["topic"] == "group_updated" {
+                told += 1;
+                assert_eq!(v["event"]["group"], hub.groups_list()[told - 1]);
+            }
+        }
+    }
+    eprintln!("each told: peak {worst} B");
+    assert_eq!(told, 24);
+    assert!(worst < 16 * 1024, "{worst}");
+}
