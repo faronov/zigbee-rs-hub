@@ -971,6 +971,54 @@ fn gp_api_commissioning_status_and_config() {
     let r = call(&mut api, &mut hub, s, 4, json!({"type": "gp/devices/list"}));
     assert_eq!(r["result"][0]["device_id"], 2);
     assert!(r["result"][0]["commands"].is_array());
+    let sink = &r["result"][0]["sink"];
+    assert_eq!(
+        (&sink["group"], &sink["has_key"]),
+        (&json!(0x0B84), &json!(false))
+    );
+
+    // A radio that exports keys: the hub keeps the key (a binding on the
+    // device needs it), no answer and no `Debug` output has it.
+    let id = gpd.device_id();
+    let record = hub
+        .devices
+        .get_mut(&id)
+        .unwrap()
+        .gp
+        .as_mut()
+        .unwrap()
+        .sink
+        .as_mut()
+        .unwrap();
+    record.key = Some([0xA7; 16]);
+    let shown = format!("{record:?}");
+    let list = call(&mut api, &mut hub, s, 5, json!({"type": "gp/devices/list"}));
+    let sink = list["result"][0]["sink"].as_object().unwrap();
+    assert_eq!((sink.get("key"), &sink["has_key"]), (None, &json!(true)));
+    let one = call(
+        &mut api,
+        &mut hub,
+        s,
+        6,
+        json!({"type": "devices/get", "id": id}),
+    );
+    let diagnostics = call(
+        &mut api,
+        &mut hub,
+        s,
+        7,
+        json!({"type": "devices/diagnostics", "id": id}),
+    );
+    for out in [
+        shown,
+        list.to_string(),
+        one.to_string(),
+        diagnostics.to_string(),
+    ] {
+        for key in ["167,167", "167, 167", "a7a7", "A7A7"] {
+            assert!(!out.contains(key), "{out}");
+        }
+    }
 
     // The window expires on the hub's deadline; stale pending GPDs go.
     hub.gp_commissioning_open(60, true, false, now + 40_000)
