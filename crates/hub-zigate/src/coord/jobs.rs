@@ -525,7 +525,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 .hub
                 .as_ref()
                 .is_some_and(|h| h.hub_caps & hub_cap::RESUMED_NETWORK_UP != 0);
-            for row in self.table(table::FLASH_TCLK)? {
+            for row in self.table_pages(table::FLASH_TCLK, true)? {
                 let slot = row.index;
                 match self.flash_link_key(slot)? {
                     Some(Some(k)) if k.index != slot || row.ieee.is_some_and(|i| i != k.eui64) => {
@@ -570,12 +570,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 }),
             }
         };
-        for row in self.table(table::ADDRESS_MAP)? {
+        for row in self.table_pages(table::ADDRESS_MAP, keys)? {
             if let Some(i) = row.ieee {
                 add(i, row.nwk);
             }
         }
-        for row in self.table(table::MAC)? {
+        for row in self.table_pages(table::MAC, keys)? {
             if let Some(i) = row.ieee {
                 add(i, row.nwk);
             }

@@ -2214,8 +2214,19 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         })
     }
 
-    /// A `HUB_TABLE_PAGE` table, page by page.
+    /// A `HUB_TABLE_PAGE` table, page by page; a page the radio refuses
+    /// ends it (the inventory takes what it got).
     pub(super) fn table(&mut self, table: u8) -> Result<Vec<TableRow>, HostError> {
+        self.table_pages(table, false)
+    }
+
+    /// A `HUB_TABLE_PAGE` table, page by page; `complete`: a page the radio
+    /// refuses is an error (a keyed backup must not miss a device).
+    pub(super) fn table_pages(
+        &mut self,
+        table: u8,
+        complete: bool,
+    ) -> Result<Vec<TableRow>, HostError> {
         let mut rows = Vec::new();
         let mut start = 0u8;
         for _ in 0..32 {
@@ -2227,6 +2238,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 why: e.to_string(),
             })?;
             if p.status != hub_status::OK {
+                if complete {
+                    return Err(HostError::Status {
+                        ty: ty::HUB_TABLE_PAGE,
+                        status: p.status,
+                    });
+                }
                 break;
             }
             rows.extend(p.rows);

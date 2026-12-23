@@ -17,7 +17,7 @@ use hub_coord::{
 };
 
 use super::*;
-use crate::msg::{dst_mode, ty};
+use crate::msg::{dst_mode, table, ty};
 use crate::sim::{Sim, SimConfig, SimDevice, SimNetwork};
 
 /// Real-time limit of every wait.
@@ -868,6 +868,28 @@ fn a_link_key_not_exported_as_listed_fails_the_keyed_backup() {
         rig.admin
             .backup_export(false, &mut Items(Vec::new()))
             .unwrap();
+        rig.finish();
+    }
+}
+
+/// A table page the radio refuses fails a keyed backup (it must not miss
+/// a device or a link key); a backup without keys goes on.
+#[test]
+fn a_refused_table_page_fails_a_keyed_backup() {
+    for t in [table::FLASH_TCLK, table::ADDRESS_MAP, table::MAC] {
+        let mut rig = Rig::start(SimConfig {
+            link_keys: vec![(DEVICE_IEEE, [7; 16])],
+            ..SimConfig::default()
+        });
+        rig.up();
+        rig.sim.ncp(|n| n.fail_table(Some(t)));
+        let r = rig.admin.backup_export(true, &mut Items(Vec::new()));
+        assert!(r.is_err(), "table {t}: {r:?}");
+        if t != table::FLASH_TCLK {
+            rig.admin
+                .backup_export(false, &mut Items(Vec::new()))
+                .unwrap();
+        }
         rig.finish();
     }
 }

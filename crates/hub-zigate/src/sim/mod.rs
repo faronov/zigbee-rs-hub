@@ -135,6 +135,8 @@ pub struct Ncp {
     tamper: Option<fn(&mut HubNetState)>,
     /// Changes every `OCB_LINK_KEY` answer (a test hook).
     tamper_link_key: Option<fn(&mut OcbLinkKey)>,
+    /// A `HUB_TABLE_PAGE` table whose pages fail (`NO_BUFFER`).
+    failing_table: Option<u8>,
     mode: u8,
     nonce: u32,
     rng: u64,
@@ -182,6 +184,7 @@ impl Ncp {
             rejected: cfg.persist_rejected,
             tamper: None,
             tamper_link_key: None,
+            failing_table: None,
             link_keys: cfg.link_keys.clone(),
             cfg,
             mode: 0,
@@ -887,6 +890,8 @@ impl Ncp {
         };
         let st = if table > 2 {
             hub_status::INVALID_PARAMETER
+        } else if self.failing_table == Some(table) {
+            hub_status::NO_BUFFER
         } else {
             hub_status::OK
         };
@@ -1249,6 +1254,11 @@ impl Ncp {
     /// refused, or accepted again).
     pub fn set_network_up(&mut self, up: bool) {
         self.nwk_started = up;
+    }
+
+    /// Every page of `HUB_TABLE_PAGE` table `t` fails from now on.
+    pub fn fail_table(&mut self, t: Option<u8>) {
+        self.failing_table = t;
     }
 
     /// `f` changes every `OCB_LINK_KEY` answer from now on.
