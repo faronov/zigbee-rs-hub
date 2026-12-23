@@ -438,7 +438,7 @@ updater's own install and without panic locations, below):
 Since the release after 0.7.4 `zrh-gw03` runs on one core and keeps its
 devices, entities and definitions in the ESP32's IRAM as far as they fit,
 which leaves the DRAM for the network and the clients: with 33 devices of
-six models about 100 KB more were free, and answers took 1.2 to 1.4 times
+six models about 90 KB more were free, and answers took 1.2 to 1.4 times
 as long (measured without a radio, [iram-heap.md](iram-heap.md)). The IRAM
 figure in the table is from before.
 

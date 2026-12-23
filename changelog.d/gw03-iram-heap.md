@@ -3,7 +3,7 @@
 - **More free memory on the eWeLink ZB-GW03**: `zrh-gw03` keeps its
   devices, entities and definitions in the ESP32's IRAM as far as they fit,
   which leaves the ordinary memory for the network and the clients. With 33
-  devices of six models about 100 KB more are free. The hub runs on one
+  devices of six models about 90 KB more are free. The hub runs on one
   core for it, and answers take 1.2 to 1.4 times as long. The device limit
   stays 33. `hub/system` shows the second heap apart (`heap.iram`). See
   [iram-heap.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/iram-heap.md).

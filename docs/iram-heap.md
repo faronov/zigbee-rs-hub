@@ -36,8 +36,11 @@ development build of this change against the build without it, December
 | `entities/list` | 17 ms | 22 ms | 1.26 s | 1.64 s | 3.22 s |
 | Snapshot for a new client | 28 ms | 40 ms | 2.20 s | 2.84 s | 5.65 s |
 
-So about 40 KB more DRAM with no device and about 100 KB more with 33, for
-answers that take 1.2 to 1.4 times as long. Most of the slowdown is the
+Each "with" figure here and below, idle or least, counts up to 8 KB of RTC
+memory that ESP-IDF adds to the heap with one core and that takes no DMA
+(7.8 KB of the 151.0 KB; under load it was used up). It is off now
+([below](#how-it-works)). So about 35 KB more DRAM with no device and about
+90 KB more with 33, for answers that take 1.2 to 1.4 times as long. Most of the slowdown is the
 single core and the code moved to flash, not the emulated accesses. The
 image's size does not change. A soak of 37 minutes with 64 devices and two
 clients ended without a restart (least DRAM 46.4 KB).
@@ -72,7 +75,7 @@ core, joins and reports of real devices.
 
 | Part | Where | What it does |
 |---|---|---|
-| Settings | `firmware/gateway/sdkconfig.iram-heap` | one core (ESP-IDF's byte emulation needs it; the second core's 32 KiB cache becomes heap), `CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY`, Wi-Fi's fast paths and the ring buffers in flash |
+| Settings | `firmware/gateway/sdkconfig.iram-heap` | one core (ESP-IDF's byte emulation needs it; the second core's 32 KiB cache becomes heap), `CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY`, Wi-Fi's fast paths and the ring buffers in flash; ESP-IDF's RTC memory heap off (it would count as DRAM in every memory check, and a crash report would cut a stack there short; `check_lite_sdkconfig` in `tools/release-images.py` checks the generated file) |
 | Placement | `crates/hub-core/src/iram_heap.rs`, `firmware/espapp/src/alloc.rs` | blocks of word-aligned types up to 8 KiB prefer IRAM; byte data (`String`, `Vec<u8>`: JSON, frames, I/O buffers) and larger blocks prefer DRAM |
 | Atomics, `memcmp`, `memmove` | `firmware/components/iram_heap` | atomics that work in IRAM; the two functions by words (the ROM's go byte by byte) |
 | Compiler flags | `.cargo/config.toml`: `-s32c1i,-fp` | see [What must not touch IRAM](#what-must-not-touch-iram) |
@@ -88,7 +91,7 @@ one or two. It is slow, not wrong.
 |---|---|---|
 | Word-aligned Rust data | goes to DRAM, counted in `heap.iram.to_dram` | goes to IRAM as always |
 | Rust byte data (`String`, `Vec<u8>`) | goes to DRAM as always | goes to IRAM: slower, but it does not fail |
-| Thread stack, DMA buffer, any C allocation | goes to DRAM as always | **fails**, as without the IRAM heap: these ask for DRAM only and never get IRAM |
+| Thread stack, DMA buffer, C's `malloc` | goes to DRAM as always | **fails**, as without the IRAM heap: these ask for DRAM only and never get IRAM (two small C records can: [below](#c-code-and-iram)) |
 
 So free IRAM does not help a hub that runs out of DRAM for a client's
 connection. For that reason joining (`join_min_free`), the Wi-Fi fallback
@@ -100,19 +103,22 @@ look at the free DRAM alone.
 `hub/system` `heap.free`, `min_free` and `largest_block` are the DRAM's, as
 on every image. `heap.iram` {`total`, `free`, `min_free`, `largest_block`,
 `to_dram` {`count`, `bytes`}} is there only on an image with the IRAM heap.
-The console's `info` and `mem` print both; `atomics` checks the atomics
-in both.
+`to_dram` counts, since boot, how often DRAM took a block that prefers IRAM,
+new or resized; a block that grows there counts each time.
+The web UI shows both under Settings › Hub (`Free heap`, `IRAM heap`), the
+console's `info` and `mem` too; `atomics` checks the atomics in both.
 
 ## What must not touch IRAM
 
-Two kinds of instruction do not trap cleanly in IRAM: ESP-IDF's handler
-takes them for byte accesses and carries out something else. Data is
-corrupted without a crash. A third loses its value:
+Some instructions do not trap cleanly in IRAM: ESP-IDF's handler takes them
+for byte or half-word accesses and carries out something else. Data is
+corrupted without a crash. The last one loses its value:
 
 | Instruction | Where it comes from | Kept out by |
 |---|---|---|
 | S32C1I (compare and set) | atomics, `Mutex`, `Arc` | `-s32c1i`: atomics are calls to `firmware/components/iram_heap/atomics.c` |
 | FPU loads and stores (`lsi`, `ssi`, …) | `f32` | `-fp`: `f32` arithmetic is libgcc's |
+| `l32ai`, `s32ri` (32-bit with ordering), MAC16's loads | ordered atomic loads and stores; none in the image | the scan |
 | A byte or half-word access through `a0` | no compiler emits it (`a0` is the return address) | the scan |
 
 It is enforced, not agreed on:
@@ -120,32 +126,49 @@ It is enforced, not agreed on:
 1. **It does not compile** without the two flags: `alloc.rs` has a
    `compile_error!` for each.
 2. **CI and the release scan the linked image**
-   (`tools/check-iram-heap.py`, the `gw03` job and `hub-release.yml`). Every
-   function is walked through its branches and jump tables. One such
-   instruction in a Rust function fails the build. So does one in a C
-   function that `tools/iram-heap-c.txt` does not list with a reason, a
-   line of that list that no longer applies, Rust code that calls
-   `pthread_once` (it compares and sets in its caller's memory), a caller
-   of the ROM's `memcmp` or `memmove`, and an image without the
-   component's functions.
-3. **The scan is tested**: on Rust code built without the flags it must
-   find both kinds (a positive control in CI), and
-   `tools/test_iram_heap.py` checks it on small listings, together with
-   `words.c` against the C library.
+   (`tools/check-iram-heap.py`, the `gw03` job and `hub-release.yml`). The
+   scan decodes the code itself, from every function, call, branch and
+   jump table. Every byte of the image's code must then be an instruction it
+   reached, a constant that code loads, or a rest in which none of these
+   instructions can be read; anything else is an error. One of them in a
+   Rust function fails the build. So does one in a C or assembly function
+   that `tools/iram-heap-c.txt` does not list with a reason, another number
+   of them than listed, a line of that list that no longer applies, Rust
+   code that calls `pthread_once` (it compares and sets in its caller's
+   memory), a caller of the ROM's `memcmp` or `memmove`, and an image
+   without the component's functions.
+3. **The scan is tested**: in Rust code built without the flags it must
+   find each function's (a positive control in CI), and
+   `tools/test_iram_heap.py` checks it on small pieces of machine code,
+   together with `words.c` against the C library.
 4. **The parts go together**: the same test fails when an image has the
    sdkconfig, the component, the flags or the CI scan without the others.
 
-### C code that is given Rust's memory
+### C code and IRAM
 
-C code allocates with `malloc`, which never returns IRAM. It meets IRAM
-only through a pointer from Rust. ESP-IDF 5.5.6, checked in its sources:
+The scan is about instructions. Which memory C code and the ROM's functions
+work on, it cannot see; this part is an audit by hand of ESP-IDF 5.5.6's
+sources and of the linked image. It is to be repeated for another ESP-IDF
+and for a driver that is new in the image.
+
+C's `malloc` never returns IRAM. An allocation that asks for
+`MALLOC_CAP_INTERNAL` and nothing else can. The image has two, and gets
+them from IRAM as long as there is room:
+
+| Allocation | What it is | In IRAM |
+|---|---|---|
+| `rtc_isr_register` | the 20-byte record of an RTC interrupt's handler (brownout), read in the interrupt | words only: works, with the flash caches off too |
+| `spi_flash_mmap` | the record of a mapping and its list of addresses | words only: works |
+
+Otherwise C code meets IRAM through a pointer from Rust:
 
 | Path | What it does with the caller's memory | In IRAM |
 |---|---|---|
-| Atomics in C | eight functions with S32C1I (Wi-Fi's event loop, the Ethernet driver, ESP-IDF's own locks), each on its own object (`tools/iram-heap-c.txt`) | never Rust's memory |
-| Floats in C | two functions with FPU loads and stores (the RF PLL, the audio PLL), on their stacks | never Rust's memory |
-| `esp_flash` (journal, catalog, updater, NVS) | copies through a buffer of its own on DRAM for any pointer outside DRAM, before the cache goes off | works; the write fails with `ESP_ERR_NO_MEM` when not even that buffer (up to 8 KiB) is free in DRAM |
-| Cache disabled (flash writes) | one core: no other task runs; interrupt handlers in IRAM touch their drivers' own memory | no Rust interrupt handler exists; the one Rust function that runs with the cache off (`lines.rs`) uses no heap, checked by `tools/check-iram-fn.py` |
+| Atomics in C | ten functions with 13 S32C1I (Wi-Fi's event loop, the Ethernet driver, ESP-IDF's own locks), each on its own object in DRAM (`tools/iram-heap-c.txt`) | never Rust's memory |
+| Floats in C | two functions with FPU loads and stores (the RF PLL, the audio PLL), on their stacks; FreeRTOS saves the FPU's registers on the stack of the task that used them | never Rust's memory |
+| `esp_flash_read` (journal, catalog, NVS) | for a buffer outside DRAM: reads into one of its own from the heap (DRAM, up to 16 KiB, smaller when less is free), then copies | works; fails with `ESP_ERR_NO_MEM` when DRAM has no block left for it |
+| `esp_flash_write` (journal, updater, NVS) | for data outside DRAM: copies 32 bytes at a time to its stack before the caches go off | works, in more and smaller writes; needs no heap |
+| Cache disabled (flash writes) | one core: no other task runs; interrupt handlers in IRAM touch their drivers' own memory | no Rust interrupt handler exists; the one Rust function that runs with the cache off (`lines.rs`) uses no heap, checked on this image by `tools/check-iram-fn.py` |
 | NCP UART (`uart_write_bytes`, `uart_read_bytes`) | copies to and from the driver's ring buffers in the caller's task; its interrupt handler sees the rings only | works |
 | lwIP sockets (`send`, `recv`, `sendto`) | copies into its own buffers in the caller's task | works |
 | Ethernet and Wi-Fi DMA | their own descriptors and buffers (`MALLOC_CAP_DMA`), filled from lwIP's | never Rust's memory |
