@@ -1078,6 +1078,85 @@ fn snapshot_after_a_lost_session_replaces_the_model() {
     );
 }
 
+/// A device removed while the broker is away (lost before the removal, or
+/// before its clears were sent, or not there since the hub started): once
+/// it is back all its retained topics are cleared, nobody else's.
+#[test]
+fn a_device_removed_without_the_broker_is_cleared_once_it_is_back() {
+    const SENSOR: &str = "zb:00158d0001000001";
+    let mut published = Vec::new();
+    for case in ["lost before", "clears not sent", "never there"] {
+        let mut r = Rig::new(cfg(true));
+        r.join(light());
+        if case == "never there" {
+            r.b.on_disconnected();
+        }
+        r.join(sensor());
+        if published.is_empty() {
+            let all = r.out.iter().filter(|m| m.retain && !m.payload.is_empty());
+            published = all
+                .filter(|m| {
+                    m.topic.contains("00158d0001000001") || m.topic.contains("lumi.weather")
+                })
+                .map(|m| m.topic.clone())
+                .collect();
+            assert!(
+                published.iter().any(|t| t.starts_with("homeassistant/")),
+                "{published:?}"
+            );
+        }
+        if case == "lost before" {
+            r.b.on_disconnected();
+        }
+        r.take();
+        r.hub.remove_device(SENSOR, true, r.now).unwrap();
+        for (_, f) in r.api.pump(&mut r.hub) {
+            r.b.on_api(&f);
+        }
+        if case == "clears not sent" {
+            r.b.on_disconnected();
+        }
+        r.pump();
+        assert!(r.out.is_empty(), "{case}");
+        r.b.on_connected();
+        r.pump();
+        let cleared = cleared(&r);
+        for t in &published {
+            assert!(cleared.contains(&t.as_str()), "{case}: {t} in {cleared:?}");
+        }
+        assert!(
+            cleared.iter().all(|t| !t.contains("TRADFRI")),
+            "{case}: {cleared:?}"
+        );
+        assert!(r.topics().iter().any(|t| t.contains("TRADFRI")), "{case}");
+    }
+}
+
+/// A device renamed while the broker is away: the old name's topics are
+/// cleared and the new ones published.
+#[test]
+fn a_device_renamed_without_the_broker_leaves_nothing_under_its_old_name() {
+    let mut r = Rig::new(cfg(true));
+    r.join(sensor());
+    r.b.on_disconnected();
+    r.take();
+    let req = r#"{"id":901,"type":"devices/update","device":"zb:00158d0001000001","name":"attic"}"#;
+    let (sid, now) = (r.sid, r.now);
+    for f in r.api.handle_text(&mut r.hub, sid, req, now) {
+        r.b.on_api(&f);
+    }
+    r.pump();
+    r.b.on_connected();
+    r.pump();
+    let mut old = cleared(&r);
+    old.sort_unstable();
+    assert_eq!(
+        old,
+        ["zigbee2mqtt/lumi.weather", "zigbee2mqtt/lumi.weather/availability"]
+    );
+    assert_eq!(r.json("zigbee2mqtt/attic/availability"), json!({"state": "online"}));
+}
+
 /// Every field of `want` is in `got` with the same value (objects
 /// recursively, arrays of objects matched by `name`); `description` and
 /// `presets` are not compared.
