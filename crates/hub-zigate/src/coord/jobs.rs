@@ -69,7 +69,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 let r = expect
                     .map_or(Ok(()), |e| e.check(now))
                     .and_then(|()| self.leave_reset());
-                slot.answer(Answer::Unit(r));
+                slot.answer(Answer::Generation(r));
             }
             Op::EnergyScan { mask, exp } => {
                 self.wd_hold = Some("energy scan");
@@ -164,7 +164,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.network.ok_or(CoordError::Timeout)
     }
 
-    fn leave_reset(&mut self) -> Result<(), CoordError> {
+    /// Erases the radio's network; the radio restarts. Returns the session
+    /// after the restart, once it is the same radio (its IEEE address):
+    /// the formation or restore that follows binds to it.
+    fn leave_reset(&mut self) -> Result<u32, CoordError> {
+        let ieee = self.ieee;
         match self.host.call(ty::ERASE_PERSISTENT_DATA, &[], None) {
             Ok(_) | Err(HostError::NcpReset | HostError::Timeout { .. }) => {}
             Err(e) => {
@@ -186,11 +190,21 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 "no session with the radio after its reset",
             ));
         }
+        if self.ieee != ieee {
+            let e = invalid_state("");
+            return Err(CoordError::described(
+                e,
+                format!(
+                    "after its reset the radio reports IEEE {:016X}, not {ieee:016X}: another radio; nothing more is done on it",
+                    self.ieee
+                ),
+            ));
+        }
         if self.net != NetState::None {
             return Err(invalid_state("the radio kept its network"));
         }
         info!("zigate: network erased");
-        Ok(())
+        Ok(self.epoch)
     }
 
     fn energy_scan(&mut self, mask: u32, exp: u8) -> Result<Vec<EnergyChannel>, CoordError> {

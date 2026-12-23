@@ -1275,6 +1275,11 @@ impl Ncp {
         self.nwk_started = up;
     }
 
+    /// Another radio from the next boot on: `HUB_INFO` reports `ieee`.
+    pub fn set_ieee(&mut self, ieee: u64) {
+        self.cfg.ieee = ieee;
+    }
+
     /// Every page of `HUB_TABLE_PAGE` table `t` fails from now on.
     pub fn fail_table(&mut self, t: Option<u8>) {
         self.failing_table = t;

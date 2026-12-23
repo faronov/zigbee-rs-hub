@@ -1186,8 +1186,32 @@ fn admin_mutations_are_bound_to_their_session() {
     let cmds = rig.sim.ncp(|n| n.commands().to_vec());
     assert!(!cmds.contains(&ty::ERASE_PERSISTENT_DATA), "{cmds:04X?}");
     assert!(rig.sim.ncp(|n| n.network().is_some()), "nothing was erased");
-    rig.admin.leave_reset_in(new, false, None).unwrap();
+    let after = rig.admin.leave_reset_in(new, false, None).unwrap();
     assert!(rig.sim.ncp(|n| n.network().is_none()));
+    // The radio restarted: the formation that follows binds to the
+    // session after the reset, which the leave returned.
+    assert_ne!(after, new);
+    assert_eq!(rig.coord().status().epoch, Some(after));
+    assert_eq!(
+        rig.admin.form_in(new, FormParams::default()).map(|_| ()),
+        Err(hub_coord::session_changed())
+    );
+    rig.admin.form_in(after, FormParams::default()).unwrap();
+    rig.finish();
+}
+
+/// Another radio that answers after the reset (a swapped module behind a
+/// bridge) is not returned as the reset radio's successor: nothing is
+/// formed on it.
+#[test]
+fn a_leave_answered_by_another_radio_returns_no_session() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    let epoch = rig.coord().status().epoch.unwrap();
+    rig.sim.ncp(|n| n.set_ieee(0x0015_8D00_0099_0001));
+    let r = rig.admin.leave_reset_in(epoch, false, None);
+    let e = r.expect_err("another radio");
+    assert!(e.to_string().contains("another radio"), "{e}");
     rig.finish();
 }
 

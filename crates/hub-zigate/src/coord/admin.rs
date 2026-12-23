@@ -43,7 +43,8 @@ pub(crate) enum Op {
 #[derive(Debug)]
 pub(crate) enum Answer {
     Form(Result<NetworkParams, CoordError>),
-    Unit(Result<(), CoordError>),
+    /// A network reset: the session the radio is in afterwards.
+    Generation(Result<u32, CoordError>),
     Energy(Result<Vec<EnergyChannel>, CoordError>),
     Tables(TablesRead),
     Zdo(Result<Vec<u8>, CoordError>),
@@ -97,7 +98,7 @@ impl Job {
     pub(crate) fn fail(self, e: CoordError) {
         let a = match self.op {
             Op::Form(_) => Answer::Form(Err(e)),
-            Op::LeaveReset(_) => Answer::Unit(Err(e)),
+            Op::LeaveReset(_) => Answer::Generation(Err(e)),
             Op::EnergyScan { .. } => Answer::Energy(Err(e)),
             Op::Tables { routes } => Answer::Tables(TablesRead {
                 neighbors: Err(e.clone()),
@@ -168,9 +169,9 @@ impl NetworkAdmin for ZigateAdmin {
         epoch: u32,
         _announce: bool,
         expect: Option<hub_coord::Expected>,
-    ) -> Result<(), CoordError> {
+    ) -> Result<u32, CoordError> {
         match self.run_in(Op::LeaveReset(expect), Some(epoch)) {
-            Some(Answer::Unit(r)) => r,
+            Some(Answer::Generation(r)) => r,
             _ => stopped(),
         }
     }
@@ -189,7 +190,7 @@ impl NetworkAdmin for ZigateAdmin {
     /// leave is announced (`announce` has no effect).
     fn leave_reset(&self, _announce: bool) -> Result<(), CoordError> {
         match self.run(Op::LeaveReset(None)) {
-            Some(Answer::Unit(r)) => r,
+            Some(Answer::Generation(r)) => r.map(|_| ()),
             _ => stopped(),
         }
     }
