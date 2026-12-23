@@ -17,6 +17,11 @@ is typed in the gateway's shell (SSH as root).
 > [zigate-gateways.md](zigate-gateways.md) instead. A gateway that worked as
 > a router (Lumi-Router) stops routing for its old network.
 
+> **In the hub, only "Create network".** In this test build never use "Back
+> up and reset", the ERASE prompt or `network/reset`: their fixes are not in
+> it yet. After the flash the radio stores no network, and "Create network"
+> is all you need.
+
 **Status: test build, not a release; neither gateway has run it.** One
 JN5169 module without a front end ran the `JN5169_M00_ETSI` image with this
 hub (the hub on macOS): the session, a backup with keys, joins, interviews,
@@ -67,13 +72,35 @@ wrong one for the board, and each flash command checks the board first.
 
 ## Stop the radio's services
 
-Note **once** which services were running and which start at boot (the
-note goes to `/root`, which survives a restart; the line does nothing when
-the note exists), then stop the Zigbee services and keep them from starting:
+First record **once** which services were running and which start at boot
+(the record goes to `/root`, which survives a restart; the block does
+nothing when a record exists):
 
 ```sh
-[ -e /root/zrh-services ] || for s in zigbee2mqtt zesp32 homeassistant; do [ -x /etc/init.d/$s ] || continue; r=no; ubus call service list "{\"name\":\"$s\"}" | grep -q '"running": true' && r=yes; e=no; /etc/init.d/$s enabled && e=yes; echo "$s $r $e"; done > /root/zrh-services
-for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s stop; /etc/init.d/$s disable; }; done
+if [ ! -e /root/zrh-services ]; then
+  rm -f /root/zrh-services.new; ok=yes
+  for s in zigbee2mqtt zesp32 homeassistant; do
+    [ -x /etc/init.d/$s ] || continue
+    j=$(ubus call service list "{\"name\":\"$s\"}") || { ok=no; break; }
+    r=no; echo "$j" | grep -q '"running": true' && r=yes
+    e=no; /etc/init.d/$s enabled && e=yes
+    echo "$s $r $e" >> /root/zrh-services.new || { ok=no; break; }
+  done
+  [ $ok = yes ] && echo "# complete" >> /root/zrh-services.new && mv /root/zrh-services.new /root/zrh-services
+fi
+grep -qx '# complete' /root/zrh-services 2>/dev/null && cat /root/zrh-services || echo "NO RECORD: do not go on (run this block again)"
+```
+
+It prints the record: each line a service, whether it was running, whether
+it was enabled, and `# complete` last. It is written to a temporary file
+and renamed only when every query succeeded, so a cut or a failing query
+never leaves a partial record as the first one. `NO RECORD`: run the block
+again; nothing was stopped. Only then stop the Zigbee services and keep
+them from starting, and look for what still holds the port (the stop line
+does nothing without a complete record):
+
+```sh
+grep -qx '# complete' /root/zrh-services && for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s stop; /etc/init.d/$s disable; }; done
 for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && p=${f#/proc/} && echo "PID ${p%%/*}: $(tr '\0' ' ' < /proc/${p%%/*}/cmdline)"; done
 ```
 
@@ -85,7 +112,7 @@ run the check line again. Anything else it names: stop here. To give up
 before the flash, put every noted service back as it was:
 
 ```sh
-while read s r e; do if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
+grep -qx '# complete' /root/zrh-services && while read s r e; do [ "$s" = "#" ] && continue; if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
 ```
 
 ## Look first
@@ -122,15 +149,20 @@ reads it back, resets the chip and asks the new firmware for its version.
 - **Success**: `flashed … EEPROM erased; image read back equal` and `the new
   firmware answers: version 3.23`. A read-protected radio cannot be read
   back: the line ends `NOT read back (read protected)` instead, and the
-  probe below is the check. `the image may not start` after it: run the
-  flash command again.
+  probe below is the only check (it checks the interface and the board's
+  RF variant, not the image's bytes).
+- **The write ended, but the version question timed out** (`image read
+  back equal`, then `the image may not start`): run this board's probe
+  (below) first. `"usable": true`: go on. Anything else: run the same flash
+  command again; the same again: stop and send the outputs.
 - **Refused** (another board, another file, no extension): nothing was
   changed; send the output.
-- **Interrupted, an error, or the power lost**: run the same flash command
-  again (after a restart `/tmp` is empty: copy and check the kit as in
-  *Before you start*, and check that nothing holds `/dev/ttymxc1`). Until a
-  flash ends, the radio starts only its bootloader in ROM: nothing half
-  written runs.
+- **Interrupted, an error, or the power lost**: keep the services stopped
+  (do not put them back, start nothing on `/dev/ttymxc1`) and run the same
+  flash command again until it ends with `image read back equal` (after a
+  restart `/tmp` is empty: copy and check the kit as in *Before you start*,
+  and check that nothing holds `/dev/ttymxc1`). Whatever an interrupted
+  write left on the radio, the next flash erases it whole first.
 - **Exit status 5**, `the chip may still be in its bootloader`: the tool
   could not return the chip to its firmware (GPIO): run `info` once more,
   or power the gateway off and on.
@@ -158,6 +190,8 @@ cannot run at all, stop and send its output.
    Exit status 0
    and `"usable": true` only for the right image: `"hub_abi": "1.0"`, the
    board's `"rf_module"`, `"found": "ZiGate 3.23 with the Hub NCP ABI 1.0 …"`.
+   The probe checks the interface, its capabilities and the RF variant,
+   not the image's bytes: those the flash's `image read back equal` checked.
    *stock* in `found`: another firmware runs: the flash did not happen;
    run the flash command again. `run --probe again`: the radio did not answer `HUB_INFO` (busy or booting): wait a
    few seconds and ask again.
@@ -181,7 +215,8 @@ cannot run at all, stop and send its output.
    /etc/zigbee-rs-hub/data/token`). The page is reachable from the whole
    LAN; every request needs the token. To keep it off the LAN, add
    `--listen 127.0.0.1` and use `ssh -L 8080:127.0.0.1:8080
-   root@GATEWAY`. Then: form a network, Permit join, pair a device, its
+   root@GATEWAY`. Then: "Create network" (only that: see the top),
+   Permit join, pair a device, its
    page (interview, entities, commands).
 
 Optional, **start at boot** (procd; the output goes to the system log, a
@@ -235,5 +270,5 @@ ZHWG11LM: Lumi-Router only (it sets its SKY66112 up), never ZiGate 3.24,
 which has no settings for that front end. Then put the noted services back:
 
 ```sh
-while read s r e; do if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
+grep -qx '# complete' /root/zrh-services && while read s r e; do [ "$s" = "#" ] && continue; if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
 ```
