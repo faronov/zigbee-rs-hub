@@ -69,7 +69,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         // restart, a reconnect) runs nothing.
         if job
             .epoch
-            .is_some_and(|e| self.state != SessionState::Ready || self.epoch != e)
+            .is_some_and(|e| self.state != SessionState::Ready || self.lost || self.epoch != e)
         {
             return job.fail(hub_coord::session_changed());
         }

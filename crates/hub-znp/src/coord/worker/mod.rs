@@ -564,6 +564,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.resume(p);
                 continue;
             }
+            // After the radio's link connected again no admin job runs
+            // until the NCP is verified as the session's.
+            if !self.jobs.is_empty() && self.reconnect_unverified() {
+                self.service();
+                continue;
+            }
             if let Some(job) = self.jobs.pop_front() {
                 self.admin(job);
                 continue;
@@ -683,11 +689,21 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             // Asked again a little later (the watchdog sees the timeouts).
             Err(HostError::Timeout { .. }) => self.link_check_at = self.now() + 5_000,
             Err(e) if is_link_error(&e) => self.link_error(&e),
+            // Not verified: a new session verifies the radio from scratch.
             Err(e) => {
-                debug!("znp: after the reconnect: {e}");
+                warn!("znp: the NCP could not be checked after the reconnect ({e}): a new session");
                 self.link_seen = n;
+                self.lost = true;
             }
         }
+    }
+
+    /// The radio's link connected again and the NCP is not verified yet.
+    fn reconnect_unverified(&self) -> bool {
+        self.opts
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.connections() != self.link_seen)
     }
 
     /// Why the NCP no longer holds this session's state (`None`: it does).

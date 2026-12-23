@@ -1686,3 +1686,53 @@ fn admin_mutations_are_bound_to_their_session() {
     assert!(!r.sim.ncp(|n| n.running()));
     r.finish();
 }
+
+/// A remote radio's link that the test reconnects.
+#[derive(Debug, Default)]
+struct Link {
+    connections: std::sync::atomic::AtomicU32,
+}
+
+impl hub_coord::watchdog::RemoteLink for Link {
+    fn down(&self) -> Option<&'static str> {
+        None
+    }
+    fn connections(&self) -> u32 {
+        self.connections.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// After the radio's link connected again, no admin job runs until the
+/// NCP is verified as the session's (its check timed out: held).
+#[test]
+fn admin_jobs_wait_for_the_reconnect_check() {
+    let link = Arc::new(Link::default());
+    link.connections
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    let mut r = Rig::with(SimConfig::default(), o);
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    // The check's first question goes unanswered: it times out.
+    r.sim.ncp(|n| n.stall(Some((0x01, 0x04))));
+    link.connections
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(300));
+    let admin = r.admin.clone();
+    let job = thread::spawn(move || admin.leave_reset_in(epoch, false));
+    thread::sleep(Duration::from_secs(3));
+    assert!(
+        !job.is_finished(),
+        "the reset ran before the reconnect check"
+    );
+    assert!(
+        r.sim.ncp(|n| n.running()),
+        "erased before the reconnect check"
+    );
+    // Answered again: verified the same radio and session, the job runs.
+    r.sim.ncp(|n| n.stall(None));
+    job.join().unwrap().unwrap();
+    assert!(!r.sim.ncp(|n| n.running()));
+    r.finish();
+}
