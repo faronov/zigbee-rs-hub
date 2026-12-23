@@ -122,7 +122,7 @@ impl World for AppWorld<'_> {
 }
 
 impl Runner {
-    fn clock(&self) -> Clock {
+    pub(super) fn clock(&self) -> Clock {
         Clock {
             mono_ms: self.t0.elapsed().as_millis() as u64,
             now_ms: self.now(),

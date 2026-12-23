@@ -1182,6 +1182,54 @@ fn snapshot_waits_for_the_sink_and_later_frames_wait_for_the_snapshot() {
     r.sim.stop();
 }
 
+/// `automations/list` and `automations/traces` go to such a sink piece by
+/// piece, as it takes them, the next answer after them; to any other in one
+/// message, the same.
+#[test]
+fn automation_lists_are_sent_in_pieces() {
+    let r = rig(Store::volatile());
+    let app = App::start(r.ncp.clone(), cfg());
+    assert!(app.wait(T, |s| s.endpoint_registered && s.session_up));
+    let (whole, answers) = session(&app);
+    for i in 0..3 {
+        let rule = json!({"id": format!("r{i}"), "name": "Flur \u{2600}", "actions": [{"type": "notify", "message": "x"}]});
+        ok(&call(&app, whole, &answers, i, json!({"type": "automations/create", "rule": rule})));
+        ok(&call(&app, whole, &answers, i, json!({"type": "automations/run", "automation": format!("r{i}")})));
+    }
+    let (tx, rx) = mpsc::channel();
+    let busy = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let sid = app.connect(Box::new(PieceSink { tx, busy: busy.clone(), held: 64 * 1024, closed: Arc::default() })).unwrap();
+    app.text(sid, json!({"type": "auth", "token": "secret"}).to_string());
+    let next = || rx.recv_timeout(T).unwrap();
+    assert!(next().0.contains("auth_required") && next().0.contains("auth_ok"));
+    for (i, ty) in [(5, "automations/list"), (6, "automations/traces")] {
+        busy.store(1, Ordering::SeqCst);
+        app.text(sid, json!({"id": i, "type": ty}).to_string());
+        app.text(sid, json!({"id": 9, "type": "automations/get", "automation": "r1"}).to_string());
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "it takes nothing");
+        busy.store(0, Ordering::SeqCst);
+        let mut got = Vec::new();
+        for _ in 0..2 {
+            let mut text = String::new();
+            loop {
+                let (piece, flags) = next();
+                let (first, last) = flags.unwrap();
+                assert!(piece.len() <= 16 && first == text.is_empty(), "{piece}");
+                text += &piece;
+                if last {
+                    break;
+                }
+            }
+            got.push(text.parse::<J>().unwrap());
+        }
+        assert_eq!(got[0], call(&app, whole, &answers, i, json!({"type": ty})));
+        assert_eq!((&got[1]["id"], &got[1]["result"]["name"]), (&json!(9), &json!("Flur \u{2600}")));
+    }
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 #[test]
 fn too_much_held_behind_a_stuck_snapshot_drops_the_session() {
     let r = rig(Store::volatile());

@@ -184,7 +184,7 @@ impl Runner {
     fn forget_network(&mut self, now: Millis) -> Result<usize, ApiError> {
         let rules: Vec<String> = self.automations.rules().map(|r| r.id.clone()).collect();
         for id in rules {
-            if let Some(Err(e)) = self.with_automations(|a, w, clk| a.request("automations/delete", &json!({"automation": id}), w, clk)) {
+            if let Some(Err(e)) = self.with_automations(|a, w, clk| a.request(0, "automations/delete", &json!({"automation": id}), w, clk)) {
                 return Err(e);
             }
         }

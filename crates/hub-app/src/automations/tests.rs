@@ -63,6 +63,20 @@ impl World for Fake {
     }
 }
 
+/// A reply as the client puts it together from pieces of at most `size`.
+fn pieces(l: &mut list::ListStream, a: &Automations, clk: &Clock, size: usize) -> String {
+    let mut text = String::new();
+    loop {
+        let (piece, last) = l.next_piece(a, clk, size).unwrap();
+        assert!(!piece.is_empty() && piece.len() <= size.max(4), "{piece}");
+        text += &piece;
+        if last {
+            assert!(l.next_piece(a, clk, size).is_none());
+            return text;
+        }
+    }
+}
+
 struct Rig {
     a: Automations,
     w: Fake,
@@ -74,7 +88,13 @@ impl Rig {
         Self { a: Automations::default(), w: Fake::default(), clk: Clock { mono_ms: 1000, now_ms: 1_000_000, ..Clock::default() } }
     }
     fn req(&mut self, kind: &str, v: J) -> Result<J, ApiError> {
-        self.a.request(kind, &v, &mut self.w, &self.clk).expect("an automations request")
+        match self.a.request(7, kind, &v, &mut self.w, &self.clk).expect("an automations request")? {
+            Reply::Json(v) => Ok(v),
+            Reply::Stream(mut l) => {
+                let text = pieces(&mut l, &self.a, &self.clk, 100);
+                Ok(text.parse::<J>().unwrap()["result"].take())
+            }
+        }
     }
     fn create(&mut self, rule: J) -> J {
         self.req("automations/create", json!({"rule": rule})).unwrap()
@@ -657,7 +677,7 @@ fn validation_and_limits() {
     }
     assert_eq!(r.req("automations/create", json!({"rule": {"actions": [cmd("a", "b")]}})).unwrap_err().code, "no_space");
     assert_eq!(r.req("automations/get", json!({"automation": "zz"})).unwrap_err().code, "not_found");
-    assert!(r.a.request("devices/list", &J::Null, &mut r.w, &r.clk).is_none());
+    assert!(r.a.request(1, "devices/list", &J::Null, &mut r.w, &r.clk).is_none());
 }
 
 #[test]
@@ -719,4 +739,64 @@ fn traces_are_bounded() {
     }
     assert_eq!(r.traces("x").len(), MAX_TRACES);
     assert_eq!(r.req("automations/traces", json!({"limit": 2})).unwrap().as_array().unwrap().len(), 2);
+}
+
+/// The lists are made item by item from text: the same JSON as from the
+/// rules' and traces' trees, however it is cut.
+#[test]
+fn lists_in_pieces_are_the_whole_lists() {
+    let mut r = Rig::new();
+    r.create(json!({"id": "a", "name": "Küche \"☀\" \\ 🌞", "triggers": [state_trig("s", "changed", J::Null)], "conditions": [state_trig("s", "above", json!(3))], "actions": [cmd("x", "turn_on"), {"type": "delay", "s": 5}, cmd("y", "turn_off")]}));
+    r.create(json!({"id": "b", "triggers": [{"type": "time", "cron": "30 7 * * *"}], "actions": [{"type": "notify", "message": "naïve \n x"}]}));
+    r.create(json!({"id": "c", "enabled": false, "actions": [cmd("z", "toggle")]}));
+    for v in [1, 2, 9, 9, 10] {
+        r.state("s", json!(v));
+    }
+    r.req("automations/run", json!({"automation": "b"})).unwrap();
+    for wall in [None, Some(1_795_418_970)] {
+        r.clk.wall_s = wall;
+        let rules: Vec<J> = ["a", "b", "c"].map(|k| r.a.view(k, &r.clk)).into();
+        let whole = json!({"time_synced": wall.is_some(), "local_time": wall.map(|_| "2026-11-23 07:29"), "rules": rules});
+        let traces: Vec<J> = r.a.traces.iter().rev().map(Trace::json).collect();
+        assert!(traces.len() > 3 && traces.iter().any(|t| t["actions"].as_array().is_some_and(|a| a.len() > 1)), "{traces:?}");
+        for size in [1, 5, 64, 333, 100_000] {
+            for (kind, whole) in [("automations/list", &whole), ("automations/traces", &J::from(traces.clone()))] {
+                let Some(Ok(Reply::Stream(mut l))) = r.a.request(7, kind, &json!({}), &mut r.w, &r.clk) else { panic!("{kind}") };
+                let text = pieces(&mut l, &r.a, &r.clk, size);
+                assert_eq!(text.parse::<J>().unwrap(), json!({"type": "result", "id": 7, "success": true, "result": whole}), "{size}");
+            }
+        }
+        for id in ["a", "b", "c"] {
+            assert_eq!(r.req("automations/get", json!({"automation": id})).unwrap(), r.a.view(id, &r.clk));
+        }
+    }
+    assert_eq!(r.req("automations/traces", json!({"automation": "none"})).unwrap(), json!([]));
+    assert_eq!(Rig::new().req("automations/list", json!({})).unwrap()["rules"], json!([]));
+}
+
+/// A rule deleted or made while the list is sent: the first is left out
+/// (its event follows), the second is not told twice.
+#[test]
+fn a_list_goes_on_when_rules_change_meanwhile() {
+    // Any size: also a piece that ends where the missing rule would begin.
+    for (gone, size) in ["a", "b", "c"].into_iter().flat_map(|g| (80..400).map(move |n| (g, n))) {
+        let mut r = Rig::new();
+        for id in ["a", "b", "c"] {
+            r.create(json!({"id": id, "name": "n".repeat(60), "actions": [cmd("z", "toggle")]}));
+        }
+        let Some(Ok(Reply::Stream(mut l))) = r.a.request(7, "automations/list", &json!({}), &mut r.w, &r.clk) else { panic!() };
+        // Into the first rule, at least.
+        let (mut text, _) = l.next_piece(&r.a, &r.clk, size).unwrap();
+        let Some(Ok(Reply::Stream(mut whole))) = r.a.request(7, "automations/list", &json!({}), &mut r.w, &r.clk) else { panic!() };
+        let whole = pieces(&mut whole, &r.a, &r.clk, 9999);
+        // With the comma before it.
+        let begun = text.len() + usize::from(gone != "a") > whole.find(&r.a.view_text(gone, &r.clk).unwrap()).unwrap();
+        r.req("automations/delete", json!({"automation": gone})).unwrap();
+        r.create(json!({"id": "aa", "actions": [cmd("z", "toggle")]}));
+        text += &pieces(&mut l, &r.a, &r.clk, size);
+        let ids: Vec<J> = text.parse::<J>().unwrap()["result"]["rules"].as_array().unwrap().iter().map(|x| x["id"].clone()).collect();
+        // One that was begun is sent to its end.
+        let want: Vec<&str> = ["a", "b", "c"].into_iter().filter(|i| begun || *i != gone).collect();
+        assert_eq!(ids, want, "{gone} {size}");
+    }
 }

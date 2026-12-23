@@ -1151,7 +1151,7 @@ impl Runner {
                 } else {
                     // Authentication first: nothing is routed before it.
                     for frame in self.api.handle_text_frames(&mut self.engine, sid, &text, now, None) {
-                        self.deliver(sid, frame, now);
+                        self.deliver(sid, frame);
                     }
                 }
             }
@@ -1292,7 +1292,7 @@ impl Runner {
         self.settled();
         self.observe_permit();
         if !self.outboxes.is_empty() {
-            self.pump_outboxes(now);
+            self.pump_outboxes();
         }
         if self.catalog.as_ref().is_some_and(|c| c.needs_pump()) {
             self.pump_catalog();
@@ -1344,7 +1344,7 @@ impl Runner {
             self.tell(events);
         }
         if !self.engine.load_pending() {
-            self.begin_waiting(now);
+            self.begin_waiting();
         }
         // The refusals of the last round's commands: their events go out
         // after the next input, as those of the commands do.

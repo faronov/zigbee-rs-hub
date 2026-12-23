@@ -18,8 +18,30 @@ pub(super) struct Outbox {
 
 enum Queued {
     Frame(String),
-    /// A snapshot and the bytes it holds ([`SnapshotStream::held_bytes`](hub_devices::api::SnapshotStream::held_bytes)).
-    Snapshot(hub_devices::api::SnapshotStream, usize),
+    /// A message in pieces and the bytes it holds ([`Stream::held_bytes`]).
+    Stream(Box<Stream>, usize),
+}
+
+/// A message made as the client takes it.
+enum Stream {
+    Snapshot(hub_devices::api::SnapshotStream),
+    Automations(automations::list::ListStream),
+}
+
+impl Stream {
+    fn held_bytes(&self) -> usize {
+        match self {
+            Self::Snapshot(s) => s.held_bytes(),
+            Self::Automations(s) => s.held_bytes(),
+        }
+    }
+
+    fn next_piece(&mut self, engine: &mut Engine<CoordTransport>, a: &Automations, clk: &automations::Clock, size: usize) -> Option<(String, bool)> {
+        match self {
+            Self::Snapshot(s) => s.next_piece(engine, clk.now_ms, size),
+            Self::Automations(s) => s.next_piece(a, clk, size),
+        }
+    }
 }
 
 /// How long a load waits for one client in all; then it is dropped. Home
@@ -141,10 +163,19 @@ impl Runner {
                 self.automations.free_heap = self.cfg.platform.as_ref().and_then(|p| p.data_heap_free());
                 match self.automations_refused(ty) {
                     Some(e) => Some(Err(e)),
-                    None => self.with_automations(|a, w, clk| a.request(ty, &head.v, w, clk)),
+                    None => self.with_automations(|a, w, clk| a.request(head.id, ty, &head.v, w, clk)),
                 }
             }
         {
+            let r = match r {
+                Ok(automations::Reply::Stream(s)) => {
+                    self.send_stream(sid, Stream::Automations(s));
+                    self.pump_automations();
+                    return;
+                }
+                Ok(automations::Reply::Json(v)) => Ok(v),
+                Err(e) => Err(e),
+            };
             // A run waiting for its request action (or deferred behind
             // one) answers once it goes on, as it did when the result
             // was known in place.
@@ -174,7 +205,7 @@ impl Runner {
             None => &mut self.no_catalog,
         };
         for frame in self.api.handle_head(&mut self.engine, sid, head, now, Some(ext)) {
-            self.deliver(sid, frame, now);
+            self.deliver(sid, frame);
         }
         if changed {
             self.registry.definitions_changed(now);
@@ -376,7 +407,7 @@ impl Runner {
     /// ([`AppConfig::load_min_free`]) for as long: what the network stack
     /// holds of a connection that stalls does not count as its backlog.
     pub(super) fn behind(&mut self) -> bool {
-        self.pump_outboxes(self.now());
+        self.pump_outboxes();
         let (mut behind, mut clients) = (Vec::new(), Vec::new());
         for (sid, s) in &self.sinks {
             let Some(p) = s.pieces() else { continue };
@@ -440,7 +471,7 @@ impl Runner {
         }
     }
 
-    pub(super) fn deliver(&mut self, sid: SessionId, frame: Frame, now: Millis) {
+    pub(super) fn deliver(&mut self, sid: SessionId, frame: Frame) {
         match frame {
             Frame::Text(t) => self.send_owned(sid, t),
             // While a load is told: once it is, so that the snapshot has
@@ -450,42 +481,47 @@ impl Runner {
                 self.api.postpone(sid, id);
                 self.waiting.push((sid, id));
             }
-            Frame::Snapshot(snap) => self.send_snapshot(sid, snap, now),
+            Frame::Snapshot(snap) => self.send_stream(sid, Stream::Snapshot(snap)),
         }
     }
 
     /// The snapshots of the subscriptions made while a load was told.
-    pub(super) fn begin_waiting(&mut self, now: Millis) {
+    pub(super) fn begin_waiting(&mut self) {
         for (sid, id) in std::mem::take(&mut self.waiting) {
             if let Some(snap) = self.api.begin(&self.engine, sid, id) {
-                self.send_snapshot(sid, snap, now);
+                self.send_stream(sid, Stream::Snapshot(snap));
             }
         }
     }
 
-    fn send_snapshot(&mut self, sid: SessionId, snap: hub_devices::api::SnapshotStream, now: Millis) {
+    fn send_stream(&mut self, sid: SessionId, mut stream: Stream) {
         if let Some(p) = self.sinks.get(&sid).and_then(|s| s.pieces()) {
             // A client subscribing again and again while it reads
             // nothing holds a device list each time (the one being
             // sent does not count).
             let out = self.outboxes.entry(sid).or_default();
-            let cost = if out.items.is_empty() { 0 } else { snap.held_bytes() };
+            let cost = if out.items.is_empty() { 0 } else { stream.held_bytes() };
             out.held += cost;
             if out.held > p.held {
                 warn!("api: session {sid}: {} B held behind its snapshot, dropping it", out.held);
                 self.drop_session(sid);
                 return;
             }
-            out.items.push_back(Queued::Snapshot(snap, cost));
-            self.pump_outboxes(now);
+            out.items.push_back(Queued::Stream(Box::new(stream), cost));
+            self.pump_outboxes();
         } else {
-            let text = snap.render(&mut self.engine, now);
+            let clk = self.clock();
+            let mut text = String::new();
+            while let Some((piece, _)) = stream.next_piece(&mut self.engine, &self.automations, &clk, 16 * 1024) {
+                text += &piece;
+            }
             self.send_owned(sid, text);
         }
     }
 
     /// Sends what the sinks of snapshots in progress can take now.
-    pub(super) fn pump_outboxes(&mut self, now: Millis) {
+    pub(super) fn pump_outboxes(&mut self) {
+        let clk = self.clock();
         let sids: Vec<SessionId> = self.outboxes.keys().copied().collect();
         for sid in sids {
             let (Some(sink), Some(out)) = (self.sinks.get_mut(&sid), self.outboxes.get_mut(&sid)) else {
@@ -509,12 +545,12 @@ impl Runner {
                         out.held -= f.len();
                         ok = sink.send_owned(f);
                     }
-                    Some(Queued::Snapshot(snap, cost)) => {
+                    Some(Queued::Stream(stream, cost)) => {
                         if sink.backlog() > p.backlog {
                             break;
                         }
                         let cost = *cost;
-                        match snap.next_piece(&mut self.engine, now, p.size) {
+                        match stream.next_piece(&mut self.engine, &self.automations, &clk, p.size) {
                             Some((piece, last)) => {
                                 ok = sink.send_piece(piece, !out.started, last);
                                 out.started = !last;
