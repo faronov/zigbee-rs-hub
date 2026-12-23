@@ -5,9 +5,11 @@
 #   <kind> <function> <how many>   S32C1I, L32AI, S32RI, the FPU's or MAC16
 #       loads and stores. A new line, or another number, needs its reason:
 #       whose memory does each work on, and can a Rust pointer get there?
-#   slots <function> <offset> <stride> <count>   code that a computed jump of
-#       an assembly function reaches (`addx8 a5, a4, a5; jx a5`).
-#   gap <function> <bytes>   code behind that function that nothing reaches.
+#   slots <function>+<offset> <function>+<offset> <stride> <count>   a
+#       computed jump that adds an index to a constant (`addx8 a5, a4, a5;
+#       jx a5`), and its targets: the first, how far apart, how many.
+#   code <function>+<offset>   code nothing in the image leads to. It is
+#       scanned like the rest.
 
 # wpa_supplicant's event loop (ESP-IDF's port/eloop.c): its static state and
 # the timeouts it allocates itself (C heap: DRAM).
@@ -37,11 +39,13 @@ fpu rtc_clk_apll_coeff_calc 1
 # end of the stack of the task that used them. Stacks are DRAM.
 fpu _xt_coproc_exc 32
 
-# ESP-IDF's emulation itself: the store's register (a7..a15, a8..a15), the
-# load's (a5..a15). Its a2 and jump bases: xtensa_loadstore_handler.S.
-slots LoadStoreErrorHandler 0x16c 8 9
-slots AlignmentErrorHandler 0x19c 8 8
-slots AlignmentErrorHandler 0x1dc 16 11
+# ESP-IDF's emulation itself (xtensa_loadstore_handler.S): by the number of
+# the register, a7..a15 and a8..a15 to store, a5..a15 to load (one table for
+# both handlers).
+slots LoadStoreErrorHandler+0xcc LoadStoreErrorHandler+0x16c 8 9
+slots LoadStoreErrorHandler+0xa8 AlignmentErrorHandler+0x1dc 16 11
+slots AlignmentErrorHandler+0xb6 AlignmentErrorHandler+0x1dc 16 11
+slots AlignmentErrorHandler+0xdb AlignmentErrorHandler+0x19c 8 8
 
 # libstdc++'s catch block of `new (nothrow)`: the image has no C++ exceptions.
-gap _ZnajRKSt9nothrow_t 16
+code _ZnajRKSt9nothrow_t+0x11

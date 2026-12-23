@@ -25,11 +25,13 @@ This is about instructions. Which pointers C code and the ROM's functions
 The scan fails closed. It decodes the bytes itself, from every function
 symbol, call target, branch target, jump table entry and pointer to an ENTRY
 (objdump's listing goes out of step behind literals: it is only compared).
-Every byte of the executable sections must then be an instruction reached so,
-a literal that code loads, or a gap in which no such instruction can be read
-at any offset. An invalid instruction, two that overlap, code over a literal,
-a computed jump without a known table, or a gap that could hide one of the
-kinds is an error.
+Every computed jump (JX) is traced back, on every way to it, to what loaded
+its register: a constant, a table of targets, or a reviewed site of
+tools/iram-heap-c.txt. Every byte of the executable sections must then be an
+instruction reached so, a literal that code loads, or a gap in which no such
+instruction can be read at any offset. An invalid instruction, two that
+overlap, code over a literal, a jump whose target is not known, a reviewed
+site that does not fit, or a gap that could hide one of the kinds is an error.
 
     tools/check-iram-heap.py <xtensa objdump> <elf>
     tools/check-iram-heap.py --control <xtensa objdump> <object>   # must find each one
@@ -120,6 +122,57 @@ def decode(w: int, pc: int) -> Ins | None:
     return Ins(3)
 
 
+def writes(w: int) -> tuple[int, ...] | None:
+    """The address registers the instruction `w` writes; None: a call, an
+    ENTRY, a rotation, or one whose effect is not known here."""
+    op, t, s, r, o1, o2 = w & 15, w >> 4 & 15, w >> 8 & 15, w >> 12 & 15, w >> 16 & 15, w >> 20
+    if op in (1, 8):  # L32R; L32I.N
+        return (t,)
+    if op in (10, 11):  # ADD.N, ADDI.N
+        return (r,)
+    if op == 12:  # MOVI.N, or a branch
+        return () if t & 8 else (s,)
+    if op == 13:  # MOV.N
+        return (t,) if r == 0 else ()
+    if op == 2:  # Loads, MOVI, ADDI, ADDMI, S32C1I; stores, cache operations
+        return (t,) if r in (0, 1, 2, 9, 10, 11, 12, 13, 14) else ()
+    if op == 3:  # LSIU, SSIU
+        return (s,) if r & 8 else ()
+    if op == 4:  # MAC16 with a load
+        return (s,) if o2 in (0, 1, 4, 5, 8, 9) else ()
+    if op in (7, 9) or op == 6 and t != 3:  # Branches, S32I.N
+        return ()
+    if op != 0:  # CALL, ENTRY
+        return None
+    if o1 == 0:
+        if o2 == 0:
+            return None if r == 0 and t >= 12 else (t,) if r in (1, 6) else ()  # CALLX; MOVSP, RSIL
+        if o2 == 4:
+            return None if r == 8 else (t,) if r in (6, 14, 15) else ()  # ROTW; RER, NSA, NSAU
+        return (t,) if o2 == 5 else (r,)  # TLB; AND, OR, ADD, ...
+    if o1 == 1 and o2 < 14:
+        return (t,) if o2 == 6 else (r,)  # XSR; shifts
+    if o1 == 2:
+        return () if o2 < 5 else (r,)  # Booleans; multiplications and divisions
+    if o1 == 3:
+        return (t,) if o2 == 0 else () if o2 in (1, 15) else (r,)  # RSR; WSR, WUR; the others, MOVEQZ... too
+    if o1 in (4, 5, 10):  # EXTUI; FP0 (some write an address register)
+        return (r,)
+    if o1 in (8, 9, 11):  # LSXP, SSXP; L32E; FP1
+        return (s,) if o1 == 8 and o2 & 1 else (t,) if o1 == 9 and o2 == 0 else ()
+    return None
+
+
+def stack_store(w: int, n: int) -> tuple[int, int] | None:
+    """(offset, bytes) of a store relative to a1."""
+    if w >> 8 & 15 != 1:
+        return None
+    if n == 2:
+        return ((w >> 12) * 4, 4) if w & 15 == 9 else None  # S32I.N
+    size = {4: 1, 5: 2, 6: 4, 15: 4}.get(w >> 12 & 15) if w & 15 == 2 else None  # S8I, S16I, S32I, S32RI
+    return ((w >> 16) * size, size) if size else None
+
+
 def kind(w: int) -> str | None:
     """What the instruction `w` does that IRAM does not take."""
     op, t, r = w & 15, w >> 4 & 15, w >> 12 & 15
@@ -189,27 +242,40 @@ def load(elf: bytes) -> Image:
     return Image(sorted(code), sorted(data), symbols, other)
 
 
+class Place(NamedTuple):
+    """`<function>+<offset>` of tools/iram-heap-c.txt."""
+    name: str
+    offset: int
+
+    def __str__(self) -> str:
+        return f"{self.name}+{self.offset:#x}"
+
+
 class Review(NamedTuple):
     """tools/iram-heap-c.txt."""
     count: dict[tuple[str, str], int]  # (kind, function) -> how many
-    slots: dict[str, list[tuple[int, int, int]]]  # function -> (offset, stride, count)
-    gaps: dict[str, int]  # function before the gap -> its bytes
+    slots: dict[Place, tuple[Place, int, int]]  # a JX -> (its first target, stride, count)
+    code: list[Place]
+
+
+PLACE = re.compile(r"([^+ ]+)[+]0x([0-9a-f]+)")
 
 
 def review(text: str) -> Review:
-    out = Review({}, collections.defaultdict(list), {})
+    out = Review({}, {}, [])
     for number, line in enumerate(text.splitlines(), 1):
         f = line.split("#")[0].split()
         if not f:
             continue
-        if f[0] == "slots" and len(f) == 5:
-            out.slots[f[1]].append((int(f[2], 0), int(f[3]), int(f[4])))
-        elif f[0] == "gap" and len(f) == 3:
-            out.gaps[f[1]] = int(f[2])
+        place = [Place(m[1], int(m[2], 16)) for x in f[1:] if (m := PLACE.fullmatch(x))]
+        if f[0] == "slots" and len(f) == 5 and len(place) == 2 and place[0] not in out.slots and int(f[3]) > 0 and int(f[4]) > 0:
+            out.slots[place[0]] = (place[1], int(f[3]), int(f[4]))
+        elif f[0] == "code" and len(f) == 2 and place and place[0] not in out.code:
+            out.code.append(place[0])
         elif f[0] in KINDS and f[0] != "a0" and len(f) == 3 and (f[0], f[1]) not in out.count:
             out.count[f[0], f[1]] = int(f[2])
         else:
-            raise SystemExit(f"error: {ALLOWED.name}:{number}: {line.strip()!r}: not `<kind> <function> <how many>`, `slots` or `gap`")
+            raise SystemExit(f"error: {ALLOWED.name}:{number}: {line.strip()!r}: not `<kind> <function> <how many>`, `slots` or `code`")
     return out
 
 
@@ -228,16 +294,25 @@ class Scan:
             self.ends[s.addr] = max(self.ends.get(s.addr, 0), s.addr + s.size)
         self.starts = sorted(self.named)
         self.pointers = {w for _, d in image.data + image.code for (w,) in struct.iter_unpack("<I", d[:len(d) & ~3])}
-        for name, slots in reviewed.slots.items():
-            for a in (a for a, n in self.named.items() if n == name):
-                funcs += [Symbol(a + first + i * stride, 0, True, name) for first, stride, n in slots for i in range(n)]
-        self.walk([(s.addr, s.name) for s in funcs])
+        self.before: dict[int, set[int]] = collections.defaultdict(set)  # instruction -> those before it
+        self.loops: dict[int, set[int]] = collections.defaultdict(set)  # a loop's start -> its ends
+        self.roots: set[int] = set()  # where control comes from outside: nothing is known there
+        self.jumps: dict[int, int] = {}  # JX -> its register
+        self.landing: dict[int, set[int]] = {}  # where they lead -> those that lead there
+        self.enter([(s.addr, s.name) for s in funcs])
         # Functions without a symbol (static ones of the Wi-Fi libraries): by
         # a pointer to their ENTRY, then those behind what is known.
         while more := [a for start, gap in self.gaps() for a in self.entries(start, gap) if a in self.pointers]:
-            self.walk([(a, "a pointer") for a in more])
+            self.enter([(a, "a pointer") for a in more])
         while more := [a for start, gap in self.gaps() for a in self.entries(start, gap)[:1]]:
-            self.walk([(a, "an ENTRY behind other code") for a in more])
+            self.enter([(a, "an ENTRY behind other code") for a in more])
+        for place in reviewed.code:
+            a = self.place(place, self.errors)
+            if a in self.at:
+                self.errors.append(f"code {place} in {ALLOWED.name}: reached without it (stale)")
+            elif a is not None:
+                self.enter([(a, ALLOWED.name)])
+        self.errors += self.follow()[1]
         self.explain()
 
     def section(self, a: int) -> tuple[int, bytes] | None:
@@ -269,12 +344,24 @@ class Scan:
         base, d = self.section(a)
         return min([base + len(d), *self.starts[i + 1:i + 2]])
 
+    def place(self, place: Place, wrong: list[str]) -> int | None:
+        """The address of `<function>+<offset>`, inside that function."""
+        at = [a for a, n in self.named.items() if n == place.name]
+        if len(at) == 1 and at[0] + place.offset < self.limit(at[0]):
+            return at[0] + place.offset
+        wrong.append(f"{place} in {ALLOWED.name}: {'behind its end' if len(at) == 1 else f'{len(at)} functions of that name'}")
+        return None
+
+    def enter(self, todo: list[tuple[int, str]]) -> None:
+        """Reads what control reaches from outside at `todo`, and what the
+        computed jumps there lead to."""
+        self.roots.update(a for a, _ in todo)
+        self.walk(todo)
+        while more := self.follow()[0]:
+            self.walk(more)
+
     def walk(self, todo: list[tuple[int, str]]) -> None:
-        jumps = []
-        while todo or jumps:
-            if not todo:  # What the rest loads is known by now.
-                todo, jumps = [(t, f"the jump at {j:#x}") for j in jumps for t in self.table(j)], []
-                continue
+        while todo:
             start, why = todo.pop()
             if start in self.at or not (section := self.section(start)):
                 continue
@@ -293,13 +380,130 @@ class Scan:
                     self.literals.add(ins.literal)
                 if ins.call is not None:
                     self.calls[a] = ins.call
+                    self.roots.add(ins.call)
                     todo.append((ins.call, f"the call at {a:#x}"))
                 if ins.computed:
-                    jumps.append(a)
-                todo += [(t, f"the branch at {a:#x}") for t in ins.targets]
+                    self.jumps[a] = w >> 8 & 15
+                for t in ins.targets:
+                    self.before[t].add(a)
+                    todo.append((t, f"the branch at {a:#x}"))
+                if w & 0xff == 0x76 and w >> 12 & 15 in (8, 9, 10):  # LOOP: its end leads back to its start
+                    self.loops[a + ins.size].add(ins.targets[0])
                 if not ins.falls:
                     break
+                self.before[a + ins.size].add(a)
                 a += ins.size
+
+    def follow(self) -> tuple[list[tuple[int, str]], list[str]]:
+        """Where the computed jumps lead that is not read yet, and what is
+        wrong with them. To be asked again after each reading: it may find
+        another way to a jump."""
+        wrong, slots = [], {}
+        for jump, (to, stride, count) in self.reviewed.slots.items():
+            a, first = self.place(jump, wrong), self.place(to, wrong)
+            if a is not None and first is not None:
+                slots[a] = (jump, first, stride, count)
+        # What a register holds depends on the ways the jumps make: until
+        # nothing changes.
+        for _ in range(20):
+            values = {j: self.values(register, j) for j, register in sorted(self.jumps.items())}
+            # A table ends where the next one begins.
+            tables = {v[1] for vs in values.values() for v in vs if v and v[0] == "table"}
+            landing, bad, used = collections.defaultdict(set), [], set()
+            for j, vs in values.items():
+                start, end = self.span(j)
+                unknown = set() if vs else {"nothing known"}
+                for value in vs:
+                    targets, (how, v) = [], value or ("", 0)
+                    if how == "constant" and start <= v < end:
+                        targets = [v]
+                    elif how == "table":
+                        at = v
+                        while (t := self.word(at)) is not None and start <= t < end and (at == v or at not in tables):
+                            targets.append(t)
+                            at += 4
+                    elif how == "sum" and j in slots:
+                        _, first, stride, count = slots[j]
+                        used.add(j)
+                        if first >= v and (first - v) % stride == 0 and first + stride * (count - 1) < self.limit(first):
+                            targets = [first + stride * i for i in range(count)]
+                    if not targets:
+                        unknown.add({"": "anything", "sum": f"{v:#x} plus an index, for which no line of {ALLOWED.name} fits"}.get(how, f"a {how} ({v:#x}) that is not its function's"))
+                    for t in targets:
+                        landing[t].add(j)
+                if unknown:
+                    bad.append(f"{j:#x} in {self.owner(j)}: a computed jump to {' or '.join(sorted(unknown))}")
+            if landing == self.landing:
+                break
+            self.landing = dict(landing)
+        else:
+            bad.append("the computed jumps' targets do not settle")
+        wrong += bad + [f"slots {jump} in {ALLOWED.name}: no jump there that needs it (stale)" for a, (jump, *_) in slots.items() if a not in used]
+        return [(t, f"the jump at {min(js):#x}") for t, js in sorted(self.landing.items()) if t not in self.at], wrong
+
+    def values(self, what: int, at: int, busy: frozenset = frozenset()) -> set[tuple[str, int] | None]:
+        """What a register (`what` 0..15), or the stack's word at `what` - 16
+        above a1, may hold before the instruction `at`, on every way to it:
+        ("constant", v), ("sum", a constant plus an index), ("table", the
+        address of the words an index picks it from), None (anything).
+
+        A compiler's spill slot is written by stores relative to a1 only."""
+        if (what, at) in busy:
+            return set()  # Round a loop: the other ways say what it is.
+        busy, out, seen, todo = busy | {(what, at)}, set(), set(), [at]
+        while todo:
+            a = todo.pop()
+            before = self.before.get(a, set()) | self.landing.get(a, set())
+            for end in self.loops.get(a, ()):
+                before |= {b for b in self.before.get(end, ()) if b + self.at[b][1] == end}
+            if a in self.roots:
+                out.add(None)
+            for b in before - seen:
+                seen.add(b)
+                w, n = self.at[b]
+                written = writes(w)
+                if written is None and (w & 15 == 5 or w & 0xfff0cf == 0xc0) and what < (w >> 4 & 3) * 4:
+                    written = ()  # CALLn and CALLXn keep the registers below 4n.
+                if what < 16:
+                    if written is None:
+                        out.add(None)
+                    elif what in written:
+                        out |= self.produced(w, n, b, busy)
+                    else:
+                        todo.append(b)
+                    continue
+                stored = stack_store(w, n)
+                if stored and stored[0] < what - 12 and what - 16 < stored[0] + stored[1]:
+                    out |= self.values(w >> 4 & 15, b, busy) if stored == (what - 16, 4) else {None}
+                elif written is None and w & 15 == 6 or written and 1 in written:
+                    out.add(None)  # ENTRY, or another a1.
+                else:
+                    todo.append(b)
+        return out
+
+    def produced(self, w: int, n: int, a: int, busy: frozenset) -> set[tuple[str, int] | None]:
+        """What the instruction `w` at `a` leaves in the register it writes."""
+        op, t, s, r = w & 15, w >> 4 & 15, w >> 8 & 15, w >> 12 & 15
+        o1, o2 = w >> 16 & 15, w >> 20
+        of = lambda x: self.values(x, a, busy)
+        moved = lambda values, by: {(v[0], v[1] + by) if v and v[0] != "table" else None for v in values}
+        if op == 1:  # L32R
+            v = self.word(self.loads[a])
+            return {None if v is None else ("constant", v)}
+        if op == 13 or op == 0 and o1 == 0 and o2 == 2 and s == t:  # MOV.N, MOV (OR)
+            return of(s)
+        if op == 11:  # ADDI.N
+            return moved(of(s), t or -1)
+        if op == 2 and r in (12, 13):  # ADDI, ADDMI
+            return moved(of(s), signed(w >> 16, 8) << (8 if r == 13 else 0))
+        if op == 8 or op == 2 and r == 2:  # L32I.N, L32I
+            by = (r if n == 2 else w >> 16) * 4
+            return of(16 + by) if s == 1 else {("table", v[1] + by) if v and v[0] == "sum" else None for v in of(s)}
+        if op == 10 or op == 0 and o1 == 0 and o2 in (8, 9, 10, 11):  # ADD.N, ADD, ADDX2, ADDX4, ADDX8
+            bases = [of(t)] + ([of(s)] if op == 10 or o2 == 8 else [])
+            constant = [b for b in bases if any(v and v[0] == "constant" for v in b)]
+            return {("sum", v[1]) if v and v[0] == "constant" else None for v in constant[0]} if len(constant) == 1 else {None}
+        return {None}
 
     def span(self, a: int) -> tuple[int, int]:
         """The function that has `a`: from its symbol, or its ENTRY."""
@@ -308,24 +512,6 @@ class Scan:
         if self.ends.get(start, 0) <= a:
             start = max((x for x in range(max(start, a - 0x4000), a) if x in self.at and self.at[x][0] & 0xff == 0x36), default=start)
         return start, self.limit(a)
-
-    def table(self, jump: int) -> set[int]:
-        """Where a JX may go: the literals its function loads that point into
-        it (a long branch), and the words of the tables they point at."""
-        start, end = self.span(jump)
-        out = set()
-        for a in range(start, end):
-            v = self.word(self.loads[a]) if a in self.loads else None
-            if v is None:
-                continue
-            if start <= v < end:
-                out.add(v)
-            while (t := self.word(v)) is not None and start <= t < end and v not in self.at:
-                out.add(t)
-                v += 4
-        if not out and self.owner(jump) not in self.reviewed.slots:
-            self.errors.append(f"{jump:#x} in {self.owner(jump)}: a computed jump without a known table")
-        return out
 
     def gaps(self):
         """(address, bytes) of what is neither reached nor a literal."""
@@ -345,6 +531,9 @@ class Scan:
         return [start + i for i in range(-start % 4, len(gap) - 2, 4) if gap[i] == 0x36 and gap[i + 1] & 15 == 1]
 
     def explain(self) -> None:
+        for a in sorted(self.at):
+            if a not in self.roots and not self.before.get(a) and not self.landing.get(a):
+                self.errors.append(f"{a:#x} in {self.owner(a)}: read, but nothing leads there")
         end = 0
         for a in sorted(self.at):
             if a < end:
@@ -354,18 +543,13 @@ class Scan:
         for a, lit in sorted(self.loads.items()):
             if any(x in code for x in range(lit, lit + 4)):
                 self.errors.append(f"{lit:#x} in {self.owner(lit)}: code, and the literal of {a:#x} in {self.owner(a)}")
-        gaps = collections.Counter()
         for start, d in self.gaps():
             if not any(d):
                 continue  # Padding.
             around = d + b"".join((self.byte(start + len(d) + i) or 0).to_bytes(1, "little") for i in range(2))
             hidden = sorted({k for i in range(len(d)) if around[i] & 15 < 8 and (k := kind(int.from_bytes(around[i:i + 3], "little")))})
             if hidden:
-                gaps[self.owner(start)] += len(d)
-                if self.reviewed.gaps.get(self.owner(start)) != len(d):
-                    self.errors.append(f"{start:#x}: {len(d)} B behind {self.owner(start)} that nothing reaches could hide {', '.join(hidden)}")
-        for name in sorted(set(self.reviewed.gaps) - set(gaps)):
-            self.errors.append(f"gap: {name} is listed in {ALLOWED.name} and has none (stale)")
+                self.errors.append(f"{start:#x}: {len(d)} B behind {self.owner(start)} that nothing reaches could hide {', '.join(hidden)}")
 
     def hits(self) -> dict[str, collections.Counter]:
         out = {k: collections.Counter() for k in KINDS}
@@ -445,7 +629,7 @@ def main() -> int:
             print(f"error: the control's {', '.join(missing)} not found: the scan does not work", file=sys.stderr)
         return 2 if missing else 0
     same, differ = compare(scan, subprocess.run([objdump, "-d", elf], check=True, capture_output=True, text=True, errors="replace").stdout)
-    print(f"objdump has {same} of them")
+    print(f"objdump has {same} of them; {len(scan.jumps)} computed jumps, each with its targets")
     if rust < 1000 or not hits["s32c1i"] or same < len(scan.at) * 9 // 10:
         print("error: hardly any Rust function, no S32C1I in any C function, or another listing than the code: the scan does not work", file=sys.stderr)
         return 2

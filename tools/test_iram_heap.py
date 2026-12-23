@@ -21,6 +21,7 @@ CODE, DATA = 0x400D1000, 0x3F400000
 ENTRY, RETW, NOP = 0x004136, 0x000090, 0x0020F0
 S32C1I, L8UI, L32I = 0x00E322, 0x000322, 0x002322
 JX = 0x0002A0
+ADDX4, ADDX8, L32I_A2 = 0xA02280, 0xB02280, 0x002222  # a2 = a2 << 2 + a8, a2 << 3 + a8; a2 = [a2]
 
 
 def j(at: int, to: int) -> int:
@@ -93,29 +94,92 @@ class ScanTests(unittest.TestCase):
             self.assertRegex(run(code, {"f": (0, 12)}, data=data)[0], r"s32c1i: 1 in f\+static")
 
     def test_what_nothing_reaches_must_be_harmless(self):
-        code = ins(ENTRY, RETW) + b"\0\0" + ins(NOP, S32C1I, NOP) + b"\0\0\0"
-        found = run(code, {"f": (0, 6)})
-        self.assertRegex(found[0], "that nothing reaches could hide .*s32c1i")
-        self.assertEqual(run(code, {"f": (0, 6)}, "gap f+static 14"), [])
-        self.assertTrue(run(code, {"f": (0, 6)}, "gap f+static 12"))
-        self.assertEqual(run(ins(ENTRY, RETW) + b"\0\0", {"f": (0, 6)}, "gap f 14"), ["gap: f is listed in iram-heap-c.txt and has none (stale)"])
+        code = ins(ENTRY, RETW) + b"\0\0" + ins(NOP, NOP, NOP, RETW)
+        f = {"f": (0, 6), "g": (20, 6)}
+        code += ins(ENTRY, RETW) + b"\0\0"
+        self.assertEqual(run(code, f), [])  # Nothing in it that could hide one.
+        hidden = code[:11] + ins(S32C1I) + code[14:]
+        self.assertRegex(run(hidden, f)[0], "that nothing reaches could hide .*s32c1i")
         # A literal is explained by the code that loads it.
         pool = S32C1I.to_bytes(4, "little")
         self.assertEqual(run(pool + ins(ENTRY, l32r(CODE + 7, CODE), RETW), {"f": (4, 9)}), [])
         self.assertRegex(run(pool + ins(ENTRY, NOP, RETW), {"f": (4, 9)})[0], "could hide .*s32c1i")
 
-    def test_a_computed_jump_needs_its_table(self):
-        code = ins(ENTRY, l32r(CODE + 11, CODE), JX, S32C1I, RETW)
+    def test_reviewed_code_that_nothing_leads_to_is_scanned(self):
+        """An exempted gap once took any bytes of its length."""
+        body = lambda *w: ins(ENTRY, RETW, *w, RETW)
+        f = {"f": (0, len(body(NOP, NOP)))}
+        self.assertEqual(run(body(NOP, NOP), f, "code f+0x6"), [])
+        self.assertRegex(" ".join(run(body(NOP, S32C1I), f, "code f+0x6")), "s32c1i: 1 in f, not in iram-heap-c.txt")
+        for line, why in (("code f+0x0", "stale"), ("code f+0x40", "behind its end"), ("code nobody+0x6", "0 functions of that name")):
+            self.assertIn(why, " ".join(run(body(NOP, NOP), f, line)))
+        with self.assertRaises(SystemExit):
+            check.review("gap f 6")
+
+    def test_a_computed_jump_needs_its_own_table(self):
         at = lambda *offsets: b"".join((CODE + o).to_bytes(4, "little") for o in offsets)
+        pool = DATA.to_bytes(4, "little") + at(28)
+        # a8: the table; a2: its index; a2 = the word: `jx a2`.
+        load = [l32r(CODE + 11, CODE), ADDX4, L32I_A2]
+        code = pool + ins(ENTRY, *load, JX, NOP, S32C1I, RETW)
         f = {RUST: (8, len(code))}
-        table = DATA.to_bytes(4, "little") + b"\0\0\0\0" + code
-        self.assertIn(f"s32c1i: 1 in Rust function {RUST}", run(table, f, data=at(17)))
-        self.assertIn("a computed jump without a known table", run(table, f)[0])
-        # A long branch: the literal is the target itself.
-        self.assertIn(f"s32c1i: 1 in Rust function {RUST}", run(at(17) + b"\0\0\0\0" + code, f))
-        # Assembly that computes it: from its line.
-        slots = ins(NOP, JX, NOP, S32C1I, 0x003000) + b"\0"
-        self.assertEqual(run(slots, {"h": (0, 0)}, "slots h 6 3 1\ns32c1i h 1"), [])
+        self.assertIn(f"s32c1i: 1 in Rust function {RUST}", run(code, f, data=at(26)))
+        self.assertIn("a table (0x3f400000) that is not its function's", run(code, f)[0])
+        # Kept on the stack meanwhile, past a call, or copied.
+        kept = pool + ins(ENTRY, l32r(CODE + 11, CODE), 0x046182, call8(CODE + 17, CODE + 8), 0x042182, ADDX4, L32I_A2, JX, NOP, RETW)
+        self.assertEqual(run(kept, {RUST: (8, len(kept))}, data=at(32)), [])
+        # Astra's case: a jump with a known target does not vouch for another one.
+        two = lambda second: pool + ins(ENTRY, beqz(CODE + 11, CODE + 20), l32r(CODE + 14, CODE + 4), 0x0008A0) + second + b"\0" * 5 + ins(RETW)
+        long_branch = two(ins(RETW))
+        self.assertEqual(run(long_branch, {RUST: (8, len(long_branch))}), [])
+        unknown = two(ins(JX))
+        self.assertEqual(run(unknown, {RUST: (8, len(unknown))}), [f"{CODE + 20:#x} in {RUST}: a computed jump to anything"])
+
+    def test_a_jump_must_be_known_on_every_way_to_it(self):
+        pool = lambda *a: b"".join(x.to_bytes(4, "little") for x in a)
+        JX_A8 = 0x0008A0
+        go = lambda code, at, **k: " ".join(run(code, {RUST: (at, len(code))}, **k))
+        # `beqz` goes round the load of the table's address.
+        code = pool(DATA) + ins(ENTRY, beqz(CODE + 7, CODE + 13), l32r(CODE + 10, CODE), ADDX4, L32I_A2, JX, NOP, RETW)
+        self.assertIn("a computed jump to anything", go(code, 4, data=pool(CODE + 25)))
+        # Astra's two: a constant and an undefined way, a constant and one outside the function.
+        code = pool(CODE + 20, 0) + ins(ENTRY, beqz(CODE + 11, CODE + 17), l32r(CODE + 14, CODE), JX_A8, RETW)
+        self.assertIn("a computed jump to anything", go(code, 8))
+        code = pool(CODE + 26, 0x40300000) + ins(ENTRY, beqz(CODE + 11, CODE + 20), l32r(CODE + 14, CODE), j(CODE + 17, CODE + 23), l32r(CODE + 20, CODE + 4), JX_A8, RETW)
+        self.assertIn("a constant (0x40300000) that is not its function's", go(code, 8))
+        # A table and another function's.
+        code = pool(DATA, DATA + 8) + ins(ENTRY, beqz(CODE + 11, CODE + 20), l32r(CODE + 14, CODE), j(CODE + 17, CODE + 23), l32r(CODE + 20, CODE + 4), ADDX4, L32I_A2, JX, NOP, RETW)
+        self.assertIn("a table (0x3f400008) that is not its function's", go(code, 8, data=pool(CODE + 35, 0, 0x40300000)))
+
+    def test_a_table_ends_where_the_next_one_begins(self):
+        """Two matches of a function, their tables side by side: the first
+        jump does not lead into the second match, past its table's load."""
+        pool = lambda *a: b"".join(x.to_bytes(4, "little") for x in a)
+        first = [ENTRY, l32r(CODE + 11, CODE), ADDX4, L32I_A2, 0x002382, JX]  # From 8. a8 is something else then.
+        second = [NOP, l32r(CODE + 29, CODE + 4), NOP, ADDX4, L32I_A2, JX, RETW]  # From 26; behind the load: 32.
+        code = pool(DATA, DATA + 4) + ins(*first, *second)
+        data = pool(CODE + 26, CODE + 44, CODE + 32)
+        self.assertEqual(run(code, {RUST: (8, len(code))}, data=data), [])
+
+    def test_a_reviewed_jump_has_to_fit(self):
+        # a8 = h, a2 = a8 + 8 * index; the targets h+0x10 and h+0x18.
+        code = (CODE + 4).to_bytes(4, "little") + ins(l32r(CODE + 4, CODE), ADDX8, JX)
+        code += b"\0" * (20 - len(code)) + (ins(NOP, 0x003000) + b"\0\0") * 2 + b"\0" * 4
+        h, x = {"h": (4, 0), "next": (40, 0)}, ins(0x003000) + b"\0"
+        go = lambda line, code=code: " ".join(run(code + x, h, line))
+        self.assertIn("plus an index, for which no line", go(""))
+        self.assertEqual(go("slots h+0x6 h+0x10 8 2"), "")
+        for line, why in (("slots h+0x6 h+0x10 8 4", "no line of iram-heap-c.txt fits"),  # one of them is in `next`
+                          ("slots h+0x6 h+0x12 8 2", "no line of iram-heap-c.txt fits"),
+                          ("slots h+0x6 h+0x80 8 2", "h+0x80 in iram-heap-c.txt: behind its end"),
+                          ("slots nobody+0x6 h+0x10 8 2", "0 functions of that name"),
+                          ("slots h+0x6 h+0x10 8 2\nslots h+0x0 h+0x10 8 2", "slots h+0x0 in iram-heap-c.txt: no jump there that needs it (stale)")):
+            with self.subTest(line=line):
+                self.assertIn(why, go(line))
+        self.assertIn("s32c1i: 1 in h", go("slots h+0x6 h+0x10 8 2", code[:28] + ins(S32C1I) + code[31:]))
+        for line in ("slots h 6 3 1", "slots h+0x6 h+0x10 0 2", "slots h+0x6 h+0x10 8 2\nslots h+0x6 h+0x10 8 2"):
+            with self.assertRaises(SystemExit):
+                check.review(line)
 
     def test_a_reading_out_of_step_is_an_error(self):
         # Into the middle of an instruction, and code over a literal.

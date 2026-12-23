@@ -128,7 +128,7 @@ It is enforced, not agreed on:
 2. **CI and the release scan the linked image**
    (`tools/check-iram-heap.py`, the `gw03` job and `hub-release.yml`). The
    scan decodes the code itself, from every function, call, branch and
-   jump table. Every byte of the image's code must then be an instruction it
+   jump table; each computed jump is traced to its own table. Every byte of the image's code must then be an instruction it
    reached, a constant that code loads, or a rest in which none of these
    instructions can be read; anything else is an error. One of them in a
    Rust function fails the build. So does one in a C or assembly function
