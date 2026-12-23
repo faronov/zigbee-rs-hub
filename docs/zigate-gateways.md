@@ -34,7 +34,7 @@ unplugged and plugged in (twice with the fix: a new session within
 0.35 s); the module flashed with an earlier build of the `JN5169_M00_ETSI`
 image, before the persistence-check fixes (whole flash erased, through
 hwlab's programmer): network up at the first
-session, the keys exported, the plug and both remotes working. Not tested: any OpenLumi gateway, `jnflash`, `jn516x-tool` on
+session, the keys exported, the plug and both remotes working. Not tested: any OpenLumi gateway, `jn516x-tool` on
 real hardware (it ran against a simulated bootloader only), the RF output
 (the limits are the variant tables'), group commands and broadcasts. Details:
 [zigate-backend.md](zigate-backend.md) (Hardware run) in the hub's
@@ -69,18 +69,27 @@ repository.
 
 ## Before you start
 
-- `which jnflash jnprogrammer`: both present (OpenLumi package
-  `jntools`). Its version, for the report: `opkg list-installed jntools`
-  (OpenLumi 22.03, 23.05) or `apk list -I jntools` (24.10, 25.12). With
-  `0.11-2`, `jnflash` always exits 0: only its output tells success.
+- `ls -l /usr/share/iot/FlashProgrammerExtension_JN5169.bin`: present
+  (OpenLumi package `jntools`; the tool reads and erases the EEPROM with it).
 - Room: `free -m` (the hub took 7–10 MB of RAM with a few devices),
   `df -h /overlay` (the binary 6.9 MB plus about 6 MB of data).
-- **Copy** the hub and your board's image from your computer (OpenWrt's
-  Dropbear has no SFTP, hence `-O`):
+- **Check the kit on your computer** (`sha256sum -c SHA256SUMS`; macOS:
+  `shasum -a 256 -c SHA256SUMS`), then **copy** the hub, the tool, your
+  board's image and `SHA256SUMS` (OpenWrt's Dropbear has no SFTP, hence
+  `-O`):
 
   ```sh
-  scp -O zigbee-rs-hub-*-linux-armv7 jn516x-tool-linux-armv7 jn5169-hub-ncp-BOARD-*.bin root@GATEWAY:/tmp/
+  scp -O zigbee-rs-hub-*-linux-armv7 jn516x-tool-linux-armv7 jn5169-hub-ncp-BOARD-*.bin SHA256SUMS root@GATEWAY:/tmp/
   ```
+
+  On the gateway, check the hub and the tool again and make them
+  executable (the image is checked by `flash` itself):
+
+  ```sh
+  cd /tmp && grep -E ' (zigbee-rs-hub-.*-linux-armv7|jn516x-tool-linux-armv7)$' SHA256SUMS | sha256sum -c - && chmod +x zigbee-rs-hub-*-linux-armv7 jn516x-tool-linux-armv7
+  ```
+
+  Both lines must say `OK`; otherwise copy again.
 
 - **Stop whatever holds `/dev/ttymxc1`** (those installed: `ls
   /etc/init.d`), and keep it from starting at boot:
@@ -88,7 +97,7 @@ repository.
   ```sh
   /etc/init.d/zigbee2mqtt stop; /etc/init.d/zigbee2mqtt disable
   /etc/init.d/zesp32 stop;      /etc/init.d/zesp32 disable
-  /etc/init.d/homeassistant stop   # ZHA: or remove its ZiGate integration
+  /etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable   # if ZHA uses the ZiGate (or remove that integration, then start it again)
   for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && echo $f; done
   ```
 
@@ -116,32 +125,32 @@ EEPROM, the chip's flash still equal to it).
 
 ```sh
 cat /tmp/sysinfo/board_name      # must print xiaomi,dgnwg05lm: else stop here
-echo "94c6707e51a2ab9a5607dac683afbde9f79685d6d3cdf5108bb066987997504a  /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin" | sha256sum -c -
 ```
 
-Only after `OK`, the one flash command:
+The one flash command (`--sha256` is this image's; the tool refuses any
+other file, a truncated copy included):
 
 ```sh
-/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-backup /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin
+/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-backup --sha256 bef68eaec3e3de87d440a066d85400dd37c7514db28b05c7398e5feb6bb844f3 /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin
 ```
 
 ## Flash: Aqara ZHWG11LM
 
 ```sh
 cat /tmp/sysinfo/board_name      # must print aqara,zhwg11lm: else stop here
-echo "fa42132988c8a71666c7e114e318195bd9ab5895c798b67e973e55174af0fe05  /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin" | sha256sum -c -
 ```
 
-Only after `OK`, the one flash command:
+The one flash command (`--sha256` is this image's; the tool refuses any
+other file, a truncated copy included):
 
 ```sh
-/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-backup /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin
+/tmp/jn516x-tool-linux-armv7 flash --backup /tmp/jn-backup --sha256 ae8f2fe52de0fa44a33823d2b7c8da5383fadb1d68dc6aa2f84588a042ef8360 /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin
 ```
 
 ## What the flash does, success and failure
 
-Before it changes anything, `flash` checks the image (built for this
-chip), the board against the image's radio settings (it refuses the
+Before it changes anything, `flash` checks the image (its SHA-256, complete
+by its own header, built for this chip), the board against the image's radio settings (it refuses the
 ZHWG11LM image on the DGNWG05LM and the reverse), the backup (this chip's,
 with the EEPROM, the chip's flash still equal to it) and that the EEPROM
 can be reached. Then it erases the **whole** flash, erases the EEPROM (the
@@ -154,11 +163,26 @@ firmware for its version.
 - **Refused** (another board, a backup of another chip, no EEPROM in the
   backup, the flash changed since the backup): nothing was changed; send
   the output.
-- **An error after the erase, or interrupted** (power, SSH): run the same
-  command again. The chip then has no bootable image and starts only its
-  bootloader (in ROM), so it cannot run half of anything; the backup check
-  no longer matches the erased flash, so the repeat needs `--no-backup`
-  instead of `--backup …` (your backup stays your way back).
+- **Interrupted, or an error after the erase** (Ctrl-C, a dropped SSH
+  session): do not repeat blindly; look first:
+
+  ```sh
+  /tmp/jn516x-tool-linux-armv7 info
+  ```
+
+  - `application   none`: the flash was interrupted before its last step
+    (the boot header is written last), so the chip starts only its
+    bootloader (in ROM) and cannot run half of anything. Repeat the same
+    flash command with `--retry` after `--backup /tmp/jn-backup`: the
+    backup is checked again as before, only the flash must now hold no
+    boot header instead of being equal to it.
+  - `application   present`: the image is complete; run the probe below.
+    The Hub NCP ABI there: done. Anything else: send the outputs.
+- **Power lost** (the gateway restarted): `/tmp` is RAM and is empty now.
+  Copy the hub, the tool, the image, `SHA256SUMS` and your backup again
+  from your computer, check them all again (the steps above and stage 1's
+  `sha256sum -c` of the backup), stop the services again, then `info` as
+  above.
 - **Exit status 5**, `the chip may still be in its bootloader`: the tool
   could not return the chip to its firmware (GPIO): run `jn516x-tool info`
   once more, or power the gateway off and on.
@@ -167,21 +191,26 @@ The tool needs root, refuses while another process holds `/dev/ttymxc1`,
 and runs only OpenLumi's EEPROM extension (`/usr/share/iot/`, sha256
 `3a703b62…`).
 
-Fallback, only if the tool cannot run: OpenLumi's `jnflash FILE
---eraseeeprom` (`--erasepdm` works only with `jntools` 0.11-3; with 0.11-2
-`jnprogrammer` refuses it, writes nothing, and the wrapper still exits 0;
-success is `Success!` and the `--probe` below).
+If the tool cannot run at all, stop and send its output: this procedure
+has no other flasher.
 
 ## Probe, then run the hub
 
 1. **Check** (read only):
 
+   On the **DGNWG05LM**:
+
    ```sh
-   chmod +x /tmp/zigbee-rs-hub-*-linux-armv7
    /tmp/zigbee-rs-hub-*-linux-armv7 --radio /dev/ttymxc1 --backend zigate --probe --probe-rf-module JN5169_M00_ETSI
    ```
 
-   On the ZHWG11LM: `--probe-rf-module ZHWG11LM_SKY66112`. Exit status 0
+   On the **ZHWG11LM**:
+
+   ```sh
+   /tmp/zigbee-rs-hub-*-linux-armv7 --radio /dev/ttymxc1 --backend zigate --probe --probe-rf-module ZHWG11LM_SKY66112
+   ```
+
+   Exit status 0
    and `"usable": true` only for the right image: `"hub_abi": "1.0"`, the
    board's `"rf_module"`, `"found": "ZiGate 3.23 with the Hub NCP ABI 1.0 …"`.
    *stock* in `found`: the write did not happen; flash again. `run --probe
@@ -211,7 +240,9 @@ success is `Success!` and the `--probe` below).
    page (interview, entities, commands).
 
 Optional, **start at boot** (procd; the output goes to the system log, a
-ring buffer in RAM: `logread -e zigbee-rs-hub`):
+ring buffer in RAM: `logread -e zigbee-rs-hub`). It listens on the loopback
+only (`--listen 127.0.0.1`: open the page through `ssh -L`); drop that
+option only if the page must be reachable from the LAN (with the token):
 
 ```sh
 cat > /etc/init.d/zigbee-rs-hub <<'EOF'
@@ -220,7 +251,7 @@ START=99
 USE_PROCD=1
 start_service() {
 	procd_open_instance
-	procd_set_param command /usr/bin/zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false
+	procd_set_param command /usr/bin/zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false --listen 127.0.0.1
 	procd_set_param respawn 3600 5 0
 	procd_set_param stdout 1
 	procd_set_param stderr 1
@@ -261,23 +292,19 @@ the backup and the tool to `/tmp`, then:
 ```
 
 `FACTORY_MAC` is the one `info` printed; a backup of another chip is
-refused. The tool erases the whole flash, writes the backup's flash and
-EEPROM, and reads both back. The old network comes back as it was when
+refused. The tool erases the whole flash, writes the backup's EEPROM, then
+its flash with the boot header last, and reads both back. Interrupted
+before its end, `info` says `application   none`: run the restore again.
+Interrupted during the final read-back (no `read back equal` printed),
+`info` says `application   present`: the restored firmware may start,
+unverified; run the restore again all the same. The old network comes back as it was when
 the backup was taken: its frame counters go back to that time, and some
 devices may ignore the coordinator until they join again. Devices paired
 with the hub meanwhile are not in it.
 
-Without a backup (a read-protected chip), only a public image is left:
-check the board as above, then one command with the image for **that**
-board:
-
-- **DGNWG05LM**: OpenLumi's ZiGate firmware 3.24
-  ([`ZigbeeNodeControlBridge_JN5169_COORDINATOR_115200.bin`](https://github.com/openlumi/ZiGate/releases/tag/20260908-0737--4764))
-  for zigbee2mqtt, ZHA or Zesp, or Lumi-Router 26.10.0
-  ([`LumiRouter-DGNWG05LM.bin`](https://github.com/igorlistopad/Lumi-Router-JN5169/releases/tag/26.10.0)):
-  `jnflash FILE --eraseeeprom`.
-- **ZHWG11LM**: Lumi-Router 26.10.0
-  ([`LumiRouter-ZHWG11LM.bin`](https://github.com/igorlistopad/Lumi-Router-JN5169/releases/tag/26.10.0)),
-  which sets its SKY66112 up: `jnflash FILE --eraseeeprom`. Not ZiGate
-  3.24: it has no settings for this front end.
-- The vendor's original radio firmware: only from your own backup.
+This stage is only for gateways with a verified backup, so the backup is
+the way back. Public images exist for each board outside this procedure
+(DGNWG05LM: OpenLumi's ZiGate firmware 3.24 or Lumi-Router; ZHWG11LM:
+Lumi-Router only, which sets its SKY66112 up, never ZiGate 3.24, which has
+no settings for this front end); the vendor's original radio firmware
+comes back only from your own backup.
