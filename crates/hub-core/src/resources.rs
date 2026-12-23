@@ -157,7 +157,12 @@ impl Resources {
         diag_frames_bytes: None,
         log_ring_bytes: 3 * 1024,
         cold_cache: None,
-        app_stack: 40 * 1024,
+        // The deepest path tools/check-gateway-stacks.sh and
+        // tools/check-hub-stacks.sh find takes 23.8 KB (zrh-mp10, zrh-pr2,
+        // tbr-hub, zrh-donglem), besides the 4 KiB kept for calls through
+        // trait objects. An image without that check keeps its own size
+        // (firmware/s31hub: RISC-V).
+        app_stack: 32 * 1024,
         admin_stack: 12 * 1024,
         job_worker: true,
         // Internal RAM (pthread stacks) as without PSRAM: the deepest paths
@@ -210,10 +215,12 @@ impl Resources {
         cold_cache: Some(NO_PSRAM_COLD_CACHE),
         // The deepest path tools/check-gateway-stacks.sh finds, with the
         // recursions' stated depths (tools/stack-recursion.txt), takes
-        // some 25 KB besides the 4 KiB kept for calls through trait
-        // objects (high water at idle: 22.5 KB measured in 0.6.0, before
-        // the app's construction left the stack).
-        app_stack: 32 * 1024,
+        // 22.5 KB (zrh-gw90) besides the 4 KiB kept for calls through
+        // trait objects. 0.6.0's 28 KiB overflowed into the heap (on the
+        // AVATTO GW90-TI: a device resolved again after a catalog commit,
+        // 33 KB deep); that path takes 20.7 KB at most since its fix and
+        // is in the check (docs/no-psram.md).
+        app_stack: 28 * 1024,
         admin_stack: 12 * 1024,
         job_worker: true,
         // The deepest paths tools/check-gateway-stacks.sh finds on
@@ -271,8 +278,7 @@ impl Resources {
         // ZRHP driver 5.3 + 1 KiB, lifecycle 4.1 + 2 KiB, pump 3.8 +
         // 3 KiB (high water measured on the lite proxy: 4.7, 3.3 and
         // 3.6 KB, docs/lite-edition.md). The application thread's stack
-        // is the no-PSRAM profile's: 0.6.0's 28 KiB overflowed into the
-        // heap (on the AVATTO GW90-TI).
+        // is the no-PSRAM profile's.
         zrhp_driver_stack: Some(7 * 1024),
         zrhp_lifecycle_stack: Some(7 * 1024),
         // A 24 KiB margin at peak, a client connecting (20 KB) and one more
@@ -443,34 +449,34 @@ pub const NO_PSRAM_COLD_CACHE: usize = 4;
 pub const LITE_COLD_CACHE: usize = 2;
 
 /// Devices of the lite edition on Ethernet (see [`Resources::max_devices`];
-/// on Wi-Fi the joining guard stops earlier, at about 15, estimated): what the
+/// on Wi-Fi the joining guard stops earlier, at about 16, estimated): what the
 /// measured heap holds of catalog devices at ~2.57 KB each with their
 /// link history (generic devices: ~2.14 KB, 24), the devices' interview
-/// knowledge read from their records, less the application thread's 4 KiB
-/// more than when measured, plus the 7.66 KB the ZRHP host core no longer
+/// knowledge read from their records, plus the 7.66 KB the ZRHP host core no longer
 /// takes (the minimal host's link, a boxed call in the driver's channel)
 /// and, measured on the ESP32 since, the 5 KiB the gateway's UART read by
 /// the driver left free (no reader thread), the 3.18 KB of the link's
 /// payload arenas (`tests/backend_heap.rs`) and the 7.0 KB the pump on
 /// the lifecycle's thread left free (no `zrhp-pump` thread;
-/// docs/lite-edition.md, "Device caps").
+/// docs/lite-edition.md, "Device caps"). That leaves room for 27; not
+/// raised until measured.
 pub const LITE_MAX_DEVICES: usize = 25;
 
 /// Devices of the lite edition's ZNP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
-/// 24): the ZRHP image's budget in 0.6.0 plus the ~40 KB the ZNP backend
+/// 26): the ZRHP image's budget in 0.6.0 plus the ~40 KB the ZNP backend
 /// left free then, at ~2.57 KB per catalog device (generic: 40). The ZNP
-/// worker's 8 KiB less and the application thread's 4 KiB more than when
-/// measured leave room for 35; not raised until measured
+/// worker's 9 KiB less than when measured leave room for 37; not raised
+/// until measured
 /// (docs/lite-edition.md, "Device caps").
 pub const LITE_ZNP_MAX_DEVICES: usize = 33;
 
 /// Devices of the lite edition's EZSP image on Ethernet (see
 /// [`Resources::max_devices`]; on Wi-Fi the joining guard stops at about
-/// 23): the ZNP image's room at peak (~95 KB on Ethernet, ~73 KB on Wi-Fi)
-/// less the EZSP worker's 1 KiB more stack (13 KiB against 12) and the
+/// 25): the ZNP image's room at peak (~100 KB on Ethernet, ~78 KB on Wi-Fi)
+/// less the EZSP worker's 1 KiB more stack (12 KiB against 11) and the
 /// 0.7 KB more heap the EZSP backend took on the host, at ~2.57 KB per
-/// catalog device: 34 on Ethernet (generic: 41), 25 on Wi-Fi. Held at the
+/// catalog device: 36 on Ethernet (generic: 43), 27 on Wi-Fi. Held at the
 /// ZNP image's 33 until measured on a unit (docs/lite-edition.md, "Device
 /// caps").
 pub const LITE_EZSP_MAX_DEVICES: usize = 33;
@@ -520,7 +526,7 @@ mod tests {
             (7, 128 * 1024, 384 * 1024, 8 * 1024, 4, 96 * 1024)
         );
         assert_eq!((r.mqtt_queue_bytes, r.mqtt_devices_bytes, r.diag_frames), (64 * 1024, 256 * 1024, 50));
-        assert_eq!((r.app_stack, r.admin_stack, r.mqtt_min_free), (40 * 1024, 12 * 1024, 64 * 1024));
+        assert_eq!((r.app_stack, r.admin_stack, r.mqtt_min_free), (32 * 1024, 12 * 1024, 64 * 1024));
     }
 
     #[test]

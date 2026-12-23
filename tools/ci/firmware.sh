@@ -64,7 +64,7 @@ step_s32c1i() {
   done <<<"$elfs"
 }
 
-# The same application thread as the gateways' (hub_app::app::app_thread), 40 KiB here (firmware/hub).
+# The same application thread as the gateways' (hub_app::app::app_thread), 32 KiB here (firmware/hub).
 step_stacks() {
   od="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-objdump -type f | head -1)"
   while read -r _ elf; do

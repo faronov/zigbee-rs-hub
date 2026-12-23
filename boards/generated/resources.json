@@ -4,7 +4,7 @@
   "profiles": [
     {
       "name": "psram",
-      "app_stack": 40960,
+      "app_stack": 32768,
       "admin_stack": 12288,
       "http_stack": 8192,
       "zrhp_driver_stack": 7168,
@@ -12,7 +12,7 @@
     },
     {
       "name": "no-psram",
-      "app_stack": 32768,
+      "app_stack": 28672,
       "admin_stack": 12288,
       "http_stack": 8192,
       "zrhp_driver_stack": 7168,
@@ -20,7 +20,7 @@
     },
     {
       "name": "lite",
-      "app_stack": 32768,
+      "app_stack": 28672,
       "admin_stack": 12288,
       "http_stack": 5120,
       "zrhp_driver_stack": 7168,
@@ -28,7 +28,7 @@
     },
     {
       "name": "lite-znp",
-      "app_stack": 32768,
+      "app_stack": 28672,
       "admin_stack": 12288,
       "http_stack": 5120,
       "zrhp_driver_stack": 7168,
@@ -36,7 +36,7 @@
     },
     {
       "name": "lite-ezsp",
-      "app_stack": 32768,
+      "app_stack": 28672,
       "admin_stack": 12288,
       "http_stack": 5120,
       "zrhp_driver_stack": 7168,
@@ -44,7 +44,7 @@
     },
     {
       "name": "host",
-      "app_stack": 40960,
+      "app_stack": 32768,
       "admin_stack": 12288,
       "http_stack": 8192,
       "zrhp_driver_stack": 7168,

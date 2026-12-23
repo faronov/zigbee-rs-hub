@@ -147,15 +147,17 @@ every gateway image). Against `zrh-lite-znp` built from the same tree
 (measured on this change's first revision): +60 416 B of app image (the
 full catalog's bank code, the OTA image store) and the same static RAM.
 Stacks (`tools/check-gateway-stacks.sh`, with the recursions' stated
-depths of `tools/stack-recursion.txt`): the main task's deepest path
-5 328 B of its 7 168 B budget, the hub's start thread 5 280 B of
-11 264 B, the network thread 4 048 B of 5 120 B, the application thread
-24 944 B of 28 672 B (its 32 KiB less 4 KiB for the calls through trait
-objects the check does not see), the HTTP server 3 520 B of 4 096 B (5
-KiB: a setup page's POST, its JSON 2 deep at most), the ZNP worker
-6 000 B of 8 192 B (12 KiB). The first test build's application thread (28 KiB) ran past the end
-of its stack on a unit: after a catalog commit, resolving the device
-again decoded its new definition 33 KB deep (CHANGELOG, Fixed).
+depths of `tools/stack-recursion.txt`; 0.7.3's code with the stacks as
+sized since): the main task's deepest path 6 480 B of its 7 168 B budget,
+the hub's start thread 5 712 B of 11 264 B, the network thread 4 880 B
+of 5 120 B (6 KiB), the application thread 22 464 B of 24 576 B (its 28 KiB less 4 KiB for the calls through trait objects the
+check does not see), the HTTP server 3 568 B of 4 096 B (5 KiB: a setup
+page's POST, its JSON 2 deep at most), the ZNP worker 6 176 B of 7 168 B
+(11 KiB). The first test build's application thread, 28 KiB as now, ran
+past the end of its stack on a unit: after a catalog commit, resolving
+the device again decoded its new definition 33 KB deep (CHANGELOG,
+Fixed). That path takes 20.4 KB now and is in the check
+([no-psram.md](no-psram.md#the-application-threads-28-kib)).
 
 Memory was not measured on a GW90-TI. The ESP32 is the HMG-01 Plus's
 (no PSRAM), and so are the limits (`Resources::LITE_ZNP`, measured on the

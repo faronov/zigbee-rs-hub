@@ -1714,7 +1714,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// `networkInit`), `None` to bring it up: the [`super::NetworkGate`]
     /// asked with the NCP's EUI-64 and the network it stores, or a
     /// restore's reset of a held NCP. Not inlined: the session start runs
-    /// on the worker's stack, the lite edition's 13 KiB.
+    /// on the worker's stack, the gateways' 12 KiB.
     #[inline(never)]
     fn gate(&mut self) -> Result<Option<&'static str>, HostError> {
         Ok(match self.opts.network_gate.clone() {

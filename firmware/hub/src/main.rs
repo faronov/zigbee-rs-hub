@@ -749,9 +749,11 @@ fn start_app(backend: hub_app::Backend, verdict: Verdict) {
     }
 }
 
-/// Stack of the application thread (engine handlers, serde_json).
+/// Stack of the application thread (engine handlers, serde_json): its
+/// deepest path takes 23.8 KB (`tools/check-hub-stacks.sh`, with 4 KiB
+/// kept for calls through trait objects).
 #[cfg(feature = "app")]
-const APP_STACK: usize = 40 * 1024;
+const APP_STACK: usize = 32 * 1024;
 
 /// Stack of the maintenance job thread (network map, backup), allocated per
 /// job from internal RAM.

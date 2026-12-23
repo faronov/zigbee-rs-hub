@@ -67,6 +67,10 @@ static APP: OnceLock<App> = OnceLock::new();
 /// Stack of the hub's start (internal RAM, given back when it is done), as
 /// the gateways' (`firmware/gateway/src/hub.rs`).
 const START_STACK: usize = 12 * 1024;
+/// The application thread's stack: not the PSRAM profile's `app_stack`,
+/// which is sized to the Xtensa images' checked paths
+/// (`tools/stack-check.py` reads no RISC-V frames).
+const APP_STACK: usize = 40 * 1024;
 
 /// `CONFIG_APP_PROJECT_VER` (`zrh-s31hub-<version>`).
 pub fn app_version() -> String {
@@ -237,7 +241,7 @@ fn start_hub() {
     let mut cfg = AppConfig {
         hub_name: format!("zigbee-rs-hub {} ({})", app_version(), board::NAME),
         api_token,
-        stack_size: r.app_stack,
+        stack_size: APP_STACK,
         admin_stack: r.admin_stack,
         builtin_catalog: r.builtin_catalog,
         kept_map_bytes: r.kept_map_bytes,

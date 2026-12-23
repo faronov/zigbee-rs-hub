@@ -409,12 +409,14 @@ Max, ZB-GW03, хаб на Linux) с тем же стиком поднимают�
 13, 14, 16, 18) и `hub-app` (полный список — в английской версии).
 
 ## В приложении хаба
-<!-- source: #in-the-hub-app sha256:e1184c4afeb1 -->
+<!-- source: #in-the-hub-app sha256:3aaa44ae84c4 -->
 
 Бэкенд есть в двух семействах образов шлюзов: 16-мегабайтные шлюзы
 (`zrh-donglem`, `zrh-slzb06`: функция `ezsp`) спрашивают NCP, какой бэкенд
 он использует; EZSP-образ lite-редакции `zrh-gw03` (функция `lite-ezsp`)
-запускает его без вопросов (стек worker 13 КиБ).
+запускает его без вопросов. Стек worker во всех образах шлюзов — 12 КиБ
+(`hub::EZSP_WORKER_STACK`; его самый глубокий путь, 7,9 КБ, проверяется в
+CI).
 `hub_app::Backend::ezsp(transport, clock, opts, store)` запускает бэкенд с
 записями хаба (`NcpNvRecords`, собственный журнал `hubdata`, а не NCP).
 `hubctl --backend ezsp --sim [--sim-devices] [--store FILE] serve`
@@ -447,7 +449,7 @@ Max, ZB-GW03, хаб на Linux) с тем же стиком поднимают�
 удаление — `devices/remove`.
 
 ## Бэкап и восстановление
-<!-- source: #backup-and-restore sha256:e93f50e784e3 -->
+<!-- source: #backup-and-restore sha256:f16134e7aef7 -->
 
 Хаб пишет и читает Open Coordinator Backup (OCB) в форме bellows
 (zigpy/ZHA) и адаптера ember zigbee-herdsman (Z2M), поэтому сеть

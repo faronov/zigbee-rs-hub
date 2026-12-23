@@ -23,13 +23,11 @@
 #   (crates/hub-core/src/resources.rs): `psram` (zrh-donglem, zrh-zbbp:
 #   their app runs only with PSRAM), `no-psram` (zrh-slzb06) or `lite`
 #   (zrh-lite, zrh-lite-znp, zrh-gw90). 0.6.0's ran past the end of the
-#   lite edition's 28 KiB into the heap below it (the ZNP coordinator, the
+#   lite edition's stack into the heap below it (the ZNP coordinator, the
 #   ZNP worker's task) on the AVATTO GW90-TI: after a catalog commit, the
 #   device's definition was decoded 33 KB deep as it was resolved again;
 # - the ZNP backend's worker thread (`hub::ZNP_WORKER_STACK`) and the
-#   EZSP backend's (its `worker_stack` default, crates/hub-ezsp; in the
-#   lite edition, whose only EZSP image is zrh-gw03,
-#   `hub::LITE_EZSP_WORKER_STACK`), when the image links them;
+#   EZSP backend's (`hub::EZSP_WORKER_STACK`), when the image links them;
 # - the HTTP server's task (`httpd`, the profile's `http_stack`): the web
 #   UI, the WebSocket API's frames, the setup access point's page and its
 #   POSTs, which any host on the LAN may send without a token;
@@ -65,11 +63,8 @@ main=$(sed -n 's/^CONFIG_ESP_MAIN_TASK_STACK_SIZE=\([0-9]*\)$/\1/p' "$here/../fi
 start=$(sed -n 's/^pub const START_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
 net=$(sed -n 's/^pub const NET_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/net.rs")
 znp=$(sed -n 's/^pub const ZNP_WORKER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
-ezsp=$(sed -n 's/^ *worker_stack: \([0-9]*\) \* 1024,$/\1/p' "$here/../crates/hub-ezsp/src/coord/mod.rs")
+ezsp=$(sed -n 's/^pub const EZSP_WORKER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
 gecko=$(sed -n 's/^pub const JOB_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/geckoflash.rs")
-if [ "$profile" = lite ]; then
-  ezsp=$(sed -n 's/^pub const LITE_EZSP_WORKER_STACK: usize = \([0-9]*\) \* 1024;$/\1/p' "$here/../firmware/gateway/src/hub.rs")
-fi
 # The profile's `app_stack`, `http_stack` and ZRHP host core stacks, as
 # tools/boardc writes them from hub-core's Resources constants
 # (boards/generated/resources.json; `boardc gen --check` keeps it current).

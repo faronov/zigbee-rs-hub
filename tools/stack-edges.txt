@@ -9,12 +9,35 @@
 # The log: the `log` crate calls the logger through a trait object (the
 # hub's `Tee`: ESP-IDF's console and the hub's log ring), which writes
 # through newlib's stdio (`fwrite`, in the ROM) to the VFS and the console
-# driver; ESP-IDF's own log calls its print function (`vprintf`, in the
-# ROM) through a pointer. 1.5 KiB for each: newlib's `vfprintf` takes
-# about 1 KB, the VFS and the UART driver's write the rest.
+# driver.
 <log::__private_api::GlobalLogger as log::Log>::log=zrh_espapp::logs::Tee as log::Log>::log
 <zrh_espapp::logs::Tee as log::Log>::log=+1536
+# ESP-IDF's own log calls its print function (`esp_log_vprint_func`,
+# `vprintf`) through a pointer. `ESP_LOGx` compiles to `esp_log`, into
+# which GCC inlines `esp_log_va` (IDF 5.5.6 builds both at -O3): the
+# pointer is called from both, and `esp_log_va` has two callers left
+# (`esp_log_write`, `esp_log_writev`) where `esp_log` has 233 to 335.
+# 1.5 KiB for what it prints with. Its frames, from the images' ELFs and
+# the ROM's (esp-rom-elfs), ESP32 and ESP32-S3: vprintf 48, _vfprintf_r
+# 176, stdio down to _write_r 224, the console's VFS up to 96, uart_write
+# 48, the UART driver's write with its ring buffer 608: 1 104 to 1 200 B
+# (a float's formatting: 1 136 B).
+esp_log=+1536
 esp_log_va=+1536
+# The Wi-Fi libraries' log goes through their table of OS functions
+# (`_log_write`, `_log_writev` of `g_wifi_osi_funcs`, esp_adapter.c).
+wifi_log=esp_log_write
+# Logs that are never made, left out. Each is the error branch of an
+# argument check, on a value its caller has just made or checked:
+# - `esp_cache_get_alignment` logs when the pointer it returns the
+#   alignment through is NULL. Its callers pass the address of a variable;
+#   it is under every allocation (`esp_heap_adjust_alignment_to_hw`), so
+#   it put 1.6 KB of log under each task's deepest `malloc`.
+esp_cache_get_alignment=-esp_log
+# - `uart_reenable_intr_mask` logs when the port number is no UART's. It
+#   gets the number the driver's own object holds (`uart_check_buf_full`)
+#   or one its caller has checked (`uart_flush_input`).
+uart_reenable_intr_mask=-esp_log
 
 # Through trait objects. The API's requests to the catalog service
 # (`ApiExtension`: a `catalog/upload` commits a shard through it).
@@ -28,6 +51,12 @@ hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::best
 hub_devices::resolve::resolve=hub_devices::resolve::Catalog::best
 hub_devices::api::ApiServer::dispatch=as hub_devices::resolve::Catalog>::candidates
 hub_devices::resolve::resolve=as hub_devices::resolve::Catalog>::get
+
+# The API's own lookups (`definitions/list` of a device, `definitions/get`).
+hub_devices::api::ApiServer::dispatch=as hub_devices::resolve::Catalog>::candidates
+hub_devices::api::ApiServer::dispatch=as hub_devices::resolve::Catalog>::get
+# The generic layer a resolution asks for (`ResolveInput::generic`).
+hub_devices::resolve::resolve=::resolution_with::{{closure}}
 
 # The HTTP server's task (esp_http_server's `httpd_thread`): the handlers
 # it calls through the pointers they were registered with.

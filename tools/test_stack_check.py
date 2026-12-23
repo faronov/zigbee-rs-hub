@@ -436,6 +436,17 @@ class StackCheckTests(unittest.TestCase):
         Path(f.name).unlink()
         self.assertEqual(g.callees[g.find("httpd_send_all$isra$0")[0]], set(g.find("httpd_default_send")))
 
+    def test_a_call_never_made_is_left_out_and_must_be_there(self):
+        g = graph({"a": 32, "b": 48, "log": 96, "logger": 16}, [("a", "b"), ("a", "log"), ("a", "logger"), ("b", "log")])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(sc.apply_edges(g, ["a=-log"]), 0)
+            self.assertEqual(sc.apply_edges(g, ["a=-log"]), 2)
+            self.assertEqual(sc.apply_edges(g, ["gone=-log"]), 2)
+        # That call only: `log` stays the other callers', `logger` stays.
+        self.assertEqual({g.name[t] for t in g.callees[g.find("a")[0]]}, {"b", "logger"})
+        self.assertEqual({g.name[t] for t in g.callees[g.find("b")[0]]}, {"log"})
+
     def test_task_spec(self):
         self.assertEqual(sc.parse_task("main=8192:main_task"), ("main", 8192, None, "main_task"))
         self.assertEqual(sc.parse_task("hub-start=0x3000/512:a::b"), ("hub-start", 0x3000, 512, "a::b"))

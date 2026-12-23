@@ -64,7 +64,10 @@ use serde_json::Value as J;
 
 use crate::settings;
 
-/// The network thread's stack (`tools/check-gateway-stacks.sh` reads it).
+/// The network thread's stack (`tools/check-gateway-stacks.sh` reads it):
+/// its deepest path takes 4.9 KB (a captive DNS answer lwIP has no memory
+/// for, and its log line), with 1 KiB kept for the interrupt frame, the
+/// coprocessor area and the canary.
 pub const NET_STACK: usize = 6 * 1024;
 /// Ethernet without an address this long starts the Wi-Fi station.
 pub const FALLBACK_AFTER: Duration = Duration::from_secs(10);
