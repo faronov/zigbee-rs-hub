@@ -638,9 +638,13 @@ impl<T: Transport, C: Clock> EzspHost<T, C> {
         self.stats.commands += 1;
         let result = self.await_response(frame_id);
         // Whatever ended the wait (I/O error included), the command is no
-        // longer awaited; a late response becomes `Unexpected`.
-        if result.is_err() && self.session.outstanding() == Some(sequence) {
-            self.session.abandon();
+        // longer awaited; a late response becomes `Unexpected`. One never
+        // transmitted (an XOFF held it) is not sent later either.
+        if result.is_err() {
+            self.ash.withdraw_unsent();
+            if self.session.outstanding() == Some(sequence) {
+                self.session.abandon();
+            }
         }
         result
     }

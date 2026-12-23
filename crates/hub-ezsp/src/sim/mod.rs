@@ -310,6 +310,15 @@ struct Indirect {
     sent: Callback,
 }
 
+/// A test's action when the NCP takes a command ([`SimNcp::on_command`]).
+pub struct Hook(pub Box<dyn FnMut() + Send>);
+
+impl std::fmt::Debug for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hook")
+    }
+}
+
 /// The NCP model.
 #[derive(Debug)]
 pub struct SimNcp {
@@ -361,6 +370,7 @@ pub struct SimNcp {
     /// Callbacks sent just before the next response.
     early: Vec<Callback>,
     early_status: Option<(u16, Vec<StatusKind>)>,
+    on_command: Option<(u16, Hook)>,
     /// The last `permitJoining` duration.
     permit: u8,
     /// `removeDevice` calls: `(dest_short, dest_long, target_long)`.
@@ -452,6 +462,7 @@ impl SimNcp {
             random: 0x1234,
             early: Vec::new(),
             early_status: None,
+            on_command: None,
             permit: 0,
             removals: Vec::new(),
             now: 0,
@@ -783,6 +794,13 @@ impl SimNcp {
         self.early_status = Some((frame_id, kinds));
     }
 
+    /// Runs `f` (once) when the NCP takes the next command with this frame
+    /// ID, before it answers: something the test does meanwhile (a
+    /// reconnect of the radio's link).
+    pub fn on_command(&mut self, frame_id: u16, f: Hook) {
+        self.on_command = Some((frame_id, f));
+    }
+
     /// Commands with this frame ID get no response (and have no effect)
     /// until cleared.
     pub fn stall(&mut self, frame_id: Option<u16>) {
@@ -948,6 +966,14 @@ impl SimNcp {
         self.commands.push(h.frame_id);
         if self.mute || self.stall == Some(h.frame_id) {
             return;
+        }
+        if self
+            .on_command
+            .as_ref()
+            .is_some_and(|(f, _)| *f == h.frame_id)
+        {
+            let (_, mut hook) = self.on_command.take().unwrap();
+            (hook.0)();
         }
         if h.frame_id == id::VERSION {
             let Some(&desired) = params.first() else {

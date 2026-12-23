@@ -722,8 +722,9 @@ struct Shared {
     /// before the first. Destructive calls bind to it ([`CallOpts::session`]).
     generation: AtomicU32,
     /// The network revision: every `EVT_NETWORK_STATE` the driver received,
-    /// counted as it receives it ([`CallOpts::network`]).
-    net_rev: AtomicU32,
+    /// counted as it receives it, and every change the host made itself
+    /// ([`Client::raise_network_revision`]; [`CallOpts::network`]).
+    net_rev: Arc<AtomicU32>,
     /// Requests the driver's table holds without allocating, after its
     /// last pass.
     #[cfg(test)]
@@ -914,6 +915,14 @@ impl Client {
         self.shared.net_rev.load(Ordering::SeqCst)
     }
 
+    /// Raises the network revision: a change of the network the host made
+    /// (a formation, a channel change, a restore's commit), which the NCP
+    /// reports with no `EVT_NETWORK_STATE`. A call bound to the revision
+    /// before it is not sent after it.
+    pub fn raise_network_revision(&self) {
+        self.shared.net_rev.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// Current negotiated session.
     pub fn session(&self) -> Option<Arc<NcpSession>> {
         self.shared.session.lock().unwrap().clone()
@@ -1050,7 +1059,7 @@ where
         responses: AtomicU32::new(0),
         timeouts: AtomicU32::new(0),
         generation: AtomicU32::new(0),
-        net_rev: AtomicU32::new(0),
+        net_rev: Arc::new(AtomicU32::new(0)),
         #[cfg(test)]
         pending_room: std::sync::atomic::AtomicUsize::new(0),
         #[cfg(test)]
@@ -1205,7 +1214,8 @@ struct OutQueues {
     q: [VecDeque<Outgoing>; 5],
     sent: Vec<u16>,
     stale: Vec<u16>,
-    rev: u32,
+    /// [`Shared::net_rev`].
+    rev: Arc<AtomicU32>,
 }
 
 impl OutQueues {
@@ -1235,7 +1245,7 @@ impl TxSource for OutQueues {
         let q = &mut self.q[ep as usize - 1];
         let mut n = 0;
         while let Some(front) = q.front() {
-            if front.network.is_some_and(|r| r != self.rev) {
+            if front.network.is_some_and(|r| r != self.rev.load(Ordering::SeqCst)) {
                 let o = q.pop_front().unwrap();
                 self.stale.extend(o.tid);
                 continue;
@@ -1347,7 +1357,7 @@ impl<T: PortTx> Driver<T> {
             cfg,
             link,
             tx,
-            out: OutQueues::default(),
+            out: OutQueues { rev: shared.net_rev.clone(), ..OutQueues::default() },
             buf: Box::new([0; TX_BUFFER_LEN]),
             pending: hub_vecmap::VecMap::new(),
             held: Vec::new(),
@@ -1793,8 +1803,7 @@ impl<T: PortTx> Driver<T> {
                 // it is not sent after it, whatever the lifecycle made of
                 // the event yet.
                 if m.msg_id == ids::EVT_NETWORK_STATE {
-                    self.out.rev = self.out.rev.wrapping_add(1);
-                    self.shared.net_rev.store(self.out.rev, Ordering::SeqCst);
+                    self.shared.net_rev.fetch_add(1, Ordering::SeqCst);
                 }
                 if m.msg_id == ids::EVT_NCP_READY {
                     match m.decode::<EvtNcpReady>() {

@@ -2101,6 +2101,22 @@ fn a_leave_queued_without_credit_is_refused_after_a_network_event() {
     sim.stop();
 }
 
+/// A channel change the host made raises the network revision itself
+/// (the NCP reports it with no `EVT_NETWORK_STATE`): a leave bound to the
+/// revision before it is refused, nothing sent.
+#[test]
+fn a_channel_change_raises_the_network_revision() {
+    let (hub, sim) = formed(15);
+    let generation = hub.session_generation().unwrap();
+    let rev = hub.network_revision();
+    hub.change_channel(20).unwrap();
+    assert_ne!(hub.network_revision(), rev);
+    assert_eq!(hub.leave_reset_bound(false, Some(generation), Some(rev)).unwrap_err(), Error::NetworkChanged);
+    assert_eq!(leaves_on_wire(&sim), 0);
+    hub.shutdown();
+    sim.stop();
+}
+
 /// A request that timed out unsent (no transmit credit) leaves the
 /// driver's outgoing queue too: it never goes out later, when credit comes
 /// back without any change of session or network.

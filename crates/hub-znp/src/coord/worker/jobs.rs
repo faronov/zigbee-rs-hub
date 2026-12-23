@@ -63,6 +63,16 @@ fn parse_rtg(p: &[u8]) -> Option<(u8, u8, Vec<Route>)> {
     Some((total, start, out))
 }
 
+/// The OSAL items [`Worker::clear_nv`] deletes, then the startup option it
+/// writes (clear state and configuration).
+const CLEARED: [u16; 5] = [
+    nv::HAS_CONFIGURED_ZSTACK1,
+    nv::HAS_CONFIGURED_ZSTACK3,
+    nv::ZIGPY_ZNP_MIGRATION_ID,
+    nv::BDBNODEISONANETWORK,
+    nv::STARTUP_OPTION,
+];
+
 impl<T: Transport, C: Clock> Worker<T, C> {
     /// The network the caller decided on is still the one the worker
     /// holds ([`hub_coord::Expected`]): compared after the UART was read
@@ -74,6 +84,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.dispatch(true);
         if self.lost {
             return Err(CoordError::LinkDown);
+        }
+        // A reconnect while the link was read (another radio may answer
+        // with the same IEEE cache and revision): not this radio's token.
+        if self.reconnect_unverified() {
+            return Err(hub_coord::session_changed());
         }
         let ieee = self.info.as_ref().and_then(|i| i.ieee);
         e.check(hub_coord::Expected::from_parts(
@@ -332,19 +347,54 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// security material persist (Z-Stack keeps them across a factory
     /// reset unless asked otherwise).
     pub(super) fn clear_nv(&mut self) -> Result<(), HostError> {
-        for id in [
-            nv::HAS_CONFIGURED_ZSTACK1,
-            nv::HAS_CONFIGURED_ZSTACK3,
-            nv::ZIGPY_ZNP_MIGRATION_ID,
-            nv::BDBNODEISONANETWORK,
-        ] {
-            self.host.osal_delete(id)?;
+        let lens = self.clear_nv_lengths()?;
+        self.clear_nv_known(lens, None)
+    }
+
+    /// The items [`clear_nv`](Self::clear_nv) changes, with their lengths:
+    /// read before a network token is compared, so that the clear itself
+    /// only writes.
+    pub(super) fn clear_nv_lengths(&mut self) -> Result<[(u16, u16); 5], HostError> {
+        let mut out = [(0, 0); 5];
+        for (o, id) in out.iter_mut().zip(CLEARED) {
+            *o = (id, self.host.osal_len(id)?);
         }
-        self.host.osal_write(
-            nv::STARTUP_OPTION,
-            &[startup_option::CLEAR_STATE | startup_option::CLEAR_CONFIG],
-            true,
-        )
+        Ok(out)
+    }
+
+    /// The writes of [`clear_nv`](Self::clear_nv) with lengths read before.
+    /// `link`: the radio's link connections the caller verified; one more
+    /// since (a reconnect, maybe another radio) stops before the next
+    /// write.
+    pub(super) fn clear_nv_known(
+        &mut self,
+        lens: [(u16, u16); 5],
+        link: Option<u32>,
+    ) -> Result<(), HostError> {
+        for (id, len) in lens {
+            if link.is_some_and(|n| {
+                self.opts
+                    .remote
+                    .as_ref()
+                    .is_some_and(|r| r.connections() != n)
+            }) {
+                return Err(HostError::Io(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "the radio's link connected again: the NV clear stopped",
+                )));
+            }
+            if id == nv::STARTUP_OPTION {
+                self.host.osal_write_len(
+                    id,
+                    &[startup_option::CLEAR_STATE | startup_option::CLEAR_CONFIG],
+                    len,
+                    true,
+                )?;
+            } else {
+                self.host.osal_delete_len(id, len)?;
+            }
+        }
+        Ok(())
     }
 
     /// The highest NWK frame counter of the security material (every
@@ -520,6 +570,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         } else {
             None
         };
+        // Every read first: the items' lengths too.
+        let lens = match self.clear_nv_lengths() {
+            Ok(l) => l,
+            Err(e) => return slot.answer(Answer::Unit(Err(self.admin_error(e)))),
+        };
         if let Err(e) = self.expected(expect) {
             return slot.answer(Answer::Unit(Err(e)));
         }
@@ -527,7 +582,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if floor.is_some() {
             self.left_fc = floor;
         }
-        if let Err(e) = self.clear_nv() {
+        let link = self.link_seen_now();
+        if let Err(e) = self.clear_nv_known(lens, link) {
             let e = self.admin_error(e);
             slot.answer(Answer::Unit(Err(e)));
             return;

@@ -168,7 +168,10 @@ impl Hub {
         let confirm = Confirm { event_id: ids::EVT_CHANNEL_CHANGED, tid_offset: 2, timeout: Duration::from_secs(30) };
         let opts = CallOpts { confirm: Some(confirm), ..CallOpts::default() };
         let body = NwkChangeChannel { channel, nwk_update_id: 0 };
-        let outcome = self.inner.client.call_raw(NwkChangeChannel::ID, &driver::encode_body(&body)?, opts)?;
+        let outcome = self.inner.client.call_raw(NwkChangeChannel::ID, &driver::encode_body(&body)?, opts);
+        // The NCP reports the move with no EVT_NETWORK_STATE.
+        self.inner.client.raise_network_revision();
+        let outcome = outcome?;
         let ev: EvtChannelChanged = outcome.confirm.as_ref().ok_or(Error::Codec)?.decode()?;
         self.on_channel_changed(ev.channel, ev.nwk_update_id);
         let _ = self.get_network_info(CallOpts::default());
@@ -423,7 +426,10 @@ impl Hub {
             let opts = CallOpts::timeout(Duration::from_secs(60));
             // The NCP drops its install keys with the network it replaces.
             self.install_codes_clear();
-            let rsp = c.call(&BkpRestoreCommit { txn: b.txn }, opts)?;
+            let rsp = c.call(&BkpRestoreCommit { txn: b.txn }, opts);
+            // The NCP reports the restored network with no EVT_NETWORK_STATE.
+            c.raise_network_revision();
+            let rsp = rsp?;
             let commit: BkpRestoreCommitRsp = rsp.body()?;
             Ok::<_, Error>(commit)
         })();

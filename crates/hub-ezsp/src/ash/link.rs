@@ -483,6 +483,16 @@ impl Ash {
         self.error_pending = false;
     }
 
+    /// Drops the frames [`send`](Self::send) queued that were never
+    /// transmitted (an XOFF held them, the window was full): a command
+    /// given up on is not sent later. Frames on the wire stay. Returns how
+    /// many were dropped.
+    pub fn withdraw_unsent(&mut self) -> usize {
+        let n = self.queue.len();
+        self.queue.clear();
+        n
+    }
+
     /// Queues one EZSP frame. It is sent when the window allows.
     pub fn send(&mut self, ezsp: &[u8]) -> Result<(), SendError> {
         self.enqueue(ezsp, false)

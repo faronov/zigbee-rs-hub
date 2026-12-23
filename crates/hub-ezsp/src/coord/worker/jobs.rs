@@ -16,6 +16,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if self.lost {
             return Err(CoordError::LinkDown);
         }
+        // A reconnect while the link was read (another radio may answer
+        // with the same IEEE cache and revision): not this radio's token.
+        if self.relinked() {
+            return Err(hub_coord::session_changed());
+        }
         let ieee = self.info.as_ref().and_then(|i| i.ieee);
         e.check(hub_coord::Expected::from_parts(
             self.net,
@@ -422,6 +427,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.expected(expect)?;
         if live.is_some() {
             self.left = live;
+        }
+        // The leave goes only to the radio the token was compared on.
+        if expect.is_some() && self.relinked() {
+            return Err(hub_coord::session_changed());
         }
         self.out.emit(CoordEvent::NetworkState(NetChange::Leaving));
         let status = match self.host.call(&Command::LeaveNetwork { options: 0 }) {

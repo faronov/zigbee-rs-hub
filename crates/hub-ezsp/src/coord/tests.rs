@@ -3021,8 +3021,6 @@ fn a_reconnected_link_is_a_new_session() {
     rig.finish();
 }
 
-/// A network reset decided on another network than the radio's (it came
-/// up, went down or changed since the snapshot, also while the job waited
 /// A stack status that came while the leave read the network's counters
 /// (queued by the host, not yet applied by the worker) is applied before
 /// the token is compared: a network that went down or came up, or came up
@@ -3054,6 +3052,35 @@ fn a_leave_applies_the_statuses_of_its_reads_before_the_token() {
     rig.finish();
 }
 
+/// The radio's TCP link connects again while the leave reads the
+/// network's counters (another radio may answer with the same IEEE and
+/// revision): no leave.
+#[test]
+fn a_leave_refuses_a_link_that_reconnected_during_its_reads() {
+    let link = Arc::new(Link::default());
+    link.0.store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    let mut rig = Rig::with(sim(13), o, Faults::none(), EVENT_SLOTS);
+    let epoch = rig.next_up();
+    let seen = hub_coord::Expected::of(&rig.coord().status());
+    let l = link.clone();
+    rig.sim.ncp(|n| {
+        n.on_command(
+            id::GET_VALUE,
+            crate::sim::Hook(Box::new(move || {
+                l.0.store(2, std::sync::atomic::Ordering::SeqCst)
+            })),
+        )
+    });
+    let r = rig.admin.leave_reset_in(epoch, false, Some(seen));
+    assert_eq!(r, Err(hub_coord::session_changed()));
+    assert!(!rig.commands().contains(&id::LEAVE_NETWORK));
+    rig.finish();
+}
+
+/// A network reset decided on another network than the radio's (it came
+/// up, went down or changed since the snapshot, also while the job waited
 /// in the queue) is refused by the worker right before the leave.
 #[test]
 fn a_leave_decided_on_another_network_is_refused() {

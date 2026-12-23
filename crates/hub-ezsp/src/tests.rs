@@ -444,6 +444,38 @@ fn xoff_from_the_ncp_holds_the_host_until_xon_or_its_timeout() {
     );
 }
 
+/// A command that timed out while an XOFF held it is not sent later,
+/// when the XOFF ends: the NCP never gets it; the next command works.
+#[test]
+fn a_command_that_timed_out_under_xoff_is_never_sent() {
+    let d = HostConfig::default();
+    let cfg = HostConfig {
+        command_timeout: Duration::from_millis(300),
+        ash: crate::ash::AshConfig {
+            xoff_timeout_ms: 3000,
+            ..d.ash
+        },
+        ..d
+    };
+    let (sim, mut host, _) = setup(sim_version(13), Faults::none(), cfg);
+    host.start().unwrap();
+    let asked = |sim: &Sim| {
+        sim.ncp(|n| {
+            n.commands()
+                .iter()
+                .filter(|c| **c == id::NETWORK_STATE)
+                .count()
+        })
+    };
+    let before = asked(&sim);
+    sim.xoff();
+    host.pump(Duration::from_millis(5)).unwrap();
+    assert!(host.network_state().is_err(), "timed out under XOFF");
+    host.pump(Duration::from_millis(3500)).unwrap();
+    assert_eq!(asked(&sim), before, "sent after its timeout");
+    assert_eq!(host.network_state().unwrap(), NetworkStatus::NO_NETWORK);
+}
+
 #[test]
 fn ncp_error_and_spontaneous_reset_are_reported_and_recoverable() {
     let (sim, mut host, events) = setup(sim_version(18), Faults::none(), HostConfig::default());

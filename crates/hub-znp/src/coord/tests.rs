@@ -1741,6 +1741,69 @@ fn admin_jobs_wait_for_the_reconnect_check() {
     r.finish();
 }
 
+/// The NV clear only writes after the token: the lengths of the items it
+/// deletes are read before it is compared. A device state that comes with
+/// those reads refuses the leave, nothing deleted.
+#[test]
+fn a_leave_reads_the_nv_lengths_before_the_token() {
+    use crate::types::dev_state::HOLD;
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    let seen = hub_coord::Expected::of(&r.coord().status());
+    let deletes = |r: &Rig| {
+        r.sim.ncp(|n| {
+            n.requests()
+                .iter()
+                .filter(|q| **q == (0x01, crate::command::id::SYS_OSAL_NV_DELETE))
+                .count()
+        })
+    };
+    let before = deletes(&r);
+    r.sim.ncp(|n| {
+        n.callbacks_before_answer_to(
+            (0x01, crate::command::id::SYS_OSAL_NV_LENGTH),
+            vec![Callback::StateChange { state: HOLD }],
+        )
+    });
+    let res = r.admin.leave_reset_in(epoch, false, Some(seen));
+    assert!(
+        res.as_ref().is_err_and(hub_coord::is_network_changed),
+        "{res:?}"
+    );
+    assert_eq!(deletes(&r), before, "an NV item was deleted");
+    assert!(r.sim.ncp(|n| n.running()));
+    r.finish();
+}
+
+/// The radio's link connects again while the leave reads (another radio
+/// may answer with the same IEEE and revision): the NV is not cleared.
+#[test]
+fn a_leave_refuses_a_link_that_reconnected_during_its_reads() {
+    let link = Arc::new(Link::default());
+    link.connections
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    let mut r = Rig::with(SimConfig::default(), o);
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    let seen = hub_coord::Expected::of(&r.coord().status());
+    let l = link.clone();
+    r.sim.ncp(|n| {
+        n.on_request(
+            (0x01, crate::command::id::SYS_OSAL_NV_LENGTH),
+            crate::sim::Hook(Box::new(move || {
+                l.connections.store(2, std::sync::atomic::Ordering::SeqCst)
+            })),
+        )
+    });
+    let res = r.admin.leave_reset_in(epoch, false, Some(seen));
+    assert_eq!(res, Err(hub_coord::session_changed()));
+    assert!(r.sim.ncp(|n| n.running()), "erased after a reconnect");
+    r.finish();
+}
+
 /// A reconnect check that started within the limit but answered only
 /// after it verifies nothing in time: the held job does not run on it.
 #[test]

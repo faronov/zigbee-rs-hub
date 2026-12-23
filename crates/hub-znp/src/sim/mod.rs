@@ -159,6 +159,15 @@ pub struct SentData {
     pub data: Vec<u8>,
 }
 
+/// A test's action when the NCP takes a request ([`SimZnp::on_request`]).
+pub struct Hook(pub Box<dyn FnMut() + Send>);
+
+impl std::fmt::Debug for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hook")
+    }
+}
+
 /// The simulated Z-Stack.
 #[derive(Debug)]
 pub struct SimZnp {
@@ -199,6 +208,7 @@ pub struct SimZnp {
     stalled: Option<(u8, u8)>,
     slow: Option<(u8, u8, u64)>,
     early: Option<((u8, u8), Vec<Callback>)>,
+    hook: Option<((u8, u8), Hook)>,
     mute: bool,
     booting_until: u64,
     removals: Vec<([u8; 8], u16)>,
@@ -282,6 +292,7 @@ impl SimZnp {
             stalled: None,
             slow: None,
             early: None,
+            hook: None,
             mute: false,
             booting_until: 0,
             removals: Vec::new(),
@@ -636,6 +647,13 @@ impl SimZnp {
     /// the NCP's own state.
     pub fn callbacks_before_answer_to(&mut self, cmd: (u8, u8), cbs: Vec<Callback>) {
         self.early = Some((cmd, cbs));
+    }
+
+    /// Runs `f` (once) when the NCP takes the next `(subsystem, id)`,
+    /// before it answers: something the test does meanwhile (a reconnect
+    /// of the radio's link).
+    pub fn on_request(&mut self, cmd: (u8, u8), f: Hook) {
+        self.hook = Some((cmd, f));
     }
 
     /// A stuck stack: no frame of the host gets an answer (nor has an
@@ -1187,6 +1205,14 @@ impl SimZnp {
         self.requests.push((f.subsystem, f.id));
         if self.mute || self.stalled == Some((f.subsystem, f.id)) {
             return;
+        }
+        if self
+            .hook
+            .as_ref()
+            .is_some_and(|(c, _)| *c == (f.subsystem, f.id))
+        {
+            let (_, mut hook) = self.hook.take().unwrap();
+            (hook.0)();
         }
         if self
             .early

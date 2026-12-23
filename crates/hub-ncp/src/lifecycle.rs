@@ -1577,7 +1577,10 @@ impl Hub {
         // with no network, never had this one: the store goes back to what
         // it held. One whose outcome is unknown (timeout, NCP restart) stays
         // stored, tagged, unconfirmed (channel 0) until the NCP shows it.
-        let outcome = match self.inner.client.call_raw(NwkForm::ID, &driver::encode_body(&body)?, opts) {
+        let outcome = self.inner.client.call_raw(NwkForm::ID, &driver::encode_body(&body)?, opts);
+        // A formation is a network change of the host's own.
+        self.inner.client.raise_network_revision();
+        let outcome = match outcome {
             Ok(o) => o,
             Err(e) => {
                 if matches!(e, Error::Status(_) | Error::Rejected(_) | Error::SessionChanged | Error::NetworkChanged) {

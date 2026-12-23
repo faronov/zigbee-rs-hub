@@ -737,6 +737,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
     }
 
+    /// The radio's link connections the session verified (`None`: the
+    /// radio is not behind a link).
+    fn link_seen_now(&self) -> Option<u32> {
+        self.opts.remote.as_ref().map(|_| self.link_seen)
+    }
+
     /// The radio's link connected again and the NCP is not verified yet.
     fn reconnect_unverified(&self) -> bool {
         self.opts
