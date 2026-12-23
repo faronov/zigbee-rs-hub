@@ -296,10 +296,13 @@ kept: capabilities `0x1BFF`, the session ready with the network up and
 owned, the three devices kept, the NWK frame counter going on from
 1,488,456 to 1,494,025, the key export complete, no `0x0024` probe and
 no warning, plug toggles in 63–83 ms, the remotes' buttons, arrows and
-holds arriving; a 10 h soak of it runs. Still open: group commands and
-broadcasts with a sniffer, the energy scan, the network map, a TCP
-bridge, the stock firmware's refusal (the module never ran a stock
-image).
+holds arriving. Its soak, 9.5 h with the three devices (a fourth one
+paired after 6.7 h): one session throughout, the network up, 569 of 569
+toggles answered (median 83 ms, 95 % under 90 ms, the slowest 1.7 s).
+Still open: group commands and broadcasts with a sniffer, the energy
+scan, the network map, a TCP bridge, the stock firmware's refusal (the
+module never ran a stock image), and the network reset, formation and
+restore on the radio (the simulator only).
 
 ## HIL checklist
 
