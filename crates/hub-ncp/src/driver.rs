@@ -247,6 +247,9 @@ pub enum Error {
     Codec,
     /// The driver stopped.
     Closed,
+    /// The call was bound to a session ([`CallOpts::session`]) that is not
+    /// the current one: nothing was sent.
+    SessionChanged,
     /// Anything else.
     Other(String),
 }
@@ -263,6 +266,7 @@ impl fmt::Display for Error {
             Self::Timeout => f.write_str("timeout"),
             Self::Codec => f.write_str("encode/decode error"),
             Self::Closed => f.write_str("driver stopped"),
+            Self::SessionChanged => f.write_str("the NCP session changed since the request was checked: nothing was sent"),
             Self::Other(s) => f.write_str(s),
         }
     }
@@ -349,6 +353,9 @@ pub struct CallOpts {
     pub during_resume: bool,
     /// Wait for a completion event after a `SUCCESS` response.
     pub confirm: Option<Confirm>,
+    /// Send only in the session of this peer cookie; another one fails
+    /// the call with [`Error::SessionChanged`] before it is sent.
+    pub session: Option<u32>,
 }
 
 impl Default for CallOpts {
@@ -357,6 +364,7 @@ impl Default for CallOpts {
             timeout: Duration::from_secs(10),
             during_resume: false,
             confirm: None,
+            session: None,
         }
     }
 }
@@ -2089,6 +2097,10 @@ impl<T: PortTx> Driver<T> {
             };
             if !self.gate_open(p.gate) {
                 self.held.push(tid);
+                continue;
+            }
+            if p.opts.session.is_some_and(|c| self.session.map(|s| s.peer_cookie) != Some(c)) {
+                self.fail(tid, Error::SessionChanged);
                 continue;
             }
             match encode_message(Kind::Request, p.retry, p.msg_id, tid, &p.payload) {

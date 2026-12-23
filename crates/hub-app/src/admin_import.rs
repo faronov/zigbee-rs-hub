@@ -859,6 +859,7 @@ impl Admin {
             .caps
             .as_ref()
             .is_some_and(|c| c.ownership == OwnershipModel::NcpNv);
+        let epoch = s.epoch;
         let source = self.source.clone();
         let now_s = ctx.now_s;
         let Stage {
@@ -906,7 +907,7 @@ impl Admin {
                 out(JobOut::Replacing);
                 let replaced = replace(&*net, &*records, || {
                     if ncp_nv && network_state(&*net) != NetState::None {
-                        net.leave_reset(false).map_err(|e| ncp_error("leave/reset", e))?;
+                        super::backup::leave_reset_bound(&*net, epoch)?;
                     }
                     records.forming(Some(ext_pan_id));
                     net.backup_restore(blob, ropts).map_err(restore_error)

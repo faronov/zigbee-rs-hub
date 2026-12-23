@@ -320,7 +320,9 @@ function call(type,p={},q){return new Promise((ok,no)=>{if(!ws||ws.readyState!=1
 // the board's table missing, as after only the app was installed).
 function rmBan(g){const w=g&&g.warning,b=$("#rmban");b.classList.toggle("hide",!w);if(w)b.textContent=w}
 function stBan(s){const u=s&&s.state=="unavailable",b=$("#stban");b.classList.toggle("hide",!u);if(u)b.textContent="Host store unavailable ("+s.error+"): the hub runs in RAM only, devices paired now are lost at the next restart"}
-function act(type,p){return call(type,p).catch(e=>{toast(type+": "+e.message);throw e})}
+// network/reset of a stored network that is not up (backup_incomplete):
+// only after a separate, typed confirmation, with the waiver.
+function act(type,p){return call(type,p).catch(e=>{if(e.code=="backup_incomplete"&&type=="network/reset"&&!p.skip_backup&&prompt(e.message+"\n\nIrreversible: type ERASE to go on")=="ERASE")return act(type,{...p,skip_backup:!0});toast(type+": "+e.message);throw e})}
 {const m=/[#&]token=([^&]+)/.exec(location.hash);if(m){localStorage.setItem("zrhToken",decodeURIComponent(m[1]));const v=location.hash.slice(1).split("&").filter(x=>!x.startsWith("token=")).join("&");history.replaceState(null,"",location.pathname+(v?"#"+v:""))}}
 function connect(){
  // Without a token too: a session through Home Assistant's ingress is
@@ -372,7 +374,7 @@ function onMsg(m,tok){
   // A scan started before (by this page or another client) is still running?
   call("network/events").then(r=>{nlog=r;nlDraw()}).catch(()=>{});
   for(const k in JOB)delete JOB[k];call("network/jobs").then(j=>{for(const r of j.running)if(KINDS.includes(r.kind)){JOB[r.kind]=r.job;jobProg(r)}jobUi()}).catch(()=>{});return}
- if(m.type=="result"){const p=pend[m.id];if(!p)return;if(p.q&&m.success&&m.result&&m.result.status=="queued"){p.q(m.result);return}delete pend[m.id];kept(m.previous_backup);if(m.success)p.ok(m.result);else{const e=m.error||{};p.no(new Error((e.message||e.code||"failed")+(e.hint?" ("+e.hint+")":"")))}return}
+ if(m.type=="result"){const p=pend[m.id];if(!p)return;if(p.q&&m.success&&m.result&&m.result.status=="queued"){p.q(m.result);return}delete pend[m.id];kept(m.previous_backup);if(m.success)p.ok(m.result);else{const e=m.error||{},x=new Error((e.message||e.code||"failed")+(e.hint?" ("+e.hint+")":""));x.code=e.code;p.no(x)}return}
  if(m.type=="job_result"){jobRes(m);return}
 // ota:start
  if(m.type=="ota/block_needed"){uiDo("ota",()=>otNeed(m));return}

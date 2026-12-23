@@ -117,6 +117,9 @@ impl Slot {
 pub(crate) struct Job {
     pub(crate) op: Op,
     pub(crate) slot: Arc<Slot>,
+    /// Only in this session ([`NetworkAdmin::form_in`]); checked by the
+    /// worker right before the job runs.
+    pub(crate) epoch: Option<u32>,
 }
 
 impl Job {
@@ -162,10 +165,15 @@ pub struct EzspAdmin {
 
 impl EzspAdmin {
     fn run(&self, op: Op) -> Option<Answer> {
+        self.run_in(op, None)
+    }
+
+    fn run_in(&self, op: Op, epoch: Option<u32>) -> Option<Answer> {
         let slot = Arc::new(Slot::default());
         let job = Job {
             op,
             slot: slot.clone(),
+            epoch,
         };
         if let Err(Msg::Admin(job)) = self.shared.inbox.send(Msg::Admin(job)) {
             job.fail(CoordError::LinkDown);
@@ -184,6 +192,27 @@ fn stopped<T>() -> Result<T, CoordError> {
 impl NetworkAdmin for EzspAdmin {
     fn status(&self) -> Option<CoordStatus> {
         Some(self.shared.status.lock().unwrap().clone())
+    }
+
+    fn form_in(&self, epoch: u32, p: FormParams) -> Result<NetworkParams, CoordError> {
+        match self.run_in(Op::Form(p), Some(epoch)) {
+            Some(Answer::Form(r)) => r,
+            _ => stopped(),
+        }
+    }
+
+    fn leave_reset_in(&self, epoch: u32, _announce: bool) -> Result<(), CoordError> {
+        match self.run_in(Op::LeaveReset, Some(epoch)) {
+            Some(Answer::Unit(r)) => r,
+            _ => stopped(),
+        }
+    }
+
+    fn bring_up_stored_in(&self, epoch: u32) -> Result<(), CoordError> {
+        match self.run_in(Op::BringUpStored, Some(epoch)) {
+            Some(Answer::Unit(r)) => r,
+            _ => stopped(),
+        }
     }
 
     fn form(&self, p: FormParams) -> Result<NetworkParams, CoordError> {

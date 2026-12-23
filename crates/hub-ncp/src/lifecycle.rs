@@ -865,7 +865,7 @@ impl Hub {
     }
 
     fn opts(&self, timeout: Duration) -> CallOpts {
-        CallOpts { timeout, during_resume: true, confirm: None }
+        CallOpts { timeout, during_resume: true, confirm: None, session: None }
     }
 
     fn resume(&self, session: &NcpSession) -> Result<(), Error> {
@@ -1506,6 +1506,14 @@ impl Hub {
     /// Form a new network with host-chosen parameters (spec 7.2
     /// `NWK_FORM`). The parameters are persisted before the request.
     pub fn form(&self, req: FormRequest) -> Result<NetworkRecord, Error> {
+        self.form_in(req, None)
+    }
+
+    /// [`form`](Self::form) only in the session of peer cookie `session`
+    /// (`None`: any): another one is refused before anything changes, and
+    /// the request is bound to it ([`CallOpts::session`]).
+    pub fn form_in(&self, req: FormRequest, session: Option<u32>) -> Result<NetworkRecord, Error> {
+        self.same_session(session)?;
         if self.status().network_state != 0 {
             return Err(Error::Status(Status::AlreadyExists));
         }
@@ -1561,7 +1569,7 @@ impl Hub {
             tx_power: req.tx_power,
             nwk_manager: 0,
         };
-        let opts = CallOpts { confirm: Some(Confirm::network_state(Duration::from_secs(60))), ..CallOpts::default() };
+        let opts = CallOpts { confirm: Some(Confirm::network_state(Duration::from_secs(60))), session, ..CallOpts::default() };
         // The NCP drops its install keys with the old network.
         self.install_codes_clear();
         let _forming = Forming::start(&self.inner.forming);
@@ -1572,7 +1580,7 @@ impl Hub {
         let outcome = match self.inner.client.call_raw(NwkForm::ID, &driver::encode_body(&body)?, opts) {
             Ok(o) => o,
             Err(e) => {
-                if matches!(e, Error::Status(_) | Error::Rejected(_)) {
+                if matches!(e, Error::Status(_) | Error::Rejected(_) | Error::SessionChanged) {
                     self.form_undone(before, registry_before);
                 }
                 return Err(e);
@@ -1590,6 +1598,15 @@ impl Hub {
         self.formed(record);
         warn!("hub: formed PAN 0x{:04X} on channel {}", pan_id, nwk.channel);
         Ok(record)
+    }
+
+    /// `Err(SessionChanged)` unless the current session is the one of peer
+    /// cookie `session` (`None`: any).
+    pub(crate) fn same_session(&self, session: Option<u32>) -> Result<(), Error> {
+        match session {
+            Some(c) if self.inner.client.session().map(|s| s.link.peer_cookie) != Some(c) => Err(Error::SessionChanged),
+            _ => Ok(()),
+        }
     }
 
     /// The NCP runs the stored network `record` (its channel filled in):

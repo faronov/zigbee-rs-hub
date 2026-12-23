@@ -33,6 +33,25 @@ pub struct ZrhpAdmin {
 }
 
 impl ZrhpAdmin {
+    fn form_session(&self, p: FormParams, session: Option<u32>) -> Result<NetworkParams, CoordError> {
+        let req = FormRequest {
+            channel_mask: p.channel_mask,
+            pan_id: p.pan_id,
+            ext_pan_id: p.ext_pan_id,
+            network_key: p.network_key,
+            tx_power: p.tx_power,
+        };
+        let r = self.hub.form_in(req, session).map_err(coord_error)?;
+        Ok(NetworkParams {
+            pan_id: r.pan_id,
+            ext_pan_id: r.ext_pan_id,
+            channel: r.channel,
+            nwk_update_id: r.nwk_update_id,
+            key_seq: r.key_seq,
+            tx_power: Some(r.tx_power),
+        })
+    }
+
     /// Administration through `hub`.
     pub fn new(hub: Hub) -> Self {
         Self {
@@ -138,22 +157,15 @@ impl NetworkAdmin for ZrhpAdmin {
     }
 
     fn form(&self, p: FormParams) -> Result<NetworkParams, CoordError> {
-        let req = FormRequest {
-            channel_mask: p.channel_mask,
-            pan_id: p.pan_id,
-            ext_pan_id: p.ext_pan_id,
-            network_key: p.network_key,
-            tx_power: p.tx_power,
-        };
-        let r = self.hub.form(req).map_err(coord_error)?;
-        Ok(NetworkParams {
-            pan_id: r.pan_id,
-            ext_pan_id: r.ext_pan_id,
-            channel: r.channel,
-            nwk_update_id: r.nwk_update_id,
-            key_seq: r.key_seq,
-            tx_power: Some(r.tx_power),
-        })
+        self.form_session(p, None)
+    }
+
+    fn form_in(&self, epoch: u32, p: FormParams) -> Result<NetworkParams, CoordError> {
+        self.form_session(p, Some(epoch))
+    }
+
+    fn leave_reset_in(&self, epoch: u32, announce: bool) -> Result<(), CoordError> {
+        self.hub.leave_reset_in(announce, Some(epoch)).map_err(coord_error)
     }
 
     fn leave_reset(&self, announce: bool) -> Result<(), CoordError> {

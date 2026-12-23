@@ -6,7 +6,15 @@ use super::*;
 
 impl<T: Transport, C: Clock> Worker<T, C> {
     pub(super) fn admin(&mut self, job: Job) {
-        let Job { op, slot } = job;
+        // Bound to a session: another one since the caller checked (a
+        // restart, a reconnect) runs nothing.
+        if job
+            .epoch
+            .is_some_and(|e| self.state != SessionState::Ready || self.epoch != e)
+        {
+            return job.fail(hub_coord::session_changed());
+        }
+        let Job { op, slot, .. } = job;
         // The watchdog judges none of these (nor the NCP resets of a
         // restore); a scan has the radio for minutes.
         self.wd_hold = match op {

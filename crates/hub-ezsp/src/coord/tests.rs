@@ -2957,3 +2957,27 @@ fn no_answer_at_any_rate_goes_back_to_the_configured_one() {
     assert!(!rig.log.iter().any(|e| up(e).is_some()));
     rig.coord.take().unwrap().shutdown();
 }
+
+/// A network reset, formation or adoption checked in one session runs in
+/// no other: a restart between the check and the job refuses it before
+/// anything is sent.
+#[test]
+fn admin_mutations_are_bound_to_their_session() {
+    let mut rig = Rig::new(sim(13));
+    let old = rig.next_up();
+    rig.sim.ncp(|n| n.spontaneous_reset(ResetCode::WATCHDOG));
+    let new = rig.next_up();
+    assert_ne!(old, new);
+    let changed = hub_coord::session_changed();
+    assert_eq!(rig.admin.leave_reset_in(old, false), Err(changed.clone()));
+    assert_eq!(
+        rig.admin.form_in(old, FormParams::default()).map(|_| ()),
+        Err(changed.clone())
+    );
+    assert_eq!(rig.admin.bring_up_stored_in(old), Err(changed));
+    assert!(!rig.commands().contains(&id::LEAVE_NETWORK));
+    assert!(rig.sim.ncp(|n| n.network_up()), "nothing was erased");
+    rig.admin.leave_reset_in(new, false).unwrap();
+    assert!(rig.commands().contains(&id::LEAVE_NETWORK));
+    rig.finish();
+}

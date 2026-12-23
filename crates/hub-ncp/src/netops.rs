@@ -495,9 +495,16 @@ impl Hub {
     /// without it the wipe is local (NCP 0.1.3 and later; older NCPs ignore
     /// the bit and always broadcast it).
     pub fn leave_reset(&self, announce: bool) -> Result<(), Error> {
+        self.leave_reset_in(announce, None)
+    }
+
+    /// [`leave_reset`](Self::leave_reset) only in the session of peer
+    /// cookie `session` ([`Hub::form_in`]).
+    pub fn leave_reset_in(&self, announce: bool, session: Option<u32>) -> Result<(), Error> {
         use zigbee_zrhp::msg::network::leave_reset_flags as f;
+        self.same_session(session)?;
         let _hold = self.watchdog_hold("network reset");
-        let opts = CallOpts::timeout(Duration::from_secs(30));
+        let opts = CallOpts { session, ..CallOpts::timeout(Duration::from_secs(30)) };
         let flags = f::KEEP_IEEE | f::KEEP_ENDPOINTS | if announce { f::ANNOUNCE_LEAVE } else { 0 };
         // The NCP drops its install keys with the network.
         self.install_codes_clear();

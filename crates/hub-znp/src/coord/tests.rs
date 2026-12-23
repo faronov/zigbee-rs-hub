@@ -1662,3 +1662,27 @@ fn watchdog_backoff_survives_a_hub_restart() {
     assert!(w.resets == 3 && w.deferred >= 1, "{w:?}");
     r.finish();
 }
+
+/// A network reset or formation checked in one session runs in no other: a
+/// restart between the check and the job refuses it before anything is
+/// sent.
+#[test]
+fn admin_mutations_are_bound_to_their_session() {
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let old = r.coord().status().epoch.unwrap();
+    r.sim.ncp(|n| n.spontaneous_reset());
+    r.wait_up(2);
+    let new = r.coord().status().epoch.unwrap();
+    assert_ne!(old, new);
+    let changed = hub_coord::session_changed();
+    assert_eq!(r.admin.leave_reset_in(old, false), Err(changed.clone()));
+    assert_eq!(
+        r.admin.form_in(old, FormParams::default()).map(|_| ()),
+        Err(changed)
+    );
+    assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
+    r.admin.leave_reset_in(new, false).unwrap();
+    assert!(!r.sim.ncp(|n| n.running()));
+    r.finish();
+}

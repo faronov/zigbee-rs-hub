@@ -1974,3 +1974,27 @@ fn set_boost_moves_a_running_session_to_another_rate() {
     hub.shutdown();
     sim.stop();
 }
+
+/// A network reset or formation checked in one NCP session runs in no
+/// other: the host refuses it, and the driver refuses any call bound to the
+/// old cookie ([`CallOpts::session`]) at the moment it would send it.
+#[test]
+fn mutations_bound_to_a_session_are_refused_after_a_reboot() {
+    let (hub, sim) = formed(15);
+    let old = hub.client().session().unwrap().link.peer_cookie;
+    reboot(&hub, &sim);
+    assert!(hub.wait_ready(T));
+    let new = hub.client().session().unwrap().link.peer_cookie;
+    assert_ne!(old, new);
+    let bound = |c| CallOpts { session: Some(c), ..CallOpts::default() };
+    assert_eq!(hub.client().call(&SysEcho { data: Rest(b"x") }, bound(old)).unwrap_err(), Error::SessionChanged);
+    assert!(hub.client().call(&SysEcho { data: Rest(b"x") }, bound(new)).is_ok());
+    assert_eq!(hub.leave_reset_in(false, Some(old)).unwrap_err(), Error::SessionChanged);
+    assert_eq!(hub.form_in(FormRequest::default(), Some(old)).unwrap_err(), Error::SessionChanged);
+    assert!(!sim.state().log.iter().any(|(id, _)| *id == ids::NWK_LEAVE_RESET));
+    assert!(hub.store_state().network.is_some(), "nothing was erased");
+    hub.leave_reset_in(false, Some(new)).unwrap();
+    assert!(hub.store_state().network.is_none());
+    hub.shutdown();
+    sim.stop();
+}

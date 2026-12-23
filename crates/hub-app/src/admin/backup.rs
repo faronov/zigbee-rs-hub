@@ -439,6 +439,7 @@ impl Admin {
             ));
         }
         let ncp_nv = st.caps.as_ref().is_some_and(|c| c.ownership == OwnershipModel::NcpNv);
+        let epoch = st.epoch;
         let known = (ctx.known)();
         let source = self.source.clone();
         let now_s = ctx.now_s;
@@ -469,7 +470,7 @@ impl Admin {
                 // them the restored network's (refusals came before, in
                 // restore_check, and changed nothing).
                 if ncp_nv && network_state(&*net) != NetState::None {
-                    net.leave_reset(false).map_err(|e| ncp_error("leave/reset", e))?;
+                    leave_reset_bound(&*net, epoch)?;
                 }
                 records.forming(Some(ext_pan_id));
                 net.backup_restore(blob, opts).map_err(restore_error)
@@ -540,6 +541,14 @@ impl Admin {
         if let Some(e) = crate::transport::fault_refusal(ctx.status) {
             return fail(e);
         }
+        // While the session negotiates, its capabilities, network and
+        // ownership are not known yet: nothing is decided on them.
+        let (SessionState::Ready, Some(_), Some(epoch)) = (ctx.status.session, ctx.status.caps.as_ref(), ctx.status.epoch) else {
+            return fail(ApiError::new(
+                "invalid_state",
+                "the radio's session is not ready (negotiating or down): nothing was changed; ask again when network/info shows it ready",
+            ));
+        };
         let form_only = mode == Replace::Form;
         let adopt = mode == Replace::Adopt;
         if adopt {
@@ -620,6 +629,14 @@ impl Admin {
         };
         self.spawn(name, ctx.out.clone(), sid, id, move |out| {
             let mut backup = None;
+            // The session the request was checked against, still: another
+            // one (a restart, a reconnect) is checked again by a new request.
+            let same_session = || {
+                net.status().is_some_and(|s| s.session == SessionState::Ready && s.epoch == Some(epoch) && s.caps.is_some())
+            };
+            if !same_session() {
+                return Err(ApiError::new("invalid_state", "the radio's session changed since the request: nothing was changed; ask again"));
+            }
             let state = if mode == Replace::Reset { network_state(&*net) } else { NetState::None };
             // An NCP whose stored network is unknown (an EZSP session that
             // held it down: the records do not own it) or not the
@@ -627,6 +644,14 @@ impl Admin {
             // the reset replaces whatever it stores.
             let stored = mode == Replace::Reset
                 && net.status().is_some_and(|s| matches!(s.ownership, NetworkOwnership::Unknown | NetworkOwnership::Mismatch { .. }));
+            // A stored network that is not up cannot be backed up: it is
+            // replaced only when the operator waives the backup.
+            if (state == NetState::FormedDown || stored && state != NetState::Up) && !skip_backup {
+                return Err(ApiError::new(
+                    "backup_incomplete",
+                    "the radio stores a network that is not up, so no backup can be taken of it: nothing was changed; set skip_backup to replace it without one",
+                ));
+            }
             if state == NetState::Up && !skip_backup {
                 let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
                     ApiError::new(&e.code, format!("automatic backup failed ({}); nothing was changed; set skip_backup to reset anyway", e.message))
@@ -637,12 +662,20 @@ impl Admin {
             }
             out(JobOut::Replacing);
             let formed = replace(&*net, &*records, || {
+                // The mutations are bound to the session the request was
+                // checked in: the backend compares it right before it sends
+                // them (a reconnect in between refuses them).
                 if adopt {
-                    net.bring_up_stored().map_err(|e| ncp_error("adopt", e))?;
+                    net.bring_up_stored_in(epoch).map_err(|e| ncp_error("adopt", e))?;
                     return net.status().and_then(|s| s.network).ok_or_else(|| ApiError::new("failed", "adopt: no network"));
                 }
-                if state != NetState::None || stored {
-                    net.leave_reset(announce).map_err(|e| ncp_error("leave/reset", e))?;
+                // Checked again right before the erase: the backup took time.
+                if !same_session() {
+                    return Err(ApiError::new("invalid_state", "the radio's session changed during the backup: nothing was erased; ask again"));
+                }
+                let erase = state != NetState::None || stored;
+                if erase {
+                    net.leave_reset_in(epoch, announce).map_err(|e| ncp_error("leave/reset", e))?;
                 }
                 let req = FormParams {
                     channel_mask: mask,
@@ -651,7 +684,10 @@ impl Admin {
                     network_key: None,
                     tx_power: tx_power.or(net.tx_power_setting()).unwrap_or(0),
                 };
-                net.form(req).map_err(|e| ncp_error("form", e))
+                // After the erase the backend may run a new session (its
+                // reset, ours): the radio stores no network then, forming
+                // is not bound to the old one.
+                if erase { net.form(req) } else { net.form_in(epoch, req) }.map_err(|e| ncp_error("form", e))
             });
             let formed = match formed {
                 Ok(f) => f,
@@ -673,4 +709,14 @@ impl Admin {
             Ok(Reply::Frame(w.finish()?))
         })
     }
+}
+
+/// The erase of a restore or an import, bound to the session the request
+/// was checked in when it had one ([`NetworkAdmin::leave_reset_in`]).
+pub(crate) fn leave_reset_bound(net: &dyn NetworkAdmin, epoch: Option<u32>) -> Result<(), ApiError> {
+    match epoch {
+        Some(e) => net.leave_reset_in(e, false),
+        None => net.leave_reset(false),
+    }
+    .map_err(|e| ncp_error("leave/reset", e))
 }

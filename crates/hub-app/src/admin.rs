@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use hub_coord::{
     BackendKind, Beacon, Capabilities, CoordError, CoordStatus, Diagnostics, EnergyChannel, FormParams, Kind, NetState, NetworkAdmin,
-    NetworkOwnership, OwnershipModel, RegistryState, RestoreOptions,
+    NetworkOwnership, OwnershipModel, RegistryState, RestoreOptions, SessionState,
 };
 use hub_devices::api::{ApiServer, SessionId};
 use hub_devices::hub::ApiError;
@@ -268,6 +268,9 @@ pub struct Admin {
 }
 
 fn ncp_error(what: &str, e: CoordError) -> ApiError {
+    if hub_coord::is_session_changed(&e) {
+        return ApiError::new("invalid_state", format!("{what}: {e}"));
+    }
     let (code, why) = match e.meaning() {
         CoordError::Unsupported => ("unsupported", "the NCP firmware does not implement it"),
         CoordError::Backend { kind: Kind::InvalidParameter, .. } => ("invalid_value", "the NCP refused a parameter"),

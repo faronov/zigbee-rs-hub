@@ -574,6 +574,21 @@ pub struct FwTimings {
     pub link_resyncs: u32,
 }
 
+/// The answer to a mutation bound to a session ([`NetworkAdmin::form_in`]
+/// and the others) that finds another one.
+pub fn session_changed() -> CoordError {
+    CoordError::described(
+        CoordError::Other(std::borrow::Cow::Borrowed("session changed")),
+        "the radio's session changed since the request was checked (a restart or a reconnect): nothing was changed; ask again",
+    )
+}
+
+/// `e` is [`session_changed`]'s refusal (matched without the recursive
+/// `PartialEq` of [`CoordError`], for the stack checks of the images).
+pub fn is_session_changed(e: &CoordError) -> bool {
+    matches!(e, CoordError::Described(d) if matches!(&d.error, CoordError::Other(t) if t == "session changed"))
+}
+
 /// Network administration. Implementations may block; callers run them on
 /// job threads.
 pub trait NetworkAdmin: Send + Sync {
@@ -601,6 +616,31 @@ pub trait NetworkAdmin: Send + Sync {
     /// network, or none held, is refused.
     fn bring_up_stored(&self) -> Result<(), CoordError> {
         Err(CoordError::Unsupported)
+    }
+
+    /// [`form`](Self::form) only in session `epoch` (the
+    /// [`CoordStatus::epoch`] the caller decided on): another session, a
+    /// restart or a reconnect since, is refused with [`session_changed`]
+    /// before anything is sent. The default compares the status first, a
+    /// window open until the request is sent; the backends compare on the
+    /// thread that sends it.
+    fn form_in(&self, epoch: u32, p: FormParams) -> Result<NetworkParams, CoordError> {
+        same_epoch(self, epoch)?;
+        self.form(p)
+    }
+
+    /// [`leave_reset`](Self::leave_reset) only in session `epoch`
+    /// ([`form_in`](Self::form_in)).
+    fn leave_reset_in(&self, epoch: u32, announce: bool) -> Result<(), CoordError> {
+        same_epoch(self, epoch)?;
+        self.leave_reset(announce)
+    }
+
+    /// [`bring_up_stored`](Self::bring_up_stored) only in session `epoch`
+    /// ([`form_in`](Self::form_in)).
+    fn bring_up_stored_in(&self, epoch: u32) -> Result<(), CoordError> {
+        same_epoch(self, epoch)?;
+        self.bring_up_stored()
     }
 
     /// Energy scan: `exp` per channel is 15.36 ms × (2ⁿ + 1).
@@ -750,5 +790,12 @@ pub trait NetworkAdmin: Send + Sync {
     /// The keys waiting for their devices.
     fn install_codes(&self) -> Result<Vec<PendingCode>, CoordError> {
         Err(CoordError::Unsupported)
+    }
+}
+
+fn same_epoch<A: NetworkAdmin + ?Sized>(a: &A, epoch: u32) -> Result<(), CoordError> {
+    match a.status() {
+        Some(s) if s.session == crate::SessionState::Ready && s.epoch == Some(epoch) => Ok(()),
+        _ => Err(session_changed()),
     }
 }
