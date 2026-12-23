@@ -718,6 +718,7 @@ impl Admin {
             ieee_write_once: st.opts.ieee_write_once,
             nwk_margin,
             aps_margin,
+            ..RestoreOptions::default()
         };
         let encoder = st.restore.encoder;
         self.spawn("import preview", ctx.out.clone(), sid, id, move |_| {
@@ -876,17 +877,17 @@ impl Admin {
         } = st;
         let skipped = staged.skip;
         let interrupted = super::restoring::get(&**ctx.records);
-        let (nwk_margin, aps_margin) = super::restoring::margins(
+        let (nwk_margin, aps_margin) = margins(&restore);
+        let ropts = super::restoring::options(
             interrupted.as_ref(),
-            (restore.nwk_counter, restore.aps_counter),
-            margins(&restore),
+            RestoreOptions {
+                allow_ieee_change: o.allow_ieee_change,
+                ieee_write_once: o.ieee_write_once,
+                nwk_margin,
+                aps_margin,
+                ..RestoreOptions::default()
+            },
         );
-        let ropts = RestoreOptions {
-            allow_ieee_change: o.allow_ieee_change,
-            ieee_write_once: o.ieee_write_once,
-            nwk_margin,
-            aps_margin,
-        };
         info!(
             "admin: import from {} ({}): {} devices, {} groups, about {} KB, network {}",
             header.kind,
@@ -938,7 +939,9 @@ impl Admin {
                     Ok(r) => report = Some(r),
                     Err(e) => return failed_with_backup(id, e, previous.as_ref()),
                 }
-                super::restoring::clear(&*records);
+                if let Err(e) = super::restoring::finish(&*net, &*records, ext_pan_id) {
+                    return failed_with_backup(id, e, previous.as_ref());
+                }
                 // The devices go in once their records can be stored (the
                 // backend's report of the restored network re-tags them).
                 if let Err(e) = wait_writable(&*records, "no device was imported; import again (the restore is not repeated)") {

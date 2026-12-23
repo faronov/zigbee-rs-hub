@@ -448,12 +448,16 @@ impl Admin {
         let now_s = ctx.now_s;
         // After an interrupted restore the counters start above those it
         // may have used.
-        let (nwk_margin, aps_margin) = restoring::margins(
+        let opts = restoring::options(
             restoring::get(&**ctx.records).as_ref(),
-            (restore.nwk_counter, restore.aps_counter),
-            (10_000, if restore.tclk_counter_known { 10_000 } else { ocb::UNKNOWN_APS_MARGIN }),
+            RestoreOptions {
+                allow_ieee_change,
+                ieee_write_once,
+                nwk_margin: 10_000,
+                aps_margin: if restore.tclk_counter_known { 10_000 } else { ocb::UNKNOWN_APS_MARGIN },
+                ..RestoreOptions::default()
+            },
         );
-        let opts = RestoreOptions { allow_ieee_change, ieee_write_once, nwk_margin, aps_margin };
         self.spawn("restore", ctx.out.clone(), sid, id, move |out| {
             let ocb::Restore { encoder, ext_pan_id, key_id, nwk_counter, aps_counter, .. } = restore;
             let blob = encoder.finish();
@@ -496,7 +500,9 @@ impl Admin {
                 Err(e) => return failed_with_backup(id, e, previous.as_ref()),
             };
             // Verified by the backend and the hub's: no longer in progress.
-            restoring::clear(&*records);
+            if let Err(e) = restoring::finish(&*net, &*records, ext_pan_id) {
+                return failed_with_backup(id, e, previous.as_ref());
+            }
             // The operator's TX power: this hub's, else the one a backup of
             // a hub carries (this hub's from now on); neither: the NCP's own.
             if let Some(p) = net.tx_power_setting().or(restore.tx_power_set) {

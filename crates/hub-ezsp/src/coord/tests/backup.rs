@@ -719,11 +719,13 @@ fn another_stacks_backup_gets_a_new_link_key_root_and_the_large_aps_margin() {
     let r = b.admin.backup_restore(blob(&items), o).unwrap();
     assert!(r.notes.contains(&(0, restore_note::TCLK_ROOT_GENERATED)));
     assert!(r.notes.contains(&(0, restore_note::IEEE_KEPT)));
-    assert_eq!(r.aps_fc_start, (1 << 20) + 4096);
+    // Above the device's link key counter (33) plus the margin, on the
+    // 4096 boundary, then 4096 more (the second reset).
+    assert_eq!(r.aps_fc_start, (1 << 20) + 2 * 4096);
     let n = b.sim.ncp(|n| n.config().clone());
     assert_ne!(n.tc_link_key, ROOT);
     assert_ne!(n.tc_link_key, [0; 16]);
-    assert_eq!(n.aps_frame_counter, (1 << 20) + 4096);
+    assert_eq!(n.aps_frame_counter, (1 << 20) + 2 * 4096);
     assert_eq!(
         n.key_table[0].map(|(_, k, _)| k),
         Some(LINK),
@@ -850,4 +852,60 @@ fn a_restore_is_bound_to_its_session() {
         .backup_restore_in(new, blob(&items), margins(10_000))
         .unwrap();
     a.finish();
+}
+
+/// EmberZNet has one outgoing APS counter for all link keys: a restore
+/// starts it above the trust center's and every device's counter in the
+/// backup, and never below the minimum starts of a retry.
+#[test]
+fn the_aps_start_covers_every_link_key_and_the_minimum() {
+    let mut a = Rig::new(source(13));
+    a.next_up();
+    let mut items = export(&mut a, true);
+    a.finish();
+    for i in &mut items {
+        match i {
+            BackupItem::TcLinkKey { tx_counter, .. } => *tx_counter = 1_000,
+            BackupItem::Device(d) => {
+                if let Some(l) = d.link.as_mut() {
+                    l.tx_counter = 50_000;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        devices(&items).iter().any(|d| d.link.is_some()),
+        "a device with a link key"
+    );
+    let mut b = Rig::new(target(13));
+    b.next_up();
+    let keep = RestoreOptions {
+        allow_ieee_change: false,
+        ..margins(10_000)
+    };
+    let s = b
+        .admin
+        .restore_check_starts(&blob(&items), keep)
+        .unwrap()
+        .unwrap();
+    assert!(
+        s.aps >= 60_000,
+        "above the device's counter plus the margin: {s:?}"
+    );
+    let mut o = keep;
+    o.min_starts = hub_coord::RestoreStarts {
+        nwk: 200_000,
+        aps: 300_000,
+    };
+    let s = b
+        .admin
+        .restore_check_starts(&blob(&items), o)
+        .unwrap()
+        .unwrap();
+    assert!(
+        s.nwk >= 200_000 && s.aps >= 300_000,
+        "not below the minimum starts: {s:?}"
+    );
+    b.finish();
 }

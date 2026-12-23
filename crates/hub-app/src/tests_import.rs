@@ -1447,6 +1447,7 @@ fn a_load_is_told_as_fast_as_clients_read_while_the_hub_goes_on() {
     assert!(!text.contains("\"device_added\""), "told twice");
     closed.store(true, Ordering::SeqCst);
     rig.finish();
+}
 
 /// An import cut after the radio took the imported network's identity
 /// (formed, not yet verified): the radio runs that network, but the retry
