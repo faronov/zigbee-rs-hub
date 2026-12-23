@@ -44,11 +44,11 @@ USB-UART, хаб на macOS) с образом Hub NCP: сессия; приня
 репозитории хаба.
 
 ## Комплект
-<!-- source: #kit sha256:9e563e712456 -->
+<!-- source: #kit sha256:1f1021abaf1c -->
 
 | Файл | Что |
 |---|---|
-| `zigbee-rs-hub-<версия>-linux-armv7` | хаб: статический (musl), armv7 hard-float, 6,9 МБ; версия кончается на `-zigate-test.N` |
+| `zigbee-rs-hub-<версия>-linux-armv7` | хаб: статический (musl), armv7 hard-float, 7,0 МБ; версия кончается на `-zigate-test.N` |
 | `jn5169-hub-ncp-*.bin` | образы радио, названные по плате (таблица ниже) |
 | `jn516x-tool-linux-armv7` | делает резервную копию радио (флеш-память и EEPROM), сверяет, прошивает и восстанавливает; статический, 3,5 МБ; исходник: [hwlab](https://github.com/faronov/hwlab) `cmd/jn516x-tool` |
 | `zigate-gateways.md`, `zigate-gateways.ru.md` | это руководство |
@@ -72,12 +72,12 @@ USB-UART, хаб на macOS) с образом Hub NCP: сессия; приня
 > (перегрузка). Раздел каждого шлюза ниже сначала проверяет плату.
 
 ## Перед началом
-<!-- source: #before-you-start sha256:7e3ae9e92edf -->
+<!-- source: #before-you-start sha256:af2c510542a3 -->
 
 - `ls -l /usr/share/iot/FlashProgrammerExtension_JN5169.bin`: файл есть
   (пакет OpenLumi `jntools`; через него инструмент читает и стирает EEPROM).
 - Ресурсы: `free -m` (хаб занимал 7–10 МБ RAM с несколькими
-  устройствами), `df -h /overlay` (бинарник 6,9 МБ и около 6 МБ данных).
+  устройствами), `df -h /overlay` (бинарник 7,0 МБ и около 6 МБ данных).
 - **Проверьте комплект на компьютере** (`sha256sum -c SHA256SUMS`; macOS:
   `shasum -a 256 -c SHA256SUMS`), затем **скопируйте** хаб, инструмент,
   образ своей платы и `SHA256SUMS` (у Dropbear в OpenWrt нет SFTP, отсюда
@@ -135,26 +135,43 @@ MAC или любая ошибка — остановитесь здесь. Ни
 флеш-память чипа всё ещё совпадает с ней).
 
 ## Остановите службы радио
-<!-- source: #stop-the-radios-services sha256:7adf3a8f1adb -->
+<!-- source: #stop-the-radios-services sha256:23e63ac89a2f -->
 
-Только теперь: запишите, какие службы занимают `/dev/ttymxc1`,
-остановите их и не давайте им запускаться при загрузке (список ложится в
-`/root`, он переживает перезапуск):
+Только теперь. Сначала **один раз** запишите, какие службы работали и
+какие запускаются при загрузке (запись ложится в `/root`, она переживает
+перезапуск; если запись уже есть, строка ничего не делает, так что
+повтор никогда не заменяет первую):
 
 ```sh
-: > /root/zrh-stopped
-for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s enabled || /etc/init.d/$s running; } && echo $s >> /root/zrh-stopped; done
-echo homeassistant >> /root/zrh-stopped   # только если ZHA использует ZiGate (или удалите эту интеграцию и перезапустите Home Assistant)
-for s in $(cat /root/zrh-stopped); do /etc/init.d/$s stop; /etc/init.d/$s disable; done
-for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && echo $f; done
+[ -e /root/zrh-services ] || for s in zigbee2mqtt zesp32 homeassistant; do [ -x /etc/init.d/$s ] || continue; r=no; ubus call service list "{\"name\":\"$s\"}" | grep -q '"running": true' && r=yes; e=no; /etc/init.d/$s enabled && e=yes; echo "$s $r $e"; done > /root/zrh-services
+cat /root/zrh-services
 ```
 
-Последняя строка не должна ничего вывести (она называет `/proc/PID/fd/N`
-того, кто держит порт). Чтобы отказаться до прошивки, запустите снова
-ровно эти службы:
+Каждая строка — служба, работала ли она, была ли включена при загрузке.
+Остановите службы Zigbee и не давайте им запускаться при загрузке, затем
+найдите, кто ещё держит порт:
 
 ```sh
-for s in $(cat /root/zrh-stopped); do /etc/init.d/$s enable; /etc/init.d/$s start; done
+for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s stop; /etc/init.d/$s disable; }; done
+for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && p=${f#/proc/} && echo "PID ${p%%/*}: $(tr '\0' ' ' < /proc/${p%%/*}/cmdline)"; done
+```
+
+Последняя строка не должна ничего вывести. Только если она называет Home
+Assistant (`hass` или `python3` с `homeassistant`), ZHA использует
+ZiGate: удалите интеграцию ZHA в Home Assistant и перезапустите его либо
+остановите его и не давайте ему запускаться:
+
+```sh
+/etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable
+```
+
+и выполните строку проверки снова; она не должна ничего вывести. Если
+она называет что-то другое — остановитесь здесь. Чтобы отказаться до
+прошивки, верните каждую записанную службу как было, каждое состояние
+отдельно (включена или нет, работает или нет):
+
+```sh
+while read s r e; do if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
 ```
 
 ## Прошивка: Xiaomi DGNWG05LM
@@ -186,7 +203,7 @@ cat /tmp/sysinfo/board_name      # должно быть aqara,zhwg11lm: ина�
 ```
 
 ## Что делает прошивка, успех и неудача
-<!-- source: #what-the-flash-does-success-and-failure sha256:d1532dc8c0e3 -->
+<!-- source: #what-the-flash-does-success-and-failure sha256:fbf01596c4f9 -->
 
 Прежде чем что-либо менять, `flash` проверяет образ (его SHA-256, полнота
 по его собственному заголовку, собран для этого чипа), плату по
@@ -219,7 +236,8 @@ cat /tmp/sysinfo/board_name      # должно быть aqara,zhwg11lm: ина�
      | `application` | Что во флеш-памяти | Дальше |
      |---|---|---|
      | `the image, verified` | новый образ, полный и равный файлу | проверка ниже |
-     | `none`, `invalid`, `the image, interrupted`, `the image, corrupt` | флеш-память стёрта, а запись не закончилась (нет заголовка загрузки, он испорчен, или байты образа неполны или неверны) | та же команда прошивки с `--retry` после `--backup …`: копия проверяется снова, как прежде, только флеш-память теперь должна быть в одном из этих состояний вместо совпадения с копией |
+     | `none`, `invalid`, `the image, interrupted` | флеш-память стёрта, а запись не закончилась (нет заголовка загрузки, он испорчен, первый блок оборван или байты образа ещё стёрты) | та же команда прошивки с `--retry` после `--backup …`: копия проверяется снова, как прежде, только флеш-память теперь должна быть в одном из этих состояний вместо совпадения с копией |
+     | `the image, corrupt` | заголовок образа над другими записанными байтами: неудачная запись или другое приложение с тем же заголовком (инструмент их не различает) | без `--retry` (отказ): восстановите свою копию (*Путь назад*), затем снова команда прошивки |
      | `another application` | другая прошивка: старая, если питание пропало до стирания | та же команда прошивки без `--retry`; она продолжает, только пока флеш-память ещё совпадает с копией. `not the backup's` — остановитесь и пришлите выводы |
      | `unknown` или ошибка | инструмент не смог её прочитать | ещё раз `info` или выключите и включите шлюз; затем пришлите выводы |
 
@@ -329,7 +347,7 @@ echo /etc/zigbee-rs-hub/ >> /etc/sysupgrade.conf   # sysupgrade сохранит
   ведёт себя не так, — Report device support на его странице.
 
 ## Путь назад
-<!-- source: #way-back sha256:12994be20772 -->
+<!-- source: #way-back sha256:097c1caa1e47 -->
 
 **Своя резервная копия** возвращает старую прошивку и сеть. Сначала
 остановите хаб (Ctrl-C или `/etc/init.d/zigbee-rs-hub stop` и
@@ -356,11 +374,11 @@ echo /etc/zigbee-rs-hub/ >> /etc/sysupgrade.conf   # sysupgrade сохранит
 войдут в сеть заново. Устройств, сопряжённых с хабом за это время, в ней
 нет.
 
-Службы, остановленные для прошивки, запускаете снова только вы, когда
-восстановление закончилось успешно:
+Службы, записанные перед прошивкой, возвращаете как было только вы,
+когда восстановление закончилось успешно:
 
 ```sh
-for s in $(cat /root/zrh-stopped); do /etc/init.d/$s enable; /etc/init.d/$s start; done
+while read s r e; do if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
 ```
 
 Этот этап — только для шлюзов с проверенной копией, поэтому путь назад —

@@ -43,7 +43,7 @@ repository.
 
 | File | What |
 |---|---|
-| `zigbee-rs-hub-<version>-linux-armv7` | the hub: static (musl), armv7 hard-float, 6.9 MB; the version ends in `-zigate-test.N` |
+| `zigbee-rs-hub-<version>-linux-armv7` | the hub: static (musl), armv7 hard-float, 7.0 MB; the version ends in `-zigate-test.N` |
 | `jn5169-hub-ncp-*.bin` | the radio images, named by board (table below) |
 | `jn516x-tool-linux-armv7` | backs up, checks, flashes and restores the radio (flash and EEPROM); static, 3.5 MB; source: [hwlab](https://github.com/faronov/hwlab) `cmd/jn516x-tool` |
 | `zigate-gateways.md`, `zigate-gateways.ru.md` | this guide |
@@ -71,7 +71,7 @@ repository.
 - `ls -l /usr/share/iot/FlashProgrammerExtension_JN5169.bin`: present
   (OpenLumi package `jntools`; the tool reads and erases the EEPROM with it).
 - Room: `free -m` (the hub took 7–10 MB of RAM with a few devices),
-  `df -h /overlay` (the binary 6.9 MB plus about 6 MB of data).
+  `df -h /overlay` (the binary 7.0 MB plus about 6 MB of data).
 - **Check the kit on your computer** (`sha256sum -c SHA256SUMS`; macOS:
   `shasum -a 256 -c SHA256SUMS`), then **copy** the hub, the tool, your
   board's image and `SHA256SUMS` (OpenWrt's Dropbear has no SFTP, hence
@@ -129,23 +129,40 @@ it).
 
 ## Stop the radio's services
 
-Only now: note which services take `/dev/ttymxc1`, stop them and keep them
-from starting at boot (the list goes to `/root`, which survives a
-restart):
+Only now. First note, **once**, which services were running and which
+start at boot (the note goes to `/root`, which survives a restart; the
+line does nothing when the note exists, so repeating it never replaces
+the first one):
 
 ```sh
-: > /root/zrh-stopped
-for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s enabled || /etc/init.d/$s running; } && echo $s >> /root/zrh-stopped; done
-echo homeassistant >> /root/zrh-stopped   # only if ZHA uses the ZiGate (or remove that integration and restart Home Assistant instead)
-for s in $(cat /root/zrh-stopped); do /etc/init.d/$s stop; /etc/init.d/$s disable; done
-for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && echo $f; done
+[ -e /root/zrh-services ] || for s in zigbee2mqtt zesp32 homeassistant; do [ -x /etc/init.d/$s ] || continue; r=no; ubus call service list "{\"name\":\"$s\"}" | grep -q '"running": true' && r=yes; e=no; /etc/init.d/$s enabled && e=yes; echo "$s $r $e"; done > /root/zrh-services
+cat /root/zrh-services
 ```
 
-The last line must print nothing (it names `/proc/PID/fd/N` of a holder).
-To give up before the flash, start exactly those again:
+Each line is a service, whether it was running, whether it was enabled.
+Stop the Zigbee services and keep them from starting at boot, then look
+for what still holds the port:
 
 ```sh
-for s in $(cat /root/zrh-stopped); do /etc/init.d/$s enable; /etc/init.d/$s start; done
+for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s stop; /etc/init.d/$s disable; }; done
+for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && p=${f#/proc/} && echo "PID ${p%%/*}: $(tr '\0' ' ' < /proc/${p%%/*}/cmdline)"; done
+```
+
+The last line must print nothing. Only if it names Home Assistant (`hass`,
+or `python3` with `homeassistant`), ZHA uses the ZiGate: remove the ZHA
+integration in Home Assistant and restart it, or stop it and keep it from
+starting:
+
+```sh
+/etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable
+```
+
+then run the check line again; it must print nothing. Anything else it
+names: stop here. To give up before the flash, put every noted service
+back as it was, each state on its own (enabled or not, running or not):
+
+```sh
+while read s r e; do if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
 ```
 
 ## Flash: Xiaomi DGNWG05LM
@@ -207,7 +224,8 @@ back, resets the chip and asks the new firmware for its version.
      | `application` | What the flash holds | Next |
      |---|---|---|
      | `the image, verified` | the new image, complete and equal to the file | the probe below |
-     | `none`, `invalid`, `the image, interrupted`, `the image, corrupt` | the flash was erased and the write did not end (no boot header, a broken one, or the image's bytes incomplete or wrong) | the same flash command with `--retry` after `--backup …`: the backup is checked again as before, only the flash must now be one of these instead of equal to it |
+     | `none`, `invalid`, `the image, interrupted` | the flash was erased and the write did not end (no boot header, a broken one, the first block torn, or the image's bytes still erased) | the same flash command with `--retry` after `--backup …`: the backup is checked again as before, only the flash must now be one of these instead of equal to it |
+     | `the image, corrupt` | the image's header over other programmed bytes: a failed write, or another application with the same header (the tool cannot tell) | no `--retry` (refused): restore your backup (*Way back*), then the flash command again |
      | `another application` | another firmware: the old one when the power went before the erase | the same flash command without `--retry`; it goes on only while the flash still equals the backup. `not the backup's`: stop and send the outputs |
      | `unknown`, or an error | the tool could not read it | `info` again, or power the gateway off and on; then send the outputs |
 
@@ -335,11 +353,11 @@ same. The old network comes back as it was when the backup was taken: its frame 
 devices may ignore the coordinator until they join again. Devices paired
 with the hub meanwhile are not in it.
 
-The services stopped for the flash are started again only by you, once
-the restore ended well:
+The services noted before the flash are put back as they were only by
+you, once the restore ended well:
 
 ```sh
-for s in $(cat /root/zrh-stopped); do /etc/init.d/$s enable; /etc/init.d/$s start; done
+while read s r e; do if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
 ```
 
 This stage is only for gateways with a verified backup, so the backup is
