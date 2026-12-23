@@ -96,7 +96,8 @@ DEFS: dict[str, Any] = {
                 "device_unavailable, network_required, invalid_state, not_delivered, zcl_status, cancelled, "
                 "internal_error, network_not_up (1.15), ncp_layout_mismatch (1.15), insufficient_space (1.15: no "
                 "room on the Linux hub's file system for a download or an upload, the message says how much is needed "
-                "and available); a minor version may add codes",
+                "and available), stored_network_not_up (1.17: `network/reset` of a stored network that is not up, "
+                "which no backup can be taken of; it carries `waiver`); a minor version may add codes",
             ),
             "message": S,
             "reason": desc(
@@ -105,6 +106,11 @@ DEFS: dict[str, Any] = {
                 "`ncp_layout_mismatch`: the code)",
             ),
             "hint": desc(S, "API 1.15: what the operator can do about it, for people"),
+            "waiver": desc(
+                S,
+                "API 1.17, `stored_network_not_up`: the waiver of that condition (this radio session, this network, "
+                "this state); `network/reset` takes it back with `skip_backup` to replace the network without a backup",
+            ),
         },
         ("code", "message"),
     ),
@@ -686,7 +692,15 @@ REQUESTS: dict[str, dict[str, Any]] = {
     ),
     "network/reset": R(
         "Leaves the network and forms a new one (backs up the old one first)",
-        {"confirm": CONFIRM, "channel": U, "channels": arr(U), "pan_id": U, "ext_pan_id": S},
+        {
+            "confirm": CONFIRM,
+            "channel": U,
+            "channels": arr(U),
+            "pan_id": U,
+            "ext_pan_id": S,
+            "skip_backup": B,
+            "waiver": desc(S, "API 1.17: the `waiver` of a `stored_network_not_up` refusal, with `skip_backup`"),
+        },
         result=O,
     ),
     "network/form": R("Forms a network on an NCP without one"),

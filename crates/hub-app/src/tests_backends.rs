@@ -2223,9 +2223,31 @@ fn a_stick_with_a_foreign_network_stays_down_until_the_operator_decides() {
     // A held network is not up, so it cannot be backed up: replaced only
     // when the operator waives the backup.
     let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET"}));
-    assert_eq!(r["error"]["code"], "backup_incomplete", "{r}");
-    assert!(!sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)), "left without a waiver");
+    assert_eq!(r["error"]["code"], "stored_network_not_up", "{r}");
+    let waiver = r["error"]["waiver"].as_str().unwrap().to_string();
+    // skip_backup alone does not do: only the waiver of this condition.
     let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true}));
+    assert_eq!(r["error"]["code"], "stored_network_not_up", "{r}");
+    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "waiver": waiver}));
+    assert_eq!(r["error"]["code"], "stored_network_not_up", "without skip_backup: {r}");
+    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "waiver": "00"}));
+    assert_eq!(r["error"]["code"], "stored_network_not_up", "another waiver: {r}");
+    assert!(!sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)), "left without a waiver");
+    // Another session of the stick (a restart): the waiver was this one's.
+    sim.ncp(|n| n.spontaneous_reset(hub_ezsp::ash::ResetCode::WATCHDOG));
+    let mut again = String::new();
+    wait("a new session's waiver", || {
+        let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "waiver": waiver}));
+        if r["error"]["code"] == "stored_network_not_up" && r["error"]["waiver"].as_str().is_some_and(|w| w != waiver) {
+            again = r["error"]["waiver"].as_str().unwrap().to_string();
+            return true;
+        }
+        assert!(r["success"] != true, "the old session's waiver replaced it: {r}");
+        false
+    });
+    assert!(!sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)), "left with another session's waiver");
+    let waiver = again;
+    let r = call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "waiver": waiver}));
     let formed = ok(&r)["network"].clone();
     assert!(ok(&r)["previous_backup"].is_null(), "{r}");
     assert!(sim.ncp(|n| n.commands().contains(&id::LEAVE_NETWORK)));
@@ -2242,6 +2264,10 @@ fn a_stick_with_a_foreign_network_stays_down_until_the_operator_decides() {
     let (sid, rx) = session(&rig.app);
     wait("owned again", || info(&rig.app, sid, &rx)["ownership"] == "owned");
     assert!(rig.ezsp.as_ref().unwrap().ncp(|n| n.commands().contains(&id::NETWORK_INIT)));
+    // The waiver typed for the held network does not reach this one, which
+    // runs: it is backed up as always before it is replaced.
+    let r = call(&rig.app, sid, &rx, 5, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "waiver": waiver}));
+    assert!(ok(&r)["previous_backup"].is_object(), "replaced without its backup: {r}");
     rig.finish();
 
     // Another stick with another network: held.

@@ -5,11 +5,16 @@
   reset queued then could erase the radio's network without a backup once
   the session came up).
 - **The leave, the formation and the adoption are bound to that session**:
-  the backend (ZRHP, EZSP, ZNP) compares it right before it sends them, so a
-  restart or a reconnect after the check refuses them (`invalid_state`,
-  nothing changed); `network/restore` and `network/import` bind their leave
-  too.
-- **A stored network that is not up is replaced only with `skip_backup`**
-  (`backup_incomplete` otherwise): it cannot be backed up, as an EmberZNet
-  stick's held network from another coordinator. The web UI asks to type
-  ERASE before it sends the waiver.
+  the backend compares it right before it sends them, so a restart or a
+  reconnect after the check refuses them (`invalid_state`, nothing changed).
+  ZRHP binds them to the host's own session generation (a reboot that keeps
+  the NCP's cookie is another session); ZNP runs no admin job before a
+  reconnected radio is verified. `network/restore` and `network/import`
+  bind their leave too.
+- **A stored network that is not up is replaced only with its waiver**
+  (API 1.17): `network/reset` answers `stored_network_not_up` with a
+  `waiver` bound to the radio session, the network and its state; the same
+  request with `skip_backup` and that `waiver` replaces it. Anything changed
+  since refuses the waiver, and a waiver never skips the backup of a running
+  network.
+  The web UI asks to type ERASE before it sends the waiver.

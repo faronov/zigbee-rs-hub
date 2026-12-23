@@ -50,6 +50,8 @@ struct ResetReq {
     ext_pan_id: Option<String>,
     tx_power: Option<i8>,
     skip_backup: bool,
+    /// The waiver of a `stored_network_not_up` refusal (API 1.17).
+    waiver: Option<String>,
     /// The coordinator announces its leave (an explicit "leave network").
     leave: bool,
 }
@@ -70,6 +72,7 @@ impl ResetReq {
             ext_pan_id: text(v, "ext_pan_id")?.map(str::to_string),
             tx_power: num(v, "tx_power")?,
             skip_backup: flag(v, "skip_backup", false)?,
+            waiver: text(v, "waiver")?.map(str::to_string),
             leave: flag(v, "leave", false)?,
         })
     }
@@ -645,14 +648,28 @@ impl Admin {
             let stored = mode == Replace::Reset
                 && net.status().is_some_and(|s| matches!(s.ownership, NetworkOwnership::Unknown | NetworkOwnership::Mismatch { .. }));
             // A stored network that is not up cannot be backed up: it is
-            // replaced only when the operator waives the backup.
-            if (state == NetState::FormedDown || stored && state != NetState::Up) && !skip_backup {
-                return Err(ApiError::new(
-                    "backup_incomplete",
-                    "the radio stores a network that is not up, so no backup can be taken of it: nothing was changed; set skip_backup to replace it without one",
-                ));
-            }
-            if state == NetState::Up && !skip_backup {
+            // replaced only with the waiver of this very condition (this
+            // session, this network, this state), with skip_backup.
+            let down = if mode == Replace::Reset { not_up(&*net, &*records, epoch) } else { None };
+            let waived = match (&down, &q.waiver) {
+                (Some(d), Some(w)) if skip_backup && *w == d.token => true,
+                (Some(d), _) => {
+                    return Err(ApiError::new(
+                        "stored_network_not_up",
+                        format!(
+                            "the radio stores a network that is not up ({}), so no backup can be taken of it: nothing was changed; \
+                             to replace it without one, send skip_backup with this waiver",
+                            d.condition
+                        ),
+                    )
+                    .with_waiver(d.token.clone()));
+                }
+                (None, _) => false,
+            };
+            // A waiver is for a network that is not up only: with one, a
+            // running network is backed up as always (it changed since).
+            let skip_running = skip_backup && q.waiver.is_none();
+            if state == NetState::Up && !skip_running {
                 let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
                     ApiError::new(&e.code, format!("automatic backup failed ({}); nothing was changed; set skip_backup to reset anyway", e.message))
                 })?;
@@ -672,6 +689,13 @@ impl Admin {
                 // Checked again right before the erase: the backup took time.
                 if !same_session() {
                     return Err(ApiError::new("invalid_state", "the radio's session changed during the backup: nothing was erased; ask again"));
+                }
+                // And the condition the request was decided on.
+                if mode == Replace::Reset && not_up(&*net, &*records, epoch).map(|d| d.token) != down.as_ref().map(|d| d.token.clone()) {
+                    return Err(ApiError::new("invalid_state", "the radio's network changed since the request: nothing was erased; ask again"));
+                }
+                if waived {
+                    warn!("admin: network reset of a stored network that is not up, without a backup (waived)");
                 }
                 let erase = state != NetState::None || stored;
                 if erase {
@@ -719,4 +743,37 @@ pub(crate) fn leave_reset_bound(net: &dyn NetworkAdmin, epoch: Option<u32>) -> R
         None => net.leave_reset(false),
     }
     .map_err(|e| ncp_error("leave/reset", e))
+}
+
+/// A stored network that is not up, which no backup can be taken of.
+struct NotUp {
+    /// `formed_down`, `held`, `unknown` or `mismatch`.
+    condition: &'static str,
+    /// The waiver of this condition: session generation, condition and
+    /// the network's identity as the backend and the records report it.
+    token: String,
+}
+
+/// The radio's stored network when it is not up (`None`: up, or none).
+fn not_up(net: &dyn NetworkAdmin, records: &dyn Records, generation: u32) -> Option<NotUp> {
+    use sha2::{Digest, Sha256};
+    let st = net.status()?;
+    let condition = match (&st.network_state, &st.ownership) {
+        (NetState::Up, _) => return None,
+        (NetState::FormedDown, _) => "formed_down",
+        (_, NetworkOwnership::Mismatch { .. }) => "mismatch",
+        (_, NetworkOwnership::Unknown) if records.held().is_some() => "held",
+        (_, NetworkOwnership::Unknown) => "unknown",
+        _ => return None,
+    };
+    let identity = format!(
+        "{:?}|{:?}|{}",
+        st.network.map(|n| (n.pan_id, n.ext_pan_id, n.channel)),
+        st.ownership,
+        records.held().map(|h| h.to_string()).unwrap_or_default()
+    );
+    let mut h = Sha256::new();
+    h.update(format!("zrh-reset-waiver/1|{generation}|{condition}|{identity}"));
+    let token = h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect();
+    Some(NotUp { condition, token })
 }

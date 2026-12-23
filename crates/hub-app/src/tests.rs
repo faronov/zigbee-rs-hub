@@ -2058,7 +2058,11 @@ fn reset_replaces_the_formed_down_network_of_another_ncp() {
         let st = |i: &J| (ok(i)["ownership"].as_str().map(str::to_owned), ok(i)["state"].as_str().map(str::to_owned));
         assert_eq!(st(&info), (Some("mismatch".into()), Some("formed_down".into())), "{info}");
         assert_eq!(ok(&info)["registry"]["state"], if ezsp_records { "foreign" } else { "unverified" }, "{info}");
+        // A stored network that is not up: replaced only with its waiver.
         let f = call(&app, sid, &rx, 2, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "channel": 20}));
+        assert_eq!(f["error"]["code"], "stored_network_not_up", "{f}");
+        let waiver = f["error"]["waiver"].clone();
+        let f = call(&app, sid, &rx, 2, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "waiver": waiver, "channel": 20}));
         assert_eq!(ok(&f)["network"]["channel"], 20, "{f}");
         let leaves = r.sim.state().log.iter().filter(|(id, _)| *id == ids::NWK_LEAVE_RESET).count();
         assert_eq!(leaves, 1, "the radio's own network was left first");
