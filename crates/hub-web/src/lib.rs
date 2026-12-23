@@ -823,6 +823,53 @@ has(gfNote({method:"usb"},{}),"web flasher");
         assert!(node(&js, ""), "firmware note");
     }
 
+    /// The Hub card (`loadSys`, run in Node when it is installed) with what
+    /// each radio's backend sends in `hub/system` `ncp`: resumes, restarts
+    /// and the last error only from a ZRHP NCP. No row, on any platform,
+    /// shows a value the hub did not send.
+    #[test]
+    fn the_hub_card_shows_only_what_the_hub_sends() {
+        let page = include_str!("../web/index.html");
+        let line = |p: &str| page.lines().find(|l| l.starts_with(p)).unwrap_or_else(|| panic!("{p}"));
+        let a = page.find("function loadSys(){").expect("loadSys()");
+        let load = &page[a..a + page[a..].find("\n// MQTT bridge settings").expect("after loadSys()")];
+        let js = format!(
+            "{}\n{}\n{load}\n{}",
+            line("const kv="),
+            line("const dur="),
+            r##"
+let rows,sys;const hub={api_version:"1.0"},tm={},$=()=>({value:"x"}),el=(t,a,x)=>x,call=()=>Promise.resolve(sys);
+const box={set textContent(v){rows={}},append(k,v){rows[k]=v}};
+const G=JSON.parse(require("fs").readFileSync(0,"utf8")).result;
+const eq=(a,b,m)=>{if(a!==b)throw Error(m+": "+a+" != "+b)};
+const card=async(m,s)=>{sys=s;await loadSys();
+ if(!rows.Version)throw Error(m+": no card");
+ for(const k in rows)if(/undefined|null|NaN|\[object/.test(k+rows[k]))throw Error(m+": "+k+": "+rows[k]);
+ return rows};
+(async()=>{
+ let r=await card("ZRHP",G);
+ eq(r.NCP,"sim-ncp 0.1.0 · 2 resumes, 1 restarts","ZRHP");eq(r["NCP error"],undefined,"ZRHP");
+ r=await card("ZRHP, first start",{...G,ncp:{fw:"zigbee-rs 0.1.11",resumes:0,restarts:0,last_error:"link lost"}});
+ eq(r.NCP,"zigbee-rs 0.1.11 · 0 resumes, 0 restarts","ZRHP, first start");eq(r["NCP error"],"link lost","ZRHP");
+ for(const[backend,fw]of[["ezsp","EmberZNet 9.0.2.0 build 0"],["znp","Z-Stack 3.x.0 20250321"],["zigate","ZiGate 3.23"]]){
+  r=await card(backend,{...G,ncp:{backend,fw}});eq(r.NCP,fw,backend);eq(r["NCP error"],undefined,backend);
+  // Before the radio answered; with its network held.
+  r=await card(backend+", no answer yet",{...G,ncp:{backend,fw:null}});eq(r.NCP,undefined,backend);
+  await card(backend+", held",{...G,ncp:{backend,fw,network_held:"another network",held_network:{reason:"another network"}}});
+ }
+ // A gateway on Wi-Fi without a link, a Linux hub (no heap, no Wi-Fi), a hub without the platform's facts.
+ const{heap,uptime_s,...bare}=G;
+ await card("gateway",{...G,board:"b",wifi:{ssid:null,state:"off",ip:null,rssi:null,channel:null},ethernet:{state:"no link",ip:null},reset_reason:1,crash:{crashed:false,reset:null,records:0,unacked:0}});
+ await card("Linux",{...bare,uptime_s,mode:"linux",crash:{crashed:false,records:2,unacked:1}});
+ await card("bare",bare);
+})().catch(e=>{console.error(e.message);process.exit(1)});
+"##
+        )
+        .replace("$(\"#ssys\")", "box");
+        let system = include_str!("../../hub-app/tests/golden/baseline/api/hub_system.json");
+        assert!(node(&js, &format!("{{\"result\":{system}}}")), "the Hub card");
+    }
+
     /// The firmware upload (`gfUp`, run in Node when it is installed): an
     /// app goes up once and the hub reboots; the updater's own install
     /// (`firmware/updater/`) twice, each chunk and `end` naming begin's
