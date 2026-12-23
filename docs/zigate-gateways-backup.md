@@ -4,114 +4,119 @@
 
 For testers with a Xiaomi Gateway EU **DGNWG05LM** or an Aqara Hub
 **ZHWG11LM** running [OpenLumi](https://openlumi.github.io/). This stage
-changes nothing: one small tool reads the gateway's Zigbee chip (JN5169)
-and stores a full copy of it: its firmware (flash) and its network
+changes nothing on the chip: a small tool reads the gateway's Zigbee chip
+(JN5169) and stores a full copy of it: its firmware (flash) and its network
 (EEPROM). It finds out whether these gateways can be backed up at all, and
 the copy is your way back before stage 2 (the zigbee-rs hub and its radio
 firmware) replaces anything.
 
-**Status: the tool has run only against a simulated chip, never on a
-gateway: that is what this stage tests.**
+**Status: the tool and the script have run only against a simulated chip
+and stub services, never on a gateway: that is what this stage tests.**
 
-## What it does and does not do
+## What is in the kit
 
-- `jn516x-tool-readonly-linux-armv7` (static armv7, 3.5 MB; source:
+- `gateway/jn516x-tool-readonly-linux-armv7`: static armv7, 3.5 MB; source
   [hwlab](https://github.com/faronov/hwlab) `cmd/jn516x-tool`, built with
-  `-tags jn516x_readonly`) has `info`, `backup`, `verify` and `check` only.
-  This build contains no erase, no flash or EEPROM write and no restore.
-- To talk to the chip it resets it into its bootloader through GPIO 40 and
-  41, as OpenLumi's `jnflash` does, and at the end resets it back into its
-  firmware. The Zigbee network is off the air for that time (`info` a few
-  seconds, `backup` about a minute by estimate, not yet timed on a gateway)
-  and comes back as it was.
-- The EEPROM is read through NXP's `FlashProgrammerExtension_JN5169.bin`,
-  which OpenLumi's `jntools` package installs in `/usr/share/iot/`; the
-  kit does not include it.
+  `-tags jn516x_readonly`: `info`, `backup`, `check` and `verify` only. It
+  contains no erase, no flash or EEPROM write and no restore. It needs root
+  for the hardware (`check` does not).
+- `gateway/openlumi-backup.sh`: does the whole procedure (below).
+- `gateway/SHA256SUMS`, and `SHA256SUMS` for the whole kit.
+
+The tool resets the chip into its bootloader through GPIO 40 and 41, as
+OpenLumi's `jnflash` does, and at the end back into its firmware. It reads
+the EEPROM through NXP's `FlashProgrammerExtension_JN5169.bin`, which
+OpenLumi's `jntools` package installs in `/usr/share/iot/` (not in the kit).
+That file is code the chip runs, so the tool runs only OpenLumi's (SHA-256
+`3a703b62be6ac85bd2e1113488a507715553f1fda0264997513445f785f2903e`,
+the same in OpenLumi 22.03 to 25.12) and refuses any other.
 
 ## Steps
 
-All on the gateway's shell (SSH as root), except steps 1 and 7.
-
-1. **Copy** the tool (from your computer; OpenWrt's Dropbear has no SFTP,
-   hence `-O`):
+1. **On your computer**, check the kit and stop if anything fails:
 
    ```sh
-   scp -O jn516x-tool-readonly-linux-armv7 root@GATEWAY:/tmp/
+   sha256sum -c SHA256SUMS          # macOS: shasum -a 256 -c SHA256SUMS
    ```
 
-2. **Check** it and make it executable:
+2. **Copy** the `gateway` directory (OpenWrt's Dropbear has no SFTP, hence
+   `-O`):
 
    ```sh
-   echo "49665635902b0882708bb95ff1d26f26962500088da8ac3e37f662251abea524  /tmp/jn516x-tool-readonly-linux-armv7" | sha256sum -c -
-   chmod +x /tmp/jn516x-tool-readonly-linux-armv7
+   scp -O -r gateway root@GATEWAY:/tmp/jn-kit
    ```
 
-3. **Stop whatever holds the chip's port `/dev/ttymxc1`** (those
-   installed: `ls /etc/init.d`). The tool refuses to start while any
-   process holds it.
+3. **On the gateway** (SSH as root), run the script:
 
    ```sh
-   /etc/init.d/zigbee2mqtt stop
-   /etc/init.d/zesp32 stop
-   /etc/init.d/homeassistant stop   # if ZHA uses the ZiGate
+   sh /tmp/jn-kit/openlumi-backup.sh
    ```
 
-4. **Info** (reads only):
+   It checks the tool against `SHA256SUMS` (and stops if it does not
+   match: then copy it again, do not run it), notes which services hold the
+   chip's port `/dev/ttymxc1` (and `zigbee2mqtt`, `zesp32` if they run),
+   stops them, runs `info`, `backup` and `check`, and **starts exactly those
+   services again on every exit**: success, an error, a protected chip,
+   Ctrl-C, or a dropped SSH session. A process that holds the port and is no
+   service it can restart (say, something you started by hand) makes it
+   refuse before anything is stopped.
+
+   The Zigbee network is off the air while it runs. Estimated time: about a
+   minute (the tool talks at 1 Mbit/s, as OpenLumi's `jnprogrammer`), up to
+   about 6 minutes if the link falls back to 38,400 Bd; not yet timed on a
+   gateway.
+
+   The backup goes to a new directory `/tmp/jn-backup-DATE` (name another
+   as the argument; it must not exist), the report beside it as
+   `/tmp/jn-backup-DATE.report.txt`. The last lines say `RESULT: …`.
+
+4. **Copy the backup and the report off the gateway** (`/tmp` is RAM and
+   is gone at the next reboot) and check the copy on your computer:
 
    ```sh
-   /tmp/jn516x-tool-readonly-linux-armv7 info
+   scp -O -r root@GATEWAY:/tmp/jn-backup-DATE root@GATEWAY:/tmp/jn-backup-DATE.report.txt .
+   cd jn-backup-DATE && sha256sum -c SHA256SUMS     # macOS: shasum -a 256 -c SHA256SUMS
    ```
 
-   `protection level 0 (no protection)` and `backup possible`: go on.
-   `level 1`: the chip is read protected; no backup is possible. Send the
-   output; stop here.
+   Every line must say `OK`, and the sums must be the ones at the end of
+   the report. If not, copy again. Keep the backup safe: it holds your
+   network key, link keys and frame counters: **never share it**, not in a
+   report either.
 
-5. **Backup**, then **verify** (a third read, compared with the copy):
+How the backup is proven: the tool reads the flash twice and the EEPROM
+twice and stores them only when both reads agree (files written in full
+before they get their names, `SHA256SUMS` last), `check` compares them with
+the manifest, and `sha256sum -c` proves the copy on your computer.
 
-   ```sh
-   /tmp/jn516x-tool-readonly-linux-armv7 backup /tmp/jn-backup
-   /tmp/jn516x-tool-readonly-linux-armv7 verify /tmp/jn-backup
-   ```
-
-   The backup reads the flash twice and the EEPROM twice and stores them
-   only when both reads agree, with a manifest and `SHA256SUMS`. Without
-   the EEPROM it fails (it says why, e.g. the extension is missing in
-   `/usr/share/iot/`): send that output; a flash-only copy (`--eeprom off`)
-   is no way back.
-
-6. **Restart** what you stopped in step 3 (`/etc/init.d/zigbee2mqtt
-   start` and so on). The gateway works as before.
-
-7. **Copy the backup off the gateway** (`/tmp` is RAM and is gone at the
-   next reboot) and check the copy on your computer:
-
-   ```sh
-   scp -O -r root@GATEWAY:/tmp/jn-backup ./jn-backup-GATEWAY
-   cd jn-backup-GATEWAY && sha256sum -c SHA256SUMS     # macOS: shasum -a 256 -c SHA256SUMS
-   ```
-
-   Keep it safe. It holds your network key, link keys and frame
-   counters: **never share it**, not in a report either.
+`verify` (optional, not part of the procedure) reads the chip a third time
+in a new bootloader session and compares. The firmware has run in between
+and may have saved records (a ZiGate does at start), so a difference there
+does not mean the backup is wrong.
 
 ## What to send back
 
-The text output of steps 4 and 5 (not the backup files), the result of
-`sha256sum -c` in step 7, and:
+The report file `jn-backup-DATE.report.txt` (it holds no keys: board,
+OpenWrt release, `jntools` version, the extension's checksum, the tool's
+output, which services were stopped and started) and the result of
+`sha256sum -c` in step 4. Not the backup files.
 
-```sh
-cat /tmp/sysinfo/board_name /etc/openwrt_release
-opkg list-installed jntools 2>/dev/null || apk list -I jntools
-ls -l /usr/share/iot/
-```
+## RESULT lines and messages
 
-## When something fails
-
-| Message, exit status | Meaning |
+| Result or message | Meaning, what to do |
 |---|---|
-| `… is held by PID (name)` | That process still has the port: stop it, run again |
-| `cannot check which processes hold …` | Not run as root: run as root |
-| `no answer from the JN516x bootloader` | The chip did not start its bootloader: send the output |
-| exit status 3, `read protected` | No backup is possible on this chip: send the output |
-| `the EEPROM (the network) is not reachable` | NXP's extension is missing: send `ls -l /usr/share/iot/` |
-| `the two … reads disagree` | The serial link is unreliable at 1 MBd: run again with `--baud 38400` |
-| `the chip may still be in its bootloader` | Run `info` once more, or reboot the gateway; send the output |
+| `RESULT: backup complete and checked` | Done: step 4 |
+| `RESULT: the chip is read protected` (exit 3) | No backup is possible on this gateway: send the report |
+| `the EEPROM (the network) is not reachable` | The extension is missing or not OpenLumi's: send the report |
+| `the two … reads disagree` | Unreliable serial link: run the script again; send the report |
+| `RESULT: the chip may still be in its bootloader` (exit 5) | Run the script again (with a new directory); if it says the same, power the gateway off and on |
+| `the tool does not match SHA256SUMS` (exit 10) | Copy the kit again; do not run the tool |
+| `process … holds /dev/ttymxc1 and is no service …` (exit 10) | Stop that program yourself, run again, start it afterwards |
+| `run as root` (exit 10) | Log in as root |
+| `… exists: name a new directory` (exit 10) | Give another directory name |
+| `FAILED to start again: NAME` | Start it by hand: `/etc/init.d/NAME start` |
+
+**If the script itself is killed** (`kill -9`, a crash of the gateway) it
+cannot clean up: nothing recovers automatically. The report's line
+`services to stop:` lists what to start again (`/etc/init.d/NAME start`);
+the chip comes back to its firmware with the next run of the script or a
+full power cycle of the gateway.
