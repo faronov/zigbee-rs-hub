@@ -22,16 +22,22 @@ enum Queued {
     Snapshot(hub_devices::api::SnapshotStream, usize),
 }
 
-/// The longest a load waits for its clients, and for one that takes
-/// nothing (longer than a lost TCP segment takes to be sent again).
-const LOAD_WAIT: Duration = Duration::from_secs(10);
-const STUCK: Duration = Duration::from_millis(1500);
+/// How long a load waits for one client in all; then it is dropped. Home
+/// Assistant waits 15 s for the snapshot of a subscription made meanwhile.
+const LOAD_WAIT: Duration = Duration::from_secs(4);
 
-/// What is left of the waits of one load ([`Runner::let_drain`]).
-#[derive(Default)]
-pub(super) struct Patience {
-    waited: Duration,
-    stuck: Vec<SessionId>,
+/// A load being told, and how long it waited for each client.
+pub(super) struct TellingLoad {
+    checked: Instant,
+    waited: VecMap<SessionId, Duration>,
+    /// Since when memory is short, without a break.
+    low: Duration,
+}
+
+impl Default for TellingLoad {
+    fn default() -> Self {
+        Self { checked: Instant::now(), waited: VecMap::new(), low: Duration::ZERO }
+    }
 }
 
 /// A frame to session `sid`'s sink, or behind its snapshot still being
@@ -332,6 +338,7 @@ impl Runner {
             api: &mut self.api,
             known: &known,
             max_devices: self.cfg.max_devices,
+            live: self.engine.devices().count(),
             app_facts: &app_facts,
             members: &members,
             aps,
@@ -361,41 +368,48 @@ impl Runner {
         }
     }
 
-    /// Before the next batch of a load is made: the clients take what they
-    /// were sent, as between the pieces of a snapshot. Without this each
-    /// had its whole budget queued, and was then dropped, however fast it
-    /// reads. A client that takes nothing for [`STUCK`] is not waited for
-    /// again (it is dropped once its budget is full), and all of a load's
-    /// waits end after [`LOAD_WAIT`].
-    pub(super) fn let_drain(&mut self, p: &mut Patience) {
-        let start = Instant::now();
-        let mut last: Vec<(SessionId, usize, Instant)> = Vec::new();
-        while start.elapsed() + p.waited < LOAD_WAIT {
-            self.pump_outboxes(self.now());
-            let mut wait = false;
-            for (sid, sink) in &self.sinks {
-                let Some(pieces) = sink.pieces().filter(|_| !p.stuck.contains(sid)) else { continue };
-                let backlog = sink.backlog();
-                if backlog <= pieces.backlog && !self.outboxes.contains_key(sid) {
-                    continue;
-                }
-                match last.iter_mut().find(|l| l.0 == *sid) {
-                    Some(l) if l.1 == backlog && l.2.elapsed() >= STUCK => {
-                        p.stuck.push(*sid);
-                        continue;
-                    }
-                    Some(l) if l.1 == backlog => {}
-                    Some(l) => (l.1, l.2) = (backlog, Instant::now()),
-                    None => last.push((*sid, backlog, Instant::now())),
-                }
-                wait = true;
+    /// Whether a client has not taken what a load told so far (what a
+    /// snapshot's next piece waits for, too): the next batch is made once it
+    /// has. Without this each client had its whole budget queued, and was
+    /// then dropped, however fast it reads. A client waited for longer than
+    /// [`LOAD_WAIT`] in all is dropped; so are all when memory was short
+    /// ([`AppConfig::load_min_free`]) for as long: what the network stack
+    /// holds of a connection that stalls does not count as its backlog.
+    pub(super) fn behind(&mut self) -> bool {
+        self.pump_outboxes(self.now());
+        let (mut behind, mut clients) = (Vec::new(), Vec::new());
+        for (sid, s) in &self.sinks {
+            let Some(p) = s.pieces() else { continue };
+            clients.push(*sid);
+            if s.backlog() > p.backlog || self.outboxes.contains_key(sid) {
+                behind.push(*sid);
             }
-            if !wait {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
         }
-        p.waited += start.elapsed();
+        let low = !clients.is_empty() && self.low_memory();
+        let t = self.telling.get_or_insert_default();
+        // Looked at every few milliseconds, unless the hub itself was busy:
+        // that is not the client's delay.
+        let passed = std::mem::replace(&mut t.checked, Instant::now()).elapsed().min(Duration::from_millis(100));
+        behind.retain(|sid| {
+            let waited = t.waited.entry(*sid).or_default();
+            *waited += passed;
+            *waited < LOAD_WAIT
+        });
+        let late: Vec<SessionId> = t.waited.iter().filter(|(_, w)| **w >= LOAD_WAIT).map(|(sid, _)| *sid).collect();
+        t.waited.retain(|_, w| *w < LOAD_WAIT);
+        t.low = if low { t.low + passed } else { Duration::ZERO };
+        if t.low >= LOAD_WAIT {
+            warn!("api: too little memory to tell the clients what was loaded, dropping them");
+            for sid in clients {
+                self.drop_session(sid);
+            }
+            return false;
+        }
+        for sid in late {
+            warn!("api: session {sid} takes what a load tells too slowly, dropping it");
+            self.drop_session(sid);
+        }
+        low || !behind.is_empty()
     }
 
     pub(super) fn send(&mut self, sid: SessionId, frame: &str) {
@@ -429,26 +443,44 @@ impl Runner {
     pub(super) fn deliver(&mut self, sid: SessionId, frame: Frame, now: Millis) {
         match frame {
             Frame::Text(t) => self.send_owned(sid, t),
-            Frame::Snapshot(snap) => {
-                if let Some(p) = self.sinks.get(&sid).and_then(|s| s.pieces()) {
-                    // A client subscribing again and again while it reads
-                    // nothing holds a device list each time (the one being
-                    // sent does not count).
-                    let out = self.outboxes.entry(sid).or_default();
-                    let cost = if out.items.is_empty() { 0 } else { snap.held_bytes() };
-                    out.held += cost;
-                    if out.held > p.held {
-                        warn!("api: session {sid}: {} B held behind its snapshot, dropping it", out.held);
-                        self.drop_session(sid);
-                        return;
-                    }
-                    out.items.push_back(Queued::Snapshot(snap, cost));
-                    self.pump_outboxes(now);
-                } else {
-                    let text = snap.render(&mut self.engine, now);
-                    self.send_owned(sid, text);
-                }
+            // While a load is told: once it is, so that the snapshot has
+            // everything and nothing of it is told again.
+            Frame::Snapshot(snap) if self.engine.load_pending() && snap.subscription().is_some() => {
+                let id = snap.subscription().unwrap_or_default();
+                self.api.postpone(sid, id);
+                self.waiting.push((sid, id));
             }
+            Frame::Snapshot(snap) => self.send_snapshot(sid, snap, now),
+        }
+    }
+
+    /// The snapshots of the subscriptions made while a load was told.
+    pub(super) fn begin_waiting(&mut self, now: Millis) {
+        for (sid, id) in std::mem::take(&mut self.waiting) {
+            if let Some(snap) = self.api.begin(&self.engine, sid, id) {
+                self.send_snapshot(sid, snap, now);
+            }
+        }
+    }
+
+    fn send_snapshot(&mut self, sid: SessionId, snap: hub_devices::api::SnapshotStream, now: Millis) {
+        if let Some(p) = self.sinks.get(&sid).and_then(|s| s.pieces()) {
+            // A client subscribing again and again while it reads
+            // nothing holds a device list each time (the one being
+            // sent does not count).
+            let out = self.outboxes.entry(sid).or_default();
+            let cost = if out.items.is_empty() { 0 } else { snap.held_bytes() };
+            out.held += cost;
+            if out.held > p.held {
+                warn!("api: session {sid}: {} B held behind its snapshot, dropping it", out.held);
+                self.drop_session(sid);
+                return;
+            }
+            out.items.push_back(Queued::Snapshot(snap, cost));
+            self.pump_outboxes(now);
+        } else {
+            let text = snap.render(&mut self.engine, now);
+            self.send_owned(sid, text);
         }
     }
 

@@ -115,6 +115,10 @@ pub struct HubConfig {
     /// `cold-data`).
     #[cfg(feature = "cold-data")]
     pub cold_cache: Option<usize>,
+    /// A device that shows an attribute it was not known to have is
+    /// resolved again by [`Hub::resolve_next`], when the caller has the
+    /// memory, not where its frame is handled.
+    pub resolve_later: bool,
 }
 
 /// What the Time cluster (0x000A) server on the hub endpoint reports.
@@ -149,6 +153,7 @@ impl Default for HubConfig {
             max_devices: None,
             #[cfg(feature = "cold-data")]
             cold_cache: None,
+            resolve_later: false,
         }
     }
 }
@@ -618,6 +623,8 @@ pub struct Hub<T: ZigbeeTransport> {
     load: Option<Box<load::Load>>,
     /// [`Self::take_touched`].
     touched: crate::vecmap::VecSet<String>,
+    /// To be resolved again ([`HubConfig::resolve_later`]), the first first.
+    unresolved: std::collections::VecDeque<String>,
     /// The most events queued at once.
     #[cfg(any(test, feature = "sim"))]
     events_peak: usize,
@@ -849,6 +856,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             loading: 0,
             load: None,
             touched: Default::default(),
+            unresolved: Default::default(),
             #[cfg(any(test, feature = "sim"))]
             events_peak: 0,
             schema_decoder: None,

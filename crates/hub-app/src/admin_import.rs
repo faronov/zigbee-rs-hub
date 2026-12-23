@@ -43,9 +43,9 @@ const STAGE_TTL: Duration = Duration::from_secs(600);
 const STAGE_TTL: Duration = Duration::from_secs(3);
 /// How long the apply waits for the app thread to take the devices.
 #[cfg(not(test))]
-const APPLY_WAIT: Duration = Duration::from_secs(120);
+pub(super) const APPLY_WAIT: Duration = Duration::from_secs(120);
 #[cfg(test)]
-const APPLY_WAIT: Duration = Duration::from_secs(2);
+pub(super) const APPLY_WAIT: Duration = Duration::from_secs(2);
 /// How long the apply waits, after the restore, for the device registry
 /// to become writable (the backend's report of the restored network).
 const REGISTRY_WAIT: Duration = Duration::from_secs(30);
@@ -79,10 +79,9 @@ const HEAP_RESOLVE: usize = 10 * 1024;
 const HEAP_RESOLVE_ENTITY: usize = 1000;
 /// Left free at that peak: other requests, a page load.
 const HEAP_SPARE: usize = 10 * 1024;
-/// A stored device the restore makes readable (its record is hidden until
-/// then): entities, as few devices have more, and definitions no other has.
-const HIDDEN_ENTITIES: usize = 8;
-const HIDDEN_DEFS: usize = 2;
+/// A stored device the restore makes readable, of which nothing is known
+/// before: on hubs with PSRAM (the others refuse such an import).
+const HEAP_HIDDEN: usize = 16 * 1024;
 
 /// The same for resolving one device's definition while it is staged, by
 /// its input clusters (each makes an entity or a few).
@@ -109,11 +108,12 @@ struct Needs {
 
 /// What an apply adds to the hub.
 struct Projected {
-    /// Devices of the hub afterwards.
-    devices: usize,
+    /// Devices the hub does not have.
+    new: usize,
     /// Heap at its peak.
     heap: usize,
-    /// Bytes of the store its new records take.
+    /// Bytes of the store its records take, those of devices the hub has
+    /// included: how much they grow is not known.
     records: usize,
 }
 
@@ -135,7 +135,7 @@ impl Needs {
     /// cannot read yet (`hidden`) and `groups`; `restore`: the network is
     /// restored first.
     fn projected(&self, known: &[crate::topology::Known], hidden: usize, groups: usize, restore: bool) -> Projected {
-        let (mut new, mut entities, mut largest, mut records) = (hidden, hidden * HIDDEN_ENTITIES, 0, 0);
+        let (mut new, mut entities, mut largest, mut records) = (0, 0, 0, 0);
         for d in &self.devices {
             let had = known.iter().find(|k| k.ieee == d.ieee);
             if d.keep && had.is_some() {
@@ -144,13 +144,13 @@ impl Needs {
             new += usize::from(had.is_none());
             entities += d.entities.saturating_sub(had.map_or(0, |k| k.entities));
             largest = largest.max(d.entities);
-            // A known one's record replaces the one it has.
-            if had.is_none() {
-                records += d.record + RECORD_OVERHEAD;
-            }
+            records += d.record + RECORD_OVERHEAD;
         }
-        let defs = self.defs.len() + hidden * HIDDEN_DEFS;
-        let kept = HEAP_DEVICE * new + HEAP_ENTITY * entities + HEAP_DEF * defs + HEAP_GROUP * groups;
+        let kept = HEAP_DEVICE * new
+            + HEAP_ENTITY * entities
+            + HEAP_DEF * self.defs.len()
+            + HEAP_GROUP * groups
+            + HEAP_HIDDEN * hidden;
         let step = if restore { HEAP_RESTORE } else { HEAP_TOLD };
         let peak = kept + step.max(HEAP_RESOLVE + HEAP_RESOLVE_ENTITY * largest);
         #[cfg(feature = "mem-bench")]
@@ -158,7 +158,7 @@ impl Needs {
             *ESTIMATED.lock().unwrap() = (kept, peak);
         }
         Projected {
-            devices: known.len() + new,
+            new,
             heap: peak + HEAP_SPARE,
             records,
         }
@@ -291,6 +291,22 @@ fn registry_writable(records: &dyn crate::Records) -> bool {
         records.registry(),
         RegistryState::Untagged | RegistryState::Owned
     ) && kv::with(records, |s| s.gate()) == hub_store::Gate::Open
+}
+
+/// After a restore: until the records may be written.
+pub(super) fn wait_writable(records: &dyn crate::Records, otherwise: &str) -> Result<(), ApiError> {
+    let t0 = Instant::now();
+    while !registry_writable(records) {
+        if t0.elapsed() >= REGISTRY_WAIT {
+            let state = records.registry();
+            return Err(ApiError::new(
+                "registry_read_only",
+                format!("the network was restored, but the device registry ({}) did not become writable: {otherwise}", state.as_str()),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
 }
 
 fn margins(r: &ocb::Restore) -> (u32, u32) {
@@ -779,19 +795,32 @@ impl Admin {
         // Before the radio leaves its network: a hub that runs out of memory,
         // devices or store later is left on the imported one without them.
         let known = (ctx.known)();
-        let mut hidden = ctx.records.hidden_devices();
-        hidden.retain(|k| !st.ieees.iter().any(|i| k.ends_with(&hub_devices::hub::zigbee_id(*i))));
-        let mut p = st.needs.projected(&known, hidden.len(), st.groups.len(), !same);
+        // Records of another network, which would load with the import: what
+        // they take is not known before.
+        let hidden = ctx.records.hidden_devices().len();
+        if ctx.max_devices.is_some() && hidden > 0 {
+            return fail(ApiError::new(
+                "registry_read_only",
+                format!(
+                    "the device registry holds {hidden} devices of another network, and this hub (no PSRAM) cannot tell whether they fit next to the imported ones: \
+                     nothing was changed; clear them first (network/registry/clear), then import again"
+                ),
+            ));
+        }
+        let mut p = st.needs.projected(&known, hidden, st.groups.len(), !same);
+        for g in &st.groups {
+            p.records += g.to_string().len() + RECORD_OVERHEAD;
+        }
         if !same && s.network_state == NetState::Up && !st.opts.skip_backup {
             p.records += BACKUP_RECORD + BACKUP_RECORD_DEVICE * known.len();
         }
-        if let Some(max) = ctx.max_devices.filter(|m| p.devices > *m) {
+        let devices = ctx.live + p.new;
+        if let Some(max) = ctx.max_devices.filter(|m| devices > *m) {
             return fail(ApiError::new(
                 "device_limit",
                 format!(
-                    "the hub holds {max} devices at most (no PSRAM), with this import it would have {}: nothing was changed; \
+                    "the hub holds {max} devices at most (no PSRAM), with this import it would have {devices}: nothing was changed; \
                      remove devices first (network/registry/clear: all of them) or import fewer{}",
-                    p.devices,
                     if st.opts.remove_missing { " (remove_missing removes only once every device is in)" } else { "" }
                 ),
             ));
@@ -888,15 +917,8 @@ impl Admin {
                 }
                 // The devices go in once their records can be stored (the
                 // backend's report of the restored network re-tags them).
-                let t0 = Instant::now();
-                while !registry_writable(&*records) {
-                    if t0.elapsed() >= REGISTRY_WAIT {
-                        let e = ApiError::new("registry_read_only", format!(
-                            "the network was restored, but the device registry ({}) did not become writable: no device was imported; import again (the restore is not repeated)",
-                            records.registry().as_str()));
-                        return failed_with_backup(id, e, previous.as_ref());
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
+                if let Err(e) = wait_writable(&*records, "no device was imported; import again (the restore is not repeated)") {
+                    return failed_with_backup(id, e, previous.as_ref());
                 }
             }
             // Binds and the IAS CIE address name the coordinator the devices

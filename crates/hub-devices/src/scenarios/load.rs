@@ -10,8 +10,10 @@ use crate::api::{ApiServer, Frame};
 use crate::device::InterviewStep;
 use crate::fingerprint::EndpointFp;
 use crate::hub::import::*;
-use crate::hub::zigbee_id;
+use crate::hub::{device_of_uid, zigbee_id};
 use crate::json;
+use crate::testutil::sim::Sim;
+use crate::zcl::{TypedValue, ZclType};
 
 type Engine = Hub<MockTransport>;
 
@@ -364,6 +366,63 @@ fn a_device_of_many_endpoints_is_not_told_at_once() {
     assert_eq!(n.hub.loaded_events(16).len(), 16);
 }
 
+/// What happens to a device while it is being told of, between two batches
+/// of its own: removed, removed and made again, given fewer entities by
+/// another load, or renamed. Clients take it as one story.
+#[test]
+fn a_device_changed_while_it_is_told_of_is_one_story() {
+    let mut d = sources(1).remove(0);
+    let ep = d.fp.endpoints[0].clone();
+    let eps = |n: u8| {
+        (1..=n)
+            .map(|i| EndpointFp {
+                ep: i,
+                ..ep.clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    d.fp.endpoints = eps(40);
+    let mut fewer = d.clone();
+    fewer.fp.endpoints = eps(20);
+    // Batches of four told before, in every part of the story.
+    for known in [false, true] {
+        for before in [1, 4, 12, 25, 40] {
+            for what in 0..4 {
+                let mut hub = hub_with(&[]);
+                if known {
+                    hub.import_device(&fewer, IMPORT_VERIFY, T0).unwrap();
+                }
+                let mut n = Net::new(hub);
+                n.hub.begin_load();
+                n.hub.import_device(&d, IMPORT_VERIFY, T0).unwrap();
+                n.hub.end_load();
+                for _ in 0..before {
+                    let events = n.hub.loaded_events(4);
+                    n.tell(events);
+                }
+                match what {
+                    0 => n.hub.forget_device(&id(0)),
+                    1 => {
+                        n.hub.forget_device(&id(0));
+                        n.hub.import_device(&fewer, IMPORT_VERIFY, T0).unwrap();
+                    }
+                    2 => {
+                        n.hub.begin_load();
+                        n.hub.import_device(&fewer, IMPORT_VERIFY, T0).unwrap();
+                        n.hub.end_load();
+                    }
+                    _ => {
+                        n.hub.device_mut(&id(0)).unwrap().user_name = Some("Strip".into());
+                        n.hub.updated(&id(0));
+                    }
+                }
+                n.finish();
+                assert_eq!(n.client.devices.contains_key(&id(0)), what != 0);
+            }
+        }
+    }
+}
+
 /// A load ends an interview clients saw running (or replaces one whose
 /// progress is still queued): they are told so by the record that follows
 /// the last step.
@@ -476,6 +535,72 @@ fn what_the_first_batches_cause_follows_the_load() {
     assert_eq!(n.frames.len(), loaded + batches);
 }
 
+/// The hub goes on while a load is told: what a device clients know of
+/// does is told with the next batch, as the result of a request; what one
+/// they do not know yet does waits for it.
+#[test]
+fn devices_told_of_already_go_on_meanwhile() {
+    let mut n = Net::new(hub_with(&[]));
+    n.hub.begin_load();
+    for d in &sources(12) {
+        n.hub.import_device(d, IMPORT_VERIFY, T0).unwrap();
+    }
+    n.hub.end_load();
+    while !n.client.devices.contains_key(&id(1)) {
+        assert!(n.batch());
+    }
+    let mut sim = Sim::default();
+    sim.devices.push(plug(PLUG, 0x5A01));
+    // One batch: the devices that were pressed.
+    let batch = |n: &mut Net| {
+        let events = n.hub.loaded_events(16);
+        let known: Vec<_> = n.client.devices.keys().cloned().collect();
+        let pressed: Vec<String> = events
+            .iter()
+            .filter_map(|e| match e {
+                HubEvent::EntityEvent { uid, .. } => Some(device_of_uid(uid).to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(pressed.iter().all(|d| known.contains(d)), "{pressed:?}");
+        let more = !events.is_empty();
+        n.tell(events);
+        (more, pressed)
+    };
+    let press = |i| HubEvent::EntityEvent {
+        uid: format!("{}:1:switch", id(i)),
+        event_type: "press".into(),
+        attributes: Default::default(),
+        time: 1.0,
+    };
+    for (i, on) in [false, true, false].into_iter().enumerate() {
+        let v = TypedValue::new(ZclType::BOOL, crate::zcl::ZclValue::Bool(Some(on)));
+        let f = sim.dev(PLUG).report(1, 6, None, &[(0, v)]);
+        n.hub.on_aps_indication(f, T0 + 10_000 * (i as u64 + 1));
+        n.hub.emit(press(11));
+        n.hub.emit(press(0));
+        assert_eq!(batch(&mut n), (true, vec![id(0)]));
+        let state = &n.client.states[&format!("{}:1:switch", id(0))];
+        assert_eq!(state["state"], on);
+    }
+    assert!(!n.client.devices.contains_key(&id(11)));
+    let mut late = 0;
+    loop {
+        let (more, pressed) = batch(&mut n);
+        late += pressed.len();
+        if !more {
+            break;
+        }
+    }
+    let after = n.hub.drain_events();
+    late += after
+        .iter()
+        .filter(|e| matches!(e, HubEvent::EntityEvent { .. }))
+        .count();
+    n.tell(after);
+    assert_eq!((late, n.client.devices.len()), (3, 12));
+}
+
 /// The devices to store are known at once, whatever was told.
 #[test]
 fn touched_devices_are_known_before_they_are_told() {
@@ -557,6 +682,43 @@ fn a_snapshot_in_progress_and_the_load_make_one_whole() {
         assert!(pieces > 6);
         n.finish();
     }
+}
+
+/// A device that shows a new attribute is resolved again only when the
+/// caller says so, once for all it showed by then, with the values it had.
+#[test]
+fn a_device_waits_to_be_resolved_again() {
+    let mut hub = hub_with(&[]);
+    hub.cfg.resolve_later = true;
+    let d = plug(PLUG, 0x5A01);
+    hub.import_device(&imported(&d), IMPORT_VERIFY, T0).unwrap();
+    let mut sim = Sim::default();
+    sim.devices.push(d);
+    let of = |hub: &Engine| {
+        hub.device(&id(0))
+            .unwrap()
+            .entity(1, "power_on_behavior")
+            .map(|e| e.state.clone())
+    };
+    for v in [1, 0xFF] {
+        let f = sim
+            .dev(PLUG)
+            .report(1, 6, None, &[(0x4003, TypedValue::uint(ZclType::ENUM8, v))]);
+        hub.on_aps_indication(f, T0 + v);
+        assert!(hub.resolve_due() && of(&hub).is_none());
+    }
+    hub.drain_events();
+    hub.resolve_next(T0 + 300);
+    assert!(!hub.resolve_due());
+    assert_eq!(
+        states(
+            &hub.drain_events(),
+            &format!("{}:1:power_on_behavior", id(0))
+        )
+        .last()
+        .unwrap()["state"],
+        "previous"
+    );
 }
 
 /// Each frame is offered as it is made: a client that refuses one gets no

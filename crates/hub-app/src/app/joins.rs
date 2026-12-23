@@ -218,13 +218,29 @@ impl Runner {
         self.registry.flush(&*self.records, &mut self.engine, now, true);
         self.note_unsaved();
         let open = kv::with(&*self.records, |s| s.gate()) == hub_store::Gate::Open;
-        a.stored = self.registry.loaded && open && self.registry.errors == errors && unstored == 0;
+        a.stored = self.registry.loaded && open && self.registry.errors == errors && a.failed + unstored == 0;
         a.pending = self.engine.imported_pending();
         info!(
             "app: imported {} new, {} replaced, {} kept, {} failed, {} removed, {} groups (stored {})",
             a.counts.new, a.counts.replace, a.counts.keep, a.failed, a.removed, a.groups, a.stored
         );
         let _ = b.done.send(a);
+    }
+
+    /// A restored backup's groups replace the hub's, those of records the
+    /// restore made readable too. Whether they are stored.
+    #[inline(never)]
+    pub(super) fn restore_groups(&mut self, list: &[serde_json::Value], now: Millis) -> bool {
+        self.engine.begin_load();
+        self.check_registry(now);
+        self.engine.zg_replace_groups(list, now);
+        self.loaded();
+        self.note_touched(now);
+        let errors = self.registry.errors;
+        self.registry.flush(&*self.records, &mut self.engine, now, true);
+        info!("app: {} groups from the restored backup", self.engine.zg.groups.len());
+        let open = kv::with(&*self.records, |s| s.gate()) == hub_store::Gate::Open;
+        self.registry.loaded && open && self.registry.errors == errors
     }
 
     /// `permit_join` events whoever opened or closed joining (API, console,

@@ -23,6 +23,12 @@
 //! and fails the call instead), so a drain queued too long ago is queued
 //! again, and a failed call is tried again with the next frame.
 //!
+//! A frame goes only to a socket with room for it: a send waits for the
+//! client, and with it waited the httpd thread, so all clients' frames and
+//! requests, for one that reads slowly. Its frames stay queued meanwhile
+//! (the app asks for the drain again while anything is queued,
+//! [`SessionSink::backlog`]).
+//!
 //! What is queued is bounded in bytes, per client and for all clients
 //! ([`Resources`](hub_core::resources::Resources)); a client behind its
 //! budget is closed and subscribes again. A subscription snapshot goes as
@@ -53,8 +59,8 @@ use esp_idf_svc::sys::{
     httpd_ws_get_fd_info, httpd_ws_recv_frame, httpd_ws_send_frame, httpd_ws_send_frame_async,
     httpd_ws_type_t, httpd_ws_type_t_HTTPD_WS_TYPE_BINARY, httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE,
     httpd_ws_type_t_HTTPD_WS_TYPE_CONTINUE, httpd_ws_type_t_HTTPD_WS_TYPE_PING,
-    httpd_ws_type_t_HTTPD_WS_TYPE_PONG, httpd_ws_type_t_HTTPD_WS_TYPE_TEXT, lwip_setsockopt,
-    timeval,
+    httpd_ws_type_t_HTTPD_WS_TYPE_PONG, httpd_ws_type_t_HTTPD_WS_TYPE_TEXT, POLLOUT,
+    lwip_poll, lwip_setsockopt, pollfd, timeval,
 };
 use hub_app::{App, Pieces, SessionSink};
 use hub_vecmap::VecMap;
@@ -75,6 +81,9 @@ const PUMP_BATCH: usize = 16;
 
 /// A drain queued this long ago without running was lost.
 const PUMP_LOST_MS: u32 = 1000;
+
+/// A client whose socket had no room for this long is closed.
+const STALLED_MS: u32 = 4000;
 
 /// Frames for every client, in order, and whether (since when) a drain is
 /// queued.
@@ -359,6 +368,8 @@ struct SinkState {
     queued: AtomicUsize,
     /// Of those, a message longer than the client's budget.
     over: AtomicUsize,
+    /// Since when its socket has no room for the next frame, ms (0: it has).
+    full_since: AtomicU32,
 }
 
 /// A frame for the httpd thread.
@@ -404,13 +415,16 @@ fn schedule(hd: httpd_handle_t) {
 /// Drains [`OUTBOX`] on the httpd thread, [`PUMP_BATCH`] frames at a time.
 unsafe extern "C" fn pump(arg: *mut c_void) {
     for _ in 0..PUMP_BATCH {
-        let job = OUTBOX.lock().unwrap().pop_front();
+        let job = {
+            let mut out = OUTBOX.lock().unwrap();
+            sendable(&out).and_then(|i| out.remove(i))
+        };
         match job {
             Some(job) => run_job(job),
             None => {
                 PUMP_QUEUED.store(false, Ordering::Release);
                 // A frame queued between the pop and the store.
-                if !OUTBOX.lock().unwrap().is_empty() {
+                if sendable(&OUTBOX.lock().unwrap()).is_some() {
                     schedule(arg.cast());
                 }
                 return;
@@ -419,6 +433,41 @@ unsafe extern "C" fn pump(arg: *mut c_void) {
     }
     PUMP_QUEUED.store(false, Ordering::Release);
     schedule(arg.cast());
+}
+
+/// The first frame that goes out (or is dropped) without waiting; each
+/// client's keep their order. A client that took nothing for
+/// [`STALLED_MS`] is closed.
+fn sendable(out: &VecDeque<Box<Job>>) -> Option<usize> {
+    let mut full = Vec::new();
+    for (i, job) in out.iter().enumerate() {
+        if full.contains(&job.fd) {
+            continue;
+        }
+        let hd = job.hd as httpd_handle_t;
+        if job.state.dead.load(Ordering::Relaxed) || !is_current(hd, job.fd, job.generation) || has_room(job.fd) {
+            job.state.full_since.store(0, Ordering::Relaxed);
+            return Some(i);
+        }
+        let now = now_ms().max(1);
+        let since = job.state.full_since.load(Ordering::Relaxed);
+        if since == 0 {
+            job.state.full_since.store(now, Ordering::Relaxed);
+        } else if now.wrapping_sub(since) > STALLED_MS {
+            warn!("api: socket {} takes nothing, closing", job.fd);
+            job.state.dead.store(true, Ordering::Relaxed);
+            unsafe { httpd_sess_trigger_close(hd, job.fd) };
+            return Some(i);
+        }
+        full.push(job.fd);
+    }
+    None
+}
+
+/// A socket in error has "room", too: the send fails.
+fn has_room(fd: i32) -> bool {
+    let mut p = pollfd { fd, events: POLLOUT as _, revents: 0 };
+    unsafe { lwip_poll(&mut p, 1, 0) != 0 }
 }
 
 fn run_job(mut job: Box<Job>) {
@@ -453,12 +502,12 @@ impl WsSink {
     /// slow or vanished client never holds up the app (and through it the
     /// other clients). A failed send, or a frame over the client's or the
     /// total byte budget (`hub_core::resources::ws_admit`), ends the
-    /// connection.
+    /// connection; so does a frame behind others while memory is low.
     fn queue(&self, kind: httpd_ws_type_t, fragment: bool, last: bool, payload: Vec<u8>) -> bool {
         if !self.alive() {
             return false;
         }
-        use hub_core::resources::{WsAdmit, WsQueue, ws_admit};
+        use hub_core::resources::{WsAdmit, WsQueue, ws_admit, ws_may_wait};
         let r = crate::resources::get();
         let mut job = Box::new(Job {
             hd: self.hd,
@@ -476,10 +525,16 @@ impl WsSink {
         let load = |q: &AtomicUsize, o: &AtomicUsize| WsQueue { queued: q.load(Ordering::Relaxed), over: o.load(Ordering::Relaxed) };
         let mine = load(&self.state.queued, &self.state.over);
         let all = load(&QUEUED_BYTES, &OVER_BYTES);
-        match ws_admit(mine, all, cost, r.ws_client_bytes, r.ws_total_bytes) {
+        let free = crate::logs::dram_heap().0;
+        let admit = if ws_may_wait(mine, free, r.ws_min_free) {
+            ws_admit(mine, all, cost, r.ws_client_bytes, r.ws_total_bytes)
+        } else {
+            WsAdmit::Refused
+        };
+        match admit {
             WsAdmit::Refused => {
                 warn!(
-                    "api: socket {} is {} B behind ({} B queued in all), closing",
+                    "api: socket {} is {} B behind ({} B queued in all, {free} B free), closing",
                     self.fd, mine.queued, all.queued
                 );
                 self.state.dead.store(true, Ordering::Relaxed);
@@ -529,8 +584,9 @@ impl SessionSink for WsSink {
         })
     }
     fn backlog(&self) -> usize {
-        // Polled while a snapshot waits: a lost drain is queued again here
-        // instead of with the next frame (which waits for the snapshot).
+        // Polled while anything is queued: a drain that was lost, or left
+        // frames for a socket without room, is queued again here instead
+        // of with the next frame.
         if !OUTBOX.lock().unwrap().is_empty() {
             schedule(self.hd as httpd_handle_t);
         }

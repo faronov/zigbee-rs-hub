@@ -207,6 +207,8 @@ struct Session {
     authed: bool,
     /// Subscription ID → topics.
     subs: VecMap<u64, VecSet<String>>,
+    /// Those whose snapshot has not begun ([`ApiServer::postpone`]).
+    waiting: VecSet<u64>,
     /// Command ticket → request ID.
     tickets: VecMap<u64, u64>,
 }
@@ -578,11 +580,39 @@ impl ApiServer {
                 ));
             }
             sess.subs.insert(id, topics.iter().cloned().collect());
+            sess.waiting.remove(&id);
         }
         Ok((
             ServerMessage::ok(id, json!({"seq": self.seq})),
             SnapshotStream::new(hub, topics, id, self.seq),
         ))
+    }
+
+    /// The snapshot of subscription `id` of session `s` begins later
+    /// ([`Self::begin`]): it gets no events until then, the snapshot will
+    /// have them.
+    pub fn postpone(&mut self, s: SessionId, id: u64) {
+        if let Some(sess) = self.sessions.get_mut(&s)
+            && sess.subs.contains_key(&id)
+        {
+            sess.waiting.insert(id);
+        }
+    }
+
+    /// The snapshot of a [`postpone`](Self::postpone)d subscription, as of
+    /// now; `None` when it was ended or replaced meanwhile.
+    pub fn begin<T: ZigbeeTransport>(
+        &mut self,
+        hub: &Hub<T>,
+        s: SessionId,
+        id: u64,
+    ) -> Option<SnapshotStream> {
+        let sess = self.sessions.get_mut(&s)?;
+        if !sess.waiting.remove(&id) {
+            return None;
+        }
+        let topics: Vec<String> = sess.subs.get(&id)?.iter().cloned().collect();
+        Some(SnapshotStream::new(hub, &topics, id, self.seq))
     }
 
     fn request<T: ZigbeeTransport>(
@@ -594,10 +624,10 @@ impl ApiServer {
     ) -> Vec<ServerMessage> {
         let id = env.id;
         if let Request::Unsubscribe { subscription } = env.request {
-            let found = self
-                .sessions
-                .get_mut(&s)
-                .is_some_and(|x| x.subs.remove(&subscription).is_some());
+            let found = self.sessions.get_mut(&s).is_some_and(|x| {
+                x.waiting.remove(&subscription);
+                x.subs.remove(&subscription).is_some()
+            });
             return vec![if found {
                 ServerMessage::ok(id, J::Null)
             } else {
@@ -1467,7 +1497,10 @@ impl ApiServer {
         self.seq += 1;
         for (sid, sess) in &self.sessions {
             for (sub, topics) in &sess.subs {
-                if topics.contains(topic) && !out.refused.contains(sid) {
+                if topics.contains(topic)
+                    && !sess.waiting.contains(sub)
+                    && !out.refused.contains(sid)
+                {
                     let mut t = String::with_capacity(body.len() + 48);
                     t.push_str("{\"type\":\"event\",\"id\":");
                     t.push_str(&sub.to_string());

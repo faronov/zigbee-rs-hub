@@ -11,6 +11,7 @@
   clients' messages made, before the first one was sent. Clients are now told
   a few events at a time, once everything is loaded, and as fast as they
   read: before, clearing or importing two dozen devices disconnected them.
+  The hub goes on meanwhile; a client that is much too slow is disconnected.
   Adopted groups send `group_updated` and kept last values `entity_state`,
   which they did not.
 - **No `device_updated` with `device: null`** for a device that is gone
@@ -29,7 +30,15 @@
 - **A device whose stored record could not be read is stored again** when it
   is imported after `network/registry/clear`; `stored: true` now means that
   every imported device was written.
-- **`network/restore` stores the backup's groups before it answers**, and an
-  adopted group that replaces another with its ID sends `group_updated`.
+- **`network/restore` answers once the backup's groups are stored**, and
+  fails if they cannot be; groups of records that were hidden until then no
+  longer come back beside them. An adopted group that replaces another with
+  its ID sends `group_updated`.
+- **Hubs without PSRAM close a client that falls behind while memory is low**
+  instead of running out of memory, and tell what was loaded only with memory
+  to spare: a stalled Wi-Fi connection could hold more than such a hub has
+  left with many devices.
+- **ESP hubs: a client that reads slowly no longer holds up the others**:
+  every message and web request waited while the hub sent it one.
 - **A device no longer stays "interviewing" in the web UI** when an import or
   an adoption ends its interview.

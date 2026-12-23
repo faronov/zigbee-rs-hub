@@ -1313,6 +1313,7 @@ fn importing_many_devices_keeps_the_event_queue_short() {
     };
     assert_eq!((res["devices"]["new"].as_u64(), res["stored"].as_bool()), (Some(N), Some(true)), "{res}");
     // The rest of them, up to the answer of a request after the import.
+    wait("told", || !rig.app.status().telling);
     rig.app.text(sid, json!({"id": 3, "type": "devices/list"}).to_string());
     let list = loop {
         let f: J = serde_json::from_str(&rx.recv_timeout(T).unwrap()).unwrap();
@@ -1369,14 +1370,18 @@ impl crate::SessionSink for Wire {
     }
 }
 
-/// Clients get what a load tells at their own speed: one that reads is not
-/// dropped and never has more than a batch queued; one that does not read
-/// holds the hub up for a moment only.
+/// A load is told at the speed of its clients, and the hub goes on
+/// meanwhile: requests are answered, an automation's delay ends in time, a
+/// new subscription's snapshot follows. A client that reads too slowly is
+/// dropped after some seconds, one that reads has never more than a batch
+/// queued.
 #[test]
-fn a_load_goes_no_faster_than_its_clients_read() {
+fn a_load_is_told_as_fast_as_clients_read_while_the_hub_goes_on() {
     let rig = Rig::new(Kind::Zrhp, true);
     let (sid, rx) = session(&rig.app);
     wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let rule = json!({"id": "r", "triggers": [], "actions": [{"type": "delay", "s": 1}, {"type": "notify", "message": "x"}]});
+    ok(&call(&rig.app, sid, &rx, 1, json!({"type": "automations/create", "rule": rule})));
     let connect = |drain: usize| {
         let (tx, frames) = std::sync::mpsc::channel();
         let (backlog, most, closed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
@@ -1393,7 +1398,8 @@ fn a_load_goes_no_faster_than_its_clients_read() {
         (frames, most, closed)
     };
     let (frames, most, closed) = connect(1000);
-    let (_unread, _, stuck) = connect(0);
+    // Some 6 KB a second of 120.
+    let (_slowly, slow_most, slow) = connect(12);
     let mut doc = document(sim_ieee(Kind::Zrhp));
     doc["devices"] = (0..33u64)
         .map(|i| {
@@ -1404,20 +1410,41 @@ fn a_load_goes_no_faster_than_its_clients_read() {
             d
         })
         .collect();
-    let t = std::time::Instant::now();
     ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/import", "document": doc, "force": true, "confirm": true})));
-    ok(&call(&rig.app, sid, &rx, 3, json!({"type": "hub/info"})));
-    let took = t.elapsed();
-    let (mut added, mut bytes) = (0, 0);
-    while let Ok(f) = frames.recv_timeout(Duration::from_millis(500)) {
-        added += usize::from(f.contains("\"device_added\"") && f.contains("Desk plug"));
-        bytes += f.len();
+    let t = std::time::Instant::now();
+    let telling = || rig.app.status().telling;
+    assert!(telling());
+    ok(&call(&rig.app, sid, &rx, 3, json!({"type": "automations/run", "automation": "r"})));
+    let (late, ..) = connect(1000);
+    let mut answers = 0;
+    loop {
+        let l = ok(&call(&rig.app, sid, &rx, 4, json!({"type": "automations/list"}))).clone();
+        answers += 1;
+        if l["rules"][0]["runs"] == 1 && l["rules"][0]["running"] == false {
+            break;
+        }
+        assert!(t.elapsed() < T, "{l}");
+        thread::sleep(Duration::from_millis(20));
     }
-    assert!(!closed.load(Ordering::SeqCst) && added == 33, "{added} devices, {bytes} B");
-    let most = most.load(Ordering::SeqCst);
-    assert!(bytes > 60 * 1024 && most < 8 * 1024, "{most} B queued at once of {bytes}");
-    assert!(stuck.load(Ordering::SeqCst), "it does not read: dropped");
-    assert!(took < Duration::from_secs(8), "{took:?}");
+    // Some fifty in its second; one a batch if the hub waited itself.
+    assert!(telling() && answers > 8, "{answers} answers in {:?}", t.elapsed());
+    assert!(!slow.load(Ordering::SeqCst));
+    wait("told", || !telling());
+    assert!(slow.load(Ordering::SeqCst), "it is behind: dropped");
+    assert!(!closed.load(Ordering::SeqCst));
+    let (added, bytes) = frames.try_iter().fold((0, 0), |(n, b), f| {
+        (n + usize::from(f.contains("\"device_added\"") && f.contains("Desk plug")), b + f.len())
+    });
+    assert_eq!(added, 33);
+    let (most, slow_most) = (most.load(Ordering::SeqCst), slow_most.load(Ordering::SeqCst));
+    assert!(bytes > 60 * 1024 && most.max(slow_most) < 8 * 1024, "{most} and {slow_most} B queued at once of {bytes}");
+    // Subscribed meanwhile: the answer at once, then everything, once.
+    let late: Vec<String> = std::iter::from_fn(|| late.recv_timeout(Duration::from_secs(1)).ok()).collect();
+    let snapshot = late.iter().position(|f| f.contains("\"snapshot\"")).unwrap();
+    assert!(late[..snapshot].iter().all(|f| !f.contains("\"event\"")), "{:?}", &late[..snapshot]);
+    let text = late[snapshot..].concat();
+    assert!(text.matches("5a525300000001").count() > 33, "{} B", text.len());
+    assert!(!text.contains("\"device_added\""), "told twice");
     closed.store(true, Ordering::SeqCst);
     rig.finish();
 }

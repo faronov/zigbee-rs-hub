@@ -178,8 +178,8 @@ pub enum JobOut {
     /// The NCP's network was replaced: import its devices again.
     Reimport,
     /// A restored backup's groups (`metadata.internal.zigbee_rs.groups`)
-    /// replace the hub's.
-    Groups(Vec<J>),
+    /// replace the hub's; the app answers whether they are stored.
+    Groups(Vec<J>, std::sync::mpsc::Sender<bool>),
     /// An import's devices and groups for the engine (`network/import`);
     /// the app answers on the batch's channel once they are stored.
     Import(Box<crate::migrate::Batch>),
@@ -204,6 +204,8 @@ pub struct Ctx<'a> {
     pub known: &'a dyn Fn() -> Vec<Known>,
     /// Devices the engine holds at most.
     pub max_devices: Option<usize>,
+    /// Those it holds (`known` has the Zigbee ones only).
+    pub live: usize,
     /// Application facts for `hub/system`.
     pub app_facts: &'a dyn Fn() -> J,
     /// The engine's Zigbee devices for the health page, in the engine's

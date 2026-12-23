@@ -487,10 +487,21 @@ impl Admin {
                 }
             }
             out(JobOut::Reimport);
-            if let Some(g) = groups {
-                out(JobOut::Groups(g));
-            }
+            // Confirmed: the answer says they are stored.
+            let stored = groups.map_or(Ok(()), |g| {
+                super::import::wait_writable(&*records, "the groups of the backup were not restored; restore again")?;
+                let (tx, rx) = std::sync::mpsc::channel();
+                out(JobOut::Groups(g, tx));
+                match rx.recv_timeout(super::import::APPLY_WAIT) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(ApiError::new("failed", "the network was restored, but the groups of the backup could not be stored; restore again")),
+                    Err(_) => Err(ApiError::new("timeout", "the network was restored, but the groups of the backup were not taken in time; restore again")),
+                }
+            });
             out(JobOut::Event(json!({"topic": "network_updated", "reason": "restored"})));
+            if let Err(e) = stored {
+                return failed_with_backup(id, e, previous.as_ref());
+            }
             let note = note_name;
             // The previous network's backup (kept as bkp/replaced/<epid>
             // unless it is the backup's network, and as bkp/last unless the

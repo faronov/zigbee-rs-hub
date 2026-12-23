@@ -451,7 +451,7 @@ struct Racy {
     /// 0: before, 1: foreign, 2: as the host core says.
     phase: AtomicU8,
     hits: AtomicU8,
-    /// Device records are refused (`storage full`).
+    /// Device and group records are refused (`storage full`).
     full: AtomicBool,
 }
 
@@ -490,7 +490,7 @@ impl Kv for Spy<'_> {
         self.kv.holds(key, value)
     }
     fn put(&mut self, key: &str, value: &[u8]) -> io::Result<()> {
-        if self.full && key.starts_with("dev/") {
+        if self.full && (key.starts_with("dev/") || key.starts_with("grp/")) {
             return Err(io::ErrorKind::StorageFull.into());
         }
         self.kv.put(key, value)
@@ -854,7 +854,7 @@ fn many_devices(n: u16) -> Vec<(String, J)> {
 /// What a client is told while [`many_devices`] load, up to the answer of
 /// a request sent after they did.
 fn told_until_loaded(app: &App, sid: u64, rx: &Receiver<String>, n: usize) -> Vec<J> {
-    assert!(app.wait(T, |s| s.devices >= n), "{:?}", app.status());
+    assert!(app.wait(T, |s| s.devices >= n && !s.telling), "{:?}", app.status());
     let frames = frames_until(app, sid, rx, 90, json!({"type": "devices/list"}));
     frames.into_iter().filter(|f| f["type"] == "event").map(|f| f["event"].clone()).collect()
 }
@@ -983,26 +983,75 @@ fn an_import_that_is_not_stored_removes_nothing() {
     r.sim.stop();
 }
 
-/// Records the hub cannot read yet count for the device limit: the
-/// import's restore makes them its own and they load first.
+/// Records of another network would load with the import, and what they
+/// take is not known: a hub without PSRAM refuses until they are cleared.
 #[test]
-fn records_an_import_makes_readable_count_for_the_device_limit() {
+fn an_import_over_records_of_another_network_is_refused_without_psram() {
     use crate::tests::{import, import_entry, stop};
-    let mem = foreign();
-    let mut store = Store::open(Box::new(mem.clone())).unwrap();
-    let known = store.kv_keys("dev/").len();
-    assert!(known > 0);
-    store.kv_put("dev/zb:5a525300000000f1", b"{}").unwrap();
-    let r = rig(store);
-    let app = App::start(r.ncp.clone(), AppConfig { max_devices: Some(known + 1), ..cfg() });
+    let r = rig(Store::open(Box::new(foreign())).unwrap());
+    let app = App::start(r.ncp.clone(), AppConfig { max_devices: Some(33), ..cfg() });
     assert!(app.wait(T, |s| s.endpoint_registered));
     let (sid, rx) = session(&app);
     let info = || ok(&call(&app, sid, &rx, 9, json!({"type": "network/info"}))).clone();
     let before = info();
     assert_eq!(before["registry"]["state"], "foreign");
-    let res = import(&app, sid, &rx, 1, "a1", vec![import_entry(0, "SIM-PLUG", 1)], json!({}));
-    assert_eq!(res["error"]["code"], "device_limit", "{res}");
+    let one = || vec![import_entry(0, "SIM-PLUG", 1)];
+    let res = import(&app, sid, &rx, 1, "a1", one(), json!({}));
+    assert_eq!(res["error"]["code"], "registry_read_only", "{res}");
+    assert!(res["error"]["message"].as_str().unwrap().contains("nothing was changed; clear them first"), "{res}");
     assert_eq!(info()["ext_pan_id"], before["ext_pan_id"]);
+    ok(&call(&app, sid, &rx, 2, json!({"type": "network/registry/clear", "confirm": true})));
+    let res = import(&app, sid, &rx, 3, "a1", one(), json!({}));
+    assert_eq!(ok(&res)["stored"], true, "{res}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// Restores a backup of network `ext` with `groups`.
+fn restore(app: &App, sid: u64, rx: &Receiver<String>, id: u64, groups: J) -> J {
+    let mut b = crate::tests::network_backup("a1");
+    b["metadata"]["internal"]["zigbee_rs"] = json!({"groups": groups});
+    call(app, sid, rx, id, json!({"type": "network/restore", "backup": b, "force": true, "confirm": true, "skip_backup": true}))
+}
+
+/// Restoring a backup over records that were hidden since the start: its
+/// groups replace those of the records too, and are stored when the answer
+/// comes.
+#[test]
+fn restored_groups_replace_those_of_records_hidden_until_then() {
+    use crate::tests::stop;
+    let group = |id: u16, name: &str| json!({"id": id, "name": name, "hub_member": false, "members": [], "scenes": []});
+    let mut store = Store::open(Box::new(foreign())).unwrap();
+    store.kv_put("grp/0005", group(5, "Hidden").to_string().as_bytes()).unwrap();
+    let r = rig(store);
+    let app = App::start(r.ncp.clone(), cfg());
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    ok(&restore(&app, sid, &rx, 1, json!([group(7, "Hall")])));
+    let stored = r.ncp.with_store(|s| s.kv_keys("grp/"));
+    assert_eq!(stored, ["grp/0007"], "with the answer");
+    let list = ok(&call(&app, sid, &rx, 2, json!({"type": "groups/list"}))).clone();
+    assert_eq!((list[0]["name"].as_str(), list.as_array().map(Vec::len)), (Some("Hall"), Some(1)), "{list}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
+/// Groups of a backup the store refuses: the restore says so.
+#[test]
+fn restored_groups_that_are_not_stored_fail_the_restore() {
+    use crate::tests::stop;
+    let (_mem, r, racy, app) = racy_start_with("dev/", 0, false, &[]);
+    let (sid, rx) = session(&app);
+    let group = json!({"id": 7, "name": "Hall", "hub_member": false, "members": [], "scenes": []});
+    racy.full.store(true, Ordering::SeqCst);
+    let res = restore(&app, sid, &rx, 1, json!([group]));
+    assert_eq!(res["error"]["code"], "failed", "{res}");
+    assert!(res["error"]["message"].as_str().unwrap().contains("groups of the backup could not be stored"), "{res}");
+    racy.full.store(false, Ordering::SeqCst);
+    ok(&restore(&app, sid, &rx, 2, json!([group])));
+    assert!(r.ncp.with_store(|s| s.kv_get("grp/0007").is_some()));
     stop(&app);
     r.ncp.shutdown();
     r.sim.stop();

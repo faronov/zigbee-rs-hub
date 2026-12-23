@@ -114,7 +114,8 @@ pub trait SessionSink: Send {
         None
     }
 
-    /// Bytes queued and not sent yet (sinks with [`pieces`](Self::pieces)).
+    /// Bytes queued and not sent yet (sinks with [`pieces`](Self::pieces));
+    /// asked again and again while there are any.
     fn backlog(&self) -> usize {
         0
     }
@@ -188,11 +189,16 @@ pub(crate) fn result(id: u64, r: Result<serde_json::Value, hub_devices::hub::Api
 }
 
 /// Events of devices loaded together that are made at once: the clients
-/// take them before the next ones are ([`Runner::let_drain`]). A record or
-/// an entity is about a kilobyte for each client; with 16 the two clients
-/// of a hub without PSRAM had their whole budgets queued (50 KB with the
+/// take them before the next ones are ([`Runner::behind`]). A record or an
+/// entity is about a kilobyte for each client; with 16 the two clients of a
+/// hub without PSRAM had their whole budgets queued (50 KB with the
 /// network's buffers).
 const LOAD_BATCH: usize = 4;
+
+/// A load is told for this long at a time; then the next input is served.
+const LOAD_SLICE: Duration = Duration::from_millis(20);
+/// The longest a device waits for memory to be resolved again.
+const RESOLVE_WAIT: Duration = Duration::from_secs(60);
 
 /// Period of [`SessionSink::keepalive`].
 pub const KEEPALIVE_S: u64 = 30;
@@ -286,6 +292,10 @@ pub struct AppConfig {
     /// ([`Platform::heap`](crate::Platform::heap); `Resources::join_min_free`):
     /// a new device's records and models come out of it.
     pub join_min_free: Option<usize>,
+    /// Internal heap free for clients to be told more of a load, and for a
+    /// device that shows new attributes to be resolved again
+    /// (`Resources::load_min_free`); `None`: always, and at once.
+    pub load_min_free: Option<usize>,
     /// Request bytes waiting for the app thread, per session and in all
     /// (`Resources::ws_in_client_bytes`, `ws_in_total_bytes`;
     /// [`App::reserve`]).
@@ -327,6 +337,7 @@ impl Default for AppConfig {
             #[cfg(feature = "cold-data")]
             cold_cache: None,
             join_min_free: None,
+            load_min_free: None,
             // The Linux daemon's (an ESP image sets its profile's).
             inbound: InboundLimits::of(&hub_core::resources::Resources::HOST),
             link: None,
@@ -410,6 +421,9 @@ pub struct AppStatus {
     /// The most events the engine ever queued at once.
     #[cfg(test)]
     pub(crate) events_peak: usize,
+    /// A load is not told to its end.
+    #[cfg(test)]
+    pub(crate) telling: bool,
 }
 
 /// The app thread's mailbox. Only [`Input::Text`] comes from a client's
@@ -727,6 +741,12 @@ struct Runner {
     sinks: VecMap<SessionId, Box<dyn SessionSink>>,
     /// Sessions whose snapshot is being sent piece by piece.
     outboxes: VecMap<SessionId, Outbox>,
+    /// Subscriptions whose snapshot waits for a load to be told.
+    waiting: Vec<(SessionId, u64)>,
+    /// A load is told.
+    telling: Option<route::TellingLoad>,
+    /// Since when a device waits for memory to be resolved again.
+    resolve_wait: Option<Instant>,
     registry: Registry,
     last: crate::laststate::LastValues,
     status: Arc<Mutex<AppStatus>>,
@@ -873,6 +893,7 @@ impl Runner {
             diag_frames_bytes: cfg.diag_frames_bytes,
             #[cfg(feature = "cold-data")]
             cold_cache: cfg.cold_cache,
+            resolve_later: cfg.load_min_free.is_some(),
             ..HubConfig::default()
         };
         let mut transport = CoordTransport::new(coord, net.clone());
@@ -921,6 +942,9 @@ impl Runner {
             api,
             sinks: VecMap::new(),
             outboxes: VecMap::new(),
+            waiting: Vec::new(),
+            telling: None,
+            resolve_wait: None,
             registry: Registry::default(),
             last: Default::default(),
             status,
@@ -1023,6 +1047,17 @@ impl Runner {
             if !self.outboxes.is_empty() {
                 wait = wait.min(Duration::from_millis(10));
             }
+            // Frames wait for a client that takes them slowly: the sink is
+            // asked again ([`SessionSink::backlog`]).
+            if self.sinks.values().any(|s| s.backlog() > 0) {
+                wait = wait.min(Duration::from_millis(20));
+            }
+            // The rest of a load is to be told.
+            if self.engine.load_pending() {
+                wait = wait.min(Duration::from_millis(5));
+            } else if self.engine.resolve_due() {
+                wait = wait.min(Duration::from_millis(50));
+            }
             match rx.recv_timeout(wait) {
                 Ok(Input::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 // Each event is an input of its own, as the NCP's messages
@@ -1124,14 +1159,8 @@ impl Runner {
             Input::Admin(out) => match out {
                 JobOut::Reply(sid, frame) => self.send_owned(sid, frame),
                 JobOut::Event(body) => self.engine.network_event(body),
-                JobOut::Groups(list) => {
-                    self.engine.begin_load();
-                    self.engine.zg_replace_groups(&list, now);
-                    self.loaded();
-                    // The answer follows: they are stored by then.
-                    self.note_touched(now);
-                    self.registry.flush(&*self.records, &mut self.engine, now, true);
-                    info!("app: {} groups from the restored backup", self.engine.zg.groups.len());
+                JobOut::Groups(list, done) => {
+                    let _ = done.send(self.restore_groups(&list, now));
                 }
                 // A network formed, reset or restored: the removed devices
                 // are forgotten with the state the operator replaced.
@@ -1239,6 +1268,25 @@ impl Runner {
         }
     }
 
+    /// Less than [`AppConfig::load_min_free`] is free.
+    fn low_memory(&self) -> bool {
+        self.cfg.load_min_free.is_some_and(|min| self.cfg.platform.as_ref().and_then(|p| p.heap()).is_some_and(|(free, _)| free < min))
+    }
+
+    /// One device that waits to be resolved again (`HubConfig::resolve_later`):
+    /// not while a load is told (it would be told of again, and both need
+    /// the memory), nor while memory is short, for [`RESOLVE_WAIT`] at most.
+    fn resolve_next(&mut self, now: Millis) {
+        if !self.engine.resolve_due() || self.engine.load_pending() {
+            return;
+        }
+        if self.low_memory() && self.resolve_wait.get_or_insert_with(Instant::now).elapsed() < RESOLVE_WAIT {
+            return;
+        }
+        self.resolve_wait = None;
+        self.engine.resolve_next(now);
+    }
+
     fn after_input(&mut self) {
         let now = self.now();
         self.settled();
@@ -1252,19 +1300,27 @@ impl Runner {
         #[cfg(feature = "ota")]
         self.pump_ota(now);
         self.with_automations(|a, w, clk| a.resume(w, clk));
+        self.resolve_next(now);
         // Automations act on the events; what their commands change follows
         // in the next round (a few rounds here, the rest at the next input
         // or tick).
-        // What was loaded together is told first, a few devices at a time,
-        // all of it before the next input; what these rounds cause follows.
+        // What was loaded together is told first, a few events at a time, as
+        // fast as the clients take them and with other inputs in between;
+        // all other events, what these cause included, follow it.
         let (mut rounds, mut closed) = (0, false);
-        let mut patience = route::Patience::default();
+        let begun = Instant::now();
         loop {
             self.engine.end_refused();
             self.note_touched(now);
-            let mut events = self.engine.loaded_events(LOAD_BATCH);
-            let loaded = !events.is_empty();
-            if !loaded {
+            let mut events = Vec::new();
+            if self.engine.load_pending() {
+                if begun.elapsed() >= LOAD_SLICE || self.behind() {
+                    break;
+                }
+                events = self.engine.loaded_events(LOAD_BATCH);
+            }
+            if events.is_empty() {
+                self.telling = None;
                 if rounds == 4 {
                     break;
                 }
@@ -1281,9 +1337,9 @@ impl Runner {
             self.last.note(&events, &self.engine);
             self.with_automations(|a, w, clk| a.observe(&events, w, clk));
             self.tell(events);
-            if loaded {
-                self.let_drain(&mut patience);
-            }
+        }
+        if !self.engine.load_pending() {
+            self.begin_waiting(now);
         }
         // The refusals of the last round's commands: their events go out
         // after the next input, as those of the commands do.
@@ -1310,6 +1366,7 @@ impl Runner {
         #[cfg(test)]
         {
             st.events_peak = self.engine.events_peak();
+            st.telling = self.engine.load_pending();
         }
         st.registry_writes = self.registry.writes;
         st.registry_errors = self.registry.errors;

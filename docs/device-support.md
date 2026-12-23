@@ -3194,6 +3194,11 @@ code feels familiar:
     the same budget (so do the device lists of snapshots and list results
     asked again meanwhile). The text is the same as one unfragmented
     message's; clients must take fragmented messages.
+    When many devices are loaded at once (a registry adopted, an import),
+    clients are told as fast as they read; one that keeps the hub waiting
+    for more than 4 s in all is closed. A subscription made meanwhile has
+    its answer at once and its snapshot when that is done, with no events
+    before. Give a snapshot 15 s.
   - A request is read only with room for it next to the client's requests
     the hub has not handled yet (`hub/system` `app.inbound`: `queued`
     bytes, `high_water`, `refused` frames). The ESP hubs close a client
@@ -3642,7 +3647,7 @@ clears them; `network/reset` and `network/restore` take them for the new
 network too. Adopting keeps devices the hub met meanwhile (an NCP import,
 a join): the stored record replaces each in place (`device_updated`, no
 removal; its last values stay). Everything is loaded before clients are
-told of it, a few devices at a time: what is new or changed, then the
+told of it, a few events at a time: what is new or changed, then the
 groups with a `group_updated` each; states filled from the kept last values
 send `entity_state`. Records written before the tag existed are tagged for the
 stored network at the first start. Each kind of network record (devices
@@ -4023,7 +4028,9 @@ transition_s, name, extension_fields: [{cluster, data}]}`, `group_error`
 `bnd/<device id>` (the last read table and the unconfirmed requests).
 `network/backup` puts the groups into `metadata.internal.zigbee_rs.groups`;
 `network/restore` of a file that has them replaces the hub's groups and
-replays the hub endpoint's memberships (zigpy and Z2M ignore the field).
+replays the hub endpoint's memberships (zigpy and Z2M ignore the field). It
+answers once they are stored; if they cannot be, it fails (`failed`) with
+the network restored.
 
 **NCP (ZRHP) support** used: `APS_DATA_REQUEST` group addressing (7.3),
 `NWK_GROUP_MEMBERSHIP` (7.2, capability bit 17), ZDO responses (Bind_rsp,

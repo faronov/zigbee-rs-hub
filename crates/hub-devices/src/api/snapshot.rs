@@ -75,6 +75,8 @@ pub(crate) enum List {
     Entities(Option<String>),
     /// `entities/states`, of these uids or all.
     States(Option<Vec<String>>),
+    /// Everything of this subscription's topics (a snapshot).
+    Subscribed(u64),
 }
 
 fn group_ids<T: ZigbeeTransport>(hub: &Hub<T>) -> impl Iterator<Item = String> {
@@ -103,7 +105,7 @@ pub struct SnapshotStream {
     /// Source devices of ZDO bindings, or the entity uids of the device at
     /// [`pos`](Self::pos).
     names: Vec<String>,
-    /// The items a list result takes (a snapshot: all).
+    /// The items a list result takes, or whose snapshot it is.
     list: List,
     /// Text made and not taken yet (an item past a piece's end), from
     /// [`taken`](Self::taken).
@@ -184,15 +186,23 @@ impl SnapshotStream {
                 .chain(group_ids(hub))
                 .collect(),
             steps,
-            List::Devices,
+            List::Subscribed(id),
         )
+    }
+
+    /// The subscription this snapshot opens; `None` for a list result.
+    pub fn subscription(&self) -> Option<u64> {
+        match self.list {
+            List::Subscribed(id) => Some(id),
+            _ => None,
+        }
     }
 
     /// The result of list request `id`: the same text as its
     /// `ServerMessage::ok` with the whole list.
     pub(crate) fn result<T: ZigbeeTransport>(hub: &Hub<T>, id: u64, list: List) -> Self {
         let (per, zg) = match list {
-            List::Devices => (PerDevice::Record, ZgList::Devices),
+            List::Devices | List::Subscribed(_) => (PerDevice::Record, ZgList::Devices),
             List::Entities(_) => (PerDevice::Entities, ZgList::Entities),
             List::States(_) => (PerDevice::States, ZgList::States),
         };

@@ -1028,6 +1028,81 @@ impl crate::SessionSink for PieceSink {
     }
 }
 
+/// What was loaded together is told only with memory to spare; when that
+/// stays short, the clients are dropped and the hub goes on.
+#[test]
+fn a_load_is_told_with_memory_to_spare() {
+    let r = rig(Store::volatile());
+    let p = Arc::new(TestPlatform::default());
+    let free = |n: usize| *p.heap.lock().unwrap() = Some((n, n));
+    free(1_000_000);
+    let app = App::start(r.ncp.clone(), AppConfig { platform: Some(p.clone()), load_min_free: Some(900_000), ..cfg() });
+    assert!(app.wait(T, |s| s.endpoint_registered && s.session_up));
+    let (sid, rx) = session(&app);
+    let (tx, client) = mpsc::channel();
+    let closed = Arc::new(AtomicBool::new(false));
+    let c = app.connect(Box::new(PieceSink { tx, busy: Arc::default(), held: 64 * 1024, closed: closed.clone() })).unwrap();
+    app.text(c, json!({"type": "auth", "token": "secret"}).to_string());
+    app.text(c, json!({"id": 1, "type": "subscribe", "topics": ["devices"]}).to_string());
+    let added = |ms: u64| {
+        let end = std::time::Instant::now() + Duration::from_millis(ms);
+        let mut n = 0;
+        while let Ok(f) = client.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+            n += usize::from(f.0.contains("\"device_added\""));
+        }
+        n
+    };
+    added(500);
+    free(500_000);
+    let list = |from: u16| (from..from + 3).map(|i| import_entry(i, "SIM-PLUG", 1)).collect::<Vec<_>>();
+    ok(&import(&app, sid, &rx, 1, "a1", list(0), json!({})));
+    assert_eq!(added(500), 0);
+    free(1_000_000);
+    assert_eq!(added(500), 3);
+    // Nor is a device resolved again for an attribute it shows (On/Off's
+    // power-on behaviour, reported).
+    free(500_000);
+    let ind = zigbee_zrhp::msg::data::EvtApsDataIndication {
+        dst_mode: 0x02,
+        dst: 0,
+        dst_ep: 1,
+        src_nwk: 0x2000,
+        src_ieee: Ieee::from_u64(DEV),
+        src_ep: 1,
+        profile: 0x0104,
+        cluster: 6,
+        flags: zigbee_zrhp::msg::data::indication_flags::SRC_IEEE_VALID,
+        lqi: 177,
+        rssi: -61,
+        last_hop_nwk: 0x2000,
+        aps_counter: 1,
+        key_source: 0,
+        rx_time_ms: 5,
+        asdu: zigbee_zrhp::codec::Bytes16(&[0x18, 0x01, 0x0A, 0x03, 0x40, 0x30, 0xFF]),
+    };
+    r.sim.inject_event(ids::EVT_APS_DATA_INDICATION, hub_ncp::driver::encode_body(&ind).unwrap());
+    let known = || call(&app, sid, &rx, 9, json!({"type": "devices/get", "device": "zb:00158d0001a2b3c4"})).to_string();
+    let end = std::time::Instant::now() + T;
+    while !known().contains("177") {
+        assert!(std::time::Instant::now() < end, "{}", known());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!known().contains("power_on_behavior"));
+    free(1_000_000);
+    while !known().contains("power_on_behavior") {
+        assert!(std::time::Instant::now() < end, "{}", known());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    free(500_000);
+    ok(&import(&app, sid, &rx, 2, "a1", list(3), json!({})));
+    assert!(app.wait(T, |s| !s.telling));
+    assert!(closed.load(Ordering::SeqCst) && added(100) == 0);
+    ok(&call(&app, sid, &rx, 3, json!({"type": "devices/list"})));
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 #[test]
 fn snapshot_waits_for_the_sink_and_later_frames_wait_for_the_snapshot() {
     let r = rig(Store::volatile());
@@ -2576,19 +2651,24 @@ fn an_import_is_staged_by_the_heap_its_data_come_from() {
     ok(&stage(7));
 }
 
+/// A coordinator backup of network `ext` (each byte), without devices.
+pub(crate) fn network_backup(ext: &str) -> J {
+    json!({
+        "metadata": {"format": "zigpy/open-coordinator-backup", "version": 1, "source": "zigbee-herdsman@3.2.0", "internal": {}},
+        "stack_specific": {"zstack": {"tclk_seed": "77777777777777777777777777777777"}},
+        "coordinator_ieee": "020100000000515a", "pan_id": "1b2c", "extended_pan_id": ext.repeat(8),
+        "nwk_update_id": 0, "security_level": 5, "channel": 15, "channel_mask": [15],
+        "network_key": {"key": "8899aabbccddeeff0011223344556677", "sequence_number": 0, "frame_counter": 5000},
+        "devices": []
+    })
+}
+
 /// An import of `devices` that puts the radio on network `ext` (each byte)
 /// with `force` and `confirm`.
 pub(crate) fn import(app: &App, sid: u64, rx: &Receiver<String>, id: u64, ext: &str, devices: Vec<J>, more: J) -> J {
     let doc = json!({
         "format": "zigbee-rs-hub/import", "version": 1, "source": {"kind": "z2m", "name": "Zigbee2MQTT 2.1.3"}, "devices": devices,
-        "network": {
-            "metadata": {"format": "zigpy/open-coordinator-backup", "version": 1, "source": "zigbee-herdsman@3.2.0", "internal": {}},
-            "stack_specific": {"zstack": {"tclk_seed": "77777777777777777777777777777777"}},
-            "coordinator_ieee": "020100000000515a", "pan_id": "1b2c", "extended_pan_id": ext.repeat(8),
-            "nwk_update_id": 0, "security_level": 5, "channel": 15, "channel_mask": [15],
-            "network_key": {"key": "8899aabbccddeeff0011223344556677", "sequence_number": 0, "frame_counter": 5000},
-            "devices": []
-        }
+        "network": network_backup(ext)
     });
     let mut req = json!({"type": "network/import", "document": doc, "force": true, "confirm": true});
     for (k, v) in more.as_object().unwrap() {
@@ -2654,8 +2734,17 @@ fn an_import_without_the_memory_for_it_changes_nothing() {
 fn an_import_beyond_the_device_limit_or_the_store_changes_nothing() {
     let r = rig(Store::volatile());
     r.ncp.form(hub_ncp::FormRequest::default()).unwrap();
-    let app = App::start(r.ncp.clone(), AppConfig { max_devices: Some(5), ..cfg() });
-    assert!(app.wait(T, |s| s.endpoint_registered));
+    // A Green Power device: not one of the Zigbee devices, but it counts.
+    let gp = {
+        use hub_devices::{device::DeviceKind, hub::import::snapshot};
+        let gpd_id = hub_coord::gp::GpdId::SrcId(0x0171_1122);
+        let mut s = snapshot(&plug(0), 0);
+        (s.id, s.kind) = (gpd_id.device_id(), DeviceKind::Gp { gpd_id });
+        s
+    };
+    r.ncp.with_store(|s| s.kv_put(&format!("dev/{}", gp.id), &crate::registry::encode(&gp))).unwrap();
+    let app = App::start(r.ncp.clone(), AppConfig { max_devices: Some(6), ..cfg() });
+    assert!(app.wait(T, |s| s.endpoint_registered && s.devices == 1));
     let (sid, rx) = session(&app);
     let list = |from: u16| (from..from + 4).map(|i| import_entry(i, "SIM-PLUG", 1)).collect::<Vec<_>>();
     ok(&import(&app, sid, &rx, 1, "a1", list(0), json!({})));
@@ -2663,7 +2752,7 @@ fn an_import_beyond_the_device_limit_or_the_store_changes_nothing() {
         assert_eq!(ext_pan_id(&app, sid, &rx), "a1a1a1a1a1a1a1a1", "{what}: the radio's network stays");
         let devices = ok(&call(&app, sid, &rx, 91, json!({"type": "devices/list"}))).as_array().unwrap().len();
         let stored = r.ncp.with_store(|s| s.kv_keys("dev/").len());
-        assert_eq!((devices, stored), (4, 4), "{what}");
+        assert_eq!((devices, stored), (5, 5), "{what}");
     };
     unchanged("imported");
     let full = import(&app, sid, &rx, 2, "a2", list(2), json!({"remove_missing": true}));
@@ -2672,6 +2761,17 @@ fn an_import_beyond_the_device_limit_or_the_store_changes_nothing() {
     let filled = r.ncp.with_store(|s| (0..3000u32).take_while(|i| s.kv_put(&format!("x/{i:04}"), &[*i as u8; 100]).is_ok()).count());
     assert!(filled < 3000);
     let full = import(&app, sid, &rx, 3, "a2", vec![import_entry(4, "SIM-PLUG", 1)], json!({"remove_missing": true}));
+    assert_eq!(err_code(&full), "store_full", "{full}");
+    unchanged("a full store");
+    // Records of devices it has, which may grow, and groups count, too.
+    let mut named = list(0);
+    for d in &mut named {
+        d["name"] = "n".repeat(60).into();
+    }
+    let full = import(&app, sid, &rx, 4, "a1", named, json!({}));
+    assert_eq!(err_code(&full), "store_full", "{full}");
+    let groups: Vec<J> = (1..=100).map(|i| json!({"id": i, "name": format!("Group {i}"), "members": []})).collect();
+    let full = import(&app, sid, &rx, 5, "a1", Vec::new(), json!({"groups": groups}));
     assert_eq!(err_code(&full), "store_full", "{full}");
     unchanged("a full store");
     stop(&app);

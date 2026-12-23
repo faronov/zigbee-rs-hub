@@ -253,6 +253,7 @@ fn start_hub() {
         diag_frames: r.diag_frames,
         diag_frames_bytes: r.diag_frames_bytes,
         join_min_free: r.join_min_free,
+        load_min_free: r.load_min_free,
         inbound: hub_app::InboundLimits::of(r),
         job_worker: r.job_worker,
         platform: Some(Arc::new(platform::S31)),

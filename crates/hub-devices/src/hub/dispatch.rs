@@ -189,7 +189,27 @@ pub(crate) fn build_dispatch(d: &Device) -> Dispatch {
 }
 
 impl<T: ZigbeeTransport> Hub<T> {
+    /// Devices wait for [`Self::resolve_next`].
+    pub fn resolve_due(&self) -> bool {
+        !self.unresolved.is_empty()
+    }
+
+    /// Resolves the next device that waits ([`HubConfig::resolve_later`]).
+    pub fn resolve_next(&mut self, now: Millis) {
+        if let Some(id) = self.unresolved.pop_front() {
+            self.resolve_again(&id, now);
+        }
+    }
+
     pub(super) fn maybe_reresolve(&mut self, id: &str, now: Millis) {
+        if !self.cfg.resolve_later {
+            self.resolve_again(id, now);
+        } else if !self.unresolved.iter().any(|u| u == id) {
+            self.unresolved.push_back(id.to_string());
+        }
+    }
+
+    fn resolve_again(&mut self, id: &str, now: Millis) {
         let interviewing = self.devices.get(id).is_some_and(|d| {
             matches!(
                 d.interview,

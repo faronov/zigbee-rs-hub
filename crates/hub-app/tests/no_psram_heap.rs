@@ -386,6 +386,11 @@ fn adopting_the_devices_needs_little_heap_besides_theirs() {
     PEAK.store(base, Ordering::SeqCst);
     let r = call(app, sid, &rx, 2, json!({"type": "network/registry/adopt", "confirm": true}));
     assert_eq!(r["result"]["restored"], n, "{r}");
+    // Told a few events at a time.
+    let t = std::time::Instant::now();
+    while added.load(Ordering::SeqCst) < usize::from(n) && t.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(20));
+    }
     call(app, sid, &rx, 3, json!({"type": "hub/info"}));
     let (peak, after) = (PEAK.load(Ordering::SeqCst), live());
     eprintln!("adopting {n} devices: the hub holds {} B more, at the peak {} B more than that", after - base, peak - after);

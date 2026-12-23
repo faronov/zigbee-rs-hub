@@ -323,7 +323,8 @@ batches too (the hub takes 16 KiB frames).
 Errors: `unauthorized` (no API token), `network_required`,
 `invalid_value` (not the format, a bad network part, "set force"),
 `registry_read_only` ("set confirm"; over the running network: the
-registry is not this network's, adopt or clear it; after a restore: it did
+registry is not this network's, adopt or clear it; on a hub without PSRAM
+also while the registry holds another network's devices, which would load with the import: clear it first; after a restore: it did
 not become writable), `unsupported` (no restore on this NCP), `too_large`
 (more than 500 devices, 256 groups, or 384 KiB of staged device and group
 records), `backup_incomplete` (the running network's backup has no key:
@@ -332,9 +333,9 @@ session's staging, low memory; before the radio's network is touched, a
 hub without PSRAM also refuses devices it has no memory for: what they
 need grows with their entities and with the different definitions they
 have), `device_limit` and `store_full` (the hub's devices and the
-document's together exceed the hub's limit, or their records the store;
-nothing was changed, `remove_missing` included: clear the registry first
-to replace the devices), the backend's restore refusals
+document's together exceed the hub's limit, or their records and groups
+the store; nothing was changed, `remove_missing` included: clear the
+registry first to replace the devices), the backend's restore refusals
 (`docs/ezsp-backend.md`), `timeout` (the devices not taken in time: run
 the import again). A failure after the leave answers
 the error with the replaced network's `backup`, as `network/restore`.

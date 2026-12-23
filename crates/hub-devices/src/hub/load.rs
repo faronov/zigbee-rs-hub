@@ -35,6 +35,8 @@ struct Telling {
     id: String,
     /// It is gone: its entities, then itself.
     gone: bool,
+    /// The entities clients know of it at this point.
+    known: Vec<String>,
     /// `device_added` first (else `device_updated`, if either is due).
     first: Option<bool>,
     added: Vec<String>,
@@ -152,7 +154,44 @@ fn subject(e: &HubEvent) -> Option<&str> {
 }
 
 impl Load {
+    /// Whether `e` need not wait for the load: the result of a request, or
+    /// about a device that is not (or no longer) to be told of.
+    fn lets(&self, e: &HubEvent) -> bool {
+        let id = match e {
+            HubEvent::CommandResult { .. } | HubEvent::Answer { .. } => return true,
+            #[cfg(feature = "advanced")]
+            HubEvent::ConsoleResult { .. } | HubEvent::Frame(_) => return true,
+            HubEvent::EntityEvent { uid, .. } => Some(device_of_uid(uid)),
+            HubEvent::EntityReporting(b) => b.get("device").and_then(J::as_str),
+            _ => subject(e),
+        };
+        id.is_some_and(|id| {
+            let telling = self.telling.as_ref().is_some_and(|t| t.id == id);
+            let mut left = self.devices.iter().chain(&self.groups);
+            !telling && !left.any(|t| t.id == id)
+        })
+    }
+
+    /// What is to be told of `id`. A device being told of begins again, with
+    /// what clients know of it by now.
     fn find(&mut self, id: &str) -> Option<&mut Touched> {
+        if let Some(t) = self.telling.take_if(|t| t.id == id) {
+            let known = |uid| Known {
+                uid,
+                orphaned: false,
+                record: 0,
+                state: 0,
+            };
+            self.devices.push_front(Touched {
+                id: t.id,
+                was: (t.first != Some(true)).then(|| t.known.into_iter().map(known).collect()),
+                listed: false,
+                updated: true,
+                resolved: t.resolved,
+                progress: t.progress,
+                group: false,
+            });
+        }
         // The latest first: the device being loaded.
         let list = if group_of(id).is_some() {
             &mut self.groups
@@ -182,8 +221,9 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// The next events of a load: `most` (more only for what was queued
     /// before it, and a group), fewer at its end, none once all is told.
-    /// Other
-    /// events stay queued meanwhile, for [`Self::drain_events`] after it.
+    /// The hub goes on meanwhile: what a device clients know of does, and
+    /// the results of requests, come first. Other events stay queued, for
+    /// [`Self::drain_events`] after it.
     pub fn loaded_events(&mut self, most: usize) -> Vec<HubEvent> {
         let mut out = Vec::new();
         let Some(mut load) = self.load.take() else {
@@ -194,6 +234,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             let after = self.events.split_off(before);
             out = std::mem::replace(&mut self.events, after);
             self.drains += 1;
+        }
+        let mut i = 0;
+        while out.len() < most && i < self.events.len() {
+            if load.lets(&self.events[i]) {
+                out.push(self.events.remove(i));
+            } else {
+                i += 1;
+            }
         }
         while out.len() < most {
             if let Some(t) = &mut load.telling {
@@ -213,6 +261,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.load = Some(load);
         self.peak(out.len());
         out
+    }
+
+    /// A load is not told to its end ([`Self::loaded_events`]).
+    pub fn load_pending(&self) -> bool {
+        self.load.is_some()
     }
 
     /// The devices whose events a load withheld since the last call, to
@@ -333,6 +386,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let id = t.id;
         let new = t.was.is_none();
         let mut was = t.was.unwrap_or_default();
+        let known = was.iter().map(|k| k.uid.clone()).collect();
         let gone = !self.devices.contains_key(&id);
         if gone && new {
             return None;
@@ -341,7 +395,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut states = Vec::new();
         let d = self.devices.get(&id);
         for (i, e) in d.iter().flat_map(|d| d.entities.iter().enumerate()) {
-            let now = known(d?, e);
+            let now = self::known(d?, e);
             let old = was.iter().position(|k| k.uid == now.uid);
             let old = old.map(|i| was.swap_remove(i));
             if old.as_ref().is_none_or(|k| k.state != now.state) {
@@ -360,6 +414,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         Some(Telling {
             id,
             gone,
+            known,
             first: (new || gone || t.updated || resolved).then_some(new),
             added,
             updated,
@@ -381,6 +436,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     fn next_told(&self, t: &mut Telling) -> Option<HubEvent> {
         if t.gone {
             if let Some(uid) = t.removed.pop() {
+                t.known.retain(|k| *k != uid);
                 return Some(HubEvent::EntityRemoved(uid));
             }
             let first = t.first.take()?;
@@ -402,9 +458,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             (&t.removed, HubEvent::EntityRemoved),
         ];
         let mut at = t.at;
-        for (uids, event) in kinds {
+        for (i, (uids, event)) in kinds.into_iter().enumerate() {
             if let Some(uid) = uids.get(at) {
                 t.at += 1;
+                match i {
+                    0 => t.known.push(uid.clone()),
+                    3 => t.known.retain(|k| k != uid),
+                    _ => {}
+                }
                 return Some(event(uid.clone()));
             }
             at -= uids.len();
