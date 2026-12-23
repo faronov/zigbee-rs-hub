@@ -31,7 +31,10 @@ interviews of a mains plug and two sleepy remotes; requests queued for
 a sleepy remote sent at its next frame; button events of two remotes;
 plug toggles from the hub (62–83 ms); the RESET button; the USB adapter
 unplugged and plugged in (twice with the fix: a new session within
-0.35 s). Not tested: any OpenLumi gateway, `jnflash`, `jn516x-tool` on
+0.35 s); the module flashed with an earlier build of the `JN5169_M00_ETSI`
+image, before the persistence-check fixes (whole flash erased, through
+hwlab's programmer): network up at the first
+session, the keys exported, the plug and both remotes working. Not tested: any OpenLumi gateway, `jnflash`, `jn516x-tool` on
 real hardware (it ran against a simulated bootloader only), the RF output
 (the limits are the variant tables'), group commands and broadcasts. Details:
 [zigate-backend.md](zigate-backend.md) (Hardware run) in the hub's
@@ -96,14 +99,18 @@ repository.
 
 This stage is only for a gateway with a **verified backup** of its radio
 from stage 1 ([zigate-gateways-backup.md](zigate-gateways-backup.md)):
-`backup` and `verify` passed and the copy on your computer passed
-`sha256sum -c SHA256SUMS`. The backup holds the network key, the link keys
-and the frame counters: **never share it**, not in a report either. If
-`/tmp` was cleared since (a reboot), copy it back:
+its script ended with `RESULT: backup complete and checked`, and the copy
+on your computer passed `sha256sum -c SHA256SUMS` with the sums of its
+report. The backup holds the network key, the link keys and the frame
+counters: **never share it**, not in a report either. Copy it (back) to
+the gateway:
 
 ```sh
-scp -O -r ./jn-backup-GATEWAY root@GATEWAY:/tmp/jn-backup
+scp -O -r ./jn-backup-DATE root@GATEWAY:/tmp/jn-backup
 ```
+
+`flash` checks it again before it changes anything (this chip's, with its
+EEPROM, the chip's flash still equal to it).
 
 ## Flash: Xiaomi DGNWG05LM
 
@@ -152,6 +159,13 @@ firmware for its version.
   bootloader (in ROM), so it cannot run half of anything; the backup check
   no longer matches the erased flash, so the repeat needs `--no-backup`
   instead of `--backup …` (your backup stays your way back).
+- **Exit status 5**, `the chip may still be in its bootloader`: the tool
+  could not return the chip to its firmware (GPIO): run `jn516x-tool info`
+  once more, or power the gateway off and on.
+
+The tool needs root, refuses while another process holds `/dev/ttymxc1`,
+and runs only OpenLumi's EEPROM extension (`/usr/share/iot/`, sha256
+`3a703b62…`).
 
 Fallback, only if the tool cannot run: OpenLumi's `jnflash FILE
 --eraseeeprom` (`--erasepdm` works only with `jntools` 0.11-3; with 0.11-2
@@ -223,9 +237,8 @@ the test build with one without the ZiGate backend.
 
 ## What to send back
 
-- The gateway, the image file, `cat /etc/openwrt_release`, the `jntools`
-  version, the output of `jn516x-tool info` and `backup` (not the backup
-  itself), the `flash` output, `free -m`, `df -h /overlay`, the
+- The gateway, the image file, the stage-1 report
+  (`jn-backup-DATE.report.txt`; not the backup itself), the `flash` output, `free -m`, `df -h /overlay`, the
   `--probe` output.
 - The log: the web UI's Diagnostics card (Refresh, then Logs), or with
   the boot script `logread -e zigbee-rs-hub > /tmp/zigbee-rs-hub.log`
