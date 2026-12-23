@@ -59,14 +59,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Op::Form(p) => {
                 self.wd_hold = Some("form");
                 let r = self.form(p);
-                slot.answer(Answer::Form(r));
+                slot.answer(Answer::Form(r.map(|n| (n, self.made()))));
             }
             Op::LeaveReset(expect) => {
                 self.wd_hold = Some("network reset");
                 // The network the caller decided on, still the radio's: one
                 // that came up, went down or changed since is not erased.
                 let r = self.expected(expect).and_then(|()| self.leave_reset());
-                slot.answer(Answer::Generation(r));
+                slot.answer(Answer::Left(r.map(|_| self.made())));
             }
             Op::EnergyScan { mask, exp } => {
                 self.wd_hold = Some("energy scan");
@@ -92,6 +92,20 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 let r = self.backup(keys);
                 slot.answer(Answer::Backup(r));
             }
+        }
+    }
+
+    /// The radio as a mutation of this worker left it ([`hub_coord::Made`]).
+    pub(super) fn made(&self) -> hub_coord::Made {
+        let ieee = self.info.as_ref().and_then(|i| i.ieee);
+        hub_coord::Made {
+            generation: self.epoch,
+            network: hub_coord::Expected::from_parts(
+                self.net,
+                self.network.as_ref(),
+                ieee,
+                self.rev,
+            ),
         }
     }
 

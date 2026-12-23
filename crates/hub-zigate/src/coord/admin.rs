@@ -42,9 +42,11 @@ pub(crate) enum Op {
 /// The answer to an [`Op`].
 #[derive(Debug)]
 pub(crate) enum Answer {
-    Form(Result<NetworkParams, CoordError>),
-    /// A network reset: the session the radio is in afterwards.
-    Generation(Result<u32, CoordError>),
+    /// The network formed and the radio as the formation left it.
+    Form(Result<(NetworkParams, hub_coord::Made), CoordError>),
+    /// A network reset: the radio as it left it (the session after the
+    /// radio's restart, no network).
+    Left(Result<hub_coord::Made, CoordError>),
     Energy(Result<Vec<EnergyChannel>, CoordError>),
     Tables(TablesRead),
     Zdo(Result<Vec<u8>, CoordError>),
@@ -98,7 +100,7 @@ impl Job {
     pub(crate) fn fail(self, e: CoordError) {
         let a = match self.op {
             Op::Form(_) => Answer::Form(Err(e)),
-            Op::LeaveReset(_) => Answer::Generation(Err(e)),
+            Op::LeaveReset(_) => Answer::Left(Err(e)),
             Op::EnergyScan { .. } => Answer::Energy(Err(e)),
             Op::Tables { routes } => Answer::Tables(TablesRead {
                 neighbors: Err(e.clone()),
@@ -158,6 +160,15 @@ impl NetworkAdmin for ZigateAdmin {
     }
 
     fn form_in(&self, epoch: u32, p: FormParams) -> Result<NetworkParams, CoordError> {
+        self.form_made_in(epoch, p).map(|(n, _)| n)
+    }
+
+    /// What the formation made, as the job that formed saw it.
+    fn form_made_in(
+        &self,
+        epoch: u32,
+        p: FormParams,
+    ) -> Result<(NetworkParams, hub_coord::Made), CoordError> {
         match self.run_in(Op::Form(p), Some(epoch)) {
             Some(Answer::Form(r)) => r,
             _ => stopped(),
@@ -169,9 +180,9 @@ impl NetworkAdmin for ZigateAdmin {
         epoch: u32,
         _announce: bool,
         expect: Option<hub_coord::Expected>,
-    ) -> Result<u32, CoordError> {
+    ) -> Result<hub_coord::Made, CoordError> {
         match self.run_in(Op::LeaveReset(expect), Some(epoch)) {
-            Some(Answer::Generation(r)) => r,
+            Some(Answer::Left(r)) => r,
             _ => stopped(),
         }
     }
@@ -181,7 +192,7 @@ impl NetworkAdmin for ZigateAdmin {
     /// mask are applied.
     fn form(&self, p: FormParams) -> Result<NetworkParams, CoordError> {
         match self.run(Op::Form(p)) {
-            Some(Answer::Form(r)) => r,
+            Some(Answer::Form(r)) => r.map(|(n, _)| n),
             _ => stopped(),
         }
     }
@@ -190,7 +201,7 @@ impl NetworkAdmin for ZigateAdmin {
     /// leave is announced (`announce` has no effect).
     fn leave_reset(&self, _announce: bool) -> Result<(), CoordError> {
         match self.run(Op::LeaveReset(None)) {
-            Some(Answer::Generation(r)) => r.map(|_| ()),
+            Some(Answer::Left(r)) => r.map(|_| ()),
             _ => stopped(),
         }
     }

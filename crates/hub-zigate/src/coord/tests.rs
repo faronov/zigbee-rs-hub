@@ -1186,7 +1186,11 @@ fn admin_mutations_are_bound_to_their_session() {
     let cmds = rig.sim.ncp(|n| n.commands().to_vec());
     assert!(!cmds.contains(&ty::ERASE_PERSISTENT_DATA), "{cmds:04X?}");
     assert!(rig.sim.ncp(|n| n.network().is_some()), "nothing was erased");
-    let after = rig.admin.leave_reset_in(new, false, None).unwrap();
+    let after = rig
+        .admin
+        .leave_reset_in(new, false, None)
+        .unwrap()
+        .generation;
     assert!(rig.sim.ncp(|n| n.network().is_none()));
     // The radio restarted: the formation that follows binds to the
     // session after the reset, which the leave returned.
