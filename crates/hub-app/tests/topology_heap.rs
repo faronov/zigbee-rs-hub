@@ -95,6 +95,7 @@ fn known() -> Vec<Known> {
             router: i < ROUTERS,
             end_device: i >= ROUTERS,
             rx_on: Some(i < ROUTERS),
+            entities: 0,
         })
         .collect()
 }

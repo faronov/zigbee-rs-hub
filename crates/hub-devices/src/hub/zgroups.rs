@@ -252,7 +252,7 @@ pub fn group_device_id(id: u16) -> String {
     format!("grp:{id:04x}")
 }
 
-fn group_of(id: &str) -> Option<u16> {
+pub(crate) fn group_of(id: &str) -> Option<u16> {
     u16::from_str_radix(id.strip_prefix("grp:")?.get(..4)?, 16).ok()
 }
 
@@ -551,13 +551,50 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     fn group_event(&mut self, id: u16) {
         self.zg.dirty = true;
-        match self.zg.get(id) {
-            Some(g) => {
-                let r = json!({"group": self.group_record(g)});
-                self.zg_event("group_updated", r);
-            }
-            None => self.zg_event("group_removed", json!({"group": id})),
+        if self.group_withheld(id) {
+            return;
         }
+        if let Some(e) = self.zg_record_event(id, true) {
+            self.emit(e);
+        }
+    }
+
+    /// `group_updated`, or `group_removed` when clients knew it (`listed`).
+    pub(super) fn zg_record_event(&self, id: u16, listed: bool) -> Option<HubEvent> {
+        let (kind, body) = match self.zg.get(id) {
+            Some(g) => ("group_updated", json!({"group": self.group_record(g)})),
+            None if listed => ("group_removed", json!({"group": id})),
+            None => return None,
+        };
+        Some(HubEvent::Groups {
+            kind: kind.into(),
+            body,
+        })
+    }
+
+    /// Group `id`'s entities as a load compares them: their uids, a hash of
+    /// their records' signature, and of the state published last.
+    pub(super) fn zg_known(&self, id: u16) -> Option<(Vec<String>, u64, u64)> {
+        let ge = self.zg.get(id)?.ents.as_ref()?;
+        Some((ge.uids.clone(), super::load::hash(&ge.sig), ge.last))
+    }
+
+    /// The state message of group `id`'s on/off entity.
+    pub(super) fn zg_main_state(&self, id: u16) -> Option<J> {
+        let ge = self.zg.get(id)?.ents.as_ref()?;
+        ge.main.as_ref()?;
+        self.zg_state_of(&ge.uids[0])
+    }
+
+    /// The state message of group entity `uid`.
+    pub(crate) fn zg_state_of(&self, uid: &str) -> Option<J> {
+        let g = self.zg.get(group_of(uid)?)?;
+        let dev = group_device_id(g.id);
+        let e = self
+            .zg_build(g, false)
+            .into_iter()
+            .find(|e| e.is(&dev, uid))?;
+        Some(e.state_msg(&dev, self.group_available(g)))
     }
 
     fn bindings_event(&mut self, dev: &str) {
@@ -753,7 +790,10 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Rebuilds group `id`'s entities when members, scenes or the members'
     /// entities changed; emits the device and entity events.
-    fn zg_sync(&mut self, id: u16) {
+    pub(super) fn zg_sync(&mut self, id: u16) {
+        if self.loading > 0 {
+            self.touch(&group_device_id(id));
+        }
         let Some(g) = self.zg.get(id).filter(|g| !g.deleting) else {
             let old = self.zg.get_mut(id).and_then(|g| g.ents.take());
             self.zg_entities_removed(id, old);
@@ -826,6 +866,9 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Recomputes group `id`'s on/off state from its members and publishes
     /// it (always, or only when it changed).
     fn zg_aggregate(&mut self, id: u16, only_changed: bool) {
+        if self.loading > 0 {
+            self.touch(&group_device_id(id));
+        }
         let Some(g) = self.zg.get(id) else {
             return;
         };
@@ -2220,8 +2263,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         if key.starts_with(GROUP_KEY) {
             let g = group_from(&v).ok_or("not a group")?;
             let id = g.id;
+            self.touch(&group_device_id(id));
+            // The stored group replaces one made meanwhile.
+            let other = self
+                .zg
+                .get(id)
+                .is_some_and(|o| group_json(o) != group_json(&g));
             self.zg.insert(g);
             self.zg_sync(id);
+            if other {
+                self.group_withheld(id);
+            }
         } else if let Some(d) = key.strip_prefix(BIND_KEY) {
             let entries = |k: &str| -> Vec<(BindEntry, &J)> {
                 v[k].as_array()
@@ -2254,6 +2306,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub fn zg_replace_groups(&mut self, groups: &[J], now: Millis) -> usize {
         let old: Vec<u16> = self.zg.groups.iter().map(|g| g.id).collect();
         for id in old {
+            self.touch(&group_device_id(id));
             if let Some(g) = self.zg.get_mut(id) {
                 g.deleting = true;
             }
@@ -2263,6 +2316,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         for g in groups.iter().filter_map(group_from) {
             let id = g.id;
+            self.touch(&group_device_id(id));
             self.zg.insert(g);
             self.zg_sync(id);
             self.group_event(id);
@@ -2281,6 +2335,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut changed = 0;
         for g in groups.iter().filter_map(group_from) {
             let id = g.id;
+            self.touch(&group_device_id(id));
             let join = match self.zg.get_mut(id) {
                 Some(have) if !have.deleting => {
                     let before = (have.name.clone(), have.members.len());

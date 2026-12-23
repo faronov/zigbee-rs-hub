@@ -48,6 +48,7 @@ mod dispatch;
 pub(crate) mod ikea;
 pub mod import;
 mod interview;
+mod load;
 pub(crate) mod lumi;
 mod materialize;
 pub mod netlog;
@@ -114,6 +115,10 @@ pub struct HubConfig {
     /// `cold-data`).
     #[cfg(feature = "cold-data")]
     pub cold_cache: Option<usize>,
+    /// A device that shows an attribute it was not known to have is
+    /// resolved again by [`Hub::resolve_next`], when the caller has the
+    /// memory, not where its frame is handled.
+    pub resolve_later: bool,
 }
 
 /// What the Time cluster (0x000A) server on the hub endpoint reports.
@@ -148,6 +153,7 @@ impl Default for HubConfig {
             max_devices: None,
             #[cfg(feature = "cold-data")]
             cold_cache: None,
+            resolve_later: false,
         }
     }
 }
@@ -263,7 +269,8 @@ pub enum HubEvent {
     EntityUpdated(String),
     /// `entity_removed`.
     EntityRemoved(String),
-    /// `entity_state` (the state message, 4.5).
+    /// `entity_state` (the state message, 4.5; `seen: true` as
+    /// [`Self::EntityEvent`]'s).
     EntityState(J),
     /// `entity_reporting`: a sleeping device answered a queued readback
     /// (the `entities/reporting` body with `device` and `uid`).
@@ -278,6 +285,8 @@ pub enum HubEvent {
         attributes: Map<String, J>,
         /// Time, s.
         time: f64,
+        /// Automations have it ([`Hub::live_events`]).
+        seen: bool,
     },
     /// Deferred result of `entities/command`.
     CommandResult {
@@ -612,6 +621,15 @@ pub struct Hub<T: ZigbeeTransport> {
     pub(crate) events: Vec<HubEvent>,
     /// [`Self::set_quiet`].
     quiet: bool,
+    /// Loads begun and not ended ([`Self::begin_load`]).
+    loading: u8,
+    load: Option<Box<load::Load>>,
+    /// [`Self::take_touched`].
+    touched: crate::vecmap::VecSet<String>,
+    /// [`Self::live_events`].
+    live: Vec<HubEvent>,
+    /// To be resolved again ([`HubConfig::resolve_later`]), the first first.
+    unresolved: std::collections::VecDeque<String>,
     /// The most events queued at once.
     #[cfg(any(test, feature = "sim"))]
     events_peak: usize,
@@ -840,6 +858,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             next_ticket: 1,
             events: Vec::new(),
             quiet: false,
+            loading: 0,
+            load: None,
+            touched: Default::default(),
+            live: Vec::new(),
+            unresolved: Default::default(),
             #[cfg(any(test, feature = "sim"))]
             events_peak: 0,
             schema_decoder: None,
@@ -1138,14 +1161,28 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.emit(HubEvent::Network(body));
     }
 
-    pub(crate) fn emit(&mut self, e: HubEvent) {
-        if !self.quiet {
-            self.events.push(e);
-            #[cfg(any(test, feature = "sim"))]
-            {
-                self.events_peak = self.events_peak.max(self.events.len());
+    pub(crate) fn emit(&mut self, mut e: HubEvent) {
+        if self.quiet {
+            return;
+        }
+        if self.load.is_some() {
+            match self.during_load(e) {
+                Some(rest) => e = rest,
+                None => return,
             }
         }
+        self.events.push(e);
+        self.peak(0);
+    }
+
+    /// `more`: events taken out for a batch.
+    fn peak(&mut self, more: usize) {
+        #[cfg(any(test, feature = "sim"))]
+        {
+            self.events_peak = self.events_peak.max(self.events.len() + more);
+        }
+        #[cfg(not(any(test, feature = "sim")))]
+        let _ = more;
     }
 
     /// The most events ever queued at once (tests).
@@ -1204,6 +1241,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Drops a device, its entities and what waits for it, without network
     /// traffic (a removed device; the hub's records of a network cleared).
     pub fn forget_device(&mut self, id: &str) {
+        self.touch(id);
         self.removal_gone(id);
         self.awaiting_auth.retain(|(x, _)| x != id);
         if let Some(d) = self.devices.remove(id) {
@@ -1396,6 +1434,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub fn state_of(&self, uid: &str) -> Option<J> {
         self.entity(uid)
             .map(|(d, e)| e.state_msg(&d.id, d.available))
+            .or_else(|| self.zg_state_of(uid))
     }
 
     /// Diagnostics of a device (`devices/diagnostics`).

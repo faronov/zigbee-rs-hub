@@ -215,6 +215,7 @@ fn start(board: &BoardProfile) -> Option<App> {
         #[cfg(feature = "cold-data")]
         cold_cache: r.cold_cache,
         join_min_free: r.join_min_free,
+        load_min_free: r.load_min_free,
         inbound: hub_app::InboundLimits::of(r),
         job_worker: r.job_worker,
         #[cfg(feature = "ota")]

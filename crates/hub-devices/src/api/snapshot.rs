@@ -23,7 +23,7 @@ use serde_json::Value as J;
 
 use crate::device::Millis;
 use crate::hub::Hub;
-use crate::hub::zgroups::ZgList;
+use crate::hub::zgroups::{ZgList, group_device_id, group_of};
 use crate::transport::ZigbeeTransport;
 
 /// What a device contributes to a list.
@@ -75,12 +75,20 @@ pub(crate) enum List {
     Entities(Option<String>),
     /// `entities/states`, of these uids or all.
     States(Option<Vec<String>>),
+    /// Everything of this subscription's topics (a snapshot).
+    Subscribed(u64),
+}
+
+fn group_ids<T: ZigbeeTransport>(hub: &Hub<T>) -> impl Iterator<Item = String> {
+    hub.zg_group_ids().into_iter().map(group_device_id)
 }
 
 /// A message still being rendered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotStream {
     head: Option<String>,
+    /// The devices, then the groups (`grp:`), there were when it began: a
+    /// later one's events follow, it is not told twice.
     ids: Vec<String>,
     steps: VecDeque<Step>,
     /// No item in the open list yet.
@@ -97,7 +105,7 @@ pub struct SnapshotStream {
     /// Source devices of ZDO bindings, or the entity uids of the device at
     /// [`pos`](Self::pos).
     names: Vec<String>,
-    /// The items a list result takes (a snapshot: all).
+    /// The items a list result takes, or whose snapshot it is.
     list: List,
     /// Text made and not taken yet (an item past a piece's end), from
     /// [`taken`](Self::taken).
@@ -172,29 +180,42 @@ impl SnapshotStream {
             format!(
                 "{{\"type\":\"event\",\"id\":{id},\"seq\":{seq},\"event\":{{\"topic\":\"snapshot\""
             ),
-            if per_device {
-                hub.devices().map(|d| d.id.clone()).collect()
-            } else {
-                Vec::new()
-            },
+            hub.devices()
+                .filter(|_| per_device)
+                .map(|d| d.id.clone())
+                .chain(group_ids(hub))
+                .collect(),
             steps,
-            List::Devices,
+            List::Subscribed(id),
         )
+    }
+
+    /// The subscription this snapshot opens; `None` for a list result.
+    pub fn subscription(&self) -> Option<u64> {
+        match self.list {
+            List::Subscribed(id) => Some(id),
+            _ => None,
+        }
     }
 
     /// The result of list request `id`: the same text as its
     /// `ServerMessage::ok` with the whole list.
     pub(crate) fn result<T: ZigbeeTransport>(hub: &Hub<T>, id: u64, list: List) -> Self {
         let (per, zg) = match list {
-            List::Devices => (PerDevice::Record, ZgList::Devices),
+            List::Devices | List::Subscribed(_) => (PerDevice::Record, ZgList::Devices),
             List::Entities(_) => (PerDevice::Entities, ZgList::Entities),
             List::States(_) => (PerDevice::States, ZgList::States),
         };
         let ids = match &list {
             List::Entities(Some(dev)) => {
-                hub.device(dev).map(|d| d.id.clone()).into_iter().collect()
+                let d = hub.device(dev).map(|d| d.id.clone());
+                d.into_iter().chain(group_ids(hub)).collect()
             }
-            _ => hub.devices().map(|d| d.id.clone()).collect(),
+            _ => hub
+                .devices()
+                .map(|d| d.id.clone())
+                .chain(group_ids(hub))
+                .collect(),
         };
         let steps = [
             Step::Devices(per),
@@ -344,7 +365,8 @@ impl SnapshotStream {
                 if !self.keyed {
                     match kind {
                         Items::Zg(_) => {
-                            self.nums = hub.zg_group_ids().into_iter().map(u32::from).collect()
+                            let groups = self.ids.iter().filter_map(|id| group_of(id));
+                            self.nums = groups.map(u32::from).collect()
                         }
                         Items::GroupBindings => self.names = hub.zg_binding_devices(),
                         Items::GpBindings => {

@@ -23,7 +23,7 @@ use hub_coord::{
 };
 use hub_devices::api::SessionId;
 use hub_devices::hub::ApiError;
-use hub_devices::hub::import::{IMPORT_RECONFIGURE, ImportedDevice};
+use hub_devices::hub::import::{IMPORT_RECONFIGURE, IMPORT_VERIFY, ImportAction, ImportPreview, ImportedDevice, snapshot};
 use hub_store::{OWNER_KEY, kv};
 use log::info;
 use hub_devices::json;
@@ -43,17 +43,140 @@ const STAGE_TTL: Duration = Duration::from_secs(600);
 const STAGE_TTL: Duration = Duration::from_secs(3);
 /// How long the apply waits for the app thread to take the devices.
 #[cfg(not(test))]
-const APPLY_WAIT: Duration = Duration::from_secs(120);
+pub(super) const APPLY_WAIT: Duration = Duration::from_secs(120);
 #[cfg(test)]
-const APPLY_WAIT: Duration = Duration::from_secs(2);
+pub(super) const APPLY_WAIT: Duration = Duration::from_secs(2);
 /// How long the apply waits, after the restore, for the device registry
 /// to become writable (the backend's report of the restored network).
 const REGISTRY_WAIT: Duration = Duration::from_secs(30);
 /// Heap left free while staging (the heap the staged data come from,
 /// `Platform::data_heap_free`: PSRAM included where it holds them, else
 /// `Platform::heap`): below it the staging is refused (`busy`), as a job's
-/// launch is.
-const STAGE_HEAP_RESERVE: usize = 64 * 1024;
+/// launch is. The request is parsed by then (25 KB for one of 6 KB); its
+/// devices' definitions, resolved one by one, are checked for each
+/// ([`PREVIEW_HEAP`]). A zrh-gw03 with 24 devices and two clients has 35 KB
+/// here, and must be able to repeat an import that was cut short.
+const STAGE_HEAP_RESERVE: usize = 24 * 1024;
+
+/// Heap an import keeps, on a 32-bit hub: per new device, per entity, per
+/// entity definition the hub does not hold yet (one copy for all devices),
+/// per group (its record made, stored and told of too). `ezsp_import` of
+/// `tests/lite_retained.rs` holds these and [`HEAP_RESOLVE`] against what
+/// an import takes.
+const HEAP_DEVICE: usize = 400;
+const HEAP_ENTITY: usize = 80;
+const HEAP_DEF: usize = 400;
+const HEAP_GROUP: usize = 1024;
+/// Beyond that at its peak, whatever takes most: the running network
+/// backed up and the imported one restored (36 KB measured on a
+/// zrh-gw03), the clients told (their queues and the network stack's
+/// buffers: 25 KB with two clients), or one device's definition resolved,
+/// by the entities of the largest: then, and again with the devices in
+/// once it reports.
+const HEAP_RESTORE: usize = 40 * 1024;
+const HEAP_TOLD: usize = 26 * 1024;
+const HEAP_RESOLVE: usize = 10 * 1024;
+const HEAP_RESOLVE_ENTITY: usize = 1000;
+/// Left free at that peak: other requests, a page load.
+const HEAP_SPARE: usize = 10 * 1024;
+/// A stored device the restore makes readable, of which nothing is known
+/// before: on hubs with PSRAM (the others refuse such an import).
+const HEAP_HIDDEN: usize = 16 * 1024;
+
+/// The same for resolving one device's definition while it is staged, by
+/// its input clusters (each makes an entity or a few).
+const PREVIEW_HEAP: usize = 16 * 1024;
+const PREVIEW_HEAP_CLUSTER: usize = 1024;
+
+/// What an apply needs of one staged device.
+struct Need {
+    ieee: u64,
+    entities: usize,
+    /// Bytes of its record.
+    record: usize,
+    /// The hub's own stays.
+    keep: bool,
+}
+
+/// What the staged devices need, one copy of each definition.
+#[derive(Default)]
+struct Needs {
+    devices: Vec<Need>,
+    /// Entity definitions the hub does not hold ([`ImportPreview::new_defs`]).
+    defs: Vec<u32>,
+}
+
+/// What an apply adds to the hub.
+struct Projected {
+    /// Devices the hub does not have.
+    new: usize,
+    /// Heap at its peak.
+    heap: usize,
+    /// Bytes of the store its records take, those of devices the hub has
+    /// included: how much they grow is not known.
+    records: usize,
+}
+
+impl Needs {
+    fn add(&mut self, d: &ImportedDevice, p: &ImportPreview) {
+        let keep = p.action == ImportAction::Keep;
+        let record = crate::registry::encode(&snapshot(d, IMPORT_VERIFY)).len();
+        self.devices.push(Need { ieee: d.ieee, entities: p.entities, record, keep });
+        if !keep {
+            for x in &p.new_defs {
+                if let Err(at) = self.defs.binary_search(x) {
+                    self.defs.insert(at, *x);
+                }
+            }
+        }
+    }
+
+    /// Beside the devices the hub has (`known`), those whose records it
+    /// cannot read yet (`hidden`) and `groups`; `restore`: the network is
+    /// restored first.
+    fn projected(&self, known: &[crate::topology::Known], hidden: usize, groups: usize, restore: bool) -> Projected {
+        let (mut new, mut entities, mut largest, mut records) = (0, 0, 0, 0);
+        for d in &self.devices {
+            let had = known.iter().find(|k| k.ieee == d.ieee);
+            if d.keep && had.is_some() {
+                continue;
+            }
+            new += usize::from(had.is_none());
+            entities += d.entities.saturating_sub(had.map_or(0, |k| k.entities));
+            largest = largest.max(d.entities);
+            records += d.record + RECORD_OVERHEAD;
+        }
+        let kept = HEAP_DEVICE * new
+            + HEAP_ENTITY * entities
+            + HEAP_DEF * self.defs.len()
+            + HEAP_GROUP * groups
+            + HEAP_HIDDEN * hidden;
+        let step = if restore { HEAP_RESTORE } else { HEAP_TOLD };
+        let peak = kept + step.max(HEAP_RESOLVE + HEAP_RESOLVE_ENTITY * largest);
+        #[cfg(feature = "mem-bench")]
+        {
+            *ESTIMATED.lock().unwrap() = (kept, peak);
+        }
+        Projected {
+            new,
+            heap: peak + HEAP_SPARE,
+            records,
+        }
+    }
+}
+
+/// The replaced network's backup, kept in the store: its header and a
+/// device's entry (`docs/ezsp-backend.md`).
+const BACKUP_RECORD: usize = 1024;
+const BACKUP_RECORD_DEVICE: usize = 100;
+
+/// What the last import was taken to keep and to take at its peak.
+#[cfg(feature = "mem-bench")]
+pub static ESTIMATED: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+
+/// Bytes of the store a device's record takes beside its value (its key,
+/// the journal's header), and of its last values.
+const RECORD_OVERHEAD: usize = 64;
 
 /// The operator's options (the first request's).
 #[derive(Debug, Clone, Copy, Default)]
@@ -92,7 +215,8 @@ pub(super) struct Stage {
     /// Short addresses of the network part's devices.
     addresses: Vec<(u64, u16)>,
     /// Devices to apply (not kept for a preview).
-    devices: Vec<ImportedDevice>,
+    devices: migrate::Staged,
+    needs: Needs,
     /// Estimated heap of `devices` and `groups`.
     bytes: usize,
     ieees: Vec<u64>,
@@ -169,6 +293,22 @@ fn registry_writable(records: &dyn crate::Records) -> bool {
     ) && kv::with(records, |s| s.gate()) == hub_store::Gate::Open
 }
 
+/// After a restore: until the records may be written.
+pub(super) fn wait_writable(records: &dyn crate::Records, otherwise: &str) -> Result<(), ApiError> {
+    let t0 = Instant::now();
+    while !registry_writable(records) {
+        if t0.elapsed() >= REGISTRY_WAIT {
+            let state = records.registry();
+            return Err(ApiError::new(
+                "registry_read_only",
+                format!("the network was restored, but the device registry ({}) did not become writable: {otherwise}", state.as_str()),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
 fn margins(r: &ocb::Restore) -> (u32, u32) {
     (
         migrate::NWK_MARGIN,
@@ -223,11 +363,15 @@ impl Stage {
     }
 
     /// One batch: `network_devices`, `devices` and `groups` of `v` (the
-    /// `document` or a following request); the rows of its devices.
+    /// `document` or a following request), each device's entry dropped once
+    /// it is staged (`preview` resolves its definition); the rows of its
+    /// devices, unless nobody gets them (`told`).
     fn batch(
         &mut self,
-        v: &J,
-        preview: &dyn Fn(&ImportedDevice) -> hub_devices::hub::import::ImportPreview,
+        v: &mut J,
+        preview: &dyn Fn(&ImportedDevice) -> ImportPreview,
+        told: bool,
+        free: Option<usize>,
     ) -> Result<Vec<J>, ApiError> {
         if let Some(nd) = field(v, "network_devices") {
             ocb::add_devices(&mut self.restore, nd).map_err(bad)?;
@@ -241,10 +385,11 @@ impl Stage {
             }
         }
         let mut rows = Vec::new();
-        if let Some(list) = field(v, "devices") {
-            let list = list.as_array().ok_or_else(|| bad("devices: a list"))?;
+        if let Some(list) = v.get_mut("devices").filter(|l| !l.is_null()) {
+            let list = list.as_array_mut().ok_or_else(|| bad("devices: a list"))?;
             for d in list {
-                let mut e = migrate::entry(d);
+                let mut d = d.take();
+                let mut e = migrate::entry(&d);
                 // A device entry without a short address takes the network part's.
                 if let Entry::Skip {
                     ieee: Some(i),
@@ -252,12 +397,12 @@ impl Stage {
                     ..
                 } = e
                     && let Some(&(_, n)) = self.addresses.iter().rev().find(|(x, _)| *x == i)
-                    && let Some(d) = d.as_object()
+                    && let Some(o) = d.as_object_mut()
                 {
-                    let mut d = d.clone();
-                    d.insert("nwk".into(), n.into());
-                    e = migrate::entry(&J::Object(d));
+                    o.insert("nwk".into(), n.into());
+                    e = migrate::entry(&d);
                 }
+                drop(d);
                 match e {
                     Entry::Skip {
                         ieee,
@@ -282,13 +427,32 @@ impl Stage {
                         if d.fp.logical_type == Some(hub_devices::zdo::LogicalType::Router) {
                             self.restore.routers.insert(d.ieee.to_le_bytes());
                         }
+                        // Before its definition is resolved, which takes
+                        // the most of a device of many endpoints.
+                        let clusters: usize = d.fp.endpoints.iter().map(|e| e.in_clusters.len()).sum();
+                        let need = PREVIEW_HEAP + PREVIEW_HEAP_CLUSTER * clusters;
+                        if let Some(free) = free.filter(|f| *f < need) {
+                            return Err(ApiError::new(
+                                "busy",
+                                format!(
+                                    "low memory ({} KB free, device {:016x} with {} endpoints needs about {} KB): nothing was changed; close other clients and import again, or leave it out",
+                                    free / 1024,
+                                    d.ieee,
+                                    d.fp.endpoints.len(),
+                                    need / 1024
+                                ),
+                            ));
+                        }
                         let p = preview(&d);
-                        self.counts.add(p.action);
-                        rows.push(migrate::row(&d, &p));
+                        if told {
+                            self.counts.add(p.action);
+                            rows.push(migrate::row(&d, &p));
+                        }
                         self.ieees.push(d.ieee);
                         if !self.dry_run {
+                            self.needs.add(&d, &p);
                             self.bytes += migrate::cost(&d);
-                            self.devices.push(*d);
+                            self.devices.push(d);
                         }
                     }
                 }
@@ -336,6 +500,12 @@ impl Admin {
         self.import_hold.load(Ordering::SeqCst)
     }
 
+    /// The heap an import's data come from, free now.
+    fn import_heap_free(&self) -> Option<usize> {
+        let p = self.platform.as_ref()?;
+        p.data_heap_free().or_else(|| p.heap().map(|h| h.0))
+    }
+
     /// Once a second: a staging idle for [`STAGE_TTL`] is dropped.
     pub fn import_tick(&mut self) {
         if self
@@ -361,7 +531,7 @@ impl Admin {
         ctx: Ctx<'_>,
         sid: SessionId,
         id: u64,
-        v: &J,
+        mut v: J,
         dry_run: bool,
     ) -> Vec<String> {
         let fail = |e: ApiError| vec![frame(id, Err(e))];
@@ -371,7 +541,7 @@ impl Admin {
                 "an import restores network keys: the hub needs an API token (hub/token/rotate)",
             ));
         }
-        let more = match flag(v, "more", false) {
+        let more = match flag(&v, "more", false) {
             Ok(m) => m,
             Err(e) => return fail(e),
         };
@@ -382,21 +552,25 @@ impl Admin {
                 "another session is staging an import (it ends with its last request, when that session closes, or after 10 minutes)",
             ));
         }
-        let first = field(v, "document");
-        if let Some(doc) = first {
+        let mut first = v.get_mut("document").map(J::take).filter(|d| !d.is_null());
+        if let Some(doc) = &mut first {
             self.import_stage = None;
-            match self.new_stage(&ctx, sid, v, doc, dry_run) {
+            match self.new_stage(&ctx, sid, &v, doc, dry_run) {
                 Ok(s) => self.import_stage = Some(Box::new(s)),
                 Err(e) => return fail(e),
             }
+            if let Some(network) = doc.get_mut("network") {
+                *network = J::Null;
+            }
         }
+        let free = self.import_heap_free();
         let Some(stage) = self.import_stage.as_mut().filter(|s| s.dry_run == dry_run) else {
             return fail(bad(
                 "no import staged in this session: send the document first",
             ));
         };
         stage.at = Instant::now();
-        if let Some(free) = self.platform.as_ref().and_then(|p| p.data_heap_free().or_else(|| p.heap().map(|h| h.0)))
+        if let Some(free) = free
             && free < STAGE_HEAP_RESERVE
         {
             self.import_stage = None;
@@ -410,9 +584,11 @@ impl Admin {
         }
         // The document's arrays, then the request's own (`network_devices`,
         // `devices`, `groups`): the first request may carry either.
+        let started = first.is_some();
+        let told = dry_run || more;
         let mut rows = Vec::new();
-        for part in first.into_iter().chain(Some(v)) {
-            match stage.batch(part, ctx.preview) {
+        for mut part in first.into_iter().chain(Some(v)) {
+            match stage.batch(&mut part, ctx.preview, told, free) {
                 Ok(r) => rows.extend(r),
                 Err(e) => {
                     self.import_stage = None;
@@ -425,7 +601,7 @@ impl Admin {
         let same = same_network(ctx.status, t.as_ref(), owned, &stage.restore);
         if more {
             let mut r = json!({"staged_devices": stage.ieees.len(), "devices": rows});
-            if first.is_some() {
+            if started {
                 r["network"] = stage.network_json(ctx.status, same, may_restore);
             }
             return vec![frame(id, Ok(r))];
@@ -440,7 +616,7 @@ impl Admin {
         if dry_run {
             self.import_preview(ctx, sid, id, *stage, rows, same, may_restore)
         } else {
-            self.import_apply(ctx, sid, id, *stage, rows, same, may_restore)
+            self.import_apply(ctx, sid, id, *stage, same, may_restore)
         }
     }
 
@@ -472,17 +648,18 @@ impl Admin {
         let restore = ocb::to_restore(network, encoder, policy)
             .map_err(|e| ApiError::new("invalid_value", format!("network: {e}")))?;
         let mut addresses = Vec::new();
-        let nd = network.get("devices").cloned().unwrap_or(J::Null);
-        migrate::ocb_addresses(&nd, &mut addresses);
+        let nd = network.get("devices").unwrap_or(&J::Null);
+        migrate::ocb_addresses(nd, &mut addresses);
         Ok(Stage {
             sid,
             dry_run,
             header,
             facts: migrate::network_facts(network),
-            link_keys: migrate::link_keys(&nd),
+            link_keys: migrate::link_keys(nd),
             addresses,
             restore,
             devices: Vec::new(),
+            needs: Needs::default(),
             bytes: 0,
             ieees: Vec::new(),
             groups: Vec::new(),
@@ -560,7 +737,6 @@ impl Admin {
         sid: SessionId,
         id: u64,
         st: Stage,
-        rows: Vec<J>,
         same: bool,
         may_restore: bool,
     ) -> Vec<String> {
@@ -616,6 +792,63 @@ impl Admin {
                 return fail(ApiError::new("registry_read_only", hint));
             }
         }
+        // Before the radio leaves its network: a hub that runs out of memory,
+        // devices or store later is left on the imported one without them.
+        let known = (ctx.known)();
+        // Records of another network, which would load with the import: what
+        // they take is not known before.
+        let hidden = ctx.records.hidden_devices().len();
+        if ctx.max_devices.is_some() && hidden > 0 {
+            return fail(ApiError::new(
+                "registry_read_only",
+                format!(
+                    "the device registry holds {hidden} devices of another network, and this hub (no PSRAM) cannot tell whether they fit next to the imported ones: \
+                     nothing was changed; clear them first (network/registry/clear), then import again"
+                ),
+            ));
+        }
+        let mut p = st.needs.projected(&known, hidden, st.groups.len(), !same);
+        for g in &st.groups {
+            p.records += g.to_string().len() + RECORD_OVERHEAD;
+        }
+        if !same && s.network_state == NetState::Up && !st.opts.skip_backup {
+            p.records += BACKUP_RECORD + BACKUP_RECORD_DEVICE * known.len();
+        }
+        let devices = ctx.live + p.new;
+        if let Some(max) = ctx.max_devices.filter(|m| devices > *m) {
+            return fail(ApiError::new(
+                "device_limit",
+                format!(
+                    "the hub holds {max} devices at most (no PSRAM), with this import it would have {devices}: nothing was changed; \
+                     remove devices first (network/registry/clear: all of them) or import fewer{}",
+                    if st.opts.remove_missing { " (remove_missing removes only once every device is in)" } else { "" }
+                ),
+            ));
+        }
+        let store = ctx.records.stats();
+        let room = store.capacity_bytes.saturating_sub(store.used_bytes) as usize;
+        if store.unavailable.is_none() && p.records > room {
+            return fail(ApiError::new(
+                "store_full",
+                format!(
+                    "the host store has {} KB left, these devices need about {} KB: nothing was changed; import fewer devices",
+                    room / 1024,
+                    p.records.div_ceil(1024)
+                ),
+            ));
+        }
+        if let Some(free) = self.import_heap_free()
+            && free < p.heap
+        {
+            return fail(ApiError::new(
+                "busy",
+                format!(
+                    "low memory ({} KB free, these devices need about {} KB): nothing was changed; close other clients and import again, or import fewer devices",
+                    free / 1024,
+                    p.heap / 1024
+                ),
+            ));
+        }
         let hold = self.import_hold.clone();
         if hold.swap(true, Ordering::SeqCst) {
             return fail(ApiError::new("busy", "an import is being applied"));
@@ -626,7 +859,6 @@ impl Admin {
             .caps
             .as_ref()
             .is_some_and(|c| c.ownership == OwnershipModel::NcpNv);
-        let known = (ctx.known)();
         let source = self.source.clone();
         let now_s = ctx.now_s;
         let Stage {
@@ -646,13 +878,13 @@ impl Admin {
             nwk_margin,
             aps_margin,
         };
-        drop(rows);
         info!(
-            "admin: import from {} ({}): {} devices, {} groups, network {}",
+            "admin: import from {} ({}): {} devices, {} groups, about {} KB, network {}",
             header.kind,
             header.name,
             devices.len(),
             groups.len(),
+            p.heap / 1024,
             if same { "running" } else { "restored" }
         );
         let started = self.spawn("import", ctx.out.clone(), sid, id, move |out| {
@@ -685,15 +917,8 @@ impl Admin {
                 }
                 // The devices go in once their records can be stored (the
                 // backend's report of the restored network re-tags them).
-                let t0 = Instant::now();
-                while !registry_writable(&*records) {
-                    if t0.elapsed() >= REGISTRY_WAIT {
-                        let e = ApiError::new("registry_read_only", format!(
-                            "the network was restored, but the device registry ({}) did not become writable: no device was imported; import again (the restore is not repeated)",
-                            records.registry().as_str()));
-                        return failed_with_backup(id, e, previous.as_ref());
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
+                if let Err(e) = wait_writable(&*records, "no device was imported; import again (the restore is not repeated)") {
+                    return failed_with_backup(id, e, previous.as_ref());
                 }
             }
             // Binds and the IAS CIE address name the coordinator the devices

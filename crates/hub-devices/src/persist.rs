@@ -445,6 +445,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.devices.len()
             ));
         }
+        self.touch(&s.id);
         let mut d = Device::new(s.id.clone(), s.kind.clone(), now);
         let mut zones_before = Vec::new();
         let old = self.devices.get_mut(&s.id);
@@ -604,6 +605,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                     e.cold.user_enabled = o.enabled;
                 }
             }
+            // Most devices have none of what it holds.
+            d.cold.tidy();
         }
         if is_zigbee && !interviewed {
             let _ = self.reinterview(&id, now);

@@ -18,6 +18,11 @@ impl Records for Hub {
         Hub::registry(self)
     }
 
+    fn hidden_devices(&self) -> Vec<String> {
+        let closed = hub_ncp::coord::owner::gate(Hub::registry(self)) == hub_store::Gate::Closed;
+        if closed { self.with_store(|s| s.kv_keys(crate::registry::DEV)) } else { Vec::new() }
+    }
+
     fn adopt(&self, _: Report<'_>) -> io::Result<RegistryState> {
         self.registry_adopt()
     }

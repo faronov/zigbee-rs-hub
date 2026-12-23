@@ -276,6 +276,22 @@ impl Registry {
         n
     }
 
+    /// A load made, changed or removed (`gone`) device `id`, or group
+    /// `grp:…`.
+    pub fn touched(&mut self, id: &str, gone: bool, now: Millis) {
+        self.dirty_since.get_or_insert(now);
+        if id.starts_with("grp:") {
+            self.zg_dirty = true;
+        } else if gone {
+            self.dirty.remove(id);
+            self.unsaved.remove(id);
+            self.removed.insert(id.to_string());
+        } else {
+            self.removed.remove(id);
+            self.dirty.insert(id.to_string());
+        }
+    }
+
     /// Notes engine events (before they go to the API).
     pub fn note(&mut self, events: &[HubEvent], now: Millis) {
         for ev in events {
@@ -298,10 +314,7 @@ impl Registry {
                 // Group devices are not stored as devices.
                 HubEvent::DeviceRemoved(id) if id.starts_with("grp:") => continue,
                 HubEvent::DeviceRemoved(id) => {
-                    self.dirty.remove(id);
-                    self.unsaved.remove(id);
-                    self.removed.insert(id.clone());
-                    self.dirty_since.get_or_insert(now);
+                    self.touched(id, true, now);
                     continue;
                 }
                 _ => continue,
@@ -350,6 +363,18 @@ impl Registry {
         self.removed.remove(&id);
         self.dirty.insert(id);
         self.dirty_since.get_or_insert(now);
+    }
+
+    /// Writes device `id`'s record, unless the store holds it. Whether the
+    /// store has it now (the engine's knowledge of it may leave RAM).
+    pub fn store_device<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, id: &str) -> bool {
+        let Some(bytes) = engine.snapshot_device(id).map(|s| encode(&s)) else { return false };
+        let stored = kv::with(kv, |s| self.put(s, &format!("{DEV}{id}"), &bytes));
+        #[cfg(feature = "cold-data")]
+        if stored {
+            engine.record_stored(id);
+        }
+        stored
     }
 
     /// Writes what changed: coalesced event-driven writes, and a sweep of
@@ -404,12 +429,7 @@ impl Registry {
             if engine.record_current(id) {
                 continue;
             }
-            let Some(bytes) = engine.snapshot_device(id).map(|s| encode(&s)) else { continue };
-            if kv::with(kv, |s| self.put(s, &format!("{DEV}{id}"), &bytes)) {
-                #[cfg(feature = "cold-data")]
-                engine.record_stored(id);
-                stored = true;
-            }
+            stored |= self.store_device(kv, engine, id);
         }
         let mut puts: Records = Vec::new();
         // Not of a device made again since (an import right after the one
@@ -497,6 +517,19 @@ impl Registry {
         warn!("registry: {key}: {why}; kept as it is");
         self.bad.insert(key.clone(), why.to_string());
         self.unloaded.insert(key);
+    }
+
+    /// Every network record was deleted (`network/registry/clear`): nothing
+    /// is left to keep, write or delete.
+    pub fn cleared(&mut self) {
+        let hub = |k: &String| kv::scope(k) != Scope::Network;
+        self.unloaded.retain(hub);
+        self.failed.retain(hub);
+        self.bad.retain(|k, _| hub(k));
+        self.released.clear();
+        self.unsaved.clear();
+        self.unsaved_news.clear();
+        self.loaded = true;
     }
 
     /// Stored records kept because they could not be read or decoded, and

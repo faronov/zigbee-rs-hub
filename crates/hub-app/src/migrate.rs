@@ -44,11 +44,16 @@ pub const NWK_MARGIN: u32 = 1 << 20;
 /// APS margin when the backup has a trust center link key counter.
 pub const APS_MARGIN_KNOWN: u32 = 1 << 16;
 
+/// Staged devices, each in a block of its own: freed one by one as they
+/// are applied, and no block for all of them.
+#[allow(clippy::vec_box)]
+pub type Staged = Vec<Box<ImportedDevice>>;
+
 /// An import's devices and groups, handed to the app thread
 /// ([`JobOut::Import`](crate::admin::JobOut::Import)).
 pub struct Batch {
     /// Devices.
-    pub devices: Vec<ImportedDevice>,
+    pub devices: Staged,
     /// Groups in their stored form ([`group`]).
     pub groups: Vec<J>,
     /// [`IMPORT_VERIFY`](hub_devices::hub::import::IMPORT_VERIFY) or

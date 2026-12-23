@@ -95,6 +95,8 @@ struct Counting;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static LIVE: AtomicIsize = AtomicIsize::new(0);
+/// The most of [`LIVE`] since it was last set.
+static PEAK: AtomicIsize = AtomicIsize::new(0);
 /// Live allocations counted (each costs the ESP32's heap a block header).
 static BLOCKS: AtomicIsize = AtomicIsize::new(0);
 /// The live allocations counted, by address: their size.
@@ -148,7 +150,7 @@ fn count(p: *mut u8, size: usize) {
     guarded(|| {
         if hubs() {
             COUNTED.lock().unwrap().get_or_insert_with(HashMap::new).insert(p as usize, size);
-            LIVE.fetch_add(size as isize, Ordering::SeqCst);
+            grown(size);
             BLOCKS.fetch_add(1, Ordering::SeqCst);
             if TRACE.load(Ordering::Relaxed) && size >= 40 {
                 let bt = std::backtrace::Backtrace::force_capture();
@@ -156,6 +158,11 @@ fn count(p: *mut u8, size: usize) {
             }
         }
     });
+}
+
+fn grown(size: usize) {
+    let live = LIVE.fetch_add(size as isize, Ordering::SeqCst) + size as isize;
+    PEAK.fetch_max(live, Ordering::SeqCst);
 }
 
 fn uncount(p: *mut u8) -> bool {
@@ -204,7 +211,7 @@ unsafe impl GlobalAlloc for Counting {
 fn recount(p: *mut u8, size: usize) {
     guarded(|| {
         COUNTED.lock().unwrap().get_or_insert_with(HashMap::new).insert(p as usize, size);
-        LIVE.fetch_add(size as isize, Ordering::SeqCst);
+        grown(size);
         BLOCKS.fetch_add(1, Ordering::SeqCst);
     });
 }
@@ -676,7 +683,51 @@ fn profile(backend: &str) -> Resources {
     Resources { max_devices: Some(usize::from(N)), passive_paths: r.passive_paths.max(room), health_devices: r.health_devices.max(room), ..r }
 }
 
-fn measure(backend: &str) -> Measured {
+/// The simulated radio's end.
+enum Sim {
+    Zrhp(SimNcp, Option<pipe::End>),
+    Znp(hub_znp::sim::Sim, Option<(hub_znp::sim::SimTransport, hub_znp::sim::SimClock)>),
+    Ezsp(hub_ezsp::sim::Sim, Option<(hub_ezsp::sim::SimTransport, hub_ezsp::sim::SimClock)>, hub_coord::NetworkIdentity),
+}
+
+/// The app with the mix running on it, its records written.
+struct Net {
+    app: App,
+    api: Api,
+    sim: Sim,
+    zrhp: Option<Ncp>,
+    stop: Arc<AtomicBool>,
+    pump: Option<thread::JoinHandle<()>>,
+    base: isize,
+    started: isize,
+    started_blocks: isize,
+}
+
+impl Net {
+    /// The radio's pump (not counted) is done.
+    fn still(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(p) = self.pump.take() {
+            p.join().unwrap();
+        }
+    }
+
+    /// The app is stopped, the count ends.
+    fn finish(mut self) {
+        self.still();
+        drop(self.api);
+        assert!(self.app.shutdown());
+        ON.store(false, Ordering::SeqCst);
+        if let Some(ncp) = self.zrhp {
+            ncp.shutdown();
+        }
+        if let Sim::Zrhp(s, _) = self.sim {
+            s.stop();
+        }
+    }
+}
+
+fn mix(backend: &str) -> Net {
     not_counted_thread();
     let r = profile(backend);
     // Flash (`hubdata`, the host store's sectors): not RAM, made before
@@ -705,11 +756,6 @@ fn measure(backend: &str) -> Measured {
         ..AppConfig::default()
     };
     // The simulators, before the count.
-    enum Sim {
-        Zrhp(SimNcp, Option<pipe::End>),
-        Znp(hub_znp::sim::Sim, Option<(hub_znp::sim::SimTransport, hub_znp::sim::SimClock)>),
-        Ezsp(hub_ezsp::sim::Sim, Option<(hub_ezsp::sim::SimTransport, hub_ezsp::sim::SimClock)>, hub_coord::NetworkIdentity),
-    }
     let mut sim = match backend {
         "znp" => {
             let (sim, t, c) = hub_znp::sim::Sim::new(hub_znp::sim::SimConfig::default());
@@ -834,30 +880,184 @@ fn measure(backend: &str) -> Measured {
     // hours.
     assert!(app.retained_flush(T));
     settle(Duration::from_secs(3));
-    let devices = live() - base - started;
-    let blocks = BLOCKS.load(Ordering::SeqCst) - base_blocks - started_blocks;
     let list = api.devices(&app);
     assert_eq!(list.len(), usize::from(N));
     assert!(list.iter().all(from_catalog), "{list:?}");
+    settle(Duration::from_secs(1));
+    Net { app, api, sim, zrhp, stop, pump: Some(p), base, started, started_blocks: base_blocks + started_blocks }
+}
 
-    stop.store(true, Ordering::SeqCst);
-    p.join().unwrap();
-    // The radio's pump (not counted) is done: what the app holds now is
-    // taken apart.
-    let parts = app.retained_breakdown(live, T).expect("breakdown");
+fn measure(backend: &str) -> Measured {
+    let mut net = mix(backend);
+    let started = net.started;
+    let devices = live() - net.base - started;
+    let blocks = BLOCKS.load(Ordering::SeqCst) - net.started_blocks;
+    net.still();
+    // What the app holds now is taken apart.
+    let parts = net.app.retained_breakdown(live, T).expect("breakdown");
     if TRACE.load(Ordering::Relaxed) {
         guarded(left_after_breakdown);
     }
-    drop(api);
-    assert!(app.shutdown());
-    ON.store(false, Ordering::SeqCst);
-    if let Some(ncp) = zrhp {
-        ncp.shutdown();
-    }
-    if let Sim::Zrhp(s, _) = sim {
-        s.stop();
-    }
+    net.finish();
     Measured { started, devices, blocks, parts }
+}
+
+// ---- The import -----------------------------------------------------------------
+
+/// A client that reads everything at once (its frames are not the hub's).
+struct Reads;
+
+impl hub_app::SessionSink for Reads {
+    fn send(&mut self, _: &str) -> bool {
+        true
+    }
+}
+
+/// Device `i` as an import document names it.
+fn entry(i: u16) -> J {
+    let d = device(i);
+    let ep = d.endpoints[0].endpoint;
+    let basic = |a: u16| match d.attrs.get(&(ep, 0, a, None)).map(|v| v.value.clone()) {
+        Some(ZclValue::String(s)) => J::from(s),
+        _ => J::Null,
+    };
+    let router = d.node.logical_type == LogicalType::Router;
+    let endpoints: Vec<J> = d
+        .endpoints
+        .iter()
+        .map(|e| json!({"id": e.endpoint, "profile": e.profile, "device_id": e.device_id, "in": e.in_clusters, "out": e.out_clusters}))
+        .collect();
+    json!({"ieee": format!("{:016x}", d.ieee), "nwk": d.nwk, "name": format!("Device {i}"), "type": if router { "router" } else { "end_device" },
+        "manufacturer": basic(4), "model": basic(5), "power_source": if router { 1 } else { 3 },
+        "node_descriptor": {"logical_type": if router { 1 } else { 2 }, "mac_capabilities": d.node.mac_capabilities,
+            "manufacturer_code": d.node.manufacturer_code, "max_buffer_size": 82, "max_incoming_transfer": 82, "server_mask": 0, "max_outgoing_transfer": 82},
+        "endpoints": endpoints, "interviewed": true})
+}
+
+/// The most heap above what was held before: clearing the mix's records,
+/// and importing `n` of its devices over another network, as the web UI
+/// does (requests of about 5.5 KB) with a second client subscribed; and
+/// what the imported devices keep.
+struct Loaded {
+    clear: isize,
+    import: isize,
+    kept: isize,
+    /// What the hub took it to keep and to need at its peak when it
+    /// admitted it.
+    estimate: (isize, isize),
+}
+
+fn import(backend: &str, entries: &[J]) -> Loaded {
+    let mut net = mix(backend);
+    let sid = net.app.connect(Box::new(Reads)).unwrap();
+    net.app.text(sid, json!({"type": "auth", "token": "secret"}).to_string());
+    net.app.text(sid, json!({"id": 1, "type": "subscribe", "topics": ["devices", "entities", "groups", "network"]}).to_string());
+    settle(Duration::from_secs(1));
+    let before = live();
+    PEAK.store(before, Ordering::SeqCst);
+    let r = net.api.call(&net.app, json!({"type": "network/registry/clear", "confirm": true}));
+    assert_eq!(r["success"], true, "{r}");
+    let _ = net.api.call(&net.app, json!({"type": "network/jobs"}));
+    let clear = PEAK.load(Ordering::SeqCst) - before;
+    let backup = net.api.call(&net.app, json!({"type": "network/backup"}));
+    let mut network = backup["result"].get("backup").unwrap_or(&backup["result"]).clone();
+    assert!(network["network_key"].is_object(), "{backup}");
+    network["extended_pan_id"] = "a1a1a1a1a1a1a1a1".into();
+    network["devices"] = json!([]);
+    drop(backup);
+    settle(Duration::from_secs(2));
+    let empty = live();
+    PEAK.store(empty, Ordering::SeqCst);
+    let doc = json!({"format": "zigbee-rs-hub/import", "version": 1, "source": {"kind": "z2m", "name": "Mix"}, "network": network});
+    let mut requests = vec![json!({"document": doc, "force": true, "confirm": true})];
+    let mut bytes = usize::MAX;
+    let n = entries.len();
+    for e in entries {
+        let len = e.to_string().len();
+        if bytes.saturating_add(len) > 5500 {
+            requests.push(json!({"devices": []}));
+            bytes = 0;
+        }
+        bytes += len;
+        requests.last_mut().unwrap()["devices"].as_array_mut().unwrap().push(e.clone());
+    }
+    let last = requests.len() - 1;
+    let (mut most, mut staged) = (0, 0);
+    for (k, mut b) in requests.into_iter().enumerate() {
+        b["type"] = "network/import".into();
+        if k < last {
+            b["more"] = true.into();
+        }
+        let size = b.to_string().len();
+        PEAK.store(live(), Ordering::SeqCst);
+        let r = net.api.call(&net.app, b);
+        assert_eq!(r["success"], true, "{r}");
+        // Told to its end (a whole device list for a plain sink is larger
+        // than what is measured).
+        let _ = net.api.call(&net.app, json!({"type": "network/jobs"}));
+        let peak = PEAK.load(Ordering::SeqCst) - empty;
+        most = most.max(peak);
+        if k < last {
+            staged = live() - empty;
+        }
+        eprintln!("   request {k} ({size} B): peak {peak} B, then {} B held", live() - empty);
+        if k == last {
+            let got = (r["result"]["devices"]["new"].as_u64(), r["result"]["stored"].as_bool());
+            assert_eq!(got, (Some(n as u64), Some(true)), "{r}");
+        }
+    }
+    assert_eq!(net.api.devices(&net.app).len(), n);
+    let import = most;
+    assert!(net.app.retained_flush(T));
+    settle(Duration::from_secs(1));
+    let kept = live() - empty;
+    net.finish();
+    let (keeps, peak) = *hub_app::admin::ESTIMATED.lock().unwrap();
+    // The staged devices are taken when it is made.
+    let estimate = (keeps as isize, peak as isize + staged);
+    Loaded { clear, import, kept, estimate }
+}
+
+/// Imports of the mix's models (definitions the hub has), of generic
+/// devices of as many models as devices, and of one large device: none
+/// takes more than the estimate the hub admits it by, on a 32-bit hub.
+#[test]
+fn ezsp_import() {
+    let _s = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let n = std::env::var("HUB_IMPORT_N").ok().and_then(|n| n.parse().ok()).unwrap_or(24);
+    let run = |what: &str, entries: Vec<J>| {
+        let m = import("ezsp", &entries);
+        let (keeps, peak) = m.estimate;
+        eprintln!(
+            "== ezsp: {what}, {} devices: peak {} B of {peak} B estimated, kept {} B of {keeps} B; clearing {N} devices: peak {} B",
+            entries.len(), m.import, m.kept, m.clear
+        );
+        if cfg!(target_pointer_width = "32") {
+            assert!(m.import < peak && m.kept < keeps, "{what}: {} of {peak} B, kept {} of {keeps} B", m.import, m.kept);
+            assert!(m.clear < 8 * 1024, "clearing {N} devices: {} B", m.clear);
+        }
+        m
+    };
+    let mix = run("mix", (0..n).map(entry).collect());
+    if cfg!(target_pointer_width = "32") {
+        // With 24 devices. zrh-gw03 has about 110 KB free before its
+        // clients connect; 0.7.4 took 283 KB (190 KB for 14 devices) and
+        // restarted with the network imported and no device.
+        assert!(mix.import < 64 * 1024, "importing {n} devices: {} B", mix.import);
+    }
+    let generic = |i: u16| {
+        let mut e = entry(i);
+        e["model"] = format!("Unknown {i}").into();
+        e
+    };
+    run("generic", (0..n).map(generic).collect());
+    for eps in [16, 64] {
+        let mut e = entry(0);
+        e["model"] = "Unknown".into();
+        let ep = |i: u8| json!({"id": i, "profile": 260, "device_id": 81, "in": [0, 3, 6, 0x0702, 0x0B04], "out": []});
+        e["endpoints"] = (1..=eps).map(ep).collect();
+        run(&format!("{eps} endpoints"), vec![e]);
+    }
 }
 
 /// `HUB_RETAINED_TRACE=1` (host only: wasm has no backtraces): what the

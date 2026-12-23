@@ -120,6 +120,17 @@ pub struct Resources {
     /// Joining opens only with this much internal heap free (`None`:
     /// always): the margin the hub keeps plus one more device.
     pub join_min_free: Option<usize>,
+    /// Internal heap left to the hub when it queues a frame for a WebSocket
+    /// client that has not taken the ones before: with less the client is
+    /// closed, as one over its budget ([`ws_may_wait`]). `None`: the
+    /// budgets alone.
+    pub ws_min_free: Option<usize>,
+    /// Internal heap free for clients to be told more of what was loaded
+    /// together (an import, an adoption): with less the hub waits for the
+    /// network to take what it has, some seconds at most. A device that
+    /// shows new attributes is resolved again with as much. `None`: always,
+    /// and at once.
+    pub load_min_free: Option<usize>,
     /// Images without PSRAM, on a board with Ethernet: the internal heap
     /// the Wi-Fi station needs free to start while Ethernet has no
     /// address (the station connected, a client connecting and the
@@ -173,6 +184,8 @@ impl Resources {
         zrhp_lifecycle_stack: Some(7 * 1024),
         mqtt_min_free: 64 * 1024,
         join_min_free: None,
+        ws_min_free: None,
+        load_min_free: None,
         wifi_fallback_min_free: None,
     };
 
@@ -233,6 +246,12 @@ impl Resources {
         mqtt_min_free: 48 * 1024,
         // A 40 KiB margin plus a device (~14 KB on the ESP32, measured).
         join_min_free: Some(56 * 1024),
+        // One device's definition resolved, or a large reply made.
+        ws_min_free: Some(20 * 1024),
+        // What the network stack takes of a connection that stalls (~12 KB,
+        // measured after the queues were full), above the line before; a
+        // device of ten entities resolved takes 20 KB.
+        load_min_free: Some(32 * 1024),
         // The full Wi-Fi sdkconfig's station (54 KiB, measured) does not
         // fit next to the Ethernet driver: Ethernet only.
         wifi_fallback_min_free: None,
@@ -434,6 +453,18 @@ pub const fn ws_admit(client: WsQueue, all: WsQueue, cost: usize, client_max: us
     }
 }
 
+/// Whether another frame may wait behind those a WebSocket client (`client`)
+/// has not taken, with `free` bytes of internal heap: not below `min_free`
+/// ([`Resources::ws_min_free`]). The budgets of [`ws_admit`] and what the
+/// network stack holds of a stalled connection together exceed what a hub
+/// without PSRAM has left with many devices.
+pub const fn ws_may_wait(client: WsQueue, free: usize, min_free: Option<usize>) -> bool {
+    match min_free {
+        Some(min) => client.queued == 0 || free >= min,
+        None => true,
+    }
+}
+
 /// Devices of the no-PSRAM profile (see [`Resources::max_devices`]): the
 /// RAM its first 16 devices took (~4.05 KB each with their link history, 8
 /// diagnostics frames included) at ~2.57 KB per catalog device with its
@@ -527,6 +558,17 @@ mod tests {
         );
         assert_eq!((r.mqtt_queue_bytes, r.mqtt_devices_bytes, r.diag_frames), (64 * 1024, 256 * 1024, 50));
         assert_eq!((r.app_stack, r.admin_stack, r.mqtt_min_free), (32 * 1024, 12 * 1024, 64 * 1024));
+    }
+
+    /// Low memory closes a client that is behind, never one that is not.
+    #[test]
+    fn frames_do_not_wait_for_a_client_when_memory_is_low() {
+        let min = Resources::NO_PSRAM.ws_min_free;
+        let behind = WsQueue { queued: 300, over: 0 };
+        let low = min.unwrap() - 1;
+        assert!(!ws_may_wait(behind, low, min) && ws_may_wait(behind, low + 1, min));
+        assert!(ws_may_wait(WsQueue::default(), 0, min));
+        assert!(ws_may_wait(behind, 0, Resources::PSRAM.ws_min_free));
     }
 
     #[test]

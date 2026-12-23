@@ -47,7 +47,7 @@ impl Runner {
         } else {
             self.forget_network(now).and_then(|forgotten| {
                 let deleted = self.records.clear(report).map_err(failed)?;
-                self.registry.loaded = true;
+                self.registry.cleared();
                 // Its record went with the others: read again, empty.
                 self.removed = crate::removed::Removed::default();
                 #[cfg(feature = "ota")]
@@ -128,6 +128,7 @@ impl Runner {
     /// devices are in, their last values; then the rules and the OTA
     /// device states. Loaded ones are not read again. How many devices.
     pub(super) fn load_network(&mut self, now: Millis) -> usize {
+        self.engine.begin_load();
         let n = if self.registry.loaded { 0 } else { self.registry.load_network(&*self.records, &mut self.engine, now) };
         // Devices loaded after the start (a restore, an adoption) get the
         // read of their unknown states too, even if it was made before.
@@ -155,10 +156,18 @@ impl Runner {
         if self.registry.loaded && !self.ota.loaded() {
             self.ota.load_devices(&*self.records, &self.engine, now);
         }
-        self.with_automations(|a, w, _| a.prime(w));
+        self.loaded();
         let known: Vec<(u64, u16)> = self.engine.devices().filter_map(|d| Some((d.ieee()?, d.nwk()?))).collect();
         self.engine.transport.nwk.extend(known);
         n
+    }
+
+    /// The engine's load is complete: the groups follow the devices, and
+    /// the state triggers compare with what was loaded, before anybody is
+    /// told of it.
+    pub(super) fn loaded(&mut self) {
+        self.engine.end_load();
+        self.with_automations(|a, w, _| a.prime(w));
     }
 
     /// The stored rules, unless the gate hides them; how many rules.
@@ -179,12 +188,14 @@ impl Runner {
                 return Err(e);
             }
         }
+        self.engine.begin_load();
         self.engine.zg_replace_groups(&[], now);
         self.engine.zg.bindings.clear();
         let devices: Vec<String> = self.engine.devices().map(|d| d.id.clone()).collect();
         for id in &devices {
             self.engine.forget_device(id);
         }
+        self.engine.end_load();
         self.engine.transport.nwk.clear();
         Ok(devices.len())
     }

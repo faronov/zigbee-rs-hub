@@ -6,7 +6,7 @@
 step_retained_heap() {
   need_cmd wasmtime "(v36, the last with WASI threads; ci.yml's WASMTIME_VERSION)"
   export CARGO_TARGET_WASM32_WASIP1_THREADS_RUNNER="wasmtime run -W threads=y -S threads=y --"
-  for b in znp ezsp zrhp; do
+  for b in znp ezsp zrhp ezsp_import; do
     cargo test -p hub-app --no-default-features --features zrhp,znp,ezsp,ota,health-extras,cold-data,mem-bench \
       --test lite_retained --target wasm32-wasip1-threads -- --exact "$b" --nocapture
   done

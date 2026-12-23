@@ -42,6 +42,8 @@ pub struct Known {
     pub end_device: bool,
     /// Node descriptor RxOnWhenIdle.
     pub rx_on: Option<bool>,
+    /// Its entities.
+    pub entities: usize,
 }
 
 /// Scan limits.

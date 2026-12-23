@@ -207,6 +207,8 @@ struct Session {
     authed: bool,
     /// Subscription ID → topics.
     subs: VecMap<u64, VecSet<String>>,
+    /// Those whose snapshot has not begun ([`ApiServer::postpone`]).
+    waiting: VecSet<u64>,
     /// Command ticket → request ID.
     tickets: VecMap<u64, u64>,
 }
@@ -578,11 +580,39 @@ impl ApiServer {
                 ));
             }
             sess.subs.insert(id, topics.iter().cloned().collect());
+            sess.waiting.remove(&id);
         }
         Ok((
             ServerMessage::ok(id, json!({"seq": self.seq})),
             SnapshotStream::new(hub, topics, id, self.seq),
         ))
+    }
+
+    /// The snapshot of subscription `id` of session `s` begins later
+    /// ([`Self::begin`]): it gets no events until then, the snapshot will
+    /// have them.
+    pub fn postpone(&mut self, s: SessionId, id: u64) {
+        if let Some(sess) = self.sessions.get_mut(&s)
+            && sess.subs.contains_key(&id)
+        {
+            sess.waiting.insert(id);
+        }
+    }
+
+    /// The snapshot of a [`postpone`](Self::postpone)d subscription, as of
+    /// now; `None` when it was ended or replaced meanwhile.
+    pub fn begin<T: ZigbeeTransport>(
+        &mut self,
+        hub: &Hub<T>,
+        s: SessionId,
+        id: u64,
+    ) -> Option<SnapshotStream> {
+        let sess = self.sessions.get_mut(&s)?;
+        if !sess.waiting.remove(&id) {
+            return None;
+        }
+        let topics: Vec<String> = sess.subs.get(&id)?.iter().cloned().collect();
+        Some(SnapshotStream::new(hub, &topics, id, self.seq))
     }
 
     fn request<T: ZigbeeTransport>(
@@ -594,10 +624,10 @@ impl ApiServer {
     ) -> Vec<ServerMessage> {
         let id = env.id;
         if let Request::Unsubscribe { subscription } = env.request {
-            let found = self
-                .sessions
-                .get_mut(&s)
-                .is_some_and(|x| x.subs.remove(&subscription).is_some());
+            let found = self.sessions.get_mut(&s).is_some_and(|x| {
+                x.waiting.remove(&subscription);
+                x.subs.remove(&subscription).is_some()
+            });
             return vec![if found {
                 ServerMessage::ok(id, J::Null)
             } else {
@@ -783,7 +813,7 @@ impl ApiServer {
                     d.disabled = x;
                 }
                 let r = hub.device_record(&hub.devices[&id]);
-                hub.events.push(HubEvent::DeviceUpdated(id));
+                hub.emit(HubEvent::DeviceUpdated(id));
                 r
             }
             R::DevicesRemove {
@@ -1284,6 +1314,23 @@ impl ApiServer {
         hub: &mut Hub<T>,
         events: Vec<HubEvent>,
     ) -> Vec<(SessionId, String)> {
+        let mut out = Vec::new();
+        self.pump_to(hub, events, &mut |sid, frame| {
+            out.push((sid, frame));
+            true
+        });
+        out
+    }
+
+    /// [`pump_events`](Self::pump_events), each frame given to `send` as it
+    /// is made (no two at once in memory). `false`: the session takes no
+    /// more, no further frame is made for it; those sessions.
+    pub fn pump_to<T: ZigbeeTransport>(
+        &mut self,
+        hub: &mut Hub<T>,
+        events: Vec<HubEvent>,
+        send: &mut dyn FnMut(SessionId, String) -> bool,
+    ) -> Vec<SessionId> {
         #[cfg(feature = "advanced")]
         {
             // Frames are tapped only while someone listens.
@@ -1292,7 +1339,10 @@ impl ApiServer {
                 .values()
                 .any(|s| s.subs.values().any(|t| t.contains("frames")));
         }
-        let mut out = Vec::new();
+        let mut out = Outlet {
+            send,
+            refused: Vec::new(),
+        };
         for ev in events {
             let ev = match ev {
                 HubEvent::CommandResult { ticket, result } => {
@@ -1311,14 +1361,14 @@ impl ApiServer {
                 ev => ev,
             };
             let (topic, body) = match ev {
-                HubEvent::DeviceAdded(id) => (
-                    "devices",
-                    json!({"topic": "device_added", "device": hub.device(&id).map(|d| hub.device_record(d)).or_else(|| hub.zg_device_record(&id))}),
-                ),
-                HubEvent::DeviceUpdated(id) => (
-                    "devices",
-                    json!({"topic": "device_updated", "device": hub.device(&id).map(|d| hub.device_record(d)).or_else(|| hub.zg_device_record(&id))}),
-                ),
+                HubEvent::DeviceAdded(id) => {
+                    let Some(r) = told(hub, &id) else { continue };
+                    ("devices", json!({"topic": "device_added", "device": r}))
+                }
+                HubEvent::DeviceUpdated(id) => {
+                    let Some(r) = told(hub, &id) else { continue };
+                    ("devices", json!({"topic": "device_updated", "device": r}))
+                }
                 HubEvent::DeviceRemoved(id) => {
                     ("devices", json!({"topic": "device_removed", "id": id}))
                 }
@@ -1335,20 +1385,25 @@ impl ApiServer {
                     "devices",
                     json!({"topic": "resolution_changed", "device": device, "added": added, "orphaned": orphaned, "removed": removed, "layers": hub.device(&device).map(|d| d.resolution.layers.clone())}),
                 ),
-                HubEvent::EntityAdded(uid) => (
-                    "entities",
-                    json!({"topic": "entity_added", "entity": hub.entity(&uid).map(|(d, e)| e.record(&d.id)).or_else(|| hub.zg_entity_record(&uid))}),
-                ),
-                HubEvent::EntityUpdated(uid) => (
-                    "entities",
-                    json!({"topic": "entity_updated", "entity": hub.entity(&uid).map(|(d, e)| e.record(&d.id)).or_else(|| hub.zg_entity_record(&uid))}),
-                ),
+                HubEvent::EntityAdded(uid) => {
+                    let Some(r) = told_entity(hub, &uid) else {
+                        continue;
+                    };
+                    ("entities", json!({"topic": "entity_added", "entity": r}))
+                }
+                HubEvent::EntityUpdated(uid) => {
+                    let Some(r) = told_entity(hub, &uid) else {
+                        continue;
+                    };
+                    ("entities", json!({"topic": "entity_updated", "entity": r}))
+                }
                 HubEvent::EntityRemoved(uid) => {
                     ("entities", json!({"topic": "entity_removed", "uid": uid}))
                 }
                 HubEvent::EntityState(mut s) => {
                     if let Some(o) = s.as_object_mut() {
                         o.remove("pushed");
+                        o.remove("seen");
                     }
                     s["topic"] = "entity_state".into();
                     ("entities", s)
@@ -1362,6 +1417,7 @@ impl ApiServer {
                     event_type,
                     attributes,
                     time,
+                    ..
                 } => (
                     "events",
                     json!({"topic": "entity_event", "uid": uid, "event_type": event_type, "attributes": attributes, "time": time}),
@@ -1381,7 +1437,7 @@ impl ApiServer {
                 }
                 HubEvent::App { topic, body } => (topic, body),
                 HubEvent::AppText { topic, text } => {
-                    out.extend(self.publish_text(topic, &text));
+                    self.publish_to(topic, &text, &mut out);
                     continue;
                 }
                 HubEvent::Gp { kind, mut body } => {
@@ -1398,26 +1454,21 @@ impl ApiServer {
                 #[cfg(feature = "advanced")]
                 HubEvent::Frame(body) => ("frames", body),
             };
-            out.extend(self.publish(topic, body));
+            self.publish_to(topic, &body.to_string(), &mut out);
         }
-        out
+        out.refused
     }
 
     /// The deferred result of a ticket to the request that started it.
     #[inline(never)]
-    fn deliver(
-        &mut self,
-        ticket: u64,
-        result: Result<J, ApiError>,
-        out: &mut Vec<(SessionId, String)>,
-    ) {
+    fn deliver(&mut self, ticket: u64, result: Result<J, ApiError>, out: &mut Outlet) {
         for (sid, sess) in &mut self.sessions {
             if let Some(rid) = sess.tickets.remove(&ticket) {
                 let m = match result {
                     Ok(r) => ServerMessage::ok(rid, r),
                     Err(e) => ServerMessage::err(rid, e),
                 };
-                out.push((*sid, m.to_text()));
+                out.give(*sid, m.to_text());
                 return;
             }
         }
@@ -1433,10 +1484,25 @@ impl ApiServer {
     /// a `Value` copy per subscriber.
     pub fn publish_text(&mut self, topic: &str, body: &str) -> Vec<(SessionId, String)> {
         let mut out = Vec::new();
+        let mut outlet = Outlet {
+            send: &mut |sid, frame| {
+                out.push((sid, frame));
+                true
+            },
+            refused: Vec::new(),
+        };
+        self.publish_to(topic, body, &mut outlet);
+        out
+    }
+
+    fn publish_to(&mut self, topic: &str, body: &str, out: &mut Outlet) {
         self.seq += 1;
         for (sid, sess) in &self.sessions {
             for (sub, topics) in &sess.subs {
-                if topics.contains(topic) {
+                if topics.contains(topic)
+                    && !sess.waiting.contains(sub)
+                    && !out.refused.contains(sid)
+                {
                     let mut t = String::with_capacity(body.len() + 48);
                     t.push_str("{\"type\":\"event\",\"id\":");
                     t.push_str(&sub.to_string());
@@ -1445,11 +1511,41 @@ impl ApiServer {
                     t.push_str(",\"event\":");
                     t.push_str(body);
                     t.push('}');
-                    out.push((*sid, t));
+                    out.give(*sid, t);
                 }
             }
         }
-        out
+    }
+}
+
+/// Where [`ApiServer::pump_to`]'s frames go.
+struct Outlet<'a> {
+    send: &'a mut dyn FnMut(SessionId, String) -> bool,
+    refused: Vec<SessionId>,
+}
+
+impl Outlet<'_> {
+    fn give(&mut self, sid: SessionId, frame: String) {
+        if !self.refused.contains(&sid) && !(self.send)(sid, frame) {
+            self.refused.push(sid);
+        }
+    }
+}
+
+/// The record an event about device (or group device) `id` carries; `None`
+/// once it is gone: `device_removed` follows.
+fn told<T: ZigbeeTransport>(hub: &Hub<T>, id: &str) -> Option<J> {
+    match hub.device(id) {
+        Some(d) => Some(hub.device_record(d)),
+        None => hub.zg_device_record(id),
+    }
+}
+
+/// The same for an entity.
+fn told_entity<T: ZigbeeTransport>(hub: &Hub<T>, uid: &str) -> Option<J> {
+    match hub.entity(uid) {
+        Some((d, e)) => Some(e.record(&d.id)),
+        None => hub.zg_entity_record(uid),
     }
 }
 
@@ -1501,12 +1597,12 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub(crate) fn remove_device_entry(&mut self, id: &str) {
         if let Some(d) = self.devices.remove(id) {
             for e in &d.entities {
-                self.events.push(HubEvent::EntityRemoved(e.uid(&d.id)));
+                self.emit(HubEvent::EntityRemoved(e.uid(&d.id)));
             }
             self.notes.remove(id);
             self.defs.purge();
             self.purge_schemas();
-            self.events.push(HubEvent::DeviceRemoved(id.to_string()));
+            self.emit(HubEvent::DeviceRemoved(id.to_string()));
         }
     }
 }

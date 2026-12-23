@@ -215,7 +215,9 @@ Unique link keys per backend:
    hub does not import the NCP's own device tables (that would interview
    every device); afterwards they add nothing. An app thread that does not
    take them in 2 minutes ends the job with `timeout`; running the import
-   again finishes it.
+   again finishes it. `remove_missing` acts last, and only when every
+   device of the document is in the hub and stored: with one that failed
+   or was not stored, `removed` is 0.
 
 Nothing is sent to an imported device at import. The hub endpoint joins
 the groups its configure needs at once (device-support 5.3: an IKEA
@@ -245,10 +247,18 @@ A device then shows `interview: complete`.
 network skips the restore (`network.action: "same"`) and changes no
 device the hub verified (`keep`; a missing name is taken); an imported
 device not verified yet is replaced with the user's settings kept. A run
-that stopped after the restore (power cut, lost session) is finished by
-running it again; a hub that restarted meanwhile may have interviewed
-some devices from the NCP's tables: those are kept. A restart while a
-device is configured again verifies it again on its next contact.
+that stopped once the restore was complete, while the devices went in
+(each is stored as it does), is finished by running it again; a hub that
+restarted meanwhile may have interviewed some devices from the NCP's
+tables: those are kept. A hub without PSRAM that answers `busy` to the
+repeat has too little memory left beside the devices of the first run:
+close other clients, or clear the registry (the radio keeps its network)
+and import again. Not so a power cut during the radio's own restore
+(step 3): the next run may find the imported network's identity on the
+radio and skip the restore although link keys or children are missing.
+Restore the network explicitly then (`network/restore`, the document's
+`network` part), and import again. A restart while a device is configured
+again verifies it again on its next contact.
 
 ## The import document (`zigbee-rs-hub/import` v1)
 
@@ -313,12 +323,19 @@ batches too (the hub takes 16 KiB frames).
 Errors: `unauthorized` (no API token), `network_required`,
 `invalid_value` (not the format, a bad network part, "set force"),
 `registry_read_only` ("set confirm"; over the running network: the
-registry is not this network's, adopt or clear it; after a restore: it did
+registry is not this network's, adopt or clear it; on a hub without PSRAM
+also while the registry holds another network's devices, which would load with the import: clear it first; after a restore: it did
 not become writable), `unsupported` (no restore on this NCP), `too_large`
 (more than 500 devices, 256 groups, or 384 KiB of staged device and group
 records), `backup_incomplete` (the running network's backup has no key:
 `skip_backup`), `busy` (another job, an import being applied, another
-session's staging, low memory), the backend's restore refusals
+session's staging, low memory; before the radio's network is touched, a
+hub without PSRAM also refuses devices it has no memory for: what they
+need grows with their entities and with the different definitions they
+have), `device_limit` and `store_full` (the hub's devices and the
+document's together exceed the hub's limit, or their records and groups
+the store; nothing was changed, `remove_missing` included: clear the
+registry first to replace the devices), the backend's restore refusals
 (`docs/ezsp-backend.md`), `timeout` (the devices not taken in time: run
 the import again). A failure after the leave answers
 the error with the replaced network's `backup`, as `network/restore`.
