@@ -4,7 +4,7 @@
 //! it, never as days since 1970. A test binary of its own: it sets the
 //! process-wide offset.
 
-use hub_app::automations::{Automations, Clock, World};
+use hub_app::automations::{Automations, Clock, Reply, World};
 use hub_devices::device::set_wall_offset;
 use hub_devices::hub::{ApiError, HubEvent};
 use serde_json::{Value as J, json};
@@ -29,7 +29,10 @@ impl World for W {
 }
 
 fn req(a: &mut Automations, w: &mut W, clk: &Clock, kind: &str, v: J) -> J {
-    a.request(kind, &v, w, clk).unwrap().unwrap()
+    match a.request(1, kind, &v, w, clk).unwrap().unwrap() {
+        Reply::Json(v) => v,
+        Reply::Stream(mut l) => std::iter::from_fn(|| l.next_piece(a, clk, 1000)).map(|p| p.0).collect::<String>().parse::<J>().unwrap()["result"].take(),
+    }
 }
 
 fn press() -> HubEvent {

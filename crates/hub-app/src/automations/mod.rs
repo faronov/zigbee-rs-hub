@@ -17,6 +17,7 @@
 //! ([`Clock::wall_s`] is `None`); delays use the monotonic clock.
 
 pub mod cron;
+pub mod list;
 pub mod rule;
 
 use std::collections::VecDeque;
@@ -159,6 +160,14 @@ struct Deferred {
     chain: Vec<String>,
     check: bool,
     manual: bool,
+}
+
+/// A request's result.
+#[derive(Debug)]
+pub enum Reply {
+    Json(J),
+    /// The whole result frame, made as the client takes it.
+    Stream(list::ListStream),
 }
 
 /// The automations of a hub (see the module docs).
@@ -917,7 +926,7 @@ impl Automations {
             r.set_enabled(on);
             self.mark(id);
             let v = self.view(id, clk);
-            self.events.push(json!({"topic": "automation_updated", "automation": v}));
+            self.changed("automation_updated", v);
         }
         if !on {
             self.cancel(id, keep);
@@ -928,15 +937,29 @@ impl Automations {
     fn view(&self, id: &str, clk: &Clock) -> J {
         let Some(r) = self.rules.get(id) else { return J::Null };
         let mut v = r.json();
-        let rt = self.rt.get(id);
-        v["running"] = self.runs.iter().any(|x| x.rule == id).into();
-        v["runs"] = rt.map_or(0, |x| x.runs).into();
-        v["last_run"] = rt.and_then(|x| x.last).map_or(J::Null, |(t, _)| ts(t).into());
-        v["last_result"] = rt.and_then(|x| x.last).map_or(J::Null, |(_, r)| r.into());
-        if r.scheduled() && clk.wall_s.is_none() {
-            v["suspended"] = "time not synchronised: schedules wait for the clock".into();
-        }
+        self.runtime(r, clk, &mut |k, x| v[k] = x);
         v
+    }
+
+    /// What a rule's view says besides the rule.
+    fn runtime(&self, r: &Rule, clk: &Clock, put: &mut dyn FnMut(&'static str, J)) {
+        let rt = self.rt.get(&r.id);
+        let last = rt.and_then(|x| x.last);
+        put("running", self.runs.iter().any(|x| x.rule == r.id).into());
+        put("runs", rt.map_or(0, |x| x.runs).into());
+        put("last_run", last.map_or(J::Null, |(t, _)| ts(t).into()));
+        put("last_result", last.map_or(J::Null, |(_, r)| r.into()));
+        if r.scheduled() && clk.wall_s.is_none() {
+            put("suspended", "time not synchronised: schedules wait for the clock".into());
+        }
+    }
+
+    /// Event `topic` with a rule's view, which moves into it (`json!` would
+    /// copy it).
+    fn changed(&mut self, topic: &str, view: J) {
+        let mut e = json!({"topic": topic});
+        e["automation"] = view;
+        self.events.push(e);
     }
 
     fn fresh_id(&self) -> String {
@@ -944,24 +967,26 @@ impl Automations {
         format!("r{}", n + 1)
     }
 
-    /// `automations/*` requests (`None`: not one of them).
-    pub fn request(&mut self, kind: &str, v: &J, w: &mut dyn World, clk: &Clock) -> Option<Result<J, ApiError>> {
-        let kind = kind.strip_prefix("automations/")?;
-        Some(self.dispatch(kind, v, w, clk))
+    /// `automations/*` requests (`None`: not one of them); `id`: the
+    /// request's.
+    pub fn request(&mut self, id: u64, kind: &str, v: &J, w: &mut dyn World, clk: &Clock) -> Option<Result<Reply, ApiError>> {
+        Some(match kind.strip_prefix("automations/")? {
+            "list" => Ok(Reply::Stream(list::ListStream::rules(self, id, clk))),
+            "traces" => {
+                let rule = v.get("automation").and_then(J::as_str);
+                let limit = v.get("limit").and_then(J::as_u64).unwrap_or(MAX_TRACES as u64) as usize;
+                Ok(Reply::Stream(list::ListStream::traces(self, id, rule, limit)))
+            }
+            kind => self.dispatch(id, kind, v, w, clk),
+        })
     }
 
-    fn dispatch(&mut self, kind: &str, v: &J, w: &mut dyn World, clk: &Clock) -> Result<J, ApiError> {
+    fn dispatch(&mut self, req: u64, kind: &str, v: &J, w: &mut dyn World, clk: &Clock) -> Result<Reply, ApiError> {
         let missing = |id: &str| ApiError::new("not_found", format!("no automation {id}"));
-        Ok(match kind {
-            "list" => json!({
-                "time_synced": clk.wall_s.is_some(),
-                "local_time": clk.local().map(|t| t.text()),
-                "rules": self.rules.keys().map(|k| self.view(k, clk)).collect::<Vec<_>>(),
-            }),
+        Ok(Reply::Json(match kind {
             "get" => {
                 let id = param(v, "automation")?;
-                self.rules.get(id).ok_or_else(|| missing(id))?;
-                self.view(id, clk)
+                return self.rule_reply(req, id, clk).ok_or_else(|| missing(id));
             }
             "validate" => {
                 let r = v.get("rule").unwrap_or(&J::Null);
@@ -1004,8 +1029,8 @@ impl Automations {
                 self.mark(&id);
                 let out = self.view(&id, clk);
                 let topic = if kind == "create" { "automation_added" } else { "automation_updated" };
-                self.events.push(json!({"topic": topic, "automation": out}));
-                out
+                self.changed(topic, out);
+                return self.rule_reply(req, &id, clk).ok_or_else(|| missing(&id));
             }
             "delete" => {
                 let id = param(v, "automation")?.to_string();
@@ -1022,7 +1047,7 @@ impl Automations {
                 if !self.set_enabled(id, kind == "enable", None, clk) {
                     return Err(missing(id));
                 }
-                self.view(id, clk)
+                return self.rule_reply(req, id, clk).ok_or_else(|| missing(id));
             }
             "run" => {
                 let id = param(v, "automation")?.to_string();
@@ -1032,13 +1057,8 @@ impl Automations {
                 let t = self.traces.iter().rev().find(|t| t.rule == id && (run == 0 || t.run == run)).map_or(J::Null, Trace::json);
                 json!({"run": (run > 0).then_some(run), "trace": t})
             }
-            "traces" => {
-                let id = v.get("automation").and_then(J::as_str);
-                let limit = v.get("limit").and_then(J::as_u64).unwrap_or(MAX_TRACES as u64) as usize;
-                J::Array(self.traces.iter().rev().filter(|t| id.is_none_or(|i| t.rule == i)).take(limit).map(Trace::json).collect())
-            }
             _ => return Err(ApiError::new("invalid_format", format!("unknown request automations/{kind}"))),
-        })
+        }))
     }
 }
 
