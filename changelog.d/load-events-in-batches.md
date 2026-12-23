@@ -39,6 +39,8 @@
   to spare: a stalled Wi-Fi connection could hold more than such a hub has
   left with many devices.
 - **ESP hubs: a client that reads slowly no longer holds up the others**:
-  every message and web request waited while the hub sent it one.
+  every message and web request waited while the hub sent it one. When it
+  stopped reading for 2 s, a message could also be cut short and the next one
+  end up inside it.
 - **A device no longer stays "interviewing" in the web UI** when an import or
   an adoption ends its interview.

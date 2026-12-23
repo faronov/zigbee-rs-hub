@@ -66,6 +66,7 @@ pub mod removed;
 pub mod selfupdate;
 pub mod topology;
 pub mod transport;
+pub mod wsout;
 
 #[cfg(any(test, feature = "examples"))]
 pub use app::builtin_catalog;

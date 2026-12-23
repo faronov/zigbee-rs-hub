@@ -1403,6 +1403,7 @@ impl ApiServer {
                 HubEvent::EntityState(mut s) => {
                     if let Some(o) = s.as_object_mut() {
                         o.remove("pushed");
+                        o.remove("seen");
                     }
                     s["topic"] = "entity_state".into();
                     ("entities", s)
@@ -1416,6 +1417,7 @@ impl ApiServer {
                     event_type,
                     attributes,
                     time,
+                    ..
                 } => (
                     "events",
                     json!({"topic": "entity_event", "uid": uid, "event_type": event_type, "attributes": attributes, "time": time}),

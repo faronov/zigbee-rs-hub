@@ -263,6 +263,41 @@ impl<T: ZigbeeTransport> Hub<T> {
         out
     }
 
+    /// What devices did since a load began and nobody was shown yet, for
+    /// the automations, which cannot wait for the clients: every state and
+    /// event of an entity, also those that clients are told only the
+    /// outcome of. They come again in [`Self::loaded_events`] or
+    /// [`Self::drain_events`], if at all, marked as seen.
+    pub fn live_events(&mut self) -> Vec<HubEvent> {
+        let later = std::mem::take(&mut self.live);
+        // What was queued before the load comes first.
+        let before = self.load.as_ref().map_or(0, |l| l.before);
+        let mut events = std::mem::take(&mut self.events);
+        for e in events.iter_mut().take(before) {
+            self.show(e);
+        }
+        self.events = events;
+        self.live.extend(later);
+        std::mem::take(&mut self.live)
+    }
+
+    /// `e` is shown with [`Self::live_events`], unless it was.
+    pub(super) fn show(&mut self, e: &mut HubEvent) {
+        match e {
+            HubEvent::EntityState(s) if s["seen"].is_null() => {
+                self.live.push(HubEvent::EntityState(s.clone()));
+                s["seen"] = true.into();
+            }
+            HubEvent::EntityEvent { seen: false, .. } => {
+                self.live.push(e.clone());
+                if let HubEvent::EntityEvent { seen, .. } = e {
+                    *seen = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// A load is not told to its end ([`Self::loaded_events`]).
     pub fn load_pending(&self) -> bool {
         self.load.is_some()
@@ -290,7 +325,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         while i < self.events.len() {
             if subject(&self.events[i]) == Some(id) {
                 ahead += usize::from(i + queued.len() < first);
-                queued.push(self.events.remove(i));
+                let mut e = self.events.remove(i);
+                self.show(&mut e);
+                queued.push(e);
             } else {
                 i += 1;
             }

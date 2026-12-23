@@ -345,15 +345,17 @@ impl Automations {
         self.runs.iter().filter_map(|r| r.wake).min()
     }
 
-    /// Engine events: state, event and availability triggers.
+    /// Engine events: state, event and availability triggers. Those seen
+    /// already (`Hub::live_events`) are passed over.
     pub fn observe(&mut self, events: &[HubEvent], w: &mut dyn World, clk: &Clock) {
         if self.rules.is_empty() {
             return;
         }
         for ev in events {
             match ev {
+                HubEvent::EntityState(s) if s["seen"] == true => {}
                 HubEvent::EntityState(s) => self.on_state(s, w, clk),
-                HubEvent::EntityEvent { uid, event_type, attributes, .. } => {
+                HubEvent::EntityEvent { uid, event_type, attributes, seen: false, .. } => {
                     self.on_event(uid, event_type, attributes, w, clk)
                 }
                 HubEvent::DeviceAdded(id) | HubEvent::DeviceUpdated(id) => self.on_device(id, w, clk),

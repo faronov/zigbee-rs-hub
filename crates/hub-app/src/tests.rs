@@ -1093,9 +1093,36 @@ fn a_load_is_told_with_memory_to_spare() {
         assert!(std::time::Instant::now() < end, "{}", known());
         std::thread::sleep(Duration::from_millis(20));
     }
+    let rule = |id: &str, dev: &str, op: &str| json!({"id": id, "triggers": [{"type": "state", "uid": format!("zb:00158d0001a2b3c{dev}:1:switch"), "op": op}], "actions": [{"type": "notify", "message": "x"}]});
+    for (i, id, dev, op) in [(20, "reported", "7", "reported"), (21, "changed", "7", "changed"), (23, "known", "4", "reported")] {
+        ok(&call(&app, sid, &rx, i, json!({"type": "automations/create", "rule": rule(id, dev, op)})));
+    }
+    let runs = || {
+        let l = call(&app, sid, &rx, 22, json!({"type": "automations/list"}));
+        let of = |id: &str| l["result"]["rules"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap()["runs"].as_u64().unwrap();
+        (of("reported"), of("changed"), of("known"))
+    };
     free(500_000);
     ok(&import(&app, sid, &rx, 2, "a1", list(3), json!({})));
+    // Automations do not wait for the clients: each report of a device not
+    // told of yet, the repeated one and the way there and back; and one of
+    // a device they know.
+    for (i, (dev, on)) in [(3, 1u8), (3, 1), (3, 0), (3, 1), (0, 1)].into_iter().enumerate() {
+        let mut ind = ind.clone();
+        (ind.src_nwk, ind.last_hop_nwk, ind.src_ieee) = (0x2000 + dev, 0x2000 + dev, Ieee::from_u64(DEV + u64::from(dev)));
+        ind.aps_counter = 10 + i as u8;
+        let asdu = [0x18, 0x10 + i as u8, 0x0A, 0, 0, 0x10, on];
+        ind.asdu = zigbee_zrhp::codec::Bytes16(&asdu);
+        r.sim.inject_event(ids::EVT_APS_DATA_INDICATION, hub_ncp::driver::encode_body(&ind).unwrap());
+    }
+    let begun = std::time::Instant::now();
+    while runs() != (4, 2, 1) {
+        assert!(begun.elapsed() < Duration::from_secs(3), "{:?}", runs());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(app.status().telling && added(0) == 0);
     assert!(app.wait(T, |s| !s.telling));
+    assert_eq!(runs(), (4, 2, 1), "once");
     assert!(closed.load(Ordering::SeqCst) && added(100) == 0);
     ok(&call(&app, sid, &rx, 3, json!({"type": "devices/list"})));
     stop(&app);

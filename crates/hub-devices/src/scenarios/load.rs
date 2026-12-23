@@ -572,6 +572,7 @@ fn devices_told_of_already_go_on_meanwhile() {
         event_type: "press".into(),
         attributes: Default::default(),
         time: 1.0,
+        seen: false,
     };
     for (i, on) in [false, true, false].into_iter().enumerate() {
         let v = TypedValue::new(ZclType::BOOL, crate::zcl::ZclValue::Bool(Some(on)));
@@ -599,6 +600,91 @@ fn devices_told_of_already_go_on_meanwhile() {
         .count();
     n.tell(after);
     assert_eq!((late, n.client.devices.len()), (3, 12));
+}
+
+/// Automations see every report of a device that clients do not know yet:
+/// at once, once, in order, as sent by the device; the clients are told how
+/// it ended.
+#[test]
+fn reports_during_a_load_are_shown_at_once() {
+    let mut n = Net::new(hub_with(&[]));
+    // Queued before the load, of a device it changes.
+    n.hub
+        .import_device(&sources(1)[0], IMPORT_VERIFY, T0)
+        .unwrap();
+    let events = n.hub.drain_events();
+    n.tell(events);
+    let mut sim = Sim::default();
+    sim.devices.push(plug(PLUG, 0x5A01));
+    sim.devices.push(plug(PLUG + 7, 0x5A08));
+    let mut report = |hub: &mut Engine, i: u64, on: bool, t: u64| {
+        let v = TypedValue::new(ZclType::BOOL, crate::zcl::ZclValue::Bool(Some(on)));
+        let f = sim.dev(PLUG + i).report(1, 6, None, &[(0, v)]);
+        hub.on_aps_indication(f, T0 + t * 10_000);
+    };
+    let shown = |hub: &mut Engine, i: u64| {
+        let uid = format!("{}:1:switch", id(i));
+        states(&hub.live_events(), &uid)
+            .iter()
+            .filter(|s| s["pushed"] == true)
+            .map(|s| s["state"] == true)
+            .collect::<Vec<_>>()
+    };
+    let press = |i| HubEvent::EntityEvent {
+        uid: format!("{}:1:switch", id(i)),
+        event_type: "press".into(),
+        attributes: Default::default(),
+        time: 1.0,
+        seen: false,
+    };
+    report(&mut n.hub, 0, true, 1);
+    n.hub.emit(press(0));
+    assert!(n.hub.live_events().is_empty(), "no load: they are drained");
+    n.hub.begin_load();
+    n.hub.touch(&id(0));
+    for d in &sources(8)[1..] {
+        n.hub.import_device(d, IMPORT_VERIFY, T0).unwrap();
+    }
+    n.hub.end_load();
+    let live = n.hub.live_events();
+    let presses = |e: &[HubEvent]| {
+        e.iter()
+            .filter(|e| matches!(e, HubEvent::EntityEvent { .. }))
+            .count()
+    };
+    assert_eq!(states(&live, &format!("{}:1:switch", id(0))).len(), 1);
+    assert_eq!(presses(&live), 1);
+    for (t, on) in [true, true, false, true, false].into_iter().enumerate() {
+        report(&mut n.hub, 7, on, t as u64 + 2);
+        assert_eq!(shown(&mut n.hub, 7), [on]);
+        assert!(shown(&mut n.hub, 7).is_empty());
+    }
+    n.hub.emit(press(7));
+    assert_eq!(n.hub.live_events().len(), 1);
+    // Told: nothing that was shown comes as new.
+    let unseen = |e: &HubEvent| match e {
+        HubEvent::EntityState(s) => s["pushed"] == true && s["seen"] != true,
+        HubEvent::EntityEvent { seen, .. } => !seen,
+        _ => false,
+    };
+    let mut pressed = 0;
+    loop {
+        let mut events = n.hub.loaded_events(4);
+        let last = events.is_empty();
+        if last {
+            events = n.hub.drain_events();
+        }
+        assert!(!events.iter().any(unseen), "{events:?}");
+        pressed += presses(&events);
+        n.tell(events);
+        if last {
+            break;
+        }
+    }
+    assert_eq!(pressed, 2, "clients get them, too");
+    let state = &n.client.states[&format!("{}:1:switch", id(7))];
+    assert_eq!((&state["state"], &state["seen"]), (&json!(false), &J::Null));
+    assert!(n.hub.live_events().is_empty());
 }
 
 /// The devices to store are known at once, whatever was told.

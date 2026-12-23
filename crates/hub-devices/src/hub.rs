@@ -269,7 +269,8 @@ pub enum HubEvent {
     EntityUpdated(String),
     /// `entity_removed`.
     EntityRemoved(String),
-    /// `entity_state` (the state message, 4.5).
+    /// `entity_state` (the state message, 4.5; `seen: true` as
+    /// [`Self::EntityEvent`]'s).
     EntityState(J),
     /// `entity_reporting`: a sleeping device answered a queued readback
     /// (the `entities/reporting` body with `device` and `uid`).
@@ -284,6 +285,8 @@ pub enum HubEvent {
         attributes: Map<String, J>,
         /// Time, s.
         time: f64,
+        /// Automations have it ([`Hub::live_events`]).
+        seen: bool,
     },
     /// Deferred result of `entities/command`.
     CommandResult {
@@ -623,6 +626,8 @@ pub struct Hub<T: ZigbeeTransport> {
     load: Option<Box<load::Load>>,
     /// [`Self::take_touched`].
     touched: crate::vecmap::VecSet<String>,
+    /// [`Self::live_events`].
+    live: Vec<HubEvent>,
     /// To be resolved again ([`HubConfig::resolve_later`]), the first first.
     unresolved: std::collections::VecDeque<String>,
     /// The most events queued at once.
@@ -856,6 +861,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             loading: 0,
             load: None,
             touched: Default::default(),
+            live: Vec::new(),
             unresolved: Default::default(),
             #[cfg(any(test, feature = "sim"))]
             events_peak: 0,
@@ -1155,7 +1161,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.emit(HubEvent::Network(body));
     }
 
-    pub(crate) fn emit(&mut self, e: HubEvent) {
+    pub(crate) fn emit(&mut self, mut e: HubEvent) {
+        if self.load.is_some() && self.loading == 0 && !self.quiet {
+            self.show(&mut e);
+        }
         if !self.quiet && (self.load.is_none() || !self.withheld(&e)) {
             self.events.push(e);
             self.peak(0);

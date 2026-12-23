@@ -1312,6 +1312,11 @@ impl Runner {
         loop {
             self.engine.end_refused();
             self.note_touched(now);
+            // Automations do not wait for the clients.
+            let live = self.engine.live_events();
+            if !live.is_empty() {
+                self.with_automations(|a, w, clk| a.observe(&live, w, clk));
+            }
             let mut events = Vec::new();
             if self.engine.load_pending() {
                 if begun.elapsed() >= LOAD_SLICE || self.behind() {

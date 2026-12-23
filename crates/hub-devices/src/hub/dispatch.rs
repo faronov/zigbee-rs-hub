@@ -597,6 +597,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             event_type,
             attributes: attrs,
             time: ts(now),
+            seen: false,
         });
         self.publish(&uid, true);
     }

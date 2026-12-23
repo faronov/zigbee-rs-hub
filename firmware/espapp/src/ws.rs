@@ -10,28 +10,28 @@
 //! come to our handler, which reads every frame completely and closes the
 //! socket on a protocol error.
 //!
-//! Frames to a client go into one outbox drained by the httpd thread,
-//! without waiting, so a slow client never holds up the app; the httpd
-//! thread also runs the handshakes: a send to a socket number that has been
-//! closed and handed to a new connection meanwhile is dropped there, by the
-//! connection generation. `httpd_queue_work` is called only when the outbox
-//! was idle: every call is a UDP datagram to esp_http_server's loopback
-//! control socket, whose mailbox holds 6 (`CONFIG_LWIP_UDP_RECVMBOX_SIZE`),
-//! so a call per frame lost frames, or failed and dropped sessions, as soon
-//! as a few clients had events queued at once. lwIP drops a datagram to a
-//! full mailbox without an error (ESP-IDF v5.5.5+ counts the mailbox's slots
-//! and fails the call instead), so a drain queued too long ago is queued
-//! again, and a failed call is tried again with the next frame.
-//!
-//! A frame goes only to a socket with room for it: a send waits for the
-//! client, and with it waited the httpd thread, so all clients' frames and
-//! requests, for one that reads slowly. Its frames stay queued meanwhile
-//! (the app asks for the drain again while anything is queued,
-//! [`SessionSink::backlog`]).
+//! Frames to a client go into an outbox ([`hub_app::wsout`]) the httpd
+//! thread empties, so a slow client never holds up the app. Nor does it hold
+//! up the httpd thread, and with it the other clients and the web server:
+//! frames are written past esp_http_server (whose sends wait for the client,
+//! and may report a frame cut short as sent) without waiting, as far as the
+//! socket takes them, and go on there with the next run. The app asks for it
+//! while anything is queued ([`SessionSink::backlog`]). The httpd thread also
+//! runs the handshakes: a frame to a socket number that has been closed and
+//! handed to a new connection meanwhile is dropped, by the connection
+//! generation. `httpd_queue_work` is called only when no run is queued:
+//! every call is a UDP datagram to esp_http_server's loopback control
+//! socket, whose mailbox holds 6 (`CONFIG_LWIP_UDP_RECVMBOX_SIZE`), so a
+//! call per frame lost frames, or failed and dropped sessions, as soon as a
+//! few clients had events queued at once. lwIP drops a datagram to a full
+//! mailbox without an error (ESP-IDF v5.5.5+ counts the mailbox's slots and
+//! fails the call instead), so a run queued too long ago is queued again,
+//! and a failed call is tried again with the next frame.
 //!
 //! What is queued is bounded in bytes, per client and for all clients
 //! ([`Resources`](hub_core::resources::Resources)); a client behind its
-//! budget is closed and subscribes again. A subscription snapshot goes as
+//! budget is closed (what was queued for it is dropped at once) and
+//! subscribes again. A subscription snapshot goes as
 //! the fragments of one message, each made once the earlier ones are sent
 //! (`hub_app::Pieces`).
 //!
@@ -43,25 +43,24 @@
 //! fragmented) close the client (1003) unread; control frames are read
 //! into a stack buffer.
 
-use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::Arc;
+use std::io::ErrorKind;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::http::server::EspHttpServer;
 use esp_idf_svc::sys::{
-    ESP_ERR_INVALID_SIZE, ESP_FAIL, ESP_OK, EspError, IPPROTO_TCP, SO_SNDTIMEO, SOL_SOCKET,
-    TCP_NODELAY, esp, esp_err_t, http_method_HTTP_GET, httpd_handle_t, httpd_queue_work,
-    httpd_register_uri_handler, httpd_req_t, httpd_req_to_sockfd, httpd_sess_trigger_close,
-    httpd_uri_t, httpd_ws_client_info_t_HTTPD_WS_CLIENT_WEBSOCKET, httpd_ws_frame_t,
-    httpd_ws_get_fd_info, httpd_ws_recv_frame, httpd_ws_send_frame, httpd_ws_send_frame_async,
-    httpd_ws_type_t, httpd_ws_type_t_HTTPD_WS_TYPE_BINARY, httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE,
+    ESP_ERR_INVALID_SIZE, ESP_FAIL, ESP_OK, EspError, IPPROTO_TCP, MSG_DONTWAIT, POLLOUT, TCP_NODELAY,
+    esp, esp_err_t, http_method_HTTP_GET, httpd_handle_t, httpd_queue_work, httpd_register_uri_handler,
+    httpd_req_t, httpd_req_to_sockfd, httpd_sess_trigger_close, httpd_uri_t,
+    httpd_ws_client_info_t_HTTPD_WS_CLIENT_WEBSOCKET, httpd_ws_frame_t, httpd_ws_get_fd_info,
+    httpd_ws_recv_frame, httpd_ws_type_t_HTTPD_WS_TYPE_BINARY, httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE,
     httpd_ws_type_t_HTTPD_WS_TYPE_CONTINUE, httpd_ws_type_t_HTTPD_WS_TYPE_PING,
-    httpd_ws_type_t_HTTPD_WS_TYPE_PONG, httpd_ws_type_t_HTTPD_WS_TYPE_TEXT, POLLOUT,
-    lwip_poll, lwip_setsockopt, pollfd, timeval,
+    httpd_ws_type_t_HTTPD_WS_TYPE_PONG, httpd_ws_type_t_HTTPD_WS_TYPE_TEXT, lwip_poll,
+    lwip_send, lwip_setsockopt, pollfd,
 };
+use hub_app::wsout::{Broken, Op, Outbox, Pushed};
 use hub_app::{App, Pieces, SessionSink};
 use hub_vecmap::VecMap;
 use log::{info, warn};
@@ -72,38 +71,24 @@ const MAX_FRAME: usize = hub_core::resources::WS_MAX_FRAME;
 /// Largest control frame payload (RFC 6455 5.5).
 const MAX_CONTROL: usize = 125;
 
-/// Bytes a queued frame costs besides its payload (job, box, header).
-const FRAME_OVERHEAD: usize = 64;
-
 /// Frames one outbox run sends before it yields to the httpd thread's
 /// other work (incoming frames, handshakes); it queues itself again.
 const PUMP_BATCH: usize = 16;
 
-/// A drain queued this long ago without running was lost.
+/// A run queued this long ago without running was lost.
 const PUMP_LOST_MS: u32 = 1000;
 
-/// A client whose socket had no room for this long is closed.
-const STALLED_MS: u32 = 4000;
-
-/// Frames for every client, in order, and whether (since when) a drain is
-/// queued.
-static OUTBOX: Mutex<VecDeque<Box<Job>>> = Mutex::new(VecDeque::new());
+/// Every connection and what it has not taken yet, and whether (since when)
+/// a run is queued.
+static OUTBOX: Mutex<Outbox> = Mutex::new(Outbox::new());
 static PUMP_QUEUED: AtomicBool = AtomicBool::new(false);
 static PUMP_SINCE_MS: AtomicU32 = AtomicU32::new(0);
-/// Bytes queued to all clients.
-static QUEUED_BYTES: AtomicUsize = AtomicUsize::new(0);
-/// Of those, the messages longer than a client's budget
-/// (`hub_core::resources::ws_admit`).
-static OVER_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+static NEXT_GENERATION: AtomicU32 = AtomicU32::new(1);
 
 fn now_ms() -> u32 {
     (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32
 }
-
-/// Socket → generation of the WebSocket connection on it; only the httpd
-/// thread changes it.
-static GENERATIONS: Mutex<VecMap<i32, u32>> = Mutex::new(VecMap::new());
-static NEXT_GENERATION: AtomicU32 = AtomicU32::new(1);
 
 struct Endpoint {
     app: App,
@@ -196,7 +181,7 @@ impl Endpoint {
     /// A completed handshake on `fd`; `link`: it may ask for the API token
     /// with the hub's button ([`may_link`]).
     fn open(&self, hd: httpd_handle_t, fd: i32, link: bool) {
-        // esp_http_server writes a frame's header and payload separately:
+        // A frame's header and payload are written separately:
         // with Nagle the payload waited for the client's delayed ACK.
         let on: i32 = 1;
         unsafe {
@@ -208,24 +193,8 @@ impl Endpoint {
                 size_of::<i32>() as u32,
             )
         };
-        // The httpd thread sends for every client: a full TCP window may
-        // hold it up for 2 s at most (esp-idf-svc sets 5 s), then the
-        // send fails and the connection is closed.
-        let timeout = timeval {
-            tv_sec: 2,
-            tv_usec: 0,
-        };
-        unsafe {
-            lwip_setsockopt(
-                fd,
-                SOL_SOCKET as i32,
-                SO_SNDTIMEO as i32,
-                (&raw const timeout).cast(),
-                size_of::<timeval>() as u32,
-            )
-        };
         let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
-        GENERATIONS.lock().unwrap().insert(fd, generation);
+        OUTBOX.lock().unwrap().open(fd, generation);
         let mut sessions = self.sessions.lock().unwrap();
         // The socket number of a connection that went away silently.
         if let Some(old) = sessions.remove(&fd) {
@@ -235,7 +204,6 @@ impl Endpoint {
             hd: hd as usize,
             fd,
             generation,
-            state: Arc::default(),
             link,
         };
         if let Some(sid) = self.app.connect(Box::new(sink)) {
@@ -245,7 +213,7 @@ impl Endpoint {
     }
 
     fn close(&self, fd: i32) {
-        GENERATIONS.lock().unwrap().remove(&fd);
+        OUTBOX.lock().unwrap().close(fd);
         if let Some(sid) = self.sessions.lock().unwrap().remove(&fd) {
             self.app.disconnect(sid);
         }
@@ -272,12 +240,13 @@ impl Endpoint {
                 }
                 match frame.type_ {
                     httpd_ws_type_t_HTTPD_WS_TYPE_PING => {
-                        reply(req, httpd_ws_type_t_HTTPD_WS_TYPE_PONG, payload)?;
+                        OUTBOX.lock().unwrap().pong(fd, payload);
+                        run(unsafe { (*req).handle });
                     }
                     httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE => {
                         // A browser closing the page; esp_http_server closes
                         // the socket after this handler.
-                        let _ = reply(req, httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE, &mut []);
+                        OUTBOX.lock().unwrap().farewell(fd, &[], &mut write);
                         self.close(fd);
                     }
                     _ => {}
@@ -286,19 +255,19 @@ impl Endpoint {
             }
             httpd_ws_type_t_HTTPD_WS_TYPE_TEXT if frame.final_ => {
                 if frame.len > MAX_FRAME {
-                    return refuse(req, fd, 1009, "message too long");
+                    return refuse(fd, 1009, "message too long");
                 }
                 let Some(sid) = self.sessions.lock().unwrap().get(&fd).copied() else {
-                    return refuse(req, fd, 1011, "no session");
+                    return refuse(fd, 1011, "no session");
                 };
                 // Room first: a client whose requests the app has not taken
                 // yet is closed before its frame takes any memory.
                 let Some(room) = self.app.reserve(sid, frame.len) else {
-                    return refuse(req, fd, 1013, "too many requests waiting");
+                    return refuse(fd, 1013, "too many requests waiting");
                 };
                 let mut payload = Vec::new();
                 if payload.try_reserve_exact(frame.len).is_err() {
-                    return refuse(req, fd, 1013, "out of memory");
+                    return refuse(fd, 1013, "out of memory");
                 }
                 payload.resize(frame.len, 0);
                 if frame.len > 0 {
@@ -314,7 +283,7 @@ impl Endpoint {
             // client is closed instead of their payload read.
             httpd_ws_type_t_HTTPD_WS_TYPE_TEXT
             | httpd_ws_type_t_HTTPD_WS_TYPE_BINARY
-            | httpd_ws_type_t_HTTPD_WS_TYPE_CONTINUE => refuse(req, fd, 1003, "single-frame text messages only"),
+            | httpd_ws_type_t_HTTPD_WS_TYPE_CONTINUE => refuse(fd, 1003, "single-frame text messages only"),
             _ => Err(EspError::from_infallible::<ESP_FAIL>()),
         }
     }
@@ -322,31 +291,34 @@ impl Endpoint {
 
 /// Sends a CLOSE frame with `code` and `reason` (best effort); the error
 /// makes esp_http_server close the socket after the handler.
-fn refuse(req: *mut httpd_req_t, fd: i32, code: u16, reason: &str) -> Result<(), EspError> {
+fn refuse(fd: i32, code: u16, reason: &str) -> Result<(), EspError> {
     warn!("api: socket {fd}: {reason} ({code})");
     let mut payload = [0u8; 64];
     let n = 2 + reason.len().min(payload.len() - 2);
     payload[..2].copy_from_slice(&code.to_be_bytes());
     payload[2..n].copy_from_slice(&reason.as_bytes()[..n - 2]);
-    let _ = reply(req, httpd_ws_type_t_HTTPD_WS_TYPE_CLOSE, &mut payload[..n]);
+    OUTBOX.lock().unwrap().farewell(fd, &payload[..n], &mut write);
     Err(EspError::from_infallible::<ESP_FAIL>())
 }
 
-fn reply(req: *mut httpd_req_t, kind: httpd_ws_type_t, payload: &mut [u8]) -> Result<(), EspError> {
-    let mut frame = httpd_ws_frame_t {
-        type_: kind,
-        final_: true,
-        payload: payload.as_mut_ptr(),
-        len: payload.len(),
-        ..Default::default()
-    };
-    esp!(unsafe { httpd_ws_send_frame(req, &mut frame) })
+/// Writes to a socket what it takes without waiting (the httpd thread). One
+/// with less than two segments of room counts as full: filled up with every
+/// byte the client confirms, it would send many small packets.
+fn write(fd: i32, bytes: &[u8]) -> Result<usize, Broken> {
+    let mut p = pollfd { fd, events: POLLOUT as _, revents: 0 };
+    if unsafe { lwip_poll(&mut p, 1, 0) } == 0 {
+        return Ok(0);
+    }
+    let n = unsafe { lwip_send(fd, bytes.as_ptr().cast(), bytes.len(), MSG_DONTWAIT as _) };
+    usize::try_from(n).or_else(|_| match std::io::Error::last_os_error().kind() {
+        ErrorKind::WouldBlock | ErrorKind::Interrupted => Ok(0),
+        _ => Err(Broken),
+    })
 }
 
-fn is_current(hd: httpd_handle_t, fd: i32, generation: u32) -> bool {
-    GENERATIONS.lock().unwrap().get(&fd) == Some(&generation)
-        && unsafe { httpd_ws_get_fd_info(hd, fd) }
-            == httpd_ws_client_info_t_HTTPD_WS_CLIENT_WEBSOCKET
+/// A socket that closed may be an HTTP connection's by now.
+fn is_websocket(hd: httpd_handle_t, fd: i32) -> bool {
+    unsafe { httpd_ws_get_fd_info(hd, fd) == httpd_ws_client_info_t_HTTPD_WS_CLIENT_WEBSOCKET }
 }
 
 /// One API session's connection.
@@ -355,47 +327,11 @@ struct WsSink {
     hd: usize,
     fd: i32,
     generation: u32,
-    state: Arc<SinkState>,
     /// It may ask for the API token with the hub's button.
     link: bool,
 }
 
-#[derive(Default)]
-struct SinkState {
-    /// A send failed or the client fell behind.
-    dead: AtomicBool,
-    /// Bytes queued to the httpd thread and not sent yet.
-    queued: AtomicUsize,
-    /// Of those, a message longer than the client's budget.
-    over: AtomicUsize,
-    /// Since when its socket has no room for the next frame, ms (0: it has).
-    full_since: AtomicU32,
-}
-
-/// A frame for the httpd thread.
-struct Job {
-    hd: usize,
-    fd: i32,
-    generation: u32,
-    kind: httpd_ws_type_t,
-    /// A fragment of a message; `last` is its final one.
-    fragment: bool,
-    last: bool,
-    /// Longer than the client's budget: counted apart while queued.
-    over: bool,
-    payload: Vec<u8>,
-    state: Arc<SinkState>,
-}
-
-impl Job {
-    /// The payload's block, not its length: a piece made in a buffer of
-    /// the piece size holds all of it.
-    fn cost(&self) -> usize {
-        self.payload.capacity() + FRAME_OVERHEAD
-    }
-}
-
-/// Queues a drain of [`OUTBOX`] on the httpd thread unless one is queued.
+/// Queues a run of [`OUTBOX`] on the httpd thread unless one is queued.
 fn schedule(hd: httpd_handle_t) {
     let now = now_ms();
     let queued = PUMP_QUEUED.swap(true, Ordering::AcqRel);
@@ -403,7 +339,7 @@ fn schedule(hd: httpd_handle_t) {
         return;
     }
     if queued {
-        warn!("api: outbox drain lost, queuing it again");
+        warn!("api: outbox run lost, queuing it again");
     }
     PUMP_SINCE_MS.store(now, Ordering::Release);
     if unsafe { httpd_queue_work(hd, Some(pump), hd.cast()) } != ESP_OK {
@@ -412,88 +348,27 @@ fn schedule(hd: httpd_handle_t) {
     }
 }
 
-/// Drains [`OUTBOX`] on the httpd thread, [`PUMP_BATCH`] frames at a time.
 unsafe extern "C" fn pump(arg: *mut c_void) {
-    for _ in 0..PUMP_BATCH {
-        let job = {
-            let mut out = OUTBOX.lock().unwrap();
-            sendable(&out).and_then(|i| out.remove(i))
-        };
-        match job {
-            Some(job) => run_job(job),
-            None => {
-                PUMP_QUEUED.store(false, Ordering::Release);
-                // A frame queued between the pop and the store.
-                if sendable(&OUTBOX.lock().unwrap()).is_some() {
-                    schedule(arg.cast());
-                }
-                return;
-            }
-        }
-    }
+    // First: a frame queued from here on queues another run.
     PUMP_QUEUED.store(false, Ordering::Release);
-    schedule(arg.cast());
+    run(arg.cast());
 }
 
-/// The first frame that goes out (or is dropped) without waiting; each
-/// client's keep their order. A client that took nothing for
-/// [`STALLED_MS`] is closed.
-fn sendable(out: &VecDeque<Box<Job>>) -> Option<usize> {
-    let mut full = Vec::new();
-    for (i, job) in out.iter().enumerate() {
-        if full.contains(&job.fd) {
-            continue;
+/// Writes up to [`PUMP_BATCH`] frames, on the httpd thread.
+fn run(hd: httpd_handle_t) {
+    let done = OUTBOX.lock().unwrap().pump(now_ms(), PUMP_BATCH, &mut |fd, bytes| {
+        if is_websocket(hd, fd) { write(fd, bytes) } else { Err(Broken) }
+    });
+    for (fd, stalled) in done.close {
+        if stalled {
+            warn!("api: socket {fd} takes nothing, closing");
         }
-        let hd = job.hd as httpd_handle_t;
-        if job.state.dead.load(Ordering::Relaxed) || !is_current(hd, job.fd, job.generation) || has_room(job.fd) {
-            job.state.full_since.store(0, Ordering::Relaxed);
-            return Some(i);
+        if is_websocket(hd, fd) {
+            unsafe { httpd_sess_trigger_close(hd, fd) };
         }
-        let now = now_ms().max(1);
-        let since = job.state.full_since.load(Ordering::Relaxed);
-        if since == 0 {
-            job.state.full_since.store(now, Ordering::Relaxed);
-        } else if now.wrapping_sub(since) > STALLED_MS {
-            warn!("api: socket {} takes nothing, closing", job.fd);
-            job.state.dead.store(true, Ordering::Relaxed);
-            unsafe { httpd_sess_trigger_close(hd, job.fd) };
-            return Some(i);
-        }
-        full.push(job.fd);
     }
-    None
-}
-
-/// A socket in error has "room", too: the send fails.
-fn has_room(fd: i32) -> bool {
-    let mut p = pollfd { fd, events: POLLOUT as _, revents: 0 };
-    unsafe { lwip_poll(&mut p, 1, 0) != 0 }
-}
-
-fn run_job(mut job: Box<Job>) {
-    let hd = job.hd as httpd_handle_t;
-    let current = is_current(hd, job.fd, job.generation);
-    let sent = current && !job.state.dead.load(Ordering::Relaxed) && {
-        let mut frame = httpd_ws_frame_t {
-            type_: job.kind,
-            final_: !job.fragment || job.last,
-            fragmented: job.fragment,
-            payload: job.payload.as_mut_ptr(),
-            len: job.payload.len(),
-            ..Default::default()
-        };
-        let err = unsafe { httpd_ws_send_frame_async(hd, job.fd, &mut frame) };
-        err == ESP_OK
-    };
-    let cost = job.cost();
-    job.state.queued.fetch_sub(cost, Ordering::Relaxed);
-    QUEUED_BYTES.fetch_sub(cost, Ordering::Relaxed);
-    if job.over {
-        job.state.over.fetch_sub(cost, Ordering::Relaxed);
-        OVER_BYTES.fetch_sub(cost, Ordering::Relaxed);
-    }
-    if !sent && !job.state.dead.swap(true, Ordering::Relaxed) && current {
-        unsafe { httpd_sess_trigger_close(hd, job.fd) };
+    if done.more {
+        schedule(hd);
     }
 }
 
@@ -503,77 +378,45 @@ impl WsSink {
     /// other clients). A failed send, or a frame over the client's or the
     /// total byte budget (`hub_core::resources::ws_admit`), ends the
     /// connection; so does a frame behind others while memory is low.
-    fn queue(&self, kind: httpd_ws_type_t, fragment: bool, last: bool, payload: Vec<u8>) -> bool {
+    fn queue(&self, op: Op, fin: bool, payload: Vec<u8>) -> bool {
         if !self.alive() {
             return false;
         }
-        use hub_core::resources::{WsAdmit, WsQueue, ws_admit, ws_may_wait};
-        let r = crate::resources::get();
-        let mut job = Box::new(Job {
-            hd: self.hd,
-            fd: self.fd,
-            generation: self.generation,
-            kind,
-            fragment,
-            last,
-            over: false,
-            payload,
-            state: self.state.clone(),
-        });
-        let cost = job.cost();
-        // Only this (the app) thread adds; the httpd thread only takes away.
-        let load = |q: &AtomicUsize, o: &AtomicUsize| WsQueue { queued: q.load(Ordering::Relaxed), over: o.load(Ordering::Relaxed) };
-        let mine = load(&self.state.queued, &self.state.over);
-        let all = load(&QUEUED_BYTES, &OVER_BYTES);
+        let hd = self.hd as httpd_handle_t;
         let free = crate::logs::dram_heap().0;
-        let admit = if ws_may_wait(mine, free, r.ws_min_free) {
-            ws_admit(mine, all, cost, r.ws_client_bytes, r.ws_total_bytes)
-        } else {
-            WsAdmit::Refused
-        };
-        match admit {
-            WsAdmit::Refused => {
-                warn!(
-                    "api: socket {} is {} B behind ({} B queued in all, {free} B free), closing",
-                    self.fd, mine.queued, all.queued
-                );
-                self.state.dead.store(true, Ordering::Relaxed);
-                unsafe { httpd_sess_trigger_close(self.hd as httpd_handle_t, self.fd) };
-                return false;
+        let pushed = OUTBOX.lock().unwrap().push(self.fd, self.generation, op, fin, payload, crate::resources::get(), free);
+        match pushed {
+            Pushed::Queued => schedule(hd),
+            Pushed::Behind(mine, all) => {
+                warn!("api: socket {} is {mine} B behind ({all} B queued in all, {free} B free), closing", self.fd);
+                unsafe { httpd_sess_trigger_close(hd, self.fd) };
             }
-            WsAdmit::Oversize => {
-                job.over = true;
-                self.state.over.fetch_add(cost, Ordering::Relaxed);
-                OVER_BYTES.fetch_add(cost, Ordering::Relaxed);
-            }
-            WsAdmit::Queued => {}
+            Pushed::Gone => {}
         }
-        self.state.queued.fetch_add(cost, Ordering::Relaxed);
-        QUEUED_BYTES.fetch_add(cost, Ordering::Relaxed);
-        OUTBOX.lock().unwrap().push_back(job);
-        schedule(self.hd as httpd_handle_t);
-        true
+        pushed == Pushed::Queued
     }
+}
 
-    fn text(&self, payload: Vec<u8>) -> bool {
-        self.queue(httpd_ws_type_t_HTTPD_WS_TYPE_TEXT, false, true, payload)
+/// The app is done with the connection, however it ended.
+impl Drop for WsSink {
+    fn drop(&mut self) {
+        OUTBOX.lock().unwrap().close_one(self.fd, self.generation);
     }
 }
 
 impl SessionSink for WsSink {
     fn send(&mut self, text: &str) -> bool {
-        self.text(text.as_bytes().to_vec())
+        self.queue(Op::Text, true, text.as_bytes().to_vec())
     }
     fn send_owned(&mut self, text: String) -> bool {
-        self.text(text.into_bytes())
+        self.queue(Op::Text, true, text.into_bytes())
     }
     fn alive(&self) -> bool {
-        !self.state.dead.load(Ordering::Relaxed)
-            && is_current(self.hd as httpd_handle_t, self.fd, self.generation)
+        OUTBOX.lock().unwrap().is_open(self.fd, self.generation) && is_websocket(self.hd as httpd_handle_t, self.fd)
     }
     fn keepalive(&mut self) -> bool {
         // A control frame may go between the fragments of a message.
-        self.queue(httpd_ws_type_t_HTTPD_WS_TYPE_PING, false, true, Vec::new())
+        self.queue(Op::Ping, true, Vec::new())
     }
     fn pieces(&self) -> Option<Pieces> {
         let r = crate::resources::get();
@@ -584,23 +427,27 @@ impl SessionSink for WsSink {
         })
     }
     fn backlog(&self) -> usize {
-        // Polled while anything is queued: a drain that was lost, or left
-        // frames for a socket without room, is queued again here instead
-        // of with the next frame.
-        if !OUTBOX.lock().unwrap().is_empty() {
+        // Polled while anything is queued: a run that was lost, or that left
+        // frames for a socket without room, is queued again here instead of
+        // with the next frame.
+        let (queued, empty) = {
+            let out = OUTBOX.lock().unwrap();
+            (out.queued(self.fd, self.generation), out.is_empty())
+        };
+        if !empty {
             schedule(self.hd as httpd_handle_t);
         }
-        self.state.queued.load(Ordering::Relaxed)
+        queued
     }
     fn close(&mut self) {
         let hd = self.hd as httpd_handle_t;
-        if !self.state.dead.swap(true, Ordering::Relaxed) && is_current(hd, self.fd, self.generation) {
+        let open = OUTBOX.lock().unwrap().close_one(self.fd, self.generation);
+        if open && is_websocket(hd, self.fd) {
             unsafe { httpd_sess_trigger_close(hd, self.fd) };
         }
     }
     fn send_piece(&mut self, text: String, first: bool, last: bool) -> bool {
-        let kind = if first { httpd_ws_type_t_HTTPD_WS_TYPE_TEXT } else { httpd_ws_type_t_HTTPD_WS_TYPE_CONTINUE };
-        self.queue(kind, true, last, text.into_bytes())
+        self.queue(if first { Op::Text } else { Op::Continuation }, last, text.into_bytes())
     }
     fn may_link(&self) -> bool {
         self.link

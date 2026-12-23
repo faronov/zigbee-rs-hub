@@ -240,7 +240,7 @@ fn events_and_availability() {
     r.w.avail.insert("zb:1".into(), true);
     r.create(json!({"id": "btn", "triggers": [{"type": "event", "uid": "remote:1:action", "event_type": "single"}], "actions": [cmd("l", "toggle")]}));
     r.create(json!({"id": "lost", "triggers": [{"type": "availability", "device": "zb:1", "to": "unavailable"}], "actions": [{"type": "notify", "message": "gone"}]}));
-    let press = |t: &str| HubEvent::EntityEvent { uid: "remote:1:action".into(), event_type: t.into(), attributes: Map::new(), time: 0.0 };
+    let press = |t: &str| HubEvent::EntityEvent { uid: "remote:1:action".into(), event_type: t.into(), attributes: Map::new(), time: 0.0, seen: false };
     r.feed(vec![press("double"), press("single")]);
     assert_eq!(r.cmds(), [("l", "toggle")]);
     r.feed(vec![HubEvent::DeviceUpdated("zb:1".into())]);
@@ -345,7 +345,7 @@ fn self_triggering_rules_are_stopped_as_loops() {
 fn rate_limit_per_rule() {
     let mut r = Rig::new();
     r.create(json!({"id": "x", "max_per_min": 3, "triggers": [{"type": "event", "uid": "e"}], "actions": [cmd("l", "press")]}));
-    let ev = || HubEvent::EntityEvent { uid: "e".into(), event_type: "x".into(), attributes: Map::new(), time: 0.0 };
+    let ev = || HubEvent::EntityEvent { uid: "e".into(), event_type: "x".into(), attributes: Map::new(), time: 0.0, seen: false };
     for _ in 0..10 {
         r.feed(vec![ev()]);
     }
@@ -366,7 +366,7 @@ fn delays_modes_and_cancel() {
         "triggers": [{"type": "event", "uid": "m"}],
         "actions": [cmd("l", "turn_on"), {"type": "delay", "s": 30}, cmd("l", "turn_off")]
     }));
-    let ev = || HubEvent::EntityEvent { uid: "m".into(), event_type: "motion".into(), attributes: Map::new(), time: 0.0 };
+    let ev = || HubEvent::EntityEvent { uid: "m".into(), event_type: "motion".into(), attributes: Map::new(), time: 0.0, seen: false };
     r.feed(vec![ev()]);
     assert_eq!(r.cmds(), [("l", "turn_on")]);
     assert_eq!(r.a.next_wake(), Some(r.clk.mono_ms + 30_000));
@@ -465,7 +465,7 @@ fn enable_disable_actions_and_start() {
     assert!(r.a.rule("later").unwrap().enabled);
     assert_eq!(r.a.dirty.iter().map(String::as_str).collect::<Vec<_>>(), ["later", "once"]);
     assert_eq!(r.traces("once")[0]["result"], "done");
-    r.feed(vec![HubEvent::EntityEvent { uid: "e".into(), event_type: "x".into(), attributes: Map::new(), time: 0.0 }]);
+    r.feed(vec![HubEvent::EntityEvent { uid: "e".into(), event_type: "x".into(), attributes: Map::new(), time: 0.0, seen: false }]);
     let t = r.traces("later");
     assert_eq!(t[0]["actions"][0]["note"], "webhooks are not sent yet");
 }
