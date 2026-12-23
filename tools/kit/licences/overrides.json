@@ -1,0 +1,16 @@
+{
+  "_doc": "Licence texts for crates whose published package has none (tools/kit/third_party_notices.py --overrides). Keyed by crate name and version; each entry names the files here and where they come from. The embassy texts are identical at every listed commit (checked when fetched).",
+  "embassy-executor-timer-queue 0.1.0": {"files": ["embassy-LICENSE-MIT", "embassy-LICENSE-APACHE"], "source": "https://github.com/embassy-rs/embassy at a416aac9c25c6aad226d8b7bdaefaab0015c5718 (the crate's .cargo_vcs_info.json), LICENSE-MIT and LICENSE-APACHE"},
+  "embassy-futures 0.1.2": {"files": ["embassy-LICENSE-MIT", "embassy-LICENSE-APACHE"], "source": "https://github.com/embassy-rs/embassy at 3e8d8fec15286eb25b8bba7d103c8fc279544551, LICENSE-MIT and LICENSE-APACHE"},
+  "embassy-sync 0.8.0": {"files": ["embassy-LICENSE-MIT", "embassy-LICENSE-APACHE"], "source": "https://github.com/embassy-rs/embassy at ca966f8ff4ee81c14bccade56b7a52c1fc154e26, LICENSE-MIT and LICENSE-APACHE"},
+  "embassy-time 0.5.2": {"files": ["embassy-LICENSE-MIT", "embassy-LICENSE-APACHE"], "source": "https://github.com/embassy-rs/embassy at 5b9fb268e6ca989ca1698063a970134f4b7a9a4c, LICENSE-MIT and LICENSE-APACHE"},
+  "embassy-time-driver 0.2.3": {"files": ["embassy-LICENSE-MIT", "embassy-LICENSE-APACHE"], "source": "https://github.com/embassy-rs/embassy at 5b9fb268e6ca989ca1698063a970134f4b7a9a4c, LICENSE-MIT and LICENSE-APACHE"},
+  "embassy-time-queue-utils 0.3.2": {"files": ["embassy-LICENSE-MIT", "embassy-LICENSE-APACHE"], "source": "https://github.com/embassy-rs/embassy at 58979cacefa1c1c7088cb8d2412c0d52f44f75f4, LICENSE-MIT and LICENSE-APACHE"},
+  "pinned-init-macro 0.0.6": {"files": ["pin-init-LICENSE-MIT", "pin-init-LICENSE-APACHE"], "source": "https://github.com/Rust-for-Linux/pin-init at bc137a372c4267985764463dad48cf0317e9873a, LICENSE-MIT and LICENSE-APACHE"},
+  "qrcodegen-no-heap 1.8.1": {"files": ["qrcodegen-no-heap-1.8.1-src-lib.rs-header.txt"], "source": "the notice at the top of the crate's own src/lib.rs (lines 1-22)"},
+  "void 1.0.2": {"files": ["rust-void-LICENSE-MIT"], "source": "https://github.com/reem/rust-void, LICENSE-MIT (the crate's repository; the 1.0.2 package has no VCS commit)"},
+  "zigbee-crypto 0.1.0": {"files": ["zigbee-rs-Apache-2.0.txt"], "source": "faronov/zigbee-rs declares MIT OR Apache-2.0 and ships no licence file: distributed under its Apache-2.0 option, the standard Apache License 2.0 text"},
+  "zigbee-gp 0.1.0": {"files": ["zigbee-rs-Apache-2.0.txt"], "source": "as zigbee-crypto"},
+  "zigbee-types 0.1.0": {"files": ["zigbee-rs-Apache-2.0.txt"], "source": "as zigbee-crypto"},
+  "zigbee-zrhp 0.1.0": {"files": ["zigbee-rs-Apache-2.0.txt"], "source": "as zigbee-crypto"}
+}
