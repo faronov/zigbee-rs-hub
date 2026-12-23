@@ -292,7 +292,7 @@ fn level_bit(level: u8) -> u32 {
 }
 
 impl<T: ZigbeeTransport> Hub<T> {
-    fn binding_event(&mut self, id: u32) {
+    pub(super) fn binding_event(&mut self, id: u32) {
         let Some(b) = self.gp.bindings.iter().find(|b| b.id == id) else {
             return;
         };
@@ -313,8 +313,18 @@ impl<T: ZigbeeTransport> Hub<T> {
         });
     }
 
-    fn binding_mut(&mut self, id: u32) -> Option<&mut GpBindingRecord> {
+    pub(super) fn binding_mut(&mut self, id: u32) -> Option<&mut GpBindingRecord> {
         self.gp.bindings.iter_mut().find(|b| b.id == id)
+    }
+
+    /// Tells that `b` is gone.
+    pub(super) fn binding_gone(&mut self, b: &GpBindingRecord) {
+        let mut body = b.to_json();
+        body["state"] = "removed".into();
+        self.emit(HubEvent::Gp {
+            kind: "gp/binding".into(),
+            body,
+        });
     }
 
     /// Target device endpoints of a binding.
@@ -377,7 +387,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// Chooses the executor once all target capabilities are known.
-    fn decide_binding(&mut self, id: u32, now: Millis) {
+    pub(super) fn decide_binding(&mut self, id: u32, now: Millis) {
         let Some(b) = self.gp.bindings.iter().find(|b| b.id == id).cloned() else {
             return;
         };
@@ -849,14 +859,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.decide_binding(id, now);
                 }
                 None => {
-                    let rec = b.to_json();
+                    let b = b.clone();
                     self.gp.bindings.retain(|x| x.id != id);
-                    let mut body = rec;
-                    body["state"] = "removed".into();
-                    self.emit(HubEvent::Gp {
-                        kind: "gp/binding".into(),
-                        body,
-                    });
+                    self.binding_gone(&b);
                 }
             }
         }
@@ -944,6 +949,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Remote request timeouts (called from `tick`).
     pub(crate) fn gp_tick(&mut self, now: Millis) {
+        self.gp_check_due(now);
         let late: Vec<u8> = self
             .gp
             .remote
@@ -970,18 +976,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     }
                     self.probe_finished(&w.target, now);
                 }
-                (Some(id), TargetStep::RemoveTranslation | TargetStep::RemovePairing) => {
-                    // Unreachable: stay `removing`, retried at the next announcement.
-                    if let Some(t) = self
-                        .binding_mut(id)
-                        .and_then(|b| b.targets.iter_mut().find(|t| t.device == w.target))
-                    {
-                        t.error = Some("timeout".into());
-                    }
-                    self.binding_event(id);
-                }
-                (Some(id), step) => self.binding_failed(id, None, format!("timeout at {step:?}")),
-                _ => {}
+                _ => self.remote_lost(&w, format!("timeout at {:?}", w.step), now),
             }
         }
     }
@@ -1001,12 +996,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 .any(|t| !matches!(t.step, TargetStep::Probe | TargetStep::Removed));
         if !programmed {
             self.gp.bindings.retain(|x| x.id != id);
-            let mut body = b.to_json();
-            body["state"] = "removed".into();
-            self.emit(HubEvent::Gp {
-                kind: "gp/binding".into(),
-                body,
-            });
+            self.binding_gone(&b);
             return Ok(());
         }
         self.start_removal(id, now);
@@ -1084,6 +1074,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     bm.trigger = t;
                 }
             }
+            self.binding_event(id);
         } else {
             if let Some(bm) = self.binding_mut(id) {
                 bm.choice = choice;
@@ -1153,25 +1144,6 @@ impl<T: ZigbeeTransport> Hub<T> {
             })
             .map(GpBindingRecord::to_json)
             .collect()
-    }
-
-    /// Bindings for persistence.
-    pub fn export_bindings(&self) -> Vec<GpBindingRecord> {
-        self.gp.bindings.clone()
-    }
-
-    /// Restores persisted bindings; on-device ones are re-verified as
-    /// drift (13.8 "a restore of a hub backup reprograms on-device
-    /// bindings as drift").
-    pub fn import_bindings(&mut self, list: Vec<GpBindingRecord>, now: Millis) {
-        self.gp.next_id = list
-            .iter()
-            .map(|b| b.id)
-            .max()
-            .unwrap_or(0)
-            .max(self.gp.next_id);
-        self.gp.bindings = list;
-        self.verify_bindings(None, now);
     }
 
     /// A target announced itself (Device_annce, rejoin): retry removals and

@@ -2996,14 +2996,24 @@ executor before the new one is active, so a press never runs twice.
   frame, which it never does (13.1); a target's translation is not visible
   to the hub except through the light's own attribute reports.
 
-**Persistence.** Bindings live in the host store journal in `hubdata`
-(16.1): `gp_binding {id, gpd_id, trigger{command_id, contact_mask?,
-contact_value?}, target{device_ieee, endpoint | group}, action{profile,
-cluster, command, payload_mode, payload}, executor, state (pending |
-active | drift | removing | failed), targets[{device_ieee, last_verified,
-error}]}`; at most 64 bindings, about 96 bytes each (6 KiB of the
-128 KiB host store). A restore of a hub backup reprograms on-device
-bindings as drift.
+**Persistence.** Each binding is a record `gpb/<8 hex ID>` of the host
+store in `hubdata` (16.1), at most 64: the record of `gp/bindings/list`
+without what only the running hub knows (`last_verified`, `error`). The
+records belong to the network, like the groups (14.9), and are read after
+the devices. A binding whose programming a restart interrupted starts as
+`drift`. Once the network is up the hub decides the bindings still
+undecided, reads the Translation Table of every on-device target and goes
+on with removals; it reads them again daily, and 15 minutes after a target
+did not answer. A binding whose target does not answer such a read (a light
+without power) stays as it is, with `error` set. `network/backup` puts the
+bindings into `metadata.internal.zigbee_rs.gp_bindings`; `network/restore`
+of a file that has them replaces the hub's bindings.
+
+Up to hub 0.7.4 bindings were not stored: after a restart the hub no longer
+knew them. Those executed by the hub stopped working; those on a device
+went on in the device, without the hub listing them. Create them again:
+creating the same on-device binding (GPD, command, target) replaces its
+entry in the target, and deleting it then removes it there.
 
 **Status.** The zigbee-rs side exists and is host-tested only: ZRHP
 remote GP provisioning on the NCP and the combo's Pairing Configuration
@@ -3627,9 +3637,9 @@ and should not fetch it again on `topology_updated`: a second copy of a
 close its session.
 
 **Network records and their owner.** The device registry, last values,
-groups, bindings, automations, per-device OTA state, the last backup and
-the removed devices (`dev/`, `st/`, `grp/`, `bnd/`, `auto/`, `ota/d/`,
-`bkp/last`, `removed`) belong to one
+groups, bindings (`gpb/`: Green Power, 13.8), automations, per-device OTA
+state, the last backup and the removed devices (`dev/`, `st/`, `grp/`,
+`bnd/`, `gpb/`, `auto/`, `ota/d/`, `bkp/last`, `removed`) belong to one
 network; user definitions and the hub's settings do not. The host store
 tags them with the coordinator backend and network they belong to
 (`hub/owner`: extended PAN ID and a key ID, a hash of the network key;

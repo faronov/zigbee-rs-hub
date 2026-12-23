@@ -355,6 +355,8 @@ pub struct ExportInfo {
     /// The hub's groups, a JSON array (`metadata.internal.zigbee_rs.groups`);
     /// empty: none written.
     pub groups: String,
+    /// The hub's Green Power bindings, likewise (`gp_bindings`).
+    pub gp_bindings: String,
     /// The EZSP protocol version of an EmberZNet NCP
     /// (`metadata.internal.ezspVersion`, as bellows and zigbee-herdsman
     /// write it: Z2M's ember adapter loads no backup without it).
@@ -553,12 +555,14 @@ pub fn from_export(export: Export, info: &ExportInfo, out: &mut String) -> Resul
     }
     let _ = write!(
         out,
-        "\"zigbee_rs\":{{\"fw\":{},\"chip\":{},\"build_id\":{}{}{}",
+        "\"zigbee_rs\":{{\"fw\":{},\"chip\":{},\"build_id\":{}{}{}{}{}",
         js(&info.ncp_fw),
         info.ncp_chip,
         js(&info.ncp_build_id),
         if info.groups.is_empty() { "" } else { ",\"groups\":" },
-        info.groups
+        info.groups,
+        if info.gp_bindings.is_empty() { "" } else { ",\"gp_bindings\":" },
+        info.gp_bindings
     );
     if let Some(p) = info.tx_power_set {
         let _ = write!(out, ",\"tx_power\":{p}");
@@ -1045,6 +1049,7 @@ mod tests {
             ncp_build_id: "5151515151515151".into(),
             host_devices: vec![host([9; 8], Some(0x1234), None), host(r.devices[0].0, Some(0x4D32), None)],
             groups: r#"[{"id":1,"name":"Kitchen","members":[]}]"#.into(),
+            gp_bindings: r#"[{"id":3}]"#.into(),
             ezsp_version: None,
             znp_version: None,
             tx_power_set: None,
@@ -1055,6 +1060,7 @@ mod tests {
         let v: J = serde_json::from_str(&text).unwrap();
         assert_eq!(v["metadata"]["internal"]["creation_time"], "2023-11-14T22:13:20+00:00");
         assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["groups"][0]["name"], "Kitchen");
+        assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["gp_bindings"][0]["id"], 3);
         assert_eq!(v["coordinator_ieee"], "00124b0012345678");
         assert_eq!(v["pan_id"], "1a62");
         assert_eq!(v["channel_mask"], hub_devices::json!([15, 20, 25]));

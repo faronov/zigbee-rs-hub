@@ -39,6 +39,37 @@
         "build_id": "5151515151515151",
         "chip": 1,
         "fw": "sim-ncp 0.1.0",
+        "gp_bindings": [
+          {
+            "action": {
+              "cluster": 6,
+              "command": 2,
+              "payload": {
+                "bytes": [],
+                "mode": "fixed"
+              },
+              "profile": 260
+            },
+            "choice": "device",
+            "executor": "device",
+            "gpd": "gp:00f40002",
+            "id": 1,
+            "state": "active",
+            "target": {
+              "device": "zb:6d6b00000000c0b0",
+              "endpoint": 11
+            },
+            "targets": [
+              {
+                "device": "zb:6d6b00000000c0b0",
+                "endpoint": 11
+              }
+            ],
+            "trigger": {
+              "command_id": 34
+            }
+          }
+        ],
         "groups": []
       }
     },

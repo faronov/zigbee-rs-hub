@@ -27,6 +27,7 @@ pub(super) struct BackupReq {
 pub(super) struct Staged {
     restore: ocb::Restore,
     groups: Option<Vec<J>>,
+    gp_bindings: Option<Vec<J>>,
     allow_ieee_change: bool,
     ieee_write_once: bool,
     force: bool,
@@ -266,6 +267,13 @@ pub(crate) fn known_routers(known: &[Known]) -> hub_vecmap::VecSet<[u8; 8]> {
     known.iter().filter(|k| k.router).map(|k| k.ieee.to_le_bytes()).collect()
 }
 
+/// The stored JSON records under `prefix` as one JSON array.
+fn json_records(kv: &dyn KvStore, prefix: &str) -> String {
+    let v: Vec<String> =
+        kv::with(kv, |s| kv::records(s, prefix).into_iter().filter_map(|(_, v)| String::from_utf8(v).ok()).collect());
+    format!("[{}]", v.join(","))
+}
+
 pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, known: &[Known], source: &str, now_s: f64, id: u64) -> Result<Backup, ApiError> {
     let mut export = ocb::Export::default();
     net.backup_export(keys, &mut export).map_err(|e| ncp_error("backup export", e))?;
@@ -292,14 +300,10 @@ pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, 
                 rx_on: k.rx_on,
             })
             .collect(),
-        // The hub's groups as stored (device-support 14.9).
-        groups: kv::with(kv, |s| {
-            let v: Vec<String> = kv::records(s, hub_devices::hub::zgroups::GROUP_KEY)
-                .into_iter()
-                .filter_map(|(_, v)| String::from_utf8(v).ok())
-                .collect();
-            format!("[{}]", v.join(","))
-        }),
+        // The hub's groups and Green Power bindings as stored
+        // (device-support 14.9, 13.8).
+        groups: json_records(kv, hub_devices::hub::zgroups::GROUP_KEY),
+        gp_bindings: json_records(kv, hub_devices::gp::stored::GP_BIND_KEY),
         tx_power_set: net.tx_power_setting(),
     };
     let mut frame = Jw::result(id, 0)?.finish()?;
@@ -379,7 +383,8 @@ impl Admin {
                 return fail(bad("allow_ieee_change, force, confirm, skip_backup, confirm_ieee_write_once: true or false"));
             };
             self.staged = None;
-            let groups = b.pointer("/metadata/internal/zigbee_rs/groups").and_then(J::as_array).cloned();
+            let list = |k: &str| b.pointer("/metadata/internal/zigbee_rs")?.get(k)?.as_array().cloned();
+            let (groups, gp_bindings) = (list("groups"), list("gp_bindings"));
             let encoder = match ctx.net.restore_encoder() {
                 Ok(e) => e,
                 Err(e) => return fail(ncp_error("restore", e)),
@@ -388,7 +393,7 @@ impl Admin {
             // entry, whatever an older backup's `is_child` says.
             let policy = ocb::DevicePolicy { routers: known_routers(&(ctx.known)()), defer: false };
             match ocb::to_restore(b, encoder, policy) {
-                Ok(restore) => self.staged = Some(Staged { restore, groups, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }),
+                Ok(restore) => self.staged = Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }),
                 Err(e) => return fail(bad(e)),
             }
         } else if let Some(devices) = field(v, "devices") {
@@ -410,7 +415,7 @@ impl Admin {
         if more {
             return vec![frame(id, Ok(json!({"staged_devices": staged})))];
         }
-        let Some(Staged { restore, groups, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }) = self.staged.take() else {
+        let Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }) = self.staged.take() else {
             return fail(bad("no restore staged"));
         };
         let records = ctx.records.clone();
@@ -488,16 +493,19 @@ impl Admin {
             }
             out(JobOut::Reimport);
             // Confirmed: the answer says they are stored.
-            let stored = groups.map_or(Ok(()), |g| {
-                super::import::wait_writable(&*records, "the groups of the backup were not restored; restore again")?;
-                let (tx, rx) = std::sync::mpsc::channel();
-                out(JobOut::Groups(g, tx));
-                match rx.recv_timeout(super::import::APPLY_WAIT) {
-                    Ok(true) => Ok(()),
-                    Ok(false) => Err(ApiError::new("failed", "the network was restored, but the groups of the backup could not be stored; restore again")),
-                    Err(_) => Err(ApiError::new("timeout", "the network was restored, but the groups of the backup were not taken in time; restore again")),
-                }
-            });
+            let stored = if groups.is_none() && gp_bindings.is_none() {
+                Ok(())
+            } else {
+                super::import::wait_writable(&*records, "the Green Power bindings and groups of the backup were not restored; restore again").and_then(|()| {
+                    let (done, rx) = std::sync::mpsc::channel();
+                    out(JobOut::Groups { groups, gp_bindings, done });
+                    match rx.recv_timeout(super::import::APPLY_WAIT) {
+                        Ok(true) => Ok(()),
+                        Ok(false) => Err(ApiError::new("failed", "the network was restored, but the Green Power bindings and groups of the backup could not be stored; restore again")),
+                        Err(_) => Err(ApiError::new("timeout", "the network was restored, but the Green Power bindings and groups of the backup were not taken in time; restore again")),
+                    }
+                })
+            };
             out(JobOut::Event(json!({"topic": "network_updated", "reason": "restored"})));
             if let Err(e) = stored {
                 return failed_with_backup(id, e, previous.as_ref());

@@ -4,6 +4,7 @@
 
 pub mod bindings;
 pub mod generic;
+pub mod stored;
 
 /// Owned mirrors of the ZRHP 7.11 GP records, events and requests; they
 /// live in the coordinator boundary crate ([`hub_coord::gp`]).
@@ -155,6 +156,9 @@ pub struct GpHubState {
     pub early: VecDeque<GpEvent>,
     /// Next binding ID.
     pub next_id: u32,
+    /// When the targets of on-device bindings are read again; `None` until
+    /// the network was up.
+    pub next_check: Option<Millis>,
     /// Commissioning window.
     pub window: GpWindow,
     /// GPDs in bidirectional commissioning (≤ [`MAX_PENDING`]).

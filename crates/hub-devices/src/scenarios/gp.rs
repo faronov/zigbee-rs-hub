@@ -726,10 +726,12 @@ fn create(b: &mut Bench, executor: ExecutorChoice) -> u32 {
 
 fn binding(b: &Bench, id: u32) -> GpBindingRecord {
     b.hub
-        .export_bindings()
-        .into_iter()
+        .gp
+        .bindings
+        .iter()
         .find(|x| x.id == id)
         .unwrap()
+        .clone()
 }
 
 /// Delivers the hub's APS traffic to the simulator; returns the GP

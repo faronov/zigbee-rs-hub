@@ -240,6 +240,7 @@ impl Runner {
             if n > 0 {
                 info!("app: hub endpoint joined {n} groups");
             }
+            self.engine.gp_resume(now);
         }
         // Not while a migration imports its devices: the NCP's would all
         // be interviewed first.

@@ -227,15 +227,30 @@ impl Runner {
         let _ = b.done.send(a);
     }
 
-    /// A restored backup's groups replace the hub's, those of records the
+    /// A restored backup's groups and Green Power bindings replace the hub's, those of records the
     /// restore made readable too. Whether they are stored.
     #[inline(never)]
-    pub(super) fn restore_groups(&mut self, list: &[serde_json::Value], now: Millis) -> bool {
+    pub(super) fn restore_groups(
+        &mut self,
+        groups: Option<&[serde_json::Value]>,
+        gp_bindings: Option<&[serde_json::Value]>,
+        now: Millis,
+    ) -> bool {
         self.engine.begin_load();
         self.check_registry(now);
-        self.engine.zg_replace_groups(list, now);
+        if let Some(l) = groups {
+            self.engine.zg_replace_groups(l, now);
+        }
         self.loaded();
         self.note_touched(now);
+        if let Some(l) = gp_bindings {
+            let n = self.engine.gp_replace_bindings(l);
+            info!("app: {n} Green Power bindings from the restored backup");
+            // Their events come later; the flush below stores them.
+            self.registry.touched("grp:", false, now);
+            // The targets are read again.
+            self.groups_for = None;
+        }
         let errors = self.registry.errors;
         self.registry.flush(&*self.records, &mut self.engine, now, true);
         info!("app: {} groups from the restored backup", self.engine.zg.groups.len());

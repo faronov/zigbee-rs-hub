@@ -191,6 +191,7 @@ impl Runner {
         self.engine.begin_load();
         self.engine.zg_replace_groups(&[], now);
         self.engine.zg.bindings.clear();
+        self.engine.gp_replace_bindings(&[]);
         let devices: Vec<String> = self.engine.devices().map(|d| d.id.clone()).collect();
         for id in &devices {
             self.engine.forget_device(id);

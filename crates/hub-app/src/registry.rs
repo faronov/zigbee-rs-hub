@@ -17,7 +17,8 @@
 //! every [`SWEEP_MS`]; the store skips identical values, and a snapshot
 //! holds no measured values, so reports alone never write flash.
 //! Groups and binding records (device-support 14.9): `grp/<4 hex>`,
-//! `bnd/<device id>` (JSON), written when the engine reports a change.
+//! `bnd/<device id>`, Green Power bindings under `gpb/<id>` (JSON), written
+//! when the engine reports a change.
 //! The edited reporting defaults (device-support 5.2): `cfg/report`
 //! (JSON), read before the devices, written when they change and removed
 //! when nothing is edited; a write or delete that fails is tried again
@@ -34,6 +35,7 @@
 //! only once they were loaded and while they are this hub's.
 
 use hub_devices::device::Millis;
+use hub_devices::gp::stored::GP_BIND_KEY;
 use hub_devices::hub::zgroups::{BIND_KEY, GROUP_KEY};
 use hub_devices::hub::{Hub as Engine, HubEvent, device_of_uid};
 use hub_devices::model::LayerSource;
@@ -248,13 +250,15 @@ impl Registry {
             }
             let mut zg = s.keys(GROUP_KEY);
             zg.extend(s.keys(BIND_KEY));
+            zg.extend(s.keys(GP_BIND_KEY));
             for key in zg {
                 let Some(v) = s.get(&key) else {
                     self.keep_unreadable(key, "could not be read");
                     continue;
                 };
-                if let Err(e) = engine.zg_import(&key, &v) {
-                    warn!("registry: {key}: {e}");
+                let r = if key.starts_with(GP_BIND_KEY) { engine.gp_import(&v) } else { engine.zg_import(&key, &v) };
+                if let Err(e) = r {
+                    self.keep_unreadable(key, &e);
                 }
             }
             s.gate()
@@ -307,6 +311,11 @@ impl Registry {
                     device_of_uid(uid).to_string()
                 }
                 HubEvent::Groups { kind, .. } if matches!(kind.as_str(), "group_updated" | "group_removed" | "bindings_updated") => {
+                    self.zg_dirty = true;
+                    self.dirty_since.get_or_insert(now);
+                    continue;
+                }
+                HubEvent::Gp { kind, .. } if kind == "gp/binding" => {
                     self.zg_dirty = true;
                     self.dirty_since.get_or_insert(now);
                     continue;
@@ -440,12 +449,14 @@ impl Registry {
             .map(|id| format!("{DEV}{id}"))
             .collect();
         if sweep || std::mem::take(&mut self.zg_dirty) {
-            let zg = engine.zg_export();
+            let mut zg = engine.zg_export();
+            zg.extend(engine.gp_export());
             kv::with(kv, |s| {
                 dels.extend(
                     s.keys(GROUP_KEY)
                         .into_iter()
                         .chain(s.keys(BIND_KEY))
+                        .chain(s.keys(GP_BIND_KEY))
                         .filter(|k| !zg.iter().any(|(x, _)| x == k)),
                 );
             });

@@ -177,9 +177,10 @@ pub enum JobOut {
     Replacing,
     /// The NCP's network was replaced: import its devices again.
     Reimport,
-    /// A restored backup's groups (`metadata.internal.zigbee_rs.groups`)
-    /// replace the hub's; the app answers whether they are stored.
-    Groups(Vec<J>, std::sync::mpsc::Sender<bool>),
+    /// A restored backup's groups and Green Power bindings
+    /// (`groups`, `gp_bindings` in `metadata.internal.zigbee_rs`) replace
+    /// the hub's; the app answers whether they are stored.
+    Groups { groups: Option<Vec<J>>, gp_bindings: Option<Vec<J>>, done: std::sync::mpsc::Sender<bool> },
     /// An import's devices and groups for the engine (`network/import`);
     /// the app answers on the batch's channel once they are stored.
     Import(Box<crate::migrate::Batch>),

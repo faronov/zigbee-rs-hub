@@ -326,7 +326,7 @@ Keys are classified by exact key:
 
 | Class | Keys |
 |---|---|
-| network-scoped | `dev/`, `st/`, `grp/`, `bnd/`, `auto/` (rules name device IDs), `ota/d/`, `bkp/last`, `removed` (the devices the operator removed) |
+| network-scoped | `dev/`, `st/`, `grp/`, `bnd/`, `gpb/` (GP bindings), `auto/` (rules name device IDs), `ota/d/`, `bkp/last`, `removed` (the devices the operator removed) |
 | hub-scoped | `udef/`, `usrc/`, `cfg/tz`, `cfg/tz_name`, `cfg/ntp`, `cfg/catalog`, `cfg/report`, `ota/cfg`, `bkp/replaced/<ext_pan_id>` and their order `bkp/replaced` (the backups of the last 3 networks a reset/restore replaced, written whatever the gate) |
 | backend-scoped | `cfg/tx_power`, kept as is; future keys go under `zrhp/`, `ezsp/`, `znp/` |
 

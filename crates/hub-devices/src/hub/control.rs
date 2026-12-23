@@ -385,8 +385,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             Then::GpRemote(w) => {
                 // Ended without a TSN: nothing to wait for. A failure of the
                 // first send fails the binding.
-                if let (Err(e), Some(id), 0) = (r, w.binding, w.retries) {
-                    self.binding_failed(id, None, format!("transport: {e}"));
+                if let (Err(e), 0) = (r, w.retries) {
+                    self.remote_lost(&w, format!("transport: {e}"), now);
                 }
                 self.gp_early_gc();
                 None
