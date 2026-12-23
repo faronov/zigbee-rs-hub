@@ -26,7 +26,7 @@ RAM ESP32 с пределами `hub_core::resources::Resources::NO_PSRAM`. Об
 запускает.
 
 ## Профиль
-<!-- source: #the-profile sha256:6ef37ed4e6e9 -->
+<!-- source: #the-profile sha256:8353e1930fb3 -->
 
 | Предел | С PSRAM | Без PSRAM | Почему |
 |---|---|---|---|
@@ -61,8 +61,9 @@ block-ack приёма на 4 кадра, 16 буферов управления
 один образ: Wi-Fi Enterprise, а с ним и TLS-клиент и сервер, которые он
 тянул, возможности mbedTLS сверх TLS-клиента Dongle Max, каталоги, termios и
 `/dev/null` в VFS, уровни лога по тегам. Образ сохраняет S32C1I для атомиков
-Rust (атомарно во внутренней RAM; `firmware/espapp/src/alloc.rs`) и считает
-кучу Rust.
+Rust (атомарно во внутренней DRAM; `firmware/espapp/src/alloc.rs`; кроме
+`zrh-gw03`, где куча Rust частично в IRAM, [iram-heap.ru.md](iram-heap.ru.md))
+и считает кучу Rust.
 
 На пределе устройств `network/permit_join` отвечает `device_limit`;
 устройство, которое всё же подключается (через ещё открытый роутер), не
@@ -85,7 +86,9 @@ PSRAM, с теми же порогами и сохранённой в храни
 
 Цифры кучи образа без PSRAM (`hub/system` `heap`, `info`, защиты) учитывают
 только побайтно адресуемую внутреннюю RAM: `MALLOC_CAP_INTERNAL` классического
-ESP32 включает ещё 30–55 KB IRAM, доступной только 32-битными чтениями.
+ESP32 включает ещё 30–55 KB IRAM, доступной только 32-битными чтениями
+(`zrh-gw03` использует её как вторую кучу для данных Rust и считает отдельно,
+`heap.iram`: [iram-heap.ru.md](iram-heap.ru.md)).
 `hub/system` `heap.rust` содержит кучу Rust, `build.psram` — `none`,
 `memory_mode` — `no-psram`, `limits.max_devices` — предел. Команды консоли
 `mem`, `mem reset` (новый минимум и пик Rust) и `mem regions` показывают

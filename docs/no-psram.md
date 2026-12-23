@@ -57,8 +57,9 @@ leave out what no image uses: Wi-Fi Enterprise and with it the TLS client
 and server it linked, mbedTLS features beyond the Dongle Max's TLS
 client, directories, termios and `/dev/null` in the VFS, per-tag log
 levels.
-The image keeps S32C1I for Rust's atomics (atomic on internal RAM;
-`firmware/espapp/src/alloc.rs`) and counts the Rust heap.
+The image keeps S32C1I for Rust's atomics (atomic on internal DRAM;
+`firmware/espapp/src/alloc.rs`; not `zrh-gw03`, whose Rust heap is partly
+in IRAM, [iram-heap.md](iram-heap.md)) and counts the Rust heap.
 
 At the device limit `network/permit_join` answers `device_limit`; a device
 that joins anyway (through a router still open) is not added; stored
@@ -80,7 +81,8 @@ only counts answers and timeouts and ticks it once a second. On the SLZB-06 it r
 The heap figures of a no-PSRAM image (`hub/system` `heap`, `info`, the
 guards) count byte-accessible internal RAM only: the classic ESP32's
 `MALLOC_CAP_INTERNAL` also holds 30–55 KB of IRAM that only 32-bit loads
-reach. `hub/system` `heap.rust` has the Rust heap, `build.psram` is
+reach (`zrh-gw03` uses it as a second heap for Rust data, counted apart in
+`heap.iram`: [iram-heap.md](iram-heap.md)). `hub/system` `heap.rust` has the Rust heap, `build.psram` is
 `none`, `memory_mode` `no-psram`, `limits.max_devices` the limit. The
 console's `mem`, `mem reset` (a new minimum and Rust peak) and `mem
 regions` show the internal heap in bytes.

@@ -21,7 +21,7 @@
   запускалось на каком образе и как вернуться назад.
 
 ## Платы
-<!-- source: #boards sha256:91ce3af5c9e6 -->
+<!-- source: #boards sha256:8bdd01457755 -->
 
 - [Плата Espressif Thread Border Router / Zigbee Gateway](thread-br-board.ru.md)
 - [SONOFF Dongle Max](dongle-max.ru.md)
@@ -37,6 +37,7 @@
 - [Linux, Docker и дополнение Home Assistant](linux.ru.md)
 - [Lite-редакция](lite-edition.ru.md): шлюзы на ESP32 с 4 МБ без PSRAM.
 - [Профиль без PSRAM](no-psram.ru.md)
+- [IRAM ESP32 как вторая куча](iram-heap.ru.md) (`zrh-gw03`)
 - [Профили прошивки и бэкенды координатора](coordinator-profiles.ru.md)
 
 ## Возможности
