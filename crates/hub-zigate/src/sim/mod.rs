@@ -93,6 +93,9 @@ pub struct SimConfig {
     /// The persisted state is another firmware's: node state 3, the node
     /// runs factory new until erased or formed.
     pub persist_rejected: bool,
+    /// The RF module variant `HUB_INFO` reports (0: LEGACY, 1:
+    /// JN5169_M00_ETSI, 8: ZHWG11LM_SKY66112).
+    pub rf_module: u8,
     /// A formation raises no `0x8024` (images whose report latch an
     /// earlier failed start of the same boot consumed): only
     /// `HUB_NET_STATE` tells the network is up.
@@ -117,6 +120,7 @@ impl Default for SimConfig {
             resume_fails: false,
             persist_rejected: false,
             formed_report_lost: false,
+            rf_module: 0,
         }
     }
 }
@@ -618,7 +622,7 @@ impl Ncp {
             aps_keys: 1,
             groups: 16,
             mode: self.mode,
-            rf_module: 0,
+            rf_module: self.cfg.rf_module,
             rf_flags: 0x80,
             tx_max: 10,
             tx_max_ch26: 10,
