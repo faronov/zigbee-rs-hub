@@ -79,8 +79,8 @@ itself after a failed update runs: update it as usual.
 ### Upgrading from 0.7.x or 0.6.x
 
 - **Data:** an update keeps the network, the devices and the settings.
-- **The hub:** Settings › Firmware › Check online and Install, or Home
-  Assistant's update entity (integration 0.13.0 or later). The Dongle Max
+- **The hub:** Settings › Firmware › Check for update, then Install, or
+  Home Assistant's update entity (integration 0.13.0 or later). The Dongle Max
   and the Linux hub update as before.
 - **The updater** is unchanged since 0.7.3 (0.2.3). A hub with an older one
   can install `zrh-safeboot-0.2.3-<board>.bin` once it runs 0.7.4
