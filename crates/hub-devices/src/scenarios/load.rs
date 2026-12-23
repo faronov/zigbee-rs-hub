@@ -687,6 +687,80 @@ fn reports_during_a_load_are_shown_at_once() {
     assert!(n.hub.live_events().is_empty());
 }
 
+/// However much devices report while clients take nothing, a load queues
+/// no more than each entity once; its state is told as it is then, also
+/// when the device is loaded again before.
+#[test]
+fn reports_during_a_load_do_not_pile_up() {
+    let mut n = Net::new(hub_with(&[]));
+    n.hub.begin_load();
+    for d in &sources(12) {
+        n.hub.import_device(d, IMPORT_VERIFY, T0).unwrap();
+    }
+    n.hub.zg_merge_groups(&[group(1, "Desk", &[0, 1])], T0);
+    n.hub.end_load();
+    while !n.client.devices.contains_key(&id(2)) {
+        assert!(n.batch());
+    }
+    let mut sim = Sim::default();
+    for i in 0..2 {
+        sim.devices.push(plug(PLUG + i, 0x5A01 + i as u16));
+    }
+    let mut t = 0;
+    let mut reports = |hub: &mut Engine, devs: &[u64]| {
+        for _ in 0..50 {
+            for &i in devs {
+                t += 1;
+                let on = t % 4 < 2;
+                let v = TypedValue::new(ZclType::BOOL, crate::zcl::ZclValue::Bool(Some(on)));
+                let f = sim.dev(PLUG + i).report(1, 6, None, &[(0, v)]);
+                hub.on_aps_indication(f, T0 + t * 10_000);
+            }
+            assert!(!hub.live_events().is_empty());
+        }
+    };
+    reports(&mut n.hub, &[0, 1]);
+    assert!(n.hub.events_queued() < 16, "{}", n.hub.events_queued());
+    assert!(n.batch() && !n.client.devices.contains_key(&id(11)));
+    for i in 0..2 {
+        let uid = format!("{}:1:switch", id(i));
+        let now = n.hub.entity(&uid).unwrap();
+        let now = now.1.state_msg(&id(i), true);
+        assert_eq!(n.client.states[&uid]["state"], now["state"]);
+    }
+    // Changed again, and loaded again before that is told.
+    reports(&mut n.hub, &[0, 1]);
+    n.hub.begin_load();
+    n.hub.touch(&id(0));
+    n.hub.end_load();
+    loop {
+        let events = n.hub.loaded_events(2);
+        if events.is_empty() {
+            break;
+        }
+        n.tell(events);
+    }
+    // More states than a batch takes are left when the rest is told.
+    n.hub.begin_load();
+    n.hub.touch(&id(0));
+    n.hub.end_load();
+    reports(&mut n.hub, &[1]);
+    loop {
+        let events = n.hub.loaded_events(2);
+        if events.is_empty() {
+            break;
+        }
+        n.tell(events);
+    }
+    let events = n.hub.drain_events();
+    assert!(events.len() < 4, "{events:?}");
+    n.tell(events);
+    let mut new = Client::default();
+    let snap = subscribe(&mut n.api, &mut n.hub, 2).render(&mut n.hub, T0);
+    new.take(&snap);
+    assert_eq!(n.client.states, new.states);
+}
+
 /// The devices to store are known at once, whatever was told.
 #[test]
 fn touched_devices_are_known_before_they_are_told() {

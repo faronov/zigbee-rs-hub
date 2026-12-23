@@ -1162,13 +1162,17 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     pub(crate) fn emit(&mut self, mut e: HubEvent) {
-        if self.load.is_some() && self.loading == 0 && !self.quiet {
-            self.show(&mut e);
+        if self.quiet {
+            return;
         }
-        if !self.quiet && (self.load.is_none() || !self.withheld(&e)) {
-            self.events.push(e);
-            self.peak(0);
+        if self.load.is_some() {
+            match self.during_load(e) {
+                Some(rest) => e = rest,
+                None => return,
+            }
         }
+        self.events.push(e);
+        self.peak(0);
     }
 
     /// `more`: events taken out for a batch.

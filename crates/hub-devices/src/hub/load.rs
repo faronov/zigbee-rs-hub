@@ -24,6 +24,11 @@ pub(super) struct Load {
     groups: VecDeque<Touched>,
     /// The device being told of.
     telling: Option<Telling>,
+    /// Entities of devices clients know of (or no longer to be told of)
+    /// whose state changed meanwhile, once each: the state is told as it is
+    /// when their turn comes. A message for every report would use up the
+    /// memory of a hub whose clients read slowly.
+    states: VecDeque<String>,
     /// Events queued before the load: they go first.
     before: usize,
 }
@@ -154,6 +159,11 @@ fn subject(e: &HubEvent) -> Option<&str> {
 }
 
 impl Load {
+    /// Only the states of [`Self::states`] are left.
+    fn told(&self) -> bool {
+        self.telling.is_none() && self.devices.is_empty() && self.groups.is_empty()
+    }
+
     /// Whether `e` need not wait for the load: the result of a request, or
     /// about a device that is not (or no longer) to be told of.
     fn lets(&self, e: &HubEvent) -> bool {
@@ -243,8 +253,15 @@ impl<T: ZigbeeTransport> Hub<T> {
                 i += 1;
             }
         }
+        // The states and the rest of the load take turns.
+        let mut states = most.div_ceil(2);
         while out.len() < most {
-            if let Some(t) = &mut load.telling {
+            if (states > 0 || load.told())
+                && let Some(uid) = load.states.pop_front()
+            {
+                states = states.saturating_sub(1);
+                out.extend(self.state_now(&uid));
+            } else if let Some(t) = &mut load.telling {
                 match self.next_told(t) {
                     Some(e) => out.push(e),
                     None => load.telling = None,
@@ -281,6 +298,44 @@ impl<T: ZigbeeTransport> Hub<T> {
         std::mem::take(&mut self.live)
     }
 
+    /// Event `e` while a load is pending: shown at once, and what is to be
+    /// queued of it for the clients.
+    pub(super) fn during_load(&mut self, mut e: HubEvent) -> Option<HubEvent> {
+        let withheld = self.withheld(&e);
+        if self.loading > 0 {
+            return (!withheld).then_some(e);
+        }
+        if let HubEvent::EntityState(s) = &e {
+            if !withheld
+                && let (Some(uid), Some(load)) = (s["uid"].as_str(), &mut self.load)
+                && !load.states.iter().any(|u| u == uid)
+            {
+                load.states.push_back(uid.to_string());
+            }
+            self.live.push(e);
+            return None;
+        }
+        self.show(&mut e);
+        // Its record is made when it is told.
+        let again = matches!(&e, HubEvent::DeviceUpdated(id)
+            if self.events.iter().any(|q| matches!(q, HubEvent::DeviceUpdated(i) if i == id)));
+        (!withheld && !again).then_some(e)
+    }
+
+    /// The state of an entity or a group for the clients; automations saw
+    /// it. `None`: it is gone.
+    fn state_now(&self, uid: &str) -> Option<HubEvent> {
+        let mut s = match group_of(device_of_uid(uid)) {
+            Some(g) => self.zg_main_state(g).filter(|s| s["uid"] == *uid)?,
+            None => {
+                let (d, e) = self.entity(uid)?;
+                e.state_msg(&d.id, d.available)
+            }
+        };
+        s["seen"] = true.into();
+        Some(HubEvent::EntityState(s))
+    }
+
     /// `e` is shown with [`Self::live_events`], unless it was.
     pub(super) fn show(&mut self, e: &mut HubEvent) {
         match e {
@@ -296,6 +351,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             _ => {}
         }
+    }
+
+    /// Events queued, and states to be told of.
+    #[cfg(test)]
+    pub(crate) fn events_queued(&self) -> usize {
+        self.events.len() + self.load.as_ref().map_or(0, |l| l.states.len())
     }
 
     /// A load is not told to its end ([`Self::loaded_events`]).
@@ -358,6 +419,16 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         for e in queued.into_iter().rev() {
             t.untold(e);
+        }
+        // So are the states that changed and were not told.
+        if let Some(load) = &mut self.load {
+            load.states.retain(|uid| {
+                let own = device_of_uid(uid) == id;
+                if own && let Some(k) = t.entity(uid) {
+                    k.state = 0;
+                }
+                !own
+            });
         }
         let before = self.events.len();
         let load = match &mut self.load {
