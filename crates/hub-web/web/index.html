@@ -895,7 +895,7 @@ function loadSys(){call("hub/system").then(s=>{const h=s.heap||{},w=s.wifi||{},a
 // gateway:start
   ["Board",s.board],["Ethernet",s.ethernet&&[s.ethernet.state,s.ethernet.ip].filter(Boolean).join(" · ")],
 // gateway:end
-  ["Wi-Fi",[w.ssid,w.state,w.ip,w.rssi!=null&&w.rssi+" dBm",w.channel&&"channel "+w.channel].filter(Boolean).join(" · ")],["Reset reason",(s.crash&&s.crash.reset)||s.reset_reason],["Crashes",s.crash&&s.crash.records&&s.crash.records+" kept, "+s.crash.unacked+" new: Diagnostics › Crashes"],["NCP",n.fw&&n.fw+" · "+n.resumes+" resumes, "+n.restarts+" restarts"],["NCP error",n.last_error],
+  ["Wi-Fi",[w.ssid,w.state,w.ip,w.rssi!=null&&w.rssi+" dBm",w.channel&&"channel "+w.channel].filter(Boolean).join(" · ")],["Reset reason",(s.crash&&s.crash.reset)||s.reset_reason],["Crashes",s.crash&&s.crash.records&&s.crash.records+" kept, "+s.crash.unacked+" new: Diagnostics › Crashes"],["NCP",n.fw&&n.fw+(n.resumes!=null?" · "+n.resumes+" resumes":"")+(n.restarts!=null?", "+n.restarts+" restarts":"")],["NCP error",n.last_error],
   ["Store",s.store&&(s.store.error?"unavailable, RAM only: "+s.store.error:s.store.volatile?"RAM only"+(s.storage&&s.storage.ram_only?": "+s.storage.ram_only:""):"hubdata, generation "+s.store.journal_generation)],["App",a.devices+" devices, "+a.sessions+" sessions, APS "+(a.aps?(a.aps.delivered!=null?a.aps.delivered+" delivered / "+a.aps.not_delivered+" not delivered / "+(a.aps.busy+a.aps.failed)+" refused":a.aps.accepted+" ok / "+a.aps.failed+" failed"):"")]]);
  if(w.ssid&&!$("#wss").value)$("#wss").value=w.ssid}).catch(()=>{})}
 // MQTT bridge settings: checkboxes and fields map 1:1 to mqtt/config.
