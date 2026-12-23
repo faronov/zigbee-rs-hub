@@ -695,7 +695,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             return self.start_failed(&format!("reading the network: {e}"));
         }
         let fw = format!(
-            "{} hub ABI {}.{} build {:08X}",
+            // DIAG_FW_BUILD_ID names the feature set, not the build: the
+            // images of one feature set report the same value.
+            "{} hub ABI {}.{} features {:08X}",
             fw.map_or_else(|| "?".into(), msg::version_string),
             hub.abi.0,
             hub.abi.1,

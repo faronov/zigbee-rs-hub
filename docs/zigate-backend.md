@@ -101,7 +101,13 @@ flow = "none"
    reset (`0x0011`) once until a session comes up; after that, resets are
    the NCP health watchdog's, within its budget. A stock image answers `UNHANDLED`: its version
    (`0x0010`) is logged and the session is **incompatible**
-   (`hub/system` `radio.zigate.incompatible` says why).
+   (`hub/system` `radio.zigate.incompatible` says why). The `features`
+   value in the NCP's firmware text (`--probe`: `feature set`) is
+   `DIAG_FW_BUILD_ID`: it names the image's feature set, not its build;
+   two builds of one feature set report the same value (the module's image
+   before the reviewed one and the reviewed `bef68eae…` both report
+   `013CC53E`). Neither the hub nor a tester
+   can tell the images apart by it: the image file's SHA-256 does.
 2. `HUB_SET_MODE` (`0x0D31`): ZCL and ZDO passthrough on. The firmware then
    answers no ZCL itself (no Default Responses, no OTA server, no
    deduplication of raw frames) and passes ZDO frames to the hub. Every
@@ -282,11 +288,17 @@ and the backup was complete with no link keys (the flash TCLK sector was
 erased with the flash). The plug and both remotes went on working without
 being paired again: devices that use the network key alone survive a
 whole-flash erase that keeps the EEPROM. The gateways guide still erases
-the EEPROM and promises nothing. Still
-open: the reviewed images (persisted-state check, bit 12) on hardware,
-group commands and broadcasts with a sniffer, the energy scan, the
-network map, a night of traffic, a TCP bridge, the stock firmware's
-refusal (the module never ran a stock image).
+the EEPROM and promises nothing. A night soak on that build: 674 of 674
+toggles answered. Then the reviewed `M00_ETSI` image (`bef68eae…`, the
+persisted-state check and bit 12) was flashed on the module, the EEPROM
+kept: capabilities `0x1BFF`, the session ready with the network up and
+owned, the three devices kept, the NWK frame counter going on from
+1,488,456 to 1,494,025, the key export complete, no `0x0024` probe and
+no warning, plug toggles in 63–83 ms, the remotes' buttons, arrows and
+holds arriving; a 10 h soak of it runs. Still open: group commands and
+broadcasts with a sniffer, the energy scan, the network map, a TCP
+bridge, the stock firmware's refusal (the module never ran a stock
+image).
 
 ## HIL checklist
 

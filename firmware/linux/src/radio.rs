@@ -280,7 +280,7 @@ fn probe_zigate(src: &Source, radio: &str, rf_module: Option<&str>) -> J {
     match info.as_ref().map(|d| HubInfo::decode(d)) {
         Ok(Ok(i)) => {
             v["found"] = format!(
-                "ZiGate {} with the Hub NCP ABI {}.{} (build {:08X}, RF module {})",
+                "ZiGate {} with the Hub NCP ABI {}.{} (feature set {:08X}, RF module {})",
                 v["firmware"].as_str().unwrap_or("?"),
                 i.abi.0,
                 i.abi.1,
