@@ -26,7 +26,8 @@ use super::worker::{Msg, Shared};
 #[derive(Debug, Clone)]
 pub(crate) enum Op {
     Form(FormParams),
-    LeaveReset,
+    /// With the network the caller decided on ([`hub_coord::Expected`]).
+    LeaveReset(Option<hub_coord::Expected>),
     EnergyScan {
         mask: u32,
         exp: u8,
@@ -111,6 +112,9 @@ impl Slot {
 pub(crate) struct Job {
     pub(crate) op: Op,
     pub(crate) slot: Arc<Slot>,
+    /// Only in this session ([`NetworkAdmin::form_in`]); checked by the
+    /// worker right before the job runs.
+    pub(crate) epoch: Option<u32>,
 }
 
 impl Job {
@@ -118,7 +122,7 @@ impl Job {
     pub(crate) fn fail(self, e: CoordError) {
         let a = match self.op {
             Op::Form(_) => Answer::Form(Err(e)),
-            Op::LeaveReset | Op::RestoreCheck(..) | Op::InstallCodeAdd { .. } => {
+            Op::LeaveReset(_) | Op::RestoreCheck(..) | Op::InstallCodeAdd { .. } => {
                 Answer::Unit(Err(e))
             }
             Op::InstallCodeRemove(_) => Answer::Removed(Err(e)),
@@ -154,10 +158,15 @@ pub struct ZnpAdmin {
 
 impl ZnpAdmin {
     fn run(&self, op: Op) -> Option<Answer> {
+        self.run_in(op, None)
+    }
+
+    fn run_in(&self, op: Op, epoch: Option<u32>) -> Option<Answer> {
         let slot = Arc::new(Slot::default());
         let job = Job {
             op,
             slot: slot.clone(),
+            epoch,
         };
         if let Err(Msg::Admin(job)) = self.shared.inbox.send(Msg::Admin(job)) {
             job.fail(CoordError::LinkDown);
@@ -178,6 +187,25 @@ impl NetworkAdmin for ZnpAdmin {
         Some(self.shared.status.lock().unwrap().clone())
     }
 
+    fn form_in(&self, epoch: u32, p: FormParams) -> Result<NetworkParams, CoordError> {
+        match self.run_in(Op::Form(p), Some(epoch)) {
+            Some(Answer::Form(r)) => r,
+            _ => stopped(),
+        }
+    }
+
+    fn leave_reset_in(
+        &self,
+        epoch: u32,
+        _announce: bool,
+        expect: Option<hub_coord::Expected>,
+    ) -> Result<(), CoordError> {
+        match self.run_in(Op::LeaveReset(expect), Some(epoch)) {
+            Some(Answer::Unit(r)) => r,
+            _ => stopped(),
+        }
+    }
+
     fn form(&self, p: FormParams) -> Result<NetworkParams, CoordError> {
         match self.run(Op::Form(p)) {
             Some(Answer::Form(r)) => r,
@@ -189,7 +217,7 @@ impl NetworkAdmin for ZnpAdmin {
     /// state and configuration, a reset); Z-Stack announces no NWK leave
     /// here (`announce` has no effect).
     fn leave_reset(&self, _announce: bool) -> Result<(), CoordError> {
-        match self.run(Op::LeaveReset) {
+        match self.run(Op::LeaveReset(None)) {
             Some(Answer::Unit(r)) => r,
             _ => stopped(),
         }

@@ -24,8 +24,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hub_coord::{
-    BackendKind, Beacon, Capabilities, CoordError, CoordStatus, Diagnostics, EnergyChannel, FormParams, Kind, NetState, NetworkAdmin,
-    NetworkOwnership, OwnershipModel, RegistryState, RestoreOptions,
+    BackendKind, Beacon, Capabilities, CoordError, CoordStatus, Diagnostics, EnergyChannel, Expected, FormParams, Kind, NetState, NetworkAdmin,
+    NetworkOwnership, OwnershipModel, RegistryState, RestoreOptions, SessionState,
 };
 use hub_devices::api::{ApiServer, SessionId};
 use hub_devices::hub::ApiError;
@@ -67,7 +67,7 @@ mod worker;
 pub(crate) use backup::known_routers;
 pub use ncp::{recommend, wifi_overlap};
 use backup::{
-    BackupReq, Replace, Staged, failed_with_backup, keep_or_last, keep_replaced, kept_backup, keys_may_leave, network_state, note_name,
+    BackupReq, Replace, Staged, failed_with_backup, keep_or_last, keep_replaced, kept_backup, keys_may_leave, note_name,
     previous_backup, replace, replaced_backup, restore_error, take_backup,
 };
 #[cfg(feature = "health-extras")]
@@ -267,7 +267,37 @@ pub struct Admin {
     pub remote: Option<hub_link::TcpLink>,
 }
 
+/// The network token (API 1.17, `network/info` `token`): what a client
+/// was shown, which `network/reset` confirms. A hash of this app's start
+/// (`boot_id`), the backend, the radio's session generation, the
+/// coordinator's IEEE, the network's state and identity, the ownership,
+/// the held network in full and the network revision
+/// ([`CoordStatus::revision`]): any of them changed, another token.
+/// `None` while the session is not ready.
+pub(crate) fn network_token(boot_id: u32, st: &CoordStatus, generation: Option<u32>, held: Option<&str>) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let generation = generation.filter(|_| st.session == SessionState::Ready)?;
+    let backend = st.caps.as_ref().map_or("", |c| c.backend.as_str());
+    let ieee = st.ncp.as_ref().and_then(|n| n.ieee);
+    let network = st.network.as_ref().map(|n| (n.ext_pan_id, n.pan_id, n.channel));
+    let mut h = Sha256::new();
+    h.update(format!(
+        "zrh-net/1|{boot_id:08x}|{backend}|{generation}|{ieee:?}|{:?}|{network:?}|{:?}|{}|{}",
+        st.network_state,
+        st.ownership,
+        held.unwrap_or(""),
+        st.revision
+    ));
+    Some(h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn ncp_error(what: &str, e: CoordError) -> ApiError {
+    if hub_coord::is_network_changed(&e) {
+        return backup::network_changed();
+    }
+    if hub_coord::is_session_changed(&e) {
+        return ApiError::new("invalid_state", format!("{what}: {e}"));
+    }
     let (code, why) = match e.meaning() {
         CoordError::Unsupported => ("unsupported", "the NCP firmware does not implement it"),
         CoordError::Backend { kind: Kind::InvalidParameter, .. } => ("invalid_value", "the NCP refused a parameter"),
@@ -276,7 +306,15 @@ fn ncp_error(what: &str, e: CoordError) -> ApiError {
         CoordError::Backend { kind: Kind::Denied, .. } => ("unauthorized", "the NCP refused (key export locked?)"),
         CoordError::Backend { kind: Kind::NotFound, .. } => ("not_found", "not found on the NCP"),
         CoordError::Timeout => ("timeout", "no answer from the NCP"),
-        CoordError::LinkDown | CoordError::DeliveryUnknown => ("device_unavailable", "NCP link lost"),
+        // Sent, but the answer was lost with the link: the NCP may have
+        // done it.
+        CoordError::DeliveryUnknown => {
+            return ApiError::new(
+                "in_doubt",
+                format!("{what}: sent, but its outcome is unknown (the NCP's link reset before it answered): the radio may have done it; check network/info before anything else"),
+            );
+        }
+        CoordError::LinkDown => ("device_unavailable", "NCP link lost"),
         _ => ("failed", ""),
     };
     if why.is_empty() { ApiError::new(code, format!("{what}: {e}")) } else { ApiError::new(code, format!("{what}: {why}")) }
@@ -352,6 +390,11 @@ fn channels(v: &J, k: &str) -> Result<Option<Vec<u8>>, ApiError> {
 }
 
 impl Admin {
+    /// `hub/system` `boot_id`: random per start of the application.
+    pub fn boot_id(&self) -> u32 {
+        self.boot_id
+    }
+
     /// No platform, default job stack.
     pub fn new(platform: Option<Arc<dyn Platform>>, source: String) -> Self {
         let mut b = [0u8; 4];
@@ -592,7 +635,13 @@ mod tests {
         table.extend((0x16..=0xFF).map(|b| (Error::Status(Status::from_u8(b)), named("failed", &format!("NCP status Other({b})")))));
         table.extend([
             (Error::Timeout, named("timeout", "no answer from the NCP")),
-            (Error::LinkReset, named("device_unavailable", "NCP link lost")),
+            (
+                Error::LinkReset,
+                named(
+                    "in_doubt",
+                    "sent, but its outcome is unknown (the NCP's link reset before it answered): the radio may have done it; check network/info before anything else",
+                ),
+            ),
             (Error::Closed, named("device_unavailable", "NCP link lost")),
             (Error::Rejected(3), named("failed", "frame rejected (reason 3)")),
             (Error::Codec, named("failed", "encode/decode error")),
@@ -657,6 +706,7 @@ mod tests {
                     ownership: NetworkOwnership::Unknown,
                     permit_join_s: 0,
                     fault: None,
+                    revision: 0,
                 })
             }
             fn energy_scan(&self, mask: u32, exp: u8) -> Result<Vec<EnergyChannel>, CoordError> {

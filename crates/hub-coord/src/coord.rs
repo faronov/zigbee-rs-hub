@@ -284,6 +284,12 @@ pub struct CoordStatus {
     pub permit_join_s: u32,
     /// The NCP of this session runs no Zigbee stack.
     pub fault: Option<NcpFault>,
+    /// The network revision: raised by every network-state indication the
+    /// backend receives (up, down, left, formed, restored), as it receives
+    /// it. With the session, the coordinator's IEEE and the network it is
+    /// part of the network token ([`crate::Expected`]): a destructive call
+    /// is sent only while it is the one the caller decided on.
+    pub revision: u32,
 }
 
 /// The coordinator as the application thread uses it.

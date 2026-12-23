@@ -33,6 +33,25 @@ pub struct ZrhpAdmin {
 }
 
 impl ZrhpAdmin {
+    fn form_session(&self, p: FormParams, session: Option<u32>) -> Result<NetworkParams, CoordError> {
+        let req = FormRequest {
+            channel_mask: p.channel_mask,
+            pan_id: p.pan_id,
+            ext_pan_id: p.ext_pan_id,
+            network_key: p.network_key,
+            tx_power: p.tx_power,
+        };
+        let r = self.hub.form_in(req, session).map_err(coord_error)?;
+        Ok(NetworkParams {
+            pan_id: r.pan_id,
+            ext_pan_id: r.ext_pan_id,
+            channel: r.channel,
+            nwk_update_id: r.nwk_update_id,
+            key_seq: r.key_seq,
+            tx_power: Some(r.tx_power),
+        })
+    }
+
     /// Administration through `hub`.
     pub fn new(hub: Hub) -> Self {
         Self {
@@ -138,22 +157,34 @@ impl NetworkAdmin for ZrhpAdmin {
     }
 
     fn form(&self, p: FormParams) -> Result<NetworkParams, CoordError> {
-        let req = FormRequest {
-            channel_mask: p.channel_mask,
-            pan_id: p.pan_id,
-            ext_pan_id: p.ext_pan_id,
-            network_key: p.network_key,
-            tx_power: p.tx_power,
-        };
-        let r = self.hub.form(req).map_err(coord_error)?;
-        Ok(NetworkParams {
-            pan_id: r.pan_id,
-            ext_pan_id: r.ext_pan_id,
-            channel: r.channel,
-            nwk_update_id: r.nwk_update_id,
-            key_seq: r.key_seq,
-            tx_power: Some(r.tx_power),
-        })
+        self.form_session(p, None)
+    }
+
+    /// The host's session generation, not the NCP's cookie: a reboot that
+    /// keeps the cookie is another session for destructive calls.
+    fn admin_generation(&self) -> Option<u32> {
+        if status::status(&self.hub, &self.facts).session != hub_coord::SessionState::Ready {
+            return None;
+        }
+        self.hub.session_generation()
+    }
+
+    fn form_in(&self, epoch: u32, p: FormParams) -> Result<NetworkParams, CoordError> {
+        self.form_session(p, Some(epoch))
+    }
+
+    /// With `expect`: the NCP's network is read first (an earlier call may
+    /// have changed it unseen), then compared; the driver compares the
+    /// network revision again when it takes the leave for the wire (an
+    /// `EVT_NETWORK_STATE` received meanwhile refuses it, nothing sent).
+    fn leave_reset_in(&self, epoch: u32, announce: bool, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+        if let Some(e) = expect {
+            if self.hub.read_network_in(epoch).map_err(coord_error)? {
+                return Err(hub_coord::network_changed());
+            }
+            e.check(hub_coord::Expected::of(&status::status(&self.hub, &self.facts)))?;
+        }
+        self.hub.leave_reset_bound(announce, Some(epoch), expect.map(|e| e.revision)).map_err(coord_error)
     }
 
     fn leave_reset(&self, announce: bool) -> Result<(), CoordError> {

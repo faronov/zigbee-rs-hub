@@ -69,6 +69,12 @@ pub(crate) fn call(app: &App, sid: u64, rx: &Receiver<String>, id: u64, body: J)
 /// [`call`] that keeps the other frames that came before the result in
 /// `seen` (the events of a change may come before the request's result).
 fn call_seeing(app: &App, sid: u64, rx: &Receiver<String>, id: u64, mut body: J, seen: &mut Vec<J>) -> J {
+    // `network/reset` confirms the network the test sees now (API 1.17
+    // `token`) unless the test sends its own (null: none).
+    if body["type"] == "network/reset" && body.get("token").is_none() {
+        let info = call_seeing(app, sid, rx, id + 1_000_000, json!({"type": "network/info"}), seen);
+        body["token"] = info["result"]["token"].clone();
+    }
     body["id"] = id.into();
     app.text(sid, body.to_string());
     loop {
@@ -2076,6 +2082,29 @@ fn reset_backs_up_leaves_and_forms_a_new_network() {
     app.shutdown();
 }
 
+/// Two clients: the first confirms a reset of the network it was shown
+/// (A) and sends it only after the second replaced A with B. The token of A
+/// erases nothing of B, not even a backup is taken; B stays as it is.
+#[test]
+fn a_reset_confirmed_for_one_network_does_not_erase_the_next() {
+    let r = rig(Store::volatile());
+    let app = admin_app(&r, None);
+    let (sid, rx) = session(&app);
+    let (sid2, rx2) = session(&app);
+    form(&app, sid, &rx, 15);
+    let a = call(&app, sid, &rx, 1, json!({"type": "network/info"}));
+    let a = ok(&a)["token"].as_str().unwrap().to_string();
+    let b = ok(&call(&app, sid2, &rx2, 2, json!({"type": "network/reset", "confirm": "RESET", "channel": 20})))["network"].clone();
+    let leaves = || r.sim.state().log.iter().filter(|(id, _)| *id == ids::NWK_LEAVE_RESET).count();
+    assert_eq!(leaves(), 1);
+    let f = call(&app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET", "channel": 25, "token": a}));
+    assert_eq!(err_code(&f), "network_changed", "{f}");
+    assert_eq!(leaves(), 1, "B was erased with A's confirmation");
+    let i = call(&app, sid, &rx, 4, json!({"type": "network/info"}));
+    assert_eq!((ok(&i)["ext_pan_id"].clone(), ok(&i)["state"].as_str()), (b["ext_pan_id"].clone(), Some("up")), "{i}");
+    app.shutdown();
+}
+
 /// The store belongs to another NCP (the hub ran another radio before) and
 /// the connected one holds a network of its own, formed but down: the
 /// ownership is `mismatch`, `network/info` shows the radio's network
@@ -2106,6 +2135,14 @@ fn reset_replaces_the_formed_down_network_of_another_ncp() {
         let st = |i: &J| (ok(i)["ownership"].as_str().map(str::to_owned), ok(i)["state"].as_str().map(str::to_owned));
         assert_eq!(st(&info), (Some("mismatch".into()), Some("formed_down".into())), "{info}");
         assert_eq!(ok(&info)["registry"]["state"], if ezsp_records { "foreign" } else { "unverified" }, "{info}");
+        // An erase confirms the network shown (its token); a stored network
+        // that is not up is replaced only with skip_backup too.
+        let f = call(&app, sid, &rx, 2, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "token": null, "channel": 20}));
+        assert_eq!(f["error"]["code"], "token_required", "{f}");
+        let f = call(&app, sid, &rx, 2, json!({"type": "network/reset", "confirm": "RESET", "channel": 20}));
+        assert_eq!(f["error"]["code"], "stored_network_not_up", "{f}");
+        let f = call(&app, sid, &rx, 2, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "token": "00", "channel": 20}));
+        assert_eq!(f["error"]["code"], "network_changed", "{f}");
         let f = call(&app, sid, &rx, 2, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "channel": 20}));
         assert_eq!(ok(&f)["network"]["channel"], 20, "{f}");
         let leaves = r.sim.state().log.iter().filter(|(id, _)| *id == ids::NWK_LEAVE_RESET).count();

@@ -5,13 +5,45 @@
 use super::*;
 
 impl<T: Transport, C: Clock> Worker<T, C> {
+    /// The network the caller decided on is still the one the worker
+    /// holds ([`hub_coord::Expected`]): compared after the link was
+    /// serviced and every callback that came (during the job's reads too)
+    /// was applied, right before the mutation.
+    fn expected(&mut self, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+        let Some(e) = expect else { return Ok(()) };
+        self.keep_link();
+        self.dispatch(true);
+        if self.lost {
+            return Err(CoordError::LinkDown);
+        }
+        // A reconnect while the link was read (another radio may answer
+        // with the same IEEE cache and revision): not this radio's token.
+        if self.relinked() {
+            return Err(hub_coord::session_changed());
+        }
+        let ieee = self.info.as_ref().and_then(|i| i.ieee);
+        e.check(hub_coord::Expected::from_parts(
+            self.net,
+            self.network.as_ref(),
+            ieee,
+            self.rev,
+        ))
+    }
+
     pub(super) fn admin(&mut self, job: Job) {
-        let Job { op, slot } = job;
+        // Bound to a session: another one since the caller checked (a
+        // restart, a reconnect) runs nothing.
+        if job.epoch.is_some_and(|e| {
+            self.state != SessionState::Ready || self.lost || self.relinked() || self.epoch != e
+        }) {
+            return job.fail(hub_coord::session_changed());
+        }
+        let Job { op, slot, .. } = job;
         // The watchdog judges none of these (nor the NCP resets of a
         // restore); a scan has the radio for minutes.
         self.wd_hold = match op {
             Op::Form(_) => Some("form"),
-            Op::LeaveReset => Some("network reset"),
+            Op::LeaveReset(_) => Some("network reset"),
             Op::BringUpStored => Some("network adopt"),
             Op::EnergyScan { .. } | Op::ActiveScan { .. } => Some("scan"),
             Op::ChangeChannel(_) => Some("channel change"),
@@ -21,7 +53,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         };
         let answer = match op {
             Op::Form(p) => Answer::Form(self.form(p)),
-            Op::LeaveReset => Answer::Unit(self.leave_reset()),
+            Op::LeaveReset(expect) => Answer::Unit(self.leave_reset(expect)),
             Op::BringUpStored => Answer::Unit(self.bring_up_stored()),
             Op::EnergyScan { mask, exp } => Answer::Energy(
                 self.scan(ScanType::ENERGY_SCAN, mask, exp)
@@ -378,10 +410,27 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// Leaves the network; the NCP clears it from its NVM. The multicast
     /// table (network-scoped) is cleared too.
-    pub(super) fn leave_reset(&mut self) -> Result<(), CoordError> {
-        if self.net != NetState::None {
+    ///
+    /// With `expect` ([`hub_coord::Expected`]) only on that network: its
+    /// counters are read first, then the token is compared, then the leave
+    /// goes out with nothing in between.
+    pub(super) fn leave_reset(
+        &mut self,
+        expect: Option<hub_coord::Expected>,
+    ) -> Result<(), CoordError> {
+        let live = if self.net != NetState::None {
             let r = self.read_live();
-            self.left = Some(r.map_err(|e| self.admin_error(e))?);
+            Some(r.map_err(|e| self.admin_error(e))?)
+        } else {
+            None
+        };
+        self.expected(expect)?;
+        if live.is_some() {
+            self.left = live;
+        }
+        // The leave goes only to the radio the token was compared on.
+        if expect.is_some() && self.relinked() {
+            return Err(hub_coord::session_changed());
         }
         self.out.emit(CoordEvent::NetworkState(NetChange::Leaving));
         let status = match self.host.call(&Command::LeaveNetwork { options: 0 }) {

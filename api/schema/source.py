@@ -96,7 +96,11 @@ DEFS: dict[str, Any] = {
                 "device_unavailable, network_required, invalid_state, not_delivered, zcl_status, cancelled, "
                 "internal_error, network_not_up (1.15), ncp_layout_mismatch (1.15), insufficient_space (1.15: no "
                 "room on the Linux hub's file system for a download or an upload, the message says how much is needed "
-                "and available); a minor version may add codes",
+                "and available), stored_network_not_up (1.17: `network/reset` of a stored network that is not up, "
+                "which no backup can be taken of: `skip_backup` with the same `token` replaces it), token_required "
+                "(1.17: a `network/reset` that would erase a network, sent without `token`), network_changed (1.17: "
+                "the radio's network is not the one the `token` confirmed; nothing was changed), in_doubt (1.17: sent, "
+                "but the NCP's link reset before it answered: it may have been done); a minor version may add codes",
             ),
             "message": S,
             "reason": desc(
@@ -261,6 +265,12 @@ DEFS: dict[str, Any] = {
                 "session": S,
                 "ownership": S,
                 "registry": O,
+                "token": desc(
+                    S,
+                    "API 1.17: the network token, what `network/reset` confirms: this start of the hub, the radio and "
+                    "its session, the network's state and identity and every network-state change since; absent while "
+                    "the session is not ready",
+                ),
                 "fault": desc(
                     obj(
                         {"code": enum("ncp_layout_mismatch"), "message": S, "hint": S, "flash_kib": U},
@@ -686,7 +696,19 @@ REQUESTS: dict[str, dict[str, Any]] = {
     ),
     "network/reset": R(
         "Leaves the network and forms a new one (backs up the old one first)",
-        {"confirm": CONFIRM, "channel": U, "channels": arr(U), "pan_id": U, "ext_pan_id": S},
+        {
+            "confirm": CONFIRM,
+            "channel": U,
+            "channels": arr(U),
+            "pan_id": U,
+            "ext_pan_id": S,
+            "skip_backup": B,
+            "token": desc(
+                S,
+                "API 1.17: `network/info` `token` of the network the client decided on; required when the reset erases "
+                "a network (`token_required` without it, `network_changed` when the radio's network is another one now)",
+            ),
+        },
         result=O,
     ),
     "network/form": R("Forms a network on an NCP without one"),

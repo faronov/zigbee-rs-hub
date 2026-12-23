@@ -63,15 +63,58 @@ fn parse_rtg(p: &[u8]) -> Option<(u8, u8, Vec<Route>)> {
     Some((total, start, out))
 }
 
+/// The OSAL items [`Worker::clear_nv`] deletes, then the startup option it
+/// writes (clear state and configuration).
+const CLEARED: [u16; 5] = [
+    nv::HAS_CONFIGURED_ZSTACK1,
+    nv::HAS_CONFIGURED_ZSTACK3,
+    nv::ZIGPY_ZNP_MIGRATION_ID,
+    nv::BDBNODEISONANETWORK,
+    nv::STARTUP_OPTION,
+];
+
 impl<T: Transport, C: Clock> Worker<T, C> {
+    /// The network the caller decided on is still the one the worker
+    /// holds ([`hub_coord::Expected`]): compared after the UART was read
+    /// and every indication that came (during the job's reads too) was
+    /// applied, right before the mutation.
+    fn expected(&mut self, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+        let Some(e) = expect else { return Ok(()) };
+        self.keep_link();
+        self.dispatch(true);
+        if self.lost {
+            return Err(CoordError::LinkDown);
+        }
+        // A reconnect while the link was read (another radio may answer
+        // with the same IEEE cache and revision): not this radio's token.
+        if self.reconnect_unverified() {
+            return Err(hub_coord::session_changed());
+        }
+        let ieee = self.info.as_ref().and_then(|i| i.ieee);
+        e.check(hub_coord::Expected::from_parts(
+            self.net,
+            self.network.as_ref(),
+            ieee,
+            self.rev,
+        ))
+    }
+
     pub(super) fn admin(&mut self, job: Job) {
-        let Job { op, slot } = job;
+        // Bound to a session: another one since the caller checked (a
+        // restart, a reconnect) runs nothing.
+        if job
+            .epoch
+            .is_some_and(|e| self.state != SessionState::Ready || self.lost || self.epoch != e)
+        {
+            return job.fail(hub_coord::session_changed());
+        }
+        let Job { op, slot, .. } = job;
         // The watchdog judges none of these (nor the NCP resets of a
         // formation, a network reset or a restore); a scan has the radio
         // for seconds, a formation for minutes.
         self.wd_hold = match op {
             Op::Form(_) => Some("form"),
-            Op::LeaveReset => Some("network reset"),
+            Op::LeaveReset(_) => Some("network reset"),
             Op::EnergyScan { .. } => Some("scan"),
             Op::ChangeChannel(_) => Some("channel change"),
             Op::Backup { .. } => Some("backup"),
@@ -83,10 +126,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.codes.clear();
                 return self.form_start(p, slot);
             }
-            Op::LeaveReset => {
-                self.codes.clear();
-                return self.leave_start(slot);
-            }
+            Op::LeaveReset(expect) => return self.leave_start(expect, slot),
             Op::EnergyScan { mask, exp } => Answer::Energy(self.energy_scan(mask, exp)),
             Op::ChangeChannel(ch) => Answer::Channel(self.change_channel(ch)),
             Op::SetTxPower(dbm) => Answer::TxPower(self.set_tx_power(dbm)),
@@ -307,19 +347,54 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// security material persist (Z-Stack keeps them across a factory
     /// reset unless asked otherwise).
     pub(super) fn clear_nv(&mut self) -> Result<(), HostError> {
-        for id in [
-            nv::HAS_CONFIGURED_ZSTACK1,
-            nv::HAS_CONFIGURED_ZSTACK3,
-            nv::ZIGPY_ZNP_MIGRATION_ID,
-            nv::BDBNODEISONANETWORK,
-        ] {
-            self.host.osal_delete(id)?;
+        let lens = self.clear_nv_lengths()?;
+        self.clear_nv_known(lens, None)
+    }
+
+    /// The items [`clear_nv`](Self::clear_nv) changes, with their lengths:
+    /// read before a network token is compared, so that the clear itself
+    /// only writes.
+    pub(super) fn clear_nv_lengths(&mut self) -> Result<[(u16, u16); 5], HostError> {
+        let mut out = [(0, 0); 5];
+        for (o, id) in out.iter_mut().zip(CLEARED) {
+            *o = (id, self.host.osal_len(id)?);
         }
-        self.host.osal_write(
-            nv::STARTUP_OPTION,
-            &[startup_option::CLEAR_STATE | startup_option::CLEAR_CONFIG],
-            true,
-        )
+        Ok(out)
+    }
+
+    /// The writes of [`clear_nv`](Self::clear_nv) with lengths read before.
+    /// `link`: the radio's link connections the caller verified; one more
+    /// since (a reconnect, maybe another radio) stops before the next
+    /// write.
+    pub(super) fn clear_nv_known(
+        &mut self,
+        lens: [(u16, u16); 5],
+        link: Option<u32>,
+    ) -> Result<(), HostError> {
+        for (id, len) in lens {
+            if link.is_some_and(|n| {
+                self.opts
+                    .remote
+                    .as_ref()
+                    .is_some_and(|r| r.connections() != n)
+            }) {
+                return Err(HostError::Io(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "the radio's link connected again: the NV clear stopped",
+                )));
+            }
+            if id == nv::STARTUP_OPTION {
+                self.host.osal_write_len(
+                    id,
+                    &[startup_option::CLEAR_STATE | startup_option::CLEAR_CONFIG],
+                    len,
+                    true,
+                )?;
+            } else {
+                self.host.osal_delete_len(id, len)?;
+            }
+        }
+        Ok(())
     }
 
     /// The highest NWK frame counter of the security material (every
@@ -483,15 +558,32 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// Leaves the network: its NWK frame counter kept as a floor for a
     /// restore, the NV cleared, the NCP reset (a new session, which must
-    /// report no network).
-    fn leave_start(&mut self, slot: Arc<Slot>) {
-        let r = (|| -> Result<(), HostError> {
-            if self.net != NetState::None {
-                self.left_fc = Some(self.frame_counter_floor()?);
+    /// report no network). With `expect` ([`hub_coord::Expected`]) only on
+    /// that network: the floor is read first, then the token is compared,
+    /// then the NV is cleared with nothing in between.
+    fn leave_start(&mut self, expect: Option<hub_coord::Expected>, slot: Arc<Slot>) {
+        let floor = if self.net != NetState::None {
+            match self.frame_counter_floor() {
+                Ok(f) => Some(f),
+                Err(e) => return slot.answer(Answer::Unit(Err(self.admin_error(e)))),
             }
-            self.clear_nv()
-        })();
-        if let Err(e) = r {
+        } else {
+            None
+        };
+        // Every read first: the items' lengths too.
+        let lens = match self.clear_nv_lengths() {
+            Ok(l) => l,
+            Err(e) => return slot.answer(Answer::Unit(Err(self.admin_error(e)))),
+        };
+        if let Err(e) = self.expected(expect) {
+            return slot.answer(Answer::Unit(Err(e)));
+        }
+        self.codes.clear();
+        if floor.is_some() {
+            self.left_fc = floor;
+        }
+        let link = self.link_seen_now();
+        if let Err(e) = self.clear_nv_known(lens, link) {
             let e = self.admin_error(e);
             slot.answer(Answer::Unit(Err(e)));
             return;

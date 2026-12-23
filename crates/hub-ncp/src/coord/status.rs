@@ -207,5 +207,6 @@ pub(crate) fn status(hub: &Hub, facts: &Facts) -> CoordStatus {
         fault: hub.fatal().filter(|f| f.kind == crate::lifecycle::FATAL_LAYOUT_MISMATCH).map(|f| hub_coord::NcpFault::LayoutMismatch {
             flash_size: f.code,
         }),
+        revision: hub.network_revision(),
     }
 }

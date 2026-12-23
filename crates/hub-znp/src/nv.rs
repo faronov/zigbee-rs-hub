@@ -51,6 +51,18 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
     /// [`HostError::Status`] `NV_ITEM_UNINIT` / `NV_BAD_ITEM_LEN`.
     pub fn osal_write(&mut self, id: u16, value: &[u8], create: bool) -> Result<(), HostError> {
         let len = self.osal_len(id)?;
+        self.osal_write_len(id, value, len, create)
+    }
+
+    /// [`osal_write`](Self::osal_write) with the item's length `len` read
+    /// before ([`osal_len`](Self::osal_len)): writes only, no read.
+    pub fn osal_write_len(
+        &mut self,
+        id: u16,
+        value: &[u8],
+        len: u16,
+        create: bool,
+    ) -> Result<(), HostError> {
         if usize::from(len) != value.len() {
             let status = if len == 0 {
                 Status::NV_ITEM_UNINIT
@@ -99,6 +111,12 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
     /// Deletes OSAL item `id`; whether it existed.
     pub fn osal_delete(&mut self, id: u16) -> Result<bool, HostError> {
         let len = self.osal_len(id)?;
+        self.osal_delete_len(id, len)
+    }
+
+    /// [`osal_delete`](Self::osal_delete) with the length `len` read
+    /// before: no read.
+    pub fn osal_delete_len(&mut self, id: u16, len: u16) -> Result<bool, HostError> {
         if len == 0 {
             return Ok(false);
         }

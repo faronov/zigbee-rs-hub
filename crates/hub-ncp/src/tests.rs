@@ -1974,3 +1974,191 @@ fn set_boost_moves_a_running_session_to_another_rate() {
     hub.shutdown();
     sim.stop();
 }
+
+/// A network reset or formation checked in one NCP session runs in no
+/// other: the host refuses it, and the driver refuses any call bound to the
+/// old cookie ([`CallOpts::session`]) at the moment it would send it.
+#[test]
+fn mutations_bound_to_a_session_are_refused_after_a_reboot() {
+    let (hub, sim) = formed(15);
+    let old = hub.session_generation().unwrap();
+    reboot(&hub, &sim);
+    assert!(hub.wait_ready(T));
+    let new = hub.session_generation().unwrap();
+    assert_ne!(old, new);
+    let bound = |c| CallOpts { session: Some(c), ..CallOpts::default() };
+    assert_eq!(hub.client().call(&SysEcho { data: Rest(b"x") }, bound(old)).unwrap_err(), Error::SessionChanged);
+    assert!(hub.client().call(&SysEcho { data: Rest(b"x") }, bound(new)).is_ok());
+    assert_eq!(hub.leave_reset_in(false, Some(old)).unwrap_err(), Error::SessionChanged);
+    assert_eq!(hub.form_in(FormRequest::default(), Some(old)).unwrap_err(), Error::SessionChanged);
+    assert!(!sim.state().log.iter().any(|(id, _)| *id == ids::NWK_LEAVE_RESET));
+    assert!(hub.store_state().network.is_some(), "nothing was erased");
+    hub.leave_reset_in(false, Some(new)).unwrap();
+    assert!(hub.store_state().network.is_none());
+    hub.shutdown();
+    sim.stop();
+}
+
+/// An NCP that reboots keeping its cookie is another session: a call bound
+/// to the session before the reboot, waiting while it reboots, is refused,
+/// and so is a network reset bound to it.
+#[test]
+fn a_same_cookie_reboot_is_another_session_for_bound_calls() {
+    let (hub, sim) = formed(15);
+    let generation = hub.session_generation().unwrap();
+    sim.with(|s| s.same_cookie_reboots = true);
+    let cookie = sim.state().cookie;
+    let boots = sim.state().boots;
+    sim.reboot();
+    while sim.state().boots == boots {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Issued while the NCP reboots: held, then refused at release.
+    let c = hub.client().clone();
+    let waiting = std::thread::spawn(move || {
+        c.call(&SysEcho { data: Rest(b"x") }, CallOpts { session: Some(generation), ..CallOpts::default() })
+    });
+    assert!(hub.wait_ready(T));
+    assert_eq!(sim.state().cookie, cookie, "the NCP kept its cookie");
+    assert_eq!(waiting.join().unwrap().unwrap_err(), Error::SessionChanged);
+    assert_eq!(hub.leave_reset_in(false, Some(generation)).unwrap_err(), Error::SessionChanged);
+    assert!(hub.store_state().network.is_some(), "nothing was erased");
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A network reset decided on another network than the NCP's is refused
+/// before the call goes to the link.
+#[test]
+fn a_leave_decided_on_another_network_is_refused() {
+    use crate::coord::ZrhpAdmin;
+    use hub_coord::{NetState, NetworkAdmin};
+
+    let (hub, sim) = formed(15);
+    let admin = ZrhpAdmin::new(hub.clone());
+    let st = admin.status().unwrap();
+    assert_eq!(st.network_state, NetState::Up);
+    let generation = admin.admin_generation().unwrap();
+    let seen = hub_coord::Expected::of(&st);
+    let down = hub_coord::Expected { state: NetState::FormedDown, ..seen };
+    let other = hub_coord::Expected { network: seen.network.map(|(e, p, c)| (e, p ^ 1, c)), ..seen };
+    for e in [down, other] {
+        let r = admin.leave_reset_in(generation, false, Some(e));
+        assert!(r.as_ref().is_err_and(hub_coord::is_network_changed), "{r:?}");
+    }
+    assert!(hub.store_state().network.is_some(), "nothing was erased");
+    admin.leave_reset_in(generation, false, Some(seen)).unwrap();
+    assert!(hub.store_state().network.is_none());
+    hub.shutdown();
+    sim.stop();
+}
+
+/// Every credit of the ZIGBEE endpoint used up, none coming back: what
+/// the host sends there next waits in its queue, unsent.
+fn exhaust_zigbee_credit(hub: &Hub, sim: &SimNcp) {
+    use zigbee_zrhp::types::Endpoint;
+    sim.with(|s| s.withhold_credit = Some(Endpoint::Zigbee));
+    // The NCP grants 8 (`LinkConfig::ncp`); one call a frame.
+    for _ in 0..8 {
+        hub.client().call_empty(ids::NWK_GET_INFO, CallOpts::default()).unwrap();
+    }
+}
+
+fn leaves_on_wire(sim: &SimNcp) -> usize {
+    sim.state().requests.iter().filter(|(id, _)| *id == ids::NWK_LEAVE_RESET).count()
+}
+
+/// A leave bound to a network revision that waits for transmit credit is
+/// compared again when the driver takes it for the wire: an
+/// `EVT_NETWORK_STATE` received meanwhile (the same session, the same
+/// state) refuses it, nothing sent.
+#[test]
+fn a_leave_queued_without_credit_is_refused_after_a_network_event() {
+    let (hub, sim) = formed(15);
+    let generation = hub.session_generation().unwrap();
+    let rev = hub.network_revision();
+    exhaust_zigbee_credit(&hub, &sim);
+    let h = hub.clone();
+    let leave = std::thread::spawn(move || h.leave_reset_bound(false, Some(generation), Some(rev)));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!leave.is_finished());
+    assert_eq!(leaves_on_wire(&sim), 0, "sent without credit");
+    let ev = zigbee_zrhp::msg::network::EvtNetworkState { state: 2, reason: 0, zb_status: 0, req_tid: 0 };
+    let mut b = vec![0u8; 16];
+    let n = zigbee_zrhp::codec::encode_into(&ev, &mut b).unwrap();
+    b.truncate(n);
+    sim.inject_event(ids::EVT_NETWORK_STATE, b);
+    let t = std::time::Instant::now();
+    while hub.network_revision() == rev && t.elapsed() < T {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    sim.with(|s| s.withhold_credit = None);
+    assert_eq!(leave.join().unwrap().unwrap_err(), Error::NetworkChanged);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(leaves_on_wire(&sim), 0, "sent after the network event");
+    assert!(hub.store_state().network.is_some(), "nothing was erased");
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A channel change the host made raises the network revision itself
+/// (the NCP reports it with no `EVT_NETWORK_STATE`): a leave bound to the
+/// revision before it is refused, nothing sent.
+#[test]
+fn a_channel_change_raises_the_network_revision() {
+    let (hub, sim) = formed(15);
+    let generation = hub.session_generation().unwrap();
+    let rev = hub.network_revision();
+    hub.change_channel(20).unwrap();
+    assert_ne!(hub.network_revision(), rev);
+    assert_eq!(hub.leave_reset_bound(false, Some(generation), Some(rev)).unwrap_err(), Error::NetworkChanged);
+    assert_eq!(leaves_on_wire(&sim), 0);
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A request that timed out unsent (no transmit credit) leaves the
+/// driver's outgoing queue too: it never goes out later, when credit comes
+/// back without any change of session or network.
+#[test]
+fn a_request_that_timed_out_unsent_is_never_sent() {
+    use zigbee_zrhp::msg::network::NwkLeaveReset;
+    let (hub, sim) = formed(15);
+    exhaust_zigbee_credit(&hub, &sim);
+    let r = hub.client().call(&NwkLeaveReset { flags: 0 }, CallOpts::timeout(Duration::from_millis(300)));
+    assert_eq!(r.unwrap_err(), Error::Timeout);
+    sim.with(|s| s.withhold_credit = None);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(leaves_on_wire(&sim), 0, "the timed-out leave went out later");
+    hub.client().call_empty(ids::NWK_GET_INFO, CallOpts::default()).unwrap();
+    assert_eq!(sim.state().network_state, 2, "the network is intact");
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A bound formation the NCP already received is not "never sent" after a
+/// same-cookie reboot: its outcome is unknown, and the store keeps the
+/// network being formed (unconfirmed) instead of going back.
+#[test]
+fn a_transmitted_bound_formation_is_in_doubt_not_unsent() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    let generation = hub.session_generation().unwrap();
+    sim.with(|s| {
+        s.same_cookie_reboots = true;
+        s.hold = Some(ids::NWK_FORM);
+    });
+    let h = hub.clone();
+    let req = FormRequest { channel_mask: 1 << 15, ..FormRequest::default() };
+    let forming = std::thread::spawn(move || h.form_in(req, Some(generation)));
+    while !sim.state().requests.iter().any(|(id, _)| *id == ids::NWK_FORM) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    sim.with(|s| s.hold = None);
+    sim.reboot();
+    let e = forming.join().unwrap().unwrap_err();
+    assert_eq!(e, Error::LinkReset, "transmitted, then the session changed: outcome unknown");
+    assert!(hub.store_state().network.is_some(), "the network being formed stays stored, unconfirmed");
+    hub.shutdown();
+    sim.stop();
+}

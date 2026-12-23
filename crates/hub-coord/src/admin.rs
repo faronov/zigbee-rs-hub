@@ -574,6 +574,90 @@ pub struct FwTimings {
     pub link_resyncs: u32,
 }
 
+/// The answer to a mutation bound to a session ([`NetworkAdmin::form_in`]
+/// and the others) that finds another one.
+pub fn session_changed() -> CoordError {
+    CoordError::described(
+        CoordError::Other(std::borrow::Cow::Borrowed("session changed")),
+        "the radio's session changed since the request was checked (a restart or a reconnect): nothing was changed; ask again",
+    )
+}
+
+/// The network token's backend part: the radio's network a destructive
+/// call was decided on ([`NetworkAdmin::leave_reset_in`]), from one
+/// snapshot of the status: its state and identity, the coordinator's IEEE
+/// and the network revision ([`crate::CoordStatus::revision`]). The session
+/// is the call's own `epoch`. The code that transmits the call compares it
+/// with what it holds right before it sends it, after the indications that
+/// came are applied: a network that came up, went down (also and back
+/// again), changed or is another radio's refuses it ([`network_changed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Expected {
+    /// The network state.
+    pub state: crate::NetState,
+    /// The network's extended PAN ID, PAN ID and channel.
+    pub network: Option<([u8; 8], u16, u8)>,
+    /// The coordinator's IEEE address, where the backend knows it.
+    pub ieee: Option<[u8; 8]>,
+    /// [`crate::CoordStatus::revision`].
+    pub revision: u32,
+}
+
+impl Expected {
+    /// What `st` reports.
+    pub fn of(st: &crate::CoordStatus) -> Self {
+        Self::from_parts(
+            st.network_state,
+            st.network.as_ref(),
+            st.ncp.as_ref().and_then(|n| n.ieee),
+            st.revision,
+        )
+    }
+
+    /// What a backend holds now.
+    pub fn from_parts(
+        state: crate::NetState,
+        network: Option<&crate::NetworkParams>,
+        ieee: Option<[u8; 8]>,
+        revision: u32,
+    ) -> Self {
+        Self {
+            state,
+            network: network.map(|n| (n.ext_pan_id, n.pan_id, n.channel)),
+            ieee,
+            revision,
+        }
+    }
+
+    /// [`network_changed`] unless `now` is this.
+    pub fn check(&self, now: Expected) -> Result<(), CoordError> {
+        if *self == now {
+            Ok(())
+        } else {
+            Err(network_changed())
+        }
+    }
+}
+
+/// The answer to a call whose [`Expected`] network is not the radio's.
+pub fn network_changed() -> CoordError {
+    CoordError::described(
+        CoordError::Other(std::borrow::Cow::Borrowed("network changed")),
+        "the radio's network changed since the request was checked (up, down or another): nothing was changed; ask again",
+    )
+}
+
+/// `e` is [`network_changed`]'s refusal.
+pub fn is_network_changed(e: &CoordError) -> bool {
+    matches!(e, CoordError::Described(d) if matches!(&d.error, CoordError::Other(t) if t == "network changed"))
+}
+
+/// `e` is [`session_changed`]'s refusal (matched without the recursive
+/// `PartialEq` of [`CoordError`], for the stack checks of the images).
+pub fn is_session_changed(e: &CoordError) -> bool {
+    matches!(e, CoordError::Described(d) if matches!(&d.error, CoordError::Other(t) if t == "session changed"))
+}
+
 /// Network administration. Implementations may block; callers run them on
 /// job threads.
 pub trait NetworkAdmin: Send + Sync {
@@ -601,6 +685,54 @@ pub trait NetworkAdmin: Send + Sync {
     /// network, or none held, is refused.
     fn bring_up_stored(&self) -> Result<(), CoordError> {
         Err(CoordError::Unsupported)
+    }
+
+    /// The session generation destructive calls bind to
+    /// ([`form_in`](Self::form_in) and the others): a new one with every
+    /// session the backend could not prove to be the same NCP instance.
+    /// The default is [`CoordStatus::epoch`]; ZRHP's changes with every
+    /// link session (its epoch, the NCP's cookie, survives a reboot that
+    /// keeps the cookie).
+    fn admin_generation(&self) -> Option<u32> {
+        self.status().and_then(|s| {
+            (s.session == crate::SessionState::Ready)
+                .then_some(s.epoch)
+                .flatten()
+        })
+    }
+
+    /// [`form`](Self::form) only in session `epoch` (the
+    /// [`admin_generation`](Self::admin_generation) the caller decided on): another session, a
+    /// restart or a reconnect since, is refused with [`session_changed`]
+    /// before anything is sent. The default compares the status first, a
+    /// window open until the request is sent; the backends compare on the
+    /// thread that sends it.
+    fn form_in(&self, epoch: u32, p: FormParams) -> Result<NetworkParams, CoordError> {
+        same_epoch(self, epoch)?;
+        self.form(p)
+    }
+
+    /// [`leave_reset`](Self::leave_reset) only in session `epoch`
+    /// ([`form_in`](Self::form_in)) and, with `expect`, only while the
+    /// radio's network is that one ([`Expected`]).
+    fn leave_reset_in(
+        &self,
+        epoch: u32,
+        announce: bool,
+        expect: Option<Expected>,
+    ) -> Result<(), CoordError> {
+        same_epoch(self, epoch)?;
+        if let (Some(e), Some(st)) = (expect, self.status()) {
+            e.check(Expected::of(&st))?;
+        }
+        self.leave_reset(announce)
+    }
+
+    /// [`bring_up_stored`](Self::bring_up_stored) only in session `epoch`
+    /// ([`form_in`](Self::form_in)).
+    fn bring_up_stored_in(&self, epoch: u32) -> Result<(), CoordError> {
+        same_epoch(self, epoch)?;
+        self.bring_up_stored()
     }
 
     /// Energy scan: `exp` per channel is 15.36 ms × (2ⁿ + 1).
@@ -750,5 +882,12 @@ pub trait NetworkAdmin: Send + Sync {
     /// The keys waiting for their devices.
     fn install_codes(&self) -> Result<Vec<PendingCode>, CoordError> {
         Err(CoordError::Unsupported)
+    }
+}
+
+fn same_epoch<A: NetworkAdmin + ?Sized>(a: &A, epoch: u32) -> Result<(), CoordError> {
+    match a.admin_generation() {
+        Some(g) if g == epoch => Ok(()),
+        _ => Err(session_changed()),
     }
 }

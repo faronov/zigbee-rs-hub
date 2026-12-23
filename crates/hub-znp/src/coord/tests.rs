@@ -1662,3 +1662,275 @@ fn watchdog_backoff_survives_a_hub_restart() {
     assert!(w.resets == 3 && w.deferred >= 1, "{w:?}");
     r.finish();
 }
+
+/// A network reset or formation checked in one session runs in no other: a
+/// restart between the check and the job refuses it before anything is
+/// sent.
+#[test]
+fn admin_mutations_are_bound_to_their_session() {
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let old = r.coord().status().epoch.unwrap();
+    r.sim.ncp(|n| n.spontaneous_reset());
+    r.wait_up(2);
+    let new = r.coord().status().epoch.unwrap();
+    assert_ne!(old, new);
+    let changed = hub_coord::session_changed();
+    assert_eq!(
+        r.admin.leave_reset_in(old, false, None),
+        Err(changed.clone())
+    );
+    assert_eq!(
+        r.admin.form_in(old, FormParams::default()).map(|_| ()),
+        Err(changed)
+    );
+    assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
+    r.admin.leave_reset_in(new, false, None).unwrap();
+    assert!(!r.sim.ncp(|n| n.running()));
+    r.finish();
+}
+
+/// A remote radio's link that the test reconnects.
+#[derive(Debug, Default)]
+struct Link {
+    connections: std::sync::atomic::AtomicU32,
+}
+
+impl hub_coord::watchdog::RemoteLink for Link {
+    fn down(&self) -> Option<&'static str> {
+        None
+    }
+    fn connections(&self) -> u32 {
+        self.connections.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// After the radio's link connected again, no admin job runs until the
+/// NCP is verified as the session's (its check timed out: held).
+#[test]
+fn admin_jobs_wait_for_the_reconnect_check() {
+    let link = Arc::new(Link::default());
+    link.connections
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    o.reconnect_check_limit = Duration::from_secs(3600);
+    let mut r = Rig::with(SimConfig::default(), o);
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    // The check's first question goes unanswered: it times out.
+    r.sim.ncp(|n| n.stall(Some((0x01, 0x04))));
+    link.connections
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(300));
+    let admin = r.admin.clone();
+    let job = thread::spawn(move || admin.leave_reset_in(epoch, false, None));
+    thread::sleep(Duration::from_secs(3));
+    assert!(
+        !job.is_finished(),
+        "the reset ran before the reconnect check"
+    );
+    assert!(
+        r.sim.ncp(|n| n.running()),
+        "erased before the reconnect check"
+    );
+    // Answered again: verified the same radio and session, the job runs.
+    r.sim.ncp(|n| n.stall(None));
+    job.join().unwrap().unwrap();
+    assert!(!r.sim.ncp(|n| n.running()));
+    r.finish();
+}
+
+/// The NV clear only writes after the token: the lengths of the items it
+/// deletes are read before it is compared. A device state that comes with
+/// those reads refuses the leave, nothing deleted.
+#[test]
+fn a_leave_reads_the_nv_lengths_before_the_token() {
+    use crate::types::dev_state::HOLD;
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    let seen = hub_coord::Expected::of(&r.coord().status());
+    let deletes = |r: &Rig| {
+        r.sim.ncp(|n| {
+            n.requests()
+                .iter()
+                .filter(|q| **q == (0x01, crate::command::id::SYS_OSAL_NV_DELETE))
+                .count()
+        })
+    };
+    let before = deletes(&r);
+    r.sim.ncp(|n| {
+        n.callbacks_before_answer_to(
+            (0x01, crate::command::id::SYS_OSAL_NV_LENGTH),
+            vec![Callback::StateChange { state: HOLD }],
+        )
+    });
+    let res = r.admin.leave_reset_in(epoch, false, Some(seen));
+    assert!(
+        res.as_ref().is_err_and(hub_coord::is_network_changed),
+        "{res:?}"
+    );
+    assert_eq!(deletes(&r), before, "an NV item was deleted");
+    assert!(r.sim.ncp(|n| n.running()));
+    r.finish();
+}
+
+/// The radio's link connects again while the leave reads (another radio
+/// may answer with the same IEEE and revision): the NV is not cleared.
+#[test]
+fn a_leave_refuses_a_link_that_reconnected_during_its_reads() {
+    let link = Arc::new(Link::default());
+    link.connections
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    let mut r = Rig::with(SimConfig::default(), o);
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    let seen = hub_coord::Expected::of(&r.coord().status());
+    let l = link.clone();
+    r.sim.ncp(|n| {
+        n.on_request(
+            (0x01, crate::command::id::SYS_OSAL_NV_LENGTH),
+            crate::sim::Hook(Box::new(move || {
+                l.connections.store(2, std::sync::atomic::Ordering::SeqCst)
+            })),
+        )
+    });
+    let res = r.admin.leave_reset_in(epoch, false, Some(seen));
+    assert_eq!(res, Err(hub_coord::session_changed()));
+    assert!(r.sim.ncp(|n| n.running()), "erased after a reconnect");
+    r.finish();
+}
+
+/// A reconnect check that started within the limit but answered only
+/// after it verifies nothing in time: the held job does not run on it.
+#[test]
+fn a_reconnect_check_answered_after_the_limit_releases_no_job() {
+    let link = Arc::new(Link::default());
+    link.connections
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    o.reconnect_check_limit = Duration::from_secs(2);
+    let mut r = Rig::with(SimConfig::default(), o);
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    // SYS_GET_EXT_ADDR, the check's first question, answers after 3 s:
+    // within the request's timeout, beyond the limit.
+    r.sim.ncp(|n| n.slow(Some((0x01, 0x04, 3_000))));
+    link.connections
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(300));
+    let admin = r.admin.clone();
+    let job = thread::spawn(move || admin.leave_reset_in(epoch, false, None));
+    let t = Instant::now();
+    while !job.is_finished() {
+        assert!(
+            t.elapsed() < Duration::from_secs(15),
+            "the job waits for ever"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(job.join().unwrap().is_err());
+    r.sim.ncp(|n| n.slow(None));
+    r.wait_up(2);
+    assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
+    r.finish();
+}
+
+/// A device state indication that came while the leave read the frame
+/// counter floor (queued by the host, not yet applied by the worker) is
+/// applied before the token is compared: a network that went down or came
+/// up, or came up and went down again (the same state and identity,
+/// another revision), refuses the NV wipe.
+#[test]
+fn a_leave_applies_the_indications_of_its_reads_before_the_token() {
+    use crate::types::dev_state::{HOLD, ZB_COORD};
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    let state = |s| Callback::StateChange { state: s };
+    // Up -> down; then from down: up and down again (ABA), and up.
+    for states in [vec![HOLD], vec![ZB_COORD, HOLD], vec![ZB_COORD]] {
+        let seen = hub_coord::Expected::of(&r.coord().status());
+        let cbs = states.iter().map(|s| state(*s)).collect();
+        r.sim
+            .ncp(|n| n.callbacks_before_answer_to((0x01, crate::command::id::SYS_NV_LENGTH), cbs));
+        let res = r.admin.leave_reset_in(epoch, false, Some(seen));
+        assert!(
+            res.as_ref().is_err_and(hub_coord::is_network_changed),
+            "{states:?}: {res:?}"
+        );
+        assert!(r.sim.ncp(|n| n.running()), "{states:?}: erased");
+    }
+    r.finish();
+}
+
+/// A network reset decided on another network than the radio's is refused
+/// by the worker right before the NV wipe.
+#[test]
+fn a_leave_decided_on_another_network_is_refused() {
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let st = r.coord().status();
+    let epoch = st.epoch.unwrap();
+    assert_eq!(st.network_state, NetState::Up);
+    let seen = hub_coord::Expected::of(&st);
+    let down = hub_coord::Expected {
+        state: NetState::FormedDown,
+        ..seen
+    };
+    let other = hub_coord::Expected {
+        network: seen.network.map(|(e, p, c)| (e, p ^ 1, c)),
+        ..seen
+    };
+    for e in [down, other] {
+        let res = r.admin.leave_reset_in(epoch, false, Some(e));
+        assert!(
+            res.as_ref().is_err_and(hub_coord::is_network_changed),
+            "{res:?}"
+        );
+    }
+    assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
+    r.admin.leave_reset_in(epoch, false, Some(seen)).unwrap();
+    assert!(!r.sim.ncp(|n| n.running()));
+    r.finish();
+}
+
+/// A reconnect check that never gets an answer holds an admin job for a
+/// bounded time only: then a new session starts and the job ends, nothing
+/// erased.
+#[test]
+fn a_held_admin_job_ends_when_the_reconnect_check_never_answers() {
+    let link = Arc::new(Link::default());
+    link.connections
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    o.reconnect_check_limit = Duration::from_secs(2);
+    let mut r = Rig::with(SimConfig::default(), o);
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    r.sim.ncp(|n| n.stall(Some((0x01, 0x04))));
+    link.connections
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(300));
+    let admin = r.admin.clone();
+    let job = thread::spawn(move || admin.leave_reset_in(epoch, false, None));
+    let t = Instant::now();
+    while !job.is_finished() {
+        assert!(
+            t.elapsed() < Duration::from_secs(15),
+            "the job waits for ever"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(job.join().unwrap().is_err());
+    r.sim.ncp(|n| n.stall(None));
+    r.wait_up(2);
+    assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
+    assert_eq!(r.coord().status().network_state, NetState::Up);
+    r.finish();
+}

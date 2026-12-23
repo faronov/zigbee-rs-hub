@@ -283,6 +283,10 @@ pub struct ZnpOptions {
     /// down, and after each new connection the session checks that the
     /// NCP did not restart meanwhile (its `SYS_RESET_IND` went nowhere).
     pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
+    /// How long the check after a new connection may stay unanswered (or
+    /// the link stay down) before the session starts again: admin jobs
+    /// held for it end then.
+    pub reconnect_check_limit: Duration,
 }
 
 impl Default for ZnpOptions {
@@ -310,6 +314,7 @@ impl Default for ZnpOptions {
             line: None,
             watchdog_store: None,
             remote: None,
+            reconnect_check_limit: Duration::from_secs(30),
         }
     }
 }

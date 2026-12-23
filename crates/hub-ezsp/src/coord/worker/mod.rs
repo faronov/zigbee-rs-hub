@@ -398,6 +398,8 @@ struct Worker<T: Transport, C: Clock> {
     // Session.
     up: bool,
     lost: bool,
+    /// The remote radio link's connections when the session started.
+    link_seen: u32,
     state: SessionState,
     epoch: u32,
     retry_at: u64,
@@ -412,6 +414,8 @@ struct Worker<T: Transport, C: Clock> {
     max_payload: Option<u8>,
     eui64: Eui64,
     net: NetState,
+    /// [`CoordStatus::revision`]: every stack status the worker applies.
+    rev: u32,
     network: Option<NetworkParams>,
     ownership: NetworkOwnership,
     key_exportable: Option<bool>,
@@ -552,6 +556,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             endpoints,
             up: false,
             lost: false,
+            link_seen: 0,
             state: SessionState::Down,
             epoch: 0,
             retry_at: 0,
@@ -564,6 +569,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             max_payload: None,
             eui64: Eui64::default(),
             net: NetState::None,
+            rev: 0,
             network: None,
             ownership: NetworkOwnership::Unknown,
             key_exportable: None,
@@ -622,6 +628,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             if !self.up {
                 self.while_down();
+                continue;
+            }
+            // The radio's link connected again: another radio may be
+            // behind the bridge, so a new session verifies it before any
+            // request or admin job runs.
+            if self.relinked() {
+                warn!("ezsp: the radio link connected again: a new session");
+                self.lost = true;
                 continue;
             }
             // The application is behind: keep the link, read no callbacks.
@@ -904,6 +918,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             },
             permit_join_s,
             fault: None,
+            revision: self.rev,
         };
     }
 
@@ -930,8 +945,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     fn hold(&mut self, ev: HostEvent) {
         match ev {
             HostEvent::Callback(Callback::StackStatus { status }) => match status.kind() {
-                StatusKind::NetworkUp => self.net = NetState::Up,
-                StatusKind::NetworkDown => self.net = NetState::FormedDown,
+                StatusKind::NetworkUp => {
+                    self.rev = self.rev.wrapping_add(1);
+                    self.net = NetState::Up
+                }
+                StatusKind::NetworkDown => {
+                    self.rev = self.rev.wrapping_add(1);
+                    self.net = NetState::FormedDown
+                }
                 _ => {}
             },
             HostEvent::LinkLost(_) => self.lost = true,
@@ -1187,6 +1208,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     fn on_stack_status(&mut self, status: Status) {
+        self.rev = self.rev.wrapping_add(1);
         match status.kind() {
             StatusKind::NetworkUp => {
                 self.net = NetState::Up;
@@ -1334,6 +1356,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.held.clear();
         while self.rx.try_recv().is_some() {}
         self.lost = false;
+        self.link_seen = self.opts.remote.as_ref().map_or(0, |r| r.connections());
         self.net = NetState::None;
         self.times = SessionTimes::default();
         let t0 = self.now();
@@ -1414,6 +1437,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         );
         lr.set(current);
         Err(HostError::ResetTimeout)
+    }
+
+    /// The remote radio's link connected again since the session started.
+    fn relinked(&self) -> bool {
+        self.opts
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.connections() != self.link_seen)
     }
 
     fn retry_later(&mut self) {

@@ -375,6 +375,9 @@ struct Worker<T: Transport, C: Clock> {
     caps: Option<Arc<Capabilities>>,
     ieee: [u8; 8],
     net: NetState,
+    /// [`CoordStatus::revision`]: every device state indication the worker
+    /// applies.
+    rev: u32,
     network: Option<NetworkParams>,
     ownership: NetworkOwnership,
     key_readable: Option<bool>,
@@ -442,6 +445,8 @@ struct Worker<T: Transport, C: Clock> {
     /// NCP did not answer.
     link_seen: u32,
     link_check_at: u64,
+    /// When the link's new connection was first seen unverified.
+    relink_since: Option<u64>,
 }
 
 impl<T: Transport, C: Clock> Worker<T, C> {
@@ -477,6 +482,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             caps: None,
             ieee: [0; 8],
             net: NetState::None,
+            rev: 0,
             network: None,
             ownership: NetworkOwnership::Unknown,
             key_readable: None,
@@ -520,6 +526,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             boot_until: 0,
             link_seen: 0,
             link_check_at: 0,
+            relink_since: None,
         }
     }
 
@@ -562,6 +569,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             if let Some(p) = self.pending.take() {
                 self.resume(p);
+                continue;
+            }
+            // After the radio's link connected again no admin job runs
+            // until the NCP is verified as the session's.
+            if !self.jobs.is_empty() && self.reconnect_unverified() {
+                self.service();
                 continue;
             }
             if let Some(job) = self.jobs.pop_front() {
@@ -660,8 +673,26 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let Some(n) = self.opts.remote.as_ref().map(|r| r.connections()) else {
             return;
         };
-        if n == self.link_seen
-            || self.now() < self.link_check_at
+        if n == self.link_seen {
+            self.relink_since = None;
+            return;
+        }
+        // Not verified in time (no answer, or the link down again): a new
+        // session verifies the radio from scratch; jobs held for the check
+        // end with this one.
+        let now = self.now();
+        let since = *self.relink_since.get_or_insert(now);
+        if now.saturating_sub(since) >= self.opts.reconnect_check_limit.as_millis() as u64 {
+            warn!(
+                "znp: the NCP was not verified within {:?} after the reconnect: a new session",
+                self.opts.reconnect_check_limit
+            );
+            self.link_seen = n;
+            self.relink_since = None;
+            self.lost = true;
+            return;
+        }
+        if self.now() < self.link_check_at
             || self
                 .opts
                 .remote
@@ -671,6 +702,20 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             return;
         }
         match self.ncp_kept_session() {
+            // A check that answered only after the limit verifies nothing
+            // in time: the held jobs do not go on with it.
+            Ok(None)
+                if self.now().saturating_sub(since)
+                    >= self.opts.reconnect_check_limit.as_millis() as u64 =>
+            {
+                warn!(
+                    "znp: the NCP was verified only after {:?} after the reconnect: a new session",
+                    self.opts.reconnect_check_limit
+                );
+                self.link_seen = n;
+                self.relink_since = None;
+                self.lost = true;
+            }
             Ok(None) => {
                 debug!("znp: the radio link connected again; the NCP kept its session");
                 self.link_seen = n;
@@ -683,11 +728,27 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             // Asked again a little later (the watchdog sees the timeouts).
             Err(HostError::Timeout { .. }) => self.link_check_at = self.now() + 5_000,
             Err(e) if is_link_error(&e) => self.link_error(&e),
+            // Not verified: a new session verifies the radio from scratch.
             Err(e) => {
-                debug!("znp: after the reconnect: {e}");
+                warn!("znp: the NCP could not be checked after the reconnect ({e}): a new session");
                 self.link_seen = n;
+                self.lost = true;
             }
         }
+    }
+
+    /// The radio's link connections the session verified (`None`: the
+    /// radio is not behind a link).
+    fn link_seen_now(&self) -> Option<u32> {
+        self.opts.remote.as_ref().map(|_| self.link_seen)
+    }
+
+    /// The radio's link connected again and the NCP is not verified yet.
+    fn reconnect_unverified(&self) -> bool {
+        self.opts
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.connections() != self.link_seen)
     }
 
     /// Why the NCP no longer holds this session's state (`None`: it does).
@@ -949,6 +1010,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             },
             permit_join_s,
             fault: None,
+            revision: self.rev,
         };
     }
 
@@ -1094,6 +1156,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     fn on_state(&mut self, state: u8) {
+        self.rev = self.rev.wrapping_add(1);
         match state {
             dev_state::ZB_COORD => {
                 if self.net != NetState::Up {
@@ -1762,6 +1825,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     fn announce(&mut self) {
         // The session's own start checked the NCP on this connection.
         self.link_seen = self.opts.remote.as_ref().map_or(0, |r| r.connections());
+        self.relink_since = None;
         self.epoch = self.epoch.wrapping_add(1).max(1);
         self.gate.session_up(self.epoch);
         self.up = true;

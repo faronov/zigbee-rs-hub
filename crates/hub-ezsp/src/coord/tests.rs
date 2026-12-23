@@ -2957,3 +2957,156 @@ fn no_answer_at_any_rate_goes_back_to_the_configured_one() {
     assert!(!rig.log.iter().any(|e| up(e).is_some()));
     rig.coord.take().unwrap().shutdown();
 }
+
+/// A network reset, formation or adoption checked in one session runs in
+/// no other: a restart between the check and the job refuses it before
+/// anything is sent.
+#[test]
+fn admin_mutations_are_bound_to_their_session() {
+    let mut rig = Rig::new(sim(13));
+    let old = rig.next_up();
+    rig.sim.ncp(|n| n.spontaneous_reset(ResetCode::WATCHDOG));
+    let new = rig.next_up();
+    assert_ne!(old, new);
+    let changed = hub_coord::session_changed();
+    assert_eq!(
+        rig.admin.leave_reset_in(old, false, None),
+        Err(changed.clone())
+    );
+    assert_eq!(
+        rig.admin.form_in(old, FormParams::default()).map(|_| ()),
+        Err(changed.clone())
+    );
+    assert_eq!(rig.admin.bring_up_stored_in(old), Err(changed));
+    assert!(!rig.commands().contains(&id::LEAVE_NETWORK));
+    assert!(rig.sim.ncp(|n| n.network_up()), "nothing was erased");
+    rig.admin.leave_reset_in(new, false, None).unwrap();
+    assert!(rig.commands().contains(&id::LEAVE_NETWORK));
+    rig.finish();
+}
+
+/// A remote radio's link that the test reconnects.
+#[derive(Debug, Default)]
+struct Link(std::sync::atomic::AtomicU32);
+
+impl hub_coord::watchdog::RemoteLink for Link {
+    fn down(&self) -> Option<&'static str> {
+        None
+    }
+    fn connections(&self) -> u32 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// The radio's link connected again (another radio may be behind the
+/// bridge now): a new session verifies it, and a mutation checked in the
+/// old one is refused, nothing erased.
+#[test]
+fn a_reconnected_link_is_a_new_session() {
+    let link = Arc::new(Link::default());
+    link.0.store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    let mut rig = Rig::with(sim(13), o, Faults::none(), EVENT_SLOTS);
+    let old = rig.next_up();
+    link.0.store(2, std::sync::atomic::Ordering::SeqCst);
+    let new = rig.next_up();
+    assert_ne!(old, new);
+    assert_eq!(
+        rig.admin.leave_reset_in(old, false, None),
+        Err(hub_coord::session_changed())
+    );
+    assert!(!rig.commands().contains(&id::LEAVE_NETWORK));
+    assert!(rig.sim.ncp(|n| n.network_up()), "nothing was erased");
+    rig.finish();
+}
+
+/// A stack status that came while the leave read the network's counters
+/// (queued by the host, not yet applied by the worker) is applied before
+/// the token is compared: a network that went down or came up, or came up
+/// and went down again (the same state and identity, another revision),
+/// refuses the leave.
+#[test]
+fn a_leave_applies_the_statuses_of_its_reads_before_the_token() {
+    use crate::ezsp::types::StatusKind::{NetworkDown, NetworkUp};
+    let mut rig = Rig::new(sim(13));
+    let epoch = rig.next_up();
+    // Up -> down; then from down: up and down again (ABA), and up.
+    for kinds in [
+        vec![NetworkDown],
+        vec![NetworkUp, NetworkDown],
+        vec![NetworkUp],
+    ] {
+        let st = rig.coord().status();
+        let seen = hub_coord::Expected::of(&st);
+        rig.sim
+            .ncp(|n| n.stack_status_before_response_to(id::GET_VALUE, kinds.clone()));
+        let r = rig.admin.leave_reset_in(epoch, false, Some(seen));
+        assert!(
+            r.as_ref().is_err_and(hub_coord::is_network_changed),
+            "{kinds:?}: {r:?}"
+        );
+        assert!(!rig.commands().contains(&id::LEAVE_NETWORK), "{kinds:?}");
+    }
+    assert!(rig.sim.ncp(|n| n.network_up()), "nothing was erased");
+    rig.finish();
+}
+
+/// The radio's TCP link connects again while the leave reads the
+/// network's counters (another radio may answer with the same IEEE and
+/// revision): no leave.
+#[test]
+fn a_leave_refuses_a_link_that_reconnected_during_its_reads() {
+    let link = Arc::new(Link::default());
+    link.0.store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    let mut rig = Rig::with(sim(13), o, Faults::none(), EVENT_SLOTS);
+    let epoch = rig.next_up();
+    let seen = hub_coord::Expected::of(&rig.coord().status());
+    let l = link.clone();
+    rig.sim.ncp(|n| {
+        n.on_command(
+            id::GET_VALUE,
+            crate::sim::Hook(Box::new(move || {
+                l.0.store(2, std::sync::atomic::Ordering::SeqCst)
+            })),
+        )
+    });
+    let r = rig.admin.leave_reset_in(epoch, false, Some(seen));
+    assert_eq!(r, Err(hub_coord::session_changed()));
+    assert!(!rig.commands().contains(&id::LEAVE_NETWORK));
+    rig.finish();
+}
+
+/// A network reset decided on another network than the radio's (it came
+/// up, went down or changed since the snapshot, also while the job waited
+/// in the queue) is refused by the worker right before the leave.
+#[test]
+fn a_leave_decided_on_another_network_is_refused() {
+    let mut rig = Rig::new(sim(13));
+    let epoch = rig.next_up();
+    let st = rig.coord().status();
+    assert_eq!(st.network_state, NetState::Up);
+    let seen = hub_coord::Expected::of(&st);
+    let down = hub_coord::Expected {
+        state: NetState::FormedDown,
+        ..seen
+    };
+    let other = hub_coord::Expected {
+        network: seen.network.map(|(e, p, c)| (e, p ^ 1, c)),
+        ..seen
+    };
+    for e in [down, other] {
+        let r = rig.admin.leave_reset_in(epoch, false, Some(e));
+        assert!(
+            r.as_ref().is_err_and(hub_coord::is_network_changed),
+            "{r:?}"
+        );
+    }
+    assert!(!rig.commands().contains(&id::LEAVE_NETWORK));
+    assert!(rig.sim.ncp(|n| n.network_up()), "nothing was erased");
+    rig.admin.leave_reset_in(epoch, false, Some(seen)).unwrap();
+    assert!(rig.commands().contains(&id::LEAVE_NETWORK));
+    rig.finish();
+}

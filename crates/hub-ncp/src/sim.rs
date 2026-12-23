@@ -165,6 +165,10 @@ pub struct SimState {
     /// Requests with this ID wait, unanswered, while set; cleared, the NCP
     /// takes them in order (a slow answer).
     pub hold: Option<u16>,
+    /// The host's frames on this endpoint get no credit back while set
+    /// (cleared, the NCP returns what it owes): the host runs out of
+    /// credit and queues what it sends there.
+    pub withhold_credit: Option<Endpoint>,
     /// Held requests the NCP takes now, in order, while `hold` stays set:
     /// a test lets one through and holds the next (one pass of a scan at
     /// a time).
@@ -518,6 +522,7 @@ impl SimNcp {
             flash_size: 0,
             stall: None,
             hold: None,
+            withhold_credit: None,
             release_held: 0,
             stuck: false,
             retries_served: 0,
@@ -862,7 +867,9 @@ impl SimNcp {
         let clock = Instant::now();
         let now = || clock.elapsed().as_micros() as u64;
         let cookie = self.state().cookie;
-        let mut link = Box::new(Link::<16, 16>::new(LinkConfig::ncp(), cookie));
+        // Credit is returned by hand ([`SimState::withhold_credit`]).
+        let mut link = Box::new(Link::<16, 16>::new(LinkConfig { auto_credit: false, ..LinkConfig::ncp() }, cookie));
+        let mut owed = [0u8; Endpoint::COUNT];
         let mut q: Box<EndpointQueues<4096>> = Box::new(EndpointQueues::new());
         let mut out = [0u8; TX_BUFFER_LEN];
         let mut buf = [0u8; 1024];
@@ -886,6 +893,14 @@ impl SimNcp {
                 cache.clear();
                 revert = None;
                 link.reopen(now(), c, ResetReason::PeerRequested);
+                owed = [0; Endpoint::COUNT];
+            }
+            let withheld = self.with(|s| s.withhold_credit);
+            for (i, n) in owed.iter_mut().enumerate() {
+                if *n > 0 && withheld.is_none_or(|w| w as usize != i) {
+                    link.release_credit(Endpoint::from_u8(i as u8).unwrap(), *n);
+                    *n = 0;
+                }
             }
             if let Some((at, prev, frames)) = revert {
                 if link.counters().rx_frames != frames {
@@ -956,14 +971,26 @@ impl SimNcp {
             loop {
                 off += link.push_rx(&buf[off..n], now());
                 let mut frames = Vec::new();
+                let mut credits = Vec::new();
                 while let Some(ev) = link.poll_event() {
                     match ev {
                         LinkEvent::Established(info) => {
                             self.with(|s| s.link_tx_window = info.tx_window);
                             frames.push(None);
                         }
-                        LinkEvent::Data { payload, .. } => frames.push(Some(payload.to_vec())),
+                        LinkEvent::Data { endpoint, payload } => {
+                            frames.push(Some(payload.to_vec()));
+                            credits.push(endpoint);
+                        }
                         _ => {}
+                    }
+                }
+                let withheld = self.with(|s| s.withhold_credit);
+                for ep in credits {
+                    if withheld == Some(ep) {
+                        owed[ep as usize] += 1;
+                    } else {
+                        link.release_credit(ep, 1);
                     }
                 }
                 for f in frames {

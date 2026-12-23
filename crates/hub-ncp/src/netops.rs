@@ -168,7 +168,10 @@ impl Hub {
         let confirm = Confirm { event_id: ids::EVT_CHANNEL_CHANGED, tid_offset: 2, timeout: Duration::from_secs(30) };
         let opts = CallOpts { confirm: Some(confirm), ..CallOpts::default() };
         let body = NwkChangeChannel { channel, nwk_update_id: 0 };
-        let outcome = self.inner.client.call_raw(NwkChangeChannel::ID, &driver::encode_body(&body)?, opts)?;
+        let outcome = self.inner.client.call_raw(NwkChangeChannel::ID, &driver::encode_body(&body)?, opts);
+        // The NCP reports the move with no EVT_NETWORK_STATE.
+        self.inner.client.raise_network_revision();
+        let outcome = outcome?;
         let ev: EvtChannelChanged = outcome.confirm.as_ref().ok_or(Error::Codec)?.decode()?;
         self.on_channel_changed(ev.channel, ev.nwk_update_id);
         let _ = self.get_network_info(CallOpts::default());
@@ -423,7 +426,10 @@ impl Hub {
             let opts = CallOpts::timeout(Duration::from_secs(60));
             // The NCP drops its install keys with the network it replaces.
             self.install_codes_clear();
-            let rsp = c.call(&BkpRestoreCommit { txn: b.txn }, opts)?;
+            let rsp = c.call(&BkpRestoreCommit { txn: b.txn }, opts);
+            // The NCP reports the restored network with no EVT_NETWORK_STATE.
+            c.raise_network_revision();
+            let rsp = rsp?;
             let commit: BkpRestoreCommitRsp = rsp.body()?;
             Ok::<_, Error>(commit)
         })();
@@ -495,13 +501,27 @@ impl Hub {
     /// without it the wipe is local (NCP 0.1.3 and later; older NCPs ignore
     /// the bit and always broadcast it).
     pub fn leave_reset(&self, announce: bool) -> Result<(), Error> {
+        self.leave_reset_in(announce, None)
+    }
+
+    /// [`leave_reset`](Self::leave_reset) only in the session of peer
+    /// cookie `session` ([`Hub::form_in`]).
+    pub fn leave_reset_in(&self, announce: bool, session: Option<u32>) -> Result<(), Error> {
+        self.leave_reset_bound(announce, session, None)
+    }
+
+    /// [`leave_reset_in`](Self::leave_reset_in), sent only while the
+    /// network revision is `network` ([`CallOpts::network`]): the driver
+    /// compares it when it takes the call for the wire.
+    pub fn leave_reset_bound(&self, announce: bool, session: Option<u32>, network: Option<u32>) -> Result<(), Error> {
         use zigbee_zrhp::msg::network::leave_reset_flags as f;
+        self.same_session(session)?;
         let _hold = self.watchdog_hold("network reset");
-        let opts = CallOpts::timeout(Duration::from_secs(30));
+        let opts = CallOpts { session, network, ..CallOpts::timeout(Duration::from_secs(30)) };
         let flags = f::KEEP_IEEE | f::KEEP_ENDPOINTS | if announce { f::ANNOUNCE_LEAVE } else { 0 };
+        self.inner.client.call(&NwkLeaveReset { flags }, opts)?;
         // The NCP drops its install keys with the network.
         self.install_codes_clear();
-        self.inner.client.call(&NwkLeaveReset { flags }, opts)?;
         self.commit(Change::NetworkClear);
         let devices: Vec<[u8; 8]> = self.inner.store.lock().unwrap().state().devices.keys().copied().collect();
         for ieee in devices {
@@ -516,6 +536,31 @@ impl Hub {
         });
         warn!("hub: the NCP left its network and wiped it{}", if announce { " (Leave broadcast)" } else { "" });
         Ok(())
+    }
+
+    /// The network revision ([`crate::driver::Client::network_revision`]).
+    pub fn network_revision(&self) -> u32 {
+        self.inner.client.network_revision()
+    }
+
+    /// Reads the NCP's network (`NWK_GET_INFO`), only in session
+    /// `session`, before a destructive call: `true` when its state, or a
+    /// running network's identity, is not what the status holds (an
+    /// earlier call may have changed it unseen); the status takes it then.
+    pub fn read_network_in(&self, session: u32) -> Result<bool, Error> {
+        self.same_session(Some(session))?;
+        let opts = CallOpts { session: Some(session), ..CallOpts::timeout(Duration::from_secs(5)) };
+        let r: zigbee_zrhp::msg::network::NwkGetInfoRsp = self.inner.client.call_empty(ids::NWK_GET_INFO, opts)?.body()?;
+        let st = self.status();
+        let id = |n: &crate::lifecycle::NetworkInfo| (n.ext_pan_id, n.pan_id, n.channel);
+        let changed = r.state != st.network_state || (r.state == 2 && st.network.as_ref().map(id) != Some((r.ext_pan_id, r.pan_id, r.channel)));
+        if changed {
+            self.update(|s| s.network_state = r.state);
+            if r.state == 2 {
+                self.get_network_info(CallOpts { session: Some(session), ..CallOpts::timeout(Duration::from_secs(5)) })?;
+            }
+        }
+        Ok(changed)
     }
 
     /// Capabilities of the current NCP that the maintenance API depends
