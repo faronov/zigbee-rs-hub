@@ -210,7 +210,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         &mut self,
         plan: &Plan,
         o: RestoreOptions,
-    ) -> Result<(u32, bool), CoordError> {
+    ) -> Result<(u32, bool, u32), CoordError> {
         let floor = match self.frame_counter_floor() {
             Ok(f) => f.max(self.left_fc.unwrap_or(0)),
             Err(e) => return Err(self.admin_error(e)),
@@ -234,7 +234,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 "a link key frame counter plus its margin passes 2^32",
             ));
         }
-        Ok((start as u32, raised))
+        Ok((start as u32, raised, aps + o.aps_margin))
     }
 
     /// The restore, first part (zigpy-znp `write_network_info`): the
@@ -243,7 +243,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// network written into the NV before Z-Stack starts it. The session
     /// ends with the first reset; the second part runs in the next one.
     pub(super) fn restore_start(&mut self, plan: Box<Plan>, o: RestoreOptions, slot: Arc<Slot>) {
-        let (start, raised) = match self.restore_check(&plan, o) {
+        let at = self.relink();
+        let (start, raised, _) = match self.restore_check(&plan, o) {
             Ok(x) => x,
             Err(e) => {
                 slot.answer(Answer::Restore(Err(e)));
@@ -265,10 +266,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             plan.devices.len()
         );
         self.end_session();
-        match self.restore_write(&plan, o, &mut report) {
+        match self.restore_write(&plan, o, &mut report, at) {
             Ok(()) => {
                 self.left_fc = None;
-                self.pending = Some(Pending::Restore(Box::new(Restored { plan, report }), slot));
+                self.pending = Some(Pending::Restore(
+                    Box::new(Restored { plan, report }),
+                    slot,
+                    at,
+                ));
             }
             Err(e) => {
                 warn!("znp: restore failed: {e}");
@@ -291,9 +296,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         plan: &Plan,
         o: RestoreOptions,
         report: &mut RestoreReport,
+        at: Relink,
     ) -> Result<(), HostError> {
         self.clear_nv()?;
         self.raw_reset()?;
+        self.same_link(at)?;
         // A temporary network with random parameters on the backup's
         // channel: Z-Stack creates the network's NV items when it forms
         // one (zigpy-znp forms on 15, 20 or 25; on a noisy one formation
@@ -333,6 +340,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
         self.settle_nib()?;
         self.raw_reset()?;
+        self.same_link(at)?;
         // The network itself.
         let mut nib = self
             .host

@@ -205,7 +205,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             Op::Diagnostics => Answer::Diagnostics(self.diagnostics()),
             Op::Backup { keys } => Answer::Backup(self.backup_items(keys)),
-            Op::RestoreCheck(plan, o) => Answer::Unit(self.restore_check(&plan, o).map(|_| ())),
+            Op::RestoreCheck(plan, o) => Answer::Check(
+                self.restore_check(&plan, o)
+                    .map(|(nwk, _, aps)| RestoreStarts { nwk, aps }),
+            ),
             Op::Restore(plan, o) => {
                 self.codes.clear();
                 return self.restore_start(plan, o, slot);
@@ -280,26 +283,40 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     pub(super) fn resume(&mut self, p: Pending) {
         self.wd_hold = Some(match p {
             Pending::Form(..) => "form",
-            Pending::Leave(_) => "network reset",
+            Pending::Leave(..) => "network reset",
             Pending::Restore(..) => "restore",
         });
+        // Only on the radio the job reset: another one behind the bridge
+        // gets nothing of it.
+        let at = match &p {
+            Pending::Form(_, _, at) | Pending::Leave(_, at) | Pending::Restore(_, _, at) => *at,
+        };
+        if let Err(e) = self.same_link(at) {
+            let e = self.admin_error(e);
+            match p {
+                Pending::Form(_, slot, _) => slot.answer(Answer::Form(Err(e))),
+                Pending::Leave(slot, _) => slot.answer(Answer::Left(Err(e))),
+                Pending::Restore(_, slot, _) => slot.answer(Answer::Restore(Err(e))),
+            }
+            return;
+        }
         match p {
-            Pending::Form(params, slot) => {
+            Pending::Form(params, slot, _) => {
                 let r = self.form_finish(params);
                 slot.answer(Answer::Form(r));
             }
-            Pending::Leave(slot) => {
+            Pending::Leave(slot, _) => {
                 let r = if self.ownership == NetworkOwnership::NoNetwork {
-                    Ok(())
+                    Ok(self.epoch)
                 } else {
                     Err(CoordError::described(
                         CoordError::DeliveryUnknown,
                         "the NCP still stores a network after the reset",
                     ))
                 };
-                slot.answer(Answer::Unit(r));
+                slot.answer(Answer::Left(r));
             }
-            Pending::Restore(r, slot) => {
+            Pending::Restore(r, slot, _) => {
                 let r = self.restore_finish(*r);
                 slot.answer(Answer::Restore(r));
             }
@@ -431,6 +448,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// Forming (design §2.6 `form`), first part: only over a definite "no
     /// network"; the NV is cleared and the NCP reset (a new session).
     fn form_start(&mut self, p: FormParams, slot: Arc<Slot>) {
+        let at = self.relink();
         if self.ownership != NetworkOwnership::NoNetwork {
             let why = if self.net == NetState::Up {
                 "the NCP already runs a network"
@@ -445,7 +463,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             slot.answer(Answer::Form(Err(e)));
             return;
         }
-        self.pending = Some(Pending::Form(p, slot));
+        self.pending = Some(Pending::Form(p, slot, at));
         self.lost = true;
     }
 
@@ -562,10 +580,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// that network: the floor is read first, then the token is compared,
     /// then the NV is cleared with nothing in between.
     fn leave_start(&mut self, expect: Option<hub_coord::Expected>, slot: Arc<Slot>) {
+        let at = self.relink();
         let floor = if self.net != NetState::None {
             match self.frame_counter_floor() {
                 Ok(f) => Some(f),
-                Err(e) => return slot.answer(Answer::Unit(Err(self.admin_error(e)))),
+                Err(e) => return slot.answer(Answer::Left(Err(self.admin_error(e)))),
             }
         } else {
             None
@@ -576,7 +595,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Err(e) => return slot.answer(Answer::Unit(Err(self.admin_error(e)))),
         };
         if let Err(e) = self.expected(expect) {
-            return slot.answer(Answer::Unit(Err(e)));
+            return slot.answer(Answer::Left(Err(e)));
         }
         self.codes.clear();
         if floor.is_some() {
@@ -585,11 +604,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let link = self.link_seen_now();
         if let Err(e) = self.clear_nv_known(lens, link) {
             let e = self.admin_error(e);
-            slot.answer(Answer::Unit(Err(e)));
+            slot.answer(Answer::Left(Err(e)));
             return;
         }
         self.out.emit(CoordEvent::NetworkState(NetChange::Leaving));
-        self.pending = Some(Pending::Leave(slot));
+        self.pending = Some(Pending::Leave(slot, at));
         self.lost = true;
     }
 

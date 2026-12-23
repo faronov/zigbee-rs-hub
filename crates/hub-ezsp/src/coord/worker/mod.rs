@@ -22,7 +22,7 @@ use hub_coord::{
     CoordStatus, Coordinator, DiagCounter, Diagnostics, EndpointConfig, EnergyChannel, EventQueue,
     FormParams, Inventory, InventoryDevice, JoinKind, Kind, NcpInfo, NcpStatus, Neighbor,
     NetChange, NetState, NetworkIdentity, NetworkOwnership, NetworkParams, Progress, Reply,
-    Request, RequestId, Route, SessionEvent, SessionState, TablesRead, Terminal,
+    Request, RequestId, RestoreStarts, Route, SessionEvent, SessionState, TablesRead, Terminal,
 };
 use log::{debug, info, warn};
 

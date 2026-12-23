@@ -4769,3 +4769,219 @@ fn zrhp_a_hub_restart_restores_the_normal_code_and_an_older_ncp_says_unsupported
     assert!(info["maintenance"].as_array().unwrap().contains(&json!("manufacturer_code")), "the capability is the backend's");
     rig.finish();
 }
+
+/// The radio of a rig: the commands it received so far, a cut after `n`
+/// more (its stack stuck), and a power cycle (unstuck, restarted with what
+/// it stored).
+impl Rig {
+    fn radio_commands(&self) -> usize {
+        if let Some(s) = &self.ezsp {
+            return s.ncp(|n| n.commands().len());
+        }
+        #[cfg(feature = "znp")]
+        if let Some(s) = &self.znp {
+            return s.ncp(|n| n.requests().len());
+        }
+        self.zsim.as_ref().unwrap().with(|s| s.requests.len())
+    }
+
+    fn cut_after(&self, n: u32) {
+        if let Some(s) = &self.ezsp {
+            return s.ncp(|c| c.mute_after(Some(n)));
+        }
+        #[cfg(feature = "znp")]
+        if let Some(s) = &self.znp {
+            return s.ncp(|c| c.mute_after(Some(n)));
+        }
+        self.zsim
+            .as_ref()
+            .unwrap()
+            .with(|s| s.stuck_after = Some(n));
+    }
+
+    fn power_cycle(&self) {
+        if let Some(s) = &self.ezsp {
+            return s.ncp(|c| {
+                c.mute(false);
+                c.spontaneous_reset(hub_ezsp::ash::ResetCode::POWER_ON);
+            });
+        }
+        #[cfg(feature = "znp")]
+        if let Some(s) = &self.znp {
+            return s.ncp(|c| {
+                c.mute(false);
+                c.spontaneous_reset();
+            });
+        }
+        let s = self.zsim.as_ref().unwrap();
+        let hub = self.zrhp.as_ref().unwrap();
+        let (boots, generation) = (s.state().boots, hub.session_generation());
+        s.with(|s| s.stuck = false);
+        s.reboot();
+        wait("the NCP rebooted", || s.state().boots != boots);
+        wait("a new link session", || {
+            hub.wait_ready(T) && hub.session_generation() != generation
+        });
+    }
+}
+
+/// [`call`] for a request that may take minutes (a restore on a stuck
+/// radio ends with its timeouts).
+fn call_long(app: &App, sid: u64, rx: &Receiver<String>, id: u64, mut body: J) -> J {
+    body["id"] = id.into();
+    app.text(sid, body.to_string());
+    loop {
+        let f: J =
+            serde_json::from_str(&rx.recv_timeout(Duration::from_secs(300)).unwrap()).unwrap();
+        if f["type"] == "result" && f["id"] == id {
+            return f;
+        }
+    }
+}
+
+/// A restore cut at each step of its radio part (the radio's stack stuck,
+/// then power-cycled with what it stored): the hub keeps the
+/// restore-in-progress marker and reports it, and the retry restores the
+/// radio again, whatever its identity says, with frame counters above the
+/// interrupted attempt's; then the marker is gone.
+#[test]
+fn zrhp_an_interrupted_restore_is_restored_again_by_its_retry() {
+    interrupted_restore(Kind::Zrhp);
+}
+
+#[test]
+fn ezsp_an_interrupted_restore_is_restored_again_by_its_retry() {
+    interrupted_restore(Kind::Ezsp);
+}
+
+#[cfg(feature = "znp")]
+#[test]
+fn znp_an_interrupted_restore_is_restored_again_by_its_retry() {
+    interrupted_restore(Kind::Znp);
+}
+
+fn interrupted_restore(kind: Kind) {
+    {
+        // The backup: the sim's network, as another network (EPID EE).
+        let rig = Rig::new(kind, true);
+        let (sid, rx) = session(&rig.app);
+        wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+        let mut backup = ok(&call(
+            &rig.app,
+            sid,
+            &rx,
+            1,
+            json!({"type": "network/backup"}),
+        ))
+        .clone();
+        rig.finish();
+        backup["extended_pan_id"] = json!("ee".repeat(8));
+        let backup_fc = backup["network_key"]["frame_counter"].as_u64().unwrap();
+        let restore = json!({"type": "network/restore", "backup": backup, "force": true, "confirm": true, "skip_backup": true});
+
+        // The commands of a whole restore.
+        let rig = Rig::new(kind, true);
+        let (sid, rx) = session(&rig.app);
+        wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+        let before = rig.radio_commands();
+        let whole = ok(&call_long(&rig.app, sid, &rx, 2, restore.clone())).clone();
+        let steps = (rig.radio_commands() - before) as u32;
+        assert!(
+            info(&rig.app, sid, &rx).get("restore_pending").is_none(),
+            "{kind:?}"
+        );
+        rig.finish();
+
+        // About eight cuts spread over the radio's part, its last command
+        // included; a cut after the restore's end changes nothing.
+        let mut cuts: Vec<u32> = (0..steps).step_by((steps as usize / 8).max(1)).collect();
+        cuts.push(steps - 1);
+        cuts.dedup();
+        for k in cuts {
+            let rig = Rig::new(kind, true);
+            let (sid, rx) = session(&rig.app);
+            wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+            let t0 = Instant::now();
+            rig.cut_after(k);
+            let r = call_long(&rig.app, sid, &rx, 3, restore.clone());
+            if r["success"] == true {
+                // The cut came after the radio's part.
+                rig.power_cycle();
+                wait("a session again", || {
+                    info(&rig.app, sid, &rx)["session"] == "ready"
+                });
+                assert!(
+                    info(&rig.app, sid, &rx).get("restore_pending").is_none(),
+                    "{kind:?} cut after {k}"
+                );
+                rig.finish();
+                continue;
+            }
+            eprintln!(
+                "{kind:?} cut after {k} of {steps}: failed in {:?}: {}",
+                t0.elapsed(),
+                r["error"]["message"]
+            );
+            rig.power_cycle();
+            wait("a session again", || {
+                info(&rig.app, sid, &rx)["session"] == "ready"
+            });
+            let i = info(&rig.app, sid, &rx);
+            let sys = ok(&call(&rig.app, sid, &rx, 4, json!({"type": "hub/system"}))).clone();
+            let pending = i.get("restore_pending").is_some();
+            if !pending {
+                // Cut in the checks before the marker: nothing changed.
+                assert_eq!(
+                    i["ext_pan_id"],
+                    "dd".repeat(8),
+                    "{kind:?} cut after {k}: {i}"
+                );
+                assert!(sys.get("restore_pending").is_none(), "{kind:?}: {sys}");
+            } else {
+                assert_eq!(
+                    i["restore_pending"]["kind"], "restore",
+                    "{kind:?} cut after {k}: {i}"
+                );
+                assert_eq!(
+                    sys["restore_pending"]["ext_pan_id"],
+                    "ee".repeat(8),
+                    "{kind:?}: {sys}"
+                );
+            }
+            // The operator retries until the radio's new session takes it.
+            let mut r = J::Null;
+            for attempt in 0..20 {
+                r = call_long(&rig.app, sid, &rx, 5 + attempt, restore.clone());
+                if r["success"] == true {
+                    break;
+                }
+                eprintln!(
+                    "{kind:?} cut after {k}: retry {attempt}: {}",
+                    r["error"]["message"]
+                );
+                thread::sleep(Duration::from_secs(1));
+            }
+            let rep = ok(&r);
+            let start = rep["nwk_fc_start"].as_u64().unwrap();
+            // After a cut past the marker the retry starts above anything
+            // the interrupted attempt may have used.
+            let whole_start = whole["nwk_fc_start"].as_u64().unwrap();
+            let above = !pending || (start >= backup_fc + 20_000 && start > whole_start);
+            assert!(
+                above && start >= whole_start,
+                "{kind:?} cut after {k}: the retry starts above the interrupted attempt ({start}, whole {whole_start}): {rep}"
+            );
+            wait("the restored network owned", || {
+                let i = info(&rig.app, sid, &rx);
+                i["ownership"] == "owned" && i["state"] == "up"
+            });
+            let i = info(&rig.app, sid, &rx);
+            assert!(
+                i.get("restore_pending").is_none(),
+                "{kind:?} cut after {k}: {i}"
+            );
+            assert_eq!(i["ext_pan_id"], "ee".repeat(8), "{kind:?}: {i}");
+            rig.finish();
+        }
+    }
+}

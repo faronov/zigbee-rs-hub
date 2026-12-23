@@ -826,3 +826,28 @@ fn a_restore_onto_a_held_stick_never_brings_its_stored_network_up() {
         "the stick's old network never reported up"
     );
 }
+
+/// A restore checked in one session runs in no other: a restart between
+/// the check and the job refuses it before anything changes; the leave
+/// reports the session the restore then binds to.
+#[test]
+fn a_restore_is_bound_to_its_session() {
+    let mut a = Rig::new(source(13));
+    let old = a.next_up();
+    let items = export(&mut a, true);
+    a.sim.ncp(|n| n.spontaneous_reset(ResetCode::WATCHDOG));
+    let new = a.next_up();
+    assert_ne!(old, new);
+    let changed = hub_coord::session_changed();
+    let r = a
+        .admin
+        .backup_restore_in(old, blob(&items), margins(10_000));
+    assert_eq!(r.map(|_| ()), Err(changed));
+    assert!(!a.commands().contains(&id::LEAVE_NETWORK));
+    assert!(a.sim.ncp(|n| n.network_up()), "nothing was erased");
+    assert_eq!(a.admin.leave_reset_in(new, false, None), Ok(new));
+    a.admin
+        .backup_restore_in(new, blob(&items), margins(10_000))
+        .unwrap();
+    a.finish();
+}

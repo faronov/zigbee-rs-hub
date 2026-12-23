@@ -115,6 +115,9 @@ pub(super) struct Restoring {
     report: RestoreReport,
     step: Step,
     slot: Arc<Slot>,
+    /// The radio's IEEE after each reset of the restore: only the same
+    /// radio goes on (another one behind a TCP bridge stops it).
+    ieee: [u8; 8],
 }
 
 /// How the NCP takes the backup's coordinator IEEE.
@@ -495,16 +498,20 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// token if the NCP has the token interface, else the custom EUI64
     /// manufacturing token, written once only, with
     /// [`RestoreOptions::ieee_write_once`], and refused when it already
-    /// holds another IEEE.
-    pub(super) fn restore_check(
+    /// holds another IEEE. Returns the first frame counters of the
+    /// restore.
+    pub(super) fn restore_starts(
         &mut self,
         plan: &Plan,
         o: RestoreOptions,
-    ) -> Result<IeeePlan, CoordError> {
-        self.restore_plan(plan, o).map(|(ieee, _)| ieee)
+    ) -> Result<RestoreStarts, CoordError> {
+        self.restore_plan(plan, o).map(|(_, c)| RestoreStarts {
+            nwk: c.nwk_start,
+            aps: c.aps_start,
+        })
     }
 
-    /// [`Self::restore_check`], with the frame counters the restore
+    /// [`Self::restore_starts`], with the frame counters the restore
     /// starts from ([`Self::restore_counters`]).
     fn restore_plan(
         &mut self,
@@ -660,11 +667,16 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Ok(x) => x,
             Err(e) => return slot.answer(Answer::Restore(Err(e))),
         };
+        let ieee = match step {
+            Step::Ieee { .. } => plan.ieee,
+            _ => self.eui64.0,
+        };
         let r = Box::new(Restoring {
             plan,
             report,
             step,
             slot,
+            ieee,
         });
         match step {
             Step::Network => self.restore_network(r),
@@ -675,6 +687,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// The session after a reset of a restore is up.
     pub(super) fn restore_resume(&mut self, mut r: Box<Restoring>) {
+        if !matches!(r.step, Step::Ieee { .. }) && self.eui64.0 != r.ieee {
+            let e = refused(format!(
+                "after its reset the radio reports IEEE {}, not {}: another radio; the restore stopped",
+                ieee_hex(&self.eui64.0),
+                ieee_hex(&r.ieee)
+            ));
+            return r.slot.answer(Answer::Restore(Err(e)));
+        }
         match r.step {
             Step::Ieee { note } => {
                 if self.eui64.0 != r.plan.ieee {

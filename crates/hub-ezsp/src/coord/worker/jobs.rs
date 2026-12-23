@@ -53,7 +53,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         };
         let answer = match op {
             Op::Form(p) => Answer::Form(self.form(p)),
-            Op::LeaveReset(expect) => Answer::Unit(self.leave_reset(expect)),
+            Op::LeaveReset(expect) => {
+                Answer::Left(self.leave_reset(expect).map(|()| self.epoch))
+            }
             Op::BringUpStored => Answer::Unit(self.bring_up_stored()),
             Op::EnergyScan { mask, exp } => Answer::Energy(
                 self.scan(ScanType::ENERGY_SCAN, mask, exp)
@@ -105,7 +107,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             Op::Diagnostics { reset } => Answer::Diagnostics(self.diagnostics(reset)),
             Op::Backup { keys } => Answer::Backup(self.backup_items(keys)),
-            Op::RestoreCheck(plan, o) => Answer::Unit(self.restore_check(&plan, o).map(|_| ())),
+            Op::RestoreCheck(plan, o) => Answer::Check(self.restore_starts(&plan, o)),
             Op::Restore(plan, o) => {
                 self.codes.clear();
                 return self.restore_start(plan, o, slot);

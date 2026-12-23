@@ -365,6 +365,10 @@ impl ZigbeeTransport for CoordTransport {
         if let Some(t) = token {
             o["token"] = t.into();
         }
+        // An interrupted restore: the radio's network may be incomplete.
+        if let Some(m) = self.records.as_ref().and_then(|r| crate::admin::restoring::get(&**r)) {
+            o["restore_pending"] = m.json();
+        }
         #[cfg(feature = "remote-radio")]
         if let Some(l) = &self.remote {
             o["radio"] = crate::radio::status_json(&l.status());

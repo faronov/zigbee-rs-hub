@@ -852,6 +852,37 @@
      "type": "string",
      "description": "API 1.17: the network token, what `network/reset` confirms: this start of the hub, the radio and its session, the network's state and identity and every network-state change since; absent while the session is not ready"
     },
+    "restore_pending": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "restore",
+        "import",
+        "unknown"
+       ]
+      },
+      "ext_pan_id": {
+       "type": "string"
+      },
+      "attempts": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "since": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     "required": [
+      "attempts",
+      "ext_pan_id",
+      "kind",
+      "since"
+     ],
+     "description": "API 1.17: a restore or an import changed the radio and did not end well: the radio's network may be incomplete; a retry restores the radio again, its frame counters above the interrupted attempt's. Absent otherwise"
+    },
     "fault": {
      "type": "object",
      "properties": {
@@ -9557,6 +9588,37 @@
      "firmware": {
       "type": "object",
       "description": "The hub's own update (`firmware/status`)"
+     },
+     "restore_pending": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string",
+        "enum": [
+         "restore",
+         "import",
+         "unknown"
+        ]
+       },
+       "ext_pan_id": {
+        "type": "string"
+       },
+       "attempts": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "since": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "attempts",
+       "ext_pan_id",
+       "kind",
+       "since"
+      ],
+      "description": "API 1.17: a restore or an import changed the radio and did not end well: the radio's network may be incomplete; a retry restores the radio again, its frame counters above the interrupted attempt's. Absent otherwise"
      }
     }
    },

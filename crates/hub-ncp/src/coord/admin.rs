@@ -33,6 +33,31 @@ pub struct ZrhpAdmin {
 }
 
 impl ZrhpAdmin {
+    fn restore_session(
+        &self,
+        blob: RestoreBlob,
+        o: RestoreOptions,
+        session: Option<u32>,
+    ) -> Result<RestoreReport, CoordError> {
+        let opts = crate::lifecycle::RestoreOptions {
+            allow_ieee_change: o.allow_ieee_change,
+            nwk_margin: o.nwk_margin,
+            aps_margin: o.aps_margin,
+        };
+        let r = self
+            .hub
+            .backup_restore_in(&blob.0, opts, session)
+            .map_err(coord_error)?;
+        Ok(RestoreReport {
+            nwk_fc_start: r.nwk_fc_start,
+            aps_fc_start: r.aps_fc_start,
+            link_keys_on_ncp: r.link_keys_on_ncp,
+            link_keys_host_backed: r.link_keys_host_backed,
+            children: r.children,
+            notes: r.notes,
+        })
+    }
+
     fn form_session(&self, p: FormParams, session: Option<u32>) -> Result<NetworkParams, CoordError> {
         let req = FormRequest {
             channel_mask: p.channel_mask,
@@ -177,14 +202,17 @@ impl NetworkAdmin for ZrhpAdmin {
     /// have changed it unseen), then compared; the driver compares the
     /// network revision again when it takes the leave for the wire (an
     /// `EVT_NETWORK_STATE` received meanwhile refuses it, nothing sent).
-    fn leave_reset_in(&self, epoch: u32, announce: bool, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+    /// `NWK_LEAVE_RESET` does not restart the NCP: the radio stays in
+    /// `epoch` (a later call bound to it is refused when anything changed).
+    fn leave_reset_in(&self, epoch: u32, announce: bool, expect: Option<hub_coord::Expected>) -> Result<u32, CoordError> {
         if let Some(e) = expect {
             if self.hub.read_network_in(epoch).map_err(coord_error)? {
                 return Err(hub_coord::network_changed());
             }
             e.check(hub_coord::Expected::of(&status::status(&self.hub, &self.facts)))?;
         }
-        self.hub.leave_reset_bound(announce, Some(epoch), expect.map(|e| e.revision)).map_err(coord_error)
+        self.hub.leave_reset_bound(announce, Some(epoch), expect.map(|e| e.revision)).map_err(coord_error)?;
+        Ok(epoch)
     }
 
     fn leave_reset(&self, announce: bool) -> Result<(), CoordError> {
@@ -444,23 +472,16 @@ impl NetworkAdmin for ZrhpAdmin {
         blob: RestoreBlob,
         o: RestoreOptions,
     ) -> Result<RestoreReport, CoordError> {
-        let opts = crate::lifecycle::RestoreOptions {
-            allow_ieee_change: o.allow_ieee_change,
-            nwk_margin: o.nwk_margin,
-            aps_margin: o.aps_margin,
-        };
-        let r = self
-            .hub
-            .backup_restore(&blob.0, opts)
-            .map_err(coord_error)?;
-        Ok(RestoreReport {
-            nwk_fc_start: r.nwk_fc_start,
-            aps_fc_start: r.aps_fc_start,
-            link_keys_on_ncp: r.link_keys_on_ncp,
-            link_keys_host_backed: r.link_keys_host_backed,
-            children: r.children,
-            notes: r.notes,
-        })
+        self.restore_session(blob, o, None)
+    }
+
+    fn backup_restore_in(
+        &self,
+        generation: u32,
+        blob: RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<RestoreReport, CoordError> {
+        self.restore_session(blob, o, Some(generation))
     }
 
     /// `SEC_SET_INSTALL_KEY` (an NCP with capability bit 27,

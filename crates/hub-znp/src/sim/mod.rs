@@ -209,6 +209,7 @@ pub struct SimZnp {
     slow: Option<(u8, u8, u64)>,
     early: Option<((u8, u8), Vec<Callback>)>,
     hook: Option<((u8, u8), Hook)>,
+    mute_after: Option<u32>,
     mute: bool,
     booting_until: u64,
     removals: Vec<([u8; 8], u16)>,
@@ -293,6 +294,7 @@ impl SimZnp {
             slow: None,
             early: None,
             hook: None,
+            mute_after: None,
             mute: false,
             booting_until: 0,
             removals: Vec::new(),
@@ -654,6 +656,12 @@ impl SimZnp {
     /// of the radio's link).
     pub fn on_request(&mut self, cmd: (u8, u8), f: Hook) {
         self.hook = Some((cmd, f));
+    }
+
+    /// The stack gets stuck ([`Self::mute`]) after `n` more frames of the
+    /// host (`None`: never): a cut in the middle of a job.
+    pub fn mute_after(&mut self, n: Option<u32>) {
+        self.mute_after = n;
     }
 
     /// A stuck stack: no frame of the host gets an answer (nor has an
@@ -1203,6 +1211,13 @@ impl SimZnp {
             return;
         }
         self.requests.push((f.subsystem, f.id));
+        if let Some(n) = self.mute_after.as_mut() {
+            if *n == 0 {
+                (self.mute, self.mute_after) = (true, None);
+            } else {
+                *n -= 1;
+            }
+        }
         if self.mute || self.stalled == Some((f.subsystem, f.id)) {
             return;
         }

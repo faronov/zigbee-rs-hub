@@ -176,6 +176,9 @@ pub struct SimState {
     /// A stuck stack: every request swallowed (no response), a reboot
     /// included, while the link still acknowledges frames.
     pub stuck: bool,
+    /// `stuck` after this many more requests (`None`: never): a cut in the
+    /// middle of a job.
+    pub stuck_after: Option<u32>,
     /// Retry-cache hits served.
     pub retries_served: u32,
     /// Payloads of every `APS_DATA_REQUEST`.
@@ -525,6 +528,7 @@ impl SimNcp {
             withhold_credit: None,
             release_held: 0,
             stuck: false,
+            stuck_after: None,
             retries_served: 0,
             aps: Vec::new(),
             log: Vec::new(),
@@ -857,6 +861,8 @@ impl SimNcp {
             s.manufacturer_code = Some(0x0000);
         }
         s.staging = None;
+        // A restore being staged is RAM: gone (spec 9.4 rule 1).
+        s.restore = None;
         s.line.ncp.store(SIM_UART_BAUD, Ordering::SeqCst);
         s.nwk_limit += STRIDE;
         s.aps_limit += STRIDE;
@@ -1039,6 +1045,13 @@ impl SimNcp {
                                     s.requests.push((id, m.header.retry));
                                     if let Some(t) = s.trace.as_mut().filter(|_| !m.header.retry) {
                                         t.push((id, m.payload.to_vec()));
+                                    }
+                                    if let Some(n) = s.stuck_after.as_mut() {
+                                        if *n == 0 {
+                                            (s.stuck, s.stuck_after) = (true, None);
+                                        } else {
+                                            *n -= 1;
+                                        }
                                     }
                                     s.stuck || s.stall == Some(id)
                                 });

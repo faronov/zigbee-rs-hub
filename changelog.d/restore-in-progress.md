@@ -1,0 +1,17 @@
+### Fixes
+
+- **An interrupted restore or import is restored again** (API 1.17): before
+  it changes the radio, a restore or an import stores a progress marker,
+  removed once the backend verified the restored network and the hub stored
+  its ownership. While it is set, `network/info` and `hub/system` report
+  `restore_pending` (the radio's network may lack its counters, children or
+  link keys), a retry restores the radio again (an import no longer takes a
+  radio that only seems to run the imported network as the same one), and
+  its frame counters start above those the interrupted attempt may have
+  used. A ZNP retry after a cut no longer starts again at the same counters.
+- **A restore is bound to the radio session it was checked in**, as the
+  reset is: a restart or reconnect since refuses it before anything
+  changes; only the backend's own reset of the same radio carries the
+  binding on (EZSP checks the IEEE after each reset of the restore, ZNP that
+  the radio's link did not connect again). The formation after a network
+  reset's erase is bound to the session the radio is in after it.
