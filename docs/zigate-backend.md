@@ -42,7 +42,8 @@ ZHWG11LM), which caps the TX power per module and channel. A module without
 PA/LNA in the EU fits `JN5169_M00_ETSI` (+8 dBm). The variant is reported
 in `network/info` `ncp.board` (`JN5169 (<variant>)`). The JN5169 gateways
 on OpenLumi (Xiaomi DGNWG05LM, Aqara ZHWG11LM): the
-[test kit](zigate-gateways.md).
+[test kit](zigate-gateways.md) (with a backup first), or
+[flashed without a backup](zigate-gateways-flash.md) on an expendable network.
 
 ## Firmware
 

@@ -35,7 +35,7 @@ Linux** (`firmware/linux`, фича cargo `zigate`, там включена по
 [Чек-лист HIL](#чек-лист-hil)
 
 ## Цели
-<!-- source: #targets sha256:ce62280a72d5 -->
+<!-- source: #targets sha256:f2184799c422 -->
 
 Любая плата JN5169 с образом Hub NCP ABI: ZiGate v1 (USB-TTL), PiZiGate
 на UART Raspberry Pi или ZiGate за мостом serial-over-TCP (ZiGate
@@ -46,7 +46,8 @@ Aqara ZHWG11LM), который ограничивает мощность пер
 каналу. Модулю без PA/LNA в ЕС подходит `JN5169_M00_ETSI` (+8 дБм). Вариант
 виден в `network/info` `ncp.board` (`JN5169 (<вариант>)`). Шлюзы с JN5169
 на OpenLumi (Xiaomi DGNWG05LM, Aqara ZHWG11LM): [тестовый
-комплект](zigate-gateways.ru.md).
+комплект](zigate-gateways.ru.md) (сначала резервная копия) или
+[прошивка без копии](zigate-gateways-flash.ru.md) в сети, которую не жалко.
 
 ## Прошивка
 <!-- source: #firmware sha256:342d6ec27612 -->

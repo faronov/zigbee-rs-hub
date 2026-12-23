@@ -60,7 +60,7 @@ Start with the [README](../README.md). This page lists everything else.
 - [Device support specification](device-support.md)
 - [zdef and zdefc](zdef.md)
 - [Coordinator backend boundary](coordinator-boundary.md)
-- [EZSP backend](ezsp-backend.md), [ZNP backend](znp-backend.md) and [ZiGate backend](zigate-backend.md) (Linux, experimental; [JN5169 gateways test kit](zigate-gateways.md))
+- [EZSP backend](ezsp-backend.md), [ZNP backend](znp-backend.md) and [ZiGate backend](zigate-backend.md) (Linux, experimental; [JN5169 gateways test kit](zigate-gateways.md), [without a backup](zigate-gateways-flash.md))
 - RFCs: [0001 declarative board definitions](rfc/0001-declarative-board-definitions.md),
   [0002 device migration between hubs](rfc/0002-device-migration-between-hubs.md)
 - [Contributing: changelog fragments, registries, merge conflicts](../CONTRIBUTING.md)
