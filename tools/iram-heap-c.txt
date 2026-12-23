@@ -1,0 +1,21 @@
+# C functions that use S32C1I or the FPU's loads and stores in an image with
+# the IRAM heap, and why none of it is on Rust's memory (tools/check-iram-heap.py,
+# docs/iram-heap.md). `<kind> <function>...`; one that is not listed fails the
+# CI, one listed that has none left too. A new line needs its reason: whose
+# memory does the function work on, and can a Rust pointer get there?
+
+# wpa_supplicant's event loop (ESP-IDF's port/eloop.c): its static state and
+# the timeouts it allocates itself (C heap: DRAM).
+s32c1i eloop_lifecycle_lock eloop_timeout_put
+
+# The Ethernet driver's own object (esp_eth.c: allocated by it from
+# MALLOC_CAP_DEFAULT; its state and reference count).
+s32c1i esp_eth_decrease_reference esp_eth_driver_uninstall esp_eth_increase_reference esp_eth_start esp_eth_stop
+
+# Called on: the SHA engine's static owner (mbedtls port), the IPC's static
+# slots, FreeRTOS spinlocks (none on one core) and pthread_once's control,
+# which its caller supplies: the check refuses a Rust function that calls it.
+s32c1i esp_cpu_compare_and_set
+
+# The PHY library's and the APLL's frequency arithmetic: locals and statics.
+fpu ram_rfpll_set_freq rtc_clk_apll_coeff_calc
