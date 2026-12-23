@@ -14,7 +14,7 @@ use crate::json;
 use base64::Engine as _;
 use serde_json::Value as J;
 
-use crate::device::{DeviceKind, Millis};
+use crate::device::{Device, DeviceKind, Millis};
 use crate::hub::control::GpRemoved;
 use crate::hub::{ApiError, Hub, HubEvent};
 use crate::model::{Binding, Definition, LayerSource};
@@ -23,6 +23,7 @@ use crate::transport::ZigbeeTransport;
 use crate::vecmap::{VecMap, VecSet};
 pub use messages::*;
 pub use snapshot::SnapshotStream;
+pub(crate) use snapshot::{Each, text_of};
 
 /// A frame for a session: text, or a message the sink takes whole
 /// ([`SnapshotStream::render`]) or piece by piece (a subscription's
@@ -35,13 +36,52 @@ pub enum Frame {
     Snapshot(SnapshotStream),
 }
 
-/// The list a request asks for, rendered piece by piece
-/// ([`SnapshotStream::result`]).
-fn list_of(r: &Request) -> Option<snapshot::List> {
+/// What a request asks for that is rendered piece by piece
+/// ([`SnapshotStream`]); a device there is not is refused as usual.
+fn list_of<T: ZigbeeTransport>(hub: &Hub<T>, r: &Request) -> Option<snapshot::List> {
+    use snapshot::List;
     Some(match r {
-        Request::DevicesList => snapshot::List::Devices,
-        Request::EntitiesList { device } => snapshot::List::Entities(device.clone()),
-        Request::EntitiesStates { uids } => snapshot::List::States(uids.clone()),
+        Request::DevicesList => List::Devices,
+        Request::EntitiesList { device } => List::Entities(device.clone()),
+        Request::EntitiesStates { uids } => List::States(uids.clone()),
+        Request::NetworkEvents => List::NetworkEvents,
+        Request::ReportingDefaultsGet => List::ReportingDefaults,
+        Request::GpBindingsList { gpd, target } => {
+            List::GpBindings(Box::new((gpd.clone(), target.clone())))
+        }
+        Request::DevicesGet { id } if hub.device(id).is_some() => List::Get(id.clone()),
+        Request::DevicesDiagnostics { id } if hub.device(id).is_some() => {
+            List::Diagnostics(id.clone())
+        }
+        _ => return None,
+    })
+}
+
+/// Member `n` of what `devices/get` adds to a device's record, and its
+/// name: the endpoints, how it was resolved. `None`: there are no more.
+fn device_member(d: &Device, n: usize) -> Option<(&'static str, J)> {
+    let k = d.k();
+    Some(match n {
+        0 => ("endpoints", json!(k.fp.endpoints)),
+        1 => (
+            "resolution",
+            json!({
+                "layers": d.resolution.layers,
+                "fingerprint_hash": d.fp_hash,
+                "configure_hash": k.configure_hash,
+                "entities": d.entities.iter().filter(|e| !e.orphaned).count(),
+                "orphaned": d.entities.iter().filter(|e| e.orphaned).map(|e| e.uid(&d.id)).collect::<Vec<_>>(),
+                "pinned": d.cold.pinned,
+                // Where each entity's value comes from (converters view).
+                "mappings": d.entities.iter().filter(|e| !e.orphaned).map(|e| {
+                    let mut m = serde_json::Map::new();
+                    m.insert("uid".into(), e.uid(&d.id).into());
+                    m.insert("source".into(), serde_json::to_value(e.r.source).unwrap_or_default());
+                    m.insert("binding".into(), binding_text(&e.r.def.value.binding, e.r.ep).into());
+                    J::Object(m)
+                }).collect::<Vec<_>>(),
+            }),
+        ),
         _ => return None,
     })
 }
@@ -493,6 +533,17 @@ impl ApiServer {
         }
         let Head { id, ty, v } = head;
         if ty.starts_with("groups/") || ty.starts_with("scenes/") || ty.starts_with("bindings/") {
+            let list = match ty.as_str() {
+                "groups/list" => Some(snapshot::List::Groups),
+                "groups/endpoints" => Some(snapshot::List::Endpoints),
+                "bindings/list" => Some(snapshot::List::Bindings(
+                    v["device"].as_str().map(String::from),
+                )),
+                _ => None,
+            };
+            if let Some(list) = list {
+                return vec![Frame::Snapshot(SnapshotStream::result(hub, id, list))];
+            }
             hub.deferred = None;
             let r = hub.zg_request(&ty, &v, now);
             return self
@@ -533,7 +584,7 @@ impl ApiServer {
                 Err(e) => vec![e],
             };
         }
-        if let Some(list) = list_of(&env.request) {
+        if let Some(list) = list_of(hub, &env.request) {
             let text = SnapshotStream::result(hub, env.id, list).render(hub, now);
             return vec![ServerMessage::Text(text)];
         }
@@ -554,7 +605,7 @@ impl ApiServer {
             };
         }
         // The lists go piece by piece too: no list of every record in RAM.
-        if let Some(list) = list_of(&env.request) {
+        if let Some(list) = list_of(hub, &env.request) {
             return vec![Frame::Snapshot(SnapshotStream::result(hub, env.id, list))];
         }
         self.request(hub, s, env, now)
@@ -845,7 +896,10 @@ impl ApiServer {
             | R::EntitiesCommand { .. }
             | R::DevicesList
             | R::EntitiesList { .. }
-            | R::EntitiesStates { .. } => J::Null,
+            | R::EntitiesStates { .. }
+            | R::GpBindingsList { .. }
+            | R::NetworkEvents
+            | R::ReportingDefaultsGet => J::Null,
             R::ZclRead(_)
             | R::ZclWrite(_)
             | R::ZclConfigureReporting(_)
@@ -873,7 +927,6 @@ impl ApiServer {
                 }
                 r
             }
-            R::NetworkEvents => hub.network_events(),
             R::NetworkInfo => network_info(hub, now)
                 .ok_or_else(|| ApiError::new("unsupported", "no network information"))?,
             R::PermitJoin {
@@ -895,29 +948,8 @@ impl ApiServer {
             R::DevicesGet { id } if id.starts_with("grp:") => {
                 hub.zg_device_record(&id).ok_or_else(|| missing(&id))?
             }
-            R::DevicesGet { id } => {
-                let d = hub.device(&id).ok_or_else(|| missing(&id))?;
-                let k = d.k();
-                let mut r = hub.device_record(d);
-                r["endpoints"] = serde_json::to_value(&k.fp.endpoints).unwrap_or_default();
-                r["resolution"] = json!({
-                    "layers": d.resolution.layers,
-                    "fingerprint_hash": d.fp_hash,
-                    "configure_hash": k.configure_hash,
-                                        "entities": d.entities.iter().filter(|e| !e.orphaned).count(),
-                    "orphaned": d.entities.iter().filter(|e| e.orphaned).map(|e| e.uid(&d.id)).collect::<Vec<_>>(),
-                    "pinned": d.cold.pinned,
-                    // Where each entity's value comes from (converters view).
-                    "mappings": d.entities.iter().filter(|e| !e.orphaned).map(|e| {
-                        let mut m = serde_json::Map::new();
-                        m.insert("uid".into(), e.uid(&d.id).into());
-                        m.insert("source".into(), serde_json::to_value(e.r.source).unwrap_or_default());
-                        m.insert("binding".into(), binding_text(&e.r.def.value.binding, e.r.ep).into());
-                        J::Object(m)
-                    }).collect::<Vec<_>>(),
-                });
-                r
-            }
+            // Of a device there is: rendered piece by piece ([`list_of`]).
+            R::DevicesGet { id } | R::DevicesDiagnostics { id } => return Err(missing(&id)),
             R::DevicesUpdate { id, name, disabled } => {
                 let d = hub.device_mut(&id).ok_or_else(|| missing(&id))?;
                 if let Some(n) = name {
@@ -956,7 +988,6 @@ impl ApiServer {
                 let d = hub.device(&id).ok_or_else(|| missing(&id))?;
                 json!({"configure_hash": d.k().configure_hash, "steps": d.diag.configure})
             }
-            R::DevicesDiagnostics { id } => hub.diagnostics(&id).ok_or_else(|| missing(&id))?,
             R::DevicesPinDefinition { id, definition } => {
                 hub.pin_definition(&id, definition, now)?;
                 json!({"layers": hub.device(&id).map(|d| d.resolution.layers.clone())})
@@ -985,7 +1016,6 @@ impl ApiServer {
             R::EntitiesReporting { uid, device, read } => {
                 hub.entity_reporting(uid.as_deref(), device.as_deref(), read, now)?
             }
-            R::ReportingDefaultsGet => hub.reporting_defaults().record(),
             #[cfg(not(feature = "no-ias-ace"))]
             R::AlarmGet => hub.alarm_panel().record(now),
             #[cfg(not(feature = "no-ias-ace"))]
@@ -1260,9 +1290,6 @@ impl ApiServer {
                 communication_mode,
             } => hub.gp_set_config(security_level, communication_mode, now)?,
             R::GpConfigGet => hub.gp_config(),
-            R::GpBindingsList { gpd, target } => {
-                J::Array(hub.list_bindings(gpd.as_deref(), target.as_deref()))
-            }
             R::GpBindingsCreate(c) => hub.create_binding(c, now)?,
             R::GpBindingsUpdate {
                 binding_id,

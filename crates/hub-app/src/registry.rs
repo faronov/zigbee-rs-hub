@@ -440,16 +440,15 @@ impl Registry {
             .map(|id| format!("{DEV}{id}"))
             .collect();
         if sweep || std::mem::take(&mut self.zg_dirty) {
-            let zg = engine.zg_export();
             kv::with(kv, |s| {
-                dels.extend(
-                    s.keys(GROUP_KEY)
-                        .into_iter()
-                        .chain(s.keys(BIND_KEY))
-                        .filter(|k| !zg.iter().any(|(x, _)| x == k)),
-                );
+                // One at a time, as the devices.
+                let mut kept = Vec::new();
+                for (k, v) in engine.zg_export() {
+                    self.put(s, &k, &v);
+                    kept.push(k);
+                }
+                dels.extend(s.keys(GROUP_KEY).into_iter().chain(s.keys(BIND_KEY)).filter(|k| !kept.contains(k)));
             });
-            puts.extend(zg);
         }
         if sweep {
             self.dirty.clear();

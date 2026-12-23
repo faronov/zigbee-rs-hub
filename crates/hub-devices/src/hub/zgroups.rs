@@ -22,6 +22,7 @@
 
 use super::control::{AnswerTo, GroupTail, Then};
 use super::*;
+use crate::api::{Each, text_of};
 use crate::commands::{Action, CommandAck};
 use crate::transport::{CoordError, Request};
 use crate::zcl::types::Reader;
@@ -244,7 +245,6 @@ pub(crate) enum ZgList {
     Devices,
     Entities,
     States,
-    Groups,
 }
 
 /// `grp:<4 hex>`.
@@ -352,17 +352,39 @@ fn group_entity(def: EntityDef) -> Entity {
     }
 }
 
-/// The stored form of a group (also the base of its API record).
-fn group_json(g: &Group) -> J {
-    json!({
-        "id": g.id,
-        "name": g.name,
-        "hub_member": g.hub_member,
-        "deleting": g.deleting,
-        "members": g.members.iter().map(|m| json!({
-            "device": m.device, "endpoint": m.endpoint, "state": m.state.name(), "error": m.error,
-        })).collect::<Vec<_>>(),
-        "scenes": g.scenes.iter().map(|s| json!({"id": s.id, "name": s.name})).collect::<Vec<_>>(),
+/// The stored form of a group: JSON text, its members in the order of a
+/// tree's (a record of an earlier release is the same text).
+fn group_text(g: &Group) -> Vec<u8> {
+    #[derive(serde::Serialize)]
+    struct Stored<'a, M, S> {
+        deleting: bool,
+        hub_member: bool,
+        id: u16,
+        members: M,
+        name: &'a str,
+        scenes: S,
+    }
+    #[derive(serde::Serialize)]
+    struct StoredMember<'a> {
+        device: &'a str,
+        endpoint: u8,
+        error: Option<&'a str>,
+        state: &'static str,
+    }
+    text_of(&Stored {
+        deleting: g.deleting,
+        hub_member: g.hub_member,
+        id: g.id,
+        members: Each(|| {
+            g.members.iter().map(|m| StoredMember {
+                device: &m.device,
+                endpoint: m.endpoint,
+                error: m.error.as_deref(),
+                state: m.state.name(),
+            })
+        }),
+        name: &g.name,
+        scenes: Each(|| g.scenes.iter().map(|s| json!({"id": s.id, "name": s.name}))),
     })
 }
 
@@ -407,6 +429,43 @@ fn group_from(v: &J) -> Option<Group> {
     })
 }
 
+/// Members in the order of a tree's (`serde_json::Value`): the API's text
+/// is the same however a record is made.
+#[derive(serde::Serialize)]
+struct GroupRecord<'a, M, S> {
+    deleting: bool,
+    device: String,
+    entity: Option<&'a str>,
+    hub_error: Option<&'a str>,
+    hub_member: bool,
+    id: u16,
+    members: M,
+    name: &'a str,
+    scenes: S,
+}
+
+#[derive(serde::Serialize)]
+struct MemberRecord<'a> {
+    device: &'a str,
+    endpoint: u8,
+    error: Option<&'a str>,
+    queued: bool,
+    state: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct BindingsRecord<'a, P, R, E, N> {
+    device: &'a str,
+    error: Option<&'a str>,
+    pending: P,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    queued: bool,
+    read_at: R,
+    reading: bool,
+    table: E,
+    total: N,
+}
+
 impl<T: ZigbeeTransport> Hub<T> {
     // ------------------------------------------------------------------
     // Records.
@@ -420,31 +479,43 @@ impl<T: ZigbeeTransport> Hub<T> {
         })
     }
 
+    /// The API's record of a group, made as it is written: as a tree one
+    /// with many members takes several times its text.
+    fn group_view<'a>(&'a self, g: &'a Group) -> impl serde::Serialize + 'a {
+        let main = g.ents.as_ref().filter(|e| e.main.is_some());
+        GroupRecord {
+            deleting: g.deleting,
+            device: group_device_id(g.id),
+            entity: main.map(|e| &*e.uids[0]),
+            hub_error: g.hub_error.as_deref(),
+            hub_member: g.hub_member,
+            id: g.id,
+            members: Each(move || {
+                g.members.iter().map(move |m| MemberRecord {
+                    device: &m.device,
+                    endpoint: m.endpoint,
+                    error: m.error.as_deref(),
+                    queued: matches!(m.state, MemberState::Pending | MemberState::Removing)
+                        && self.zg_queued(&m.device),
+                    state: m.state.name(),
+                })
+            }),
+            name: &g.name,
+            scenes: Each(move || {
+                g.scenes.iter().map(move |s| {
+                    let mut results = json!({});
+                    for (k, v) in &s.results {
+                        results[k] = v.clone().into();
+                    }
+                    let uid = format!("{}:{GROUP_EP}:scene_{}", group_device_id(g.id), s.id);
+                    json!({"id": s.id, "name": s.name, "uid": uid, "results": results})
+                })
+            }),
+        }
+    }
+
     fn group_record(&self, g: &Group) -> J {
-        let dev = group_device_id(g.id);
-        let mut r = group_json(g);
-        r["device"] = dev.clone().into();
-        r["hub_error"] = g.hub_error.clone().into();
-        r["entity"] = g
-            .ents
-            .as_ref()
-            .filter(|e| e.main.is_some())
-            .map(|e| e.uids[0].clone())
-            .into();
-        for (i, m) in g.members.iter().enumerate() {
-            let q = matches!(m.state, MemberState::Pending | MemberState::Removing)
-                && self.zg_queued(&m.device);
-            r["members"][i]["queued"] = q.into();
-        }
-        for (i, s) in g.scenes.iter().enumerate() {
-            r["scenes"][i]["uid"] = format!("{dev}:{GROUP_EP}:scene_{}", s.id).into();
-            let mut res = json!({});
-            for (k, v) in &s.results {
-                res[k] = v.clone().into();
-            }
-            r["scenes"][i]["results"] = res;
-        }
-        r
+        serde_json::to_value(self.group_view(g)).unwrap_or_default()
     }
 
     fn target_json(&self, dst: &BindDst) -> J {
@@ -487,48 +558,84 @@ impl<T: ZigbeeTransport> Hub<T> {
         })
     }
 
-    /// The stored form of a binding record (also the base of the API one).
-    fn bindings_json(&self, b: &DeviceBindings) -> J {
-        json!({
-            "device": b.device,
-            "read_at": b.read_at,
-            "total": b.total,
-            "table": b.table.iter().map(|e| self.entry_json(e)).collect::<Vec<_>>(),
-            "pending": b.ops.iter().map(|o| {
-                let mut j = self.entry_json(&o.entry);
-                j["op"] = (if o.unbind { "unbind" } else { "bind" }).into();
-                j["error"] = o.failed.clone().into();
-                j
-            }).collect::<Vec<_>>(),
+    /// The stored form of a binding record, as [`group_text`].
+    fn bindings_text(&self, b: &DeviceBindings) -> Vec<u8> {
+        #[derive(serde::Serialize)]
+        struct Stored<'a, P, R, E, N> {
+            device: &'a str,
+            pending: P,
+            read_at: R,
+            table: E,
+            total: N,
+        }
+        text_of(&Stored {
+            device: &b.device,
+            pending: Each(|| b.ops.iter().map(|o| self.op_json(o))),
+            read_at: b.read_at,
+            table: Each(|| b.table.iter().map(|e| self.entry_json(e))),
+            total: b.total,
         })
     }
 
-    fn bindings_record(&self, b: &DeviceBindings) -> J {
-        let mut r = self.bindings_json(b);
-        let queued = self.zg_queued(&b.device);
-        r["reading"] = b.reading.into();
-        // The read waits for a sleepy device to wake up (API 1.4).
-        if b.reading && queued {
-            r["queued"] = true.into();
-        }
-        r["error"] = b.read_error.clone().into();
-        for (i, o) in b.ops.iter().enumerate() {
-            r["pending"][i]["state"] = match (&o.failed, queued) {
-                (Some(_), _) => "failed",
-                (None, true) => "queued",
-                _ => "pending",
-            }
-            .into();
-        }
-        r
+    fn op_json(&self, o: &BindOp) -> J {
+        let mut j = self.entry_json(&o.entry);
+        j["op"] = (if o.unbind { "unbind" } else { "bind" }).into();
+        j["error"] = o.failed.clone().into();
+        j
     }
 
-    /// `groups/list`.
+    /// The API's record of a device's bindings, made as it is written.
+    fn bindings_view<'a>(&'a self, b: &'a DeviceBindings) -> impl serde::Serialize + 'a {
+        let queued = self.zg_queued(&b.device);
+        BindingsRecord {
+            device: &b.device,
+            error: b.read_error.as_deref(),
+            pending: Each(move || {
+                b.ops.iter().map(move |o| {
+                    let mut j = self.op_json(o);
+                    j["state"] = match (&o.failed, queued) {
+                        (Some(_), _) => "failed",
+                        (None, true) => "queued",
+                        _ => "pending",
+                    }
+                    .into();
+                    j
+                })
+            }),
+            // The read waits for a sleepy device to wake up (API 1.4).
+            queued: b.reading && queued,
+            read_at: b.read_at,
+            reading: b.reading,
+            table: Each(move || b.table.iter().map(move |e| self.entry_json(e))),
+            total: b.total,
+        }
+    }
+
+    fn bindings_record(&self, b: &DeviceBindings) -> J {
+        serde_json::to_value(self.bindings_view(b)).unwrap_or_default()
+    }
+
+    /// Every group's record (`groups/list` makes one at a time).
+    #[cfg(test)]
     pub fn groups_list(&self) -> Vec<J> {
         self.zg
             .groups
             .iter()
             .map(|g| self.group_record(g))
+            .collect()
+    }
+
+    /// What a device contributes to `groups/endpoints` (the web UI's
+    /// pickers): every Zigbee endpoint's clusters.
+    pub(crate) fn zg_endpoints(&self, d: &Device) -> Vec<J> {
+        if d.ieee().is_none() {
+            return Vec::new();
+        }
+        let k = d.k();
+        k.fp.endpoints
+            .iter()
+            .filter(|e| e.profile != crate::zcl::PROFILE_GP)
+            .map(|e| json!({"device": d.id, "endpoint": e.ep, "in": e.in_clusters, "out": e.out_clusters}))
             .collect()
     }
 
@@ -685,7 +792,6 @@ impl<T: ZigbeeTransport> Hub<T> {
                     .map(|e| e.state_msg(&dev, av))
                     .collect()
             }
-            ZgList::Groups => vec![self.group_record(g)],
         })
     }
 
@@ -694,13 +800,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.zg.bindings.iter().map(|b| b.device.clone()).collect()
     }
 
+    /// Group `id`'s record, `None` once it is gone.
+    pub(crate) fn zg_group_item(&self, id: u16) -> Option<impl serde::Serialize + '_> {
+        self.zg.get(id).map(|g| self.group_view(g))
+    }
+
     /// Device `device`'s ZDO bindings record, `None` once it is gone.
-    pub(crate) fn zg_binding_item(&self, device: &str) -> Option<J> {
-        self.zg
-            .bindings
-            .iter()
-            .find(|b| b.device == device)
-            .map(|b| self.bindings_record(b))
+    pub(crate) fn zg_binding_item(&self, device: &str) -> Option<impl serde::Serialize + '_> {
+        let b = self.zg.bindings.iter().find(|b| b.device == device)?;
+        Some(self.bindings_view(b))
     }
 
     /// Group `g`'s entities, built from the representative member's
@@ -2122,22 +2230,6 @@ impl<T: ZigbeeTransport> Hub<T> {
         let sid = || req_num(v, "scene", 255).map(|s| s as u8);
         let ep_of = |x: Option<u8>| x.ok_or_else(|| bad("missing endpoint"));
         Ok(match kind {
-            "groups/list" => J::Array(self.groups_list()),
-            // The pickers of the web UI: every Zigbee endpoint's clusters.
-            "groups/endpoints" => {
-                let mut out = Vec::new();
-                for d in self.devices.values().filter(|d| d.ieee().is_some()) {
-                    let k = d.k();
-                    for e in
-                        k.fp.endpoints
-                            .iter()
-                            .filter(|e| e.profile != crate::zcl::PROFILE_GP)
-                    {
-                        out.push(json!({"device": d.id, "endpoint": e.ep, "in": e.in_clusters, "out": e.out_clusters}));
-                    }
-                }
-                J::Array(out)
-            }
             "groups/create" => {
                 let id = opt_num(v, "group", 0xFFFF)?.map(|g| g as u16);
                 let hub = v["hub_member"] != false;
@@ -2210,7 +2302,6 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.zg_send(&dev, ZgOp::ViewScene(gid()?, sid()?, ep_of(ep)?), now);
                 J::Null
             }
-            "bindings/list" => J::Array(self.bindings_list(v["device"].as_str())),
             "bindings/read" => {
                 let (dev, _) = self.zg_device_ep(v)?;
                 self.bindings_read(&dev, now)?
@@ -2235,24 +2326,20 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// Records to store: `grp/<4 hex>` → group JSON, `bnd/<device>` →
-    /// binding record JSON.
-    #[inline(never)]
-    pub fn zg_export(&self) -> Vec<(String, Vec<u8>)> {
+    /// binding record JSON. Each is made when it is asked for.
+    pub fn zg_export(&self) -> impl Iterator<Item = (String, Vec<u8>)> + '_ {
         let groups = self
             .zg
             .groups
             .iter()
-            .map(|g| (format!("{GROUP_KEY}{:04x}", g.id), group_json(g)));
+            .map(|g| (format!("{GROUP_KEY}{:04x}", g.id), group_text(g)));
         let binds = self
             .zg
             .bindings
             .iter()
             .filter(|b| !b.table.is_empty() || !b.ops.is_empty() || b.read_at.is_some())
-            .map(|b| (format!("{BIND_KEY}{}", b.device), self.bindings_json(b)));
-        groups
-            .chain(binds)
-            .map(|(k, v)| (k, v.to_string().into_bytes()))
-            .collect()
+            .map(|b| (format!("{BIND_KEY}{}", b.device), self.bindings_text(b)));
+        groups.chain(binds)
     }
 
     /// Restores one stored record (after the devices); unconfirmed
@@ -2268,7 +2355,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             let other = self
                 .zg
                 .get(id)
-                .is_some_and(|o| group_json(o) != group_json(&g));
+                .is_some_and(|o| group_text(o) != group_text(&g));
             self.zg.insert(g);
             self.zg_sync(id);
             if other {

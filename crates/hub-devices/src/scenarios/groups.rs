@@ -515,7 +515,7 @@ fn persisted_groups_resend_what_was_not_confirmed() {
     )
     .unwrap();
     assert!(hub.zg_take_dirty());
-    let records = hub.zg_export();
+    let records: Vec<_> = hub.zg_export().collect();
     assert_eq!(
         records.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
         ["grp/0001", &format!("bnd/{IDR}")]

@@ -497,35 +497,49 @@ impl ReportDefaults {
         Ok(d)
     }
 
-    /// `reporting/defaults/get`.
+    /// `reporting/defaults/get`: its text, made a class at a time (all of
+    /// them as one tree took 25 KB on 32 bits).
+    pub(crate) fn text(&self) -> String {
+        let mut s = String::from("{\"classes\":[");
+        for (i, c) in self.classes().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            s.push_str(&c.to_string());
+        }
+        s.push_str("]}");
+        s
+    }
+
+    /// The same as a value (`reporting/defaults/set` answers with it).
     pub fn record(&self) -> J {
-        let classes: Vec<J> = CLASSES
-            .iter()
-            .map(|c| {
-                let attrs: Vec<J> = c
-                    .attrs
-                    .iter()
-                    .map(|a| J::Array(vec![a.0.into(), a.1.into()]))
-                    .collect();
-                let mut o = Map::new();
-                o.insert("key".into(), c.key.into());
-                o.insert("attributes".into(), J::Array(attrs));
-                o.insert("builtin".into(), c.builtin.to_json());
-                o.insert(
-                    "report".into(),
-                    self.edits
-                        .get(c.key)
-                        .copied()
-                        .unwrap_or(c.builtin)
-                        .to_json(),
-                );
-                o.insert("edited".into(), self.edits.contains_key(c.key).into());
-                J::Object(o)
-            })
-            .collect();
         let mut o = Map::new();
-        o.insert("classes".into(), J::Array(classes));
+        o.insert("classes".into(), self.classes().collect());
         J::Object(o)
+    }
+
+    fn classes(&self) -> impl Iterator<Item = J> + '_ {
+        CLASSES.iter().map(|c| {
+            let attrs: Vec<J> = c
+                .attrs
+                .iter()
+                .map(|a| J::Array(vec![a.0.into(), a.1.into()]))
+                .collect();
+            let mut o = Map::new();
+            o.insert("key".into(), c.key.into());
+            o.insert("attributes".into(), J::Array(attrs));
+            o.insert("builtin".into(), c.builtin.to_json());
+            o.insert(
+                "report".into(),
+                self.edits
+                    .get(c.key)
+                    .copied()
+                    .unwrap_or(c.builtin)
+                    .to_json(),
+            );
+            o.insert("edited".into(), self.edits.contains_key(c.key).into());
+            J::Object(o)
+        })
     }
 
     /// `reporting/defaults/set`: `{class: setting | "default" | null}`,
