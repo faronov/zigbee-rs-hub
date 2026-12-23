@@ -79,6 +79,19 @@ pub mod http {
 pub const QUICK_RESET_UPTIME_S: u32 = 10;
 /// Quick resets in a row that boot the updater.
 pub const QUICK_RESETS: u8 = 6;
+
+/// The count of quick resets at a start ([`nvs::QUICK`] had `count`), and
+/// whether the updater starts now. Only a reset by hand (the button, a power
+/// cycle) counts: a crash has its own streak ([`after_crash`]), and the
+/// updater's restart into the image it installed is none. A crash loop used
+/// to leave the count at 5, so that image went back to the updater at its
+/// first start.
+pub fn quick_reset(count: u8, by_hand: bool) -> (u8, bool) {
+    match count.saturating_add(u8::from(by_hand)) {
+        n if by_hand && n >= QUICK_RESETS => (0, true),
+        n => (n, false),
+    }
+}
 /// The updater boots a valid application again after this long without a
 /// client (it was entered without a request, or the request is done).
 pub const IDLE_EXIT_S: u32 = 600;
@@ -516,6 +529,22 @@ pub fn hand_over<A: Armed>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_resets_by_hand_count_as_quick_resets() {
+        use super::{QUICK_RESETS, quick_reset};
+        let mut n = 0;
+        for i in 1..QUICK_RESETS {
+            let (m, updater) = quick_reset(n, true);
+            assert_eq!((m, updater), (i, false));
+            n = m;
+        }
+        // A crash loop, then the updater's restart into a new image, also
+        // over the count an older version left.
+        assert_eq!(quick_reset(0, false), (0, false));
+        assert_eq!(quick_reset(n, false), (n, false));
+        assert_eq!(quick_reset(n, true), (0, true));
+    }
+
     #[test]
     fn a_crash_loop_with_a_broken_updater_waits_ever_longer() {
         use super::{AfterCrash::*, IDLE_EXIT_MAX_S, RECOVERY_WAIT_S, after_crash};

@@ -448,7 +448,8 @@ such path; the updater's answer has `"mode": "safeboot"`).
 - **Crash loop:** a fourth crash in a row (the hub restarts itself after
   three) boots the updater instead of the bridge's safe mode.
 - **Quick resets:** 6 resets in a row each within 10 s of boot (the RST
-  button, a power cycle) boot the updater.
+  button, a power cycle) boot the updater. Crashes and restarts by the
+  software do not count; a watchdog reset that left no crash record does.
 - **Neither while the updater is broken** (an install of it did not
   finish) **or being written:** after 3 restarts a crash loop waits (10
   minutes, doubling to 4 hours; the S3 with its USB on USB-Serial-JTAG,

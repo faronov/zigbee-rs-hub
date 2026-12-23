@@ -419,6 +419,14 @@ fn restart_soon(ms: u64) {
     }
 }
 
+/// The RST button or a power cycle, not a software restart or a crash. A
+/// watchdog reset without a panic record counts here: it is no crash
+/// ([`crate::cpanic::reset_kind`]), and a hang that only the hardware
+/// watchdog ends must still reach the updater.
+fn reset_by_hand() -> bool {
+    !crate::cpanic::crashed_last_boot() && unsafe { sys::esp_reset_reason() } != sys::esp_reset_reason_t_ESP_RST_SW
+}
+
 /// At boot (NVS open, before the hub starts): the last request's outcome,
 /// and the quick-reset count. Never returns when it boots the updater.
 pub fn at_boot() {
@@ -455,17 +463,22 @@ pub fn at_boot() {
     if updater_unavailable() {
         return;
     }
-    let quick = n.get_u8(nvs::QUICK).ok().flatten().unwrap_or(0).saturating_add(1);
-    if quick >= QUICK_RESETS {
-        let _ = n.set_u8(nvs::QUICK, 0);
-        warn!("firmware: {quick} quick resets in a row: the updater");
+    let had = n.get_u8(nvs::QUICK).ok().flatten().unwrap_or(0);
+    let (quick, updater) = handoff::quick_reset(had, reset_by_hand());
+    if quick != had {
+        let _ = n.set_u8(nvs::QUICK, quick);
+    }
+    if updater {
+        warn!("firmware: {QUICK_RESETS} quick resets in a row: the updater");
         if to_safeboot(None, "quick resets").is_ok()
             && let Some(h) = HOST.get()
         {
             (h.restart)();
         }
     }
-    let _ = n.set_u8(nvs::QUICK, quick);
+    if quick == 0 {
+        return;
+    }
     let _ = spawn("fw-quick", 3072, Box::new(|| {
         std::thread::sleep(Duration::from_secs(u64::from(QUICK_RESET_UPTIME_S)));
         if let Some(n) = sb() {
