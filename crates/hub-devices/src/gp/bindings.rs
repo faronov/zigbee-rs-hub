@@ -142,6 +142,12 @@ pub enum TargetStep {
     RemoveTranslation,
     /// Removal: Pairing Configuration (remove pairing) sent.
     RemovePairing,
+    /// Removal: the target knows no such pairing; its Sink Table is asked
+    /// whether it has the GPD at all.
+    CheckPairing,
+    /// `gp/targets/cleanup`: Translation Table asked for bindings the hub
+    /// does not know.
+    Cleanup,
     /// Removed.
     Removed,
 }
@@ -189,6 +195,19 @@ pub struct GpBindingRecord {
 }
 
 impl GpBindingRecord {
+    /// Whether a press runs it: not while it is pending, refused or failed.
+    /// A target runs it until its removal is confirmed.
+    fn in_effect(&self) -> bool {
+        match self.executor {
+            Some(Executor::Hub) => self.state == BindState::Active,
+            Some(Executor::Device) => matches!(
+                self.state,
+                BindState::Active | BindState::Drift | BindState::Removing
+            ),
+            None => false,
+        }
+    }
+
     /// API representation.
     pub fn to_json(&self) -> J {
         let mut v = serde_json::to_value(self).unwrap_or_default();
@@ -280,6 +299,18 @@ pub struct CreateBinding {
     /// Executor.
     #[serde(default)]
     pub executor: ExecutorChoice,
+}
+
+/// Why an on-device binding of a secured GPD is refused.
+const NO_KEY: &str = "the hub does not have this device's Green Power key, so the target cannot \
+                      check its commands; let the hub run the binding instead";
+
+/// The groups of a pairing as a Pairing Configuration lists them.
+fn held_groups(r: &GpSinkRecord) -> Vec<(u16, u16)> {
+    match r.communication_mode {
+        2 => vec![(r.group, 0xFFFF)],
+        _ => Vec::new(),
+    }
 }
 
 fn level_bit(level: u8) -> u32 {
@@ -416,6 +447,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             ExecutorChoice::Auto if structural_hub_only => return to_hub(self),
             _ => {}
+        }
+        if self.gpd_key_missing(b.gpd) {
+            return match b.choice {
+                ExecutorChoice::Device => self.binding_failed(id, None, NO_KEY.into()),
+                _ => to_hub(self),
+            };
         }
         // Probe unknown targets first.
         let mut waiting = false;
@@ -614,6 +651,164 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.control(Request::Gp(req), Then::GpRemote(Box::new(w)), None, now);
     }
 
+    /// A secured GPD whose key the hub does not know: no target can be
+    /// paired with it. An all-zero key would let anyone forge its commands.
+    fn gpd_key_missing(&self, gpd: GpdId) -> bool {
+        self.devices
+            .get(&gpd.device_id())
+            .and_then(|d| d.gp.as_ref())
+            .is_some_and(|g| {
+                let key = g.sink.as_ref().and_then(|s| s.key);
+                g.security_level > 0 && key.is_none_or(|k| k == [0; 16])
+            })
+    }
+
+    /// Takes the pairing of `gpd` off a target only, as `held` there when it
+    /// differs from what the hub would have programmed.
+    ///
+    /// A groupcast pairing is removed without telling the proxies (GP
+    /// Pairing): they send to the group for the hub's own sink and for other
+    /// targets as well, and would stop. A unicast one names the target alone.
+    fn send_remove_pairing(
+        &mut self,
+        binding: Option<u32>,
+        gpd: GpdId,
+        target: &str,
+        nwk: u16,
+        held: Option<&GpSinkRecord>,
+        now: Millis,
+    ) {
+        let mut pc = self.gpd_pairing(gpd, nwk, pairing_actions::REMOVE_PAIRING);
+        if let Some(r) = held {
+            pc.communication_mode = r.communication_mode;
+            pc.groups = held_groups(r);
+        }
+        if !matches!(pc.communication_mode, 1 | 2) {
+            pc.actions |= pairing_actions::SEND_GP_PAIRING;
+        }
+        let step = TargetStep::RemovePairing;
+        self.set_step(binding, target, step);
+        let req = GpRequest::PairingConfiguration(pc);
+        self.remote_send(binding, target, nwk, step, req, now);
+    }
+
+    fn set_step(&mut self, binding: Option<u32>, target: &str, step: TargetStep) {
+        if let Some(t) = binding
+            .and_then(|id| self.binding_mut(id))
+            .and_then(|b| b.targets.iter_mut().find(|t| t.device == target))
+        {
+            t.step = step;
+        }
+    }
+
+    /// The pairing is off the target of `w`.
+    fn pairing_removed(&mut self, w: &RemoteWait, gpd: GpdId, now: Millis) {
+        match w.binding {
+            Some(id) => self.target_removed(id, &w.target, now),
+            None => self.cleanup_event(&w.target, gpd, None),
+        }
+    }
+
+    /// The target of `w` refused a removal: the binding stays in `removing`
+    /// for a retry.
+    fn removal_refused(&mut self, w: &RemoteWait, gpd: GpdId, why: String) {
+        let Some(id) = w.binding else {
+            return self.cleanup_event(&w.target, gpd, Some(why));
+        };
+        if let Some(t) = self
+            .binding_mut(id)
+            .and_then(|b| b.targets.iter_mut().find(|t| t.device == w.target))
+        {
+            t.error = Some(why);
+        }
+        self.binding_event(id);
+    }
+
+    fn cleanup_event(&mut self, device: &str, gpd: GpdId, error: Option<String>) {
+        self.emit(HubEvent::Gp {
+            kind: "gp/cleanup".into(),
+            body: json!({"device": device, "gpd": gpd.device_id(), "cleaned": error.is_none(), "error": error}),
+        });
+    }
+
+    /// Status of a removal request.
+    fn removal_status(&mut self, w: &RemoteWait, status: u8, now: Millis) {
+        let absent = status == Status::NOT_FOUND.0;
+        let refused = Status(status).name().to_string();
+        match (&w.req, w.binding) {
+            // Not there is as good as removed.
+            (GpRequest::TranslationUpdate { gpd_id, .. }, Some(id)) if status == 0 || absent => {
+                if self
+                    .translations_for(*gpd_id, &w.target, Some(id))
+                    .is_empty()
+                {
+                    let (gpd, target) = (*gpd_id, w.target.clone());
+                    self.send_remove_pairing(Some(id), gpd, &target, w.nwk, None, now);
+                } else {
+                    self.target_removed(id, &w.target, now);
+                }
+            }
+            (GpRequest::TranslationUpdate { gpd_id, .. }, _) => {
+                self.removal_refused(w, *gpd_id, refused);
+            }
+            (GpRequest::PairingConfiguration(pc), _) if status == 0 => {
+                self.pairing_removed(w, pc.gpd_id, now);
+            }
+            // NOT_FOUND also means a pairing with another communication mode
+            // or group: ask, unless this was the answer to such a pairing.
+            (GpRequest::PairingConfiguration(pc), _)
+                if absent && self.is_own_pairing(pc.gpd_id, pc.communication_mode, &pc.groups) =>
+            {
+                let (step, gpd_id) = (TargetStep::CheckPairing, pc.gpd_id);
+                self.set_step(w.binding, &w.target, step);
+                let req = GpRequest::RemoteSinkTableRequest {
+                    dst: w.nwk,
+                    index: 0xFF,
+                    gpd_id,
+                };
+                self.remote_send(w.binding, &w.target, w.nwk, step, req, now);
+            }
+            (GpRequest::PairingConfiguration(pc), _) => {
+                self.removal_refused(w, pc.gpd_id, refused);
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the hub would program `gpd` with this mode and these groups.
+    fn is_own_pairing(&self, gpd: GpdId, mode: u8, groups: &[(u16, u16)]) -> bool {
+        let own = self.gpd_pairing(gpd, 0, 0);
+        own.communication_mode == mode && own.groups == groups
+    }
+
+    /// `gp/targets/cleanup`: reads the target's Translation Table and takes
+    /// off the GPDs the hub knows but has no binding for there (bindings a
+    /// hub lost or never stored). A `gp/cleanup` event tells each.
+    pub fn cleanup_target(&mut self, device: &str, now: Millis) {
+        if let Some(nwk) = self.nwk_of(device) {
+            let req = GpRequest::TranslationRequest {
+                dst: nwk,
+                start_index: 0,
+            };
+            self.remote_send(None, device, nwk, TargetStep::Cleanup, req, now);
+        }
+    }
+
+    fn cleanup_table(&mut self, w: &RemoteWait, records: &[(GpdId, GpTranslation)], now: Millis) {
+        let mut left: Vec<GpdId> = Vec::new();
+        for (gpd, _) in records {
+            if !left.contains(gpd)
+                && self.devices.contains_key(&gpd.device_id())
+                && self.translations_for(*gpd, &w.target, None).is_empty()
+            {
+                left.push(*gpd);
+            }
+        }
+        for gpd in left {
+            self.send_remove_pairing(None, gpd, &w.target, w.nwk, None, now);
+        }
+    }
+
     fn gpd_pairing(&self, gpd: GpdId, nwk: u16, actions: u8) -> PairingConfiguration {
         let d = self.devices.get(&gpd.device_id());
         let g = d.and_then(|d| d.gp.as_ref());
@@ -648,6 +843,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             groupcast_radius: sink.as_ref().map_or(0, |s| s.groupcast_radius),
             security_level: level,
             key_type: sink.as_ref().map_or(0, |s| s.key_type),
+            // Zero only when removing a pairing: programming needs a key
+            // (`gpd_key_missing`).
             key: sink.as_ref().and_then(|s| s.key).unwrap_or([0; 16]),
             // The current counter: the larger of the Sink Table's and the
             // last accepted frame's, so a reset target never accepts replays.
@@ -676,6 +873,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(b) = self.gp.bindings.iter().find(|b| b.id == id).cloned() else {
             return;
         };
+        if self.gpd_key_missing(b.gpd) {
+            return self.binding_failed(id, None, NO_KEY.into());
+        }
         let Some(nwk) = self.nwk_of(device) else {
             return;
         };
@@ -751,22 +951,15 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         }
         self.gp.remote.remove(&tsn);
+        if matches!(
+            w.step,
+            TargetStep::RemoveTranslation | TargetStep::RemovePairing
+        ) {
+            return self.removal_status(&w, status, now);
+        }
         let Some(id) = w.binding else { return };
         if status != 0 {
             let st = Status(status).name().to_string();
-            if matches!(
-                w.step,
-                TargetStep::RemoveTranslation | TargetStep::RemovePairing
-            ) {
-                // Removal refused: keep the record in `removing` for a retry.
-                if let Some(t) = self
-                    .binding_mut(id)
-                    .and_then(|b| b.targets.iter_mut().find(|t| t.device == w.target))
-                {
-                    t.error = Some(st);
-                }
-                return self.binding_event(id);
-            }
             return self.binding_failed(id, Some(st.clone()), format!("{st} at {:?}", w.step));
         }
         let Some(b) = self.gp.bindings.iter().find(|b| b.id == id).cloned() else {
@@ -810,33 +1003,6 @@ impl<T: ZigbeeTransport> Hub<T> {
                 };
                 self.remote_send(Some(id), &w.target, w.nwk, TargetStep::Verify, req, now);
             }
-            TargetStep::RemoveTranslation => {
-                let others = self.translations_for(b.gpd, &w.target, Some(id));
-                if others.is_empty() {
-                    if let Some(t) = self
-                        .binding_mut(id)
-                        .and_then(|b| b.targets.iter_mut().find(|t| t.device == w.target))
-                    {
-                        t.step = TargetStep::RemovePairing;
-                    }
-                    let pc = self.gpd_pairing(
-                        b.gpd,
-                        w.nwk,
-                        pairing_actions::REMOVE_PAIRING | pairing_actions::SEND_GP_PAIRING,
-                    );
-                    self.remote_send(
-                        Some(id),
-                        &w.target,
-                        w.nwk,
-                        TargetStep::RemovePairing,
-                        GpRequest::PairingConfiguration(pc),
-                        now,
-                    );
-                } else {
-                    self.target_removed(id, &w.target, now);
-                }
-            }
-            TargetStep::RemovePairing => self.target_removed(id, &w.target, now),
             _ => {}
         }
     }
@@ -872,7 +1038,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         src_nwk: u16,
         tsn: u8,
         status: u8,
-        _records: &[GpSinkRecord],
+        records: &[GpSinkRecord],
         now: Millis,
     ) {
         let Some(w) = self.gp.remote.remove(&tsn) else {
@@ -886,6 +1052,24 @@ impl<T: ZigbeeTransport> Hub<T> {
                 c.probed = true;
             }
             self.probe_finished(&w.target, now);
+        }
+        if let (TargetStep::CheckPairing, &GpRequest::RemoteSinkTableRequest { gpd_id, .. }) =
+            (w.step, &w.req)
+        {
+            let held = records.iter().find(|r| r.gpd_id == gpd_id);
+            match (status, held) {
+                (0, Some(r)) => {
+                    if self.is_own_pairing(gpd_id, r.communication_mode, &held_groups(r)) {
+                        let why = Status::NOT_FOUND.name().to_string();
+                        return self.removal_refused(&w, gpd_id, why);
+                    }
+                    self.send_remove_pairing(w.binding, gpd_id, &w.target, w.nwk, held, now);
+                }
+                (s, _) if s == 0 || s == Status::NOT_FOUND.0 => {
+                    self.pairing_removed(&w, gpd_id, now);
+                }
+                _ => self.removal_refused(&w, gpd_id, Status(status).name().to_string()),
+            }
         }
     }
 
@@ -901,6 +1085,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         let _ = src_nwk;
+        if w.step == TargetStep::Cleanup {
+            return self.cleanup_table(&w, records, now);
+        }
         let Some(id) = w.binding else { return };
         let Some(b) = self.gp.bindings.iter().find(|b| b.id == id).cloned() else {
             return;
@@ -999,6 +1186,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.binding_gone(&b);
             return Ok(());
         }
+        // Also one that was about to change its executor.
+        if let Some(b) = self.binding_mut(id) {
+            b.next_choice = None;
+        }
         self.start_removal(id, now);
         Ok(())
     }
@@ -1013,15 +1204,15 @@ impl<T: ZigbeeTransport> Hub<T> {
             if t.step == TargetStep::Removed {
                 continue;
             }
+            if !self.devices.contains_key(&t.device) {
+                // Gone from the network: nobody left to ask.
+                self.target_removed(id, &t.device, now);
+                continue;
+            }
             let Some(nwk) = self.nwk_of(&t.device) else {
                 continue;
             };
-            if let Some(tm) = self
-                .binding_mut(id)
-                .and_then(|x| x.targets.iter_mut().find(|x| x.device == t.device))
-            {
-                tm.step = TargetStep::RemoveTranslation;
-            }
+            self.set_step(Some(id), &t.device, TargetStep::RemoveTranslation);
             let req = GpRequest::TranslationUpdate {
                 dst: nwk,
                 action: translation_action::REMOVE,
@@ -1113,6 +1304,15 @@ impl<T: ZigbeeTransport> Hub<T> {
                 continue;
             };
             if b.state == BindState::Removing {
+                self.start_removal(bid, now);
+                continue;
+            }
+            if self.gpd_key_missing(b.gpd) {
+                // Programmed by an older hub with an all-zero key: take it
+                // off the target, then decide again.
+                if let Some(bm) = self.binding_mut(bid) {
+                    bm.next_choice = Some(b.choice);
+                }
                 self.start_removal(bid, now);
                 continue;
             }
@@ -1240,7 +1440,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .gp
             .bindings
             .iter()
-            .filter(|b| b.gpd == gpd_id && b.matches(cmd, &payload))
+            .filter(|b| b.gpd == gpd_id && b.in_effect() && b.matches(cmd, &payload))
             .collect();
         if bs.is_empty() {
             return None;

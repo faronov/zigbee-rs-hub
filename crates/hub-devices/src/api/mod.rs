@@ -1157,6 +1157,13 @@ impl ApiServer {
                 hub.verify_bindings(binding_id, now);
                 J::Null
             }
+            R::GpTargetsCleanup { device } => {
+                if hub.device(&device).and_then(|d| d.nwk()).is_none() {
+                    return Err(missing(&device));
+                }
+                hub.cleanup_target(&device, now);
+                J::Null
+            }
             R::GpTargetsProbe { device } => {
                 if hub.device(&device).and_then(|d| d.nwk()).is_none() {
                     return Err(missing(&device));

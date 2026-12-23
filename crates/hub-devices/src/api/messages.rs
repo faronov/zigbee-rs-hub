@@ -9,7 +9,7 @@ use crate::gp::bindings::{BindAction, BindTrigger, CreateBinding, ExecutorChoice
 use crate::hub::ApiError;
 
 /// API version (`major.minor`; minors only add fields and types).
-pub const API_VERSION: &str = "1.16";
+pub const API_VERSION: &str = "1.17";
 
 /// Topics of `subscribe`.
 pub const TOPICS: &[&str] = &[
@@ -317,6 +317,8 @@ pub enum Request {
     },
     #[serde(rename = "gp/targets/probe")]
     GpTargetsProbe { device: String },
+    #[serde(rename = "gp/targets/cleanup")]
+    GpTargetsCleanup { device: String },
 
     // ZCL console (14.7): the arguments stay JSON (parsed by
     // `console::request`; a derived struct costs ~9 KB of flash).
@@ -544,6 +546,9 @@ impl Request {
                 binding_id: opt(m, "binding")?,
             },
             "gp/targets/probe" => R::GpTargetsProbe {
+                device: take(m, "device")?,
+            },
+            "gp/targets/cleanup" => R::GpTargetsCleanup {
                 device: take(m, "device")?,
             },
             "zcl/read" => R::ZclRead(J::Object(std::mem::take(m))),

@@ -10,7 +10,7 @@ the definition format (sections 3.2–3.3, 6–9, 12.1, 13.3, 14.4) in
 entity engine (3–5, 10–13) in `crates/hub-devices`
 ([README](../crates/hub-devices/README.md)); the catalog, storage and the
 WebSocket API (9, 14, 16) in `crates/hub-app` and `crates/hub-web` (API
-version 1.15; each addition names the version that brought it). Not
+version 1.17; each addition names the version that brought it). Not
 implemented: the WASM hook (6.9, reserved only). Sections 17 and 18 mix
 measurements with the test plan. Code fragments are illustrations, not
 APIs, except where they name those crates.
@@ -2874,6 +2874,8 @@ Manufacturer-specific frames (no example device uses them yet; illustrative):
 | `gp/bindings/delete {binding}` | on-device: `GP_TRANSLATION_UPDATE{remove}`, last one: `GP_PAIRING_CONFIGURATION{remove pairing}` | state `removing` until the target confirmed |
 | `gp/bindings/verify {binding?}` | `GP_TRANSLATION_REQUEST`, `GP_REMOTE_SINK_TABLE_REQUEST` | re-reads on-device targets, repairs drift |
 | `gp/targets/probe {device}` | ZCL Read Attributes of 0x0021 attrs 0x0000/0x0006 on EP 242, `GP_REMOTE_SINK_TABLE_REQUEST` | `{sink: bool, translation_table: bool, security_levels, max_sink_entries, functionality, probed}` when known, else `{probing: true}` and the event `gp/target` follows |
+| `gp/targets/cleanup {device}` (API 1.17) | `GP_TRANSLATION_REQUEST`, per GPD `GP_PAIRING_CONFIGURATION{remove pairing}` | takes bindings off a target that the hub has no record of (13.8); a `gp/cleanup` event tells each |
+| event `gp/cleanup` (API 1.17) | the cleanup above | `{device, gpd, cleaned, error}` |
 | event `gp/target` | the probe above | `{device, capabilities}` (the probe result) |
 | event `gp/binding` | the steps above | the binding record (`{id, gpd, trigger, target, action, choice, executor, state, targets, …}`, `zcl_status?`); `state: "removed"` once deleted. `targets[].last_verified` is in ms, unlike the other times |
 | device field `warnings: ["gp_unsecured"]` | `EVT_GP_COMMISSIONED` record security level | shown as a badge; set for level 0 or below `security_min` (13.1) |
@@ -2946,10 +2948,23 @@ radio frame per press.
   groupcast) instead of mixing executors.
 - *Removal*: `GP_TRANSLATION_UPDATE{remove}` for the binding's
   translations; when it was the GPD's last binding on that target,
-  `GP_PAIRING_CONFIGURATION{remove pairing | send GP Pairing}` with the
-  same communication mode and groups. Removing the GPD from the hub
-  (13.7) removes its on-device bindings first. An unreachable target leaves
-  the binding in `removing` and is retried at its next announcement.
+  `GP_PAIRING_CONFIGURATION{remove pairing}` with the same communication
+  mode and groups. "Send GP Pairing" is set for the unicast modes only: in
+  a groupcast mode the proxies forward to a group that the hub's own sink
+  and other targets need as well, and would stop. `NOT_FOUND` from the
+  target means that it has nothing left, or a pairing with another mode or
+  group: the hub asks its Sink Table for the GPD, and removes what that
+  shows. Removing the GPD from the hub (13.7) removes its on-device
+  bindings first. An unreachable or refusing target leaves the binding in
+  `removing`, with the reason in `error`, and is retried at its next
+  announcement and at the daily check; one that left the network is not
+  waited for. Deleting a binding also ends a change of its executor.
+- *Cleanup* (`gp/targets/cleanup`, API 1.17): a target may hold bindings
+  the hub has no record of: hubs up to 0.7.4 lost theirs at every restart.
+  The hub reads the target's Translation Table and removes the pairings of
+  the GPDs that it knows and has no binding for on this target. GPDs it
+  does not know stay: they may have been paired at the device itself. Never
+  done on its own.
 - *Drift*: at NCP start, daily, and when a target announces itself
   (`Device_annce`, a rejoin or a factory reset), the hub reads the
   target's Translation Table and reprograms missing or different entries
@@ -2979,14 +2994,20 @@ or not GP-capable at all.
 **Choice of executor.** `auto` (default): on-device when every target
 qualifies, else hub-side. The user can force `hub` (for example to keep
 the logic visible) or `device` (rejected with `unsupported` when a target
-does not qualify). Changing the executor removes the binding from the old
+does not qualify). A secured GPD whose key the hub does not know (the NCP
+reports it only while its key export is unlocked) is never programmed into
+a target: `auto` is hub-side, `device` is `failed` with the reason, and a
+target that an older hub programmed with an all-zero key is cleaned up at
+the next drift check. Changing the executor removes the binding from the old
 executor before the new one is active, so a press never runs twice.
 
 **Interaction with entities and Home Assistant automations.**
 
 - GP event entities always fire, bound or not (4.7); a binding never
   swallows an event. The event carries `bindings: [ids]` and
-  `executor: device|hub` so HA automations can add a condition.
+  `executor: device|hub` so HA automations can add a condition. Only
+  bindings the press runs are named: active ones, and on a device also
+  those under repair or whose removal is not confirmed yet.
 - The hub cannot see HA automations. When a binding is created for a
   trigger, the UI warns that HA automations on the same event entity will
   run as well, and the HA integration (15) exposes the `bindings` attribute
@@ -3013,7 +3034,7 @@ Up to hub 0.7.4 bindings were not stored: after a restart the hub no longer
 knew them. Those executed by the hub stopped working; those on a device
 went on in the device, without the hub listing them. Create them again:
 creating the same on-device binding (GPD, command, target) replaces its
-entry in the target, and deleting it then removes it there.
+entry in the target. `gp/targets/cleanup` removes those no longer wanted.
 
 **Status.** The zigbee-rs side exists and is host-tested only: ZRHP
 remote GP provisioning on the NCP and the combo's Pairing Configuration
@@ -3179,7 +3200,8 @@ code feels familiar:
   `fault` (a radio that runs no Zigbee stack: `ncp_layout_mismatch`), the
   errors' `reason` and `hint`, and the error codes `network_not_up` and
   `ncp_layout_mismatch` (`network/permit_join` with no network up,
-  instead of `busy` with the NCP's raw status).
+  instead of `busy` with the NCP's raw status). 1.16 added the alarm panel
+  (`alarm/*`, 5.4), 1.17 `gp/targets/cleanup` (13.8).
 - Subscriptions first deliver a **snapshot** (all devices/entities/states with
   the current `seq`), then deltas with increasing `seq`, so a client never
   misses a change between "list" and "subscribe".
@@ -3423,7 +3445,7 @@ of the blocks reading only the identity fields).
 
 See 13.7 (`gp/commissioning/open|close`, `gp/devices/list|remove`,
 `gp/config`, `gp/bindings/list|create|update|delete|verify`,
-`gp/targets/probe`, events `gp/commissioning`, `gp/pending`,
+`gp/targets/probe|cleanup`, events `gp/commissioning`, `gp/pending`,
 `gp/commissioned`, `gp/failed`, `gp/binding`) and 13.8 for bindings. GP
 devices also appear in `devices/*` and `entities/*` like Zigbee devices;
 binding management is admin only.

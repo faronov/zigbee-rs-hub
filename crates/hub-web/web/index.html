@@ -1232,8 +1232,8 @@ function gpBind(){
  for(const b of l){const t=b.target,a=b.action,p=a.payload,bt=(c,f,x)=>el("button",{class:c,onclick:f},x);
   u.append(el("li",{},el("div",{class:"n"},el("b",{},gpNm(b.gpd)+": "+gpCmd(b.trigger.command_id)),
     " → "+(t.group!=null?"group "+hex(t.group,4):gpNm(t.device)+" ep "+t.endpoint)+" · "+hex(a.cluster,4)+"/"+hex(a.command,2)+" "+p.mode+" "+bytes(p.bytes),
-    el("div",{class:"mut"},(b.executor||"deciding")+(b.choice!="auto"?" (forced)":"")+(b.executor=="hub"?", needs the hub":"")+b.targets.map(x=>" · "+gpNm(x.device)+": "+x.step+(x.last_verified?", verified "+ago(x.last_verified/1000):"")+(x.error?" ("+x.error+")":"")).join(""))),
-   el("span",{class:"badge"+(b.state=="active"?" ok":/fail|unsup/.test(b.state)?" bad":""),title:b.reason||""},b.state+" "+(b.zcl_status||"")),
+    el("div",{class:"mut"},(b.executor||"deciding")+(b.choice!="auto"?" (forced)":"")+(b.executor=="hub"?", needs the hub":"")+b.targets.map(x=>" · "+gpNm(x.device)+": "+x.step+(x.last_verified?", verified "+ago(x.last_verified/1000):"")+(x.error?" ("+x.error+")":"")).join(""),b.reason?el("div",{},b.reason):"")),
+   el("span",{class:"badge"+(b.state=="active"?" ok":/fail|unsup/.test(b.state)?" bad":"")},b.state+" "+(b.zcl_status||"")),
    b.executor=="device"?bt("",()=>act("gp/bindings/verify",{binding:b.id}).catch(()=>{}),"Verify"):"",
    bt("",()=>gpEdit(b),"Edit"),
    bt("d",()=>{if(confirm("Delete binding "+b.id+"?"))act("gp/bindings/delete",{binding:b.id}).then(gpLB,()=>{})},"Delete")))}

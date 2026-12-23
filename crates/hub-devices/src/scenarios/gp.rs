@@ -1063,10 +1063,7 @@ fn on_device_binding_programs_pairing_and_translation_table() {
     let (GpRequest::PairingConfiguration(pc), t) = gp[0].clone() else {
         panic!("{gp:?}")
     };
-    assert_eq!(
-        pc.actions,
-        pairing_actions::REMOVE_PAIRING | pairing_actions::SEND_GP_PAIRING
-    );
+    assert_eq!(pc.actions, pairing_actions::REMOVE_PAIRING);
     ok(&mut b2, t, 0x09, T0 + 2300);
     assert_eq!(binding(&b2, id).executor, Some(Executor::Hub));
     assert_eq!(binding(&b2, id).state, BindState::Active);
@@ -1226,6 +1223,166 @@ fn on_device_binding_failures() {
     assert_eq!(binding(&b, id).executor, Some(Executor::Hub));
 }
 
+/// The NCP's key export is locked: `EVT_GP_COMMISSIONED` came without the key.
+fn forget_key(b: &mut Bench) {
+    let d = b.hub.devices.get_mut(&b.sw.device_id()).unwrap();
+    d.gp.as_mut().unwrap().sink.as_mut().unwrap().key = None;
+}
+
+fn pairings(gp: &[GpRequest]) -> usize {
+    gp.iter()
+        .filter(|r| matches!(r, GpRequest::PairingConfiguration(_)))
+        .count()
+}
+
+/// What the only target answers to a remote request.
+enum Answer {
+    Status(u8),
+    SinkTable(u8, Vec<GpSinkRecord>),
+    Translations(Vec<(GpdId, GpTranslation)>),
+    Silence,
+}
+
+/// Serves the hub's remote requests until there are none; returns them.
+fn serve_with(b: &mut Bench, answer: &mut dyn FnMut(&GpRequest) -> Answer) -> Vec<GpRequest> {
+    let (src_nwk, now) = (0x4444, T0 + 1000);
+    let mut all = Vec::new();
+    loop {
+        let gp = pump(b, now);
+        if gp.is_empty() {
+            return all;
+        }
+        for (r, t) in gp {
+            let zcl_tsn = t.unwrap();
+            let ev = match answer(&r) {
+                Answer::Status(zcl_status) => Some(GpEvent::RemoteStatus {
+                    src_nwk,
+                    zcl_tsn,
+                    command_id: 0,
+                    zcl_status,
+                }),
+                Answer::SinkTable(status, records) => Some(GpEvent::RemoteSinkTable {
+                    src_nwk,
+                    zcl_tsn,
+                    status,
+                    records,
+                }),
+                Answer::Translations(records) => Some(GpEvent::RemoteTranslationTable {
+                    src_nwk,
+                    zcl_tsn,
+                    status: 0,
+                    records,
+                }),
+                Answer::Silence => None,
+            };
+            all.push(r);
+            if let Some(ev) = ev {
+                b.hub.on_gp_event(ev, now);
+            }
+        }
+    }
+}
+
+/// A target without pairings that takes everything and holds `held`.
+fn serve(b: &mut Bench, held: &[(GpdId, GpTranslation)]) -> Vec<GpRequest> {
+    serve_with(b, &mut |r| match r {
+        GpRequest::RemoteSinkTableRequest { .. } => Answer::SinkTable(0x8B, vec![]),
+        GpRequest::TranslationRequest { .. } => Answer::Translations(held.to_vec()),
+        _ => Answer::Status(0),
+    })
+}
+
+fn toggle() -> GpTranslation {
+    GpTranslation {
+        gpd_command: 0x22,
+        endpoint: 11,
+        profile: 0x0104,
+        cluster: 0x0006,
+        zcl_command: 0x02,
+        payload: TranslationPayload::Fixed(vec![]),
+    }
+}
+
+/// A bench whose switch is bound to the light on the light itself.
+fn bound_on_device(choice: ExecutorChoice) -> (Bench, u32) {
+    let mut b = bench(Some(COMBO));
+    let id = create(&mut b, choice);
+    let held = [(b.sw, toggle())];
+    serve(&mut b, &held);
+    let rec = binding(&b, id);
+    assert_eq!(
+        (rec.executor, rec.state),
+        (Some(Executor::Device), BindState::Active)
+    );
+    (b, id)
+}
+
+/// The removals of pairings among `sent`.
+fn removals(sent: &[GpRequest]) -> Vec<&PairingConfiguration> {
+    let remove = pairing_actions::REMOVE_PAIRING;
+    sent.iter()
+        .filter_map(|r| match r {
+            GpRequest::PairingConfiguration(pc) if pc.actions & 0x07 == remove => Some(pc),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_secured_gpd_without_a_known_key_is_never_programmed_into_a_target() {
+    // Automatic: the hub runs it.
+    let mut b = bench(Some(COMBO));
+    forget_key(&mut b);
+    let id = create(&mut b, ExecutorChoice::Auto);
+    assert_eq!(pairings(&serve(&mut b, &[])), 0);
+    let rec = binding(&b, id);
+    assert_eq!(
+        (rec.executor, rec.state),
+        (Some(Executor::Hub), BindState::Active)
+    );
+    // Forced: refused, with the reason.
+    let id = create(&mut b, ExecutorChoice::Device);
+    assert_eq!(pairings(&serve(&mut b, &[])), 0);
+    let state = binding(&b, id).state;
+    assert!(
+        matches!(&state, BindState::Failed { zcl_status: None, reason } if reason.contains("key")),
+        "{state:?}"
+    );
+}
+
+#[test]
+fn an_unsecured_gpd_needs_no_key_on_the_target() {
+    let mut b = bench(Some(COMBO));
+    forget_key(&mut b);
+    let d = b.hub.devices.get_mut(&b.sw.device_id()).unwrap();
+    d.gp.as_mut().unwrap().security_level = 0;
+    create(&mut b, ExecutorChoice::Device);
+    assert_eq!(pairings(&serve(&mut b, &[])), 1);
+}
+
+#[test]
+fn a_target_programmed_without_the_key_is_cleaned_up() {
+    for (choice, executor) in [
+        (ExecutorChoice::Auto, Some(Executor::Hub)),
+        (ExecutorChoice::Device, None),
+    ] {
+        let (mut b, id) = bound_on_device(choice);
+        forget_key(&mut b);
+        // The check at the hub's start or when the target announces itself.
+        b.hub.verify_bindings(None, T0 + 1000);
+        let held = [(b.sw, toggle())];
+        let sent = serve(&mut b, &held);
+        assert_eq!((pairings(&sent), removals(&sent).len()), (1, 1));
+        let rec = binding(&b, id);
+        assert_eq!(rec.executor, executor);
+        assert!(rec.targets.is_empty());
+        assert_eq!(
+            rec.state == BindState::Active,
+            choice == ExecutorChoice::Auto
+        );
+    }
+}
+
 #[test]
 fn removing_a_gpd_removes_its_on_device_bindings_first() {
     let mut b = bench(Some(COMBO));
@@ -1268,4 +1425,208 @@ fn removing_a_gpd_removes_its_on_device_bindings_first() {
     }), Some(a) if *a == translation_action::REMOVE));
     assert_eq!(binding(&b, id).state, BindState::Removing);
     assert!(b.hub.device(&b.sw.device_id()).is_none());
+}
+
+/// The hub's own sink and other targets hear a GPD out of their range
+/// through the same proxies and group: taking a binding off one target must
+/// not make the proxies stop.
+#[test]
+fn removing_a_binding_leaves_the_proxies_paired() {
+    use zigbee_gp::cluster::{Pairing, PairingSink, client_cmd};
+    use zigbee_gp::proxy::{Proxy, ProxyConfig};
+    use zigbee_gp::types::{CommunicationMode, GpdId as Gpd, KeyType, SecurityLevel};
+    for (mode, group, tell_proxies) in [
+        (2, 0x0B84, false),
+        (1, 0xFFFF, false),
+        (3, 0xFFFF, true),
+        (0, 0xFFFF, true),
+    ] {
+        let mut b = bench(Some(COMBO));
+        let d = b.hub.devices.get_mut(&b.sw.device_id()).unwrap();
+        let sink = d.gp.as_mut().unwrap().sink.as_mut().unwrap();
+        (sink.communication_mode, sink.group) = (mode, group);
+        let id = create(&mut b, ExecutorChoice::Auto);
+        let held = [(b.sw, toggle())];
+        serve(&mut b, &held);
+        // A proxy near the switch, paired for the group (as the hub's sink
+        // and the target announced it).
+        let mut proxy = Proxy::<4, 4>::new(ProxyConfig::default());
+        let mut pairing = Pairing {
+            gpd_id: Gpd::SrcId(0x00F4_0002),
+            add_sink: true,
+            remove_gpd: false,
+            communication_mode: CommunicationMode::from_bits(mode),
+            gpd_fixed: false,
+            mac_seq_cap: false,
+            security_level: SecurityLevel::None,
+            key_type: KeyType::NoKey,
+            sink: PairingSink::Group(0x0B84),
+            device_id: Some(0x02),
+            frame_counter: None,
+            key: None,
+            assigned_alias: None,
+            groupcast_radius: None,
+        };
+        let mut hears = |p: &Pairing| {
+            let mut buf = [0u8; 64];
+            let n = p.encode(&mut buf).unwrap();
+            proxy
+                .on_client_command(0x4444, client_cmd::PAIRING, &buf[..n], 0, &mut None)
+                .unwrap();
+            proxy.entries().len()
+        };
+        let groupcast = mode == 1 || mode == 2;
+        assert!(!groupcast || hears(&pairing) == 1);
+        b.hub.delete_binding(id, T0 + 1000).unwrap();
+        let sent = serve(&mut b, &held);
+        let removed = removals(&sent);
+        assert_eq!(removed.len(), 1);
+        let told = removed[0].actions & pairing_actions::SEND_GP_PAIRING != 0;
+        assert_eq!(told, tell_proxies, "mode {mode}");
+        // What the target broadcasts when it is told to.
+        if groupcast && told {
+            pairing.add_sink = false;
+            (pairing.device_id, pairing.frame_counter) = (None, None);
+            hears(&pairing);
+        }
+        assert!(!groupcast || proxy.entries().len() == 1, "mode {mode}");
+        assert!(b.hub.gp.bindings.is_empty());
+    }
+}
+
+/// NOT_FOUND from the target: nothing left to remove, or a pairing with
+/// another communication mode or group than the hub would have made.
+#[test]
+fn a_removal_ends_when_the_target_has_nothing_left() {
+    let other = |b: &Bench| {
+        let mut r = sink(b.sw, 0x02, 3, 5);
+        (r.communication_mode, r.group) = (2, 0x1234);
+        r
+    };
+    // What the target holds; what removing that says; whether it ends.
+    for (held, second, ends) in [(false, 0, true), (true, 0, true), (true, 0x8B, false)] {
+        let (mut b, id) = bound_on_device(ExecutorChoice::Auto);
+        let record = other(&b);
+        b.hub.delete_binding(id, T0 + 1000).unwrap();
+        let sent = serve_with(&mut b, &mut |r| match r {
+            GpRequest::RemoteSinkTableRequest { .. } if held => {
+                Answer::SinkTable(0, vec![record.clone()])
+            }
+            GpRequest::RemoteSinkTableRequest { .. } => Answer::SinkTable(0x8B, vec![]),
+            GpRequest::PairingConfiguration(pc) if pc.groups == [(0x1234, 0xFFFF)] => {
+                Answer::Status(second)
+            }
+            _ => Answer::Status(0x8B),
+        });
+        let groups: Vec<_> = removals(&sent).iter().map(|p| p.groups[0].0).collect();
+        assert_eq!(
+            groups,
+            if held {
+                vec![0x0B84, 0x1234]
+            } else {
+                vec![0x0B84]
+            }
+        );
+        assert_eq!(b.hub.gp.bindings.is_empty(), ends, "{held} {second:#x}");
+        if !ends {
+            let rec = binding(&b, id);
+            assert_eq!(rec.state, BindState::Removing);
+            assert_eq!(rec.targets[0].error.as_deref(), Some("NOT_FOUND"));
+        }
+    }
+    // The target holds just the pairing the hub removes and still refuses.
+    let (mut b, id) = bound_on_device(ExecutorChoice::Auto);
+    let mut record = other(&b);
+    record.group = 0x0B84;
+    b.hub.delete_binding(id, T0 + 1000).unwrap();
+    let sent = serve_with(&mut b, &mut |r| match r {
+        GpRequest::RemoteSinkTableRequest { .. } => Answer::SinkTable(0, vec![record.clone()]),
+        _ => Answer::Status(0x8B),
+    });
+    assert_eq!(removals(&sent).len(), 1);
+    assert_eq!(binding(&b, id).state, BindState::Removing);
+    // A target that left the network.
+    b.hub
+        .remove_device("zb:6d6b00000000c0b0", true, T0 + 2000)
+        .unwrap();
+    b.hub.verify_bindings(None, T0 + 2000);
+    assert!(b.hub.gp.bindings.is_empty());
+}
+
+#[test]
+fn a_binding_deleted_while_it_changes_its_executor_stays_deleted() {
+    let (mut b, id) = bound_on_device(ExecutorChoice::Auto);
+    b.hub
+        .update_binding(id, Some(ExecutorChoice::Hub), None, None, T0 + 1000)
+        .unwrap();
+    // The light is off for now.
+    serve_with(&mut b, &mut |_| Answer::Silence);
+    assert_eq!(binding(&b, id).state, BindState::Removing);
+    b.hub.delete_binding(id, T0 + 1000).unwrap();
+    serve(&mut b, &[]);
+    assert!(b.hub.gp.bindings.is_empty());
+}
+
+/// The event attributes name the bindings a press runs, no refused or
+/// undecided ones.
+#[test]
+fn events_name_the_bindings_in_effect() {
+    let press = |b: &mut Bench, counter| {
+        b.hub.drain_events();
+        b.hub.on_gp_event(
+            frame(b.sw, 0x02, 0x22, vec![], counter, 3, 1),
+            T0 + 2000 + 3000 * u64::from(counter),
+        );
+        let ev = b.hub.drain_events();
+        fired(&ev, &format!("{}:242:action", b.sw.device_id()))[0]
+            .1
+            .clone()
+    };
+    // Undecided, then refused: a lamp without a sink.
+    let mut b = bench(None);
+    let id = create(&mut b, ExecutorChoice::Device);
+    assert_eq!(press(&mut b, 9).get("bindings"), None);
+    serve(&mut b, &[]);
+    assert_eq!(binding(&b, id).state, BindState::Unsupported);
+    assert_eq!(press(&mut b, 10).get("bindings"), None);
+    // With one the hub runs beside it.
+    let hub = create(&mut b, ExecutorChoice::Hub);
+    let attrs = press(&mut b, 11);
+    assert_eq!(
+        (&attrs["bindings"], &attrs["executor"]),
+        (&json!([hub]), &json!("hub"))
+    );
+    // On the device, also while its removal is not confirmed.
+    let (mut b, id) = bound_on_device(ExecutorChoice::Device);
+    for counter in [12, 13] {
+        let attrs = press(&mut b, counter);
+        assert_eq!(
+            (&attrs["bindings"], &attrs["executor"]),
+            (&json!([id]), &json!("device"))
+        );
+        b.hub.delete_binding(id, T0 + 1000).unwrap();
+    }
+}
+
+/// `gp/targets/cleanup`: bindings that a hub lost (none were stored up to
+/// 0.7.4) leave the target; its own and unknown GPDs stay.
+#[test]
+fn leftovers_of_a_lost_binding_are_cleaned_up() {
+    let (mut b, id) = bound_on_device(ExecutorChoice::Auto);
+    let light = "zb:6d6b00000000c0b0";
+    let held = [(b.sw, toggle()), (GpdId::SrcId(0x0BAD_CAFE), toggle())];
+    b.hub.cleanup_target(light, T0 + 1000);
+    assert_eq!(removals(&serve(&mut b, &held)).len(), 0, "still bound");
+    // The hub forgot it.
+    b.hub.gp.bindings.clear();
+    b.hub.drain_events();
+    b.hub.cleanup_target(light, T0 + 1000);
+    let sent = serve(&mut b, &held);
+    let removed: Vec<_> = removals(&sent).iter().map(|p| p.gpd_id).collect();
+    assert_eq!(removed, [b.sw]);
+    let ev = b.hub.drain_events();
+    assert!(ev.iter().any(|e| matches!(e, HubEvent::Gp { kind, body }
+        if kind == "gp/cleanup" && body["gpd"] == b.sw.device_id().as_str()
+            && body["cleaned"] == true)));
+    let _ = id;
 }

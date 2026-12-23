@@ -839,6 +839,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "gp/bindings/delete": R("Deletes a GP binding", {"binding": U}, complete=True),
     "gp/bindings/verify": R("Checks GP bindings on their devices", {"binding": opt(U)}, complete=True),
     "gp/targets/probe": R("What a device offers as a GP target", {"device": DEVICE_ID}, complete=True),
+    "gp/targets/cleanup": R("Takes GP bindings off a device that the hub has no record of (`gp/cleanup` events)", {"device": DEVICE_ID}, complete=True, since="1.17"),
     # ZCL console (14.7, advanced images)
     "zcl/read": R("Reads attributes (advanced images)", {**ZCL_TARGET, "attributes": ANY}, feature="advanced"),
     "zcl/write": R(

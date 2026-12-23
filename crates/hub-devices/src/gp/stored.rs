@@ -180,7 +180,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         });
         let removing = matches!(
             w.step,
-            TargetStep::RemoveTranslation | TargetStep::RemovePairing
+            TargetStep::RemoveTranslation | TargetStep::RemovePairing | TargetStep::CheckPairing
         );
         if !removing && !(programmed && w.step == TargetStep::Verify) {
             return self.binding_failed(id, None, why);

@@ -410,7 +410,7 @@ fn auth_subscribe_snapshot_deltas_and_commands() {
     assert_eq!(bad[0]["type"], "auth_invalid");
     let ok = parse(&api.handle_text(&mut hub, s, r#"{"type": "auth", "token": "secret"}"#, T0));
     assert_eq!(ok[0]["type"], "auth_ok");
-    assert_eq!(ok[0]["api_version"], "1.16");
+    assert_eq!(ok[0]["api_version"], "1.17");
     assert_eq!(ok[0]["zdef_versions"], json!([1]));
     assert!(ok[0]["features"].as_array().unwrap().contains(&json!("gp")));
 
@@ -784,6 +784,13 @@ fn gp_api_bindings_and_config() {
         json!({"type": "gp/targets/probe", "device": "zb:0017880100aabbcc"}),
     );
     assert_eq!(r["result"]["probing"], true);
+    for (id, device, code) in [
+        (7, "zb:0017880100aabbcc", J::Null),
+        (8, "zb:1", "not_found".into()),
+    ] {
+        let q = json!({"type": "gp/targets/cleanup", "device": device});
+        assert_eq!(call(&mut api, &mut hub, s, id, q)["error"]["code"], code);
+    }
     let r = call(
         &mut api,
         &mut hub,
@@ -902,7 +909,7 @@ fn gp_api_commissioning_status_and_config() {
         hub.on_gp_event(
             GpEvent::CommissioningFailed {
                 gpd_id: GpdId::SrcId(0xB0 + i),
-                reason: 2,
+                reason: 8,
             },
             now + 3_000 + u64::from(i),
         );
@@ -915,7 +922,7 @@ fn gp_api_commissioning_status_and_config() {
     let failed = ev.iter().find(|e| e["topic"] == "gp/failed").unwrap();
     assert_eq!(
         (&failed["reason"], &failed["reason_code"]),
-        (&json!("SecurityPolicy"), &json!(2))
+        (&json!("SecurityPolicy"), &json!(8))
     );
     let st = hub.gp_commissioning_status(now + 20_000);
     assert_eq!(st["open"], true);
