@@ -212,7 +212,15 @@ pub fn coord_event(m: &Message) -> Option<CoordEvent> {
                     _ => None,
                 })
                 .collect();
-            CoordEvent::Gp(Box::new(eg::GpEvent::RemoteSinkTable { src_nwk: e.src_nwk, zcl_tsn: e.zcl_tsn, status: e.status, records }))
+            CoordEvent::Gp(Box::new(eg::GpEvent::RemoteSinkTable {
+                src_nwk: e.src_nwk,
+                zcl_tsn: e.zcl_tsn,
+                status: e.status,
+                total: e.total,
+                start_index: e.start_index,
+                incomplete: e.flags & wg::remote_table_flags::OMITTED != 0,
+                records,
+            }))
         }
         super::EVT_SCAN_PROGRESS => return super::scan_progress(m),
         ids::EVT_GP_REMOTE_TRANSLATION_TABLE => {
@@ -225,7 +233,15 @@ pub fn coord_event(m: &Message) -> Option<CoordEvent> {
                     _ => None,
                 })
                 .collect();
-            CoordEvent::Gp(Box::new(eg::GpEvent::RemoteTranslationTable { src_nwk: e.src_nwk, zcl_tsn: e.zcl_tsn, status: e.status, records }))
+            CoordEvent::Gp(Box::new(eg::GpEvent::RemoteTranslationTable {
+                src_nwk: e.src_nwk,
+                zcl_tsn: e.zcl_tsn,
+                status: e.status,
+                total: e.total,
+                start_index: e.start_index,
+                incomplete: e.flags & wg::remote_table_flags::OMITTED != 0,
+                records,
+            }))
         }
         _ => return None,
     })
@@ -347,6 +363,35 @@ mod tests {
     use zigbee_zrhp::codec::Bytes16;
     use zigbee_zrhp::msg::Kind;
     use zigbee_zrhp::msg::network::AckFramePending;
+
+    /// What a target's table answer leaves out stays visible to the engine.
+    #[test]
+    fn a_remote_table_says_whether_it_is_complete() {
+        for flags in [0, wg::remote_table_flags::OMITTED] {
+            let e = wg::EvtGpRemoteSinkTable {
+                src_nwk: 0x1234,
+                zcl_tsn: 9,
+                status: 0,
+                total: 7,
+                start_index: 3,
+                flags,
+                records: List::new(&[]),
+            };
+            let body = crate::driver::encode_body(&e).unwrap();
+            let m = Message { kind: Kind::Event, msg_id: ids::EVT_GP_REMOTE_SINK_TABLE, tid: 1, payload: body };
+            let Some(CoordEvent::Gp(ev)) = coord_event(&m) else { panic!() };
+            let want = eg::GpEvent::RemoteSinkTable {
+                src_nwk: 0x1234,
+                zcl_tsn: 9,
+                status: 0,
+                total: 7,
+                start_index: 3,
+                incomplete: flags != 0,
+                records: Vec::new(),
+            };
+            assert_eq!(*ev, want);
+        }
+    }
 
     #[test]
     fn indication_keeps_ieee_byte_order_and_group() {

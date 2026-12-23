@@ -1265,12 +1265,10 @@ impl ApiServer {
                     if let Some(g) = &d.gp {
                         r["security_level"] = g.security_level.into();
                         r["frame_counter"] = g.frame_counter.into();
-                        // The record without the GPD's key: with it anyone
-                        // could send as this device.
+                        // The hub keeps no GPD key ([`GpState::sink`]).
                         let mut sink = serde_json::to_value(&g.sink).unwrap_or_default();
-                        if let (Some(o), Some(s)) = (sink.as_object_mut(), &g.sink) {
+                        if let Some(o) = sink.as_object_mut() {
                             o.remove("key");
-                            o.insert("has_key".into(), s.key.is_some().into());
                         }
                         r["sink"] = sink;
                     }
@@ -1305,6 +1303,13 @@ impl ApiServer {
                 hub.verify_bindings(binding_id, now);
                 J::Null
             }
+            R::GpTargetsCleanup { device } => {
+                if hub.device(&device).and_then(|d| d.nwk()).is_none() {
+                    return Err(missing(&device));
+                }
+                hub.cleanup_target(&device, now);
+                J::Null
+            }
             R::GpTargetsProbe { device } => {
                 if hub.device(&device).and_then(|d| d.nwk()).is_none() {
                     return Err(missing(&device));
@@ -1312,7 +1317,7 @@ impl ApiServer {
                 match hub.gp.caps.get(&device).filter(|c| c.probed).cloned() {
                     Some(c) => serde_json::to_value(c).unwrap_or_default(),
                     None => {
-                        hub.probe_target(&device, None, now);
+                        hub.probe_target(&device, now);
                         json!({"probing": true})
                     }
                 }

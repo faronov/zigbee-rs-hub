@@ -1,13 +1,16 @@
 //! GP bindings (spec 13.8, D23): a GPD command bound to a ZCL command on a
-//! device endpoint or a group, executed either on the target itself
-//! (Translation Table programmed through ZRHP remote GP provisioning,
-//! 0x0A08–0x0A0D) or by the hub (virtual binding on `EVT_GP_FRAME`).
+//! device endpoint or a group. The hub executes them (`EVT_GP_FRAME`).
+//!
+//! A light with its own Green Power sink may execute the same press too
+//! (a binding of an older hub, or one made at the light). A binding is
+//! therefore `pending` until every such target has said that it holds no
+//! pairing with the GPD; the hub takes off what it finds ([`GpLink`]).
 
 use crate::json;
 use serde_json::{Map, Value as J};
 
 use super::types::*;
-use crate::device::{DeviceKind, Millis, ts};
+use crate::device::{DeviceKind, InterviewStep, Millis, ts};
 use crate::hub::control::Then;
 use crate::hub::{ApiError, Hub, HubEvent, Purpose};
 use crate::transport::{ApsDst, ApsRequest, Request, TxOptions, ZigbeeTransport};
@@ -17,13 +20,26 @@ use crate::zcl::{
     frame as zf,
 };
 
+/// Bindings a hub holds.
+pub const MAX_BINDINGS: usize = 64;
+/// Members of a group target.
+pub const MAX_MEMBERS: usize = 128;
+
 /// Remote request timeout (13.8: 3 s after the APS confirm; the engine
 /// has no confirm hook yet, so a slightly longer budget from the send).
 pub const REMOTE_TIMEOUT_MS: Millis = 5_000;
 /// Retries of a remote request.
 pub const REMOTE_RETRIES: u8 = 2;
-/// Translations per GP Translation Table Update.
-pub const MAX_TRANSLATIONS_PER_UPDATE: usize = 7;
+/// Remote requests under way at once (a zigbee-rs NCP keeps eight).
+const MAX_REMOTE: usize = 4;
+/// A target that did not answer, or refused, is asked again after this
+/// long; sooner when it announces itself.
+const RECHECK_MS: Millis = 15 * 60 * 1000;
+/// Bindings that wait for something else than an answer are looked at again
+/// after this long.
+const PUMP_MS: Millis = 60_000;
+/// Removals of one pairing before the target counts as refusing.
+const MAX_ROUNDS: u8 = 2;
 
 /// What triggers a binding.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -92,10 +108,10 @@ pub enum Executor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutorChoice {
-    /// On-device when every target qualifies, else hub.
+    /// The hub decides.
     #[default]
     Auto,
-    /// Force on-device.
+    /// Force on-device (not offered: [`NOT_ON_DEVICE`]).
     Device,
     /// Force hub.
     Hub,
@@ -105,11 +121,11 @@ pub enum ExecutorChoice {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum BindState {
-    /// Being decided or programmed.
+    /// A target may still execute the GPD's commands itself.
     Pending,
     /// Executing.
     Active,
-    /// A target differs from the binding; being repaired.
+    /// On-device, not checked since it was restored.
     Drift,
     /// Being removed from the target.
     Removing,
@@ -120,11 +136,11 @@ pub enum BindState {
         /// Reason.
         reason: String,
     },
-    /// `device` forced on a target that does not qualify.
+    /// On-device, never programmed.
     Unsupported,
 }
 
-/// Programming step of one target.
+/// Step of one target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetStep {
@@ -142,6 +158,8 @@ pub enum TargetStep {
     RemoveTranslation,
     /// Removal: Pairing Configuration (remove pairing) sent.
     RemovePairing,
+    /// The target's Sink Table is asked whether it has the GPD.
+    CheckPairing,
     /// Removed.
     Removed,
 }
@@ -181,7 +199,7 @@ pub struct GpBindingRecord {
     /// State.
     #[serde(flatten)]
     pub state: BindState,
-    /// On-device targets.
+    /// On-device targets; of a pending one, the targets it waits for.
     pub targets: Vec<TargetState>,
     /// Executor to switch to once the old one is removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,6 +207,28 @@ pub struct GpBindingRecord {
 }
 
 impl GpBindingRecord {
+    /// Whether a press runs it: not while it is pending, refused or failed.
+    /// A target runs it until its removal is confirmed.
+    pub(super) fn in_effect(&self) -> bool {
+        match self.executor {
+            Some(Executor::Hub) => self.state == BindState::Active,
+            Some(Executor::Device) => matches!(
+                self.state,
+                BindState::Active | BindState::Drift | BindState::Removing
+            ),
+            None => false,
+        }
+    }
+
+    /// Whether it waits for its targets.
+    fn moving(&self) -> bool {
+        matches!(
+            (self.executor, &self.state),
+            (Some(Executor::Hub), BindState::Pending)
+                | (Some(Executor::Device), BindState::Removing)
+        )
+    }
+
     /// API representation.
     pub fn to_json(&self) -> J {
         let mut v = serde_json::to_value(self).unwrap_or_default();
@@ -207,6 +247,35 @@ impl GpBindingRecord {
             zcl_command: self.action.command,
             payload: self.action.payload.clone(),
         }
+    }
+
+    /// What the parser does not check. A binding that breaks these rules is
+    /// neither created nor restored.
+    pub fn check(&self) -> Result<(), String> {
+        let ep = |e: u8| (1..=240).contains(&e);
+        if self.id == 0 {
+            return Err("ID 0".into());
+        }
+        match &self.target {
+            BindTarget::Device { endpoint, .. } if !ep(*endpoint) => {
+                return Err("the target's endpoint must be 1 to 240".into());
+            }
+            BindTarget::Group { group, .. } if !(1..=0xFFF7).contains(group) => {
+                return Err("the group must be 1 to 0xFFF7".into());
+            }
+            BindTarget::Group { members, .. }
+                if members.len() > MAX_MEMBERS || members.iter().any(|(_, e)| !ep(*e)) =>
+            {
+                return Err(format!(
+                    "at most {MAX_MEMBERS} group members, their endpoints 1 to 240"
+                ));
+            }
+            _ => {}
+        }
+        if matches!(&self.action.payload, TranslationPayload::Fixed(b) if b.len() > 8) {
+            return Err("fixed payload must be ≤ 8 bytes".into());
+        }
+        Ok(())
     }
 
     fn matches(&self, cmd: u8, payload: &[u8]) -> bool {
@@ -240,30 +309,91 @@ pub struct TargetCaps {
     pub probed: bool,
 }
 
-impl TargetCaps {
-    /// Whether this target can execute a binding of a GPD at `level`.
-    pub fn qualifies(&self, level: u8) -> bool {
-        self.sink && self.translation_table && self.security_levels.contains(&level)
-    }
+/// What a remote GP request is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteJob {
+    /// `gp/targets/probe`.
+    Probe,
+    /// The [`GpLink`] with this ID.
+    Link(u32),
+    /// The [`GpInventory`] with this ID.
+    Inventory(u32),
 }
 
 /// An outstanding remote GP request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteWait {
-    /// Binding (none for probes).
-    pub binding: Option<u32>,
+    /// What it is for. An answer to a job that ended is dropped.
+    pub job: RemoteJob,
     /// Target device ID.
     pub target: String,
     /// Target NWK.
     pub nwk: u16,
-    /// Step.
-    pub step: TargetStep,
     /// Sent at.
     pub sent_at: Millis,
     /// Retries so far.
     pub retries: u8,
     /// The request (for retries).
     pub req: GpRequest,
+}
+
+/// Taking a GPD off a target: ask its Sink Table, remove the pairing (the
+/// target's translations of the GPD go with it), ask again. Done only when
+/// the target says that it has no pairing, or that it has no sink at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpLink {
+    /// ID, never used twice.
+    pub id: u32,
+    /// GPD.
+    pub gpd: GpdId,
+    /// Target device ID.
+    pub device: String,
+    /// Only this binding's translation: the target executes other bindings
+    /// of the GPD that stay.
+    pub only: Option<u32>,
+    /// `gp/targets/cleanup` asked for it: a `gp/cleanup` event tells how it
+    /// ended.
+    pub cleanup: bool,
+    /// Pairing removals sent in this attempt.
+    pub rounds: u8,
+    /// A request is under way.
+    pub busy: bool,
+    /// Next attempt.
+    pub due: Millis,
+}
+
+/// `gp/targets/cleanup`: the GPDs in a target's Sink Table, read page by
+/// page before anything is removed (a removal moves the entries).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpInventory {
+    /// ID, never used twice.
+    pub id: u32,
+    /// Target device ID.
+    pub device: String,
+    /// Next table index.
+    pub next: u16,
+    /// GPDs found.
+    pub found: Vec<GpdId>,
+    /// Entries the radio could not read.
+    pub skipped: bool,
+}
+
+/// A page of a target's Sink Table (`EVT_GP_REMOTE_SINK_TABLE`).
+pub(crate) struct SinkPage {
+    pub status: u8,
+    pub total: u8,
+    pub incomplete: bool,
+    pub records: Vec<GpSinkRecord>,
+}
+
+/// What stands between a binding and a target.
+enum Standing {
+    /// No Green Power sink there, or the target left the network.
+    Free,
+    /// It has a sink, or may have one: ask.
+    Ask,
+    /// It cannot be asked now.
+    Unknown(&'static str),
 }
 
 /// `gp/bindings/create` parameters.
@@ -282,6 +412,9 @@ pub struct CreateBinding {
     pub executor: ExecutorChoice,
 }
 
+/// Why `executor: device` is refused.
+pub const NOT_ON_DEVICE: &str = "a target cannot run the binding itself in this version of the hub; leave the executor out, the hub runs it";
+
 fn level_bit(level: u8) -> u32 {
     match level {
         0 => 13,
@@ -291,30 +424,98 @@ fn level_bit(level: u8) -> u32 {
     }
 }
 
+/// The request that takes the pairing of `gpd` off a sink, and nothing
+/// else: no key, no security data. `held` as the target has it; without it
+/// the groupcast pairing the hub's own sink uses.
+///
+/// A groupcast pairing is removed without telling the proxies (GP Pairing):
+/// they send to the group for the hub's own sink and for other targets as
+/// well, and would stop. A unicast one names the target alone.
+fn remove_pairing(
+    gpd: GpdId,
+    nwk: u16,
+    held: Option<&GpSinkRecord>,
+    own_group: u16,
+) -> PairingConfiguration {
+    let mode = held.map_or(2, |r| r.communication_mode);
+    let groupcast = matches!(mode, 1 | 2);
+    PairingConfiguration {
+        dst: nwk,
+        actions: pairing_actions::REMOVE_PAIRING
+            | if groupcast {
+                0
+            } else {
+                pairing_actions::SEND_GP_PAIRING
+            },
+        gpd_id: gpd,
+        device_id: held.map_or(0xFE, |r| r.device_id),
+        communication_mode: mode,
+        flags: 0,
+        assigned_alias: 0xFFFF,
+        groupcast_radius: 0,
+        security_level: 0,
+        key_type: 0,
+        key: [0; 16],
+        frame_counter: 0,
+        groups: if mode == 2 {
+            vec![(held.map_or(own_group, |r| r.group), 0xFFFF)]
+        } else {
+            Vec::new()
+        },
+        paired: 0,
+        endpoints: Vec::new(),
+        app_info: 0,
+        manufacturer_id: 0,
+        model_id: 0,
+        gpd_commands: Vec::new(),
+        server_clusters: Vec::new(),
+        client_clusters: Vec::new(),
+    }
+}
+
+/// Statuses with which a node says that it has no GP sink.
+fn no_sink(status: u8) -> bool {
+    [
+        Status::UNSUP_COMMAND,
+        Status::UNSUP_GENERAL_COMMAND,
+        Status::UNSUPPORTED_CLUSTER,
+    ]
+    .contains(&Status(status))
+}
+
 impl<T: ZigbeeTransport> Hub<T> {
-    fn binding_event(&mut self, id: u32) {
-        let Some(b) = self.gp.bindings.iter().find(|b| b.id == id) else {
+    pub(super) fn binding_event(&mut self, id: u32) {
+        let Some(body) = self.binding(id).map(GpBindingRecord::to_json) else {
             return;
         };
-        let mut body = b.to_json();
-        if let (
-            BindState::Failed {
-                zcl_status: Some(s),
-                ..
-            },
-            Some(o),
-        ) = (&b.state, body.as_object_mut())
-        {
-            o.insert("zcl_status".into(), s.clone().into());
-        }
         self.emit(HubEvent::Gp {
             kind: "gp/binding".into(),
             body,
         });
     }
 
+    fn binding(&self, id: u32) -> Option<&GpBindingRecord> {
+        self.gp.bindings.iter().find(|b| b.id == id)
+    }
+
     fn binding_mut(&mut self, id: u32) -> Option<&mut GpBindingRecord> {
         self.gp.bindings.iter_mut().find(|b| b.id == id)
+    }
+
+    fn binding_json(&self, id: u32) -> J {
+        self.binding(id)
+            .map(GpBindingRecord::to_json)
+            .unwrap_or_default()
+    }
+
+    /// Tells that `b` is gone.
+    pub(super) fn binding_gone(&mut self, b: &GpBindingRecord) {
+        let mut body = b.to_json();
+        body["state"] = "removed".into();
+        self.emit(HubEvent::Gp {
+            kind: "gp/binding".into(),
+            body,
+        });
     }
 
     /// Target device endpoints of a binding.
@@ -323,6 +524,19 @@ impl<T: ZigbeeTransport> Hub<T> {
             BindTarget::Device { device, endpoint } => vec![(device.clone(), *endpoint)],
             BindTarget::Group { members, .. } => members.clone(),
         }
+    }
+
+    /// The device endpoints a command of the hub reaches: a group's
+    /// members as the hub knows them, else as the binding names them.
+    fn reached(&self, target: &BindTarget) -> Vec<(String, u8)> {
+        if let BindTarget::Group { group, .. } = target {
+            let known = self.zg.groups.iter().find(|g| g.id == *group);
+            if let Some(g) = known.filter(|g| !g.members.is_empty()) {
+                let m = g.members.iter();
+                return m.map(|m| (m.device.clone(), m.endpoint)).collect();
+            }
+        }
+        Self::target_endpoints(target)
     }
 
     fn nwk_of(&self, device: &str) -> Option<u16> {
@@ -335,6 +549,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             Some(DeviceKind::Gp { gpd_id }) => *gpd_id,
             _ => return Err(ApiError::new("not_found", format!("no GPD {}", req.gpd))),
         };
+        if req.executor == ExecutorChoice::Device {
+            return Err(ApiError::new("unsupported", NOT_ON_DEVICE));
+        }
         for (dev, _) in Self::target_endpoints(&req.target) {
             if self.nwk_of(&dev).is_none() {
                 return Err(ApiError::new(
@@ -343,16 +560,15 @@ impl<T: ZigbeeTransport> Hub<T> {
                 ));
             }
         }
-        if let TranslationPayload::Fixed(b) = &req.action.payload {
-            if b.len() > 8 {
-                return Err(ApiError::new(
-                    "invalid_value",
-                    "fixed payload must be ≤ 8 bytes",
-                ));
-            }
+        if self.gp.bindings.len() >= MAX_BINDINGS {
+            return Err(ApiError::new(
+                "failed",
+                format!("the hub holds its limit of {MAX_BINDINGS} Green Power bindings"),
+            ));
         }
-        self.gp.next_id += 1;
-        let id = self.gp.next_id;
+        let id = self.gp.next_id.checked_add(1).ok_or_else(|| {
+            ApiError::new("failed", "no binding ID is left: clear the hub's records")
+        })?;
         let rec = GpBindingRecord {
             id,
             gpd,
@@ -360,117 +576,24 @@ impl<T: ZigbeeTransport> Hub<T> {
             target: req.target,
             action: req.action,
             choice: req.executor,
-            executor: None,
+            executor: Some(Executor::Hub),
             state: BindState::Pending,
             targets: Vec::new(),
             next_choice: None,
         };
+        rec.check().map_err(|e| ApiError::new("invalid_value", e))?;
+        self.gp.next_id = id;
         self.gp.bindings.push(rec);
-        self.decide_binding(id, now);
-        Ok(self
-            .gp
-            .bindings
-            .iter()
-            .find(|b| b.id == id)
-            .map(GpBindingRecord::to_json)
-            .unwrap_or_default())
-    }
-
-    /// Chooses the executor once all target capabilities are known.
-    fn decide_binding(&mut self, id: u32, now: Millis) {
-        let Some(b) = self.gp.bindings.iter().find(|b| b.id == id).cloned() else {
-            return;
-        };
-        let level = self
-            .devices
-            .get(&b.gpd.device_id())
-            .and_then(|d| d.gp.as_ref())
-            .map_or(0, |g| g.security_level);
-        let members = Self::target_endpoints(&b.target);
-        let structural_hub_only = b.trigger.contact_mask.is_some() || members.is_empty();
-        let to_hub = |hub: &mut Self| {
-            if let Some(b) = hub.binding_mut(id) {
-                b.executor = Some(Executor::Hub);
-                b.state = BindState::Active;
-                b.targets.clear();
-            }
-            hub.binding_event(id);
-        };
-        match b.choice {
-            ExecutorChoice::Hub => return to_hub(self),
-            ExecutorChoice::Device if structural_hub_only => {
-                if let Some(b) = self.binding_mut(id) {
-                    b.state = BindState::Unsupported;
-                }
-                return self.binding_event(id);
-            }
-            ExecutorChoice::Auto if structural_hub_only => return to_hub(self),
-            _ => {}
-        }
-        // Probe unknown targets first.
-        let mut waiting = false;
-        for (dev, _) in &members {
-            if !self.gp.caps.get(dev).is_some_and(|c| c.probed) {
-                waiting = true;
-                self.probe_target(dev, Some(b.gpd), now);
-            }
-        }
-        if waiting {
-            if let Some(b) = self.binding_mut(id) {
-                b.state = BindState::Pending;
-                b.targets = members
-                    .iter()
-                    .map(|(d, e)| TargetState {
-                        device: d.clone(),
-                        endpoint: *e,
-                        step: TargetStep::Probe,
-                        last_verified: None,
-                        error: None,
-                    })
-                    .collect();
-            }
-            return self.binding_event(id);
-        }
-        let all = members
-            .iter()
-            .all(|(d, _)| self.gp.caps.get(d).is_some_and(|c| c.qualifies(level)));
-        match (all, b.choice) {
-            (true, _) => {
-                if let Some(b) = self.binding_mut(id) {
-                    b.executor = Some(Executor::Device);
-                    b.state = BindState::Pending;
-                    b.targets = members
-                        .iter()
-                        .map(|(d, e)| TargetState {
-                            device: d.clone(),
-                            endpoint: *e,
-                            step: TargetStep::Pairing,
-                            last_verified: None,
-                            error: None,
-                        })
-                        .collect();
-                }
-                for (dev, _) in members {
-                    self.program_target(id, &dev, now);
-                }
-                self.binding_event(id);
-            }
-            (false, ExecutorChoice::Device) => {
-                if let Some(b) = self.binding_mut(id) {
-                    b.state = BindState::Unsupported;
-                }
-                self.binding_event(id);
-            }
-            (false, _) => to_hub(self),
-        }
+        self.gp.ready = true;
+        self.gp_pump(now);
+        Ok(self.binding_json(id))
     }
 
     /// Starts a capability probe of a target (`gp/targets/probe`).
-    pub fn probe_target(&mut self, device: &str, gpd: Option<GpdId>, now: Millis) {
-        let Some(d) = self.devices.get(device) else {
+    pub fn probe_target(&mut self, device: &str, now: Millis) {
+        let Some(nwk) = self.nwk_of(device) else {
             return;
         };
-        let Some(nwk) = d.nwk() else { return };
         if self.gp.caps.get(device).is_some_and(|c| !c.probed) {
             return; // already probing
         }
@@ -498,7 +621,6 @@ impl<T: ZigbeeTransport> Hub<T> {
                 extended_timeout: false,
             },
         };
-        let _ = gpd;
         self.send_tracked(device, req, Purpose::GpProbe(nwk), tsn, false, now);
     }
 
@@ -520,82 +642,46 @@ impl<T: ZigbeeTransport> Hub<T> {
                 .and_then(|v| v.value.as_i64())
         };
         let func = get(0x0006).map(|v| v as u32);
-        let max = get(0x0000).map(|v| v as u8);
         let mut caps = TargetCaps {
             functionality: func,
-            max_sink_entries: max,
+            max_sink_entries: get(0x0000).map(|v| v as u8),
             ..Default::default()
         };
-        if let Some(f) = func {
-            caps.translation_table = f & (1 << 18) != 0;
-            caps.security_levels = (0..=3u8)
-                .filter(|l| f & (1 << level_bit(*l)) != 0)
-                .collect();
-            if f & (1 << 11) != 0 {
-                // Confirm a working sink with a Sink Table Request by GPD ID.
-                let gpd = self
-                    .gp
-                    .bindings
-                    .iter()
-                    .find(|b| {
-                        Self::target_endpoints(&b.target)
-                            .iter()
-                            .any(|(d, _)| *d == device)
-                    })
-                    .map_or(GpdId::SrcId(0xFFFF_FFFE), |b| b.gpd);
-                let req = GpRequest::RemoteSinkTableRequest {
-                    dst: nwk,
-                    index: 0xFF,
-                    gpd_id: gpd,
-                };
-                self.gp.caps.insert(device.clone(), caps);
-                self.remote_send(None, &device, nwk, TargetStep::Probe, req, now);
-                return;
-            }
-        }
-        caps.probed = true;
+        let f = func.unwrap_or(0);
+        caps.translation_table = f & (1 << 18) != 0;
+        caps.security_levels = (0..=3u8)
+            .filter(|l| f & (1 << level_bit(*l)) != 0)
+            .collect();
         self.gp.caps.insert(device.clone(), caps);
-        self.probe_finished(&device, now);
+        if f & (1 << 11) == 0 {
+            return self.probe_finished(&device, false);
+        }
+        // Confirm a working sink with a Sink Table Request by GPD ID.
+        let req = GpRequest::RemoteSinkTableRequest {
+            dst: nwk,
+            index: 0xFF,
+            gpd_id: GpdId::SrcId(0xFFFF_FFFE),
+        };
+        self.remote_send(RemoteJob::Probe, &device, nwk, req, now);
     }
 
-    fn probe_finished(&mut self, device: &str, now: Millis) {
-        let caps = self.gp.caps.get(device).cloned().unwrap_or_default();
+    fn probe_finished(&mut self, device: &str, sink: bool) {
+        let Some(c) = self.gp.caps.get_mut(device) else {
+            return;
+        };
+        (c.sink, c.probed) = (sink, true);
+        let caps = c.clone();
         self.emit(HubEvent::Gp {
             kind: "gp/target".into(),
             body: json!({"device": device, "capabilities": caps}),
         });
-        let waiting: Vec<u32> = self
-            .gp
-            .bindings
-            .iter()
-            .filter(|b| {
-                b.state == BindState::Pending
-                    && b.executor.is_none()
-                    && Self::target_endpoints(&b.target)
-                        .iter()
-                        .any(|(d, _)| d == device)
-            })
-            .map(|b| b.id)
-            .collect();
-        for id in waiting {
-            self.decide_binding(id, now);
-        }
     }
 
-    fn remote_send(
-        &mut self,
-        binding: Option<u32>,
-        target: &str,
-        nwk: u16,
-        step: TargetStep,
-        req: GpRequest,
-        now: Millis,
-    ) {
+    fn remote_send(&mut self, job: RemoteJob, target: &str, nwk: u16, req: GpRequest, now: Millis) {
         let w = RemoteWait {
-            binding,
+            job,
             target: target.to_string(),
             nwk,
-            step,
             sent_at: now,
             retries: 0,
             req: req.clone(),
@@ -604,261 +690,402 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.control(Request::Gp(req), Then::GpRemote(Box::new(w)), None, now);
     }
 
-    fn gpd_pairing(&self, gpd: GpdId, nwk: u16, actions: u8) -> PairingConfiguration {
-        let d = self.devices.get(&gpd.device_id());
-        let g = d.and_then(|d| d.gp.as_ref());
-        let sink = g.and_then(|g| g.sink.clone());
-        let fp = d.and_then(|d| d.ident().gp());
-        let level = g.map_or(0, |g| g.security_level);
-        let mut flags = 0;
-        if level > 0 {
-            flags |= pairing_config_flags::SECURITY;
-        }
-        if fp.is_some_and(|f| f.rx_on_capability) {
-            flags |= pairing_config_flags::RX_ON_CAPABLE;
-        }
-        let mode = sink.as_ref().map_or(2, |s| s.communication_mode);
-        let group = sink
-            .as_ref()
-            .map(|s| s.group)
-            .filter(|g| *g != 0xFFFF)
-            .unwrap_or(self.cfg.gp_group);
-        let (mfr, model) = (
-            fp.and_then(|f| f.manufacturer_id),
-            fp.and_then(|f| f.model_id),
-        );
-        PairingConfiguration {
-            dst: nwk,
-            actions,
-            gpd_id: gpd,
-            device_id: fp.map_or(0xFE, |f| f.device_id),
-            communication_mode: mode,
-            flags,
-            assigned_alias: sink.as_ref().map_or(0xFFFF, |s| s.assigned_alias),
-            groupcast_radius: sink.as_ref().map_or(0, |s| s.groupcast_radius),
-            security_level: level,
-            key_type: sink.as_ref().map_or(0, |s| s.key_type),
-            key: sink.as_ref().and_then(|s| s.key).unwrap_or([0; 16]),
-            // The current counter: the larger of the Sink Table's and the
-            // last accepted frame's, so a reset target never accepts replays.
-            frame_counter: sink
-                .as_ref()
-                .map_or(0, |s| s.frame_counter)
-                .max(g.map_or(0, |g| g.frame_counter)),
-            groups: if mode == 2 {
-                vec![(group, 0xFFFF)]
-            } else {
-                Vec::new()
-            },
-            paired: 0x00,
-            endpoints: Vec::new(),
-            app_info: u8::from(mfr.is_some()) | (u8::from(model.is_some()) << 1),
-            manufacturer_id: mfr.unwrap_or(0),
-            model_id: model.unwrap_or(0),
-            gpd_commands: Vec::new(),
-            server_clusters: Vec::new(),
-            client_clusters: Vec::new(),
-        }
-    }
-
-    /// Step 1 of on-device programming for one target.
-    fn program_target(&mut self, id: u32, device: &str, now: Millis) {
-        let Some(b) = self.gp.bindings.iter().find(|b| b.id == id).cloned() else {
-            return;
-        };
-        let Some(nwk) = self.nwk_of(device) else {
-            return;
-        };
-        let pc = self.gpd_pairing(
-            b.gpd,
-            nwk,
-            pairing_actions::EXTEND | pairing_actions::SEND_GP_PAIRING,
-        );
-        if let Some(t) = self
-            .binding_mut(id)
-            .and_then(|b| b.targets.iter_mut().find(|t| t.device == device))
-        {
-            t.step = TargetStep::Pairing;
-        }
-        self.remote_send(
-            Some(id),
-            device,
-            nwk,
-            TargetStep::Pairing,
-            GpRequest::PairingConfiguration(pc),
-            now,
-        );
-    }
-
-    /// All device-executed translations of a GPD on a target.
-    fn translations_for(
-        &self,
-        gpd: GpdId,
-        device: &str,
-        exclude: Option<u32>,
-    ) -> Vec<GpTranslation> {
-        self.gp
-            .bindings
-            .iter()
-            .filter(|b| {
-                b.gpd == gpd
-                    && b.executor == Some(Executor::Device)
-                    && Some(b.id) != exclude
-                    && !matches!(
-                        b.state,
-                        BindState::Removing | BindState::Failed { .. } | BindState::Unsupported
-                    )
-            })
-            .flat_map(|b| {
-                Self::target_endpoints(&b.target)
-                    .into_iter()
-                    .filter(|(d, _)| d == device)
-                    .map(|(_, ep)| b.translation(ep))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    }
-
-    pub(crate) fn binding_failed(&mut self, id: u32, zcl_status: Option<String>, reason: String) {
-        if let Some(b) = self.binding_mut(id) {
-            b.state = BindState::Failed { zcl_status, reason };
-        }
-        self.binding_event(id);
-    }
-
-    pub(crate) fn gp_remote_status(
-        &mut self,
-        src_nwk: u16,
-        tsn: u8,
-        _command_id: u8,
-        status: u8,
-        now: Millis,
-    ) {
-        let Some(w) = self.gp.remote.get(&tsn).cloned() else {
-            return;
-        };
+    /// The request answered with `tsn`, unless another node answers.
+    fn remote_take(&mut self, src_nwk: u16, tsn: u8) -> Option<RemoteWait> {
+        let w = self.gp.remote.get(&tsn)?;
         if w.nwk != src_nwk && src_nwk != 0xFFFF {
-            return;
+            return None;
         }
-        self.gp.remote.remove(&tsn);
-        let Some(id) = w.binding else { return };
-        if status != 0 {
-            let st = Status(status).name().to_string();
-            if matches!(
-                w.step,
-                TargetStep::RemoveTranslation | TargetStep::RemovePairing
-            ) {
-                // Removal refused: keep the record in `removing` for a retry.
-                if let Some(t) = self
-                    .binding_mut(id)
-                    .and_then(|b| b.targets.iter_mut().find(|t| t.device == w.target))
-                {
-                    t.error = Some(st);
-                }
-                return self.binding_event(id);
-            }
-            return self.binding_failed(id, Some(st.clone()), format!("{st} at {:?}", w.step));
-        }
-        let Some(b) = self.gp.bindings.iter().find(|b| b.id == id).cloned() else {
-            return;
+        self.gp.remote.remove(&tsn)
+    }
+
+    fn standing(&self, device: &str) -> Standing {
+        let Some(d) = self.devices.get(device) else {
+            return Standing::Unknown("not known to the hub now");
         };
-        match w.step {
-            TargetStep::Pairing => {
-                let tr = self.translations_for(b.gpd, &w.target, None);
-                let tr: Vec<_> = tr.into_iter().take(MAX_TRANSLATIONS_PER_UPDATE).collect();
-                if let Some(t) = self
-                    .binding_mut(id)
-                    .and_then(|b| b.targets.iter_mut().find(|t| t.device == w.target))
-                {
-                    t.step = TargetStep::Translation;
-                }
-                let req = GpRequest::TranslationUpdate {
-                    dst: w.nwk,
-                    action: translation_action::REPLACE,
-                    gpd_id: b.gpd,
-                    translations: tr,
-                };
-                self.remote_send(
-                    Some(id),
-                    &w.target,
-                    w.nwk,
-                    TargetStep::Translation,
-                    req,
-                    now,
-                );
-            }
-            TargetStep::Translation => {
-                if let Some(t) = self
-                    .binding_mut(id)
-                    .and_then(|b| b.targets.iter_mut().find(|t| t.device == w.target))
-                {
-                    t.step = TargetStep::Verify;
-                }
-                let req = GpRequest::TranslationRequest {
-                    dst: w.nwk,
-                    start_index: 0,
-                };
-                self.remote_send(Some(id), &w.target, w.nwk, TargetStep::Verify, req, now);
-            }
-            TargetStep::RemoveTranslation => {
-                let others = self.translations_for(b.gpd, &w.target, Some(id));
-                if others.is_empty() {
-                    if let Some(t) = self
-                        .binding_mut(id)
-                        .and_then(|b| b.targets.iter_mut().find(|t| t.device == w.target))
-                    {
-                        t.step = TargetStep::RemovePairing;
-                    }
-                    let pc = self.gpd_pairing(
-                        b.gpd,
-                        w.nwk,
-                        pairing_actions::REMOVE_PAIRING | pairing_actions::SEND_GP_PAIRING,
-                    );
-                    self.remote_send(
-                        Some(id),
-                        &w.target,
-                        w.nwk,
-                        TargetStep::RemovePairing,
-                        GpRequest::PairingConfiguration(pc),
-                        now,
-                    );
-                } else {
-                    self.target_removed(id, &w.target, now);
-                }
-            }
-            TargetStep::RemovePairing => self.target_removed(id, &w.target, now),
-            _ => {}
+        if d.left {
+            return Standing::Free;
+        }
+        let k = d.k();
+        let eps = &k.fp.endpoints;
+        match eps.iter().find(|e| e.ep == super::GP_ENDPOINT) {
+            Some(e) if e.in_clusters.contains(&cl::GREEN_POWER) => Standing::Ask,
+            Some(_) => Standing::Free,
+            None if k.active_eps.contains(&super::GP_ENDPOINT) => Standing::Ask,
+            // The device listed its endpoints: 242 is not among them.
+            None if !k.active_eps.is_empty() => Standing::Free,
+            None if d.interview == InterviewStep::Done && !d.interview_partial => Standing::Free,
+            None => Standing::Unknown("its interview is not complete"),
         }
     }
 
-    fn target_removed(&mut self, id: u32, device: &str, now: Millis) {
+    /// Brings every binding under way forward: finds the targets still to
+    /// be asked, starts the requests there is room for, puts bindings into
+    /// effect whose targets are free and drops removed ones.
+    pub(crate) fn gp_pump(&mut self, now: Millis) {
+        // An answer that is already there comes while a request is sent: no
+        // deeper than this.
+        self.gp.again = true;
+        if !self.gp.ready || std::mem::replace(&mut self.gp.pumping, true) {
+            return;
+        }
+        while std::mem::take(&mut self.gp.again) {
+            self.pump_once(now);
+        }
+        self.gp.pumping = false;
+        self.gp.pump_at = now + PUMP_MS;
+    }
+
+    fn pump_once(&mut self, now: Millis) {
+        let moving = self.gp.bindings.iter().filter(|b| b.moving());
+        let ids: Vec<u32> = moving.map(|b| b.id).collect();
+        let mut want: Vec<(GpdId, String, Option<u32>)> = Vec::new();
+        for id in ids {
+            self.binding_advance(id, &mut want);
+        }
+        let wanted = |l: &GpLink| {
+            let mut w = want.iter();
+            w.any(|(g, d, o)| *g == l.gpd && *d == l.device && *o == l.only)
+        };
+        self.gp.links.retain(|l| l.cleanup || wanted(l));
+        for (gpd, device, only) in want {
+            self.link(gpd, device, only, false, now);
+        }
+        loop {
+            let busy = self.gp.links.iter().filter(|l| l.busy).count();
+            let next = self.gp.links.iter_mut().find(|l| !l.busy && l.due <= now);
+            let Some(l) = next.filter(|_| busy < MAX_REMOTE) else {
+                break;
+            };
+            (l.busy, l.rounds) = (true, 0);
+            let l = l.clone();
+            self.link_ask(&l, now);
+        }
+    }
+
+    /// The link for this work, new or as it is under way.
+    fn link(&mut self, gpd: GpdId, device: String, only: Option<u32>, cleanup: bool, now: Millis) {
+        let mut l = self.gp.links.iter_mut();
+        if let Some(l) = l.find(|l| l.gpd == gpd && l.device == device && l.only == only) {
+            if cleanup {
+                (l.cleanup, l.due) = (true, l.due.min(now));
+            }
+            return;
+        }
+        let id = self.gp.job_id();
+        self.gp.links.push(GpLink {
+            id,
+            gpd,
+            device,
+            only,
+            cleanup,
+            rounds: 0,
+            busy: false,
+            due: now,
+        });
+    }
+
+    /// Binding `id` with what is known of its targets now; what still has
+    /// to be asked goes to `want`.
+    fn binding_advance(&mut self, id: u32, want: &mut Vec<(GpdId, String, Option<u32>)>) {
+        let Some(b) = self.binding(id) else { return };
+        let (gpd, removing) = (b.gpd, b.state == BindState::Removing);
+        let end = if removing {
+            TargetStep::Removed
+        } else {
+            TargetStep::Done
+        };
+        let mut targets = if removing {
+            b.targets.clone()
+        } else {
+            let mut l: Vec<TargetState> = Vec::new();
+            for (device, endpoint) in self.reached(&b.target) {
+                if l.iter().any(|t| t.device == device) {
+                    continue;
+                }
+                let had = b.targets.iter().find(|t| t.device == device);
+                l.push(had.cloned().unwrap_or(TargetState {
+                    device,
+                    endpoint,
+                    step: TargetStep::CheckPairing,
+                    last_verified: None,
+                    error: None,
+                }));
+            }
+            l
+        };
+        for t in targets.iter_mut().filter(|t| t.step != end) {
+            // Bindings the target goes on executing itself.
+            let others = self.gp.bindings.iter().any(|o| {
+                let on_it = |x: &TargetState| x.device == t.device;
+                o.id != id
+                    && o.gpd == gpd
+                    && o.executor == Some(Executor::Device)
+                    && matches!(o.state, BindState::Active | BindState::Drift)
+                    && o.targets.iter().any(on_it)
+            });
+            match self.standing(&t.device) {
+                Standing::Free => (t.step, t.error) = (end, None),
+                Standing::Unknown(why) => t.error = Some(why.into()),
+                Standing::Ask if others && !removing => {
+                    t.error = Some(
+                        "it runs other bindings of this device itself: delete those first".into(),
+                    );
+                }
+                Standing::Ask => want.push((gpd, t.device.clone(), others.then_some(id))),
+            }
+        }
+        let finished = targets.iter().all(|t| t.step == end);
         let Some(b) = self.binding_mut(id) else {
             return;
         };
-        if let Some(t) = b.targets.iter_mut().find(|t| t.device == device) {
-            t.step = TargetStep::Removed;
-        }
-        if b.targets.iter().all(|t| t.step == TargetStep::Removed) {
-            match b.next_choice.take() {
-                Some(choice) => {
-                    // Executor change: the old one is gone, start the new one.
-                    b.choice = choice;
-                    b.executor = None;
-                    b.state = BindState::Pending;
-                    b.targets.clear();
-                    self.decide_binding(id, now);
-                }
-                None => {
-                    let rec = b.to_json();
-                    self.gp.bindings.retain(|x| x.id != id);
-                    let mut body = rec;
-                    body["state"] = "removed".into();
-                    self.emit(HubEvent::Gp {
-                        kind: "gp/binding".into(),
-                        body,
-                    });
-                }
+        let changed = b.targets != targets;
+        b.targets = targets;
+        if !finished {
+            if changed {
+                self.binding_event(id);
             }
+            return;
+        }
+        if !removing {
+            b.state = BindState::Active;
+            b.targets.clear();
+            return self.binding_event(id);
+        }
+        match b.next_choice.take() {
+            // Taken over by the hub, once the targets are free for it.
+            Some(choice) => {
+                (b.choice, b.executor) = (choice, Some(Executor::Hub));
+                b.state = BindState::Pending;
+                b.targets.clear();
+                self.binding_event(id);
+                // Looked at once more as the hub's (`gp_pump`).
+                self.gp.again = true;
+            }
+            None => self.binding_drop(id),
+        }
+    }
+
+    fn binding_drop(&mut self, id: u32) {
+        if let Some(i) = self.gp.bindings.iter().position(|b| b.id == id) {
+            let b = self.gp.bindings.remove(i);
+            self.binding_gone(&b);
+        }
+    }
+
+    /// The target states of the bindings that wait for `l`.
+    fn link_targets(&mut self, l: &GpLink, mut f: impl FnMut(&mut TargetState, bool)) -> Vec<u32> {
+        let mut ids = Vec::new();
+        for b in self.gp.bindings.iter_mut().filter(|b| b.gpd == l.gpd) {
+            if !b.moving() {
+                continue;
+            }
+            let removing = b.state == BindState::Removing;
+            if l.only.is_some_and(|o| o != b.id) {
+                continue;
+            }
+            if let Some(t) = b.targets.iter_mut().find(|t| t.device == l.device) {
+                f(t, removing);
+                ids.push(b.id);
+            }
+        }
+        ids
+    }
+
+    fn link_step(&mut self, l: &GpLink, step: TargetStep, req: GpRequest, now: Millis) {
+        let Some(nwk) = self.nwk_of(&l.device) else {
+            return self.link_failed(l.id, "not in the network".into(), now);
+        };
+        self.link_targets(l, |t, _| t.step = step);
+        self.remote_send(RemoteJob::Link(l.id), &l.device, nwk, req, now);
+    }
+
+    /// Asks the target whether it has the GPD, or takes off one binding's
+    /// translation.
+    fn link_ask(&mut self, l: &GpLink, now: Millis) {
+        let dst = self.nwk_of(&l.device).unwrap_or(0xFFFF);
+        let one = l.only.and_then(|id| self.binding(id)).map(|b| {
+            let mine = b.targets.iter().filter(|t| t.device == l.device);
+            mine.map(|t| b.translation(t.endpoint)).collect()
+        });
+        match one {
+            Some(translations) => {
+                let req = GpRequest::TranslationUpdate {
+                    dst,
+                    action: translation_action::REMOVE,
+                    gpd_id: l.gpd,
+                    translations,
+                };
+                self.link_step(l, TargetStep::RemoveTranslation, req, now);
+            }
+            None => {
+                let req = GpRequest::RemoteSinkTableRequest {
+                    dst,
+                    index: 0xFF,
+                    gpd_id: l.gpd,
+                };
+                self.link_step(l, TargetStep::CheckPairing, req, now);
+            }
+        }
+    }
+
+    /// The target confirmed that nothing of the link is left.
+    fn link_done(&mut self, l: &GpLink, now: Millis) {
+        self.link_targets(l, |t, removing| {
+            t.step = if removing {
+                TargetStep::Removed
+            } else {
+                TargetStep::Done
+            };
+            t.error = None;
+        });
+        self.gp.links.retain(|x| x.id != l.id);
+        if l.cleanup {
+            self.cleanup_event(&l.device, Some(l.gpd), None);
+        }
+        self.gp_pump(now);
+    }
+
+    /// The target did not answer or refused: asked again later.
+    fn link_failed(&mut self, id: u32, why: String, now: Millis) {
+        let Some(l) = self.gp.links.iter_mut().find(|l| l.id == id) else {
+            return;
+        };
+        (l.busy, l.due) = (false, now + RECHECK_MS);
+        let cleanup = std::mem::take(&mut l.cleanup);
+        let l = l.clone();
+        if cleanup {
+            self.cleanup_event(&l.device, Some(l.gpd), Some(why.clone()));
+        }
+        for id in self.link_targets(&l, |t, _| t.error = Some(why.clone())) {
+            self.binding_event(id);
+        }
+    }
+
+    fn link_by_id(&self, id: u32) -> Option<GpLink> {
+        self.gp.links.iter().find(|l| l.id == id).cloned()
+    }
+
+    fn cleanup_event(&mut self, device: &str, gpd: Option<GpdId>, error: Option<String>) {
+        self.emit(HubEvent::Gp {
+            kind: "gp/cleanup".into(),
+            body: json!({"device": device, "gpd": gpd.map(|g| g.device_id()), "cleaned": error.is_none(), "error": error}),
+        });
+    }
+
+    /// `gp/targets/cleanup`: reads the target's whole Sink Table and takes
+    /// off the GPDs the hub knows and has no on-device binding for
+    /// (bindings a hub lost or never stored). A `gp/cleanup` event tells
+    /// each, and one without `gpd` that there was nothing or that the table
+    /// could not be read.
+    pub fn cleanup_target(&mut self, device: &str, now: Millis) {
+        if self.gp.inventories.iter().any(|i| i.device == device) {
+            return;
+        }
+        let i = GpInventory {
+            id: self.gp.job_id(),
+            device: device.to_string(),
+            next: 0,
+            found: Vec::new(),
+            skipped: false,
+        };
+        self.gp.inventories.push(i.clone());
+        self.inventory_ask(&i, now);
+    }
+
+    fn inventory_ask(&mut self, i: &GpInventory, now: Millis) {
+        let Some(nwk) = self.nwk_of(&i.device) else {
+            return self.inventory_end(i.id, Some("not in the network".into()), now);
+        };
+        let req = GpRequest::RemoteSinkTableRequest {
+            dst: nwk,
+            index: i.next as u8,
+            gpd_id: GpdId::SrcId(0),
+        };
+        self.remote_send(RemoteJob::Inventory(i.id), &i.device, nwk, req, now);
+    }
+
+    fn inventory_page(&mut self, id: u32, p: &SinkPage, now: Millis) {
+        let Some(i) = self.gp.inventories.iter_mut().find(|i| i.id == id) else {
+            return;
+        };
+        if p.status != 0 {
+            let end = p.status == Status::NOT_FOUND.0;
+            let why = (!end).then(|| Status(p.status).name().to_string());
+            return self.inventory_end(id, why, now);
+        }
+        for r in &p.records {
+            if !i.found.contains(&r.gpd_id) {
+                i.found.push(r.gpd_id);
+            }
+        }
+        // The records before the first one the radio could not read: on
+        // after that one.
+        let read = p.records.len() as u16 + u16::from(p.incomplete);
+        i.skipped |= p.incomplete;
+        i.next += read;
+        if read == 0 || i.next >= u16::from(p.total).min(0xFF) {
+            return self.inventory_end(id, None, now);
+        }
+        let i = i.clone();
+        self.inventory_ask(&i, now);
+    }
+
+    fn inventory_end(&mut self, id: u32, why: Option<String>, now: Millis) {
+        let Some(at) = self.gp.inventories.iter().position(|i| i.id == id) else {
+            return;
+        };
+        let i = self.gp.inventories.remove(at);
+        let left: Vec<GpdId> = i
+            .found
+            .into_iter()
+            .filter(|g| {
+                self.devices.contains_key(&g.device_id())
+                    && !self.gp.bindings.iter().any(|b| {
+                        b.gpd == *g
+                            && b.executor == Some(Executor::Device)
+                            && b.targets.iter().any(|t| t.device == i.device)
+                    })
+            })
+            .collect();
+        let why = why.or(i
+            .skipped
+            .then(|| "some entries of its table could not be read".into()));
+        if why.is_some() || left.is_empty() {
+            self.cleanup_event(&i.device, None, why);
+        }
+        for gpd in left {
+            self.link(gpd, i.device.clone(), None, true, now);
+        }
+        self.gp.ready = true;
+        self.gp_pump(now);
+    }
+
+    pub(crate) fn gp_remote_status(&mut self, src_nwk: u16, tsn: u8, status: u8, now: Millis) {
+        let Some(w) = self.remote_take(src_nwk, tsn) else {
+            return;
+        };
+        let absent = status == Status::NOT_FOUND.0;
+        let l = match w.job {
+            RemoteJob::Probe => return self.probe_finished(&w.target, false),
+            // A Default Response: no Sink Table there.
+            RemoteJob::Inventory(id) => {
+                let why = (!no_sink(status) && !absent).then(|| Status(status).name().to_string());
+                return self.inventory_end(id, why, now);
+            }
+            RemoteJob::Link(id) => match self.link_by_id(id) {
+                Some(l) => l,
+                None => return,
+            },
+        };
+        match w.req {
+            GpRequest::RemoteSinkTableRequest { .. } if absent || no_sink(status) => {
+                self.link_done(&l, now);
+            }
+            // Whatever it says, the table decides.
+            GpRequest::PairingConfiguration(_) if status == 0 || absent => self.link_ask(&l, now),
+            GpRequest::TranslationUpdate { .. } if status == 0 || absent => self.link_done(&l, now),
+            _ => self.link_failed(l.id, format!("it refused: {}", Status(status).name()), now),
         }
     }
 
@@ -866,83 +1093,54 @@ impl<T: ZigbeeTransport> Hub<T> {
         &mut self,
         src_nwk: u16,
         tsn: u8,
-        status: u8,
-        _records: &[GpSinkRecord],
+        p: &SinkPage,
         now: Millis,
     ) {
-        let Some(w) = self.gp.remote.remove(&tsn) else {
+        let Some(w) = self.remote_take(src_nwk, tsn) else {
             return;
         };
-        let _ = src_nwk;
-        if w.step == TargetStep::Probe {
-            let ok = status == Status::SUCCESS.0 || status == Status::NOT_FOUND.0;
-            if let Some(c) = self.gp.caps.get_mut(&w.target) {
-                c.sink = ok;
-                c.probed = true;
-            }
-            self.probe_finished(&w.target, now);
+        let absent = p.status == Status::NOT_FOUND.0;
+        let id = match w.job {
+            RemoteJob::Probe => return self.probe_finished(&w.target, p.status == 0 || absent),
+            RemoteJob::Inventory(id) => return self.inventory_page(id, p, now),
+            RemoteJob::Link(id) => id,
+        };
+        let Some(l) = self.link_by_id(id) else { return };
+        if absent || (p.status == 0 && p.records.is_empty() && !p.incomplete) {
+            return self.link_done(&l, now);
+        }
+        if p.status != 0 {
+            let why = format!("it refused: {}", Status(p.status).name());
+            return self.link_failed(id, why, now);
+        }
+        // An entry the radio could not read: the pairing the hub would have
+        // made is tried, and the table asked again.
+        let held = p.records.iter().find(|r| r.gpd_id == l.gpd);
+        if l.rounds >= MAX_ROUNDS {
+            let why = match held {
+                Some(_) => "it keeps the device in its Sink Table",
+                None => "its Sink Table entry could not be read",
+            };
+            return self.link_failed(id, why.into(), now);
+        }
+        if let Some(l) = self.gp.links.iter_mut().find(|l| l.id == id) {
+            l.rounds += 1;
+        }
+        let pc = remove_pairing(l.gpd, w.nwk, held, self.cfg.gp_group);
+        let req = GpRequest::PairingConfiguration(pc);
+        self.link_step(&l, TargetStep::RemovePairing, req, now);
+    }
+
+    /// The request of `w` will not be answered (`why`).
+    pub(crate) fn remote_lost(&mut self, w: &RemoteWait, why: &str, now: Millis) {
+        match w.job {
+            RemoteJob::Probe => self.probe_finished(&w.target, false),
+            RemoteJob::Link(id) => self.link_failed(id, why.into(), now),
+            RemoteJob::Inventory(id) => self.inventory_end(id, Some(why.into()), now),
         }
     }
 
-    pub(crate) fn gp_remote_translation_table(
-        &mut self,
-        src_nwk: u16,
-        tsn: u8,
-        status: u8,
-        records: &[(GpdId, GpTranslation)],
-        now: Millis,
-    ) {
-        let Some(w) = self.gp.remote.remove(&tsn) else {
-            return;
-        };
-        let _ = src_nwk;
-        let Some(id) = w.binding else { return };
-        let Some(b) = self.gp.bindings.iter().find(|b| b.id == id).cloned() else {
-            return;
-        };
-        if status != 0 && status != Status::NOT_FOUND.0 {
-            return self.binding_failed(
-                id,
-                Some(Status(status).name().into()),
-                "translation table request failed".into(),
-            );
-        }
-        let want = self.translations_for(b.gpd, &w.target, None);
-        let have: Vec<&GpTranslation> = records
-            .iter()
-            .filter(|(g, _)| *g == b.gpd)
-            .map(|(_, t)| t)
-            .collect();
-        let complete = want.iter().all(|t| have.contains(&t));
-        if complete {
-            if let Some(bm) = self.binding_mut(id) {
-                if let Some(t) = bm.targets.iter_mut().find(|t| t.device == w.target) {
-                    t.step = TargetStep::Done;
-                    t.last_verified = Some(now);
-                    t.error = None;
-                }
-                if bm.targets.iter().all(|t| t.step == TargetStep::Done) {
-                    bm.state = BindState::Active;
-                }
-            }
-            self.binding_event(id);
-        } else if b.state == BindState::Active || b.state == BindState::Drift {
-            // Drift: reprogram (the frame counter is re-sent with it).
-            if let Some(bm) = self.binding_mut(id) {
-                bm.state = BindState::Drift;
-            }
-            self.binding_event(id);
-            self.program_target(id, &w.target, now);
-        } else {
-            self.binding_failed(
-                id,
-                None,
-                "target does not hold the translation after programming".into(),
-            );
-        }
-    }
-
-    /// Remote request timeouts (called from `tick`).
+    /// Remote request timeouts and links that are due (called from `tick`).
     pub(crate) fn gp_tick(&mut self, now: Millis) {
         let late: Vec<u8> = self
             .gp
@@ -955,6 +1153,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             let Some(mut w) = self.gp.remote.remove(&tsn) else {
                 continue;
             };
+            // Its binding was deleted meanwhile.
+            if matches!(w.job, RemoteJob::Link(id) if self.link_by_id(id).is_none()) {
+                continue;
+            }
             if w.retries < REMOTE_RETRIES {
                 w.retries += 1;
                 w.sent_at = now;
@@ -962,97 +1164,36 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.control(req, Then::GpRemote(Box::new(w)), None, now);
                 continue;
             }
-            match (w.binding, w.step) {
-                (None, TargetStep::Probe) => {
-                    if let Some(c) = self.gp.caps.get_mut(&w.target) {
-                        c.sink = false;
-                        c.probed = true;
-                    }
-                    self.probe_finished(&w.target, now);
-                }
-                (Some(id), TargetStep::RemoveTranslation | TargetStep::RemovePairing) => {
-                    // Unreachable: stay `removing`, retried at the next announcement.
-                    if let Some(t) = self
-                        .binding_mut(id)
-                        .and_then(|b| b.targets.iter_mut().find(|t| t.device == w.target))
-                    {
-                        t.error = Some("timeout".into());
-                    }
-                    self.binding_event(id);
-                }
-                (Some(id), step) => self.binding_failed(id, None, format!("timeout at {step:?}")),
-                _ => {}
-            }
+            self.remote_lost(&w, "it does not answer", now);
+        }
+        // Also what no request waits for: an interview that ended.
+        let due = self.gp.links.iter().any(|l| !l.busy && l.due <= now);
+        if due || (now >= self.gp.pump_at && self.gp.bindings.iter().any(|b| b.moving())) {
+            self.gp_pump(now);
         }
     }
 
     /// `gp/bindings/delete`.
     pub fn delete_binding(&mut self, id: u32, now: Millis) -> Result<(), ApiError> {
         let b = self
-            .gp
-            .bindings
-            .iter()
-            .find(|b| b.id == id)
-            .cloned()
+            .binding_mut(id)
             .ok_or_else(|| ApiError::new("not_found", format!("no binding {id}")))?;
-        let programmed = b.executor == Some(Executor::Device)
-            && b.targets
-                .iter()
-                .any(|t| !matches!(t.step, TargetStep::Probe | TargetStep::Removed));
-        if !programmed {
-            self.gp.bindings.retain(|x| x.id != id);
-            let mut body = b.to_json();
-            body["state"] = "removed".into();
-            self.emit(HubEvent::Gp {
-                kind: "gp/binding".into(),
-                body,
-            });
-            return Ok(());
+        // Also one that was about to move to the hub.
+        b.next_choice = None;
+        if b.executor == Some(Executor::Device) && b.state != BindState::Unsupported {
+            b.state = BindState::Removing;
+            self.binding_event(id);
+        } else {
+            self.binding_drop(id);
         }
-        self.start_removal(id, now);
+        self.gp.ready = true;
+        self.gp_pump(now);
         Ok(())
     }
 
-    fn start_removal(&mut self, id: u32, now: Millis) {
-        let Some(b) = self.binding_mut(id) else {
-            return;
-        };
-        b.state = BindState::Removing;
-        let b = b.clone();
-        for t in &b.targets {
-            if t.step == TargetStep::Removed {
-                continue;
-            }
-            let Some(nwk) = self.nwk_of(&t.device) else {
-                continue;
-            };
-            if let Some(tm) = self
-                .binding_mut(id)
-                .and_then(|x| x.targets.iter_mut().find(|x| x.device == t.device))
-            {
-                tm.step = TargetStep::RemoveTranslation;
-            }
-            let req = GpRequest::TranslationUpdate {
-                dst: nwk,
-                action: translation_action::REMOVE,
-                gpd_id: b.gpd,
-                translations: vec![b.translation(t.endpoint)],
-            };
-            self.remote_send(
-                Some(id),
-                &t.device,
-                nwk,
-                TargetStep::RemoveTranslation,
-                req,
-                now,
-            );
-        }
-        self.binding_event(id);
-    }
-
-    /// `gp/bindings/update`: a new executor, action or trigger. Changing
-    /// away from an on-device executor removes the old programming first,
-    /// so a press never runs twice.
+    /// `gp/bindings/update`: a new action or trigger, or an on-device
+    /// binding moved to the hub: it is removed from its targets first, so a
+    /// press never runs twice.
     pub fn update_binding(
         &mut self,
         id: u32,
@@ -1062,80 +1203,52 @@ impl<T: ZigbeeTransport> Hub<T> {
         now: Millis,
     ) -> Result<J, ApiError> {
         let b = self
-            .gp
-            .bindings
-            .iter()
-            .find(|b| b.id == id)
-            .cloned()
+            .binding(id)
             .ok_or_else(|| ApiError::new("not_found", format!("no binding {id}")))?;
-        let choice = executor.unwrap_or(b.choice);
-        let was_device = b.executor == Some(Executor::Device)
-            && b.targets.iter().any(|t| t.step != TargetStep::Probe);
-        if was_device {
-            if let Some(bm) = self.binding_mut(id) {
-                bm.next_choice = Some(choice);
-            }
-            self.start_removal(id, now);
-            if let Some(bm) = self.binding_mut(id) {
-                if let Some(a) = action {
-                    bm.action = a;
-                }
-                if let Some(t) = trigger {
-                    bm.trigger = t;
-                }
-            }
-        } else {
-            if let Some(bm) = self.binding_mut(id) {
-                bm.choice = choice;
-                bm.executor = None;
-                bm.state = BindState::Pending;
-                bm.targets.clear();
-                if let Some(a) = action {
-                    bm.action = a;
-                }
-                if let Some(t) = trigger {
-                    bm.trigger = t;
-                }
-            }
-            self.decide_binding(id, now);
+        let mut new = b.clone();
+        new.action = action.unwrap_or(new.action);
+        new.trigger = trigger.unwrap_or(new.trigger);
+        new.check().map_err(|e| ApiError::new("invalid_value", e))?;
+        let edited = new != *b;
+        if executor == Some(ExecutorChoice::Device) && b.choice != ExecutorChoice::Device {
+            return Err(ApiError::new("unsupported", NOT_ON_DEVICE));
         }
-        Ok(self
-            .gp
-            .bindings
-            .iter()
-            .find(|b| b.id == id)
-            .map(GpBindingRecord::to_json)
-            .unwrap_or_default())
+        if b.executor == Some(Executor::Device) {
+            // Its targets hold the old one.
+            if edited || executor.is_none_or(|e| e == ExecutorChoice::Device) {
+                return Err(ApiError::new(
+                    "unsupported",
+                    "the target runs this binding itself and cannot be changed: move it to the hub (executor \"hub\") or delete it",
+                ));
+            }
+            (new.state, new.next_choice) = (BindState::Removing, executor);
+        } else {
+            new.choice = executor
+                .or(b.executor.map(|_| new.choice))
+                .unwrap_or_default();
+            if b.executor.is_none() {
+                (new.executor, new.state) = (Some(Executor::Hub), BindState::Pending);
+            }
+        }
+        if let Some(b) = self.binding_mut(id) {
+            *b = new;
+        }
+        self.binding_event(id);
+        self.gp.ready = true;
+        self.gp_pump(now);
+        Ok(self.binding_json(id))
     }
 
-    /// `gp/bindings/verify`: re-reads on-device targets, repairs drift.
+    /// `gp/bindings/verify`: targets that wait for their next attempt are
+    /// asked now.
     pub fn verify_bindings(&mut self, id: Option<u32>, now: Millis) {
-        let ids: Vec<u32> = self
-            .gp
-            .bindings
-            .iter()
-            .filter(|b| id.is_none_or(|x| x == b.id) && b.executor == Some(Executor::Device))
-            .map(|b| b.id)
-            .collect();
-        for bid in ids {
-            let Some(b) = self.gp.bindings.iter().find(|b| b.id == bid).cloned() else {
-                continue;
-            };
-            if b.state == BindState::Removing {
-                self.start_removal(bid, now);
-                continue;
-            }
-            for t in &b.targets {
-                let Some(nwk) = self.nwk_of(&t.device) else {
-                    continue;
-                };
-                let req = GpRequest::TranslationRequest {
-                    dst: nwk,
-                    start_index: 0,
-                };
-                self.remote_send(Some(bid), &t.device, nwk, TargetStep::Verify, req, now);
+        let gpd = id.and_then(|i| self.binding(i)).map(|b| b.gpd);
+        for l in &mut self.gp.links {
+            if id.is_none() || gpd == Some(l.gpd) {
+                l.due = now;
             }
         }
+        self.gp_pump(now);
     }
 
     /// The bindings `gp/bindings/list` takes: of this source, to this device.
@@ -1155,39 +1268,47 @@ impl<T: ZigbeeTransport> Hub<T> {
             .collect()
     }
 
-    /// Bindings for persistence.
-    pub fn export_bindings(&self) -> Vec<GpBindingRecord> {
-        self.gp.bindings.clone()
-    }
-
-    /// Restores persisted bindings; on-device ones are re-verified as
-    /// drift (13.8 "a restore of a hub backup reprograms on-device
-    /// bindings as drift").
-    pub fn import_bindings(&mut self, list: Vec<GpBindingRecord>, now: Millis) {
-        self.gp.next_id = list
-            .iter()
-            .map(|b| b.id)
-            .max()
-            .unwrap_or(0)
-            .max(self.gp.next_id);
-        self.gp.bindings = list;
-        self.verify_bindings(None, now);
-    }
-
-    /// A target announced itself (Device_annce, rejoin): retry removals and
-    /// check for drift.
+    /// A target announced itself (Device_annce, rejoin) or was interviewed:
+    /// it is asked now.
     pub(crate) fn gp_target_announced(&mut self, device: &str, now: Millis) {
-        let ids: Vec<u32> = self
-            .gp
-            .bindings
-            .iter()
-            .filter(|b| {
-                b.executor == Some(Executor::Device) && b.targets.iter().any(|t| t.device == device)
-            })
-            .map(|b| b.id)
-            .collect();
+        for l in self.gp.links.iter_mut().filter(|l| l.device == device) {
+            l.due = now;
+        }
+        self.gp_pump(now);
+    }
+
+    /// The operator forgot `device`: nobody waits for it any more.
+    pub(crate) fn gp_target_forgotten(&mut self, device: &str) {
+        let mut ids = Vec::new();
+        for b in &mut self.gp.bindings {
+            let mut hit = false;
+            if let BindTarget::Group { members, .. } = &mut b.target {
+                let n = members.len();
+                members.retain(|(d, _)| d != device);
+                hit = n != members.len();
+            }
+            if let Some(t) = b.targets.iter_mut().find(|t| t.device == device) {
+                (t.step, t.error) = (TargetStep::Removed, None);
+                hit = true;
+            }
+            let gone = b.targets.iter().all(|t| t.step == TargetStep::Removed);
+            if hit
+                && gone
+                && b.executor == Some(Executor::Device)
+                && matches!(b.state, BindState::Active | BindState::Drift)
+            {
+                b.state = BindState::Failed {
+                    zcl_status: None,
+                    reason: "the hub no longer has its target".into(),
+                };
+            }
+            if hit {
+                ids.push(b.id);
+            }
+        }
+        self.gp.links.retain(|l| l.device != device);
         for id in ids {
-            self.verify_bindings(Some(id), now);
+            self.binding_event(id);
         }
     }
 
@@ -1268,7 +1389,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .gp
             .bindings
             .iter()
-            .filter(|b| b.gpd == gpd_id && b.matches(cmd, &payload))
+            .filter(|b| b.gpd == gpd_id && b.in_effect() && b.matches(cmd, &payload))
             .collect();
         if bs.is_empty() {
             return None;

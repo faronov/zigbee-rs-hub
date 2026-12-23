@@ -1172,8 +1172,8 @@ impl Runner {
             Input::Admin(out) => match out {
                 JobOut::Reply(sid, frame) => self.send_owned(sid, frame),
                 JobOut::Event(body) => self.engine.network_event(body),
-                JobOut::Groups(list, done) => {
-                    let _ = done.send(self.restore_groups(&list, now));
+                JobOut::Groups { groups, gp_bindings, done } => {
+                    let _ = done.send(self.restore_groups(groups.as_deref(), gp_bindings, now));
                 }
                 // A network formed, reset or restored: the removed devices
                 // are forgotten with the state the operator replaced.

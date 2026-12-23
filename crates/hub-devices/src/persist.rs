@@ -567,7 +567,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         d.gp = s.gp.map(|g| {
             Box::new(GpState {
                 frame_counter: g.sink.as_ref().map_or(0, |s| s.frame_counter),
-                sink: g.sink,
+                sink: g.sink.map(|s| GpSinkRecord { key: None, ..s }),
                 security_level: g.security_level,
                 contacts: 0,
                 recent: Default::default(),

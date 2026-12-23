@@ -1572,6 +1572,7 @@
       "gp/config/get",
       "gp/devices/list",
       "gp/devices/remove",
+      "gp/targets/cleanup",
       "gp/targets/probe",
       "groups/add_member",
       "groups/create",
@@ -2805,6 +2806,21 @@
      },
      "then": {
       "$ref": "#/$defs/requests/gp~1devices~1remove"
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "type": {
+        "const": "gp/targets/cleanup"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     },
+     "then": {
+      "$ref": "#/$defs/requests/gp~1targets~1cleanup"
      }
     },
     {
@@ -6387,7 +6403,7 @@
     "x-provider": "engine"
    },
    "gp/bindings/verify": {
-    "description": "Checks GP bindings on their devices",
+    "description": "Asks the targets that GP bindings wait for now",
     "type": "object",
     "properties": {
      "id": {
@@ -6570,6 +6586,31 @@
      "device"
     ],
     "additionalProperties": false,
+    "x-provider": "engine"
+   },
+   "gp/targets/cleanup": {
+    "description": "Takes off a device the GP devices it still runs and the hub has no binding on it for (`gp/cleanup` events)",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "type": {
+      "const": "gp/targets/cleanup"
+     },
+     "device": {
+      "type": "string",
+      "description": "Device ID: `zb:<IEEE, 16 hex digits>`, `gp:<GPD source ID, 8 hex digits>` or `grp:<group, 4 hex digits>`"
+     }
+    },
+    "required": [
+     "id",
+     "type",
+     "device"
+    ],
+    "additionalProperties": false,
+    "x-since": "1.17",
     "x-provider": "engine"
    },
    "gp/targets/probe": {
@@ -8240,6 +8281,8 @@
      "force": {
       "type": "boolean"
      },
+     "gp_bindings": {},
+     "groups": {},
      "more": {
       "type": "boolean"
      },

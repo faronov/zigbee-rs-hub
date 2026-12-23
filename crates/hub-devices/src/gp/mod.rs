@@ -4,6 +4,7 @@
 
 pub mod bindings;
 pub mod generic;
+pub mod stored;
 
 /// Owned mirrors of the ZRHP 7.11 GP records, events and requests; they
 /// live in the coordinator boundary crate ([`hub_coord::gp`]).
@@ -33,18 +34,20 @@ pub const GP_ENDPOINT: u8 = 242;
 pub fn sink_drop_reason(r: u8) -> &'static str {
     match r {
         1 => "Invalid",
-        2 => "SecurityPolicy",
-        3 => "Stale",
-        4 => "TableFull",
-        5 => "NotCommissioning",
-        6 => "UnknownGpd",
-        7 => "KeyMismatch",
-        8 => "NoTempMaster",
-        9 => "Unsupported",
-        10 => "Duplicate",
-        11 => "AuthFailed",
-        12 => "ChannelMismatch",
+        2 => "NotCommissioning",
+        3 => "NoEntry",
+        4 => "SecurityMismatch",
+        5 => "AuthFailed",
+        6 => "Stale",
+        7 => "Duplicate",
+        8 => "SecurityPolicy",
+        9 => "NoKey",
+        10 => "NoTempMaster",
+        11 => "TableFull",
+        12 => "Unsupported",
         13 => "QueueFull",
+        14 => "InvolveTc",
+        15 => "DescriptionTimeout",
         _ => "Unknown",
     }
 }
@@ -153,8 +156,23 @@ pub struct GpHubState {
     pub remote: crate::vecmap::VecMap<u8, bindings::RemoteWait>,
     /// Remote answers that came before their request was accepted.
     pub early: VecDeque<GpEvent>,
-    /// Next binding ID.
+    /// Last binding ID given out.
     pub next_id: u32,
+    /// GPDs being taken off targets.
+    pub links: Vec<bindings::GpLink>,
+    /// Targets whose Sink Table is read (`gp/targets/cleanup`).
+    pub inventories: Vec<bindings::GpInventory>,
+    /// Last ID of a link or inventory.
+    pub last_job: u32,
+    /// Targets may be asked (the network was up since the bindings came
+    /// from the store).
+    pub ready: bool,
+    /// The bindings are being brought forward ...
+    pub pumping: bool,
+    /// ... and again when that is done.
+    pub again: bool,
+    /// When they are looked at again at the latest.
+    pub pump_at: Millis,
     /// Commissioning window.
     pub window: GpWindow,
     /// GPDs in bidirectional commissioning (≤ [`MAX_PENDING`]).
@@ -163,6 +181,13 @@ pub struct GpHubState {
     pub failed: VecDeque<GpFailure>,
     /// Sink configuration.
     pub sink: GpSinkSettings,
+}
+
+impl GpHubState {
+    fn job_id(&mut self) -> u32 {
+        self.last_job = self.last_job.wrapping_add(1);
+        self.last_job
+    }
 }
 
 fn fp_from_payload(
@@ -269,21 +294,28 @@ impl<T: ZigbeeTransport> Hub<T> {
             GpEvent::RemoteStatus {
                 src_nwk,
                 zcl_tsn,
-                command_id,
                 zcl_status,
-            } => self.gp_remote_status(src_nwk, zcl_tsn, command_id, zcl_status, now),
+                ..
+            } => self.gp_remote_status(src_nwk, zcl_tsn, zcl_status, now),
             GpEvent::RemoteSinkTable {
                 src_nwk,
                 zcl_tsn,
                 status,
+                total,
+                incomplete,
                 records,
-            } => self.gp_remote_sink_table(src_nwk, zcl_tsn, status, &records, now),
-            GpEvent::RemoteTranslationTable {
-                src_nwk,
-                zcl_tsn,
-                status,
-                records,
-            } => self.gp_remote_translation_table(src_nwk, zcl_tsn, status, &records, now),
+                ..
+            } => {
+                let page = bindings::SinkPage {
+                    status,
+                    total,
+                    incomplete,
+                    records,
+                };
+                self.gp_remote_sink_table(src_nwk, zcl_tsn, &page, now);
+            }
+            // The hub asks no target for it.
+            GpEvent::RemoteTranslationTable { .. } => {}
         }
     }
 
@@ -336,7 +368,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         d.gp = Some(Box::new(GpState {
             frame_counter: record.frame_counter,
             security_level: level,
-            sink: Some(record),
+            sink: Some(GpSinkRecord {
+                key: None,
+                ..record
+            }),
             contacts: 0,
             recent: Default::default(),
         }));

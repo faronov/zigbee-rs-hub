@@ -383,11 +383,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 J::Null
             })),
             Then::GpRemote(w) => {
-                // Ended without a TSN: nothing to wait for. A failure of the
-                // first send fails the binding.
-                if let (Err(e), Some(id), 0) = (r, w.binding, w.retries) {
-                    self.binding_failed(id, None, format!("transport: {e}"));
-                }
+                // Ended without a TSN: no answer can be told from others.
+                let why = r
+                    .err()
+                    .map_or("no answer to wait for".into(), |e| format!("not sent: {e}"));
+                self.remote_lost(&w, &why, now);
                 self.gp_early_gc();
                 None
             }
@@ -419,8 +419,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         else {
             return;
         };
-        if let Some(t) = zcl_tsn {
-            self.gp.remote.insert(t, *w);
+        if zcl_tsn.is_none() {
+            self.remote_lost(&w, "no answer to wait for", now);
+        } else if let Some(t) = zcl_tsn {
+            if let Some(old) = self.gp.remote.insert(t, *w) {
+                self.remote_lost(&old, "it does not answer", now);
+            }
             let (due, keep) = std::mem::take(&mut self.gp.early)
                 .into_iter()
                 .partition(|e| remote_tsn(e) == Some(t));

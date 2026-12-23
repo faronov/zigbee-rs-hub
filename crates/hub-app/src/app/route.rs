@@ -3,6 +3,9 @@
 //! catalog), result frames delivered to the session's sink or held
 //! behind a snapshot sent in pieces, and the link button's token request.
 
+use hub_devices::gp::stored::GP_BIND_KEY;
+use hub_devices::hub::zgroups::GROUP_KEY;
+
 use super::*;
 
 /// Frames of a session behind a snapshot that goes piece by piece.
@@ -329,6 +332,28 @@ impl Runner {
                 })
                 .collect()
         };
+        let registry = &self.registry;
+        let host = || {
+            // One record at a time next to the text.
+            fn list(prefix: &str, l: impl Iterator<Item = (String, Vec<u8>)>) -> String {
+                let mut out = String::from("[");
+                for (_, v) in l.filter(|(k, _)| k.starts_with(prefix)) {
+                    if out.len() > 1 {
+                        out.push(',');
+                    }
+                    out.push_str(&String::from_utf8_lossy(&v));
+                }
+                out.push(']');
+                out
+            }
+            let ours = |k: &str| k.starts_with(GROUP_KEY) || k.starts_with(GP_BIND_KEY);
+            crate::admin::HostRecords {
+                known: known(),
+                groups: list(GROUP_KEY, engine.zg_export()),
+                gp_bindings: list(GP_BIND_KEY, engine.gp_export()),
+                unreadable: registry.unreadable().filter(|(k, _)| ours(k)).map(|(k, _)| k.to_string()).collect(),
+            }
+        };
         let status = self.status.clone();
         let sessions = self.sinks.len();
         let inbound = self.inbound.stats();
@@ -401,6 +426,7 @@ impl Runner {
             preview: &preview,
             api: &mut self.api,
             known: &known,
+            host: &host,
             max_devices: self.cfg.max_devices,
             live: self.engine.devices().count(),
             app_facts: &app_facts,

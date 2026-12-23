@@ -20,7 +20,8 @@
 //! every [`SWEEP_MS`]; the store skips identical values, and a snapshot
 //! holds no measured values, so reports alone never write flash.
 //! Groups and binding records (device-support 14.9): `grp/<4 hex>`,
-//! `bnd/<device id>` (JSON), written when the engine reports a change.
+//! `bnd/<device id>`, Green Power bindings under `gpb/<id>` (JSON), written
+//! when the engine reports a change.
 //! The edited reporting defaults (device-support 5.2): `cfg/report`
 //! (JSON), read before the devices, written when they change and removed
 //! when nothing is edited; a write or delete that fails is tried again
@@ -37,6 +38,7 @@
 //! only once they were loaded and while they are this hub's.
 
 use hub_devices::device::Millis;
+use hub_devices::gp::stored::{GP_BIND_KEY, GP_MARK_KEY};
 use hub_devices::hub::zgroups::{BIND_KEY, GROUP_KEY};
 use hub_devices::hub::{Hub as Engine, HubEvent, device_of_uid};
 use hub_devices::model::LayerSource;
@@ -271,6 +273,12 @@ impl Registry {
                     }
                 };
                 json += usize::from(bytes.first() == Some(&b'{'));
+                // Hubs up to 0.7.4 kept a Green Power device's key in its
+                // record: written again without it.
+                if snapshot.gp.as_ref().and_then(|g| g.sink.as_ref()).is_some_and(|s| s.key.is_some()) {
+                    self.dirty.insert(snapshot.id.clone());
+                    self.dirty_since.get_or_insert(now);
+                }
                 match engine.restore_device(snapshot, Some(&ZdefSchemaDecoder), now) {
                     Ok(()) => n += 1,
                     Err(e) => {
@@ -289,13 +297,28 @@ impl Registry {
             }
             let mut zg = s.keys(GROUP_KEY);
             zg.extend(s.keys(BIND_KEY));
+            let marked = zg.iter().any(|k| k == GP_MARK_KEY);
+            let gp = s.keys(GP_BIND_KEY);
+            if marked {
+                zg.extend(gp.iter().cloned());
+            } else if !gp.is_empty() {
+                // The sweep deletes them ([`hub_devices::gp::stored`]).
+                warn!("registry: an older hub ran on these records: its {} Green Power bindings are not restored, create them again", gp.len());
+            }
             for key in zg {
+                if key == GP_MARK_KEY || key.starts_with(GP_BIND_KEY) {
+                    engine.gp_reserve(&key, &s.get(GP_MARK_KEY).unwrap_or_default());
+                    if key == GP_MARK_KEY {
+                        continue;
+                    }
+                }
                 let Some(v) = s.get(&key) else {
                     self.keep_unreadable(key, "could not be read");
                     continue;
                 };
-                if let Err(e) = engine.zg_import(&key, &v) {
-                    warn!("registry: {key}: {e}");
+                let r = if key.starts_with(GP_BIND_KEY) { engine.gp_import(&v) } else { engine.zg_import(&key, &v) };
+                if let Err(e) = r {
+                    self.keep_unreadable(key, &e);
                 }
             }
             s.gate()
@@ -353,6 +376,11 @@ impl Registry {
                     continue;
                 }
                 HubEvent::Groups { kind, .. } if kind == "group_removed" => {
+                    self.zg_dirty = true;
+                    self.dirty_since.get_or_insert(now);
+                    continue;
+                }
+                HubEvent::Gp { kind, .. } if kind == "gp/binding" => {
                     self.zg_dirty = true;
                     self.dirty_since.get_or_insert(now);
                     continue;
@@ -579,11 +607,12 @@ impl Registry {
             kv::with(kv, |s| {
                 // One at a time, as the devices.
                 let mut kept = Vec::new();
-                for (k, v) in engine.zg_export() {
+                for (k, v) in engine.zg_export().chain(engine.gp_export()) {
                     self.put(s, &k, &v);
                     kept.push(k);
                 }
-                dels.extend(s.keys(GROUP_KEY).into_iter().chain(s.keys(BIND_KEY)).filter(|k| !kept.contains(k)));
+                let stored = [GROUP_KEY, BIND_KEY, GP_BIND_KEY].into_iter().flat_map(|p| s.keys(p));
+                dels.extend(stored.filter(|k| !kept.contains(k)));
             });
         }
         if sweep {
@@ -652,6 +681,13 @@ impl Registry {
         warn!("registry: {key}: {why}; kept as it is");
         self.bad.insert(key.clone(), why.to_string());
         self.unloaded.insert(key);
+    }
+
+    /// A restored backup replaces the records under `prefix`: those that
+    /// could not be read go too.
+    pub fn replaced(&mut self, prefix: &str) {
+        self.unloaded.retain(|k| !k.starts_with(prefix));
+        self.bad.retain(|k, _| !k.starts_with(prefix));
     }
 
     /// Every network record was deleted (`network/registry/clear`): nothing
@@ -795,6 +831,49 @@ pub(crate) mod tests {
 
     fn stored(kv: &Mutex<Store>) -> Option<Vec<u8>> {
         kv::get(kv, DEFAULTS_KEY)
+    }
+
+    /// A Green Power device's record of an older hub holds its key: it is
+    /// written again without it, with the first flush.
+    #[test]
+    fn a_stored_green_power_key_is_removed() {
+        use hub_coord::gp::{GpEvent, GpSinkRecord, GpdId};
+        let gpd_id = GpdId::SrcId(0x00F4_0002);
+        let record = GpSinkRecord {
+            gpd_id,
+            device_id: 2,
+            communication_mode: 2,
+            group: 0x0B84,
+            assigned_alias: 0xFFFF,
+            flags: 0,
+            security_level: 3,
+            key_type: 4,
+            key: Some([0xA7; 16]),
+            frame_counter: 1,
+            groupcast_radius: 0,
+        };
+        let kv = Mutex::new(Store::volatile());
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        e.on_gp_event(GpEvent::Commissioned { gpd_id, device_id: 2, flags: 2, record }, 1);
+        reg.flush(&kv, &mut e, 1, true);
+        let key = format!("{DEV}{}", gpd_id.device_id());
+        let now = kv::get(&kv, &key).unwrap();
+        // The sink part as an older hub wrote it: marked 2, the key after
+        // the key type.
+        let part = [2, 2, 0x84, 0x0B, 0xFF, 0xFF, 0, 3, 4];
+        let at = now.windows(part.len()).position(|w| w == part).unwrap();
+        let mut old = now.clone();
+        old.splice(at + part.len()..at + part.len(), [0xA7; 16]);
+        let mark = (0..at).rev().find(|i| old[*i] == 1).unwrap();
+        old[mark] = 2;
+        kv::with(&kv, |s| s.put(&key, &old)).unwrap();
+        assert!(decode(&old).unwrap().gp.unwrap().sink.unwrap().key.is_some());
+
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        reg.flush(&kv, &mut e, FLUSH_MS, false);
+        assert_eq!(kv::get(&kv, &key).unwrap(), now);
     }
 
     #[test]

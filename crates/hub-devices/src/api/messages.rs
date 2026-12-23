@@ -317,6 +317,8 @@ pub enum Request {
     },
     #[serde(rename = "gp/targets/probe")]
     GpTargetsProbe { device: String },
+    #[serde(rename = "gp/targets/cleanup")]
+    GpTargetsCleanup { device: String },
 
     // ZCL console (14.7): the arguments stay JSON (parsed by
     // `console::request`; a derived struct costs ~9 KB of flash).
@@ -544,6 +546,9 @@ impl Request {
                 binding_id: opt(m, "binding")?,
             },
             "gp/targets/probe" => R::GpTargetsProbe {
+                device: take(m, "device")?,
+            },
+            "gp/targets/cleanup" => R::GpTargetsCleanup {
                 device: take(m, "device")?,
             },
             "zcl/read" => R::ZclRead(J::Object(std::mem::take(m))),

@@ -12,6 +12,7 @@ mod cold;
 #[cfg(feature = "advanced")]
 mod console;
 mod gp;
+mod gp_bindings;
 mod groups;
 mod heap;
 mod ias;

@@ -798,7 +798,8 @@ impl Admin {
         }
         // Before the radio leaves its network: a hub that runs out of memory,
         // devices or store later is left on the imported one without them.
-        let known = (ctx.known)();
+        let host = (ctx.host)();
+        let known = &host.known;
         // Records of another network, which would load with the import: what
         // they take is not known before.
         let hidden = ctx.records.hidden_devices().len();
@@ -811,7 +812,7 @@ impl Admin {
                 ),
             ));
         }
-        let mut p = st.needs.projected(&known, hidden, st.groups.len(), !same);
+        let mut p = st.needs.projected(known, hidden, st.groups.len(), !same);
         for g in &st.groups {
             p.records += g.to_string().len() + RECORD_OVERHEAD;
         }
@@ -924,7 +925,7 @@ impl Admin {
                     return Err(super::backup::network_changed());
                 };
                 if snap_state == NetState::Up && !o.skip_backup {
-                    let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
+                    let mut b = take_backup(&*net, &*records, true, &host, &source, now_s, id).map_err(|e| {
                         ApiError::new(&e.code, format!("automatic backup before the import failed ({}); set skip_backup to import anyway", e.message))
                     })?;
                     b.kept = keep_or_last(&*records, &b, ext_pan_id, key_id)?;

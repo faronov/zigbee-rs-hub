@@ -879,6 +879,13 @@ fn gp_api_bindings_and_config() {
         json!({"type": "gp/targets/probe", "device": "zb:0017880100aabbcc"}),
     );
     assert_eq!(r["result"]["probing"], true);
+    for (id, device, code) in [
+        (7, "zb:0017880100aabbcc", J::Null),
+        (8, "zb:1", "not_found".into()),
+    ] {
+        let q = json!({"type": "gp/targets/cleanup", "device": device});
+        assert_eq!(call(&mut api, &mut hub, s, id, q)["error"]["code"], code);
+    }
     let r = call(
         &mut api,
         &mut hub,
@@ -997,7 +1004,7 @@ fn gp_api_commissioning_status_and_config() {
         hub.on_gp_event(
             GpEvent::CommissioningFailed {
                 gpd_id: GpdId::SrcId(0xB0 + i),
-                reason: 2,
+                reason: 8,
             },
             now + 3_000 + u64::from(i),
         );
@@ -1010,7 +1017,7 @@ fn gp_api_commissioning_status_and_config() {
     let failed = ev.iter().find(|e| e["topic"] == "gp/failed").unwrap();
     assert_eq!(
         (&failed["reason"], &failed["reason_code"]),
-        (&json!("SecurityPolicy"), &json!(2))
+        (&json!("SecurityPolicy"), &json!(8))
     );
     let st = hub.gp_commissioning_status(now + 20_000);
     assert_eq!(st["open"], true);
@@ -1066,14 +1073,10 @@ fn gp_api_commissioning_status_and_config() {
     let r = call(&mut api, &mut hub, s, 4, json!({"type": "gp/devices/list"}));
     assert_eq!(r["result"][0]["device_id"], 2);
     assert!(r["result"][0]["commands"].is_array());
-    let sink = &r["result"][0]["sink"];
-    assert_eq!(
-        (&sink["group"], &sink["has_key"]),
-        (&json!(0x0B84), &json!(false))
-    );
+    assert_eq!(r["result"][0]["sink"]["group"], 0x0B84);
 
-    // A radio that exports keys: the hub keeps the key (a binding on the
-    // device needs it), no answer and no `Debug` output has it.
+    // The hub keeps no key; if a record had one, no answer and no `Debug`
+    // output would show it.
     let id = gpd.device_id();
     let record = hub
         .devices
@@ -1089,7 +1092,7 @@ fn gp_api_commissioning_status_and_config() {
     let shown = format!("{record:?}");
     let list = call(&mut api, &mut hub, s, 5, json!({"type": "gp/devices/list"}));
     let sink = list["result"][0]["sink"].as_object().unwrap();
-    assert_eq!((sink.get("key"), &sink["has_key"]), (None, &json!(true)));
+    assert_eq!(sink.get("key"), None);
     let one = call(
         &mut api,
         &mut hub,

@@ -1,0 +1,1018 @@
+//! GP bindings: run by the hub, once no target still executes the GPD
+//! itself; what a target holds is taken off through ZRHP remote
+//! provisioning.
+
+use serde_json::json;
+
+use super::gp::*;
+use super::*;
+use crate::gp::bindings::*;
+use crate::gp::stored::*;
+use crate::gp::types::*;
+use crate::testutil::sim::{Sim, SimDevice};
+use crate::transport::Sent;
+use crate::zcl::frame::Status;
+use crate::zcl::{TypedValue, ZclType, ZclValue};
+use crate::zdo::LogicalType;
+
+const LIGHT: u64 = 0x6d6b00000000c0b0;
+const LIGHT_ID: &str = "zb:6d6b00000000c0b0";
+const LIGHT_NWK: u16 = 0x4444;
+const OWN_GROUP: u16 = 0x0B84;
+const MINUTE: u64 = 60_000;
+
+/// A light with a Green Power sink, or a proxy only.
+fn gp_light(sink: bool) -> SimDevice {
+    let server: &[u16] = if sink { &[0x0021] } else { &[] };
+    SimDevice::new(LIGHT, LIGHT_NWK, LogicalType::Router, true, 0x6D6B)
+        .endpoint(
+            11,
+            0x0104,
+            0x0100,
+            &[0x0000, 0x0003, 0x0004, 0x0005, 0x0006],
+            &[],
+        )
+        .endpoint(242, 0xA1E0, 0x0066, server, &[0x0021])
+        .basic("zigbee-rs", "combo-light", 0x01)
+        .attr(
+            11,
+            0x0006,
+            0x0000,
+            TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))),
+        )
+}
+
+/// What the light holds and how it answers.
+#[derive(Default)]
+struct Table {
+    /// Sink Table.
+    pairings: Vec<GpSinkRecord>,
+    /// It does not answer.
+    silent: bool,
+    /// A removal changes nothing.
+    keeps: bool,
+    /// Sink Table indexes the radio cannot read.
+    unreadable: Vec<usize>,
+    /// Default Response to everything.
+    refuses: Option<u8>,
+    /// Removals of pairings it was sent.
+    removals: Vec<PairingConfiguration>,
+    /// Sink Table requests answered.
+    asked: usize,
+}
+
+/// Records per Sink Table Response.
+const PAGE: usize = 3;
+
+impl Table {
+    fn answer(&mut self, r: &GpRequest, zcl_tsn: u8) -> Option<GpEvent> {
+        let src_nwk = LIGHT_NWK;
+        if self.silent {
+            return None;
+        }
+        let status = |zcl_status| GpEvent::RemoteStatus {
+            src_nwk,
+            zcl_tsn,
+            command_id: 0,
+            zcl_status,
+        };
+        if let Some(s) = self.refuses {
+            return Some(status(s));
+        }
+        Some(match r {
+            GpRequest::RemoteSinkTableRequest { index, gpd_id, .. } => {
+                self.asked += 1;
+                let of: Vec<usize> = (0..self.pairings.len())
+                    .filter(|i| *index != 0xFF || self.pairings[*i].gpd_id == *gpd_id)
+                    .skip(if *index == 0xFF {
+                        0
+                    } else {
+                        usize::from(*index)
+                    })
+                    .take(PAGE)
+                    .collect();
+                let clear = of
+                    .iter()
+                    .take_while(|i| !self.unreadable.contains(i))
+                    .count();
+                GpEvent::RemoteSinkTable {
+                    src_nwk,
+                    zcl_tsn,
+                    status: if of.is_empty() { 0x8B } else { 0 },
+                    total: self.pairings.len() as u8,
+                    start_index: *index,
+                    incomplete: clear < of.len(),
+                    records: of[..clear]
+                        .iter()
+                        .map(|i| self.pairings[*i].clone())
+                        .collect(),
+                }
+            }
+            GpRequest::PairingConfiguration(pc) => {
+                assert_eq!(
+                    pc.actions & 0x07,
+                    pairing_actions::REMOVE_PAIRING,
+                    "never programmed"
+                );
+                self.removals.push(pc.clone());
+                let n = self.pairings.len();
+                if !self.keeps {
+                    self.pairings.retain(|p| {
+                        let groups = p.communication_mode != 2 || pc.groups == [(p.group, 0xFFFF)];
+                        !(p.gpd_id == pc.gpd_id
+                            && p.communication_mode == pc.communication_mode
+                            && groups)
+                    });
+                }
+                status(if n == self.pairings.len() { 0x8B } else { 0 })
+            }
+            GpRequest::TranslationUpdate { action, .. } => {
+                assert_eq!(*action, translation_action::REMOVE);
+                status(0)
+            }
+            r => panic!("{r:?}"),
+        })
+    }
+}
+
+struct Bench {
+    hub: Hub<MockTransport>,
+    sim: Sim,
+    sw: GpdId,
+    light: Table,
+    now: u64,
+    /// Remote GP requests the hub sent.
+    sent: Vec<GpRequest>,
+}
+
+fn bench(sink: bool) -> Bench {
+    let mut hub = hub_with(&ALL_GP);
+    let mut sim = Sim::default();
+    sim.devices.push(gp_light(sink));
+    sim.join(&mut hub, LIGHT, T0);
+    let sw = GpdId::SrcId(0x00F4_0002);
+    let p = payload(
+        0x02,
+        Some(0x6D6B),
+        Some(0xF400),
+        &[0x20, 0x21, 0x22],
+        &[],
+        3,
+        None,
+    );
+    commission(&mut hub, sw, 0x02, p, 3, T0);
+    hub.transport.take();
+    hub.drain_events();
+    Bench {
+        hub,
+        sim,
+        sw,
+        light: Table::default(),
+        now: T0 + 1000,
+        sent: Vec::new(),
+    }
+}
+
+/// A light that an older hub programmed: it runs the switch itself.
+fn programmed() -> Bench {
+    let mut b = bench(true);
+    b.light.pairings = vec![sink(b.sw, 0x02, 3, 5)];
+    b
+}
+
+impl Bench {
+    fn wish(&self, executor: ExecutorChoice) -> CreateBinding {
+        let action = BindAction {
+            profile: 0x0104,
+            cluster: 6,
+            command: 2,
+            payload: TranslationPayload::Fixed(vec![]),
+        };
+        CreateBinding {
+            gpd: self.sw.device_id(),
+            trigger: BindTrigger {
+                command_id: 0x22,
+                contact_mask: None,
+                contact_value: None,
+            },
+            target: BindTarget::Device {
+                device: LIGHT_ID.into(),
+                endpoint: 11,
+            },
+            action,
+            executor,
+        }
+    }
+
+    fn create(&mut self) -> u32 {
+        let r = self
+            .hub
+            .create_binding(self.wish(ExecutorChoice::Auto), self.now)
+            .unwrap();
+        r["id"].as_u64().unwrap() as u32
+    }
+
+    /// Serves the hub's remote requests until there are none.
+    fn serve(&mut self) {
+        loop {
+            self.sim.run(&mut self.hub, self.now);
+            let log = std::mem::take(&mut self.sim.log);
+            let gp: Vec<_> = log
+                .into_iter()
+                .filter_map(|s| {
+                    if let Sent::Gp(r, t) = s {
+                        Some((r, t))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if gp.is_empty() {
+                return;
+            }
+            for (r, t) in gp {
+                self.sent.push(r.clone());
+                if let Some(ev) = self.light.answer(&r, t.unwrap()) {
+                    self.hub.on_gp_event(ev, self.now);
+                }
+            }
+        }
+    }
+
+    /// Time passes, a second at a time.
+    fn wait(&mut self, ms: u64) {
+        for _ in 0..ms / 1000 {
+            self.now += 1000;
+            self.hub.tick(self.now);
+            self.serve();
+        }
+    }
+
+    fn binding(&self, id: u32) -> GpBindingRecord {
+        self.hub
+            .gp
+            .bindings
+            .iter()
+            .find(|x| x.id == id)
+            .unwrap()
+            .clone()
+    }
+
+    fn state(&self, id: u32) -> (BindState, Option<String>) {
+        let b = self.binding(id);
+        (b.state, b.targets.first().and_then(|t| t.error.clone()))
+    }
+
+    /// Presses the switch: how many commands the hub sends to the light.
+    fn press(&mut self, counter: u32) -> usize {
+        let sent = |b: &Self| {
+            let aps = b.hub.transport.aps();
+            aps.iter().filter(|a| a.cluster == 6).count()
+        };
+        let before = sent(self);
+        self.now += 3000;
+        self.hub
+            .on_gp_event(frame(self.sw, 0x02, 0x22, vec![], counter, 3, 1), self.now);
+        sent(self) - before
+    }
+
+    /// The hub's process ends; the next one starts on the stored records.
+    fn restart(&mut self) {
+        let records: Vec<_> = self.hub.gp_export().collect();
+        self.hub.gp = Default::default();
+        for (k, v) in &records {
+            self.hub.gp_reserve(k, v);
+            if k != GP_MARK_KEY {
+                self.hub.gp_import(v).unwrap();
+            }
+        }
+        self.hub.transport.take();
+    }
+}
+
+fn announce(b: &mut Bench) {
+    let s = b.sim.dev(LIGHT).clone();
+    let a = crate::zdo::device_annce(9, LIGHT_NWK, LIGHT, 0x8E);
+    b.hub.on_aps_indication(s.ind(0, 0, 0x0013, a), b.now);
+    b.serve();
+}
+
+/// A binding on the light, as a hub that programs targets stores it.
+fn on_device(b: &mut Bench, id: u32, command: u8) -> serde_json::Value {
+    let mut c = b.wish(ExecutorChoice::Auto);
+    c.trigger.command_id = command;
+    json!({"id": id, "gpd": c.gpd, "trigger": c.trigger, "target": c.target, "action": c.action,
+        "choice": "auto", "executor": "device", "state": "active",
+        "targets": [{"device": LIGHT_ID, "endpoint": 11}]})
+}
+
+#[test]
+fn hub_side_binding_executes_once_and_events_still_fire() {
+    let mut b = bench(false);
+    let id = b.create();
+    assert_eq!(b.binding(id).state, BindState::Active);
+    assert_eq!(b.binding(id).executor, Some(Executor::Hub));
+    // The same press from two proxies (same frame counter) → one command.
+    b.hub.on_gp_event(
+        frame(b.sw, 0x02, 0x22, vec![], 9, 3, frame_result::PASSED_THROUGH),
+        T0 + 2000,
+    );
+    let mut dup = frame(b.sw, 0x02, 0x22, vec![], 9, 3, frame_result::PASSED_THROUGH);
+    if let GpEvent::Frame(f) = &mut dup {
+        f.proxy_nwk = 0x5555;
+    }
+    b.hub.on_gp_event(dup, T0 + 2030);
+    let sent: Vec<_> = b.hub.transport.aps().into_iter().cloned().collect();
+    assert_eq!(sent.len(), 1);
+    let a = &sent[0];
+    assert_eq!(
+        (a.dst, a.dst_ep, a.src_ep, a.profile, a.cluster),
+        (crate::transport::ApsDst::Nwk(0x4444), 11, 1, 0x0104, 0x0006)
+    );
+    assert_eq!(
+        a.payload[0], 0x01,
+        "cluster-specific, client → server, default response allowed"
+    );
+    assert_eq!(a.payload[2], 0x02);
+    b.sim.run(&mut b.hub, T0 + 2000);
+    assert_eq!(
+        b.sim.dev(LIGHT).attrs[&(11, 6, 0, None)].value,
+        ZclValue::Bool(Some(true))
+    );
+    let ev = b.hub.drain_events();
+    let f = fired(&ev, &format!("{}:242:action", b.sw.device_id()));
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].1["bindings"], json!([id]));
+    assert_eq!(f[0].1["executor"], "hub");
+    // Derived payload: GPD Step Up → Level Step with the GP default derivation.
+    let r = b
+        .hub
+        .create_binding(
+            CreateBinding {
+                gpd: b.sw.device_id(),
+                trigger: BindTrigger {
+                    command_id: 0x32,
+                    contact_mask: None,
+                    contact_value: None,
+                },
+                target: BindTarget::Group {
+                    group: 0x0100,
+                    members: vec![],
+                },
+                action: BindAction {
+                    profile: 0x0104,
+                    cluster: 0x0008,
+                    command: 0x02,
+                    payload: TranslationPayload::Derived,
+                },
+                executor: ExecutorChoice::Auto,
+            },
+            T0 + 3000,
+        )
+        .unwrap();
+    assert_eq!(
+        r["executor"], "hub",
+        "a group without known members runs hub-side"
+    );
+    b.hub
+        .on_gp_event(frame(b.sw, 0x02, 0x32, vec![0x20], 10, 3, 1), T0 + 4000);
+    let a = b.hub.transport.aps().into_iter().last().unwrap().clone();
+    assert_eq!(a.dst, crate::transport::ApsDst::Group(0x0100));
+    assert_eq!(a.payload[0], 0x11, "groupcast: default response disabled");
+    assert_eq!(&a.payload[2..], &[0x02, 0x00, 0x20, 0xFF, 0xFF]);
+}
+
+/// A light that runs the switch itself (an older hub programmed it, or it
+/// was paired there): the hub's binding takes effect only once the light
+/// said that it no longer has the switch.
+#[test]
+fn the_hub_runs_a_binding_only_when_the_light_no_longer_does() {
+    let mut b = programmed();
+    let id = b.create();
+    assert_eq!(b.state(id).0, BindState::Pending);
+    assert_eq!(b.press(10), 0, "the light still runs it");
+    b.serve();
+    assert_eq!(b.state(id).0, BindState::Active);
+    assert_eq!(
+        (
+            b.light.removals.len(),
+            b.light.pairings.len(),
+            b.light.asked
+        ),
+        (1, 0, 2)
+    );
+    assert_eq!(b.press(11), 1);
+    // A second binding asks once more, a proxy is not asked at all.
+    b.create();
+    b.serve();
+    assert_eq!((b.light.removals.len(), b.light.asked), (1, 3));
+    let mut b = bench(false);
+    let id = b.create();
+    assert_eq!(b.state(id).0, BindState::Active);
+    // A light with the GP cluster and no Sink Table.
+    let mut b = bench(true);
+    b.light.refuses = Some(Status::UNSUP_COMMAND.0);
+    let id = b.create();
+    b.serve();
+    assert_eq!(b.state(id).0, BindState::Active);
+}
+
+/// Removing needs neither the switch's key nor its security data.
+#[test]
+fn a_removal_carries_no_key() {
+    let mut b = programmed();
+    b.create();
+    b.serve();
+    let pc = &b.light.removals[0];
+    assert_eq!((pc.key, pc.key_type, pc.security_level), ([0; 16], 0, 0));
+    assert_eq!(
+        (pc.flags & pairing_config_flags::SECURITY, pc.frame_counter),
+        (0, 0)
+    );
+}
+
+/// The hub's own sink and other targets hear a GPD out of their range
+/// through the same proxies and group: taking it off one target must not
+/// make the proxies stop. A unicast pairing names the target alone.
+#[test]
+fn a_removal_leaves_the_proxies_paired() {
+    for (mode, tell_proxies) in [(2, false), (1, false), (3, true), (0, true)] {
+        let mut b = programmed();
+        (
+            b.light.pairings[0].communication_mode,
+            b.light.pairings[0].group,
+        ) = (mode, 0x1234);
+        let id = b.create();
+        b.serve();
+        let pc = &b.light.removals[0];
+        assert_eq!(
+            pc.actions & pairing_actions::SEND_GP_PAIRING != 0,
+            tell_proxies,
+            "mode {mode}"
+        );
+        assert_eq!(
+            pc.groups.len(),
+            usize::from(mode == 2),
+            "the group the light has"
+        );
+        assert_eq!(b.state(id).0, BindState::Active, "mode {mode}");
+    }
+}
+
+/// An answer that leaves the switch's entry out does not say that there is
+/// none.
+#[test]
+fn an_incomplete_answer_is_no_proof_that_the_switch_is_gone() {
+    let mut b = programmed();
+    b.light.pairings[0].group = 0x1234;
+    b.light.unreadable = vec![0];
+    let id = b.create();
+    b.serve();
+    let (state, error) = b.state(id);
+    assert_eq!((state, b.light.pairings.len()), (BindState::Pending, 1));
+    assert!(error.unwrap().contains("could not be read"));
+    assert_eq!(b.press(10), 0);
+    // The pairing the hub's own sink uses is tried without seeing it.
+    let mut b = programmed();
+    b.light.unreadable = vec![0];
+    let id = b.create();
+    b.serve();
+    assert_eq!(
+        (b.state(id).0, b.light.pairings.len()),
+        (BindState::Active, 0)
+    );
+    assert_eq!(b.light.removals[0].groups, [(OWN_GROUP, 0xFFFF)]);
+}
+
+#[test]
+fn a_light_that_does_not_answer_is_asked_again() {
+    let mut b = programmed();
+    b.light.silent = true;
+    let id = b.create();
+    b.wait(20_000);
+    let sent = b.sent.len();
+    assert_eq!(sent, 3, "two retries");
+    assert_eq!(
+        b.state(id),
+        (BindState::Pending, Some("it does not answer".into()))
+    );
+    b.wait(10 * MINUTE);
+    assert_eq!(b.sent.len(), sent, "not all the time");
+    b.wait(6 * MINUTE);
+    assert_eq!(b.sent.len(), 2 * sent);
+    // It gets its power back.
+    b.light.silent = false;
+    announce(&mut b);
+    assert_eq!((b.state(id).0, b.press(10)), (BindState::Active, 1));
+
+    // One that keeps the pairing is not asked for ever.
+    let mut b = programmed();
+    b.light.keeps = true;
+    let id = b.create();
+    b.serve();
+    assert_eq!(b.light.removals.len(), 2);
+    assert!(b.state(id).1.unwrap().contains("keeps"));
+}
+
+/// The radio did not take the request, or names no TSN: tried again later
+/// too, not waited for.
+#[test]
+fn a_request_without_an_answer_does_not_block_the_binding() {
+    use crate::transport::{Progress, Reply, Terminal};
+    for accepted in [true, false] {
+        let mut b = programmed();
+        b.hub.transport.manual = true;
+        let id = b.create();
+        let rid = b.hub.transport.open.last().unwrap().0;
+        if accepted {
+            b.hub
+                .on_outcome(rid, Progress::Accepted { zcl_tsn: None }.into(), b.now);
+        } else {
+            b.hub
+                .on_outcome(rid, Terminal::Done(Reply::None).into(), b.now);
+        }
+        b.hub.transport.manual = false;
+        b.sim.log.clear();
+        b.hub.transport.take();
+        assert!(b.state(id).1.is_some());
+        b.wait(16 * MINUTE);
+        assert_eq!(b.state(id).0, BindState::Active);
+    }
+}
+
+/// The target answers before the NCP has said which TSN it used.
+#[test]
+fn an_answer_before_the_acceptance_waits_for_its_tsn() {
+    use crate::transport::{Progress, Reply, Terminal};
+    let mut b = bench(true);
+    b.hub.transport.manual = true;
+    let id = b.create();
+    let rid = b.hub.transport.open.last().unwrap().0;
+    let answer = |src_nwk| GpEvent::RemoteSinkTable {
+        src_nwk,
+        zcl_tsn: 0x55,
+        status: 0x8B,
+        total: 0,
+        start_index: 0xFF,
+        incomplete: false,
+        records: vec![],
+    };
+    b.hub.on_gp_event(answer(LIGHT_NWK), b.now);
+    assert_eq!(b.state(id).0, BindState::Pending);
+    b.hub.on_outcome(
+        rid,
+        Progress::Accepted {
+            zcl_tsn: Some(0x55),
+        }
+        .into(),
+        b.now,
+    );
+    assert_eq!(b.state(id).0, BindState::Active);
+    b.hub
+        .on_outcome(rid, Terminal::Done(Reply::None).into(), b.now);
+    // An answer nothing waits for is dropped, not kept.
+    b.hub.on_gp_event(answer(LIGHT_NWK), b.now);
+    assert!(b.hub.gp.early.is_empty());
+}
+
+/// A binding deleted while its light is asked stays deleted, whatever the
+/// light still answers; another node's answer counts for nothing.
+#[test]
+fn a_late_answer_changes_nothing() {
+    let mut b = programmed();
+    let id = b.create();
+    let (tsn, w) = b
+        .hub
+        .gp
+        .remote
+        .iter()
+        .next()
+        .map(|(t, w)| (*t, w.clone()))
+        .unwrap();
+    let gone = |src_nwk| GpEvent::RemoteStatus {
+        src_nwk,
+        zcl_tsn: tsn,
+        command_id: 0,
+        zcl_status: 0x8B,
+    };
+    b.hub.on_gp_event(gone(0x5555), b.now);
+    assert_eq!(b.state(id).0, BindState::Pending);
+    b.hub.delete_binding(id, b.now).unwrap();
+    let ev = b.light.answer(&w.req, tsn).unwrap();
+    b.hub.on_gp_event(ev, b.now);
+    b.hub.transport.take();
+    b.serve();
+    assert!(b.hub.gp.bindings.is_empty() && b.hub.gp.links.is_empty());
+    assert!(b.light.removals.is_empty());
+    // Nor is the light asked again for it.
+    b.light.silent = true;
+    let id = b.create();
+    b.serve();
+    b.hub.delete_binding(id, b.now).unwrap();
+    b.sent.clear();
+    b.wait(20_000);
+    assert!(b.sent.is_empty() && b.hub.gp.remote.is_empty());
+}
+
+#[test]
+fn new_bindings_on_the_target_are_refused() {
+    let mut b = bench(true);
+    let e = b
+        .hub
+        .create_binding(b.wish(ExecutorChoice::Device), b.now)
+        .unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), e.message.as_str()),
+        ("unsupported", NOT_ON_DEVICE)
+    );
+    let id = b.create();
+    b.serve();
+    let e = b
+        .hub
+        .update_binding(id, Some(ExecutorChoice::Device), None, None, b.now)
+        .unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    // Editing one the hub runs does not interrupt it.
+    let mut a = b.binding(id).action;
+    a.command = 1;
+    b.hub
+        .update_binding(id, None, Some(a), None, b.now)
+        .unwrap();
+    assert_eq!((b.state(id).0, b.press(10)), (BindState::Active, 1));
+}
+
+/// Bindings that a target runs (made by a hub that offers it) are shown and
+/// left alone; they can be moved to the hub or deleted.
+#[test]
+fn a_binding_on_the_target_is_kept_until_it_is_removed() {
+    let mut b = programmed();
+    let r = on_device(&mut b, 7, 0x22);
+    b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+    b.hub.gp_resume(b.now);
+    b.serve();
+    assert!(b.sent.is_empty());
+    assert_eq!((b.state(7).0, b.press(10)), (BindState::Active, 0));
+    // The same switch and light: not both.
+    let mut c = b.wish(ExecutorChoice::Auto);
+    c.trigger.command_id = 0x20;
+    let id = b.hub.create_binding(c, b.now).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    b.serve();
+    assert_eq!((id, b.state(id).0), (8, BindState::Pending));
+    assert!(b.state(id).1.unwrap().contains("other bindings"));
+    assert!(b.light.removals.is_empty());
+    // Its content stays what the light runs.
+    let mut t = b.binding(7).trigger;
+    t.command_id = 0x21;
+    let e = b
+        .hub
+        .update_binding(7, Some(ExecutorChoice::Hub), None, Some(t), b.now)
+        .unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    b.light.silent = true;
+    b.hub
+        .update_binding(7, Some(ExecutorChoice::Hub), None, None, b.now)
+        .unwrap();
+    b.wait(20_000);
+    assert_eq!((b.state(7).0, b.press(11)), (BindState::Removing, 0));
+    b.restart();
+    b.light.silent = false;
+    b.hub.gp_resume(b.now);
+    b.serve();
+    assert_eq!(
+        (b.state(7).0, b.state(8).0),
+        (BindState::Active, BindState::Active)
+    );
+    assert_eq!(
+        (b.binding(7).executor, b.press(12)),
+        (Some(Executor::Hub), 1)
+    );
+
+    // One of two on the light goes, the pairing stays for the other.
+    let mut b = programmed();
+    for (id, command) in [(1, 0x22), (2, 0x20)] {
+        let r = on_device(&mut b, id, command);
+        b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+    }
+    b.hub.delete_binding(1, b.now).unwrap();
+    b.serve();
+    assert!(
+        matches!(&b.sent[..], [GpRequest::TranslationUpdate { translations, .. }]
+        if translations.len() == 1 && translations[0].gpd_command == 0x22)
+    );
+    assert_eq!((b.hub.gp.bindings.len(), b.light.pairings.len()), (1, 1));
+    b.hub.delete_binding(2, b.now).unwrap();
+    b.serve();
+    assert_eq!((b.hub.gp.bindings.len(), b.light.pairings.len()), (0, 0));
+}
+
+/// A device the hub does not have now is not a device that is gone.
+#[test]
+fn only_a_light_that_left_or_was_forgotten_needs_no_answer() {
+    for case in ["left", "forgotten", "not loaded"] {
+        let mut b = programmed();
+        let r = on_device(&mut b, 1, 0x22);
+        b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+        b.hub.gp_resume(b.now);
+        match case {
+            "left" => b.hub.devices.get_mut(LIGHT_ID).unwrap().left = true,
+            "forgotten" => b.hub.forget_device(LIGHT_ID),
+            _ => drop(b.hub.devices.remove(LIGHT_ID)),
+        }
+        b.hub.delete_binding(1, b.now).unwrap();
+        b.serve();
+        assert_eq!(b.hub.gp.bindings.is_empty(), case != "not loaded", "{case}");
+        assert!(b.sent.is_empty());
+    }
+}
+
+#[test]
+fn a_group_binding_waits_for_its_members() {
+    let mut b = programmed();
+    b.hub.zg_replace_groups(
+        &[json!({"id": 0x0100, "name": "Hall", "members": [{"device": LIGHT_ID, "endpoint": 11, "state": "confirmed"}]})],
+        b.now,
+    );
+    let mut c = b.wish(ExecutorChoice::Auto);
+    c.target = BindTarget::Group {
+        group: 0x0100,
+        members: vec![],
+    };
+    let r = b.hub.create_binding(c, b.now).unwrap();
+    assert_eq!(
+        (&r["state"], &r["targets"][0]["device"]),
+        (&json!("pending"), &json!(LIGHT_ID))
+    );
+    b.serve();
+    assert_eq!(
+        (b.state(1).0, b.light.pairings.len()),
+        (BindState::Active, 0)
+    );
+}
+
+/// Restarted while a light had not answered: still not in effect, asked
+/// once the network is up.
+#[test]
+fn a_restart_does_not_put_a_waiting_binding_into_effect() {
+    let mut b = programmed();
+    b.light.silent = true;
+    let id = b.create();
+    b.wait(20_000);
+    b.restart();
+    b.light.silent = false;
+    b.sent.clear();
+    b.wait(5_000);
+    assert!(b.sent.is_empty(), "nothing before the network is up");
+    assert_eq!((b.state(id).0, b.press(10)), (BindState::Pending, 0));
+    b.hub.gp_resume(b.now);
+    b.serve();
+    assert_eq!(b.press(11), 1);
+    // One in effect is in effect at once.
+    b.restart();
+    assert_eq!(b.press(12), 1);
+    // Records that load later (an adopted network's) wait for it as well.
+    b.hub.gp_resume(b.now);
+    let mut r: serde_json::Value =
+        serde_json::from_slice(&b.hub.gp_export().nth(1).unwrap().1).unwrap();
+    (r["id"], r["state"]) = (json!(9), json!("pending"));
+    b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+    b.sent.clear();
+    b.wait(65_000);
+    assert!(b.sent.is_empty());
+}
+
+/// Nothing is known yet of a light whose interview has not come to its
+/// endpoints.
+#[test]
+fn a_light_without_its_interview_is_waited_for() {
+    let mut b = programmed();
+    let d = b.hub.devices.get_mut(LIGHT_ID).unwrap();
+    d.interview = crate::device::InterviewStep::ActiveEp;
+    let (fp, eps) = {
+        let mut k = d.k_mut();
+        (
+            std::mem::take(&mut k.fp.endpoints),
+            std::mem::take(&mut k.active_eps),
+        )
+    };
+    let id = b.create();
+    let (state, why) = b.state(id);
+    assert_eq!(state, BindState::Pending);
+    assert!(why.unwrap().contains("interview"));
+    let d = b.hub.devices.get_mut(LIGHT_ID).unwrap();
+    d.interview = crate::device::InterviewStep::Done;
+    (d.k_mut().fp.endpoints, d.k_mut().active_eps) = (fp, eps);
+    b.wait(61_000);
+    assert_eq!(b.state(id).0, BindState::Active);
+    assert_eq!(b.light.removals.len(), 1);
+}
+
+/// A backup may be older than what the light holds now; the switch itself
+/// may be missing on this hub.
+#[test]
+fn restored_bindings_wait_for_their_lights_and_program_nothing() {
+    for known in [true, false] {
+        let mut b = programmed();
+        b.create();
+        let v: serde_json::Value =
+            serde_json::from_slice(&b.hub.gp_export().nth(1).unwrap().1).unwrap();
+        if !known {
+            b.hub.devices.remove(&b.sw.device_id());
+        }
+        let mut list = Vec::new();
+        check_bindings(&json!([v]), &mut list).unwrap();
+        b.hub.gp_replace_bindings(list);
+        b.hub.transport.take();
+        b.serve();
+        assert_eq!((b.state(1).0, b.sent.len()), (BindState::Pending, 0));
+        b.hub.gp_resume(b.now);
+        b.serve();
+        assert_eq!(
+            (b.state(1).0, b.light.pairings.len()),
+            (BindState::Active, 0),
+            "known {known}"
+        );
+    }
+}
+
+/// `gp/targets/cleanup`: every page of the light's table is read; GPDs the
+/// hub knows go, unknown ones and its own bindings there stay.
+#[test]
+fn leftovers_of_a_lost_binding_are_cleaned_up() {
+    let events = |b: &mut Bench| -> Vec<(serde_json::Value, bool)> {
+        let ev = b.hub.drain_events();
+        ev.into_iter()
+            .filter_map(|e| match e {
+                HubEvent::Gp { kind, body } if kind == "gp/cleanup" => {
+                    Some((body["gpd"].clone(), body["cleaned"] == true))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let other = |i: u32| sink(GpdId::SrcId(0x0BAD_CA00 + i), 0x02, 3, 5);
+    let mut b = bench(true);
+    b.light.pairings = (0..7).map(other).collect();
+    b.light.pairings.push(sink(b.sw, 0x02, 3, 5));
+    b.light.unreadable = vec![1];
+    b.hub.cleanup_target(LIGHT_ID, b.now);
+    b.serve();
+    assert_eq!(
+        b.light.pairings.len(),
+        7,
+        "the last entry, on the third page"
+    );
+    let sw = json!(b.sw.device_id());
+    assert_eq!(
+        events(&mut b),
+        [(json!(null), false), (sw.clone(), true)],
+        "one entry was not read"
+    );
+    // Nothing of ours.
+    b.light.unreadable.clear();
+    b.hub.cleanup_target(LIGHT_ID, b.now);
+    b.serve();
+    assert_eq!(events(&mut b), [(json!(null), true)]);
+    // It does not answer, or refuses the removal.
+    b.light.silent = true;
+    b.hub.cleanup_target(LIGHT_ID, b.now);
+    b.wait(20_000);
+    assert_eq!(events(&mut b), [(json!(null), false)]);
+    b.light = Table {
+        pairings: vec![sink(b.sw, 0x02, 3, 5)],
+        keeps: true,
+        ..Table::default()
+    };
+    b.hub.cleanup_target(LIGHT_ID, b.now);
+    b.serve();
+    assert_eq!(events(&mut b), [(sw, false)]);
+    assert!(b.hub.gp.inventories.is_empty());
+    // A binding the light runs stays.
+    let mut b = programmed();
+    let r = on_device(&mut b, 1, 0x22);
+    b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+    b.hub.cleanup_target(LIGHT_ID, b.now);
+    b.serve();
+    assert_eq!(b.light.pairings.len(), 1);
+}
+
+/// Sixty lights without power do not fill the radio's request table.
+#[test]
+fn few_requests_are_under_way_at_once() {
+    let mut b = bench(true);
+    b.light.silent = true;
+    let id = b.create();
+    let r: serde_json::Value =
+        serde_json::from_slice(&b.hub.gp_export().nth(1).unwrap().1).unwrap();
+    for i in 1..20u32 {
+        let mut r = r.clone();
+        r["id"] = json!(id + i);
+        r["gpd"] = json!(format!("gp:{i:08x}"));
+        b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+    }
+    b.hub.gp_resume(b.now);
+    assert_eq!(b.hub.gp.remote.len(), 4);
+    b.light.silent = false;
+    b.wait(120_000);
+    assert!(
+        b.hub
+            .gp
+            .bindings
+            .iter()
+            .all(|b| b.state == BindState::Active)
+    );
+}
+
+/// IDs are not given out twice: not after a deletion and a restart, not
+/// when a stored record cannot be read; the last one ends it.
+#[test]
+fn a_binding_id_is_never_used_twice() {
+    let mut b = bench(false);
+    assert_eq!((b.create(), b.create()), (1, 2));
+    b.hub.delete_binding(2, b.now).unwrap();
+    b.restart();
+    assert_eq!(b.create(), 3);
+    b.hub.gp_reserve("gpb/00000009", &[]);
+    assert_eq!(b.create(), 10);
+    b.hub.gp.next_id = u32::MAX;
+    let e = b
+        .hub
+        .create_binding(b.wish(ExecutorChoice::Auto), b.now)
+        .unwrap_err();
+    assert_eq!(e.code, "failed");
+    assert_eq!(b.hub.gp.next_id, u32::MAX);
+}
+
+#[test]
+fn a_hub_holds_64_bindings() {
+    let mut b = bench(false);
+    for _ in 0..MAX_BINDINGS {
+        b.create();
+    }
+    let e = b
+        .hub
+        .create_binding(b.wish(ExecutorChoice::Auto), b.now)
+        .unwrap_err();
+    assert!(e.message.contains("64"));
+}
+
+/// The event attributes name the bindings a press runs.
+#[test]
+fn events_name_the_bindings_in_effect() {
+    let mut b = programmed();
+    let r = on_device(&mut b, 1, 0x22);
+    b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+    let id = b.create();
+    let attrs = |b: &mut Bench, counter| {
+        b.hub.drain_events();
+        b.press(counter);
+        fired(
+            &b.hub.drain_events(),
+            &format!("{}:242:action", b.sw.device_id()),
+        )[0]
+        .1
+        .clone()
+    };
+    let a = attrs(&mut b, 9);
+    assert_eq!(
+        (&a["bindings"], &a["executor"]),
+        (&json!([1]), &json!("device"))
+    );
+    b.serve();
+    b.hub.delete_binding(1, b.now).unwrap();
+    b.serve();
+    let a = attrs(&mut b, 10);
+    assert_eq!(
+        (&a["bindings"], &a["executor"]),
+        (&json!([id]), &json!("hub"))
+    );
+}
+
+/// The hub keeps no key of a Green Power device: not from the radio, not
+/// from a record of an older hub.
+#[test]
+fn the_hub_keeps_no_green_power_key() {
+    let mut b = bench(false);
+    let id = b.sw.device_id();
+    let none = |b: &Bench| {
+        b.hub
+            .device(&id)
+            .unwrap()
+            .gp
+            .as_ref()
+            .unwrap()
+            .sink
+            .as_ref()
+            .unwrap()
+            .key
+            .is_none()
+    };
+    assert!(none(&b));
+    let mut s = b.hub.snapshot_device(&id).unwrap();
+    s.gp.as_mut().unwrap().sink.as_mut().unwrap().key = Some([0xAB; 16]);
+    let bytes = crate::record::encode(&s);
+    assert!(!bytes.windows(16).any(|w| w == [0xAB; 16]));
+    b.hub.restore_device(s, None, b.now).unwrap();
+    assert!(none(&b));
+}

@@ -1278,6 +1278,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.pending.retain(|_, p| p.device != id);
         self.interview_quirks.retain(|x| x != id);
         self.notes.remove(id);
+        self.gp_target_forgotten(id);
         self.defs.purge();
         self.purge_schemas();
         self.emit(HubEvent::DeviceRemoved(id.to_string(), reason));

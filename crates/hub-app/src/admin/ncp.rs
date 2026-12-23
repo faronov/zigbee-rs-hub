@@ -458,11 +458,11 @@ impl Admin {
                 if !ctx.status.caps.as_ref().is_some_and(|c| c.backup.export) {
                     return fail(ApiError::new("unsupported", "the NCP has no BACKUP_RESTORE"));
                 }
-                let known = (ctx.known)();
+                let host = (ctx.host)();
                 let source = self.source.clone();
                 let now_s = ctx.now_s;
                 self.spawn("backup", out, sid, id, move |_| {
-                    let b = take_backup(&*net, &*records, q.keys, &known, &source, now_s, id)?;
+                    let b = take_backup(&*net, &*records, q.keys, &host, &source, now_s, id)?;
                     if q.keep {
                         keep_replaced(&*records, &b)?;
                     }

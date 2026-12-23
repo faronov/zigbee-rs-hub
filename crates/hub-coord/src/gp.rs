@@ -55,6 +55,17 @@ impl GpdId {
             Self::Ieee { ieee, endpoint } => format!("gp:{ieee:016x}:{endpoint}"),
         }
     }
+    /// The GPD of a device record ID ([`device_id`](Self::device_id)).
+    pub fn from_device_id(id: &str) -> Option<Self> {
+        let id = id.strip_prefix("gp:")?;
+        match id.split_once(':') {
+            Some((ieee, ep)) => Some(Self::Ieee {
+                ieee: u64::from_str_radix(ieee, 16).ok()?,
+                endpoint: ep.parse().ok()?,
+            }),
+            None => u32::from_str_radix(id, 16).ok().map(Self::SrcId),
+        }
+    }
     /// SrcID for app 0.
     pub fn src_id(&self) -> Option<u32> {
         match self {
@@ -215,6 +226,13 @@ pub enum GpEvent {
         zcl_tsn: u8,
         /// Status.
         status: u8,
+        /// Entries in the sink's whole table.
+        total: u8,
+        /// Index of the first record (`FF`: asked by GPD ID).
+        start_index: u8,
+        /// Entries after the last record were left out: the coordinator
+        /// could not read them. What is missing here may be in the table.
+        incomplete: bool,
         /// Records.
         records: Vec<GpSinkRecord>,
     },
@@ -226,6 +244,13 @@ pub enum GpEvent {
         zcl_tsn: u8,
         /// Status.
         status: u8,
+        /// Entries in the sink's whole table.
+        total: u8,
+        /// Index of the first record (`FF`: asked by GPD ID).
+        start_index: u8,
+        /// Entries after the last record were left out: the coordinator
+        /// could not read them. What is missing here may be in the table.
+        incomplete: bool,
         /// Records.
         records: Vec<(GpdId, GpTranslation)>,
     },

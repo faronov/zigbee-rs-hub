@@ -141,8 +141,7 @@ compiler prototype: [`tools/zdefc-proto/`](../tools/zdefc-proto/).
   reporting defaults, definitions loaded as zdefc CBOR through `zdef`
   (expressions on the zdef VM), Tuya EF00 with time sync and the magic
   packet, self-description over ZRDS chunks, Green Power (generic tier, GP
-  definitions, GP bindings on-device through ZRHP 0x0A08–0x0A0D or
-  hub-side), availability, events, and the WebSocket API model. It is
+  definitions, GP bindings, which the hub runs), availability, events, and the WebSocket API model. It is
   sans-IO behind a `ZigbeeTransport` trait; the adapter to the phase-1 host
   core is the next step.
 
@@ -484,8 +483,7 @@ window (duration, proxies, exit on first pairing) with a countdown, lists the
 GPDs in bidirectional commissioning, recent failures with their reason and the
 GP devices (ID, type, security level, frame counter, sink mode, an
 `unsecured` badge, remove with or without the proxies), and manages GP
-bindings (create, edit, delete, verify; target probe; executor auto, device
-or hub; per-target state) and the sink's security level and communication
+bindings (create, edit, delete; the targets one still waits for) and the sink's security level and communication
 mode (topic `gp`); API 1.2 added `gp/commissioning/status` and
 `gp/config/get` for it.
 The **ZCL** tab (`#/zcl`) is a console for writing and debugging

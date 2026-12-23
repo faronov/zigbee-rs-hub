@@ -383,7 +383,8 @@ impl Rng {
                     flags: r.u8(),
                     security_level: r.u8(),
                     key_type: r.u8(),
-                    key: r.opt(|r| [r.u8(); 16]),
+                    // Never written (read from an older hub's record only).
+                    key: None,
                     frame_counter: r.next() as u32,
                     groupcast_radius: r.u8(),
                 }),

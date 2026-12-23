@@ -347,7 +347,7 @@ pub fn add_devices(r: &mut Restore, devices: &J) -> Result<(), String> {
 
 /// Facts the export adds besides the NCP's items.
 #[derive(Debug, Clone, Default)]
-pub struct ExportInfo {
+pub struct ExportInfo<'a> {
     /// `metadata.source` (`zigbee-rs-hub <version>`).
     pub source: String,
     /// `metadata.internal.creation_time` (RFC 3339), if the clock is set.
@@ -365,7 +365,12 @@ pub struct ExportInfo {
     pub host_devices: Vec<HostDevice>,
     /// The hub's groups, a JSON array (`metadata.internal.zigbee_rs.groups`);
     /// empty: none written.
-    pub groups: String,
+    pub groups: &'a str,
+    /// The hub's Green Power bindings, likewise (`gp_bindings`).
+    pub gp_bindings: &'a str,
+    /// Stored groups and bindings that could not be read: named, so that
+    /// the file does not look complete (`unreadable`).
+    pub unreadable: &'a [String],
     /// The EZSP protocol version of an EmberZNet NCP
     /// (`metadata.internal.ezspVersion`, as bellows and zigbee-herdsman
     /// write it: Z2M's ember adapter loads no backup without it).
@@ -534,7 +539,7 @@ fn adopt_end_devices(devices: &mut [BackupDevice], hosts: &[HostDevice]) -> usiz
 
 /// Append the backup file for an export to `out` (its room is reserved
 /// fallibly first).
-pub fn from_export(export: Export, info: &ExportInfo, out: &mut String) -> Result<ExportSummary, ExportError> {
+pub fn from_export(export: Export, info: &ExportInfo<'_>, out: &mut String) -> Result<ExportSummary, ExportError> {
     let Export { node, network, nkey, tclk, rs, seed, zstack_seed, mut devices } = export;
     let Some(BackupItem::Node { ieee: node_ieee, .. }) = node else {
         return Err("no NODE record".into());
@@ -564,13 +569,18 @@ pub fn from_export(export: Export, info: &ExportInfo, out: &mut String) -> Resul
     }
     let _ = write!(
         out,
-        "\"zigbee_rs\":{{\"fw\":{},\"chip\":{},\"build_id\":{}{}{}",
+        "\"zigbee_rs\":{{\"fw\":{},\"chip\":{},\"build_id\":{}{}{}{}{}",
         js(&info.ncp_fw),
         info.ncp_chip,
         js(&info.ncp_build_id),
         if info.groups.is_empty() { "" } else { ",\"groups\":" },
-        info.groups
+        info.groups,
+        if info.gp_bindings.is_empty() { "" } else { ",\"gp_bindings\":" },
+        info.gp_bindings
     );
+    if !info.unreadable.is_empty() {
+        let _ = write!(out, ",\"unreadable\":{}", hub_devices::json!(info.unreadable));
+    }
     if let Some(p) = info.tx_power_set {
         let _ = write!(out, ",\"tx_power\":{p}");
     }
@@ -1055,7 +1065,9 @@ mod tests {
             ncp_chip: 1,
             ncp_build_id: "5151515151515151".into(),
             host_devices: vec![host([9; 8], Some(0x1234), None), host(r.devices[0].0, Some(0x4D32), None)],
-            groups: r#"[{"id":1,"name":"Kitchen","members":[]}]"#.into(),
+            groups: r#"[{"id":1,"name":"Kitchen","members":[]}]"#,
+            gp_bindings: r#"[{"id":3}]"#,
+            unreadable: &["gpb/00000004".to_string()],
             ezsp_version: None,
             znp_version: None,
             tx_power_set: None,
@@ -1066,6 +1078,8 @@ mod tests {
         let v: J = serde_json::from_str(&text).unwrap();
         assert_eq!(v["metadata"]["internal"]["creation_time"], "2023-11-14T22:13:20+00:00");
         assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["groups"][0]["name"], "Kitchen");
+        assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["gp_bindings"][0]["id"], 3);
+        assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["unreadable"], hub_devices::json!(["gpb/00000004"]));
         assert_eq!(v["coordinator_ieee"], "00124b0012345678");
         assert_eq!(v["pan_id"], "1a62");
         assert_eq!(v["channel_mask"], hub_devices::json!([15, 20, 25]));
