@@ -583,6 +583,56 @@ pub fn session_changed() -> CoordError {
     )
 }
 
+/// The radio's network a destructive call was decided on
+/// ([`NetworkAdmin::leave_reset_in`]): its state and identity in one
+/// snapshot of the status. The backend compares them with its own right
+/// before it sends the call, on the thread that sends it: a network that
+/// came up, went down or changed since refuses it ([`network_changed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Expected {
+    /// The network state.
+    pub state: crate::NetState,
+    /// The network's extended PAN ID, PAN ID and channel.
+    pub network: Option<([u8; 8], u16, u8)>,
+}
+
+impl Expected {
+    /// What `st` reports.
+    pub fn of(st: &crate::CoordStatus) -> Self {
+        Self::from_parts(st.network_state, st.network.as_ref())
+    }
+
+    /// What a backend holds now.
+    pub fn from_parts(state: crate::NetState, network: Option<&crate::NetworkParams>) -> Self {
+        Self {
+            state,
+            network: network.map(|n| (n.ext_pan_id, n.pan_id, n.channel)),
+        }
+    }
+
+    /// [`network_changed`] unless `now` is this.
+    pub fn check(&self, now: Expected) -> Result<(), CoordError> {
+        if *self == now {
+            Ok(())
+        } else {
+            Err(network_changed())
+        }
+    }
+}
+
+/// The answer to a call whose [`Expected`] network is not the radio's.
+pub fn network_changed() -> CoordError {
+    CoordError::described(
+        CoordError::Other(std::borrow::Cow::Borrowed("network changed")),
+        "the radio's network changed since the request was checked (up, down or another): nothing was changed; ask again",
+    )
+}
+
+/// `e` is [`network_changed`]'s refusal.
+pub fn is_network_changed(e: &CoordError) -> bool {
+    matches!(e, CoordError::Described(d) if matches!(&d.error, CoordError::Other(t) if t == "network changed"))
+}
+
 /// `e` is [`session_changed`]'s refusal (matched without the recursive
 /// `PartialEq` of [`CoordError`], for the stack checks of the images).
 pub fn is_session_changed(e: &CoordError) -> bool {
@@ -644,9 +694,18 @@ pub trait NetworkAdmin: Send + Sync {
     }
 
     /// [`leave_reset`](Self::leave_reset) only in session `epoch`
-    /// ([`form_in`](Self::form_in)).
-    fn leave_reset_in(&self, epoch: u32, announce: bool) -> Result<(), CoordError> {
+    /// ([`form_in`](Self::form_in)) and, with `expect`, only while the
+    /// radio's network is that one ([`Expected`]).
+    fn leave_reset_in(
+        &self,
+        epoch: u32,
+        announce: bool,
+        expect: Option<Expected>,
+    ) -> Result<(), CoordError> {
         same_epoch(self, epoch)?;
+        if let (Some(e), Some(st)) = (expect, self.status()) {
+            e.check(Expected::of(&st))?;
+        }
         self.leave_reset(announce)
     }
 

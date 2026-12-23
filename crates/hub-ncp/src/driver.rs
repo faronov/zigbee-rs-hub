@@ -2115,7 +2115,12 @@ impl<T: PortTx> Driver<T> {
                 continue;
             }
             if p.opts.session.is_some_and(|g| self.shared.generation.load(Ordering::SeqCst) != g) {
-                self.fail(tid, Error::SessionChanged);
+                // Sent in an earlier session (held for its resend after a
+                // resync, or still in doubt): the NCP may have done it, so
+                // its outcome is unknown; only a request never sent was
+                // "nothing sent".
+                let e = if p.retry || p.in_doubt { Error::LinkReset } else { Error::SessionChanged };
+                self.fail(tid, e);
                 continue;
             }
             match encode_message(Kind::Request, p.retry, p.msg_id, tid, &p.payload) {

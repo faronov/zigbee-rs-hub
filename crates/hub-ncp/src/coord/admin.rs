@@ -173,7 +173,12 @@ impl NetworkAdmin for ZrhpAdmin {
         self.form_session(p, Some(epoch))
     }
 
-    fn leave_reset_in(&self, epoch: u32, announce: bool) -> Result<(), CoordError> {
+    /// The network compared right before the call goes to the link (no
+    /// queue in between): the store and the NCP's last report.
+    fn leave_reset_in(&self, epoch: u32, announce: bool, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+        if let Some(e) = expect {
+            e.check(hub_coord::Expected::of(&status::status(&self.hub, &self.facts)))?;
+        }
         self.hub.leave_reset_in(announce, Some(epoch)).map_err(coord_error)
     }
 

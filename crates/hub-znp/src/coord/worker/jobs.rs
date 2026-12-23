@@ -64,6 +64,13 @@ fn parse_rtg(p: &[u8]) -> Option<(u8, u8, Vec<Route>)> {
 }
 
 impl<T: Transport, C: Clock> Worker<T, C> {
+    /// The network the caller decided on is still the one the worker
+    /// holds ([`hub_coord::Expected`]).
+    fn expected(&self, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+        let now = hub_coord::Expected::from_parts(self.net, self.network.as_ref());
+        expect.map_or(Ok(()), |e| e.check(now))
+    }
+
     pub(super) fn admin(&mut self, job: Job) {
         // Bound to a session: another one since the caller checked (a
         // restart, a reconnect) runs nothing.
@@ -79,7 +86,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         // for seconds, a formation for minutes.
         self.wd_hold = match op {
             Op::Form(_) => Some("form"),
-            Op::LeaveReset => Some("network reset"),
+            Op::LeaveReset(_) => Some("network reset"),
             Op::EnergyScan { .. } => Some("scan"),
             Op::ChangeChannel(_) => Some("channel change"),
             Op::Backup { .. } => Some("backup"),
@@ -91,7 +98,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.codes.clear();
                 return self.form_start(p, slot);
             }
-            Op::LeaveReset => {
+            Op::LeaveReset(expect) => {
+                if let Err(e) = self.expected(expect) {
+                    return slot.answer(Answer::Unit(Err(e)));
+                }
                 self.codes.clear();
                 return self.leave_start(slot);
             }

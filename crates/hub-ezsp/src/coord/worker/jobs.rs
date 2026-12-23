@@ -5,6 +5,13 @@
 use super::*;
 
 impl<T: Transport, C: Clock> Worker<T, C> {
+    /// The network the caller decided on is still the one the worker
+    /// holds ([`hub_coord::Expected`]).
+    fn expected(&self, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+        let now = hub_coord::Expected::from_parts(self.net, self.network.as_ref());
+        expect.map_or(Ok(()), |e| e.check(now))
+    }
+
     pub(super) fn admin(&mut self, job: Job) {
         // Bound to a session: another one since the caller checked (a
         // restart, a reconnect) runs nothing.
@@ -18,7 +25,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         // restore); a scan has the radio for minutes.
         self.wd_hold = match op {
             Op::Form(_) => Some("form"),
-            Op::LeaveReset => Some("network reset"),
+            Op::LeaveReset(_) => Some("network reset"),
             Op::BringUpStored => Some("network adopt"),
             Op::EnergyScan { .. } | Op::ActiveScan { .. } => Some("scan"),
             Op::ChangeChannel(_) => Some("channel change"),
@@ -28,7 +35,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         };
         let answer = match op {
             Op::Form(p) => Answer::Form(self.form(p)),
-            Op::LeaveReset => Answer::Unit(self.leave_reset()),
+            Op::LeaveReset(expect) => {
+                Answer::Unit(self.expected(expect).and_then(|()| self.leave_reset()))
+            }
             Op::BringUpStored => Answer::Unit(self.bring_up_stored()),
             Op::EnergyScan { mask, exp } => Answer::Energy(
                 self.scan(ScanType::ENERGY_SCAN, mask, exp)

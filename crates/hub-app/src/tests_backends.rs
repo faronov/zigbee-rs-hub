@@ -2264,10 +2264,11 @@ fn a_stick_with_a_foreign_network_stays_down_until_the_operator_decides() {
     let (sid, rx) = session(&rig.app);
     wait("owned again", || info(&rig.app, sid, &rx)["ownership"] == "owned");
     assert!(rig.ezsp.as_ref().unwrap().ncp(|n| n.commands().contains(&id::NETWORK_INIT)));
-    // The waiver typed for the held network does not reach this one, which
-    // runs: it is backed up as always before it is replaced.
+    // The waiver typed for the held network is stale for this one, which
+    // runs: refused, nothing changed.
     let r = call(&rig.app, sid, &rx, 5, json!({"type": "network/reset", "confirm": "RESET", "skip_backup": true, "waiver": waiver}));
-    assert!(ok(&r)["previous_backup"].is_object(), "replaced without its backup: {r}");
+    assert_eq!(r["error"]["code"], "invalid_state", "a stale confirmation: {r}");
+    assert!(info(&rig.app, sid, &rx)["ownership"] == "owned", "nothing changed");
     rig.finish();
 
     // Another stick with another network: held.

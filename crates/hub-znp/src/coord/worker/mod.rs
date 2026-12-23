@@ -442,6 +442,8 @@ struct Worker<T: Transport, C: Clock> {
     /// NCP did not answer.
     link_seen: u32,
     link_check_at: u64,
+    /// When the link's new connection was first seen unverified.
+    relink_since: Option<u64>,
 }
 
 impl<T: Transport, C: Clock> Worker<T, C> {
@@ -520,6 +522,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             boot_until: 0,
             link_seen: 0,
             link_check_at: 0,
+            relink_since: None,
         }
     }
 
@@ -666,8 +669,26 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let Some(n) = self.opts.remote.as_ref().map(|r| r.connections()) else {
             return;
         };
-        if n == self.link_seen
-            || self.now() < self.link_check_at
+        if n == self.link_seen {
+            self.relink_since = None;
+            return;
+        }
+        // Not verified in time (no answer, or the link down again): a new
+        // session verifies the radio from scratch; jobs held for the check
+        // end with this one.
+        let now = self.now();
+        let since = *self.relink_since.get_or_insert(now);
+        if now.saturating_sub(since) >= self.opts.reconnect_check_limit.as_millis() as u64 {
+            warn!(
+                "znp: the NCP was not verified within {:?} after the reconnect: a new session",
+                self.opts.reconnect_check_limit
+            );
+            self.link_seen = n;
+            self.relink_since = None;
+            self.lost = true;
+            return;
+        }
+        if self.now() < self.link_check_at
             || self
                 .opts
                 .remote
@@ -1778,6 +1799,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     fn announce(&mut self) {
         // The session's own start checked the NCP on this connection.
         self.link_seen = self.opts.remote.as_ref().map_or(0, |r| r.connections());
+        self.relink_since = None;
         self.epoch = self.epoch.wrapping_add(1).max(1);
         self.gate.session_up(self.epoch);
         self.up = true;

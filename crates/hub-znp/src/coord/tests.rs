@@ -1676,13 +1676,16 @@ fn admin_mutations_are_bound_to_their_session() {
     let new = r.coord().status().epoch.unwrap();
     assert_ne!(old, new);
     let changed = hub_coord::session_changed();
-    assert_eq!(r.admin.leave_reset_in(old, false), Err(changed.clone()));
+    assert_eq!(
+        r.admin.leave_reset_in(old, false, None),
+        Err(changed.clone())
+    );
     assert_eq!(
         r.admin.form_in(old, FormParams::default()).map(|_| ()),
         Err(changed)
     );
     assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
-    r.admin.leave_reset_in(new, false).unwrap();
+    r.admin.leave_reset_in(new, false, None).unwrap();
     assert!(!r.sim.ncp(|n| n.running()));
     r.finish();
 }
@@ -1711,6 +1714,7 @@ fn admin_jobs_wait_for_the_reconnect_check() {
         .store(1, std::sync::atomic::Ordering::SeqCst);
     let mut o = opts();
     o.remote = Some(link.clone());
+    o.reconnect_check_limit = Duration::from_secs(3600);
     let mut r = Rig::with(SimConfig::default(), o);
     r.wait_up(1);
     let epoch = r.coord().status().epoch.unwrap();
@@ -1720,7 +1724,7 @@ fn admin_jobs_wait_for_the_reconnect_check() {
         .store(2, std::sync::atomic::Ordering::SeqCst);
     thread::sleep(Duration::from_millis(300));
     let admin = r.admin.clone();
-    let job = thread::spawn(move || admin.leave_reset_in(epoch, false));
+    let job = thread::spawn(move || admin.leave_reset_in(epoch, false, None));
     thread::sleep(Duration::from_secs(3));
     assert!(
         !job.is_finished(),
@@ -1734,5 +1738,72 @@ fn admin_jobs_wait_for_the_reconnect_check() {
     r.sim.ncp(|n| n.stall(None));
     job.join().unwrap().unwrap();
     assert!(!r.sim.ncp(|n| n.running()));
+    r.finish();
+}
+
+/// A network reset decided on another network than the radio's is refused
+/// by the worker right before the NV wipe.
+#[test]
+fn a_leave_decided_on_another_network_is_refused() {
+    let mut r = Rig::new(SimConfig::default());
+    r.wait_up(1);
+    let st = r.coord().status();
+    let epoch = st.epoch.unwrap();
+    assert_eq!(st.network_state, NetState::Up);
+    let seen = hub_coord::Expected::of(&st);
+    let down = hub_coord::Expected {
+        state: NetState::FormedDown,
+        ..seen
+    };
+    let other = hub_coord::Expected {
+        network: seen.network.map(|(e, p, c)| (e, p ^ 1, c)),
+        ..seen
+    };
+    for e in [down, other] {
+        let res = r.admin.leave_reset_in(epoch, false, Some(e));
+        assert!(
+            res.as_ref().is_err_and(hub_coord::is_network_changed),
+            "{res:?}"
+        );
+    }
+    assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
+    r.admin.leave_reset_in(epoch, false, Some(seen)).unwrap();
+    assert!(!r.sim.ncp(|n| n.running()));
+    r.finish();
+}
+
+/// A reconnect check that never gets an answer holds an admin job for a
+/// bounded time only: then a new session starts and the job ends, nothing
+/// erased.
+#[test]
+fn a_held_admin_job_ends_when_the_reconnect_check_never_answers() {
+    let link = Arc::new(Link::default());
+    link.connections
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let mut o = opts();
+    o.remote = Some(link.clone());
+    o.reconnect_check_limit = Duration::from_secs(2);
+    let mut r = Rig::with(SimConfig::default(), o);
+    r.wait_up(1);
+    let epoch = r.coord().status().epoch.unwrap();
+    r.sim.ncp(|n| n.stall(Some((0x01, 0x04))));
+    link.connections
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(300));
+    let admin = r.admin.clone();
+    let job = thread::spawn(move || admin.leave_reset_in(epoch, false, None));
+    let t = Instant::now();
+    while !job.is_finished() {
+        assert!(
+            t.elapsed() < Duration::from_secs(15),
+            "the job waits for ever"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(job.join().unwrap().is_err());
+    r.sim.ncp(|n| n.stall(None));
+    r.wait_up(2);
+    assert!(r.sim.ncp(|n| n.running()), "nothing was erased");
+    assert_eq!(r.coord().status().network_state, NetState::Up);
     r.finish();
 }

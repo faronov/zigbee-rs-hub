@@ -2969,7 +2969,10 @@ fn admin_mutations_are_bound_to_their_session() {
     let new = rig.next_up();
     assert_ne!(old, new);
     let changed = hub_coord::session_changed();
-    assert_eq!(rig.admin.leave_reset_in(old, false), Err(changed.clone()));
+    assert_eq!(
+        rig.admin.leave_reset_in(old, false, None),
+        Err(changed.clone())
+    );
     assert_eq!(
         rig.admin.form_in(old, FormParams::default()).map(|_| ()),
         Err(changed.clone())
@@ -2977,7 +2980,7 @@ fn admin_mutations_are_bound_to_their_session() {
     assert_eq!(rig.admin.bring_up_stored_in(old), Err(changed));
     assert!(!rig.commands().contains(&id::LEAVE_NETWORK));
     assert!(rig.sim.ncp(|n| n.network_up()), "nothing was erased");
-    rig.admin.leave_reset_in(new, false).unwrap();
+    rig.admin.leave_reset_in(new, false, None).unwrap();
     assert!(rig.commands().contains(&id::LEAVE_NETWORK));
     rig.finish();
 }
@@ -3010,10 +3013,42 @@ fn a_reconnected_link_is_a_new_session() {
     let new = rig.next_up();
     assert_ne!(old, new);
     assert_eq!(
-        rig.admin.leave_reset_in(old, false),
+        rig.admin.leave_reset_in(old, false, None),
         Err(hub_coord::session_changed())
     );
     assert!(!rig.commands().contains(&id::LEAVE_NETWORK));
     assert!(rig.sim.ncp(|n| n.network_up()), "nothing was erased");
+    rig.finish();
+}
+
+/// A network reset decided on another network than the radio's (it came
+/// up, went down or changed since the snapshot, also while the job waited
+/// in the queue) is refused by the worker right before the leave.
+#[test]
+fn a_leave_decided_on_another_network_is_refused() {
+    let mut rig = Rig::new(sim(13));
+    let epoch = rig.next_up();
+    let st = rig.coord().status();
+    assert_eq!(st.network_state, NetState::Up);
+    let seen = hub_coord::Expected::of(&st);
+    let down = hub_coord::Expected {
+        state: NetState::FormedDown,
+        ..seen
+    };
+    let other = hub_coord::Expected {
+        network: seen.network.map(|(e, p, c)| (e, p ^ 1, c)),
+        ..seen
+    };
+    for e in [down, other] {
+        let r = rig.admin.leave_reset_in(epoch, false, Some(e));
+        assert!(
+            r.as_ref().is_err_and(hub_coord::is_network_changed),
+            "{r:?}"
+        );
+    }
+    assert!(!rig.commands().contains(&id::LEAVE_NETWORK));
+    assert!(rig.sim.ncp(|n| n.network_up()), "nothing was erased");
+    rig.admin.leave_reset_in(epoch, false, Some(seen)).unwrap();
+    assert!(rig.commands().contains(&id::LEAVE_NETWORK));
     rig.finish();
 }

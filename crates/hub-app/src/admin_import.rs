@@ -31,7 +31,7 @@ use serde_json::Value as J;
 
 use super::{
     Admin, Ctx, JobOut, Reply, bad, be_hex, failed_with_backup, field, flag, frame, keep_or_last,
-    keys_may_leave, ncp_error, network_state, previous_backup, replace, restore_error, take_backup,
+    keys_may_leave, ncp_error, previous_backup, replace, restore_error, take_backup,
 };
 use crate::migrate::{self, Counts, Entry, NetworkFacts, Reconfigure};
 use crate::ocb;
@@ -897,7 +897,11 @@ impl Admin {
                 let blob = encoder.finish();
                 // A refusal (e.g. an IEEE the NCP cannot take) changes nothing.
                 net.restore_check(&blob, ropts).map_err(restore_error)?;
-                if network_state(&*net) == NetState::Up && !o.skip_backup {
+                // One snapshot decides the backup and what the erase expects.
+                let snap = net.status();
+                let snap_state = snap.as_ref().map_or(NetState::None, |s| s.network_state);
+                let expect = snap.as_ref().map(hub_coord::Expected::of);
+                if snap_state == NetState::Up && !o.skip_backup {
                     let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
                         ApiError::new(&e.code, format!("automatic backup before the import failed ({}); set skip_backup to import anyway", e.message))
                     })?;
@@ -906,8 +910,8 @@ impl Admin {
                 }
                 out(JobOut::Replacing);
                 let replaced = replace(&*net, &*records, || {
-                    if ncp_nv && network_state(&*net) != NetState::None {
-                        super::backup::leave_reset_bound(&*net, epoch)?;
+                    if ncp_nv && snap_state != NetState::None {
+                        super::backup::leave_reset_bound(&*net, epoch, expect)?;
                     }
                     records.forming(Some(ext_pan_id));
                     net.backup_restore(blob, ropts).map_err(restore_error)

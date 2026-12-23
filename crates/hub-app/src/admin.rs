@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hub_coord::{
-    BackendKind, Beacon, Capabilities, CoordError, CoordStatus, Diagnostics, EnergyChannel, FormParams, Kind, NetState, NetworkAdmin,
+    BackendKind, Beacon, Capabilities, CoordError, CoordStatus, Diagnostics, EnergyChannel, Expected, FormParams, Kind, NetState, NetworkAdmin,
     NetworkOwnership, OwnershipModel, RegistryState, RestoreOptions, SessionState,
 };
 use hub_devices::api::{ApiServer, SessionId};
@@ -67,7 +67,7 @@ mod worker;
 pub(crate) use backup::known_routers;
 pub use ncp::{recommend, wifi_overlap};
 use backup::{
-    BackupReq, Replace, Staged, failed_with_backup, keep_or_last, keep_replaced, kept_backup, keys_may_leave, network_state, note_name,
+    BackupReq, Replace, Staged, failed_with_backup, keep_or_last, keep_replaced, kept_backup, keys_may_leave, note_name,
     previous_backup, replace, replaced_backup, restore_error, take_backup,
 };
 #[cfg(feature = "health-extras")]
@@ -268,7 +268,7 @@ pub struct Admin {
 }
 
 fn ncp_error(what: &str, e: CoordError) -> ApiError {
-    if hub_coord::is_session_changed(&e) {
+    if hub_coord::is_session_changed(&e) || hub_coord::is_network_changed(&e) {
         return ApiError::new("invalid_state", format!("{what}: {e}"));
     }
     let (code, why) = match e.meaning() {

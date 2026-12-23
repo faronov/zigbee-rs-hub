@@ -25,7 +25,8 @@ use super::worker::{Msg, Shared};
 #[derive(Debug, Clone)]
 pub(crate) enum Op {
     Form(FormParams),
-    LeaveReset,
+    /// With the network the caller decided on ([`hub_coord::Expected`]).
+    LeaveReset(Option<hub_coord::Expected>),
     BringUpStored,
     EnergyScan {
         mask: u32,
@@ -127,7 +128,7 @@ impl Job {
     pub(crate) fn fail(self, e: CoordError) {
         let a = match self.op {
             Op::Form(_) => Answer::Form(Err(e)),
-            Op::LeaveReset
+            Op::LeaveReset(_)
             | Op::BringUpStored
             | Op::RestoreCheck(..)
             | Op::InstallCodeAdd { .. } => Answer::Unit(Err(e)),
@@ -201,8 +202,13 @@ impl NetworkAdmin for EzspAdmin {
         }
     }
 
-    fn leave_reset_in(&self, epoch: u32, _announce: bool) -> Result<(), CoordError> {
-        match self.run_in(Op::LeaveReset, Some(epoch)) {
+    fn leave_reset_in(
+        &self,
+        epoch: u32,
+        _announce: bool,
+        expect: Option<hub_coord::Expected>,
+    ) -> Result<(), CoordError> {
+        match self.run_in(Op::LeaveReset(expect), Some(epoch)) {
             Some(Answer::Unit(r)) => r,
             _ => stopped(),
         }
@@ -225,7 +231,7 @@ impl NetworkAdmin for EzspAdmin {
     /// `leaveNetwork`, which EmberZNet always announces (`announce` has
     /// no local variant here).
     fn leave_reset(&self, _announce: bool) -> Result<(), CoordError> {
-        match self.run(Op::LeaveReset) {
+        match self.run(Op::LeaveReset(None)) {
             Some(Answer::Unit(r)) => r,
             _ => stopped(),
         }

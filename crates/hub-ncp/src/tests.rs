@@ -2026,3 +2026,56 @@ fn a_same_cookie_reboot_is_another_session_for_bound_calls() {
     hub.shutdown();
     sim.stop();
 }
+
+/// A network reset decided on another network than the NCP's is refused
+/// before the call goes to the link.
+#[test]
+fn a_leave_decided_on_another_network_is_refused() {
+    use crate::coord::ZrhpAdmin;
+    use hub_coord::{NetState, NetworkAdmin};
+
+    let (hub, sim) = formed(15);
+    let admin = ZrhpAdmin::new(hub.clone());
+    let st = admin.status().unwrap();
+    assert_eq!(st.network_state, NetState::Up);
+    let generation = admin.admin_generation().unwrap();
+    let seen = hub_coord::Expected::of(&st);
+    let down = hub_coord::Expected { state: NetState::FormedDown, ..seen };
+    let other = hub_coord::Expected { network: seen.network.map(|(e, p, c)| (e, p ^ 1, c)), ..seen };
+    for e in [down, other] {
+        let r = admin.leave_reset_in(generation, false, Some(e));
+        assert!(r.as_ref().is_err_and(hub_coord::is_network_changed), "{r:?}");
+    }
+    assert!(hub.store_state().network.is_some(), "nothing was erased");
+    admin.leave_reset_in(generation, false, Some(seen)).unwrap();
+    assert!(hub.store_state().network.is_none());
+    hub.shutdown();
+    sim.stop();
+}
+
+/// A bound formation the NCP already received is not "never sent" after a
+/// same-cookie reboot: its outcome is unknown, and the store keeps the
+/// network being formed (unconfirmed) instead of going back.
+#[test]
+fn a_transmitted_bound_formation_is_in_doubt_not_unsent() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    let generation = hub.session_generation().unwrap();
+    sim.with(|s| {
+        s.same_cookie_reboots = true;
+        s.hold = Some(ids::NWK_FORM);
+    });
+    let h = hub.clone();
+    let req = FormRequest { channel_mask: 1 << 15, ..FormRequest::default() };
+    let forming = std::thread::spawn(move || h.form_in(req, Some(generation)));
+    while !sim.state().requests.iter().any(|(id, _)| *id == ids::NWK_FORM) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    sim.with(|s| s.hold = None);
+    sim.reboot();
+    let e = forming.join().unwrap().unwrap_err();
+    assert_eq!(e, Error::LinkReset, "transmitted, then the session changed: outcome unknown");
+    assert!(hub.store_state().network.is_some(), "the network being formed stays stored, unconfirmed");
+    hub.shutdown();
+    sim.stop();
+}
