@@ -419,17 +419,12 @@ fn restart_soon(ms: u64) {
     }
 }
 
-/// The RST button or a power cycle, not a software restart, a crash or a
-/// watchdog.
+/// The RST button or a power cycle, not a software restart or a crash. A
+/// watchdog reset without a panic record counts here: it is no crash
+/// ([`crate::cpanic::reset_kind`]), and a hang that only the hardware
+/// watchdog ends must still reach the updater.
 fn reset_by_hand() -> bool {
-    !matches!(
-        unsafe { sys::esp_reset_reason() },
-        sys::esp_reset_reason_t_ESP_RST_SW
-            | sys::esp_reset_reason_t_ESP_RST_PANIC
-            | sys::esp_reset_reason_t_ESP_RST_INT_WDT
-            | sys::esp_reset_reason_t_ESP_RST_TASK_WDT
-            | sys::esp_reset_reason_t_ESP_RST_WDT
-    )
+    !crate::cpanic::crashed_last_boot() && unsafe { sys::esp_reset_reason() } != sys::esp_reset_reason_t_ESP_RST_SW
 }
 
 /// At boot (NVS open, before the hub starts): the last request's outcome,
