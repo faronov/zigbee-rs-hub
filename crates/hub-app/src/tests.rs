@@ -1297,6 +1297,8 @@ fn snapshots_wait_for_their_turn_and_for_memory() {
     let answer: J = serde_json::from_str(&b(5000).unwrap().0).unwrap();
     assert_eq!((&answer["id"], &answer["success"]), (&json!(2), &json!(true)));
     app.disconnect(c_sid);
+    // Answered once that is done.
+    ok(&call(&app, d_sid, &d, 8, json!({"type": "hub/info"})));
     a_busy.store(0, Ordering::SeqCst);
     assert_eq!(names(&snapshot(&a)), Vec::<String>::new());
     assert_eq!(names(&snapshot(&b)).len(), 6, "all there is by then");
