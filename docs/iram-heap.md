@@ -230,9 +230,8 @@ byte emulation only so, and its cache becomes heap.
   still held two characters of a line end when this image, sooner ready
   with one core, took it over. From then on everything the hub sent went
   out two bytes late: the radio understood only repeats, and the session
-  took minutes to start. With this repository's bootloader, which every
-  image that has the IRAM heap is installed with, it does not happen
-  (measured: the same image on the same board).
+  took minutes to start. `uart::init` now resets the UARTs' FIFO memory
+  first: three starts with SONOFF's bootloader, no repeat.
 - **Task watchdog:** the hub's thread may keep the core busy for seconds
   with a long list; the watchdog only warns there (5 s). Seen once in a
   test that ran the benchmark and a memory test at the same time, never in
@@ -251,9 +250,7 @@ For a classic ESP32 image without PSRAM (`zrh-gw90`, `zrh-lite`,
 3. `-C target-feature=-s32c1i,-fp` and `-Cjump-tables=no` in its
    `.cargo/config.toml`, and the `iram-heap` feature of `zrh-gateway`.
 4. `tools/check-iram-heap.py` in its CI script and in the release.
-5. This repository's bootloader on every board it runs on, or a check that
-   the one there leaves the NCP's UART alone ([One core](#one-core)).
-6. A measurement on hardware with its own radio. Its limits
+5. A measurement on hardware with its own radio. Its limits
    (`hub_core::resources`) stay as they are until then.
 
 Without step 2 or 3 the image does not link or compile; without step 4
