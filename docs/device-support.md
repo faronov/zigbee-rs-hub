@@ -10,7 +10,7 @@ the definition format (sections 3.2–3.3, 6–9, 12.1, 13.3, 14.4) in
 entity engine (3–5, 10–13) in `crates/hub-devices`
 ([README](../crates/hub-devices/README.md)); the catalog, storage and the
 WebSocket API (9, 14, 16) in `crates/hub-app` and `crates/hub-web` (API
-version 1.15; each addition names the version that brought it). Not
+version 1.17; each addition names the version that brought it). Not
 implemented: the WASM hook (6.9, reserved only). Sections 17 and 18 mix
 measurements with the test plan. Code fragments are illustrations, not
 APIs, except where they name those crates.
@@ -106,7 +106,7 @@ User decisions (2026-11-19, third batch), closing the remaining questions:
 | D19 | **FlowerX GP / BGT1 GP report intervals are unknown**: they keep the 25 h unavailability default for GP sensors; any definition can set `gp.report_interval_s` or `device.availability.timeout_s` to change it. | 4.6, 13.6 |
 | D20 | **8 MB layout approved**: banks 2 × 576 KiB, local definitions 128 KiB. | 16.2 |
 | D21 | The other proposals of the drafts are accepted: on-demand fetch on by default (with a setting); availability defaults of 4.6; zhc expose property names as entity keys; the HA integration's domain and distribution are decided when it is built. | 4.6, 9.3, 15, 17.2 |
-| D23 | **GP bindings (2026-11-19):** a GPD button or command can be bound to a device endpoint or a group with a ZCL command and payload. Two executors, one per binding: **(a) on-device**, programmed into a target that is a GP sink with CT-based commissioning and a Translation Table (gpsFunctionality bits 11 and 18) through ZRHP remote GP provisioning (GP Pairing Configuration + GP Translation Table Update); **(b) hub-side virtual binding**, the hub turning the NCP's `EVT_GP_FRAME` into ZCL commands to any light or group, including proxy-only lamps. Automatic choice, user override, listing, removal, drift repair, persistence in `hubdata`; GP event entities always still fire. | 13.8, 14.5 |
+| D23 | **GP bindings (2026-11-19):** a GPD button or command can be bound to a device endpoint or a group with a ZCL command and payload. Two executors were decided, one per binding; so far only (b) is offered: **(a) on-device**, programmed into a target that is a GP sink with CT-based commissioning and a Translation Table (gpsFunctionality bits 11 and 18) through ZRHP remote GP provisioning (GP Pairing Configuration + GP Translation Table Update); **(b) hub-side virtual binding**, the hub turning the NCP's `EVT_GP_FRAME` into ZCL commands to any light or group, including proxy-only lamps. Listing, removal, persistence in `hubdata`; GP event entities always still fire. | 13.8, 14.5 |
 | D22 | **Source formats (2026-11-19):** the canonical form in the definitions repository is **strict YAML 1.2** (core schema); `zdefc` also accepts **JSON, JSONC and JSON5** (one data model, one JSON Schema, identical CBOR). JSON5 is the alternative for authors who prefer explicit typing: it has comments, hexadecimal numbers and no implicit booleans. Catalog CI normalises contributed JSON/JSON5 files to the canonical YAML. | 6.1, 14.4 |
 | D24 | **S3 layouts (2026-11-20):** 8 MB boards are the product (two 3 MiB app slots, A/B OTA, `hubdata` 1 920 KiB); 4 MB samples get a development layout (one 2 944 KiB app slot, no OTA, `hubdata` 1 MiB holding the 896 KiB areas of 16.1); no 1.5 MiB app target. | 16.1, 16.2, 16.5 |
 | D25 | **S3 safeboot layouts (2026-12-01; supersedes D24's slots):** both flash sizes get an updater in `factory` and one app slot (docs/safeboot.md): 4 MB (the boards people have: N4R8, N4R2): updater 832 KiB, app 2 944 KiB, `hubdata` 256 KiB (journal 128 KiB, catalog on demand only, no banks, no web tools), no core dump partition, no TLS in the hub; 8 MB: updater 1 MiB, app 4 MiB, `hubdata` 2 944 KiB (the 1 920 KiB map, the journal's 192 KiB extension, the device OTA store 1 MiB). | 16.1, 16.2, 16.5 |
@@ -2729,10 +2729,16 @@ The hub:
 commands, and every accepted command reaches the hub as `EVT_GP_FRAME` with
 `result` 1 (passed through). The NCP itself never acts on a GPD command:
 GPD commands take effect through the hub's entities, events and **GP
-bindings** (D23, 13.8). A binding is executed either by the target device
-itself (a sink with a Translation Table, programmed by the hub through ZRHP
-remote GP provisioning) or by the hub; the former also works while the hub
-is down.
+bindings** (D23, 13.8), which the hub executes.
+
+**Other radios.** EmberZNet (EZSP) and Z-Stack radios have no sink the hub
+uses. Their backends do not report the `green_power` capability and the web
+page has no Green Power tab. An image for such radios only (zrh-gw03,
+zrh-gw90, zrh-s3-mg21, zrh-mp10 and the other EZSP and Z-Stack images) is
+built without the feature `green-power`: `gp/*` requests answer
+`unsupported` and say that this hub cannot run bindings. It keeps the ones
+another image stored, puts them into its backups and takes them from a
+restored one. An image with the feature runs them again.
 
 ### 13.2 Identity and commissioning data
 
@@ -2925,19 +2931,21 @@ Manufacturer-specific frames (no example device uses them yet; illustrative):
 | event `gp/pending` | `EVT_GP_FRAME` with `command_id` 0xE0/0xE3 (`result` 3 or 5) | a GPD is commissioning (bidirectional steps in progress): `{gpd, command_id, result, time}` (`time` since 1.2) |
 | event `gp/commissioned` | `EVT_GP_COMMISSIONED` + the stored payload + the resolution | device appears with its entities |
 | event `gp/failed` | `EVT_GP_COMMISSIONING_FAILED{reason}` | `{gpd, reason, reason_code, time}`: reason text from `SinkDrop` (SecurityPolicy, TableFull, NoTempMaster, …); `reason_code` and `time` since 1.2 |
-| `gp/devices/list` | hub registry + `GP_SINK_TABLE_READ` | device records plus `security_level`, `frame_counter`, `sink` (the `R_GP_SINK` record without the key; `has_key` says whether the hub has it) and, since 1.2, `device_id` (GPD DeviceID) and `commands` (GPD commands from the commissioning payload and seen since, sorted); "on NCP but unknown to the hub" is not listed yet (14.5) |
+| `gp/devices/list` | hub registry + `GP_SINK_TABLE_READ` | device records plus `security_level`, `frame_counter`, `sink` (the `R_GP_SINK` record without the key; the hub does not keep it, 13.8) and, since 1.2, `device_id` (GPD DeviceID) and `commands` (GPD commands from the commissioning payload and seen since, sorted); "on NCP but unknown to the hub" is not listed yet (14.5) |
 | `gp/devices/remove {device, send_remove: true}` | `GP_SINK_REMOVE{gpd_id, flags bit0}` | `send_remove` sends GP Pairing RemoveGPD to proxies |
 | `gp/config {security_level?, communication_mode?}` | `GP_SINK_CONFIG` | admin only; stays 0x00 (D14); a level > 0 would reject unsecured GPDs such as FlowerX GP. Since 1.2 an absent field keeps its current value (before: 0 and 2), values above 3 are `invalid_value`, and the result is the `gp/config/get` record |
 | `gp/config/get` (API 1.2) | hub state | `{security_level, communication_mode, group, source: "default"\|"api", warning}`: the configuration last written through the API since the hub started, else the defaults (0x00, mode 2, group 0x0B84); `warning` is set for a level > 0 |
 | event `gp/config` (API 1.2) | `GP_SINK_CONFIG` written | the `gp/config/get` record |
-| `gp/bindings/list {gpd?, target?}` | hub registry | binding records with executor, state and per-target verification (13.8) |
-| `gp/bindings/create {gpd, trigger, target, action, executor: auto\|device\|hub}` | on-device: `GP_PAIRING_CONFIGURATION`, `GP_TRANSLATION_UPDATE`, `GP_TRANSLATION_REQUEST` (7.11); hub-side: none | admin only; returns the binding with state `pending`, then `active` or `failed{zcl_status}`; `unsupported` when `device` is forced on a target without gpsFunctionality bits 11 and 18 |
-| `gp/bindings/update {binding, executor?, action?, trigger?}` | as create | changing the executor removes the old one first (13.8) |
-| `gp/bindings/delete {binding}` | on-device: `GP_TRANSLATION_UPDATE{remove}`, last one: `GP_PAIRING_CONFIGURATION{remove pairing}` | state `removing` until the target confirmed |
-| `gp/bindings/verify {binding?}` | `GP_TRANSLATION_REQUEST`, `GP_REMOTE_SINK_TABLE_REQUEST` | re-reads on-device targets, repairs drift |
+| `gp/bindings/list {gpd?, target?}` | hub registry | binding records with executor, state and the targets they wait for (13.8) |
+| `gp/bindings/create {gpd, trigger, target, action, executor?: auto\|hub}` | `GP_REMOTE_SINK_TABLE_REQUEST`, `GP_PAIRING_CONFIGURATION{remove pairing}` for targets with a sink | admin only; returns the binding: `active`, or `pending` until no target runs the switch itself (`gp/binding` events follow); `executor: device` is `unsupported` (13.8) |
+| `gp/bindings/update {binding, executor?, action?, trigger?}` | as create | an on-device one can only be moved to the hub: `executor: "hub"` (13.8) |
+| `gp/bindings/delete {binding}` | on-device: `GP_PAIRING_CONFIGURATION{remove pairing}`, or `GP_TRANSLATION_UPDATE{remove}` while others stay | at once; an on-device one is `removing` until the target confirmed |
+| `gp/bindings/verify {binding?}` | as create | asks the targets of `pending` and `removing` bindings now, not at the next retry |
 | `gp/targets/probe {device}` | ZCL Read Attributes of 0x0021 attrs 0x0000/0x0006 on EP 242, `GP_REMOTE_SINK_TABLE_REQUEST` | `{sink: bool, translation_table: bool, security_levels, max_sink_entries, functionality, probed}` when known, else `{probing: true}` and the event `gp/target` follows |
+| `gp/targets/cleanup {device}` (API 1.17) | `GP_REMOTE_SINK_TABLE_REQUEST`, per GPD `GP_PAIRING_CONFIGURATION{remove pairing}` | takes bindings off a target that the hub has no record of (13.8); `gp/cleanup` events tell the result |
+| event `gp/cleanup` (API 1.17) | the cleanup above | `{device, gpd, cleaned, error}`; `gpd` null: nothing to remove, or the table could not be read (`error`) |
 | event `gp/target` | the probe above | `{device, capabilities}` (the probe result) |
-| event `gp/binding` | the steps above | the binding record (`{id, gpd, trigger, target, action, choice, executor, state, targets, …}`, `zcl_status?`); `state: "removed"` once deleted. `targets[].last_verified` is in ms, unlike the other times |
+| event `gp/binding` | the steps above | the binding record (`{id, gpd, trigger, target, action, choice, executor, state, targets, …}`, `zcl_status?`); `{id, state: "removed"}` once deleted. `targets[].last_verified` is in ms, unlike the other times |
 | device field `warnings: ["gp_unsecured"]` | `EVT_GP_COMMISSIONED` record security level | shown as a badge; set for level 0 or below `security_min` (13.1) |
 
 ### 13.8 GP bindings (D23)
@@ -2959,64 +2967,77 @@ target:
   derivation, for example Step mode and step size from the GPD's Step
   command) or **copied** from the GPD payload; the same three choices as
   the GP Translation Table (ZRHP 7.11 `translation`);
-- **executor**: `device` (on-device) or `hub`, chosen automatically and
-  overridable.
+- **executor**: `hub`. The hub runs the binding while it is up. `device`,
+  the target runs it itself, is designed below and not offered yet.
 
-**(a) On-device bindings.** The target executes the binding itself; it
-works while the hub, the NCP or the host link is down, and costs no extra
-radio frame per press.
+**When a binding takes effect.** A target with its own Green Power sink may
+run the same press as well: a hub up to 0.7.4 programmed it, or the switch
+was paired at the light. A Toggle would then run twice. The hub therefore
+runs a binding only after a positive answer about each device it reaches.
+Until then it is `pending`. There are two such answers: the device's
+complete interview shows no sink, or its sink was read and does not have the
+switch. Anything else is no answer and waits: a device the hub does not know
+now, a record it cannot read, an interview that is not complete.
 
-- *Capability detection* when a binding is created and at every
-  interview: read the GP cluster server attributes of endpoint 242
-  (gpsFunctionality 0x0006, gpsMaxSinkTableEntries 0x0000) with ZCL Read
-  Attributes; on-device needs gpsFunctionality bit 11 (CT-based
-  commissioning: GP Pairing Configuration) and bit 18 (Translation
-  Table), and the security level of the GPD (13.1) among the levels the
-  target accepts (bits 13/15/16). A `GP_REMOTE_SINK_TABLE_REQUEST`
-  answered with SUCCESS or NOT_FOUND confirms a working sink. A Read
-  Attributes answered UNSUPPORTED_ATTRIBUTE, or a proxy-only device
-  (gppFunctionality 0x0016 only), means hub-side. zigbee-rs combo lights
-  with `green-power-translation-table` qualify (GP doc §3.8).
-- *Programming* (ZRHP 7.11, remote GP provisioning), all unicast to the
-  target, each step confirmed by `EVT_GP_REMOTE_STATUS` SUCCESS with the
-  request's `zcl_tsn` (timeout 3 s after `EVT_APS_DATA_CONFIRM`, 2
-  retries):
-  1. `GP_PAIRING_CONFIGURATION{dst, actions: extend | send GP Pairing,
-     gpd_id, device_id, communication_mode, flags, security, key,
-     frame_counter, paired: 0x00 (none)}`. The GPD data comes from the
-     hub's GP registry (13.2): the key and the current frame counter of the
-     NCP's Sink Table. `paired` 0x00 keeps the target from adding its own
-     default translations; the binding's translation is the only one.
-     Communication mode: the one the NCP sink uses for the GPD (13.1:
-     pre-commissioned groupcast to 0x0B84, `communication_mode` 2 with
-     that group; derived groupcast for GPDs commissioned that way). The
-     target's sink then joins the same group on endpoint 242, so the
-     proxies' existing groupcast reaches it and no new proxy pairing is
-     needed; "send GP Pairing" is set so proxies that miss the pairing
-     learn it.
-  2. `GP_TRANSLATION_UPDATE{dst, action: replace, gpd_id, translations:
-     [{gpd_command, endpoint, profile, cluster, zcl_command, payload}]}`;
-     all bindings of one GPD on one target travel together (at most 7 per
-     update, 16 per target on a zigbee-rs combo).
-  3. Verify with `GP_TRANSLATION_REQUEST` (and
-     `GP_REMOTE_SINK_TABLE_REQUEST` by GPD ID): the binding becomes
-     `active` only when the target's table holds it.
-- *Groups*: an on-device group binding programs every member that
-  qualifies (one Pairing Configuration + Translation Update each, the
-  translation's endpoint being the member's endpoint in the group). If any
-  member does not qualify, the whole group binding is hub-side (one
-  groupcast) instead of mixing executors.
-- *Removal*: `GP_TRANSLATION_UPDATE{remove}` for the binding's
-  translations; when it was the GPD's last binding on that target,
-  `GP_PAIRING_CONFIGURATION{remove pairing | send GP Pairing}` with the
-  same communication mode and groups. Removing the GPD from the hub
-  (13.7) removes its on-device bindings first. An unreachable target leaves
-  the binding in `removing` and is retried at its next announcement.
-- *Drift*: at NCP start, daily, and when a target announces itself
-  (`Device_annce`, a rejoin or a factory reset), the hub reads the
-  target's Translation Table and reprograms missing or different entries
-  (`drift` state while it does). The GPD's frame counter is re-sent with
-  every reprogramming, so a reset target never accepts replays.
+- A device without the GP cluster 0x0021 as a server on endpoint 242 (most
+  lamps are proxies only) has no sink: the binding is `active` at once. The
+  zigbee-rs ESP32 router images before zigbee-rs#138 can have a sink and not
+  list endpoint 242, and they have the same names as those without one: they
+  are asked;
+- a device that left the network hears no press; nobody waits for it until
+  it is back;
+- any other is asked with `GP_REMOTE_SINK_TABLE_REQUEST` by GPD ID.
+  `NOT_FOUND`, an empty complete answer or "unsupported" means free. If it
+  has the GPD, the hub sends `GP_PAIRING_CONFIGURATION{remove pairing}`
+  with the mode and group it found, and asks again: only the table decides,
+  not the status of the removal. A zigbee-rs sink drops its translations of
+  the GPD with the pairing;
+- an answer with entries left out (`OMITTED`) proves nothing. The hub tries
+  to remove the pairing its own sink uses and asks again;
+- a device that does not answer (3 tries), refuses, or keeps the pairing
+  after 2 removals leaves the binding `pending`, with the reason in
+  `targets[].error`. It is asked again after 15 minutes, when it announces
+  itself, at `gp/bindings/verify` and at the next NCP start;
+- for a group, the members the hub knows are asked (14.9), or the binding's
+  `members` when it knows none. The binding keeps the list. A member the hub
+  does not know at its next start is waited for: the light may still hear
+  the group. When a device is added to the group, no press runs for the
+  group until that device was checked.
+
+At most 4 such requests are under way at once. An answer counts only for the
+request it belongs to: one that comes after the binding was deleted changes
+nothing. A removal carries neither the GPD's key nor its security data.
+"Send GP Pairing" is set for the unicast modes only: in a groupcast mode the
+proxies forward to a group that the hub's own sink and other targets need as
+well, and would stop. Changing the action or trigger of an active binding
+does not interrupt it.
+
+**Cleanup** (`gp/targets/cleanup`, API 1.17): a target may hold pairings of
+bindings the hub has no record of: hubs up to 0.7.4 lost theirs at every
+restart. The hub reads the target's whole Sink Table, page by page, and
+removes the GPDs that it knows and that have no on-device binding on this
+target. GPDs it does not know stay: they may have been paired at the device
+itself. A `gp/cleanup` event tells how each ended, and one without `gpd`
+that there was nothing to do or that the table could not be read completely.
+
+**(a) On-device bindings: not offered yet.** The target would execute the
+binding itself, also while the hub, the NCP or the host link is down, and
+without an extra radio frame per press. Hubs up to 0.7.4 programmed it
+(`GP_PAIRING_CONFIGURATION`, then `GP_TRANSLATION_UPDATE`, ZRHP 7.11), but
+not as one transaction: a restart or a lost answer in between could leave
+the target and the hub both running a binding, or neither. Until that is
+solved, `executor: "device"` is refused with `unsupported`. The conditions
+stay the same: gpsFunctionality bits 11 (CT-based commissioning) and 18
+(Translation Table), the GPD's security level among those the target accepts
+(`gp/targets/probe` shows them), and for a secured GPD its key.
+
+A record with `executor: device` can only come from another hub version or
+its backup. It is kept and shown, and the hub does not run it. It can be
+deleted, or moved to the hub with `gp/bindings/update {executor: "hub"}`;
+the target's pairing (or, while it runs other bindings of the same GPD, only
+the one translation) is removed first and the state is `removing` until
+then. Its action and trigger cannot be edited. While a target runs one, a
+hub binding of the same GPD on it stays `pending`.
 
 **(b) Hub-side virtual bindings.** The hub executes the binding on
 `EVT_GP_FRAME` (`result` 1): it sends the ZCL command with
@@ -3037,18 +3058,24 @@ or not GP-capable at all.
   frames (ZRHP 7.11).
 - No effect while the hub is down; the UI shows hub-side bindings as
   "needs the hub".
-
-**Choice of executor.** `auto` (default): on-device when every target
-qualifies, else hub-side. The user can force `hub` (for example to keep
-the logic visible) or `device` (rejected with `unsupported` when a target
-does not qualify). Changing the executor removes the binding from the old
-executor before the new one is active, so a press never runs twice.
+- *Only fresh presses.* A press runs a binding when it was received in the
+  present session with the radio and is at most 3 seconds old, counted from
+  its reception in the hub's radio thread. An older one is dropped with a
+  log line, events included. The command goes out once: it is not kept for
+  the next session, and not sent again when the radio is busy or the link
+  was lost. The NCP itself may hold a few frames while it has no session. It
+  delivers them at the start of the next one, before the hub's session is
+  ready, so they run nothing. `EVT_GP_FRAME` does not tell how long a frame
+  waited in the NCP: during a session this can be as long as the hub is slow
+  to read (its event queue holds 1.5 KB).
 
 **Interaction with entities and Home Assistant automations.**
 
 - GP event entities always fire, bound or not (4.7); a binding never
   swallows an event. The event carries `bindings: [ids]` and
-  `executor: device|hub` so HA automations can add a condition.
+  `executor: device|hub` so HA automations can add a condition. Only
+  bindings the press runs are named: active ones, and on a device also
+  those under repair or whose removal is not confirmed yet.
 - The hub cannot see HA automations. When a binding is created for a
   trigger, the UI warns that HA automations on the same event entity will
   run as well, and the HA integration (15) exposes the `bindings` attribute
@@ -3058,19 +3085,46 @@ executor before the new one is active, so a press never runs twice.
   frame, which it never does (13.1); a target's translation is not visible
   to the hub except through the light's own attribute reports.
 
-**Persistence.** Bindings live in the host store journal in `hubdata`
-(16.1): `gp_binding {id, gpd_id, trigger{command_id, contact_mask?,
-contact_value?}, target{device_ieee, endpoint | group}, action{profile,
-cluster, command, payload_mode, payload}, executor, state (pending |
-active | drift | removing | failed), targets[{device_ieee, last_verified,
-error}]}`; at most 64 bindings, about 96 bytes each (6 KiB of the
-128 KiB host store). A restore of a hub backup reprograms on-device
-bindings as drift.
+**Persistence.** Each binding is a record `gpb/<8 hex ID>` of the host
+store in `hubdata` (16.1), at most 64: the record of `gp/bindings/list`
+without what only the running hub knows (`last_verified`, `error`). The
+records belong to the network, like the groups (14.9), and are read after
+the devices. An `active` binding works at once after a restart, for the
+devices that were checked before; a `pending` one goes on when the network
+is up.
 
-**Status.** The zigbee-rs side exists and is host-tested only: ZRHP
-remote GP provisioning on the NCP and the combo's Pairing Configuration
-and Translation Table (zigbee-rs `gp-translation`, GP doc §3.8, ZRHP
-7.11). The hub side is specification only.
+- `gp/bindings/create`, `update` and `delete` are answered after the change
+  is stored. A binding that cannot be stored is not made (`failed`).
+- IDs are not used twice: `bnd/gp` holds the last one given out, and the IDs
+  of records that cannot be read stay taken. Clearing the network's records
+  starts them again.
+- `network/backup` puts the bindings, as the hub has them at the moment of
+  the request, into `metadata.internal.zigbee_rs.gp_bindings`. Stored
+  bindings or groups that the hub cannot read are not in the file; their
+  keys are listed in `unreadable` beside it.
+- `network/restore` checks all bindings of a file before it changes
+  anything: a state that fits its executor, unique IDs, targets that the
+  binding names, at most 64. One that is damaged refuses the restore. The file's bindings replace
+  the hub's and start as `pending`, because the targets may have changed
+  since the backup. Older files without the field leave the hub's bindings.
+- *Downgrade.* Hubs up to 0.7.4 do not know these records and do not delete
+  them when they clear or replace the network. They do delete `bnd/gp`
+  within half a minute. Bindings found without `bnd/gp` are therefore not
+  restored, and they are deleted before a new `bnd/gp` is written: after a
+  downgrade and a new upgrade they have to be created again.
+
+The GPD's key is not stored with a binding, and since API 1.17 not in
+the device record either: the NCP's sink has it, and the hub needs it for
+nothing. Records of older hubs that hold a key are written again without it
+at the first start.
+
+Up to hub 0.7.4 bindings were not stored: after a restart the hub no longer
+knew them. Those executed by the hub stopped working; those on a device
+went on in the device, without the hub listing them. Create them again: the
+hub takes the old one off the device first.
+
+**Status.** Tested in the simulator only. The real use so far is a GP switch
+through commercial proxies with bindings run by the hub.
 
 ---
 
@@ -3231,8 +3285,9 @@ code feels familiar:
   `fault` (a radio that runs no Zigbee stack: `ncp_layout_mismatch`), the
   errors' `reason` and `hint`, and the error codes `network_not_up` and
   `ncp_layout_mismatch` (`network/permit_join` with no network up,
-  instead of `busy` with the NCP's raw status). 1.17 added
-  `device_removed` `reason` (a device that left by itself is removed, 4.6).
+  instead of `busy` with the NCP's raw status). 1.16 added the alarm panel
+  (`alarm/*`, 5.4), 1.17 `gp/targets/cleanup` (13.8) and `device_removed`
+  `reason` (a device that left by itself is removed, 4.6).
 - Subscriptions first deliver a **snapshot** (all devices/entities/states with
   the current `seq`), then deltas with increasing `seq`, so a client never
   misses a change between "list" and "subscribe".
@@ -3486,7 +3541,7 @@ of the blocks reading only the identity fields).
 
 See 13.7 (`gp/commissioning/open|close`, `gp/devices/list|remove`,
 `gp/config`, `gp/bindings/list|create|update|delete|verify`,
-`gp/targets/probe`, events `gp/commissioning`, `gp/pending`,
+`gp/targets/probe|cleanup`, events `gp/commissioning`, `gp/pending`,
 `gp/commissioned`, `gp/failed`, `gp/binding`) and 13.8 for bindings. GP
 devices also appear in `devices/*` and `entities/*` like Zigbee devices;
 binding management is admin only.
@@ -3525,9 +3580,7 @@ Known gaps, left open:
   window opened elsewhere (console, NCP) reports the flags of the last API
   request;
 - bindings: the target of a binding cannot be changed with
-  `gp/bindings/update` (delete and create), group members are not looked
-  up by the hub (an on-device group binding needs `members` from the
-  client; the UI creates group bindings without them, i.e. hub-side), and
+  `gp/bindings/update` (delete and create), and
   the per-button command names of GP definitions (13.5) are not exposed, so
   the UI offers GPD command IDs;
 - `targets[].last_verified` of a binding is in ms while every other API
@@ -3631,7 +3684,7 @@ in the network log as `ncp_reset` (`network/events`, event
 | `network/backup` | `keys` (default true), `keep` (default false: also kept as `network/backup/replaced`, hub-scoped, so that it survives a backend change, e.g. before the NCP's firmware is replaced; needs `keys`) | the backup file, Open ZigBee Coordinator Backup v1 (`zigpy/open-coordinator-backup`; ZRHP 9.1/9.2): the NCP's export (ZRHP `BKP_EXPORT_*`; EZSP: the network, `exportKey`, `getNetworkKeyInfo`, the child and key tables, `docs/ezsp-backend.md`) plus the hub's devices without keys (and their short addresses where the NCP exported none; where the coordinator is the only parent they can have, no router or device of unknown type in the registry or the export, the registry's sleepy end devices (node descriptor RxOnWhenIdle clear) the NCP did not list as children are written as children, so that the next NCP serves their polls: issue #376; an end device whose receiver stays on, or not known to sleep, is not, since a restored child is rx-off), `metadata.internal.zigbee_rs`, `stack_specific.zigbee_rs` with the durable counter limits (ZRHP); `is_child` marks end device children only: a router that joined through a zigbee-rs NCP (listed there as a child) is written as a plain device, because OCB has no capability and a restored child is an rx-off end device that would get its frames only by polling; EZSP backups are written as bellows (ZHA) and Z2M's ember adapter write them: TCLK `ZigBeeAlliance09`, `stack_specific.ezsp.hashed_tclk`, `metadata.internal.ezspVersion`. With keys it is kept as the last backup in the host store; without keys (or when the NCP's key export is locked) it is marked `metadata.internal.incomplete` and cannot be restored. Keys need a non-empty API token |
 | `network/backup/last` | — | `backup`: the last complete backup (taken by `network/backup`, `network/reset` or `network/restore`), or null. It holds keys: `unauthorized` without an API token, as `network/backup` with keys |
 | `network/backup/replaced` | `ext_pan_id` (optional, big-endian hex) | `backup`: the automatic backup of the network `ext_pan_id` names (`not_found` when none is kept), else of the last network a `network/reset` or `network/restore` replaced, or null; `replaced`: the extended PAN IDs of the kept ones, newest first. One per network, the last 3 networks (the oldest goes first), host store `bkp/replaced/<ext_pan_id>` (hub-scoped: kept whatever the records' gate and through a registry clear; written before the network is left). `unauthorized` without an API token |
-| `network/restore` | `backup` (the OCB object; its `devices` may be left out or partial), then any number of requests with `devices` (a batch of `devices[]` entries), each with `more` (bool) while more follow; the first request also takes `allow_ieee_change` (default true), `force`, `confirm`, `skip_backup`, `confirm_ieee_write_once`. A request with `more` is answered `staged_devices`; the last one starts the restore. Every request is a small JSON value, so a large backup never has to be in the hub's RAM at once (the web UI sends 8 devices per request) | `pan_id`, `channel`, `coordinator_ieee`, `devices`, `nwk_fc_start`, `aps_fc_start`, `link_keys_on_ncp`, `link_keys_host_backed`, `children`, `notes` [{`index`, `note`: `host_backed`, `child_demoted`, `ignored`, `floor_raised`, `ieee_kept`, `ieee_written_once`, `ieee_rewritten`, `tclk_root_generated`, `update_id_not_restored`, `counters_unknown`}], `previous_network_backed_up` (kept as `network/backup/replaced`; only when the NCP runs the backup's own network, the same extended PAN ID and key, already kept as the last backup, as after a restore that failed late, is it not kept again as a replaced network), `previous_backup` (the replaced network's automatic backup summarised, as `network/reset` answers it, or null). ZRHP `BKP_RESTORE_*` / EZSP (`docs/ezsp-backend.md`) with margins 10 000 / 10 000 (zigpy's `counter_increment`; a `devices[]` entry with `is_child` (or none) is restored as an rx-off end-device child, except a device the registry knows as a router (node descriptor), which gets no child entry: zigbee-rs-hub 0.4.0 and earlier backups list routers that joined through a zigbee-rs NCP as children; APS 2²⁰ when the file has no TCLK counter, Z2M); the restored network is adopted (store, counters as floors) and its devices imported. An NCP that runs (or stores) a network needs `force` (refusal: "set force"); on EZSP, records of another network than the backup's need `confirm` (`registry_read_only`, "set confirm": they are re-tagged as the restored network's); a running network is backed up first unless `skip_backup` and that backup is kept (`network/backup/replaced`) before the network is left, or nothing is changed; an automatic backup without the network key (key export locked) is refused (`backup_incomplete`, "set skip_backup"), so it never takes a kept backup's place. A restore that fails after the leave answers an error frame with `previous_backup` next to `error` (the web UI then fetches the file named there and offers it), and the backup stays kept: neither the failure nor a lost session (the answer goes to the requesting session only) loses its keys and frame counters. The backend checks first and a refusal changes nothing: an EmberZNet NCP without a rewritable IEEE token takes the backup's coordinator IEEE only with `confirm_ieee_write_once` (its custom EUI-64 token can be written once, never again) and never over another value already written; `allow_ieee_change: false` keeps the NCP's IEEE (`ieee_kept`). TX power: a backup of the hub (`metadata.source` `zigbee-rs-hub …`) carries the one the operator set (`metadata.internal.zigbee_rs.tx_power`, `network/set_tx_power`); the restore applies it and the hub keeps it (unless it has its own, which wins). The backup's `tx_power` (the radio's power then, which may be a default of the hub's: an EmberZNet network it formed without a setting runs at 0 dBm) is not applied, nor that of a hub backup from before this field (an operator's value and a default cannot be told apart): a ZRHP NCP keeps its own power (the NETWORK record says 0x7F), EmberZNet forms at 8 dBm. Other stacks' backups (bellows, zigpy-znp, the ZRHP adapters of Z2M and ZHA, which write `zigbee_rs` too) bring their `tx_power` API 1.17: a restore or an import writes the progress marker `hub/restoring` after its checks, before it changes the radio, and removes it once the backend verified the restored network, the hub stored its ownership and the radio runs that network (up, its extended PAN ID). While it is set (the restore was interrupted: a cut, a lost link, a radio that did not come back), `network/info` and `hub/system` report `restore_pending` {`kind` (`restore`, `import`), `ext_pan_id`, `attempts`, `since`}: the radio's network may be incomplete (its identity and key without its counters, children or link keys). A retry restores the radio again (`network/import` too, even when the radio seems to run the imported network), its first NWK and APS frame counters at least the margin above the highest the interrupted attempts may have used (absolute minimums every backend enforces; EmberZNet's one APS counter also starts above every device's link key counter in the backup). The erase and the restore are bound to the session the request was checked in (`invalid_state` otherwise); only the backend's own reset of the same radio carries that binding on. The request is admitted on the network token of the status that decided `force` and `confirm`: a radio whose network is another one when the job reads it (it came up, changed, another radio) refuses with `network_changed`, nothing changed. The records become the network's the job made only while the radio is exactly what the backend reports its mutation made (the session, the coordinator, the network up with its identity), and the restore finds the radio it was admitted on, or the blank one its own leave left (else `network_changed`, nothing changed): another network or radio by then is not bound to them, and the request answers `in_doubt` with `previous_backup`. A hub without the marker (from 0.7.x) behaves as before |
+| `network/restore` | `backup` (the OCB object; its `devices` may be left out or partial), then any number of requests with `devices` (a batch of `devices[]` entries; since API 1.17 also `groups` and `gp_bindings`, batches of the lists in `metadata.internal.zigbee_rs`), each with `more` (bool) while more follow; the first request also takes `allow_ieee_change` (default true), `force`, `confirm`, `skip_backup`, `confirm_ieee_write_once`. A request with `more` is answered `staged_devices`; the last one starts the restore. Every request is a small JSON value, so a large backup never has to be in the hub's RAM at once (the web UI sends at most 12 KB per request; the ESP hubs take 16 KB) | `pan_id`, `channel`, `coordinator_ieee`, `devices`, `nwk_fc_start`, `aps_fc_start`, `link_keys_on_ncp`, `link_keys_host_backed`, `children`, `notes` [{`index`, `note`: `host_backed`, `child_demoted`, `ignored`, `floor_raised`, `ieee_kept`, `ieee_written_once`, `ieee_rewritten`, `tclk_root_generated`, `update_id_not_restored`, `counters_unknown`}], `previous_network_backed_up` (kept as `network/backup/replaced`; only when the NCP runs the backup's own network, the same extended PAN ID and key, already kept as the last backup, as after a restore that failed late, is it not kept again as a replaced network), `previous_backup` (the replaced network's automatic backup summarised, as `network/reset` answers it, or null). ZRHP `BKP_RESTORE_*` / EZSP (`docs/ezsp-backend.md`) with margins 10 000 / 10 000 (zigpy's `counter_increment`; a `devices[]` entry with `is_child` (or none) is restored as an rx-off end-device child, except a device the registry knows as a router (node descriptor), which gets no child entry: zigbee-rs-hub 0.4.0 and earlier backups list routers that joined through a zigbee-rs NCP as children; APS 2²⁰ when the file has no TCLK counter, Z2M); the restored network is adopted (store, counters as floors) and its devices imported. An NCP that runs (or stores) a network needs `force` (refusal: "set force"); on EZSP, records of another network than the backup's need `confirm` (`registry_read_only`, "set confirm": they are re-tagged as the restored network's); a running network is backed up first unless `skip_backup` and that backup is kept (`network/backup/replaced`) before the network is left, or nothing is changed; an automatic backup without the network key (key export locked) is refused (`backup_incomplete`, "set skip_backup"), so it never takes a kept backup's place. A restore that fails after the leave answers an error frame with `previous_backup` next to `error` (the web UI then fetches the file named there and offers it), and the backup stays kept: neither the failure nor a lost session (the answer goes to the requesting session only) loses its keys and frame counters. The backend checks first and a refusal changes nothing: an EmberZNet NCP without a rewritable IEEE token takes the backup's coordinator IEEE only with `confirm_ieee_write_once` (its custom EUI-64 token can be written once, never again) and never over another value already written; `allow_ieee_change: false` keeps the NCP's IEEE (`ieee_kept`). TX power: a backup of the hub (`metadata.source` `zigbee-rs-hub …`) carries the one the operator set (`metadata.internal.zigbee_rs.tx_power`, `network/set_tx_power`); the restore applies it and the hub keeps it (unless it has its own, which wins). The backup's `tx_power` (the radio's power then, which may be a default of the hub's: an EmberZNet network it formed without a setting runs at 0 dBm) is not applied, nor that of a hub backup from before this field (an operator's value and a default cannot be told apart): a ZRHP NCP keeps its own power (the NETWORK record says 0x7F), EmberZNet forms at 8 dBm. Other stacks' backups (bellows, zigpy-znp, the ZRHP adapters of Z2M and ZHA, which write `zigbee_rs` too) bring their `tx_power` API 1.17: a restore or an import writes the progress marker `hub/restoring` after its checks, before it changes the radio, and removes it once the backend verified the restored network, the hub stored its ownership and the radio runs that network (up, its extended PAN ID). While it is set (the restore was interrupted: a cut, a lost link, a radio that did not come back), `network/info` and `hub/system` report `restore_pending` {`kind` (`restore`, `import`), `ext_pan_id`, `attempts`, `since`}: the radio's network may be incomplete (its identity and key without its counters, children or link keys). A retry restores the radio again (`network/import` too, even when the radio seems to run the imported network), its first NWK and APS frame counters at least the margin above the highest the interrupted attempts may have used (absolute minimums every backend enforces; EmberZNet's one APS counter also starts above every device's link key counter in the backup). The erase and the restore are bound to the session the request was checked in (`invalid_state` otherwise); only the backend's own reset of the same radio carries that binding on. The request is admitted on the network token of the status that decided `force` and `confirm`: a radio whose network is another one when the job reads it (it came up, changed, another radio) refuses with `network_changed`, nothing changed. The records become the network's the job made only while the radio is exactly what the backend reports its mutation made (the session, the coordinator, the network up with its identity), and the restore finds the radio it was admitted on, or the blank one its own leave left (else `network_changed`, nothing changed): another network or radio by then is not bound to them, and the request answers `in_doubt` with `previous_backup`. A hub without the marker (from 0.7.x) behaves as before |
 | `network/import/preview` | the import document (`zigbee-rs-hub/import` v1: an OCB network part, the devices and groups of a Zigbee2MQTT or ZHA network) in requests of a few kilobytes: `document`, then `network_devices`, `devices`, `groups` batches with `more`; options as `network/import` ([`docs/migration.md`](migration.md#api)) | per request the rows of its devices (`status` `new`/`replace`/`keep`/`skip`, the resolved `definition`, `entities`); the first the `network` summary (`action` `restore`/`same`, `coordinator` `same`/`differs`, `needs`); the last `summary`, `groups`, `not_imported`, `restore_check` (the backend's check, as a job). Changes nothing. An API token is needed |
 | `network/import` | as the preview; `force`, `confirm`, `confirm_ieee_write_once`, `allow_ieee_change`, `skip_backup`, `remove_missing`, `reconfigure` (`auto`, `always`, `never`) | a migration without pairing again ([`docs/migration.md`](migration.md)): the restore check, the running network kept as `network/backup/replaced` before the leave, the restore (NWK margin 2²⁰, APS 2¹⁶, 2²⁰ without a TCLK counter), then the devices (`interview: imported`, verified when they are next heard from, configured again only when the coordinator IEEE changed) and groups; over the network the hub runs already the restore is skipped (its registry must be this network's: `owned` or `untagged`). Result: `network`, `coordinator_changed`, `reconfigure`, `devices` {`new`, `replace`, `keep`, `skip`}, `failed`, `removed`, `groups`, `stored` (`false`: not written, the clients report an error), `pending_verification`, `previous_network_backed_up`, `previous_backup` (as `network/reset`'s). Errors `unauthorized`, `network_required`, `registry_read_only`, `too_large`, `backup_incomplete`, `busy`, `timeout`, the restore's |
 | `network/reset` | `confirm` = `"RESET"`, `channel` or `channels` (default 11–26), `pan_id` (refused, before anything is erased, where `network/info` `form_pan_id` is `false`), `ext_pan_id` (big-endian hex), `tx_power`, `skip_backup`, `token` (API 1.17: `network/info` `token`, the network confirmed; required when the reset erases one), `leave` (default false) | `network` {`pan_id`, `ext_pan_id`, `channel`}, `previous_backup`: the automatic backup of the previous network summarised, or null: {`ext_pan_id`, `pan_id`, `channel`, `devices`, `link_keys`, `nwk_frame_counter`, `aps_frame_counter`, `kept`: the request that returns the file, `network/backup/replaced` (with this `ext_pan_id`) or `network/backup/last`}. No key is in the answer, nor in those of `network/restore` and `network/import`: keys leave the hub only through the backup requests, with an API token (the web UI fetches the kept file and offers it). Backup first, kept as `network/backup/replaced` before the leave (a failed or incomplete backup, `backup_incomplete`, changes nothing unless `skip_backup`; a forming failure after the leave answers the error with `previous_backup`, as `network/restore`), `NWK_LEAVE_RESET` (IEEE override and host endpoints kept; a local wipe, nothing on air, unless `leave`: flags bit2, the coordinator broadcasts a NWK Leave first and its routers drop it, for an explicit "leave network" only; the replaced network stays restorable from its kept backup without; zigbee-rs NCPs before 0.1.3 always broadcast it, EmberZNet's `leaveNetwork` always does), then forming with hub-chosen key and the given parameters. A network the radio stores that is not the records' (`ownership` `mismatch` or `unknown`) is left first too, also while it is down. Also forms a network on an empty NCP. Devices stay in the registry and must join again (also `foreign` ones: the new network takes them); devices known only from the replaced network's NCP tables (imported, never stored, e.g. while the records were another backend's) are dropped with it, not interviewed on the new network API 1.15: `network/reset`, `network/form`, `network/adopt`, `network/restore` and `network/import` are refused with `ncp_layout_mismatch` (nothing changed, no backup taken) while `network/info` has `fault`; a formation the NCP refuses leaves the hub's stored network as it was (a stored network the NCP never confirmed is dropped at the next session). `network/reset`, `network/form` and `network/adopt` need a ready session (`invalid_state` while the radio's session negotiates) and are bound to it: the backend sends the leave, the formation on a radio without a network, and the adoption only in that session (a restart or a reconnect since: `invalid_state`, nothing changed; ask again); `network/restore` and `network/import` bind their leave the same way. API 1.17, the network token: `network/info` `token` names the network the client was shown (this start of the hub, the backend, the radio's session, the coordinator's IEEE, the network's state and identity, the ownership, a held network in full, and the network revision, which every network-state indication the backend receives raises: up, down, left, formed, restored). A `network/reset` that erases a network (one that runs, or one the radio stores) confirms it with `token`: without one it answers `token_required`, with another network's (it came up, went down, changed, also and back again; another radio or session; a restart of the hub) `network_changed`, nothing changed and nothing backed up: look again and decide anew. The token is compared when the job starts, again right before the erase (the backup took time), and its network once more by the code that sends the leave: EZSP and ZNP after their preparatory reads, with every indication that came meanwhile applied; ZRHP reads the NCP's network first, and its driver compares the network revision when it takes the leave for the wire (a leave queued without transmit credit when an `EVT_NETWORK_STATE` comes is dropped, nothing sent; a request that timed out unsent never goes out later; the host raises the revision itself for the changes it makes: a formation, a channel change, a restore's commit). A reconnect of the radio's TCP link while the job reads refuses the erase too. EmberZNet: a command an XOFF held past its timeout is not sent later. A stored network that is not up (`formed_down`, `held`, `mismatch`, `unknown`) cannot be backed up: `network/reset` answers `stored_network_not_up`; the same request with `skip_backup` and the same token replaces it. A leave or formation the radio received but did not answer before its link reset answers `in_doubt` (it may have been done; `previous_backup` is kept, nothing is retried): check `network/info` before anything else. ZRHP: a formation in doubt stays stored until the NCP shows it. ZNP: admin jobs held for the check after a reconnect end when it is not verified within 30 s, also when its answer comes later (a new session). `skip_backup` alone still skips the backup of a running network (`backup_incomplete` when its backup has no key). The web UI sends the token of the network it shows when the RESET is confirmed, and asks to type ERASE before it sends `skip_backup` for a stored network that is not up |
@@ -3700,9 +3753,9 @@ and should not fetch it again on `topology_updated`: a second copy of a
 close its session.
 
 **Network records and their owner.** The device registry, last values,
-groups, bindings, automations, per-device OTA state, the last backup and
-the removed devices (`dev/`, `st/`, `grp/`, `bnd/`, `auto/`, `ota/d/`,
-`bkp/last`, `removed`) belong to one
+groups, bindings (`gpb/`: Green Power, 13.8), automations, per-device OTA
+state, the last backup and the removed devices (`dev/`, `st/`, `grp/`,
+`bnd/`, `gpb/`, `auto/`, `ota/d/`, `bkp/last`, `removed`) belong to one
 network; user definitions and the hub's settings do not. The host store
 tags them with the coordinator backend and network they belong to
 (`hub/owner`: extended PAN ID and a key ID, a hash of the network key;
@@ -5151,13 +5204,11 @@ For every generated definition the generator also emits test vectors:
   frames; FlowerX GP with every combination of model bits (entity sets);
   BGT1 GP identical reports producing a state refresh each time; the
   `gp_unsecured` warning for level-0 commissioning.
-- GP bindings (13.8): capability probe outcomes (zigbee-rs combo, a
-  proxy-only lamp, UNSUPPORTED_ATTRIBUTE); the on-device programming
-  sequence against recorded `EVT_GP_REMOTE_*` answers, including a
-  FAILURE status, a timeout and a target factory reset (drift repair);
-  hub-side execution with duplicate frames from two proxies (one command);
-  executor change without a double execution; removal of a GPD removing
-  its on-device bindings first.
+- GP bindings (13.8): duplicate frames from two proxies give one command;
+  no command before the target gave up the switch (no answer, an incomplete
+  one, a late one, a refusal, a pairing it keeps); restart, restore,
+  damaged and too large backups, a downgrade in between; cleanup over
+  several pages.
 
 ### 18.5 Budgets in CI
 
@@ -5187,8 +5238,8 @@ metering, bulb with color, Aqara sensor, Tuya TRV, Philips remote, IKEA
 remote, IAS contact sensor, a zigbee-rs self-describing device, EnOcean or
 Hue GP switch, zigbee-rs MG22 GPD sensor), interview to entities to commands,
 catalog OTA with a forced failure and rollback. GP bindings: an MG22 GP
-switch bound on-device to a zigbee-rs combo light (press with the hub
-stopped) and hub-side to a non-GP bulb, with the press-to-light latency
+switch bound to a zigbee-rs combo light that ran it itself before, and to a
+non-GP bulb, with the press-to-light latency
 measured against the 150 ms budget (13.8).
 
 ## 19. Open questions

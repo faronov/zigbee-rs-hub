@@ -340,7 +340,7 @@ pub fn aps(dst: ApsDst, ack: bool) -> Request {
         payload: vec![0x01, 0x07, 0x02],
         options: TxOptions {
             ack,
-            extended_timeout: false,
+            ..TxOptions::default()
         },
     })
 }

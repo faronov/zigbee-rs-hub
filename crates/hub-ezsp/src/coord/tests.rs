@@ -82,7 +82,7 @@ fn aps(dst: ApsDst, ack: bool) -> Request {
         payload: vec![0x01, 0x07, 0x01],
         options: TxOptions {
             ack,
-            extended_timeout: false,
+            ..TxOptions::default()
         },
     })
 }
@@ -1530,7 +1530,7 @@ fn gp_requests_are_refused_and_firmware_update_is_not_offered_yet() {
         .iter()
         .find(|c| c.name == Some("gp_frames_ignored"));
     assert_eq!(gp.map(|c| c.value), Some(1));
-    assert!(!rig.log.iter().any(|e| matches!(e, CoordEvent::Gp(_))));
+    assert!(!rig.log.iter().any(|e| matches!(e, CoordEvent::Gp(..))));
     rig.finish();
 }
 

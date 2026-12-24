@@ -50,7 +50,7 @@ pub use admin::{
     RestoreBlob, RestoreEncoder, RestoreOptions, RestoreReport, RestoreStarts, Route, TablesRead,
     is_network_changed, is_session_changed, network_changed, restore_note, session_changed,
 };
-pub use aps::{ApsDst, ApsIndication, ApsRequest, TxOptions};
+pub use aps::{ApsDst, ApsIndication, ApsRequest, Heard, PRESS_MAX_AGE, TxOptions};
 pub use caps::{
     BackupSupport, Capabilities, FwUpdateMethod, GpSupport, InstallCodeSupport, OwnershipModel,
     RadioOps, Tables,

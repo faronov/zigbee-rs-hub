@@ -78,9 +78,9 @@ use zigbee_zrhp::types::Ieee;
 // Sorted, one entry per line: additions from parallel pull requests merge
 // without conflicts (CONTRIBUTING.md, "Registries and lists").
 const BASELINE: &[(&str, isize, isize)] = &[
-    ("ezsp", 17_898, 2_796),
-    ("znp", 16_876, 2_777),
-    ("zrhp", 25_078, 2_711),
+    ("ezsp", 17_898, 2_711),
+    ("znp", 16_876, 2_717),
+    ("zrhp", 25_158, 2_711),
 ];
 
 /// Above the baseline by more than 1 % and `slack` fails (threads and

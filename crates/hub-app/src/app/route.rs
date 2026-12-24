@@ -3,6 +3,9 @@
 //! catalog), result frames delivered to the session's sink or held
 //! behind a snapshot sent in pieces, and the link button's token request.
 
+use hub_devices::gp::stored::GP_BIND_KEY;
+use hub_devices::hub::zgroups::GROUP_KEY;
+
 use super::*;
 
 /// Frames of a session behind a snapshot that goes piece by piece.
@@ -126,6 +129,8 @@ const OPTIONAL_SERVICES: &[(&str, &str)] = &[
     ("ncp/", "this hub has no NCP firmware updater"),
     #[cfg(not(feature = "ota"))]
     ("ota/", "Zigbee device OTA is not in this firmware build"),
+    #[cfg(not(feature = "green-power"))]
+    ("gp/", "Green Power is not in this firmware build (it works with a zigbee-rs radio): stored bindings are kept and stay in backups, but this hub cannot run them"),
     #[cfg(feature = "no-ias-ace")]
     ("alarm/", "the alarm panel is not in this firmware build (zrh-gw03)"),
 ];
@@ -235,12 +240,44 @@ impl Runner {
             Some(c) => c,
             None => &mut self.no_catalog,
         };
-        for frame in self.api.handle_head(&mut self.engine, sid, head, now, Some(ext)) {
+        #[cfg(feature = "green-power")]
+        let binding = matches!(ty, "gp/bindings/create" | "gp/bindings/update" | "gp/bindings/delete").then(|| (head.id, ty == "gp/bindings/create"));
+        #[allow(unused_mut)]
+        let mut frames = self.api.handle_head(&mut self.engine, sid, head, now, Some(ext));
+        #[cfg(feature = "green-power")]
+        if let Some((id, made)) = binding {
+            self.store_binding(id, made, &mut frames, now);
+        }
+        for frame in frames {
             self.deliver(sid, frame);
         }
         if changed {
             self.registry.definitions_changed(now);
         }
+    }
+
+    /// The changed Green Power bindings are stored before the request's
+    /// answer (`frames`) goes out; one that cannot be stored is not made.
+    #[cfg(feature = "green-power")]
+    #[inline(never)]
+    fn store_binding(&mut self, id: u64, made: bool, frames: &mut [Frame], now: Millis) {
+        let Some(Frame::Text(answer)) = frames.first_mut() else { return };
+        if !answer.contains("\"success\":true") {
+            return;
+        }
+        if self.registry.store_gp(&*self.records, &self.engine) {
+            return;
+        }
+        let why = if made {
+            let v: serde_json::Value = serde_json::from_slice(answer.as_bytes()).unwrap_or_default();
+            if let Some(b) = v["result"]["id"].as_u64() {
+                let _ = self.engine.delete_binding(b as u32, now);
+            }
+            "the binding cannot be stored: not made"
+        } else {
+            "done, but it cannot be stored: tried again; after a restart before that the binding is as it was"
+        };
+        *answer = result(id, Err(hub_devices::hub::ApiError::new("failed", why)));
     }
 
     /// `devices/remove` of a device the engine lacks whose record is stored
@@ -329,6 +366,31 @@ impl Runner {
                 })
                 .collect()
         };
+        let registry = &self.registry;
+        let host = || {
+            // One record at a time next to the text.
+            fn list(prefix: &str, l: impl Iterator<Item = (String, Vec<u8>)>) -> String {
+                let mut out = String::from("[");
+                for (_, v) in l.filter(|(k, _)| k.starts_with(prefix)) {
+                    if out.len() > 1 {
+                        out.push(',');
+                    }
+                    out.push_str(&String::from_utf8_lossy(&v));
+                }
+                out.push(']');
+                out
+            }
+            let ours = |k: &str| k.starts_with(GROUP_KEY) || k.starts_with(GP_BIND_KEY);
+            crate::admin::HostRecords {
+                known: known(),
+                groups: list(GROUP_KEY, engine.zg_export()),
+                #[cfg(feature = "green-power")]
+                gp_bindings: list(GP_BIND_KEY, engine.gp_export()),
+                #[cfg(not(feature = "green-power"))]
+                gp_bindings: crate::registry::stored_gp(&*self.records),
+                unreadable: registry.unreadable().filter(|(k, _)| ours(k)).map(|(k, _)| k.to_string()).collect(),
+            }
+        };
         let status = self.status.clone();
         let sessions = self.sinks.len();
         let inbound = self.inbound.stats();
@@ -401,6 +463,7 @@ impl Runner {
             preview: &preview,
             api: &mut self.api,
             known: &known,
+            host: &host,
             max_devices: self.cfg.max_devices,
             live: self.engine.devices().count(),
             app_facts: &app_facts,

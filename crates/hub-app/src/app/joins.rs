@@ -2,6 +2,10 @@
 //! its guard on a low heap, removed devices kept out, devices paired
 //! again, and migrated devices applied.
 
+use hub_devices::gp::bindings::GpBindingRecord;
+#[cfg(feature = "green-power")]
+use hub_devices::gp::stored::GP_BIND_KEY;
+
 use super::*;
 
 /// A removed device that joins this long after joining closed is still
@@ -232,20 +236,42 @@ impl Runner {
         let _ = b.done.send(a);
     }
 
-    /// A restored backup's groups replace the hub's, those of records the
+    /// A restored backup's groups and Green Power bindings replace the hub's, those of records the
     /// restore made readable too. Whether they are stored.
     #[inline(never)]
-    pub(super) fn restore_groups(&mut self, list: &[serde_json::Value], now: Millis) -> bool {
+    pub(super) fn restore_groups(
+        &mut self,
+        groups: Option<&[serde_json::Value]>,
+        gp_bindings: Option<Vec<GpBindingRecord>>,
+        now: Millis,
+    ) -> bool {
         self.engine.begin_load();
         self.check_registry(now);
-        self.engine.zg_replace_groups(list, now);
+        if let Some(l) = groups {
+            self.engine.zg_replace_groups(l, now);
+        }
         self.loaded();
         self.note_touched(now);
+        #[cfg(not(feature = "green-power"))]
+        let kept = gp_bindings.is_none_or(|l| {
+            info!("app: {} Green Power bindings from the restored backup are kept: this image cannot run them", l.len());
+            self.registry.keep_gp(&*self.records, l)
+        });
+        #[cfg(feature = "green-power")]
+        let kept = true;
+        #[cfg(feature = "green-power")]
+        if let Some(l) = gp_bindings {
+            info!("app: {} Green Power bindings from the restored backup", l.len());
+            self.registry.replaced(GP_BIND_KEY);
+            self.engine.gp_replace_bindings(l);
+            // Their events come later; the flush below stores them.
+            self.registry.touched("grp:", false, now);
+        }
         let errors = self.registry.errors;
         self.registry.flush(&*self.records, &mut self.engine, now, true);
         info!("app: {} groups from the restored backup", self.engine.zg.groups.len());
         let open = kv::with(&*self.records, |s| s.gate()) == hub_store::Gate::Open;
-        self.registry.loaded && open && self.registry.errors == errors
+        kept && self.registry.loaded && open && self.registry.errors == errors
     }
 
     /// `permit_join` events whoever opened or closed joining (API, console,

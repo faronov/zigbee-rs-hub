@@ -22,6 +22,7 @@ use crate::device::*;
 use crate::expr::{ExprCtx, ExprEnv, Value};
 use crate::fingerprint::EndpointFp;
 use crate::generic::{GenericInput, generic_entities};
+#[cfg(feature = "green-power")]
 use crate::gp::types::GpdId;
 use crate::intern::Sym;
 use crate::know::{Ep, Knowledge};
@@ -348,9 +349,13 @@ pub enum HubEvent {
         /// Body: a JSON object with its own `topic` field.
         text: String,
     },
+    /// Green Power binding `id` changed (`gp/binding`): as
+    /// [`GroupUpdated`](Self::GroupUpdated).
+    GpBinding(u32),
     /// GP topic events (13.7).
     Gp {
-        /// `gp/commissioning`, `gp/pending`, `gp/commissioned`, `gp/failed`, `gp/binding`.
+        /// `gp/commissioning`, `gp/pending`, `gp/commissioned`, `gp/failed`,
+        /// `gp/binding` (removed).
         kind: String,
         /// Body.
         body: J,
@@ -646,8 +651,10 @@ pub struct Hub<T: ZigbeeTransport> {
     /// entry outlives its last device only until the next purge
     /// ([`Self::purge_schemas`]). A few entries: searched in order.
     pub(crate) schema_cache: Vec<(Vec<u8>, Weak<Definition>)>,
+    #[cfg(feature = "green-power")]
     pub(crate) gp: crate::gp::GpHubState,
     /// The GP frame being processed (for event `bindings` attributes).
+    #[cfg(feature = "green-power")]
     pub(crate) gp_last_frame: Option<(GpdId, u8, Vec<u8>)>,
     /// Features advertised and accepted (8.5).
     pub features: Vec<&'static str>,
@@ -879,7 +886,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             events_peak: 0,
             schema_decoder: None,
             schema_cache: Vec::new(),
+            #[cfg(feature = "green-power")]
             gp: Default::default(),
+            #[cfg(feature = "green-power")]
             gp_last_frame: None,
             features: HUB_FEATURES.to_vec(),
             catalog_on_demand: None,
@@ -1241,6 +1250,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             options: TxOptions {
                 ack: true,
                 extended_timeout: extended,
+                ..TxOptions::default()
             },
         };
         let _ = self.transport.submit(Request::Aps(req));
@@ -1278,6 +1288,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.pending.retain(|_, p| p.device != id);
         self.interview_quirks.retain(|x| x != id);
         self.notes.remove(id);
+        self.gp_target_forgotten(id);
         self.defs.purge();
         self.purge_schemas();
         self.emit(HubEvent::DeviceRemoved(id.to_string(), reason));

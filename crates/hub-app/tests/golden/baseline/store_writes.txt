@@ -31,9 +31,10 @@ kv_put st/zb:6d6b00000000c0b0 35 B
 @ gp: sink config, commissioning
 kv_put dev/gp:00f40002 75 B
 kv_put st/gp:00f40002 17 B
-@ gp: remote pairing (binding on the light)
-kv_put dev/zb:6d6b00000000c0b0 143 B
-kv_put st/zb:6d6b00000000c0b0 35 B
+@ gp: binding, the pairing taken off the light
+kv_put bnd/gp 13 B
+kv_put gpb/00000001 309 B
+kv_put gpb/00000001 322 B
 @ app stop
 @ app restart: registry restored, NCP device import
 kv_put st/zb:6d6b00000000c0b0 41 B
@@ -43,15 +44,16 @@ kv_put st/zb:6d6b00000000c0b0 41 B
 device_del b0c0000000006b6d
 kv_del dev/zb:6d6b00000000c0b0
 kv_del st/zb:6d6b00000000c0b0
+kv_put gpb/00000001 262 B
 kv_put removed 9 B
 @ api: network/info, hub/info, hub/system, network/diagnostics
 @ backup: export
-kv_put bkp/last 929 B
+kv_put bkp/last 1208 B
 @ reset: backup, leave, form, NCP device import
 kv_del removed
-kv_put bkp/last 895 B
+kv_put bkp/last 1174 B
 kv_put bkp/replaced 16 B
-kv_put bkp/replaced/00124b0001020304 895 B
+kv_put bkp/replaced/00124b0001020304 1174 B
 kv_put hub/owner 150 B
 kv_put hub/owner 151 B
 kv_put zrhp/net_confirmed 8 B
@@ -63,6 +65,8 @@ fc 0100104f000000000000
 fc 0200102f000000000000
 kv_del hub/restoring
 kv_put dev/zb:5a52530000000001 125 B
+kv_put gpb/00000001 263 B
+kv_put gpb/00000001 309 B
 kv_put hub/owner 150 B
 kv_put hub/restoring 118 B
 kv_put st/zb:5a52530000000001 27 B

@@ -81,6 +81,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             options: TxOptions {
                 ack: true,
                 extended_timeout: dev.sleepy(),
+                ..TxOptions::default()
             },
         }
     }
@@ -235,6 +236,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             options: TxOptions {
                 ack: true,
                 extended_timeout: dev.sleepy() || !dev.ident().node_desc(),
+                ..TxOptions::default()
             },
         };
         self.send_tracked(dev_id, req, purpose, tsn, true, now);

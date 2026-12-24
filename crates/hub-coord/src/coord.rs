@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    ApsIndication, Capabilities, CoordError, GpEvent, NetworkOwnership, Progress, Request,
+    ApsIndication, Capabilities, CoordError, GpEvent, Heard, NetworkOwnership, Progress, Request,
     RequestId, Terminal,
 };
 
@@ -97,7 +97,8 @@ pub enum CoordEvent {
         relays: Vec<u16>,
     },
     /// Green Power event.
-    Gp(Box<GpEvent>),
+    /// And when its frame came.
+    Gp(Box<GpEvent>, Heard),
     /// [`Progress`] of a request.
     Progress {
         /// The request.

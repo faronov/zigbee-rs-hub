@@ -16,8 +16,11 @@ step_clippy_hub_coord_testkit() {
   cargo clippy -p hub-coord --all-targets --features testkit -- -D warnings
 }
 
-# Without the bank reader (feature bank, off in the images without bank slots).
+# Without the bank reader (feature bank, off in the images without bank slots),
+# and without Green Power too (green-power, off in the images whose radio
+# cannot do it).
 step_clippy_hub_devices_nodefault() {
+  cargo clippy -p hub-devices --no-default-features --features green-power --all-targets -- -D warnings
   cargo clippy -p hub-devices --no-default-features --all-targets -- -D warnings
 }
 
@@ -106,6 +109,13 @@ step_test_hub_app_cold_stress() {
 
 step_test_hub_web_nodefault() {
   cargo test -p hub-web --no-default-features
+}
+
+# The page's upload of a backup to restore: frames within the hub's limit.
+# Skipped on a build machine without Node.js (the CI's has it).
+step_web_upload() {
+  [ -n "${CI:-}" ] || command -v node >/dev/null || { echo "no node: skipped"; return; }
+  node crates/hub-web/tests/upload.mjs
 }
 
 # Every variant's page and modules compressed again within their

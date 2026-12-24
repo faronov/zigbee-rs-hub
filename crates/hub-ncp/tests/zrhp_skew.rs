@@ -471,7 +471,7 @@ fn on_off(dst: ApsDst, ack: bool, seq: u8) -> Request {
         payload: vec![0x01, seq, 0x02],
         options: TxOptions {
             ack,
-            extended_timeout: false,
+            ..TxOptions::default()
         },
     })
 }

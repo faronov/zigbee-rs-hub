@@ -767,7 +767,7 @@ fn aps_terminals_are_the_same_on_every_backend() {
                 profile: 0x0104,
                 cluster: 0x0006,
                 payload: vec![0x01, 0x01, 0x02],
-                options: TxOptions { ack, extended_timeout: false },
+                options: TxOptions { ack, ..TxOptions::default() },
             });
             // A backend still bringing its network up refuses: once more.
             let t0 = Instant::now();

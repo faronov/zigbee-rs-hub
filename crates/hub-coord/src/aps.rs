@@ -2,6 +2,10 @@
 //! `EVT_APS_DATA_INDICATION` (moved from `hub_devices::transport`, which
 //! re-exports them).
 
+use std::num::NonZeroU32;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
 /// APS destination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ApsDst {
@@ -20,7 +24,47 @@ pub struct TxOptions {
     pub ack: bool,
     /// Bit 5, extended timeout (sleepy destinations).
     pub extended_timeout: bool,
+    /// The request passes on a button press received then: it goes out in
+    /// the session the press came in and before the press is
+    /// [`PRESS_MAX_AGE`] old, or is refused. It is never kept for a later
+    /// session nor sent again.
+    #[serde(skip)]
+    pub heard: Option<Heard>,
 }
+
+/// When something was received, in ms since the first use: four bytes in
+/// every queue slot, where an [`Instant`] takes sixteen. Good for times less
+/// than 24 days apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Heard(NonZeroU32);
+
+impl Heard {
+    /// Now.
+    pub fn now() -> Self {
+        static T0: OnceLock<Instant> = OnceLock::new();
+        let ms = T0.get_or_init(Instant::now).elapsed().as_millis() as u32;
+        Self(NonZeroU32::new(ms).unwrap_or(NonZeroU32::MIN))
+    }
+
+    /// How long ago.
+    pub fn age(self) -> Duration {
+        Duration::from_millis(Self::now().0.get().wrapping_sub(self.0.get()).into())
+    }
+
+    /// Not before `other`.
+    pub fn since(self, other: Self) -> bool {
+        self.0.get().wrapping_sub(other.0.get()) < 1 << 31
+    }
+
+    /// The time `by` before this one.
+    pub fn earlier(self, by: Duration) -> Self {
+        let ms = self.0.get().wrapping_sub(by.as_millis() as u32);
+        Self(NonZeroU32::new(ms).unwrap_or(NonZeroU32::MAX))
+    }
+}
+
+/// A press older than this does nothing any more.
+pub const PRESS_MAX_AGE: Duration = Duration::from_secs(3);
 
 /// One `APS_DATA_REQUEST`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

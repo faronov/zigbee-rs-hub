@@ -327,6 +327,14 @@
         ]
       }
     },
+    "gp/targets/cleanup": {
+      "engine": true,
+      "required": {
+        "device": [
+          "string"
+        ]
+      }
+    },
     "gp/targets/probe": {
       "engine": true,
       "required": {

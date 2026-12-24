@@ -101,6 +101,8 @@ mod tests_baseline;
 ))]
 mod tests_api_schema;
 #[cfg(all(test, feature = "zrhp"))]
+mod tests_gp;
+#[cfg(all(test, feature = "zrhp"))]
 mod tests_groups;
 #[cfg(all(test, feature = "zrhp"))]
 mod tests_owner;

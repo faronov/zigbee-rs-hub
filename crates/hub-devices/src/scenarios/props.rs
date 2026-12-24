@@ -55,6 +55,7 @@ proptest! {
         let _ = crate::zcl::frame::parse_read_attributes_rsp(&bytes);
         let _ = crate::zdo::ZdoMessage::parse(0x8004, &bytes);
         let _ = crate::tuya::parse_data(&bytes);
+        #[cfg(feature = "green-power")]
         let _ = crate::gp::generic::decode_report(0xA2, &bytes);
         let _ = crate::codec::decode_tagged(&bytes);
     }

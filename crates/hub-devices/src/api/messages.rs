@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value as J;
 
+#[cfg(feature = "green-power")]
 use crate::gp::bindings::{BindAction, BindTrigger, CreateBinding, ExecutorChoice};
 use crate::hub::ApiError;
 
@@ -257,6 +258,7 @@ pub enum Request {
     #[serde(rename = "catalog/status")]
     CatalogStatus,
 
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/commissioning/open")]
     GpCommissioningOpen {
         duration_s: u16,
@@ -264,18 +266,23 @@ pub enum Request {
         #[serde(default)]
         exit_on_first_pairing: bool,
     },
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/commissioning/close")]
     GpCommissioningClose,
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/commissioning/status")]
     GpCommissioningStatus,
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/devices/list")]
     GpDevicesList,
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/devices/remove")]
     GpDevicesRemove {
         #[serde(rename = "device")]
         id: String,
         send_remove: bool,
     },
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/config")]
     GpConfig {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -283,6 +290,7 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         communication_mode: Option<u8>,
     },
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/config/get")]
     GpConfigGet,
     #[serde(rename = "gp/bindings/list")]
@@ -292,8 +300,10 @@ pub enum Request {
         #[serde(default)]
         target: Option<String>,
     },
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/bindings/create")]
     GpBindingsCreate(CreateBinding),
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/bindings/update")]
     GpBindingsUpdate {
         #[serde(rename = "binding")]
@@ -305,18 +315,24 @@ pub enum Request {
         #[serde(default)]
         trigger: Option<BindTrigger>,
     },
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/bindings/delete")]
     GpBindingsDelete {
         #[serde(rename = "binding")]
         binding_id: u32,
     },
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/bindings/verify")]
     GpBindingsVerify {
         #[serde(default, rename = "binding")]
         binding_id: Option<u32>,
     },
+    #[cfg(feature = "green-power")]
     #[serde(rename = "gp/targets/probe")]
     GpTargetsProbe { device: String },
+    #[cfg(feature = "green-power")]
+    #[serde(rename = "gp/targets/cleanup")]
+    GpTargetsCleanup { device: String },
 
     // ZCL console (14.7): the arguments stay JSON (parsed by
     // `console::request`; a derived struct costs ~9 KB of flash).
@@ -507,43 +523,60 @@ impl Request {
                 device: take(m, "device")?,
             },
             "catalog/status" => R::CatalogStatus,
+            #[cfg(feature = "green-power")]
             "gp/commissioning/open" => R::GpCommissioningOpen {
                 duration_s: take(m, "duration_s")?,
                 involve_proxies: opt(m, "involve_proxies")?.unwrap_or(true),
                 exit_on_first_pairing: or_default(m, "exit_on_first_pairing")?,
             },
+            #[cfg(feature = "green-power")]
             "gp/commissioning/close" => R::GpCommissioningClose,
+            #[cfg(feature = "green-power")]
             "gp/commissioning/status" => R::GpCommissioningStatus,
+            #[cfg(feature = "green-power")]
             "gp/devices/list" => R::GpDevicesList,
+            #[cfg(feature = "green-power")]
             "gp/devices/remove" => R::GpDevicesRemove {
                 id: take(m, "device")?,
                 send_remove: opt(m, "send_remove")?.unwrap_or(true),
             },
+            #[cfg(feature = "green-power")]
             "gp/config" => R::GpConfig {
                 security_level: opt(m, "security_level")?,
                 communication_mode: opt(m, "communication_mode")?,
             },
+            #[cfg(feature = "green-power")]
             "gp/config/get" => R::GpConfigGet,
+            #[cfg(feature = "green-power")]
             "gp/bindings/list" => R::GpBindingsList {
                 gpd: opt(m, "gpd")?,
                 target: opt(m, "target")?,
             },
+            #[cfg(feature = "green-power")]
             "gp/bindings/create" => R::GpBindingsCreate(
                 serde_json::from_value(J::Object(std::mem::take(m))).map_err(|e| e.to_string())?,
             ),
+            #[cfg(feature = "green-power")]
             "gp/bindings/update" => R::GpBindingsUpdate {
                 binding_id: take(m, "binding")?,
                 executor: opt(m, "executor")?,
                 action: opt(m, "action")?,
                 trigger: opt(m, "trigger")?,
             },
+            #[cfg(feature = "green-power")]
             "gp/bindings/delete" => R::GpBindingsDelete {
                 binding_id: take(m, "binding")?,
             },
+            #[cfg(feature = "green-power")]
             "gp/bindings/verify" => R::GpBindingsVerify {
                 binding_id: opt(m, "binding")?,
             },
+            #[cfg(feature = "green-power")]
             "gp/targets/probe" => R::GpTargetsProbe {
+                device: take(m, "device")?,
+            },
+            #[cfg(feature = "green-power")]
+            "gp/targets/cleanup" => R::GpTargetsCleanup {
                 device: take(m, "device")?,
             },
             "zcl/read" => R::ZclRead(J::Object(std::mem::take(m))),

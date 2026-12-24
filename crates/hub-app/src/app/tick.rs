@@ -245,6 +245,10 @@ impl Runner {
                 info!("app: hub endpoint joined {n} groups");
             }
         }
+        if self.registered && ready && verified && (self.engine.gp_waits() || self.gp_for != cookie) {
+            self.gp_for = cookie;
+            self.engine.gp_resume(now);
+        }
         // Not while a migration imports its devices: the NCP's would all
         // be interviewed first.
         if self.registered && self.cfg.import_ncp_devices && ready && verified && !self.admin.import_holds() {

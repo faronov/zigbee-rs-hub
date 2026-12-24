@@ -31,7 +31,7 @@ use zigbee_zrhp::msg::data::{self as wd, ApsDataRequest, EvtApsDataIndication, i
 use zigbee_zrhp::msg::gp as wg;
 use zigbee_zrhp::msg::ids;
 use zigbee_zrhp::msg::network::EvtDeviceJoined;
-use zigbee_zrhp::records::{GpSinkRecord, GpTranslation, GpTranslationRecord, Record};
+use zigbee_zrhp::records::{GpSinkRecord, Record};
 use zigbee_zrhp::types::Ieee;
 
 use crate::baseline::{self, Req, Step};
@@ -853,7 +853,7 @@ fn coordinator_boundary_scenario() {
         gpd_id: wg::GpdId::SrcId(GPD),
         device_id: 0x02,
         flags: 0,
-        record: Record::GpSink(sink),
+        record: Record::GpSink(sink.clone()),
     };
     event(&r.sim, ids::EVT_GP_COMMISSIONED, &done);
     let gpd_id = format!("gp:{GPD:08x}");
@@ -865,65 +865,44 @@ fn coordinator_boundary_scenario() {
     api.ok(json!({"type": "gp/commissioning/close"}));
     rec.end("gp: sink config, commissioning", Some(&mut api));
 
-    // Remote pairing: a binding the light executes (ZRHP remote GP
-    // provisioning; the answers are the light's, through the NCP).
+    // A binding the hub runs. The light still has the switch (an older hub
+    // programmed it): it is asked, taken off and asked again (ZRHP remote
+    // GP provisioning; the answers are the light's, through the NCP).
     let binding = api.ok(json!({"type": "gp/bindings/create", "gpd": gpd_id, "trigger": {"command_id": 0x22},
         "target": {"device": light_id, "endpoint": 11},
-        "action": {"cluster": 6, "command": 2, "payload": {"mode": "fixed", "bytes": []}}, "executor": "device"}))["id"]
-    .clone();
+        "action": {"cluster": 6, "command": 2, "payload": {"mode": "fixed", "bytes": []}}}));
+    assert_eq!((&binding["executor"], &binding["state"]), (&json!("hub"), &json!("pending")));
+    fn table<'a>(sim: &SimNcp, records: &'a [Record<'a>]) -> wg::EvtGpRemoteSinkTable<'a> {
+        wg::EvtGpRemoteSinkTable {
+            src_nwk: LIGHT_NWK,
+            zcl_tsn: gp_tsn(sim),
+            status: if records.is_empty() { 0x8B } else { 0 },
+            total: records.len() as u8,
+            start_index: 0xFF,
+            flags: 0,
+            records: List::new(records),
+        }
+    }
     rec.wait_for(ids::GP_REMOTE_SINK_TABLE_REQUEST, 1);
-    let st = wg::EvtGpRemoteSinkTable {
-        src_nwk: LIGHT_NWK,
-        zcl_tsn: gp_tsn(&r.sim),
-        status: 0x8B,
-        total: 0,
-        start_index: 0,
-        flags: 0,
-        records: List::new(&[]),
-    };
-    event(&r.sim, ids::EVT_GP_REMOTE_SINK_TABLE, &st);
+    event(&r.sim, ids::EVT_GP_REMOTE_SINK_TABLE, &table(&r.sim, &[Record::GpSink(sink)]));
     rec.wait_for(ids::GP_PAIRING_CONFIGURATION, 1);
-    let status = |command_id| wg::EvtGpRemoteStatus {
+    let status = wg::EvtGpRemoteStatus {
         src_nwk: LIGHT_NWK,
         zcl_tsn: gp_tsn(&r.sim),
-        command_id,
+        command_id: 0x09,
         zcl_status: 0,
     };
-    event(&r.sim, ids::EVT_GP_REMOTE_STATUS, &status(0x09));
-    rec.wait_for(ids::GP_TRANSLATION_UPDATE, 1);
-    event(&r.sim, ids::EVT_GP_REMOTE_STATUS, &status(0x07));
-    rec.wait_for(ids::GP_TRANSLATION_REQUEST, 1);
-    let tr = GpTranslationRecord {
-        gpd_id: wg::GpdId::SrcId(GPD),
-        translation: GpTranslation {
-            gpd_command: 0x22,
-            endpoint: 11,
-            profile: 0x0104,
-            cluster: 6,
-            zcl_command: 2,
-            payload_len: 0,
-            payload: &[],
-        },
-    };
-    let recs = [Record::GpTranslation(tr)];
-    let table = wg::EvtGpRemoteTranslationTable {
-        src_nwk: LIGHT_NWK,
-        zcl_tsn: gp_tsn(&r.sim),
-        status: 0,
-        total: 1,
-        start_index: 0,
-        flags: 0,
-        records: List::new(&recs),
-    };
-    event(&r.sim, ids::EVT_GP_REMOTE_TRANSLATION_TABLE, &table);
-    until("the binding active on the light", || {
+    event(&r.sim, ids::EVT_GP_REMOTE_STATUS, &status);
+    rec.wait_for(ids::GP_REMOTE_SINK_TABLE_REQUEST, 2);
+    event(&r.sim, ids::EVT_GP_REMOTE_SINK_TABLE, &table(&r.sim, &[]));
+    until("the binding in effect", || {
         let l = api.call(json!({"type": "gp/bindings/list", "gpd": gpd_id}));
         l["result"].as_array().is_some_and(|a| {
             a.iter()
-                .any(|x| x["id"] == binding && x["state"] == "active")
+                .any(|x| x["id"] == binding["id"] && x["state"] == "active")
         })
     });
-    rec.end("gp: remote pairing (binding on the light)", Some(&mut api));
+    rec.end("gp: binding, the pairing taken off the light", Some(&mut api));
 
     // An app restart: the registry and last values are written at the
     // stop, restored at the start.

@@ -9,14 +9,18 @@
 //! ([`Hub::take_deferred`]).
 
 use super::*;
+#[cfg(feature = "green-power")]
 use crate::gp::GpSinkSettings;
+#[cfg(feature = "green-power")]
 use crate::gp::bindings::RemoteWait;
+#[cfg(feature = "green-power")]
 use crate::gp::types::GpEvent;
 use crate::transport::{CoordError, Outcome, Progress, Request, RequestId, Terminal};
 
 /// Answer tickets, apart from command tickets (which count from 1).
 const ANSWER_TICKETS: u64 = 1 << 63;
 
+#[cfg(feature = "green-power")]
 /// Remote GP answers kept until their request is accepted.
 const MAX_EARLY: usize = 4;
 
@@ -78,6 +82,7 @@ pub(crate) enum Then {
         /// Opened to install codes only (its refusals keep their meaning).
         codes_only: bool,
     },
+    #[cfg(feature = "green-power")]
     /// The GP commissioning window opened.
     GpOpen {
         duration_s: u16,
@@ -85,12 +90,16 @@ pub(crate) enum Then {
         exit_on_first_pairing: bool,
         at: Millis,
     },
+    #[cfg(feature = "green-power")]
     /// The GP commissioning window closed.
     GpClose,
+    #[cfg(feature = "green-power")]
     /// GP sink settings written.
     GpConfig(GpSinkSettings),
+    #[cfg(feature = "green-power")]
     /// A GPD's Sink Table entry removed, then its device.
     GpRemove(GpRemoved),
+    #[cfg(feature = "green-power")]
     /// A remote GP request, until the NCP accepts it with its ZCL TSN.
     GpRemote(Box<RemoteWait>),
 }
@@ -110,12 +119,14 @@ pub(crate) enum GroupTail {
 /// The device record dropped once its Sink Table entry is gone.
 pub(crate) enum GpRemoved {
     /// `gp/devices/remove`.
+    #[cfg(feature = "green-power")]
     Entry(String),
     /// `devices/remove`.
     Device(String),
 }
 
 /// The ZCL TSN of a remote GP answer.
+#[cfg(feature = "green-power")]
 fn remote_tsn(ev: &GpEvent) -> Option<u8> {
     match ev {
         GpEvent::RemoteStatus { zcl_tsn, .. }
@@ -130,7 +141,10 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// coordinator reports them.
     pub fn on_outcome(&mut self, id: RequestId, outcome: Outcome, now: Millis) {
         match outcome {
+            #[cfg(feature = "green-power")]
             Outcome::Progress(Progress::Accepted { zcl_tsn }) => self.gp_accepted(id, zcl_tsn, now),
+            #[cfg(not(feature = "green-power"))]
+            Outcome::Progress(Progress::Accepted { .. }) => {}
             Outcome::Done(t) => match self.controls.remove(&id) {
                 Some(c) => {
                     let r = match t {
@@ -355,12 +369,19 @@ impl<T: ZigbeeTransport> Hub<T> {
                 // checked before the request were older).
                 (Err(e), _) if refused_not_up(&e) => Some(Err(self.not_up_now())),
                 (Err(e), _) => Some(Err(busy(e))),
+                #[cfg(feature = "green-power")]
                 (Ok(()), Some(d)) => {
                     self.gp_open(u16::from(d), true, false, answer, at);
                     None
                 }
+                #[cfg(not(feature = "green-power"))]
+                (Ok(()), Some(_)) => {
+                    let _ = at;
+                    Some(Ok(J::Null))
+                }
                 (Ok(()), None) => Some(Ok(J::Null)),
             },
+            #[cfg(feature = "green-power")]
             Then::GpOpen {
                 duration_s,
                 involve_proxies,
@@ -370,11 +391,14 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.gp_window_opened(duration_s, involve_proxies, exit_on_first_pairing, at);
                 J::Null
             })),
+            #[cfg(feature = "green-power")]
             Then::GpClose => Some(r.map_err(busy).map(|()| {
                 self.gp_window_closed(1, now);
                 J::Null
             })),
+            #[cfg(feature = "green-power")]
             Then::GpConfig(s) => Some(r.map_err(busy).map(|()| self.gp_sink_set(s))),
+            #[cfg(feature = "green-power")]
             Then::GpRemove(removed) => Some(r.map_err(busy).map(|()| {
                 match removed {
                     GpRemoved::Entry(id) => self.remove_device_entry(&id),
@@ -382,12 +406,13 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
                 J::Null
             })),
+            #[cfg(feature = "green-power")]
             Then::GpRemote(w) => {
-                // Ended without a TSN: nothing to wait for. A failure of the
-                // first send fails the binding.
-                if let (Err(e), Some(id), 0) = (r, w.binding, w.retries) {
-                    self.binding_failed(id, None, format!("transport: {e}"));
-                }
+                // Ended without a TSN: no answer can be told from others.
+                let why = r
+                    .err()
+                    .map_or("no answer to wait for".into(), |e| format!("not sent: {e}"));
+                self.remote_lost(&w, &why, now);
                 self.gp_early_gc();
                 None
             }
@@ -405,7 +430,10 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.events.insert(at, HubEvent::Answer { ticket, result });
         }
     }
+}
 
+#[cfg(feature = "green-power")]
+impl<T: ZigbeeTransport> Hub<T> {
     /// A remote GP request accepted: its wait is keyed by the ZCL TSN from
     /// now on, and answers that came first are handled.
     fn gp_accepted(&mut self, id: RequestId, zcl_tsn: Option<u8>, now: Millis) {
@@ -419,8 +447,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         else {
             return;
         };
-        if let Some(t) = zcl_tsn {
-            self.gp.remote.insert(t, *w);
+        if zcl_tsn.is_none() {
+            self.remote_lost(&w, "no answer to wait for", now);
+        } else if let Some(t) = zcl_tsn {
+            if let Some(old) = self.gp.remote.insert(t, *w) {
+                self.remote_lost(&old, "it does not answer", now);
+            }
             let (due, keep) = std::mem::take(&mut self.gp.early)
                 .into_iter()
                 .partition(|e| remote_tsn(e) == Some(t));

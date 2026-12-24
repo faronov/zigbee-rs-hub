@@ -28,6 +28,7 @@ use hub_coord::{
     NetworkOwnership, OwnershipModel, RegistryState, RestoreOptions, SessionState,
 };
 use hub_devices::api::{ApiServer, SessionId};
+use hub_devices::gp::bindings::GpBindingRecord;
 use hub_devices::hub::ApiError;
 use hub_store::{KvStore, kv};
 use log::{info, warn};
@@ -178,9 +179,10 @@ pub enum JobOut {
     Replacing,
     /// The NCP's network was replaced: import its devices again.
     Reimport,
-    /// A restored backup's groups (`metadata.internal.zigbee_rs.groups`)
-    /// replace the hub's; the app answers whether they are stored.
-    Groups(Vec<J>, std::sync::mpsc::Sender<bool>),
+    /// A restored backup's groups and Green Power bindings
+    /// (`groups`, `gp_bindings` in `metadata.internal.zigbee_rs`) replace
+    /// the hub's; the app answers whether they are stored.
+    Groups { groups: Option<Vec<J>>, gp_bindings: Option<Vec<GpBindingRecord>>, done: std::sync::mpsc::Sender<bool> },
     /// An import's devices and groups for the engine (`network/import`);
     /// the app answers on the batch's channel once they are stored.
     Import(Box<crate::migrate::Batch>),
@@ -203,6 +205,8 @@ pub struct Ctx<'a> {
     pub api: &'a mut ApiServer,
     /// Devices the engine knows.
     pub known: &'a dyn Fn() -> Vec<Known>,
+    /// What the hub adds to a network backup.
+    pub host: &'a dyn Fn() -> HostRecords,
     /// Devices the engine holds at most.
     pub max_devices: Option<usize>,
     /// Those it holds (`known` has the Zigbee ones only).
@@ -221,6 +225,20 @@ pub struct Ctx<'a> {
     pub out: Out,
     /// Wall clock, s.
     pub now_s: f64,
+}
+
+/// The hub's part of a network backup, as the engine has it now: a change
+/// just answered is in it, stored or not.
+pub struct HostRecords {
+    /// Devices.
+    pub known: Vec<Known>,
+    /// Groups in their stored form, a JSON array.
+    pub groups: String,
+    /// Green Power bindings, likewise.
+    pub gp_bindings: String,
+    /// Keys of stored groups and bindings that could not be read: they are
+    /// not in the backup.
+    pub unreadable: Vec<String>,
 }
 
 /// Maintenance state of the app.

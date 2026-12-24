@@ -1044,7 +1044,8 @@ pub struct Queued {
 /// GP specifics of a device.
 #[derive(Debug, Clone)]
 pub struct GpState {
-    /// Sink record from `EVT_GP_COMMISSIONED`.
+    /// Sink record from `EVT_GP_COMMISSIONED`, without the GPD's key: the
+    /// sink has it, and the hub has no use for it.
     pub sink: Option<GpSinkRecord>,
     /// Last accepted frame counter.
     pub frame_counter: u32,

@@ -2,7 +2,12 @@
 //! replaced ones, exported with keys only where allowed; restore, reset
 //! and form, which replace the NCP's network.
 
+use hub_devices::gp::stored::check_bindings;
+
 use super::*;
+
+/// Groups of a restored backup.
+const MAX_RESTORE_GROUPS: usize = 256;
 
 /// [`ncp_error`] that keeps the backend's own explanation (a restore's
 /// refusal says what to set).
@@ -27,6 +32,7 @@ pub(super) struct BackupReq {
 pub(super) struct Staged {
     restore: ocb::Restore,
     groups: Option<Vec<J>>,
+    gp_bindings: Option<Vec<GpBindingRecord>>,
     allow_ieee_change: bool,
     ieee_write_once: bool,
     force: bool,
@@ -270,7 +276,7 @@ pub(crate) fn known_routers(known: &[Known]) -> hub_vecmap::VecSet<[u8; 8]> {
     known.iter().filter(|k| k.router).map(|k| k.ieee.to_le_bytes()).collect()
 }
 
-pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, known: &[Known], source: &str, now_s: f64, id: u64) -> Result<Backup, ApiError> {
+pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, host: &HostRecords, source: &str, now_s: f64, id: u64) -> Result<Backup, ApiError> {
     let mut export = ocb::Export::default();
     net.backup_export(keys, &mut export).map_err(|e| ncp_error("backup export", e))?;
     let status = net.status();
@@ -287,7 +293,8 @@ pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, 
             .filter(|_| net.status().and_then(|s| s.caps).is_some_and(|c| c.backend == BackendKind::Ezsp))
             .map(|n| n.protocol.0),
         znp_version: net.status().and_then(|s| s.caps).filter(|c| c.backend == BackendKind::Znp).map(|_| 1),
-        host_devices: known
+        host_devices: host
+            .known
             .iter()
             .map(|k| ocb::HostDevice {
                 ieee: k.ieee.to_le_bytes(),
@@ -296,14 +303,10 @@ pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, 
                 rx_on: k.rx_on,
             })
             .collect(),
-        // The hub's groups as stored (device-support 14.9).
-        groups: kv::with(kv, |s| {
-            let v: Vec<String> = kv::records(s, hub_devices::hub::zgroups::GROUP_KEY)
-                .into_iter()
-                .filter_map(|(_, v)| String::from_utf8(v).ok())
-                .collect();
-            format!("[{}]", v.join(","))
-        }),
+        // Device-support 14.9, 13.8.
+        groups: &host.groups,
+        gp_bindings: &host.gp_bindings,
+        unreadable: &host.unreadable,
         tx_power_set: net.tx_power_setting(),
     };
     let mut frame = Jw::result(id, 0)?.finish()?;
@@ -375,10 +378,22 @@ pub(super) fn replace<T>(net: &dyn NetworkAdmin, records: &dyn Records, f: impl 
     Ok(v)
 }
 
+/// Groups of a backup file, added as they arrive in pieces.
+fn add_groups(groups: &mut Option<Vec<J>>, piece: &J) -> Result<(), String> {
+    let piece = piece.as_array().ok_or("groups is not a list")?;
+    let l = groups.get_or_insert_default();
+    if l.len() + piece.len() > MAX_RESTORE_GROUPS {
+        return Err(format!("more than {MAX_RESTORE_GROUPS} groups"));
+    }
+    l.extend(piece.iter().cloned());
+    Ok(())
+}
+
 impl Admin {
     /// `network/restore`: `backup` (OCB, its `devices` optional), then any
-    /// number of `devices` batches while `more` is true; the last request
-    /// starts the restore. Each request is one small JSON value: a large
+    /// number of batches (`devices`, and since API 1.17 the `groups` and
+    /// `gp_bindings` of `metadata.internal.zigbee_rs`) while `more` is true;
+    /// the last request starts the restore. Each request is one small JSON value: a large
     /// backup never has to be in RAM at once. Replacing a network the NCP
     /// stores needs `force`; re-tagging records of another network
     /// (`NcpNv`), `confirm`; a coordinator IEEE the NCP can store only once
@@ -402,7 +417,13 @@ impl Admin {
                 return fail(bad("allow_ieee_change, force, confirm, skip_backup, confirm_ieee_write_once: true or false"));
             };
             self.staged = None;
-            let groups = b.pointer("/metadata/internal/zigbee_rs/groups").and_then(J::as_array).cloned();
+            let list = |k: &str| b.pointer("/metadata/internal/zigbee_rs")?.get(k);
+            let (mut groups, mut gp_bindings) = (None, None);
+            if let Err(e) = list("groups").map_or(Ok(()), |l| add_groups(&mut groups, l)).and_then(|()| {
+                list("gp_bindings").map_or(Ok(()), |l| check_bindings(l, gp_bindings.get_or_insert_default()))
+            }) {
+                return fail(bad(e));
+            }
             let encoder = match ctx.net.restore_encoder() {
                 Ok(e) => e,
                 Err(e) => return fail(ncp_error("restore", e)),
@@ -411,7 +432,7 @@ impl Admin {
             // entry, whatever an older backup's `is_child` says.
             let policy = ocb::DevicePolicy { routers: known_routers(&(ctx.known)()), defer: false };
             match ocb::to_restore(b, encoder, policy) {
-                Ok(restore) => self.staged = Some(Staged { restore, groups, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }),
+                Ok(restore) => self.staged = Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }),
                 Err(e) => return fail(bad(e)),
             }
         } else if let Some(devices) = field(v, "devices") {
@@ -422,8 +443,17 @@ impl Admin {
                 self.staged = None;
                 return fail(bad(e));
             }
+        } else if let Some((l, gp)) = field(v, "gp_bindings").map(|l| (l, true)).or(field(v, "groups").map(|l| (l, false))) {
+            let Some(st) = self.staged.as_mut() else {
+                return fail(bad("no restore staged: send the backup first"));
+            };
+            let r = if gp { check_bindings(l, st.gp_bindings.get_or_insert_default()) } else { add_groups(&mut st.groups, l) };
+            if let Err(e) = r {
+                self.staged = None;
+                return fail(bad(e));
+            }
         } else {
-            return fail(bad("backup (OCB object) or devices (a batch after the backup)"));
+            return fail(bad("backup (OCB object) or devices, groups or gp_bindings (batches after the backup)"));
         }
         let staged = self.staged.as_ref().map_or(0, |s| s.restore.devices.len());
         if staged > MAX_RESTORE_DEVICES {
@@ -433,7 +463,7 @@ impl Admin {
         if more {
             return vec![frame(id, Ok(json!({"staged_devices": staged})))];
         }
-        let Some(Staged { restore, groups, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }) = self.staged.take() else {
+        let Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }) = self.staged.take() else {
             return fail(bad("no restore staged"));
         };
         let records = ctx.records.clone();
@@ -471,7 +501,7 @@ impl Admin {
         // radio's is that one (same token).
         let boot_id = self.boot_id();
         let admitted = network_token(boot_id, st, Some(epoch), ctx.records.held_identity().as_deref());
-        let known = (ctx.known)();
+        let host = (ctx.host)();
         let source = self.source.clone();
         let now_s = ctx.now_s;
         // After an interrupted restore the counters start above those it
@@ -503,7 +533,7 @@ impl Admin {
                 return Err(network_changed());
             };
             if snap_state == NetState::Up && !skip_backup {
-                let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
+                let mut b = take_backup(&*net, &*records, true, &host, &source, now_s, id).map_err(|e| {
                     ApiError::new(&e.code, format!("automatic backup before the restore failed ({}); set skip_backup to restore anyway", e.message))
                 })?;
                 b.kept = keep_or_last(&*records, &b, ext_pan_id, key_id)?;
@@ -551,16 +581,19 @@ impl Admin {
             }
             out(JobOut::Reimport);
             // Confirmed: the answer says they are stored.
-            let stored = groups.map_or(Ok(()), |g| {
-                super::import::wait_writable(&*records, "the groups of the backup were not restored; restore again")?;
-                let (tx, rx) = std::sync::mpsc::channel();
-                out(JobOut::Groups(g, tx));
-                match rx.recv_timeout(super::import::APPLY_WAIT) {
-                    Ok(true) => Ok(()),
-                    Ok(false) => Err(ApiError::new("failed", "the network was restored, but the groups of the backup could not be stored; restore again")),
-                    Err(_) => Err(ApiError::new("timeout", "the network was restored, but the groups of the backup were not taken in time; restore again")),
-                }
-            });
+            let stored = if groups.is_none() && gp_bindings.is_none() {
+                Ok(())
+            } else {
+                super::import::wait_writable(&*records, "the Green Power bindings and groups of the backup were not restored; restore again").and_then(|()| {
+                    let (done, rx) = std::sync::mpsc::channel();
+                    out(JobOut::Groups { groups, gp_bindings, done });
+                    match rx.recv_timeout(super::import::APPLY_WAIT) {
+                        Ok(true) => Ok(()),
+                        Ok(false) => Err(ApiError::new("failed", "the network was restored, but the Green Power bindings and groups of the backup could not be stored; restore again")),
+                        Err(_) => Err(ApiError::new("timeout", "the network was restored, but the Green Power bindings and groups of the backup were not taken in time; restore again")),
+                    }
+                })
+            };
             out(JobOut::Event(json!({"topic": "network_updated", "reason": "restored"})));
             if let Err(e) = stored {
                 return failed_with_backup(id, e, previous.as_ref());
@@ -680,7 +713,7 @@ impl Admin {
         };
         let records = ctx.records.clone();
         let net = ctx.net.clone();
-        let known = (ctx.known)();
+        let host = (ctx.host)();
         let source = self.source.clone();
         let now_s = ctx.now_s;
         let skip_backup = q.skip_backup;
@@ -748,7 +781,7 @@ impl Admin {
                 ));
             }
             if state == NetState::Up && !skip_backup {
-                let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
+                let mut b = take_backup(&*net, &*records, true, &host, &source, now_s, id).map_err(|e| {
                     ApiError::new(&e.code, format!("automatic backup failed ({}); nothing was changed; set skip_backup to reset anyway", e.message))
                 })?;
                 keep_replaced(&*records, &b)?;

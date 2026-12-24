@@ -543,15 +543,13 @@ pub fn encode(s: &DeviceSnapshot) -> Vec<u8> {
         match &g.sink {
             None => w.u8(0),
             Some(k) => {
-                w.u8(if k.key.is_some() { 2 } else { 1 });
+                // 2: with the GPD's key, as hubs up to 0.7.4 wrote it.
+                w.u8(1);
                 put_gpd(&mut w, &k.gpd_id);
                 w.raw(&[k.device_id, k.communication_mode]);
                 w.u16(k.group);
                 w.u16(k.assigned_alias);
                 w.raw(&[k.flags, k.security_level, k.key_type]);
-                if let Some(x) = &k.key {
-                    w.raw(x);
-                }
                 w.var(k.frame_counter.into());
                 w.u8(k.groupcast_radius);
             }

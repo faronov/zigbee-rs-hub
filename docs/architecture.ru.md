@@ -94,7 +94,7 @@ esp-idf-svc закреплён точно на `=0.54.2` во всех крей�
 `EventPayload::Error(&EspMqttError)` версии 0.54.
 
 ## Поддержка устройств (кратко о дизайне)
-<!-- source: #device-support-design-summary sha256:9aae71700401 -->
+<!-- source: #device-support-design-summary sha256:e0cc1573a659 -->
 
 Спецификация (черновик, только дизайн): [`docs/device-support.md`](device-support.ru.md),
 примеры определений: [`definitions/examples/`](../definitions/examples/),
@@ -148,7 +148,7 @@ esp-idf-svc закреплён точно на `=0.54.2` во всех крей�
   умолчаниями отчётов, определения в виде CBOR от zdefc через `zdef`
   (выражения на VM zdef), Tuya EF00 с синхронизацией времени и magic packet,
   самоописание через чанки ZRDS, Green Power (generic-уровень, GP-определения,
-  GP-привязки на устройстве через ZRHP 0x0A08–0x0A0D или на хабе),
+  GP-привязки, их выполняет хаб),
   доступность, события и модель WebSocket API. Движок sans-IO за трейтом
   `ZigbeeTransport`; адаптер к хост-ядру этапа 1 — следующий шаг.
 
@@ -295,7 +295,7 @@ hubctl --serial /dev/ttyACM0 --baud 1000000 soak 60 --echo-size 64 --echo-depth 
   движок, сборка с приложением на S3 (нужна разработческая таблица 4 МБ).
 
 ## Этап 2: приложение на ядре хоста (`hub-app`, ветка `stage2`)
-<!-- source: #stage-2-the-application-on-the-host-core-hub-app-branch-stage2 sha256:a695be1573b8 -->
+<!-- source: #stage-2-the-application-on-the-host-core-hub-app-branch-stage2 sha256:892080544c2a -->
 
 Движок устройств (`hub-devices`) работает на ядре ZRHP-хоста (`hub-ncp`):
 
@@ -512,8 +512,7 @@ Ctrl/Cmd/Shift, средней кнопке или «Открыть в ново�
 показывает GPD в двустороннем commissioning, последние отказы с причиной и
 GP-устройства (ID, тип, уровень безопасности, счётчик кадров, режим sink,
 значок `unsecured`, удаление с уведомлением прокси или без), управляет
-GP-привязками (создание, правка, удаление, проверка; опрос цели; исполнитель
-auto, device или hub; состояние по каждой цели) и уровнем безопасности и
+GP-привязками (создание, правка, удаление, цели, которых привязка ещё ждёт) и уровнем безопасности и
 режимом связи sink (подписка на `gp`); для неё в API 1.2 добавлены
 `gp/commissioning/status` и `gp/config/get`.
 Вкладка **ZCL** (`#/zcl`) — консоль для написания и отладки определений:

@@ -693,7 +693,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "network/job/cancel": R("Cancels a job", {"job": U}),
     "network/restore": R(
         "Restores a backup onto the NCP",
-        {"backup": O, "force": B, "skip_backup": B, "allow_ieee_change": B, "devices": ANY, "more": B},
+        {"backup": O, "force": B, "skip_backup": B, "allow_ieee_change": B, "devices": ANY, "groups": ANY, "gp_bindings": ANY, "more": B},
         result=O,
     ),
     "network/import/preview": R(
@@ -869,8 +869,9 @@ REQUESTS: dict[str, dict[str, Any]] = {
         complete=True,
     ),
     "gp/bindings/delete": R("Deletes a GP binding", {"binding": U}, complete=True),
-    "gp/bindings/verify": R("Checks GP bindings on their devices", {"binding": opt(U)}, complete=True),
+    "gp/bindings/verify": R("Asks the targets that GP bindings wait for now", {"binding": opt(U)}, complete=True),
     "gp/targets/probe": R("What a device offers as a GP target", {"device": DEVICE_ID}, complete=True),
+    "gp/targets/cleanup": R("Takes off a device the GP devices it still runs and the hub has no binding on it for (`gp/cleanup` events)", {"device": DEVICE_ID}, complete=True, since="1.17"),
     # ZCL console (14.7, advanced images)
     "zcl/read": R("Reads attributes (advanced images)", {**ZCL_TARGET, "attributes": ANY}, feature="advanced"),
     "zcl/write": R(

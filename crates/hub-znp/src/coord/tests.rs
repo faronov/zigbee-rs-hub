@@ -62,7 +62,7 @@ fn aps(dst: ApsDst, ack: bool) -> Request {
         payload: vec![0x01, 0x07, 0x01],
         options: TxOptions {
             ack,
-            extended_timeout: false,
+            ..TxOptions::default()
         },
     })
 }
@@ -77,7 +77,7 @@ fn zdo(nwk: u16) -> Request {
         payload: vec![0x21, nwk as u8, (nwk >> 8) as u8],
         options: TxOptions {
             ack: true,
-            extended_timeout: false,
+            ..TxOptions::default()
         },
     })
 }
