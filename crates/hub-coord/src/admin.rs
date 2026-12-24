@@ -392,6 +392,20 @@ pub struct RestoreOptions {
     /// Added to the APS frame counter (2²⁰ when the backup has no TCLK
     /// counter).
     pub aps_margin: u32,
+    /// The lowest first frame counters the restore may start from, whatever
+    /// the backup and the margins give: above those an interrupted attempt
+    /// may have used. Every backend enforces both.
+    pub min_starts: RestoreStarts,
+}
+
+/// The first outgoing frame counters of a restore
+/// ([`NetworkAdmin::restore_check_starts`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RestoreStarts {
+    /// The network key's (NWK) frame counter.
+    pub nwk: u32,
+    /// The highest APS (link key) frame counter.
+    pub aps: u32,
 }
 
 impl Default for RestoreOptions {
@@ -401,6 +415,7 @@ impl Default for RestoreOptions {
             ieee_write_once: false,
             nwk_margin: 10_000,
             aps_margin: 10_000,
+            min_starts: RestoreStarts::default(),
         }
     }
 }
@@ -451,6 +466,46 @@ pub struct RestoreReport {
     pub children: u16,
     /// `(item index, backend note)` per restored item with a note.
     pub notes: Vec<(u16, u8)>,
+    /// The radio as the restore left it ([`Made`]): its session, its
+    /// coordinator and the restored network, as the backend knows them.
+    /// `None` only from a backend that does not tell.
+    pub made: Option<Made>,
+}
+
+/// The radio as a backend's mutation left it: the session generation it is
+/// in after the mutation (the same, or the session after the backend's own
+/// verified reset of the same radio) and its network as a network token's
+/// [`Expected`] (state, identity, the coordinator's IEEE, the revision).
+/// A leave's is what the restore or the formation that follows must find;
+/// a formation's or a restore's is what the hub's records may be bound to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Made {
+    /// [`NetworkAdmin::admin_generation`] after the mutation.
+    pub generation: u32,
+    /// The radio's network then.
+    pub network: Expected,
+}
+
+impl Made {
+    /// What `st` (with generation `generation`) reports.
+    pub fn of(generation: u32, st: &crate::CoordStatus) -> Self {
+        Self {
+            generation,
+            network: Expected::of(st),
+        }
+    }
+
+    /// The radio is still what was made: the same session, coordinator,
+    /// network state and identity (later revisions may come with it: the
+    /// network's own reports after it came up).
+    pub fn is(&self, generation: Option<u32>, st: &crate::CoordStatus) -> bool {
+        let now = Expected::of(st);
+        generation == Some(self.generation)
+            && now.state == self.network.state
+            && now.network == self.network.network
+            && now.ieee.is_some()
+            && now.ieee == self.network.ieee
+    }
 }
 
 /// One firmware slot of the NCP.
@@ -712,20 +767,38 @@ pub trait NetworkAdmin: Send + Sync {
         self.form(p)
     }
 
+    /// [`form_in`](Self::form_in), with what the formation made ([`Made`]),
+    /// which the hub's records are bound to. The default reads the status
+    /// after it; the backends report it from the job that formed.
+    fn form_made_in(&self, epoch: u32, p: FormParams) -> Result<(NetworkParams, Made), CoordError> {
+        let n = self.form_in(epoch, p)?;
+        let st = self.status().ok_or_else(session_changed)?;
+        let g = self.admin_generation().ok_or_else(session_changed)?;
+        Ok((n, Made::of(g, &st)))
+    }
+
     /// [`leave_reset`](Self::leave_reset) only in session `epoch`
     /// ([`form_in`](Self::form_in)) and, with `expect`, only while the
-    /// radio's network is that one ([`Expected`]).
+    /// radio's network is that one ([`Expected`]). Returns the radio as the
+    /// leave left it ([`Made`]), which the formation or restore that follows
+    /// binds to: the session `epoch` itself, or the session after the
+    /// backend's own reset of the radio once the backend verified it as the
+    /// same radio, and its network (none). The default reads it after the
+    /// leave, a window like [`form_in`](Self::form_in)'s.
     fn leave_reset_in(
         &self,
         epoch: u32,
         announce: bool,
         expect: Option<Expected>,
-    ) -> Result<(), CoordError> {
+    ) -> Result<Made, CoordError> {
         same_epoch(self, epoch)?;
         if let (Some(e), Some(st)) = (expect, self.status()) {
             e.check(Expected::of(&st))?;
         }
-        self.leave_reset(announce)
+        self.leave_reset(announce)?;
+        let st = self.status().ok_or_else(session_changed)?;
+        let g = self.admin_generation().ok_or_else(session_changed)?;
+        Ok(Made::of(g, &st))
     }
 
     /// [`bring_up_stored`](Self::bring_up_stored) only in session `epoch`
@@ -840,6 +913,17 @@ pub trait NetworkAdmin: Send + Sync {
         Ok(())
     }
 
+    /// [`restore_check`](Self::restore_check), with the first outgoing
+    /// frame counters the restore would start from where the backend
+    /// computes them before it changes anything (`None`: it does not).
+    fn restore_check_starts(
+        &self,
+        blob: &RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<Option<RestoreStarts>, CoordError> {
+        self.restore_check(blob, o).map(|()| None)
+    }
+
     /// Restores a network into the NCP.
     fn backup_restore(
         &self,
@@ -848,6 +932,26 @@ pub trait NetworkAdmin: Send + Sync {
     ) -> Result<RestoreReport, CoordError> {
         let _ = (blob, o);
         Err(CoordError::Unsupported)
+    }
+
+    /// [`backup_restore`](Self::backup_restore) only in session
+    /// `generation` ([`form_in`](Self::form_in)) and only while the radio's
+    /// network is `expect` (the one the request was admitted on, or the
+    /// blank one a leave of the same job left, [`Made`]): the backends
+    /// compare both before the restore's first change; the resets of the
+    /// restore itself go on only on the same radio.
+    fn backup_restore_in(
+        &self,
+        generation: u32,
+        expect: Expected,
+        blob: RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<RestoreReport, CoordError> {
+        same_epoch(self, generation)?;
+        if let Some(st) = self.status() {
+            expect.check(Expected::of(&st))?;
+        }
+        self.backup_restore(blob, o)
     }
 
     /// NCP firmware update, if the backend supports it.

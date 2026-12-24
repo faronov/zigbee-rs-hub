@@ -598,7 +598,10 @@ impl Admin {
         }
         let may_restore = ctx.records.may_restore(stage.restore.ext_pan_id);
         let (t, owned) = tag(&ctx);
-        let same = same_network(ctx.status, t.as_ref(), owned, &stage.restore);
+        // After an interrupted restore the radio may hold a part of it
+        // only, whatever its identity says: restored again.
+        let interrupted = super::restoring::get(&**ctx.records);
+        let same = interrupted.is_none() && same_network(ctx.status, t.as_ref(), owned, &stage.restore);
         if more {
             let mut r = json!({"staged_devices": stage.ieees.len(), "devices": rows});
             if started {
@@ -715,6 +718,7 @@ impl Admin {
             ieee_write_once: st.opts.ieee_write_once,
             nwk_margin,
             aps_margin,
+            ..RestoreOptions::default()
         };
         let encoder = st.restore.encoder;
         self.spawn("import preview", ctx.out.clone(), sid, id, move |_| {
@@ -860,6 +864,10 @@ impl Admin {
             .as_ref()
             .is_some_and(|c| c.ownership == OwnershipModel::NcpNv);
         let epoch = net.admin_generation();
+        // The network `force` was decided on: the job goes on only while the
+        // radio's is that one (same token).
+        let boot_id = self.boot_id();
+        let admitted = super::network_token(boot_id, s, epoch, ctx.records.held_identity().as_deref());
         let source = self.source.clone();
         let now_s = ctx.now_s;
         let Stage {
@@ -872,13 +880,18 @@ impl Admin {
             ..
         } = st;
         let skipped = staged.skip;
+        let interrupted = super::restoring::get(&**ctx.records);
         let (nwk_margin, aps_margin) = margins(&restore);
-        let ropts = RestoreOptions {
-            allow_ieee_change: o.allow_ieee_change,
-            ieee_write_once: o.ieee_write_once,
-            nwk_margin,
-            aps_margin,
-        };
+        let ropts = super::restoring::options(
+            interrupted.as_ref(),
+            RestoreOptions {
+                allow_ieee_change: o.allow_ieee_change,
+                ieee_write_once: o.ieee_write_once,
+                nwk_margin,
+                aps_margin,
+                ..RestoreOptions::default()
+            },
+        );
         info!(
             "admin: import from {} ({}): {} devices, {} groups, about {} KB, network {}",
             header.kind,
@@ -890,17 +903,26 @@ impl Admin {
         );
         let started = self.spawn("import", ctx.out.clone(), sid, id, move |out| {
             let _hold = Hold(hold);
-            let ocb::Restore { encoder, ext_pan_id, key_id, coordinator_ieee, pan_id, channel, devices: net_devices, .. } = restore;
+            let ocb::Restore { encoder, ext_pan_id, key_id, coordinator_ieee, pan_id, channel, devices: net_devices, nwk_counter, aps_counter, .. } = restore;
             let mut previous = None;
             let mut report = None;
             if !same {
                 let blob = encoder.finish();
+                let Some(epoch) = epoch else {
+                    return Err(ApiError::new("invalid_state", "the radio's session is not ready: nothing was changed; ask again"));
+                };
                 // A refusal (e.g. an IEEE the NCP cannot take) changes nothing.
-                net.restore_check(&blob, ropts).map_err(restore_error)?;
-                // One snapshot decides the backup and what the erase expects.
+                let starts = net.restore_check_starts(&blob, ropts).map_err(restore_error)?;
+                // One snapshot decides the backup and what the erase expects:
+                // the network the request was admitted on, still.
                 let snap = net.status();
+                if snap.as_ref().and_then(|s| super::network_token(boot_id, s, net.admin_generation(), records.held_identity().as_deref())) != admitted {
+                    return Err(super::backup::network_changed());
+                }
                 let snap_state = snap.as_ref().map_or(NetState::None, |s| s.network_state);
-                let expect = snap.as_ref().map(hub_coord::Expected::of);
+                let Some(expect) = snap.as_ref().map(hub_coord::Expected::of) else {
+                    return Err(super::backup::network_changed());
+                };
                 if snap_state == NetState::Up && !o.skip_backup {
                     let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
                         ApiError::new(&e.code, format!("automatic backup before the import failed ({}); set skip_backup to import anyway", e.message))
@@ -910,15 +932,29 @@ impl Admin {
                 }
                 out(JobOut::Replacing);
                 let replaced = replace(&*net, &*records, || {
-                    if ncp_nv && snap_state != NetState::None {
-                        super::backup::leave_reset_bound(&*net, epoch, expect)?;
-                    }
-                    records.forming(Some(ext_pan_id));
-                    net.backup_restore(blob, ropts).map_err(restore_error)
+                    let radio = super::restoring::Radio {
+                        net: &*net,
+                        records: &*records,
+                        generation: epoch,
+                        erase: ncp_nv && snap_state != NetState::None,
+                        expect,
+                        kind: "import",
+                        ext_pan_id,
+                        backup: (nwk_counter, aps_counter),
+                        now_s,
+                    };
+                    super::restoring::restore(&radio, blob, ropts, starts).map(|r| {
+                        // The imported network, as the backend left the radio.
+                        let made = r.made.filter(|m| m.network.network.is_some_and(|(e, p, c)| (e, p, c) == (ext_pan_id, pan_id, channel)));
+                        (r, made)
+                    })
                 });
                 match replaced {
                     Ok(r) => report = Some(r),
                     Err(e) => return failed_with_backup(id, e, previous.as_ref()),
+                }
+                if let Err(e) = super::restoring::finish(&*net, &*records, ext_pan_id) {
+                    return failed_with_backup(id, e, previous.as_ref());
                 }
                 // The devices go in once their records can be stored (the
                 // backend's report of the restored network re-tags them).

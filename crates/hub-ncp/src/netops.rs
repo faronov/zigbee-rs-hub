@@ -76,12 +76,42 @@ pub struct RestoreOptions {
     /// Added to the APS frame counter (2²⁰ when the backup has no TCLK
     /// counter, spec 9.4 rule 6).
     pub aps_margin: u32,
+    /// The lowest first NWK and APS frame counters (an interrupted
+    /// attempt's): the margins are raised to reach them.
+    pub min_nwk: u32,
+    pub min_aps: u32,
 }
 
 impl Default for RestoreOptions {
     fn default() -> Self {
-        Self { allow_ieee_change: true, nwk_margin: 10_000, aps_margin: 10_000 }
+        Self { allow_ieee_change: true, nwk_margin: 10_000, aps_margin: 10_000, min_nwk: 0, min_aps: 0 }
     }
+}
+
+/// The highest NWK and APS frame counters of a restore's records, as the
+/// NCP takes them (the network key's, the link keys', the counter limits).
+fn record_counters(stream: &[u8]) -> (u32, u32) {
+    let (mut nwk, mut aps) = (0u32, 0u32);
+    for (rtype, tlv) in RawRecords::new(stream).flatten() {
+        if rtype == record_type::END {
+            break;
+        }
+        match Reader::new(tlv).read::<Record>() {
+            Ok(Record::NetworkKey(k)) => nwk = nwk.max(k.tx_counter),
+            Ok(Record::TcLinkKey(k)) => aps = aps.max(k.tx_counter),
+            Ok(Record::RsParams(p)) => {
+                nwk = nwk.max(p.nwk_fc_limit);
+                aps = aps.max(p.aps_fc_limit);
+            }
+            Ok(Record::Device(d)) => {
+                if let Some(l) = d.link {
+                    aps = aps.max(l.tx_counter);
+                }
+            }
+            _ => {}
+        }
+    }
+    (nwk, aps)
 }
 
 /// Outcome of [`Hub::backup_restore`].
@@ -363,6 +393,20 @@ impl Hub {
     /// adopt it into the store. The NCP's previous network, if any, is
     /// replaced at commit; the caller confirms that with the operator.
     pub fn backup_restore(&self, stream: &[u8], opts: RestoreOptions) -> Result<RestoreReport, Error> {
+        self.backup_restore_in(stream, opts, None, None)
+    }
+
+
+    /// [`Self::backup_restore`] only in session generation `session`
+    /// ([`Self::leave_reset_in`]): another link session since is refused
+    /// before anything is sent or stored, and each call of the restore is
+    /// released to the link only in that session. The commit goes out only
+    /// while the network revision is `revision` ([`CallOpts::network`]): the
+    /// network the restore was decided on, still, when the driver takes
+    /// it for the wire.
+    pub fn backup_restore_in(&self, stream: &[u8], opts: RestoreOptions, session: Option<u32>, revision: Option<u32>) -> Result<RestoreReport, Error> {
+        self.same_session(session)?;
+        let bound = CallOpts { session, ..CallOpts::default() };
         let _hold = self.watchdog_hold("restore");
         let c = &self.inner.client;
         let mut tlvs: Vec<&[u8]> = Vec::new();
@@ -386,13 +430,17 @@ impl Hub {
             return Err(Error::Other("the backup has no network or no network key".into()));
         };
         let flags = u8::from(opts.allow_ieee_change) | 0x02;
+        // The NCP starts at the highest counter of the records plus the
+        // margin: raised so that it reaches the minimum starts.
+        let (nwk_max, aps_max) = record_counters(stream);
+        let raise = |margin: u32, max: u32, min: u32| margin.max(min.saturating_sub(max));
         let begin = BkpRestoreBegin {
             flags,
-            nwk_margin: opts.nwk_margin,
-            aps_margin: opts.aps_margin,
+            nwk_margin: raise(opts.nwk_margin, nwk_max, opts.min_nwk),
+            aps_margin: raise(opts.aps_margin, aps_max, opts.min_aps),
             expected_records: tlvs.len() as u32,
         };
-        let rsp = c.call(&begin, CallOpts::default())?;
+        let rsp = c.call(&begin, bound)?;
         let b: BkpRestoreBeginRsp = rsp.body()?;
         let per_put = usize::from(b.max_records_per_put.max(1));
         let mut report = RestoreReport::default();
@@ -416,14 +464,14 @@ impl Hub {
                     payload.extend_from_slice(w.written());
                     i += 1;
                 }
-                let rsp = c.call_raw(ids::BKP_RESTORE_PUT, &payload, CallOpts::default())?.reply;
+                let rsp = c.call_raw(ids::BKP_RESTORE_PUT, &payload, bound)?.reply;
                 if !rsp.status().is_success() {
                     return Err(Error::Status(rsp.status()));
                 }
                 let put: BkpRestorePutRsp = rsp.body()?;
                 report.notes.extend(put.notes.iter().map(|n| (n.index, n.note)));
             }
-            let opts = CallOpts::timeout(Duration::from_secs(60));
+            let opts = CallOpts { session, network: revision, ..CallOpts::timeout(Duration::from_secs(60)) };
             // The NCP drops its install keys with the network it replaces.
             self.install_codes_clear();
             let rsp = c.call(&BkpRestoreCommit { txn: b.txn }, opts);
@@ -474,11 +522,13 @@ impl Hub {
         }
         self.commit(Change::Meta(meta));
         self.sync_owner(true);
-        let mut nwk = self.get_network_info(CallOpts::default())?;
+        // Still the restore's session: the network it committed is asked
+        // for and brought up there only.
+        let mut nwk = self.get_network_info(bound)?;
         if nwk.state == 1 {
             let stride = self.inner.client.session().and_then(|s| s.negotiated.capacity(zigbee_zrhp::msg::system::capacity::FC_STRIDE));
-            self.nwk_init(stride, 1)?;
-            nwk = self.get_network_info(CallOpts::default())?;
+            self.nwk_init_in(stride, 1, session)?;
+            nwk = self.get_network_info(bound)?;
         }
         // The NCP runs the hub's network again: "restore needed" (or any
         // earlier error) no longer holds.

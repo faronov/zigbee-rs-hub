@@ -23,8 +23,8 @@ use hub_coord::{
     CoordError, CoordEvent, CoordStatus, Coordinator, DiagCounter, Diagnostics, EndpointConfig,
     EnergyChannel, EventQueue, FormParams, Inventory, InventoryDevice, JoinKind, Kind, NcpInfo,
     NcpStatus, Neighbor, NetChange, NetState, NetworkIdentity, NetworkOwnership, NetworkParams,
-    Progress, Reply, Request as CoordRequest, RequestId, Route, SessionEvent, SessionState,
-    TablesRead, Terminal,
+    Progress, Reply, Request as CoordRequest, RequestId, RestoreStarts, Route, SessionEvent,
+    SessionState, TablesRead, Terminal,
 };
 use log::{debug, info, warn};
 
@@ -336,12 +336,17 @@ struct Twin {
 /// What a job waits for across an NCP reset (the session restarts).
 pub(crate) enum Pending {
     /// `network/form` after the NV was cleared.
-    Form(FormParams, Arc<Slot>),
+    Form(FormParams, Arc<Slot>, Relink),
     /// `network/reset`.
-    Leave(Arc<Slot>),
+    Leave(Arc<Slot>, Relink),
     /// A restore whose NV is written: the network must come up.
-    Restore(Box<backup::Restored>, Arc<Slot>),
+    Restore(Box<backup::Restored>, Arc<Slot>, Relink),
 }
+
+/// The remote radio link's connections when a job reset the NCP: the part
+/// after the reset runs only on the same link ([`Worker::same_link`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Relink(u32);
 
 #[derive(Debug, Default)]
 struct Stats {
@@ -605,7 +610,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         // A job across its NCP reset holds it until the job ends.
         let pending = self.pending.as_ref().map(|p| match p {
             Pending::Form(..) => "form",
-            Pending::Leave(_) => "network reset",
+            Pending::Leave(..) => "network reset",
             Pending::Restore(..) => "restore",
         });
         let held = self
@@ -741,6 +746,22 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// radio is not behind a link).
     fn link_seen_now(&self) -> Option<u32> {
         self.opts.remote.as_ref().map(|_| self.link_seen)
+    }
+
+    /// The remote radio link's connections now ([`Relink`]).
+    pub(super) fn relink(&self) -> Relink {
+        Relink(self.opts.remote.as_ref().map_or(0, |r| r.connections()))
+    }
+
+    /// Whether the radio's link is still the one of `at`: a reconnect may
+    /// have put another radio behind the bridge.
+    pub(super) fn same_link(&self, at: Relink) -> Result<(), HostError> {
+        if self.relink() == at {
+            return Ok(());
+        }
+        Err(HostError::Io(std::io::Error::other(
+            "the radio's link connected again during the job (another radio may be behind the bridge): stopped",
+        )))
     }
 
     /// The radio's link connected again and the NCP is not verified yet.
@@ -908,9 +929,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     fn pending_lost(&mut self) {
         let e = || CoordError::described(CoordError::LinkDown, "no NCP session after the reset");
         match self.pending.take() {
-            Some(Pending::Form(_, slot)) => slot.answer(Answer::Form(Err(e()))),
-            Some(Pending::Leave(slot)) => slot.answer(Answer::Unit(Err(e()))),
-            Some(Pending::Restore(_, slot)) => slot.answer(Answer::Restore(Err(e()))),
+            Some(Pending::Form(_, slot, _)) => slot.answer(Answer::Form(Err(e()))),
+            Some(Pending::Leave(slot, _)) => slot.answer(Answer::Left(Err(e()))),
+            Some(Pending::Restore(_, slot, _)) => slot.answer(Answer::Restore(Err(e()))),
             None => {}
         }
     }

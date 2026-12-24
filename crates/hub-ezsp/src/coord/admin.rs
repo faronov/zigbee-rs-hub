@@ -15,7 +15,7 @@ use hub_coord::install_code::PendingCode;
 use hub_coord::{
     BackupItem, BackupSink, Beacon, ChannelChange, CoordError, CoordStatus, Diagnostics,
     EnergyChannel, FormParams, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder,
-    RestoreOptions, RestoreReport, TablesRead,
+    RestoreOptions, RestoreReport, RestoreStarts, TablesRead,
 };
 
 use super::backup::{BlobEncoder, Plan};
@@ -54,7 +54,8 @@ pub(crate) enum Op {
         keys: bool,
     },
     RestoreCheck(Box<Plan>, RestoreOptions),
-    Restore(Box<Plan>, RestoreOptions),
+    /// With the network the restore must find ([`hub_coord::Expected`]).
+    Restore(Box<Plan>, RestoreOptions, Option<hub_coord::Expected>),
     InstallCodeAdd {
         ieee: u64,
         key: [u8; 16],
@@ -67,7 +68,8 @@ pub(crate) enum Op {
 /// The answer to an [`Op`].
 #[derive(Debug)]
 pub(crate) enum Answer {
-    Form(Result<NetworkParams, CoordError>),
+    /// The network formed and the radio as the formation left it.
+    Form(Result<(NetworkParams, hub_coord::Made), CoordError>),
     Unit(Result<(), CoordError>),
     Energy(Result<Vec<EnergyChannel>, CoordError>),
     Beacons(Result<Vec<Beacon>, CoordError>),
@@ -78,6 +80,9 @@ pub(crate) enum Answer {
     Diagnostics(Diagnostics),
     Backup(Result<Vec<BackupItem>, CoordError>),
     Restore(Result<RestoreReport, CoordError>),
+    /// A leave: the radio as it left it ([`hub_coord::Made`]).
+    Left(Result<hub_coord::Made, CoordError>),
+    Check(Result<RestoreStarts, CoordError>),
     Removed(Result<bool, CoordError>),
     Codes(Vec<PendingCode>),
 }
@@ -128,10 +133,9 @@ impl Job {
     pub(crate) fn fail(self, e: CoordError) {
         let a = match self.op {
             Op::Form(_) => Answer::Form(Err(e)),
-            Op::LeaveReset(_)
-            | Op::BringUpStored
-            | Op::RestoreCheck(..)
-            | Op::InstallCodeAdd { .. } => Answer::Unit(Err(e)),
+            Op::LeaveReset(_) => Answer::Left(Err(e)),
+            Op::RestoreCheck(..) => Answer::Check(Err(e)),
+            Op::BringUpStored | Op::InstallCodeAdd { .. } => Answer::Unit(Err(e)),
             Op::InstallCodeRemove(_) => Answer::Removed(Err(e)),
             // The worker's table is gone with it.
             Op::InstallCodes => Answer::Codes(Vec::new()),
@@ -165,6 +169,21 @@ pub struct EzspAdmin {
 }
 
 impl EzspAdmin {
+    fn restore_in(
+        &self,
+        epoch: Option<u32>,
+        expect: Option<hub_coord::Expected>,
+        blob: RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<RestoreReport, CoordError> {
+        let plan = Plan::decode(&blob.0)?;
+        drop(blob);
+        match self.run_in(Op::Restore(Box::new(plan), o, expect), epoch) {
+            Some(Answer::Restore(r)) => r,
+            _ => stopped(),
+        }
+    }
+
     fn run(&self, op: Op) -> Option<Answer> {
         self.run_in(op, None)
     }
@@ -196,20 +215,30 @@ impl NetworkAdmin for EzspAdmin {
     }
 
     fn form_in(&self, epoch: u32, p: FormParams) -> Result<NetworkParams, CoordError> {
+        self.form_made_in(epoch, p).map(|(n, _)| n)
+    }
+
+    /// What the formation made, as the job that formed saw it.
+    fn form_made_in(
+        &self,
+        epoch: u32,
+        p: FormParams,
+    ) -> Result<(NetworkParams, hub_coord::Made), CoordError> {
         match self.run_in(Op::Form(p), Some(epoch)) {
             Some(Answer::Form(r)) => r,
             _ => stopped(),
         }
     }
 
+    /// `leaveNetwork` resets nothing: the radio stays in `epoch`.
     fn leave_reset_in(
         &self,
         epoch: u32,
         _announce: bool,
         expect: Option<hub_coord::Expected>,
-    ) -> Result<(), CoordError> {
+    ) -> Result<hub_coord::Made, CoordError> {
         match self.run_in(Op::LeaveReset(expect), Some(epoch)) {
-            Some(Answer::Unit(r)) => r,
+            Some(Answer::Left(r)) => r,
             _ => stopped(),
         }
     }
@@ -223,7 +252,7 @@ impl NetworkAdmin for EzspAdmin {
 
     fn form(&self, p: FormParams) -> Result<NetworkParams, CoordError> {
         match self.run(Op::Form(p)) {
-            Some(Answer::Form(r)) => r,
+            Some(Answer::Form(r)) => r.map(|(n, _)| n),
             _ => stopped(),
         }
     }
@@ -232,7 +261,7 @@ impl NetworkAdmin for EzspAdmin {
     /// no local variant here).
     fn leave_reset(&self, _announce: bool) -> Result<(), CoordError> {
         match self.run(Op::LeaveReset(None)) {
-            Some(Answer::Unit(r)) => r,
+            Some(Answer::Left(r)) => r.map(|_| ()),
             _ => stopped(),
         }
     }
@@ -341,9 +370,17 @@ impl NetworkAdmin for EzspAdmin {
     }
 
     fn restore_check(&self, blob: &RestoreBlob, o: RestoreOptions) -> Result<(), CoordError> {
+        self.restore_check_starts(blob, o).map(|_| ())
+    }
+
+    fn restore_check_starts(
+        &self,
+        blob: &RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<Option<RestoreStarts>, CoordError> {
         let plan = Plan::decode(&blob.0)?;
         match self.run(Op::RestoreCheck(Box::new(plan), o)) {
-            Some(Answer::Unit(r)) => r,
+            Some(Answer::Check(r)) => r.map(Some),
             _ => stopped(),
         }
     }
@@ -353,12 +390,17 @@ impl NetworkAdmin for EzspAdmin {
         blob: RestoreBlob,
         o: RestoreOptions,
     ) -> Result<RestoreReport, CoordError> {
-        let plan = Plan::decode(&blob.0)?;
-        drop(blob);
-        match self.run(Op::Restore(Box::new(plan), o)) {
-            Some(Answer::Restore(r)) => r,
-            _ => stopped(),
-        }
+        self.restore_in(None, None, blob, o)
+    }
+
+    fn backup_restore_in(
+        &self,
+        generation: u32,
+        expect: hub_coord::Expected,
+        blob: RestoreBlob,
+        o: RestoreOptions,
+    ) -> Result<RestoreReport, CoordError> {
+        self.restore_in(Some(generation), Some(expect), blob, o)
     }
 
     /// A transient key of the device (`importTransientKey`) while joining

@@ -9,7 +9,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// holds ([`hub_coord::Expected`]): compared after the link was
     /// serviced and every callback that came (during the job's reads too)
     /// was applied, right before the mutation.
-    fn expected(&mut self, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
+    pub(super) fn expected(
+        &mut self,
+        expect: Option<hub_coord::Expected>,
+    ) -> Result<(), CoordError> {
         let Some(e) = expect else { return Ok(()) };
         self.keep_link();
         self.dispatch(true);
@@ -28,6 +31,20 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             ieee,
             self.rev,
         ))
+    }
+
+    /// The radio as a mutation of this worker left it ([`hub_coord::Made`]).
+    pub(super) fn made(&self) -> hub_coord::Made {
+        let ieee = self.info.as_ref().and_then(|i| i.ieee);
+        hub_coord::Made {
+            generation: self.epoch,
+            network: hub_coord::Expected::from_parts(
+                self.net,
+                self.network.as_ref(),
+                ieee,
+                self.rev,
+            ),
+        }
     }
 
     pub(super) fn admin(&mut self, job: Job) {
@@ -52,8 +69,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             _ => self.wd_hold,
         };
         let answer = match op {
-            Op::Form(p) => Answer::Form(self.form(p)),
-            Op::LeaveReset(expect) => Answer::Unit(self.leave_reset(expect)),
+            Op::Form(p) => {
+                let r = self.form(p);
+                Answer::Form(r.map(|n| (n, self.made())))
+            }
+            Op::LeaveReset(expect) => {
+                let r = self.leave_reset(expect);
+                Answer::Left(r.map(|()| self.made()))
+            }
             Op::BringUpStored => Answer::Unit(self.bring_up_stored()),
             Op::EnergyScan { mask, exp } => Answer::Energy(
                 self.scan(ScanType::ENERGY_SCAN, mask, exp)
@@ -105,10 +128,16 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             Op::Diagnostics { reset } => Answer::Diagnostics(self.diagnostics(reset)),
             Op::Backup { keys } => Answer::Backup(self.backup_items(keys)),
-            Op::RestoreCheck(plan, o) => Answer::Unit(self.restore_check(&plan, o).map(|_| ())),
-            Op::Restore(plan, o) => {
+            // The indications that came while the check read are applied
+            // before its answer: the caller's next status shows them.
+            Op::RestoreCheck(plan, o) => {
+                let r = Answer::Check(self.restore_starts(&plan, o));
+                self.dispatch(true);
+                r
+            }
+            Op::Restore(plan, o, expect) => {
                 self.codes.clear();
-                return self.restore_start(plan, o, slot);
+                return self.restore_start(plan, o, expect, slot);
             }
             Op::InstallCodeAdd { ieee, key, ttl } => {
                 Answer::Unit(self.install_code_add(ieee, key, ttl))

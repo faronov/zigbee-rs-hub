@@ -92,13 +92,18 @@ pub(super) fn start_counters(
     };
     let (n, n_margin, n_raised, n_unknown) = pick(nwk, live.map(|l| l.nwk), o.nwk_margin);
     let (a, a_margin, a_raised, a_unknown) = pick(aps, live.map(|l| l.aps), o.aps_margin);
-    let up = |v: u32, m: u32| v.checked_add(m)?.checked_next_multiple_of(PERSIST_STEP);
-    let Some(nwk_start) = up(n, n_margin) else {
+    // Never below the minimum starts (an interrupted attempt's).
+    let up = |v: u32, m: u32, min: u32| {
+        v.checked_add(m)?
+            .max(min)
+            .checked_next_multiple_of(PERSIST_STEP)
+    };
+    let Some(nwk_start) = up(n, n_margin, o.min_starts.nwk) else {
         return Err(refused(
             "the network key's frame counter plus the margin passes 2^32: the network needs a new network key first",
         ));
     };
-    let Some(aps_start) = up(a, a_margin) else {
+    let Some(aps_start) = up(a, a_margin, o.min_starts.aps) else {
         return Err(refused("the APS frame counter plus the margin passes 2^32"));
     };
     Ok(Counters {
@@ -115,6 +120,9 @@ pub(super) struct Restoring {
     report: RestoreReport,
     step: Step,
     slot: Arc<Slot>,
+    /// The radio's IEEE after each reset of the restore: only the same
+    /// radio goes on (another one behind a TCP bridge stops it).
+    ieee: [u8; 8],
 }
 
 /// How the NCP takes the backup's coordinator IEEE.
@@ -495,16 +503,20 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// token if the NCP has the token interface, else the custom EUI64
     /// manufacturing token, written once only, with
     /// [`RestoreOptions::ieee_write_once`], and refused when it already
-    /// holds another IEEE.
-    pub(super) fn restore_check(
+    /// holds another IEEE. Returns the first frame counters of the
+    /// restore.
+    pub(super) fn restore_starts(
         &mut self,
         plan: &Plan,
         o: RestoreOptions,
-    ) -> Result<IeeePlan, CoordError> {
-        self.restore_plan(plan, o).map(|(ieee, _)| ieee)
+    ) -> Result<RestoreStarts, CoordError> {
+        self.restore_plan(plan, o).map(|(_, c)| RestoreStarts {
+            nwk: c.nwk_start,
+            aps: c.aps_start,
+        })
     }
 
-    /// [`Self::restore_check`], with the frame counters the restore
+    /// [`Self::restore_starts`], with the frame counters the restore
     /// starts from ([`Self::restore_counters`]).
     fn restore_plan(
         &mut self,
@@ -539,7 +551,17 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 aps: Some(r.aps.unwrap_or(0)),
             })
         };
-        let backup = (plan.nwk_counter, plan.tc_link.map_or(0, |t| t.tx_counter));
+        // EmberZNet has one outgoing APS counter for every link key: above
+        // the trust center's and each device's in the backup (a device
+        // drops frames below what it saw under its key).
+        let aps = plan
+            .devices
+            .iter()
+            .filter_map(|(_, d)| d.link.map(|l| l.tx_counter))
+            .chain(plan.tc_link.map(|t| t.tx_counter))
+            .max()
+            .unwrap_or(0);
+        let backup = (plan.nwk_counter, aps);
         start_counters(backup, live, o)
     }
 
@@ -654,17 +676,28 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// second moves the frame counters past those used before the first:
     /// [`PERSIST_STEP`]), its counters read back into the report. The
     /// answer goes to `slot` once done.
-    pub(super) fn restore_start(&mut self, plan: Box<Plan>, o: RestoreOptions, slot: Arc<Slot>) {
-        let r = self.restore_begin(&plan, o);
+    pub(super) fn restore_start(
+        &mut self,
+        plan: Box<Plan>,
+        o: RestoreOptions,
+        expect: Option<hub_coord::Expected>,
+        slot: Arc<Slot>,
+    ) {
+        let r = self.restore_begin(&plan, o, expect);
         let (report, step) = match r {
             Ok(x) => x,
             Err(e) => return slot.answer(Answer::Restore(Err(e))),
+        };
+        let ieee = match step {
+            Step::Ieee { .. } => plan.ieee,
+            _ => self.eui64.0,
         };
         let r = Box::new(Restoring {
             plan,
             report,
             step,
             slot,
+            ieee,
         });
         match step {
             Step::Network => self.restore_network(r),
@@ -675,6 +708,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// The session after a reset of a restore is up.
     pub(super) fn restore_resume(&mut self, mut r: Box<Restoring>) {
+        if !matches!(r.step, Step::Ieee { .. }) && self.eui64.0 != r.ieee {
+            let e = refused(format!(
+                "after its reset the radio reports IEEE {}, not {}: another radio; the restore stopped",
+                ieee_hex(&self.eui64.0),
+                ieee_hex(&r.ieee)
+            ));
+            return r.slot.answer(Answer::Restore(Err(e)));
+        }
         match r.step {
             Step::Ieee { note } => {
                 if self.eui64.0 != r.plan.ieee {
@@ -722,7 +763,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         r.report.nwk_fc_start,
                         r.report.aps_fc_start
                     );
-                    std::mem::take(&mut r.report)
+                    let mut report = std::mem::take(&mut r.report);
+                    report.made = Some(self.made());
+                    report
                 });
                 r.slot.answer(Answer::Restore(result));
             }
@@ -747,8 +790,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         &mut self,
         plan: &Plan,
         o: RestoreOptions,
+        expect: Option<hub_coord::Expected>,
     ) -> Result<(RestoreReport, Step), CoordError> {
         let (ieee, c) = self.restore_plan(plan, o)?;
+        // The reads first; then the network the restore was decided on (or
+        // the blank one its leave left), before the first change.
+        self.expected(expect)?;
         let mut report = RestoreReport {
             nwk_fc_start: c.nwk_start,
             aps_fc_start: c.aps_start,

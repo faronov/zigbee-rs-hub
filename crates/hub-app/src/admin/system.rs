@@ -76,6 +76,9 @@ impl Admin {
         remembered_state(&mut store, &ctx.records.stats(), ctx.store_state);
         put("store", store);
         put("ncp", ncp);
+        if let Some(m) = super::restoring::get(&**ctx.records) {
+            put("restore_pending", m.json());
+        }
         put("time", ctx.now_s.into());
         put("time_synced", hub_devices::device::time_synced().into());
         put("boot_id", format!("{:08x}", self.boot_id).into());

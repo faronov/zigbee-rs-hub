@@ -210,13 +210,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         &mut self,
         plan: &Plan,
         o: RestoreOptions,
-    ) -> Result<(u32, bool), CoordError> {
+    ) -> Result<(u32, bool, u32), CoordError> {
         let floor = match self.frame_counter_floor() {
             Ok(f) => f.max(self.left_fc.unwrap_or(0)),
             Err(e) => return Err(self.admin_error(e)),
         };
         let raised = floor > plan.nwk_counter;
-        let start = u64::from(plan.nwk_counter.max(floor)) + u64::from(o.nwk_margin);
+        // Never below the minimum starts (an interrupted attempt's).
+        let start = (u64::from(plan.nwk_counter.max(floor)) + u64::from(o.nwk_margin))
+            .max(u64::from(o.min_starts.nwk));
         if start >= COUNTER_CEILING {
             return Err(invalid(
                 "the network frame counter plus its margin passes 2^32",
@@ -234,7 +236,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 "a link key frame counter plus its margin passes 2^32",
             ));
         }
-        Ok((start as u32, raised))
+        Ok((
+            start as u32,
+            raised,
+            (aps + o.aps_margin).max(o.min_starts.aps),
+        ))
     }
 
     /// The restore, first part (zigpy-znp `write_network_info`): the
@@ -242,14 +248,33 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// (so that every network item exists), another reset, then the
     /// network written into the NV before Z-Stack starts it. The session
     /// ends with the first reset; the second part runs in the next one.
-    pub(super) fn restore_start(&mut self, plan: Box<Plan>, o: RestoreOptions, slot: Arc<Slot>) {
-        let (start, raised) = match self.restore_check(&plan, o) {
+    pub(super) fn restore_start(
+        &mut self,
+        plan: Box<Plan>,
+        o: RestoreOptions,
+        expect: Option<hub_coord::Expected>,
+        slot: Arc<Slot>,
+    ) {
+        let at = self.relink();
+        let (start, raised, _) = match self.restore_check(&plan, o) {
             Ok(x) => x,
             Err(e) => {
                 slot.answer(Answer::Restore(Err(e)));
                 return;
             }
         };
+        // Every read first (the cleared items' lengths too); then the
+        // network the restore was decided on (or the blank one its leave
+        // left); then only writes, stopped by a reconnect.
+        let lens = match self.clear_nv_lengths() {
+            Ok(l) => l,
+            Err(e) => return slot.answer(Answer::Restore(Err(host_error(&e)))),
+        };
+        if let Err(e) = self.expected(expect) {
+            slot.answer(Answer::Restore(Err(e)));
+            return;
+        }
+        let link = self.link_seen_now();
         let mut report = RestoreReport {
             nwk_fc_start: start,
             ..RestoreReport::default()
@@ -265,10 +290,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             plan.devices.len()
         );
         self.end_session();
-        match self.restore_write(&plan, o, &mut report) {
+        match self.restore_write(&plan, o, &mut report, at, (lens, link)) {
             Ok(()) => {
                 self.left_fc = None;
-                self.pending = Some(Pending::Restore(Box::new(Restored { plan, report }), slot));
+                self.pending = Some(Pending::Restore(
+                    Box::new(Restored { plan, report }),
+                    slot,
+                    at,
+                ));
             }
             Err(e) => {
                 warn!("znp: restore failed: {e}");
@@ -291,9 +320,12 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         plan: &Plan,
         o: RestoreOptions,
         report: &mut RestoreReport,
+        at: Relink,
+        (lens, link): ([(u16, u16); 5], Option<u32>),
     ) -> Result<(), HostError> {
-        self.clear_nv()?;
+        self.clear_nv_known(lens, link)?;
         self.raw_reset()?;
+        self.same_link(at)?;
         // A temporary network with random parameters on the backup's
         // channel: Z-Stack creates the network's NV items when it forms
         // one (zigpy-znp forms on 15, 20 or 25; on a noisy one formation
@@ -333,6 +365,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
         self.settle_nib()?;
         self.raw_reset()?;
+        self.same_link(at)?;
         // The network itself.
         let mut nib = self
             .host
@@ -426,7 +459,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             .chain(plan.tc_counter)
             .max()
             .unwrap_or(0)
-            .saturating_add(o.aps_margin);
+            .saturating_add(o.aps_margin)
+            .max(o.min_starts.aps);
         Ok(())
     }
 
@@ -460,7 +494,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             let at = addr.len() as u16;
             if let Some(l) = d.link {
-                let tx = l.tx_counter.saturating_add(o.aps_margin);
+                let tx = l
+                    .tx_counter
+                    .saturating_add(o.aps_margin)
+                    .max(o.min_starts.aps);
                 match security::find_shift(&d.ieee, &l.key, &seed) {
                     Some(shift) if hashed.len() < tclk_slots => {
                         user |= addr_mgr_user::SECURITY;

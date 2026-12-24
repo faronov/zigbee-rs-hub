@@ -365,6 +365,7 @@ pub struct SimNcp {
     holding: bool,
     busy_sends: u32,
     stall: Option<u16>,
+    mute_after: Option<u32>,
     mute: bool,
     random: u16,
     /// Callbacks sent just before the next response.
@@ -458,6 +459,7 @@ impl SimNcp {
             holding: false,
             busy_sends: 0,
             stall: None,
+            mute_after: None,
             mute: false,
             random: 0x1234,
             early: Vec::new(),
@@ -807,6 +809,12 @@ impl SimNcp {
         self.stall = frame_id;
     }
 
+    /// The stack gets stuck ([`Self::mute`]) after `n` more commands
+    /// (`None`: never): a cut in the middle of a job.
+    pub fn mute_after(&mut self, n: Option<u32>) {
+        self.mute_after = n;
+    }
+
     /// A stuck stack: no command gets a response (nor has an effect),
     /// across resets too, while ASH still acknowledges frames and answers
     /// RST.
@@ -964,6 +972,13 @@ impl SimNcp {
         }
         self.last_sequence = h.sequence;
         self.commands.push(h.frame_id);
+        if let Some(n) = self.mute_after.as_mut() {
+            if *n == 0 {
+                (self.mute, self.mute_after) = (true, None);
+            } else {
+                *n -= 1;
+            }
+        }
         if self.mute || self.stall == Some(h.frame_id) {
             return;
         }

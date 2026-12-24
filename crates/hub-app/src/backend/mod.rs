@@ -148,6 +148,14 @@ pub trait Records: KvStore {
         Ok(())
     }
 
+    /// The replacement made its network, but the radio no longer runs it
+    /// (another network, another radio, a reconnect; the job is in doubt):
+    /// what the NCP reports now or later binds nothing, not even through a
+    /// tag [`forming`](Self::forming) left, until the operator decides.
+    fn replaced_in_doubt(&self) {
+        let _ = self.replaced(None);
+    }
+
     /// The operator set the TX power (`network/set_tx_power`): backends
     /// that do not keep it themselves (EZSP) have it stored here.
     fn tx_power_set(&self, dbm: i8) {

@@ -30,9 +30,9 @@ pub enum Scope {
     Network,
     /// The hub, whatever the network: everything else (`udef/`, `usrc/`,
     /// `cfg/tz`, `cfg/tz_name`, `cfg/ntp`, `cfg/catalog`, `cfg/report`, `ota/cfg`,
-    /// [`OWNER_KEY`], `bkp/replaced/` and `bkp/replaced`: the backups of
-    /// networks the operator replaced and their order, written whatever
-    /// the gate).
+    /// [`OWNER_KEY`], `hub/restoring` (an interrupted restore's marker),
+    /// `bkp/replaced/` and `bkp/replaced`: the backups of networks the
+    /// operator replaced and their order, written whatever the gate).
     Hub,
     /// The coordinator backend: `cfg/tx_power`, `zrhp/`, `ezsp/`, `znp/`.
     Backend,

@@ -719,11 +719,13 @@ fn another_stacks_backup_gets_a_new_link_key_root_and_the_large_aps_margin() {
     let r = b.admin.backup_restore(blob(&items), o).unwrap();
     assert!(r.notes.contains(&(0, restore_note::TCLK_ROOT_GENERATED)));
     assert!(r.notes.contains(&(0, restore_note::IEEE_KEPT)));
-    assert_eq!(r.aps_fc_start, (1 << 20) + 4096);
+    // Above the device's link key counter (33) plus the margin, on the
+    // 4096 boundary, then 4096 more (the second reset).
+    assert_eq!(r.aps_fc_start, (1 << 20) + 2 * 4096);
     let n = b.sim.ncp(|n| n.config().clone());
     assert_ne!(n.tc_link_key, ROOT);
     assert_ne!(n.tc_link_key, [0; 16]);
-    assert_eq!(n.aps_frame_counter, (1 << 20) + 4096);
+    assert_eq!(n.aps_frame_counter, (1 << 20) + 2 * 4096);
     assert_eq!(
         n.key_table[0].map(|(_, k, _)| k),
         Some(LINK),
@@ -825,4 +827,124 @@ fn a_restore_onto_a_held_stick_never_brings_its_stored_network_up() {
         )),
         "the stick's old network never reported up"
     );
+}
+
+/// A restore checked in one session runs in no other: a restart between
+/// the check and the job refuses it before anything changes; the leave
+/// reports the session the restore then binds to.
+#[test]
+fn a_restore_is_bound_to_its_session() {
+    let mut a = Rig::new(source(13));
+    let old = a.next_up();
+    let items = export(&mut a, true);
+    a.sim.ncp(|n| n.spontaneous_reset(ResetCode::WATCHDOG));
+    let new = a.next_up();
+    assert_ne!(old, new);
+    let changed = hub_coord::session_changed();
+    let seen = hub_coord::Expected::of(&a.coord().status());
+    let r = a
+        .admin
+        .backup_restore_in(old, seen, blob(&items), margins(10_000));
+    assert_eq!(r.map(|_| ()), Err(changed));
+    assert!(!a.commands().contains(&id::LEAVE_NETWORK));
+    assert!(a.sim.ncp(|n| n.network_up()), "nothing was erased");
+    // The leave reports the radio it left (same session, no network): the
+    // restore that follows must find exactly that.
+    let left = a.admin.leave_reset_in(new, false, Some(seen)).unwrap();
+    assert_eq!(left.generation, new);
+    assert_eq!(left.network.network, None);
+    let restored = a
+        .admin
+        .backup_restore_in(new, left.network, blob(&items), margins(10_000))
+        .unwrap();
+    // What the restore made, as the backend reports it: the backup's
+    // network on this coordinator, up.
+    let made = restored.made.expect("the restore reports what it made");
+    assert_eq!(made.network.state, NetState::Up);
+    assert!(made.is(a.admin.admin_generation(), &a.coord().status()));
+    a.finish();
+}
+
+/// A restore finds the radio as it was decided on: a network that came up
+/// on the blank radio since (a formation by another client) refuses it
+/// before anything changes.
+#[test]
+fn a_restore_refuses_a_radio_that_is_not_the_expected_one() {
+    let mut a = Rig::new(source(13));
+    let epoch = a.next_up();
+    let items = export(&mut a, true);
+    let left = a.admin.leave_reset_in(epoch, false, None).unwrap();
+    // The blank radio gets a network meanwhile.
+    a.admin
+        .form_in(left.generation, hub_coord::FormParams::default())
+        .unwrap();
+    let before = a.commands().len();
+    let r = a
+        .admin
+        .backup_restore_in(left.generation, left.network, blob(&items), margins(10_000));
+    assert!(
+        r.as_ref().is_err_and(hub_coord::is_network_changed),
+        "{r:?}"
+    );
+    assert!(
+        !a.commands()[before..].contains(&id::CLEAR_KEY_TABLE),
+        "the restore changed the radio"
+    );
+    a.finish();
+}
+
+/// EmberZNet has one outgoing APS counter for all link keys: a restore
+/// starts it above the trust center's and every device's counter in the
+/// backup, and never below the minimum starts of a retry.
+#[test]
+fn the_aps_start_covers_every_link_key_and_the_minimum() {
+    let mut a = Rig::new(source(13));
+    a.next_up();
+    let mut items = export(&mut a, true);
+    a.finish();
+    for i in &mut items {
+        match i {
+            BackupItem::TcLinkKey { tx_counter, .. } => *tx_counter = 1_000,
+            BackupItem::Device(d) => {
+                if let Some(l) = d.link.as_mut() {
+                    l.tx_counter = 50_000;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        devices(&items).iter().any(|d| d.link.is_some()),
+        "a device with a link key"
+    );
+    let mut b = Rig::new(target(13));
+    b.next_up();
+    let keep = RestoreOptions {
+        allow_ieee_change: false,
+        ..margins(10_000)
+    };
+    let s = b
+        .admin
+        .restore_check_starts(&blob(&items), keep)
+        .unwrap()
+        .unwrap();
+    assert!(
+        s.aps >= 60_000,
+        "above the device's counter plus the margin: {s:?}"
+    );
+    let mut o = keep;
+    o.min_starts = hub_coord::RestoreStarts {
+        nwk: 200_000,
+        aps: 300_000,
+    };
+    let s = b
+        .admin
+        .restore_check_starts(&blob(&items), o)
+        .unwrap()
+        .unwrap();
+    assert!(
+        s.nwk >= 200_000 && s.aps >= 300_000,
+        "not below the minimum starts: {s:?}"
+    );
+    b.finish();
 }

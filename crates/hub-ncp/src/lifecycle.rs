@@ -1169,8 +1169,15 @@ impl Hub {
     }
 
     fn nwk_init(&self, stride: Option<u32>, network_state: u8) -> Result<(), Error> {
+        self.nwk_init_in(stride, network_state, None)
+    }
+
+    /// [`Self::nwk_init`] released to the link only in session generation
+    /// `session` (a restore's).
+    pub(crate) fn nwk_init_in(&self, stride: Option<u32>, network_state: u8, session: Option<u32>) -> Result<(), Error> {
         let (nwk_fc_floor, aps_fc_floor) = self.floors(stride);
         let mut opts = self.opts(Duration::from_secs(10));
+        opts.session = session;
         if network_state == 1 {
             opts.confirm = Some(Confirm::network_state(Duration::from_secs(30)));
         }
@@ -1596,7 +1603,10 @@ impl Hub {
             }
             return Err(Error::Other(format!("formation failed: state {} zb_status 0x{:02X}", ev.state, ev.zb_status)));
         }
-        let nwk = self.get_network_info(CallOpts::default())?;
+        // Read and published in the formation's session: after a restart
+        // (a reconnect, maybe another radio) nothing of it is the formation's.
+        let nwk = self.get_network_info(CallOpts { session, ..CallOpts::default() })?;
+        self.same_session(session)?;
         record.channel = nwk.channel;
         self.formed(record);
         warn!("hub: formed PAN 0x{:04X} on channel {}", pan_id, nwk.channel);

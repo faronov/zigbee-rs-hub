@@ -338,15 +338,39 @@ pub(super) fn note_name(n: u8) -> &'static str {
 }
 
 /// `f` replaces the NCP's network: meanwhile the records decide nothing
-/// on what the NCP reports, then the new network becomes theirs. Fails when
-/// its ownership could not be saved (the next session would not bring it
-/// up as the hub's).
-pub(super) fn replace<T>(net: &dyn NetworkAdmin, records: &dyn Records, f: impl FnOnce() -> Result<T, ApiError>) -> Result<T, ApiError> {
+/// on what the NCP reports, then the network `f` made becomes theirs, and
+/// only that one: the backend's report of what its mutation made
+/// ([`Made`]: the session, the coordinator's IEEE, the network up with its
+/// identity). A radio that runs another network, is another radio or is in
+/// another session by then (a reconnect, a swap) is not bound to the records,
+/// nor later through the tag `forming` left (they hold until the operator
+/// decides), and the job answers `in_doubt`; so is a result without that
+/// report. Fails when the ownership could not be saved
+/// (the next session would not bring it up as the hub's).
+pub(super) fn replace<T>(net: &dyn NetworkAdmin, records: &dyn Records, f: impl FnOnce() -> Result<(T, Option<Made>), ApiError>) -> Result<T, ApiError> {
     records.replacing();
     let r = f();
-    let now = r.as_ref().ok().and_then(|_| net.status()).and_then(|s| Some((s.ownership, s.epoch?)));
-    let saved = records.replaced(now.as_ref().map(|(o, e)| (o, *e)));
-    let v = r?;
+    let now = r.as_ref().ok().and_then(|(_, made)| {
+        let made = (*made)?;
+        let g = net.admin_generation();
+        let st = net.status()?;
+        (made.network.state == NetState::Up && made.is(g, &st) && net.admin_generation() == g).then_some((st.ownership, st.epoch?))
+    });
+    let saved = match (&r, &now) {
+        (Ok(_), None) => {
+            records.replaced_in_doubt();
+            Ok(())
+        }
+        _ => records.replaced(now.as_ref().map(|(o, e)| (o, *e))),
+    };
+    let (v, _) = r?;
+    if now.is_none() {
+        return Err(ApiError::new(
+            "in_doubt",
+            "the network was made on the radio, but the radio no longer runs it (another network, another radio, or a reconnect in between): \
+             nothing was bound to the radio's network now; check network/info before anything else",
+        ));
+    }
     saved.map_err(|e| ApiError::new("failed", format!("the hub's ownership record of the network could not be saved: {e}")))?;
     Ok(v)
 }
@@ -438,26 +462,46 @@ impl Admin {
             ));
         }
         let ncp_nv = st.caps.as_ref().is_some_and(|c| c.ownership == OwnershipModel::NcpNv);
-        let epoch = ctx.net.admin_generation();
+        // Bound to this session: the erase and the restore run in it, or
+        // after the backend's own reset of the same radio.
+        let Some(epoch) = ctx.net.admin_generation() else {
+            return fail(ApiError::new("invalid_state", "the radio's session is not ready: nothing was changed; ask again"));
+        };
+        // The network `force` was decided on: the job goes on only while the
+        // radio's is that one (same token).
+        let boot_id = self.boot_id();
+        let admitted = network_token(boot_id, st, Some(epoch), ctx.records.held_identity().as_deref());
         let known = (ctx.known)();
         let source = self.source.clone();
         let now_s = ctx.now_s;
-        let opts = RestoreOptions {
-            allow_ieee_change,
-            ieee_write_once,
-            nwk_margin: 10_000,
-            aps_margin: if restore.tclk_counter_known { 10_000 } else { ocb::UNKNOWN_APS_MARGIN },
-        };
+        // After an interrupted restore the counters start above those it
+        // may have used.
+        let opts = restoring::options(
+            restoring::get(&**ctx.records).as_ref(),
+            RestoreOptions {
+                allow_ieee_change,
+                ieee_write_once,
+                nwk_margin: 10_000,
+                aps_margin: if restore.tclk_counter_known { 10_000 } else { ocb::UNKNOWN_APS_MARGIN },
+                ..RestoreOptions::default()
+            },
+        );
         self.spawn("restore", ctx.out.clone(), sid, id, move |out| {
-            let ocb::Restore { encoder, ext_pan_id, key_id, .. } = restore;
+            let ocb::Restore { encoder, ext_pan_id, key_id, nwk_counter, aps_counter, pan_id, channel, .. } = restore;
             let blob = encoder.finish();
             // A refusal (e.g. an IEEE the NCP cannot take) changes nothing.
-            net.restore_check(&blob, opts).map_err(restore_error)?;
+            let starts = net.restore_check_starts(&blob, opts).map_err(restore_error)?;
             let mut previous = None;
-            // One snapshot decides the backup and what the erase expects.
+            // One snapshot decides the backup and what the erase expects:
+            // the network the request was admitted on, still.
             let snap = net.status();
+            if snap.as_ref().and_then(|s| network_token(boot_id, s, net.admin_generation(), records.held_identity().as_deref())) != admitted {
+                return Err(network_changed());
+            }
             let snap_state = snap.as_ref().map_or(NetState::None, |s| s.network_state);
-            let expect = snap.as_ref().map(Expected::of);
+            let Some(expect) = snap.as_ref().map(Expected::of) else {
+                return Err(network_changed());
+            };
             if snap_state == NetState::Up && !skip_backup {
                 let mut b = take_backup(&*net, &*records, true, &known, &source, now_s, id).map_err(|e| {
                     ApiError::new(&e.code, format!("automatic backup before the restore failed ({}); set skip_backup to restore anyway", e.message))
@@ -472,16 +516,31 @@ impl Admin {
                 // network/reset), so that an interrupted restore leaves
                 // them the restored network's (refusals came before, in
                 // restore_check, and changed nothing).
-                if ncp_nv && snap_state != NetState::None {
-                    leave_reset_bound(&*net, epoch, expect)?;
-                }
-                records.forming(Some(ext_pan_id));
-                net.backup_restore(blob, opts).map_err(restore_error)
+                let radio = restoring::Radio {
+                    net: &*net,
+                    records: &*records,
+                    generation: epoch,
+                    erase: ncp_nv && snap_state != NetState::None,
+                    expect,
+                    kind: "restore",
+                    ext_pan_id,
+                    backup: (nwk_counter, aps_counter),
+                    now_s,
+                };
+                restoring::restore(&radio, blob, opts, starts).map(|r| {
+                    // The restored network, as the backend left the radio.
+                    let made = r.made.filter(|m| m.network.network.is_some_and(|(e, p, c)| (e, p, c) == (ext_pan_id, pan_id, channel)));
+                    (r, made)
+                })
             });
             let report = match replaced {
                 Ok(r) => r,
                 Err(e) => return failed_with_backup(id, e, previous.as_ref()),
             };
+            // Verified by the backend and the hub's: no longer in progress.
+            if let Err(e) = restoring::finish(&*net, &*records, ext_pan_id) {
+                return failed_with_backup(id, e, previous.as_ref());
+            }
             // The operator's TX power: this hub's, else the one a backup of
             // a hub carries (this hub's from now on); neither: the NCP's own.
             if let Some(p) = net.tx_power_setting().or(restore.tx_power_set) {
@@ -698,7 +757,13 @@ impl Admin {
                 // them (a reconnect in between refuses them).
                 if adopt {
                     net.bring_up_stored_in(epoch).map_err(|e| ncp_error("adopt", e))?;
-                    return net.status().and_then(|s| s.network).ok_or_else(|| ApiError::new("failed", "adopt: no network"));
+                    let st = net.status().ok_or_else(|| ApiError::new("failed", "adopt: no network"))?;
+                    let n = st.network.ok_or_else(|| ApiError::new("failed", "adopt: no network"))?;
+                    // The stored network brought up, on the radio of the
+                    // request (its coordinator).
+                    let mut made = Made::of(epoch, &st);
+                    made.network.ieee = snap.ncp.as_ref().and_then(|n| n.ieee);
+                    return Ok((n, Some(made)));
                 }
                 // Checked again right before the erase: the backup took time.
                 if !same_session() {
@@ -711,8 +776,12 @@ impl Admin {
                 if erase && backup.is_none() {
                     warn!("admin: network reset without a backup (skip_backup)");
                 }
+                // The formation binds to the session the radio is in after
+                // the erase: the same, or the backend's own reset of the
+                // same radio.
+                let mut generation = epoch;
                 if erase {
-                    net.leave_reset_in(epoch, announce, Some(expect)).map_err(|e| ncp_error("leave/reset", e))?;
+                    generation = net.leave_reset_in(epoch, announce, Some(expect)).map_err(|e| ncp_error("leave/reset", e))?.generation;
                 }
                 let req = FormParams {
                     channel_mask: mask,
@@ -721,10 +790,10 @@ impl Admin {
                     network_key: None,
                     tx_power: tx_power.or(net.tx_power_setting()).unwrap_or(0),
                 };
-                // After the erase the backend may run a new session (its
-                // reset, ours): the radio stores no network then, forming
-                // is not bound to the old one.
-                if erase { net.form(req) } else { net.form_in(epoch, req) }.map_err(|e| ncp_error("form", e))
+                let (n, made) = net.form_made_in(generation, req).map_err(|e| ncp_error("form", e))?;
+                // Formed by the radio of the request (its coordinator).
+                let made = Some(made).filter(|m| m.network.ieee.is_some() && m.network.ieee == snap.ncp.as_ref().and_then(|n| n.ieee));
+                Ok((n, made))
             });
             let formed = match formed {
                 Ok(f) => f,
@@ -746,16 +815,6 @@ impl Admin {
             Ok(Reply::Frame(w.finish()?))
         })
     }
-}
-
-/// The erase of a restore or an import, bound to the session the request
-/// was checked in when it had one ([`NetworkAdmin::leave_reset_in`]).
-pub(crate) fn leave_reset_bound(net: &dyn NetworkAdmin, epoch: Option<u32>, expect: Option<Expected>) -> Result<(), ApiError> {
-    match epoch {
-        Some(e) => net.leave_reset_in(e, false, expect),
-        None => net.leave_reset(false),
-    }
-    .map_err(|e| ncp_error("leave/reset", e))
 }
 
 /// Why the radio's stored network is not up (`formed_down`, `held`,

@@ -271,6 +271,11 @@ DEFS: dict[str, Any] = {
                     "its session, the network's state and identity and every network-state change since; absent while "
                     "the session is not ready",
                 ),
+                "restore_pending": desc(
+                    obj({"kind": enum("restore", "import", "unknown"), "ext_pan_id": S, "attempts": U, "since": U}, ("kind", "ext_pan_id", "attempts", "since")),
+                    "API 1.17: a restore or an import changed the radio and did not end well: the radio's network may be incomplete; "
+                    "a retry restores the radio again, its frame counters above the interrupted attempt's. Absent otherwise",
+                ),
                 "fault": desc(
                     obj(
                         {"code": enum("ncp_layout_mismatch"), "message": S, "hint": S, "flash_kib": U},
@@ -602,6 +607,11 @@ REQUESTS: dict[str, dict[str, Any]] = {
                 "disk": desc(O, "The Linux hub's data directory's file system: `total_kib`, `available_kib`, `reserve_kib`, `used_by_hub_kib`"),
                 "updates": desc(O, "The Linux hub's update settings in effect"),
                 "firmware": desc(O, "The hub's own update (`firmware/status`)"),
+                "restore_pending": desc(
+                    obj({"kind": enum("restore", "import", "unknown"), "ext_pan_id": S, "attempts": U, "since": U}, ("kind", "ext_pan_id", "attempts", "since")),
+                    "API 1.17: a restore or an import changed the radio and did not end well: the radio's network may be incomplete; "
+                    "a retry restores the radio again, its frame counters above the interrupted attempt's. Absent otherwise",
+                ),
             }
         ),
     ),
