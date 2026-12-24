@@ -4836,7 +4836,7 @@ fn zrhp_a_hub_restart_restores_the_normal_code_and_an_older_ncp_says_unsupported
 
 /// The radio of a rig: the commands it received so far, a cut after `n`
 /// more (its stack stuck), and a power cycle (unstuck, restarted with what
-/// it stored).
+/// it stored; a cut that has not come yet does not come any more).
 impl Rig {
     fn radio_commands(&self) -> usize {
         if let Some(s) = &self.ezsp {
@@ -4867,6 +4867,7 @@ impl Rig {
         if let Some(s) = &self.ezsp {
             return s.ncp(|c| {
                 c.mute(false);
+                c.mute_after(None);
                 c.spontaneous_reset(hub_ezsp::ash::ResetCode::POWER_ON);
             });
         }
@@ -4874,13 +4875,14 @@ impl Rig {
         if let Some(s) = &self.znp {
             return s.ncp(|c| {
                 c.mute(false);
+                c.mute_after(None);
                 c.spontaneous_reset();
             });
         }
         let s = self.zsim.as_ref().unwrap();
         let hub = self.zrhp.as_ref().unwrap();
         let (boots, generation) = (s.state().boots, hub.session_generation());
-        s.with(|s| s.stuck = false);
+        s.with(|s| (s.stuck, s.stuck_after) = (false, None));
         s.reboot();
         wait("the NCP rebooted", || s.state().boots != boots);
         wait("a new link session", || {
@@ -4961,6 +4963,9 @@ fn interrupted_restore(kind: Kind) {
         let mut cuts: Vec<u32> = (0..steps).step_by((steps as usize / 8).max(1)).collect();
         cuts.push(steps - 1);
         cuts.dedup();
+        // One the restore ends before: it must not hit the radio after its
+        // power cycle.
+        cuts.push(steps + 1);
         for k in cuts {
             let rig = Rig::new(kind, true);
             let (sid, rx) = session(&rig.app);
