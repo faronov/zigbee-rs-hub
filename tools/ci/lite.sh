@@ -80,7 +80,7 @@ step_check_size() {
       zrh-lite) own='hub_ncp::'; other='hub_znp::' ;;
       zrh-lite-znp) own='hub_znp::'; other='hub_ncp:: zigbee_zrhp::' ;;
     esac
-    for s in mbedtls_ssl_handshake esp_mqtt_client_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' $other; do
+    for s in mbedtls_ssl_handshake _dtoa_r _strtod_l esp_mqtt_client_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' $other; do
       if grep -q "$s" <<<"$syms"; then echo "$s linked into $v"; exit 1; fi
     done
     grep -q "$own" <<<"$syms" || { echo "$v has no $own"; exit 1; }
@@ -142,7 +142,7 @@ step_check_size_tipoe() {
   grep -qx 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"' "$cfg"
   grep -qx 'CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y' "$cfg"
   syms=$("$nm" -C "$elf")
-  for s in mbedtls_ssl_handshake esp_mqtt_client_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::'; do
+  for s in mbedtls_ssl_handshake _dtoa_r _strtod_l esp_mqtt_client_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::'; do
     if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-tipoe"; exit 1; fi
   done
   grep -q 'hub_znp::' <<<"$syms"

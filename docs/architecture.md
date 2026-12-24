@@ -747,7 +747,9 @@ std's stable sort (45 KB, most from `BTreeMap`/`BTreeSet` `collect()`).
 Size work: fat LTO at opt-level `z` (both firmwares; `s` is 81 KB larger),
 std without backtrace symbolisation (−138 KB, panic messages kept), the
 smaller `zdef` (zdef-size), and in 0.1.9 the C printf family from ROM
-(newlib "nano", −27 KB; only ESP-IDF's own UART0 log lines use it), no IPv6
+(newlib "nano", −27 KB; only ESP-IDF's own UART0 log lines use it; after
+0.7.4 without its floating point, which nothing uses: −16 KB,
+`firmware/espapp/src/nofloat.rs`), no IPv6
 in lwIP (the hub never had an IPv6 address; −20 KB) and the minified page,
 together −55 KB (2 568 416 B before); in 0.1.10 the `zdef` encoders and the
 fingerprint order their few keys with `zdef::small_sort` (a stable

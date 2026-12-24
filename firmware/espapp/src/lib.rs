@@ -12,6 +12,7 @@
 //! | [`cpu`] | CPU use per task, thread names (`hub_coord::thread`'s namer), atomics check between the cores |
 //! | [`errname`] | `esp_err_to_name` wrapped: a code ESP-IDF has no name for (every code without its name table, the 4 MB images) as hex |
 //! | [`flash`] | a window of a data partition as `hub_store::Flash` (journal, OTA image store, `files` region) |
+//! | [`nofloat`] | C's printf and scanf without floating point (16 KB of newlib nothing uses) |
 //! | [`resources`] | the buffer limits of this boot (`hub_core::resources`) |
 //! | `catalog` | (feature `app`) a window of a data partition, mapped, as the catalog's `DataFlash` |
 //! | `http` | (feature `app`) the HTTP server: web UI, web tools, `/api` |
@@ -44,6 +45,7 @@ pub mod logs;
 pub mod names;
 #[cfg(feature = "mqtt")]
 pub mod mqtt;
+pub mod nofloat;
 #[cfg(feature = "app")]
 pub use zrh_espupdate::ota;
 pub mod resources;

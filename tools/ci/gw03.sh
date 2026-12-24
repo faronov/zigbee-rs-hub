@@ -43,7 +43,7 @@ step_check_size() {
   tools="$(dirname "$nm")"
   elf=target/xtensa-esp32-espidf/release/zrh-gw03
   syms=$("$nm" -C "$elf")
-  for s in mbedtls_ssl_handshake mbedtls_aria_ esp_mqtt_client_init esp_psram_init 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' \
+  for s in mbedtls_ssl_handshake _dtoa_r _strtod_l mbedtls_aria_ esp_mqtt_client_init esp_psram_init 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' \
            'hub_znp::' 'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::' \
            '>::recheck_configure' 'hub_devices::hub::ace::'; do
     if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-gw03"; exit 1; fi
