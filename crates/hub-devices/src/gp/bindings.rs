@@ -1138,8 +1138,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
-    /// `gp/bindings/list`.
-    pub fn list_bindings(&self, gpd: Option<&str>, target: Option<&str>) -> Vec<J> {
+    /// The bindings `gp/bindings/list` takes: of this source, to this device.
+    pub(crate) fn gp_binding_ids(&self, gpd: Option<&str>, target: Option<&str>) -> Vec<u32> {
         self.gp
             .bindings
             .iter()
@@ -1151,7 +1151,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                         .any(|(d, _)| d == t)
                 })
             })
-            .map(GpBindingRecord::to_json)
+            .map(|b| b.id)
             .collect()
     }
 

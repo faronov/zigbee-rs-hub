@@ -1,6 +1,7 @@
 //! Messages rendered piece by piece: the `snapshot` event of a subscription
-//! (14.1) and the device, entity and state lists (`devices/list`,
-//! `entities/list`, `entities/states`).
+//! (14.1), the lists (`devices/list`, `entities/list`, `entities/states`,
+//! `groups/list`, `groups/endpoints`, `bindings/list`, `gp/bindings/list`)
+//! and all of one device (`devices/get`, `devices/diagnostics`).
 //!
 //! A WebSocket sink sends the pieces as the fragments of one message, so the
 //! client sees the same text as from [`SnapshotStream::render`]; the hub
@@ -18,7 +19,7 @@
 use std::collections::VecDeque;
 use std::io::Write;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use serde_json::Value as J;
 
 use crate::device::Millis;
@@ -32,12 +33,15 @@ enum PerDevice {
     Record,
     Entities,
     States,
+    /// Its Zigbee endpoints (`groups/endpoints`).
+    Endpoints,
 }
 
 /// Lists of the groups and bindings, item by item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Items {
     Zg(ZgList),
+    Groups,
     GroupBindings,
     GpBindings,
 }
@@ -56,6 +60,9 @@ enum Step {
     Devices(PerDevice),
     /// From [`SnapshotStream::pos`].
     Items(Items),
+    /// The members of [`SnapshotStream::list`]'s object about one device,
+    /// from [`SnapshotStream::pos`].
+    Members,
     /// `]`
     Close,
     /// `,"key":value`
@@ -75,6 +82,22 @@ pub(crate) enum List {
     Entities(Option<String>),
     /// `entities/states`, of these uids or all.
     States(Option<Vec<String>>),
+    /// `groups/list`.
+    Groups,
+    /// `groups/endpoints`.
+    Endpoints,
+    /// `bindings/list`, of one device or all.
+    Bindings(Option<String>),
+    /// `gp/bindings/list`, of this source, to this device, or all.
+    GpBindings(Box<(Option<String>, Option<String>)>),
+    /// `network/events` (its text is made at once: at most ~5 KB).
+    NetworkEvents,
+    /// `reporting/defaults/get` (its text is made at once: ~3 KB).
+    ReportingDefaults,
+    /// `devices/get` of a device there is (not a list: an object).
+    Get(String),
+    /// `devices/diagnostics` of a device there is (an object).
+    Diagnostics(String),
     /// Everything of this subscription's topics (a snapshot).
     Subscribed(u64),
 }
@@ -158,7 +181,7 @@ impl SnapshotStream {
             );
         }
         if has("groups") {
-            list(&mut steps, "groups", None, Items::Zg(ZgList::Groups));
+            list(&mut steps, "groups", None, Items::Groups);
             list(&mut steps, "bindings", None, Items::GroupBindings);
         }
         if has("gp") {
@@ -201,30 +224,50 @@ impl SnapshotStream {
     /// The result of list request `id`: the same text as its
     /// `ServerMessage::ok` with the whole list.
     pub(crate) fn result<T: ZigbeeTransport>(hub: &Hub<T>, id: u64, list: List) -> Self {
-        let (per, zg) = match list {
-            List::Devices | List::Subscribed(_) => (PerDevice::Record, ZgList::Devices),
-            List::Entities(_) => (PerDevice::Entities, ZgList::Entities),
-            List::States(_) => (PerDevice::States, ZgList::States),
+        let per = |per, zg| vec![Step::Devices(per), Step::Items(Items::Zg(zg))];
+        let mut steps = match list {
+            List::Devices | List::Subscribed(_) => per(PerDevice::Record, ZgList::Devices),
+            List::Entities(_) => per(PerDevice::Entities, ZgList::Entities),
+            List::States(_) => per(PerDevice::States, ZgList::States),
+            List::Groups => vec![Step::Items(Items::Groups)],
+            List::Endpoints => vec![Step::Devices(PerDevice::Endpoints)],
+            List::NetworkEvents | List::ReportingDefaults => Vec::new(),
+            List::Bindings(_) => vec![Step::Items(Items::GroupBindings)],
+            List::GpBindings(..) => vec![Step::Items(Items::GpBindings)],
+            List::Get(_) | List::Diagnostics(_) => vec![Step::Members],
         };
         let ids = match &list {
             List::Entities(Some(dev)) => {
                 let d = hub.device(dev).map(|d| d.id.clone());
                 d.into_iter().chain(group_ids(hub)).collect()
             }
+            List::Groups => group_ids(hub).collect(),
+            List::NetworkEvents
+            | List::ReportingDefaults
+            | List::Bindings(_)
+            | List::GpBindings(..)
+            | List::Get(_)
+            | List::Diagnostics(_) => Vec::new(),
             _ => hub
                 .devices()
                 .map(|d| d.id.clone())
                 .chain(group_ids(hub))
                 .collect(),
         };
-        let steps = [
-            Step::Devices(per),
-            Step::Items(Items::Zg(zg)),
-            Step::Close,
-            Step::End("}"),
-        ];
+        let open = match steps.first() {
+            None if list == List::NetworkEvents => hub.network_events_text() + "}",
+            None => hub.reporting_defaults().text() + "}",
+            Some(Step::Members) => {
+                steps.push(Step::End("}}"));
+                "{".into()
+            }
+            _ => {
+                steps.extend([Step::Close, Step::End("}")]);
+                "[".into()
+            }
+        };
         Self::with(
-            format!("{{\"type\":\"result\",\"id\":{id},\"success\":true,\"result\":["),
+            format!("{{\"type\":\"result\",\"id\":{id},\"success\":true,\"result\":{open}"),
             ids,
             steps.into(),
             list,
@@ -263,6 +306,12 @@ impl SnapshotStream {
             + match &self.list {
                 List::Entities(Some(d)) => d.capacity(),
                 List::States(Some(u)) => u.capacity() * size_of::<String>() + strings(u),
+                List::Get(d) | List::Diagnostics(d) | List::Bindings(Some(d)) => d.capacity(),
+                List::GpBindings(f) => [&f.0, &f.1]
+                    .into_iter()
+                    .flatten()
+                    .map(String::capacity)
+                    .sum(),
                 _ => 0,
             }
     }
@@ -275,7 +324,7 @@ impl SnapshotStream {
         now: Millis,
         size: usize,
     ) -> Option<(String, bool)> {
-        if self.steps.is_empty() && self.taken == self.pending.len() {
+        if self.head.is_none() && self.steps.is_empty() && self.taken == self.pending.len() {
             return None;
         }
         let size = size.max(4);
@@ -342,6 +391,13 @@ impl SnapshotStream {
                     self.next_device(n);
                     return;
                 }
+                if per == PerDevice::Endpoints {
+                    for v in hub.zg_endpoints(d) {
+                        item(&mut self.first, w, &v);
+                    }
+                    self.next_device(n);
+                    return;
+                }
                 if !self.keyed {
                     self.names = d.entities.iter().map(|e| e.uid(&d.id)).collect();
                     self.keyed = true;
@@ -364,13 +420,22 @@ impl SnapshotStream {
             Step::Items(kind) => {
                 if !self.keyed {
                     match kind {
-                        Items::Zg(_) => {
+                        Items::Zg(_) | Items::Groups => {
                             let groups = self.ids.iter().filter_map(|id| group_of(id));
                             self.nums = groups.map(u32::from).collect()
                         }
-                        Items::GroupBindings => self.names = hub.zg_binding_devices(),
+                        Items::GroupBindings => {
+                            self.names = hub.zg_binding_devices();
+                            if let List::Bindings(Some(dev)) = &self.list {
+                                self.names.retain(|d| d == dev);
+                            }
+                        }
                         Items::GpBindings => {
-                            self.nums = hub.gp.bindings.iter().map(|b| b.id).collect()
+                            let (gpd, target) = match &self.list {
+                                List::GpBindings(f) => (f.0.as_deref(), f.1.as_deref()),
+                                _ => (None, None),
+                            };
+                            self.nums = hub.gp_binding_ids(gpd, target)
                         }
                     }
                     self.keyed = true;
@@ -387,7 +452,18 @@ impl SnapshotStream {
                 // An item gone meanwhile is left out: the events that follow say so.
                 let values = match kind {
                     Items::Zg(z) => hub.zg_items(z, self.nums[n] as u16),
-                    Items::GroupBindings => hub.zg_binding_item(&self.names[n]).map(|v| vec![v]),
+                    Items::Groups => {
+                        if let Some(g) = hub.zg_group_item(self.nums[n] as u16) {
+                            item(&mut self.first, w, &g);
+                        }
+                        return;
+                    }
+                    Items::GroupBindings => {
+                        if let Some(b) = hub.zg_binding_item(&self.names[n]) {
+                            item(&mut self.first, w, &b);
+                        }
+                        return;
+                    }
                     Items::GpBindings => {
                         let id = self.nums[n];
                         let b = hub.gp.bindings.iter().find(|b| b.id == id);
@@ -404,6 +480,34 @@ impl SnapshotStream {
                         item(&mut self.first, w, v);
                     }
                 }
+            }
+            Step::Members => {
+                // Removed meanwhile: what was sent stays valid, its
+                // `device_removed` event follows.
+                let (List::Get(id) | List::Diagnostics(id)) = &self.list else {
+                    return self.next();
+                };
+                let Some(d) = hub.device(id) else {
+                    return self.next();
+                };
+                let member = match &self.list {
+                    List::Get(_) if n == 0 => {
+                        if let J::Object(record) = hub.device_record(d) {
+                            for (k, v) in &record {
+                                member_of(&mut self.first, w, k, v);
+                            }
+                        }
+                        self.pos = (1, 0);
+                        return;
+                    }
+                    List::Get(_) => super::device_member(d, n - 1),
+                    _ => hub.diagnostics_member(d, n),
+                };
+                match member {
+                    Some((k, v)) => member_of(&mut self.first, w, k, &v),
+                    None => return self.next(),
+                }
+                self.pos = (n + 1, 0);
             }
             Step::Close => {
                 w.put(b"]");
@@ -470,6 +574,33 @@ fn item(first: &mut bool, w: &mut Spill, v: &impl Serialize) {
         w.put(b",");
     }
     w.json(v);
+}
+
+/// An object's member, after a comma unless it is the `first`.
+fn member_of(first: &mut bool, w: &mut Spill, key: &str, v: &J) {
+    if !std::mem::take(first) {
+        w.put(b",");
+    }
+    w.json(&key);
+    w.put(b":");
+    w.json(v);
+}
+
+/// A value's JSON text, by the serializers of the streams (another writer
+/// would have its own copy of each in the firmware).
+pub(crate) fn text_of(v: &impl Serialize) -> Vec<u8> {
+    let (mut out, mut rest) = (Vec::new(), Vec::new());
+    Spill::new(&mut out, usize::MAX, &mut rest).json(v);
+    out
+}
+
+/// An array whose items are made one at a time, as it is written.
+pub(crate) struct Each<F>(pub(crate) F);
+
+impl<F: Fn() -> I, I: Iterator<Item: Serialize>> Serialize for Each<F> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq((self.0)())
+    }
 }
 
 /// How many bytes of `text` fit in `room`, cut between characters.

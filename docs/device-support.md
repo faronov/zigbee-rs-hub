@@ -3186,8 +3186,10 @@ code feels familiar:
     apart while it is on its way, so it never makes another client (or a
     frame behind it to the same client) look behind. A client with
     nothing else queued always takes a frame within its budget.
-    A snapshot, and the result of `devices/list`, `entities/list` and
-    `entities/states`, goes as the fragments of one WebSocket message, each
+    A snapshot, and the result of `devices/list`, `entities/list`,
+    `entities/states`, `groups/list`, `groups/endpoints`, `bindings/list`,
+    `gp/bindings/list`, `devices/get`, `devices/diagnostics`,
+    `network/events` and `reporting/defaults/get`, goes as the fragments of one WebSocket message, each
     made once the earlier ones are sent and none longer than the profile's
     piece (`snapshot_chunk_bytes`); the hub holds one record at a time,
     never the whole list. The frames that follow it wait behind it within

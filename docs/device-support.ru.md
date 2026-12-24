@@ -1071,7 +1071,7 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe`.
 и со схемой последнего релиза) и правила версий: [api.ru.md](api.ru.md).
 
 ### 14.1 Конверт
-<!-- source: #141-envelope sha256:bc79f216ed27 -->
+<!-- source: #141-envelope sha256:3186c6dfb0b9 -->
 
 Текстовые кадры JSON по образцу WebSocket API Home Assistant: сначала
 `auth_required` от хаба (с `link`, если есть кнопка привязки), затем
@@ -1080,8 +1080,10 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe`.
 `entities`, `events`, `gp`, `network`, `automations`, …) со снимком и
 `seq`. Запрос маршрутизируется только по верхнему `type`; отдельно
 описаны управление потоком, ограничения размера и порядок событий.
-Снимок и результаты `devices/list`, `entities/list`, `entities/states`
-приходят фрагментами одного сообщения WebSocket (не длиннее
+Снимок и результаты `devices/list`, `entities/list`, `entities/states`,
+`groups/list`, `groups/endpoints`, `bindings/list`, `gp/bindings/list`,
+`devices/get`, `devices/diagnostics`, `network/events` и
+`reporting/defaults/get` приходят фрагментами одного сообщения WebSocket (не длиннее
 `snapshot_chunk_bytes` профиля; хаб держит в памяти одну запись, а не
 весь список); текст тот же, что у нефрагментированного сообщения.
 Когда загружается сразу много устройств (принят реестр, импорт), клиенты

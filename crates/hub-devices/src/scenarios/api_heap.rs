@@ -250,6 +250,7 @@ fn a_reply_takes_no_block_beyond_its_size() {
                 assert!(c.peak < 16 * 1024, "{name}: {c:?}");
                 assert!(c.bytes > 4 * PIECE, "{name}: {c:?}");
             }
+            "devices/get" => assert!(c.largest <= PIECE && c.peak < 18 * 1024, "{name}: {c:?}"),
             // A B-tree node of the request or result (~0.6 KB) for a small one.
             _ => assert!(c.largest <= c.bytes.max(1024), "{name}: {c:?}"),
         }
@@ -297,6 +298,20 @@ fn whole_list(hub: &Hub<MockTransport>, req: &J) -> J {
             .filter(|d| device.is_none_or(|x| x == d.id))
             .flat_map(|d| d.entities.iter().map(move |e| e.record(&d.id)))
             .chain(groups(ZgList::Entities).filter(|e| device.is_none_or(|x| e["device"] == x)))
+            .collect(),
+        "groups/list" => hub.groups_list().into(),
+        "groups/endpoints" => hub.devices().flat_map(|d| hub.zg_endpoints(d)).collect(),
+        "bindings/list" => hub.bindings_list(device).into(),
+        "gp/bindings/list" => hub
+            .gp
+            .bindings
+            .iter()
+            .filter(|b| {
+                let to = &req["target"];
+                req["gpd"].as_str().is_none_or(|g| b.gpd.device_id() == g)
+                    && (to.is_null() || b.to_json()["target"]["device"] == *to)
+            })
+            .map(|b| b.to_json())
             .collect(),
         _ => hub
             .devices()
@@ -513,4 +528,279 @@ proptest::proptest! {
             serde_json::from_str::<J>(&whole).unwrap();
         });
     }
+}
+
+/// [`network`] with groups, ZDO bindings and Green Power bindings, as many
+/// as `size` says, all of them full.
+fn with_groups_and_bindings(size: usize) -> (Hub<MockTransport>, ApiServer, u64) {
+    use crate::hub::zgroups::{BindEntry, DeviceBindings};
+    use crate::zdo::BindDst;
+    let (mut hub, mut api, s) = network();
+    let ids: Vec<String> = hub.devices().map(|d| d.id.clone()).collect();
+    let groups: Vec<J> = (1..=size)
+        .map(|g| {
+            let members: Vec<J> = ids
+                .iter()
+                .map(|d| json!({"device": d, "endpoint": 1, "state": "ok"}))
+                .collect();
+            let scenes: Vec<J> = (1..=4)
+                .map(|i| json!({"id": i, "name": format!("Scene {i}")}))
+                .collect();
+            json!({"id": g, "name": format!("Room {g}"), "members": members, "scenes": scenes})
+        })
+        .collect();
+    hub.zg_replace_groups(&groups, T0);
+    hub.zg.bindings = ids
+        .iter()
+        .take(size)
+        .map(|d| {
+            let mut b = DeviceBindings::default();
+            (b.device, b.total, b.read_at) = (d.clone(), Some(16), Some(1.5e9));
+            b.table = (0..16)
+                .map(|i| BindEntry {
+                    ep: 1,
+                    cluster: i,
+                    dst: match i % 4 {
+                        0 => BindDst::Group(1),
+                        _ => BindDst::Ieee(0x5A52_5300_0003_0001, 1),
+                    },
+                })
+                .collect();
+            b
+        })
+        .collect();
+    for g in 0..size as u32 {
+        let gpd_id = crate::gp::types::GpdId::SrcId(0x00F4_0003 + g % 2);
+        hub.on_gp_event(
+            crate::gp::types::GpEvent::Commissioned {
+                gpd_id,
+                device_id: 0x02,
+                flags: 0,
+                record: crate::gp::types::GpSinkRecord {
+                    gpd_id,
+                    device_id: 2,
+                    communication_mode: 2,
+                    group: 0x0B84,
+                    assigned_alias: 0xFFFF,
+                    flags: 0,
+                    security_level: 0,
+                    key_type: 0,
+                    key: None,
+                    frame_counter: 1,
+                    groupcast_radius: 0,
+                },
+            },
+            T0,
+        );
+        let make = json!({"id": 1, "type": "gp/bindings/create", "gpd": gpd_id.device_id(), "trigger": {"command_id": 0x10 + g},
+            "target": {"device": ids[1 + g as usize % 2], "endpoint": 11}, "action": {"cluster": 6, "command": 2, "payload": {"mode": "fixed", "bytes": []}}, "executor": "hub"});
+        let r = api.handle_text(&mut hub, s, &make.to_string(), T0);
+        assert!(r[0].contains("\"success\":true"), "{}", r[0]);
+    }
+    hub.drain_events();
+    (hub, api, s)
+}
+
+/// The groups, bindings and endpoints as the `result` frame of the whole
+/// list, byte for byte, filters included.
+#[test]
+fn groups_and_bindings_streamed_are_the_text_of_the_whole_list() {
+    let (mut hub, mut api, s) = with_groups_and_bindings(6);
+    let dev = "zb:5a52530000030001";
+    assert_eq!(hub.zg.bindings[1].device, dev);
+    let reqs = [
+        (6, json!({"type": "groups/list"})),
+        (hub.devices().count(), json!({"type": "groups/endpoints"})),
+        (6, json!({"type": "bindings/list"})),
+        (1, json!({"type": "bindings/list", "device": dev})),
+        (0, json!({"type": "bindings/list", "device": "zb:00"})),
+        (6, json!({"type": "gp/bindings/list"})),
+        (3, json!({"type": "gp/bindings/list", "gpd": "gp:00f40004"})),
+        (3, json!({"type": "gp/bindings/list", "target": dev})),
+        (
+            0,
+            json!({"type": "gp/bindings/list", "gpd": "gp:00f40004", "target": dev}),
+        ),
+    ];
+    for (n, mut req) in reqs {
+        req["id"] = 7.into();
+        let whole = whole_list(&hub, &req);
+        let items = whole.as_array().unwrap().len();
+        assert!(items == n || (n > 6 && items >= n - 2), "{req}: {items}");
+        let want = ServerMessage::ok(7, whole).to_text();
+        let got = api.handle_text(&mut hub, s, &req.to_string(), T0 + 60_000);
+        assert_eq!(got, vec![want], "{req}");
+    }
+}
+
+/// These lists however long take a piece and one item's records at a time,
+/// all of a device with many endpoints one member's (32 bits: 24 KB). As
+/// one tree, on 32 bits: 16 groups of 24 members 219 KB, 24 devices'
+/// bindings 314 KB, 32 Green Power bindings 129 KB, the diagnostics of ten
+/// endpoints 51 KB, the network log 23 KB.
+#[test]
+fn groups_bindings_and_one_device_take_an_item_at_a_time() {
+    let (mut hub, mut api, s) = with_groups_and_bindings(24);
+    let bounded = |hub: &mut Hub<MockTransport>, api: &mut ApiServer, s, req: J, max: isize| {
+        let (c, t) = route(api, hub, s, &req);
+        let v: J = serde_json::from_str(&t[0]).unwrap();
+        assert_eq!(v["success"], true, "{v}");
+        eprintln!(
+            "{}: peak {} B, largest {} B, reply {} B",
+            req["type"], c.peak, c.largest, c.bytes
+        );
+        assert!(
+            c.largest <= 11 * 1024 && c.peak < max,
+            "{}: {c:?}",
+            req["type"]
+        );
+        v["result"].clone()
+    };
+    for (ty, max) in [
+        ("groups/list", 16),
+        ("groups/endpoints", 12),
+        ("bindings/list", 16),
+        ("gp/bindings/list", 16),
+    ] {
+        bounded(
+            &mut hub,
+            &mut api,
+            s,
+            json!({"id": 1, "type": ty}),
+            max * 1024,
+        );
+    }
+    for i in 0..40 {
+        let (ieee, kind) = (
+            0x5A52_5300_0003_0000 | i,
+            hub_coord::JoinKind::SecuredRejoin,
+        );
+        hub.on_join(ieee, 0x1000 + i as u16, kind, T0);
+    }
+    hub.drain_events();
+    let log = bounded(
+        &mut hub,
+        &mut api,
+        s,
+        json!({"id": 1, "type": "network/events"}),
+        16 * 1024,
+    );
+    assert_eq!(log.as_array().unwrap().len(), crate::hub::netlog::NET_LOG);
+    let get = json!({"id": 1, "type": "reporting/defaults/get"});
+    let r = bounded(&mut hub, &mut api, s, get, 12 * 1024);
+    assert_eq!(r, hub.reporting_defaults().record());
+    assert!(r["classes"].as_array().unwrap().len() > 10);
+    // A strip of ten outlets with metering; the frames kept without PSRAM.
+    hub.cfg.diag_frames = 8;
+    let ieee = 0x5A52_5300_0009_0000;
+    let mut d = SimDevice::new(ieee, 0x3000, LogicalType::Router, true, 0x1234);
+    for ep in 1..=10 {
+        d = d.endpoint(
+            ep,
+            0x0104,
+            0x0051,
+            &[0, 3, 4, 5, 6, 8, 0x0702, 0x0B04],
+            &[0x0019],
+        );
+    }
+    let mut sim = Sim::default();
+    sim.devices.push(d.basic("zigbee-rs", "STRIP", 1));
+    sim.join(&mut hub, ieee, T0);
+    for k in 1..60 {
+        hub.tick(T0 + k * 1000);
+        sim.run(&mut hub, T0 + k * 1000);
+    }
+    hub.drain_events();
+    let id = crate::hub::zigbee_id(ieee);
+    // With HUB_COLD_STRESS the device's knowledge is read from its record
+    // at every use, and unpacked for that.
+    let read = isize::from(std::env::var_os("HUB_COLD_STRESS").is_some()) * 12 * 1024;
+    let get = json!({"id": 1, "type": "devices/get", "device": id});
+    let r = bounded(&mut hub, &mut api, s, get, 30 * 1024 + read);
+    assert_eq!(r["id"], *id);
+    assert_eq!(r["endpoints"].as_array().unwrap().len(), 10);
+    assert_eq!(
+        r["resolution"]["entities"],
+        r["resolution"]["mappings"].as_array().unwrap().len()
+    );
+    let diag = json!({"id": 1, "type": "devices/diagnostics", "device": id});
+    let r = bounded(&mut hub, &mut api, s, diag, 48 * 1024 + read);
+    assert_eq!(r["fingerprint"]["endpoints"].as_array().unwrap().len(), 10);
+    assert!(!r["frames"].as_array().unwrap().is_empty());
+    assert_eq!(r, hub.diagnostics(&id).unwrap());
+}
+
+/// Saving the groups and bindings (at every change of one) takes one
+/// record at a time. Their texts are those of a tree: a store written by an
+/// earlier release is left as it is.
+#[test]
+fn groups_and_bindings_are_saved_as_text() {
+    let (hub, ..) = with_groups_and_bindings(24);
+    let (n, peak, _) = peak_and_largest(|| hub.zg_export().count());
+    assert_eq!(n, 48);
+    eprintln!("24 groups, 24 devices' bindings saved: peak {peak} B");
+    assert!(peak < 12 * 1024, "{peak}");
+    let records: Vec<_> = hub.zg_export().collect();
+    for (key, text) in &records {
+        let tree: J = serde_json::from_slice(text).unwrap();
+        assert_eq!(tree.to_string().as_bytes(), text, "{key}");
+    }
+    let mut again = hub_with(&[]);
+    for (key, text) in &records {
+        again.zg_import(key, text).unwrap();
+    }
+    assert!(again.zg_export().eq(records));
+}
+
+/// A device that wakes up changes every group it is to join: the events of
+/// them are not their records (24 groups of 24 members: 180 KB on 32 bits,
+/// with no client connected), and each is told on its own.
+#[test]
+fn a_change_of_many_groups_takes_one_record_at_a_time() {
+    let (mut hub, mut api, s) = with_groups_and_bindings(24);
+    let id = hub
+        .devices()
+        .find(|d| d.ieee().is_some())
+        .unwrap()
+        .id
+        .clone();
+    let groups: Vec<J> = hub.groups_list();
+    let pending: Vec<J> = groups
+        .iter()
+        .cloned()
+        .map(|mut g| {
+            for m in g["members"].as_array_mut().unwrap() {
+                m["state"] = "pending".into();
+            }
+            g
+        })
+        .collect();
+    hub.zg_replace_groups(&pending, T0);
+    hub.drain_events();
+    let ((), peak, _) = peak_and_largest(|| hub.zg_queue_changed(&id));
+    eprintln!("24 groups changed: peak {peak} B");
+    assert!(peak < 6 * 1024, "{peak}");
+    let sub = json!({"id": 9, "type": "subscribe", "topics": ["groups"]});
+    api.handle_text(&mut hub, s, &sub.to_string(), T0);
+    let (mut told, mut worst) = (0, 0);
+    for ev in hub.drain_events() {
+        let mut texts = Vec::new();
+        let ((), peak, _) = peak_and_largest(|| {
+            api.pump_to(&mut hub, vec![ev], &mut |_, text| {
+                texts.push(text);
+                true
+            });
+        });
+        worst = worst.max(peak);
+        for text in texts {
+            let v: J = serde_json::from_str(&text).unwrap();
+            if v["event"]["topic"] == "group_updated" {
+                told += 1;
+                assert_eq!(v["event"]["group"], hub.groups_list()[told - 1]);
+            }
+        }
+    }
+    eprintln!("each told: peak {worst} B");
+    assert_eq!(told, 24);
+    assert!(worst < 16 * 1024, "{worst}");
 }

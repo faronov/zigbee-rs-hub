@@ -317,9 +317,15 @@ pub enum HubEvent {
     Frame(J),
     /// Network topic events (`permit_join` …), from the host core.
     Network(J),
-    /// Groups topic events (14.9): `group_updated`, `group_removed`,
-    /// `bindings_updated`, `group_membership`, `group_view`, `scene_view`,
-    /// `group_error`.
+    /// Group `id` changed (`group_updated`): its record is made when it is
+    /// told, as a device's. One of 12 members took 8 KB as a tree, and a
+    /// device that wakes up changes every group it is to join.
+    GroupUpdated(u16),
+    /// The ZDO bindings of this device changed (`bindings_updated`): as
+    /// [`GroupUpdated`](Self::GroupUpdated).
+    BindingsUpdated(String),
+    /// The other groups topic events (14.9): `group_removed`,
+    /// `group_membership`, `group_view`, `scene_view`, `group_error`.
     Groups {
         /// Event name.
         kind: String,
@@ -1437,32 +1443,43 @@ impl<T: ZigbeeTransport> Hub<T> {
             .or_else(|| self.zg_state_of(uid))
     }
 
-    /// Diagnostics of a device (`devices/diagnostics`).
+    /// Member `n` of a device's `devices/diagnostics` and its name; `None`:
+    /// there are no more.
+    #[inline(never)]
+    pub(crate) fn diagnostics_member(&self, d: &Device, n: usize) -> Option<(&'static str, J)> {
+        let note = self.notes.get(&d.id);
+        let more = &d.diag.more;
+        Some(match n {
+            0 => ("fingerprint", json!(d.k().fp)),
+            1 => ("fingerprint_hash", json!(d.fp_hash)),
+            2 => ("layers", json!(d.resolution.layers)),
+            3 => ("resolution_diagnostics", json!(d.resolution.diagnostics)),
+            4 => ("catalog_refused", d.refused_better().iter().map(|r| r.message()).collect()),
+            5 => ("definition_approximate", d.approximate_json().into()),
+            6 => ("configure_hash", json!(d.k().configure_hash)),
+            7 => ("configure", json!(d.diag.configure)),
+            8 => ("unknown_attributes", more.unknown_attrs.iter().map(|((ep, c, a), v)| json!({"ep": ep, "cluster": format!("0x{c:04x}"), "attr": format!("0x{a:04x}"), "value": v})).collect()),
+            9 => ("tuya_dps", more.tuya_dps.iter().map(|(dp, (t, hex, at))| json!({"dp": dp, "type": t, "data": hex, "time": ts(*at)})).collect()),
+            10 => ("gp_data", json!(more.gp_data)),
+            11 => ("counters", json!(d.diag.counters)),
+            12 => ("expression_errors", d.entities.iter().filter(|e| e.state.cold().errors > 0).map(|e| json!({"uid": e.uid(&d.id), "errors": e.state.cold().errors})).collect()),
+            13 => ("frames", d.diag.frames.iter().map(|(t, c, p)| json!({"time": ts(t), "cluster": format!("0x{c:04x}"), "hex": crate::expr::hex(p)})).collect()),
+            14 => ("schema_error", json!(d.cold.schema.error)),
+            15 => ("interview_partial", d.interview_partial.into()),
+            16 => ("interview_resumes", json!(d.cold.interview_resumes)),
+            17 => ("interview_quirk", self.interview_quirks.contains(&d.id).then_some("lumi").into()),
+            18 => ("interview_step", crate::hub::netlog::step_name(d.interview).into()),
+            19 => ("interview_since", note.and_then(|n| n.partial_since).filter(|_| d.interview_partial).map(ts).into()),
+            20 => ("interview_failed", note.map(|n| n.failed.clone()).unwrap_or_default().into()),
+            _ => return None,
+        })
+    }
+
+    /// All of [`diagnostics_member`](Self::diagnostics_member).
+    #[cfg(test)]
     pub fn diagnostics(&self, id: &str) -> Option<J> {
         let d = self.devices.get(id)?;
-        let k = d.k();
-        Some(json!({
-            "fingerprint": k.fp,
-            "fingerprint_hash": d.fp_hash,
-            "layers": d.resolution.layers,
-            "resolution_diagnostics": d.resolution.diagnostics,
-            "catalog_refused": d.refused_better().iter().map(|r| r.message()).collect::<Vec<_>>(),
-            "definition_approximate": d.approximate_json(),
-            "configure_hash": k.configure_hash,
-            "configure": d.diag.configure,
-            "unknown_attributes": d.diag.more.unknown_attrs.iter().map(|((ep, c, a), v)| json!({"ep": ep, "cluster": format!("0x{c:04x}"), "attr": format!("0x{a:04x}"), "value": v})).collect::<Vec<_>>(),
-            "tuya_dps": d.diag.more.tuya_dps.iter().map(|(dp, (t, hex, at))| json!({"dp": dp, "type": t, "data": hex, "time": ts(*at)})).collect::<Vec<_>>(),
-            "gp_data": d.diag.more.gp_data,
-            "counters": d.diag.counters,
-            "expression_errors": d.entities.iter().filter(|e| e.state.cold().errors > 0).map(|e| json!({"uid": e.uid(&d.id), "errors": e.state.cold().errors})).collect::<Vec<_>>(),
-            "frames": d.diag.frames.iter().map(|(t, c, p)| json!({"time": ts(t), "cluster": format!("0x{c:04x}"), "hex": crate::expr::hex(p)})).collect::<Vec<_>>(),
-            "schema_error": d.cold.schema.error,
-            "interview_partial": d.interview_partial,
-            "interview_resumes": d.cold.interview_resumes,
-            "interview_quirk": self.interview_quirks.iter().any(|x| x == id).then_some("lumi"),
-            "interview_step": crate::hub::netlog::step_name(d.interview),
-            "interview_since": self.notes.get(id).and_then(|n| n.partial_since).filter(|_| d.interview_partial).map(ts),
-            "interview_failed": self.notes.get(id).map(|n| n.failed.clone()).unwrap_or_default(),
-        }))
+        let members = (0..).map_while(|n| self.diagnostics_member(d, n));
+        Some(J::Object(members.map(|(k, v)| (k.into(), v)).collect()))
     }
 }

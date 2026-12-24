@@ -163,8 +163,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         });
     }
 
-    /// The network log, oldest first (`network/events`).
-    pub fn network_events(&self) -> J {
+    /// The network log, oldest first (`network/events`): its text.
+    pub(crate) fn network_events_text(&self) -> String {
         let mut s = String::from("[");
         for (i, e) in self.netlog.iter().enumerate() {
             if i > 0 {
@@ -173,7 +173,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             s.push_str(&e.text());
         }
         s.push(']');
-        serde_json::from_slice(s.as_bytes()).unwrap_or_default()
+        s
+    }
+
+    /// [`network_events_text`](Self::network_events_text), parsed.
+    #[cfg(test)]
+    pub fn network_events(&self) -> J {
+        serde_json::from_str(&self.network_events_text()).unwrap()
     }
 
     /// The network log.
