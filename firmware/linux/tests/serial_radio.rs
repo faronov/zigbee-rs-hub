@@ -188,9 +188,26 @@ fn an_unplugged_radio_is_opened_again_or_the_daemon_exits() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The thread `name` of process `pid`.
+#[cfg(feature = "sim")]
+fn thread_of(pid: u32, name: &str) -> Option<i32> {
+    std::fs::read_dir(format!("/proc/{pid}/task"))
+        .ok()?
+        .flatten()
+        .find(|t| {
+            std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.trim_end() == name)
+        })?
+        .file_name()
+        .to_str()?
+        .parse()
+        .ok()
+}
+
 /// A TI Z-Stack stick on a serial port (`--backend znp`): the simulated
 /// Z-Stack NCP behind a pseudo-terminal, the daemon's ZNP backend on the
-/// port's link.
+/// port's link. Stopped by a SIGTERM that the thread reading the port
+/// gets: its wait unblocks every signal, so now and then it takes the one
+/// sent to the process.
 #[cfg(feature = "sim")]
 #[test]
 fn a_z_stack_stick_on_a_serial_port() {
@@ -295,10 +312,26 @@ fn a_z_stack_stick_on_a_serial_port() {
     let sys = call(&mut ws, id + 1, "hub/system");
     assert_eq!(sys["radio"]["backend"], "znp", "{sys}");
     assert_eq!(sys["radio"]["serial"]["connected"], true, "{sys}");
-    // SAFETY: kill(2) on our own child.
-    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
-    let st = wait_exit(&mut child, Duration::from_secs(15));
-    assert!(st.is_some_and(|s| s.success()), "{st:?}");
+    let reader = thread_of(child.id(), "znp-worker").expect("the thread that reads the port");
+    // SAFETY: tgkill(2) on a thread of our own child.
+    let sent = unsafe {
+        libc::syscall(
+            libc::SYS_tgkill,
+            child.id() as libc::pid_t,
+            reader,
+            libc::SIGTERM,
+        )
+    };
+    assert_eq!(sent, 0, "tgkill: {}", std::io::Error::last_os_error());
+    let st = wait_exit(&mut child, Duration::from_secs(60));
+    if st.is_none() {
+        let _ = child.kill();
+    }
+    let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+    assert!(
+        st.is_some_and(|s| s.success()),
+        "{st:?} (None: still running 60 s after SIGTERM)\n{log}"
+    );
     drop(sim);
     let _ = std::fs::remove_dir_all(&dir);
 }
