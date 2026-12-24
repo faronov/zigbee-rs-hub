@@ -33,7 +33,7 @@ use std::ffi::OsString;
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,19 +50,35 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The catalog store (as `hubdata`'s catalog area).
 const CATALOG_BYTES: u32 = 1 << 20;
 
-extern "C" fn no_op(_: libc::c_int) {}
+/// The thread that waits for the signals (its `pthread_t`; 0 before it
+/// runs). It never ends.
+static SIGNALS: AtomicUsize = AtomicUsize::new(0);
+
+/// Passes a signal another thread got on to the one that waits for it.
+/// Only async-signal-safe calls.
+extern "C" fn pass_on(sig: libc::c_int) {
+    let t = SIGNALS.load(Ordering::Relaxed);
+    if t != 0 {
+        // SAFETY: a thread that never ends.
+        unsafe { libc::pthread_kill(t as libc::pthread_t, sig) };
+    }
+}
 
 /// Blocks the signals the daemon handles in every thread (the threads
 /// started later inherit the mask); one thread takes them with `sigwait`.
-/// They get a handler too: as PID 1 in a container, a signal without one
-/// would not reach the process at all.
+/// Another can still get one: `serialport` waits with a `ppoll` that
+/// unblocks every signal, and takes one sent to the process when it is
+/// faster than the thread woken for it. So they have a handler
+/// ([`pass_on`]). As PID 1 in a container, a signal without one would not
+/// reach the process at all.
 fn block_signals() -> libc::sigset_t {
-    // SAFETY: plain signal-set calls on a local set; the handler does nothing.
+    // SAFETY: plain signal-set calls on a local set; the handler is
+    // async-signal-safe.
     unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
         for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::signal(s, no_op as *const () as libc::sighandler_t);
+            libc::signal(s, pass_on as *const () as libc::sighandler_t);
             libc::sigaddset(&mut set, s);
         }
         libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
@@ -70,10 +86,16 @@ fn block_signals() -> libc::sigset_t {
     }
 }
 
+/// Starts the thread that takes the signals of `set`; it runs once this
+/// returns.
 fn wait_signals(set: libc::sigset_t, control: Arc<Control>) {
+    let (running, runs) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("signals".into())
         .spawn(move || {
+            // SAFETY: always succeeds.
+            SIGNALS.store(unsafe { libc::pthread_self() } as usize, Ordering::Relaxed);
+            let _ = running.send(());
             loop {
                 let mut sig = 0;
                 // SAFETY: `set` holds blocked signals; sigwait stores one.
@@ -89,8 +111,11 @@ fn wait_signals(set: libc::sigset_t, control: Arc<Control>) {
                 control.stop();
             }
         });
-    if let Err(e) = spawned {
-        log::error!("signal thread: {e}");
+    match spawned {
+        Ok(_) => {
+            let _ = runs.recv();
+        }
+        Err(e) => log::error!("signal thread: {e}"),
     }
 }
 
