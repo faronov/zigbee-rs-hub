@@ -1,7 +1,7 @@
 //! Per-device runtime: attribute knowledge, entity states, records for the
 //! API (spec 4.1, 4.2, 4.5) and the HA capability derivation (4.3).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use crate::json;
 use serde_json::{Map, Value as J};
@@ -882,7 +882,7 @@ pub struct DiagMore {
     /// Tuya DPs seen without an entity: dp → (type, hex, ms).
     pub tuya_dps: VecMap<u8, (u8, String, Millis)>,
     /// GP data without an entity (manufacturer reports, 0xB0–0xBF).
-    pub gp_data: BTreeMap<u8, String>,
+    pub gp_data: VecMap<u8, String>,
 }
 
 impl ColdData for DiagMore {

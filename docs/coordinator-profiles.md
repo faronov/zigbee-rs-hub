@@ -347,10 +347,10 @@ messages, also the crash record's, would lose their file and line),
 `CONFIG_ESP_ERR_TO_NAME_LOOKUP=n` (−7,744 B: ESP-IDF errors would lose
 their names), std's `optimize_for_size` (stack, see
 `firmware/hub/.cargo/config.toml`) and `panic_immediate_abort` (no panic
-message). Left for later: the engine's device map, `Hub::tickets` and
-the resolver's merge map (B-trees, ~18 KB; 1.75 KB device values; the
-Tuya runtime and the vendor templates take the other two), the `sha2`
-crate next to mbedTLS's hardware SHA (~5 KB). Since then (CI app images
+message). Left for later: the `sha2` crate next to mbedTLS's hardware SHA
+(~5 KB). After 0.7.4 the last small B-trees of the firmware are
+`hub-vecmap`'s too (`Hub::tickets`, the resolver's merge map, the catalog's
+and the EZSP worker's: about 31 KB in `zrh-gw03`). Since then (CI app images
 against main 2b8f08e): one JSON reader (serde_json `from_slice`
 everywhere, no second deserializer for `from_str` callers; kept by
 `tools/firmware-clippy`) and the web UI compressed with Zopfli instead of

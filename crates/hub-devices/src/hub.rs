@@ -13,7 +13,6 @@
 //! frame dispatch (`dispatch`), timeouts and timers (`tick`),
 //! availability (`availability`) and command tickets (`tickets`).
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
 use crate::json;
@@ -601,7 +600,7 @@ pub struct Hub<T: ZigbeeTransport> {
     zcl_tsn: u8,
     zdo_tsn: u8,
     pub(crate) pending: crate::vecmap::VecMap<(bool, u8), Pending>,
-    pub(crate) tickets: BTreeMap<u64, Ticket>,
+    pub(crate) tickets: crate::vecmap::VecMap<u64, Ticket>,
     /// APS indications handled (wrapping): tells a request sent while one
     /// is handled (a sleepy device's queue, flushed by its uplink) from
     /// the frame that released it.
@@ -858,7 +857,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             zcl_tsn: 0,
             zdo_tsn: 0,
             pending: crate::vecmap::VecMap::new(),
-            tickets: BTreeMap::new(),
+            tickets: crate::vecmap::VecMap::new(),
             rx_n: 0,
             controls: crate::vecmap::VecMap::new(),
             answers: 0,

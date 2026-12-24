@@ -58,4 +58,12 @@ CONFIG_LWIP_IP_FORWARD=n
 # esp_err_t codes as hex (firmware/espapp/src/errname.rs).
 CONFIG_ESP_ERR_TO_NAME_LOOKUP=n
 
+# As zrh-gw03 (firmware/gw03/sdkconfig.defaults), what this image does not
+# use: no ARIA in mbedTLS (that image's mbedtls_lite component; change this
+# file with it, so that esp-idf-sys builds the IDF libraries again), no
+# outgoing IP fragmentation (the hub sends no UDP datagram larger than the
+# MTU; TCP never fragments). Not its other options: names in `.local` are
+# looked up here (an MQTT broker's, CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES).
+CONFIG_LWIP_IP4_FRAG=n
+
 CONFIG_APP_PROJECT_VER="zrh-s3-mg21-0.7.4"

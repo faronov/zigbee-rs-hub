@@ -3,12 +3,11 @@
 //! [`ApsIndication`]s, the [`Capabilities`] of a session and the
 //! EmberZNet counter names.
 
-use std::collections::BTreeMap;
-
 use hub_coord::{
     ApsIndication, BackendKind, BackupSupport, Capabilities, Code, CoordError, GpSupport,
     InstallCodeSupport, Kind, OwnershipModel, RadioOps, Tables, Terminal,
 };
+use hub_vecmap::VecMap;
 
 use crate::ezsp::types::*;
 use crate::host::HostError;
@@ -236,7 +235,7 @@ pub(crate) const CAPS_CONFIG: &[ConfigId] = &[
 /// restore are offered (an NCP that does not export its key gives backups
 /// without keys); Green Power and NCP firmware update stay off until their
 /// follow-ups.
-pub fn capabilities(config: &BTreeMap<u8, u16>, max_payload: Option<u8>) -> Capabilities {
+pub fn capabilities(config: &VecMap<u8, u16>, max_payload: Option<u8>) -> Capabilities {
     let get = |id: ConfigId| config.get(&id.0).copied();
     Capabilities {
         backend: BackendKind::Ezsp,

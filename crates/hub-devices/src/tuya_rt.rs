@@ -3,7 +3,6 @@
 //! and DP writes.
 
 use crate::device::Millis;
-use std::collections::BTreeMap;
 
 use crate::hub::{DKey, DevEnv, Hub, Purpose, Ticket, eval_trigger, set_value, tuya_awaited};
 use crate::model::{Binding, DeviceField, TimeSync, TriggerSource, TuyaSend, TuyaType};
@@ -22,7 +21,7 @@ const ASKED_MAX: usize = 16;
 /// `None`: a query) may still be answered: for [`ANSWER_MS`], a write as
 /// long as a command waits for its DP.
 fn asking(
-    tickets: &BTreeMap<u64, Ticket>,
+    tickets: &crate::vecmap::VecMap<u64, Ticket>,
     id: &str,
     at: Millis,
     p: Option<u8>,

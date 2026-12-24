@@ -7,8 +7,6 @@
 //! `zdef` decodes CBOR into its own definition types; an adapter converts
 //! them into these (documented in the crate README as the zdef boundary).
 
-use std::collections::BTreeMap;
-
 use crate::cold::{Cold, ColdData};
 use crate::expr::{Expr, Value};
 use crate::zcl::ZclType;
@@ -1304,7 +1302,7 @@ pub struct Definition {
     /// `generic`.
     pub generic: GenericKnobs,
     /// Endpoint display names.
-    pub endpoints: BTreeMap<u8, String>,
+    pub endpoints: crate::vecmap::VecMap<u8, String>,
     /// `self_description`.
     pub self_description: SelfDescMode,
     /// Configure ops.
@@ -1345,7 +1343,7 @@ impl Definition {
             priority: 0,
             device: DeviceFields::default(),
             generic: GenericKnobs::default(),
-            endpoints: BTreeMap::new(),
+            endpoints: crate::vecmap::VecMap::new(),
             self_description: SelfDescMode::Over,
             configure: Vec::new(),
             ignore: Vec::new(),

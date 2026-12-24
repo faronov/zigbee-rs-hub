@@ -31,8 +31,6 @@
 //! none of their code) is on demand only: `wants` lists neither, an upload
 //! of either target and `catalog/mode/set` `full` answer `unsupported`.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use base64::Engine as _;
 use hub_devices::api::ApiExtension;
 use hub_devices::bankcat::{StoreCatalog, fingerprint_keys};
@@ -40,6 +38,7 @@ use hub_devices::device::{Device, Millis, Refused};
 use hub_devices::hub::{ApiError, Hub};
 use hub_devices::model::LayerSource;
 use hub_devices::transport::ZigbeeTransport;
+use hub_vecmap::{VecMap, VecSet};
 use log::{info, warn};
 use serde_json::Value as J;
 use sha2::{Digest, Sha256};
@@ -175,7 +174,7 @@ pub struct CatalogService {
     /// When the upload last advanced.
     upload_at: Millis,
     /// Devices announced as needing a definition.
-    announced: BTreeSet<String>,
+    announced: VecSet<String>,
     /// Events for the `catalog` topic, drained by the app.
     pub events: Vec<J>,
     /// Settings changed (to persist).
@@ -389,7 +388,7 @@ impl CatalogService {
             web,
             upload: None,
             upload_at: 0,
-            announced: BTreeSet::new(),
+            announced: VecSet::new(),
             events: Vec::new(),
             config_dirty,
             profile,
@@ -914,7 +913,7 @@ impl CatalogService {
         // With the newest record of each (its SHA-256: the records move
         // when the area is compacted): a record of another content is a
         // newer release of the definition (a catalog update on demand).
-        let mut have: BTreeMap<String, (Vec<u64>, [u8; 32])> = BTreeMap::new();
+        let mut have: VecMap<String, Box<(Vec<u64>, [u8; 32])>> = VecMap::new();
         for f in self.store.local.defs() {
             if let Some(id) = zdef::codec::peek_summary(&f.cbor, &Default::default()).ok().and_then(|s| s.id) {
                 let e = have.entry(id).or_default();
@@ -923,11 +922,11 @@ impl CatalogService {
             }
         }
         let (mut stored, mut skipped) = (Vec::new(), Vec::new());
-        let mut refused: BTreeMap<String, Vec<Refused>> = BTreeMap::new();
-        let mut affected = BTreeMap::new();
+        let mut refused: VecMap<String, Vec<Refused>> = VecMap::new();
+        let mut affected = VecSet::new();
         // Devices a definition could not be stored for: their shard is not
         // checked (fetched again).
-        let mut failed: BTreeSet<String> = BTreeSet::new();
+        let mut failed: VecSet<String> = VecSet::new();
         // Decoded whatever features they need, so that a definition this
         // hub cannot run is still matched and named (not silently dropped).
         let every = zdef::HubFeatures(u128::MAX);
@@ -944,7 +943,7 @@ impl CatalogService {
             };
             let known = have.get(&d.id);
             let digest: [u8; 32] = Sha256::digest(cbor).into();
-            let changed = known.is_some_and(|(_, c)| *c != digest);
+            let changed = known.is_some_and(|h| h.1 != digest);
             let hits: Vec<(&String, &hub_devices::fingerprint::Fingerprint, u32)> = targets
                 .iter()
                 .filter_map(|(id, fp, bar, runs)| {
@@ -953,7 +952,7 @@ impl CatalogService {
                     (renewed || bar.is_none_or(|b| (s, d.priority) > b)).then_some((id, fp, s))
                 })
                 .collect();
-            if hits.is_empty() || (!changed && known.is_some_and(|(k, _)| rk.iter().all(|h| k.contains(h)))) {
+            if hits.is_empty() || (!changed && known.is_some_and(|k| rk.iter().all(|h| k.0.contains(h)))) {
                 continue;
             }
             let missing = hub_devices::resolve::missing_features(&d, &hub.features);
@@ -992,7 +991,7 @@ impl CatalogService {
             };
             // Stored again with every key it is known under (the newest
             // record of a definition is the one read).
-            let mut keys: Vec<u64> = known.map(|(k, _)| k.clone()).unwrap_or_default();
+            let mut keys: Vec<u64> = known.map(|k| k.0.clone()).unwrap_or_default();
             keys.extend(&rk);
             // An insertion sort (a few hundred keys at most): core's
             // quicksort recurses, a frame per level, deep in the app
@@ -1007,9 +1006,9 @@ impl CatalogService {
             match r {
                 Ok(()) => {
                     for (h, _, _) in hits {
-                        affected.insert(h.clone(), ());
+                        affected.insert(h.clone());
                     }
-                    have.insert(d.id.clone(), (keys, digest));
+                    have.insert(d.id.clone(), Box::new((keys, digest)));
                     stored.push(d.id);
                     // The engine reads the records the area has now: its
                     // views of a half a compaction left do not keep the
@@ -1031,7 +1030,7 @@ impl CatalogService {
                 hub.set_catalog(Box::new(StoreCatalog { fetched, ..Default::default() }), now);
             }
         }
-        let ids: Vec<String> = affected.into_keys().collect();
+        let ids: Vec<String> = affected.into_iter().collect();
         let devices = hub.reresolve(Some(&ids), now);
         if !stored.is_empty() {
             info!("catalog: {} fetched definitions stored", stored.len());

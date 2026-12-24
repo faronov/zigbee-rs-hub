@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 hub-coord = { workspace = true, optional = true }
+hub-vecmap = { workspace = true, optional = true }
 log = { version = "0.4", optional = true }
 
 [features]
@@ -17,7 +18,7 @@ default = ["coord"]
 # The EZSP coordinator backend (`coord`): hub-coord's Coordinator and
 # NetworkAdmin over the host. Without it the crate is the std-only ASH +
 # EZSP core.
-coord = ["dep:hub-coord", "dep:log"]
+coord = ["dep:hub-coord", "dep:hub-vecmap", "dep:log"]
 # In-process simulated EmberZNet NCP speaking ASH + EZSP over an in-memory
 # byte pipe with fault injection (tests, later `hubctl --sim`).
 sim = []

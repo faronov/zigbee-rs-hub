@@ -181,8 +181,8 @@ with at least 64 KiB left, the updater within its 832 KiB slot, and the
 stacks of the main task, the hub's start, the app, the EZSP worker, the
 network thread, the HTTP server and the radio's flasher.
 
-CI's numbers (ESP-IDF v5.5.6): the app image is 2 888 224 B, 126 432 B left in
-its slot; the updater (`zrh-safeboot`, `board-s3mg21`) is 827 824 B of
+CI's numbers (ESP-IDF v5.5.6): the app image is 2 913 280 B, 101 376 B left in
+its slot; the updater (`zrh-safeboot`, `board-s3mg21`) is 828 288 B of
 832 KiB. To keep the 64 KiB with the updater's own install
 ([safeboot.md](safeboot.md#updating-the-updater)), the image is built
 without panic locations (`-Zlocation-detail=none` in
@@ -194,7 +194,10 @@ archive still locate the panic.
 Both console variants leave mbedTLS's SHA-512 and GCM out of the app
 (about 2.9 KB on ESP-IDF 5.5.6). WPA2-Personal and protected management
 frames retain SHA-1, SHA-256 and AES-CMAC. Ed25519 uses its own SHA-512
-in Rust, and the updater keeps its separate HTTPS configuration.
+in Rust, and the updater keeps its separate HTTPS configuration. ARIA is
+left out too, by `zrh-gw03`'s component `firmware/gw03/mbedtls_lite`, and
+lwIP's outgoing IP fragmentation, which the hub never needs. Names in
+`.local` (an MQTT broker's) are still looked up.
 
 As in the other ESP32 and ESP32-S3 images, C's printf and scanf come without floating point
 (16 KB; `firmware/espapp/src/nofloat.rs`): the hub formats and parses its

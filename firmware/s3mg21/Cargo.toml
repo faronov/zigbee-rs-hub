@@ -34,3 +34,7 @@ embuild = "0.33"
 # console on UART0, the image's name), then its board fragment (4 MB DIO
 # 80 MHz, quad PSRAM).
 esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/s3mg21/sdkconfig.defaults", "boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults"]
+
+# mbedTLS without ARIA, as zrh-gw03.
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["../gw03/mbedtls_lite"]

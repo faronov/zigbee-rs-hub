@@ -685,7 +685,7 @@ pub fn expand(d: &Definition) -> Expansion {
 /// events (5.4) go to the template's or definition's.
 #[inline(never)]
 pub fn drop_generic(
-    merged: &mut std::collections::BTreeMap<(u8, String), Box<crate::resolve::ResolvedEntity>>,
+    merged: &mut crate::vecmap::VecMap<(u8, String), Box<crate::resolve::ResolvedEntity>>,
     x: &Expansion,
 ) -> Option<EntityDef> {
     let remote = |k: &str, r: &crate::resolve::ResolvedEntity| {
