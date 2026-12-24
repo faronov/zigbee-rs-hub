@@ -1153,7 +1153,7 @@ ESP-хаб не шлёт ему каждый `entity_state` и `device_updated`:
 нет в очереди, всегда принимает кадр в пределах своего бюджета.
 
 ### 14.2 Устройства и сеть
-<!-- source: #142-devices-and-network sha256:659b37106c1a -->
+<!-- source: #142-devices-and-network sha256:d01124040609 -->
 
 `hub/info`, `network/info`, `network/permit_join`, `network/events`,
 `devices/list`, `devices/get`, `devices/update`, `devices/remove`,
