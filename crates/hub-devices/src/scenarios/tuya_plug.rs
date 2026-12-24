@@ -529,3 +529,93 @@ fn approximate_definition_is_recorded_kept_and_rechecked() {
         "what was found stays until checked"
     );
 }
+
+/// Spec 7.3: in `from`, `state.<own key>` is the entity's value before this
+/// report (`null` if none). The plug reports why it switched off (0xE001
+/// 0xD001) and 0 at once: the reason stays, also over a restart of the hub
+/// and the plug's answer 0 to the reads after it.
+#[test]
+fn a_sensor_keeps_its_last_value_by_its_own_state() {
+    const DEF: &str = r#"
+zdef: 1
+id: test/own-state
+revision: 1
+vendor: Tuya
+model: Plug
+match: [{model: TS011F}]
+entities:
+  - key: switch_off_reason
+    platform: sensor
+    category: diagnostic
+    enabled: false
+    zcl: {cluster: 0xE001, attr: 0xD001, type: map32}
+    from: 'x == 0 ? state.switch_off_reason ?? "none" : lookup(x, {1: "over_current", 16: "under_voltage"}, "other")'
+  - key: last_code
+    platform: sensor
+    zcl: {cluster: 0xE001, attr: 0xD001, type: map32}
+    from: 'x == 0 ? state.last_code : x'
+"#;
+    let hub_of = || {
+        let c = zdefc::compile_str(DEF, zdefc::Format::Yaml, &Default::default()).unwrap();
+        let mut cat = MemoryCatalog::default();
+        cat.insert(crate::zdef_adapter::load_cbor(&c.cbor, LayerSource::Catalog).unwrap());
+        Hub::new(
+            MockTransport::default(),
+            HubConfig::default(),
+            Box::new(cat),
+        )
+    };
+    let uid = |key: &str| format!("{ID}:1:{key}");
+    let both =
+        |hub: &Hub<MockTransport>| ["switch_off_reason", "last_code"].map(|k| state(hub, &uid(k)));
+    let bitmap = |v| TypedValue::uint(ZclType::MAP32, v);
+    let mut sim = Sim::default();
+    sim.devices.push(plug().attr(1, 0xe001, 0xd001, bitmap(0)));
+    let mut hub = hub_of();
+    sim.join(&mut hub, IEEE, T0);
+    // Read as 0 at the join: no value before.
+    assert_eq!(both(&hub), [json!("none"), J::Null]);
+    let mut at = T0 + 60_000;
+    let mut report = |hub: &mut Hub<MockTransport>, v| {
+        at += 1000;
+        let r = [(0xd001, bitmap(v))];
+        hub.on_aps_indication(plug().report(1, 0xe001, None, &r), at);
+        both(hub)
+    };
+    assert_eq!(report(&mut hub, 0), [json!("none"), J::Null]);
+    assert_eq!(report(&mut hub, 1), [json!("over_current"), json!(1)]);
+    assert_eq!(report(&mut hub, 0), [json!("over_current"), json!(1)]);
+    assert_eq!(report(&mut hub, 0x10), [json!("under_voltage"), json!(16)]);
+    assert_eq!(report(&mut hub, 0), [json!("under_voltage"), json!(16)]);
+
+    // A restart: the kept values as the store holds them, then the reads.
+    let kept = crate::record::last::encode(&hub.last_values(ID).unwrap());
+    let mut again = hub_of();
+    let later = T0 + 3_600_000;
+    again
+        .restore_device(hub.snapshot_device(ID).unwrap(), None, later)
+        .unwrap();
+    assert_eq!(both(&again), [J::Null, J::Null]);
+    let kept = crate::record::last::decode(&kept).unwrap();
+    again.restore_last_values(ID, &kept, later);
+    let want = [json!("under_voltage"), json!(16)];
+    assert_eq!(both(&again), want);
+    again.refresh_unknown(later);
+    sim.log.clear();
+    for s in 1..60 {
+        again.tick(later + s * 1000);
+        sim.run(&mut again, later + s * 1000);
+    }
+    let read = |a: &&crate::transport::ApsRequest| {
+        a.cluster == 0xe001
+            && a.payload[2] == 0
+            && a.payload[3..].chunks(2).any(|c| c == [0x01, 0xd0])
+    };
+    assert_ne!(
+        sim.aps().iter().filter(|a| read(a)).count(),
+        0,
+        "read again"
+    );
+    assert_eq!(both(&again), want);
+    assert_eq!(report(&mut again, 0), want);
+}
