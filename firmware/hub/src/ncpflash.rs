@@ -20,8 +20,9 @@
 //! 2. any network the NCP holds backed up with keys and kept hub-scoped
 //!    (`network/backup` with `keep`), refused without one unless `force`
 //!    (`hub_app::backend::select::before_flash`);
-//! 3. the state `flashing` persisted (NVS `hub/ncp_update`), the host
-//!    core's ports parked (`esp::park`), the H2 reset into its ROM loader;
+//! 3. the state `flashing` persisted (NVS `hub/ncp_update`), the restart
+//!    announced to the NCP (`Hub::announce_reset`), the host core's ports
+//!    parked (`esp::park`), the H2 reset into its ROM loader;
 //!    `SYNC`, the chip checked (ESP32-H2), the rate raised to 460 800, then
 //!    the bootloader and the partition table (only when uploaded and
 //!    different from the H2's, by MD5), the app, `otadata` (blank: the H2
@@ -661,7 +662,13 @@ fn job(set: &Staging, image: &J, kind: Kind, o: StartOpts) -> Result<String, Str
     // UART parked): its flash is not the old firmware any more.
     let (parked, touched) = match PARKED.lock().unwrap().take() {
         Some(p) => (p, true),
-        None => (esp::park(), false),
+        None => {
+            // The ROM loader takes a hard reset: the NCP is told before.
+            if !hub().is_some_and(|h| h.announce_reset(hub_ncp::lifecycle::ANNOUNCE_WAIT)) {
+                warn!("ncp: the NCP did not take the announced restart: a hard reset");
+            }
+            (esp::park(), false)
+        }
     };
     let plan =
         Plan { regions: &rs, chip: chip::ESP32H2, chip_magic: Some(H2_MAGIC), flash_size, baud: FAST_BAUD, attempts: ATTEMPTS, syncs: 10, touched };

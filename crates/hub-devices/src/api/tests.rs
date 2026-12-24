@@ -1160,7 +1160,7 @@ fn gp_api_commissioning_status_and_config() {
     let r = call(&mut api, &mut hub, s, 5, json!({"type": "gp/config/get"}));
     assert_eq!(
         r["result"],
-        json!({"security_level": 0, "communication_mode": 2, "group": 0x0B84, "source": "default", "warning": null})
+        json!({"security_level": 0, "communication_mode": 1, "group": 0x0B84, "source": "default", "warning": null})
     );
     hub.transport.take();
     let r = call(
@@ -1172,7 +1172,7 @@ fn gp_api_commissioning_status_and_config() {
     );
     assert_eq!(
         (&r["result"]["communication_mode"], &r["result"]["source"]),
-        (&json!(2), &json!("api"))
+        (&json!(1), &json!("api"))
     );
     assert!(r["result"]["warning"].is_string());
     assert!(hub.transport.take().iter().any(|x| matches!(
@@ -1180,7 +1180,7 @@ fn gp_api_commissioning_status_and_config() {
         crate::transport::Sent::Gp(
             GpRequest::SinkConfig {
                 security_level: 1,
-                communication_mode: 2,
+                communication_mode: 1,
                 ..
             },
             _
@@ -1191,7 +1191,7 @@ fn gp_api_commissioning_status_and_config() {
         &mut hub,
         s,
         7,
-        json!({"type": "gp/config", "communication_mode": 1}),
+        json!({"type": "gp/config", "communication_mode": 2}),
     );
     assert_eq!(r["result"]["security_level"], 1);
     let r = call(&mut api, &mut hub, s, 8, json!({"type": "gp/config/get"}));
@@ -1200,12 +1200,12 @@ fn gp_api_commissioning_status_and_config() {
             &r["result"]["security_level"],
             &r["result"]["communication_mode"]
         ),
-        (&json!(1), &json!(1))
+        (&json!(1), &json!(2))
     );
     assert!(
         gp_topics(&mut api, &mut hub)
             .iter()
-            .any(|e| e["topic"] == "gp/config" && e["communication_mode"] == 1)
+            .any(|e| e["topic"] == "gp/config" && e["communication_mode"] == 2)
     );
     let r = call(
         &mut api,
