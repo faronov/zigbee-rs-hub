@@ -1,8 +1,9 @@
 [workspace]
 resolver = "2"
 # The fuzz targets are a nightly-only workspace of their own (fuzz/README.md);
-# the ESP32-S31 image (firmware/s31hub) one on ESP-IDF v6.1 (docs/esp32-s31.md).
-exclude = ["fuzz", "firmware/s31hub"]
+# the ESP32-S31 image (firmware/s31hub) one on ESP-IDF v6.1 (docs/esp32-s31.md),
+# and so is the ESP32-C5 spike (firmware/c5hub, docs/esp32-c5.md).
+exclude = ["fuzz", "firmware/s31hub", "firmware/c5hub"]
 members = [
     "crates/hub-app",
     "crates/hub-coord",

@@ -381,11 +381,10 @@ struct InProcPlatform {
     base: [u32; 2],
 }
 
-/// The PHY library's TX power table on the ESP32-S31 (`bt_bb_get_tx_pwr_table`,
-/// read on the lab board: -24..=21 dBm in 3 dB steps; zigbee-rs
-/// `products/esp32-zigbee-ncp/src/radio.rs`). esp-idf-radio maps a setting
-/// with the same table but does not export it.
-const TX_POWER_RANGE: (i8, i8) = (-24, 21);
+/// The chip's 802.15.4 TX power range in 3 dB steps (`crate::board::inproc`).
+/// esp-idf-radio maps a setting with the PHY library's table but does not
+/// export it.
+use crate::board::inproc::TX_POWER_RANGE;
 
 /// The output for a requested `dbm`: clamped, rounded down to a 3 dB step.
 const fn tx_power_step(dbm: i8) -> i8 {

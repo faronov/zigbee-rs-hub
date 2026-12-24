@@ -18,6 +18,7 @@ docs/thread-br-board.md
 docs/avatto-gw90.md
 docs/dongle-max.md
 docs/egony-s3-mg21.md
+docs/esp32-c5.md
 docs/esp32-s31.md
 docs/hmg01-plus.md
 docs/lilygo-t-eth.md

@@ -31,7 +31,6 @@ use std::sync::{Mutex, OnceLock};
 use std::thread::Thread;
 use std::time::Duration;
 
-use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::task::thread::{MallocCap, ThreadSpawnConfiguration};
 use esp_idf_svc::sys;
 use hub_ncp::inproc::{Phase, ResetPlan, ResetWatch, Verdict};
@@ -43,22 +42,17 @@ use serde_json::{Value as J, json};
 
 /// Basic cluster `ManufacturerName` of the coordinator.
 pub const MANUFACTURER: &str = "Zigbee-RS";
-/// Basic cluster `ModelIdentifier` of the coordinator.
-pub const MODEL: &str = "ESP32-S31-Hub";
+/// The image's chip and board facts (`crate::board::inproc`, one per image:
+/// this directory is shared by firmware/s31hub and firmware/c5hub):
+/// Basic `ModelIdentifier`, `SYS_NEGOTIATE.chip`, `SYS_GET_INFO.board`,
+/// and the NCP thread's core.
+pub use crate::board::inproc::{BOARD, CHIP, CORE, MODEL};
 /// `SYS_GET_INFO.fw_version`: the NCP is part of this image.
 pub const FW_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// `SYS_NEGOTIATE.chip`: 13, the ESP32-S31 (as zigbee-rs's S31 NCP image).
-pub const CHIP: u8 = 13;
-/// `SYS_GET_INFO.board`.
-pub const BOARD: &str = "esp32-s31-function-coreboard-1";
 /// `SYS_GET_INFO.product`: in process, not the NCP image.
 pub const PRODUCT: &str = "zigbee-rs-ncp in-process";
 const _: () = assert!(MODEL.len() <= 32 && BOARD.len() <= 32 && PRODUCT.len() <= 32);
 
-/// The NCP thread's core: the hub's network, Wi-Fi and ESP-IDF's own tasks
-/// default to core 0; the radio interrupt is allocated on core 1 too
-/// (`esp_ieee802154_enable` from the NCP thread).
-pub const CORE: Core = Core::Core1;
 /// Above the hub's threads (ESP-IDF's pthread default 5: the application,
 /// the ZRHP host's driver and lifecycle, the HTTP server), below lwIP (18),
 /// `esp_timer` (22, the NCP's wake-ups) and Wi-Fi (23).
@@ -232,7 +226,11 @@ impl NcpControl for Control {
     fn enter_rom_loader(&mut self) -> io::Result<()> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "the NCP runs in process (zrh-s31hub): no NCP ROM loader or image; it is updated with the hub image",
+            concat!(
+                "the NCP runs in process (",
+                env!("CARGO_PKG_NAME"),
+                "): no NCP ROM loader or image; it is updated with the hub image"
+            ),
         ))
     }
 }

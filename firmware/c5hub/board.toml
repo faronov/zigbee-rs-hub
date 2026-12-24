@@ -1,0 +1,60 @@
+#:schema ../../boards/schema/board.schema.json
+# Espressif ESP32-C5-DevKitC-1 (ESP32-C5-WROOM-1): the zigbee-rs-hub spike
+# with the NCP in process (firmware/c5hub, docs/esp32-c5.md). A draft in
+# RFC 0001's board-file shape, NOT in the registry yet: like the ESP32-S31
+# board (firmware/s31hub/src/board.rs), it has no `[ncp]` and no `[link]`
+# (the radio is the host chip's own 802.15.4), and tools/boardc has neither
+# boards without an NCP nor an `esp32c5` chip file; `hub_core::profile`'s
+# BoardProfile needs a link. It moves to boards/boards/espressif/ when
+# boardc gains integrated-radio boards (RFC 0001 §17). The firmware's copy
+# of these facts is src/board.rs.
+schema = 1
+id = "c5-devkitc1"
+name = "ESP32-C5-DevKitC-1"
+vendor = "espressif"
+model = "ESP32-C5-DevKitC-1"
+revisions = ["v1.1", "v1.2"]
+status = "untested"
+sources = [
+  "Espressif ESP32-C5-DevKitC-1 user guide v1.2: ordering table (N8R8), RGB LED on GPIO27, strapping pins",
+  "zigbee-rs docs/book platform-guides/esp32.md, ESP32-C5 board table: BOOT on GPIO28 from the DevKitC-1 schematic v1.1",
+  "ESP-IDF v6.1.1 soc/esp32c5 soc_caps.h: one HP core, IEEE 802.15.4, software coexistence, quad PSRAM",
+]
+
+[host]
+chip = "esp32c5"
+package = "ESP32-C5-WROOM-1"
+# Proposed: `usb-serial-jtag` is not a Console value of the schema yet.
+console = "usb-serial-jtag"
+flash = { size_mb = 8, mode = "dio", freq_mhz = 80 }
+psram = { size_mb = 4, mode = "quad", usable = true }
+layout = "c5hub-8mb"
+# Proposed keys (not in the schema yet): the radio is the host chip's own.
+radio = "integrated-802154"
+
+# BOOT, the boot-mode strapping pin, pulled up on the board: the link
+# button (held 3-10 s).
+[button]
+gpio = 28
+active = "low"
+pull = "board"
+
+[[present]]
+kind = "led"
+part = "WS2812-type addressable RGB LED"
+pins = [27]
+note = "a strapping pin; not driven"
+
+[[variants]]
+id = "n8r4"
+title = "ESP32-C5-WROOM-1 N8R4 (8 MB flash, 4 MB quad PSRAM)"
+flash_mb = 8
+psram = { size_mb = 4, mode = "quad", usable = true }
+layout = "c5hub-8mb"
+
+[[variants]]
+id = "n8r8"
+title = "ESP32-C5-WROOM-1 N8R8 (8 MB flash, 8 MB quad PSRAM; user guide v1.2)"
+flash_mb = 8
+psram = { size_mb = 8, mode = "quad", usable = true }
+layout = "c5hub-8mb"
