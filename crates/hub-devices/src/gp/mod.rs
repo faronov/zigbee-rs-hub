@@ -30,6 +30,8 @@ pub mod types {
 
 /// The Green Power endpoint.
 pub const GP_ENDPOINT: u8 = 242;
+/// Bindings a hub holds.
+pub const MAX_BINDINGS: usize = 64;
 /// Store key prefix of the GP bindings.
 pub const GP_BIND_KEY: &str = "gpb/";
 /// The bindings' mark (see `stored`): kept by every image.

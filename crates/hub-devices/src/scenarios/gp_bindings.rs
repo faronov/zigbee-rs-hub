@@ -146,9 +146,13 @@ struct Bench {
 }
 
 fn bench(sink: bool) -> Bench {
+    bench_with(gp_light(sink))
+}
+
+fn bench_with(light: SimDevice) -> Bench {
     let mut hub = hub_with(&ALL_GP);
     let mut sim = Sim::default();
-    sim.devices.push(gp_light(sink));
+    sim.devices.push(light);
     sim.join(&mut hub, LIGHT, T0);
     let sw = GpdId::SrcId(0x00F4_0002);
     let p = payload(
@@ -782,6 +786,143 @@ fn a_restart_does_not_put_a_waiting_binding_into_effect() {
     assert!(b.sent.is_empty());
 }
 
+const HALL: u16 = 0x0100;
+
+/// The group has these lights (each on endpoint 11).
+fn hall(b: &mut Bench, lights: &[&str]) {
+    let m = |d: &&str| json!({"device": d, "endpoint": 11, "state": "confirmed"});
+    let members: Vec<_> = lights.iter().map(m).collect();
+    let group = json!({"id": HALL, "name": "Hall", "members": members});
+    b.hub.zg_replace_groups(&[group], b.now);
+}
+
+fn to_hall(b: &mut Bench) -> u32 {
+    let mut c = b.wish(ExecutorChoice::Auto);
+    c.target = BindTarget::Group {
+        group: HALL,
+        members: vec![],
+    };
+    b.hub.create_binding(c, b.now).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32
+}
+
+/// Another light, without a sink.
+fn plain_light(b: &mut Bench) -> String {
+    const PLAIN: u64 = 0x6d6b00000000c0b1;
+    let light = SimDevice::new(PLAIN, 0x5555, LogicalType::Router, true, 0x6D6B)
+        .endpoint(11, 0x0104, 0x0100, &[0x0000, 0x0003, 0x0004, 0x0006], &[])
+        .basic("zigbee-rs", "plain", 0x01);
+    b.sim.devices.push(light);
+    b.sim.join(&mut b.hub, PLAIN, b.now);
+    format!("zb:{PLAIN:016x}")
+}
+
+/// A light that comes into the group may run the switch itself: no press
+/// for the group before it was asked, not even the next one.
+#[test]
+fn a_new_member_is_checked_before_the_next_press() {
+    let mut b = programmed();
+    let plain = plain_light(&mut b);
+    hall(&mut b, &[&plain]);
+    let id = to_hall(&mut b);
+    assert_eq!(b.press(10), 1);
+    hall(&mut b, &[&plain, LIGHT_ID]);
+    assert_eq!(b.press(11), 0);
+    b.light.silent = true;
+    b.wait(20_000);
+    assert_eq!((b.state(id).0, b.press(12)), (BindState::Pending, 0));
+    b.light.silent = false;
+    announce(&mut b);
+    assert_eq!((b.press(13), b.light.pairings.len()), (1, 0));
+    // One that leaves the group holds nobody up.
+    hall(&mut b, &[&plain]);
+    assert_eq!(b.press(14), 1);
+}
+
+/// A member whose record cannot be read is out of the hub's group, but the
+/// light still hears the group.
+#[test]
+fn a_member_the_hub_does_not_know_now_is_waited_for() {
+    for others in [false, true] {
+        let mut b = programmed();
+        let plain = plain_light(&mut b);
+        let left: &[&str] = if others { &[&plain] } else { &[] };
+        hall(&mut b, &[left, &[LIGHT_ID]].concat());
+        b.light.silent = true;
+        let id = to_hall(&mut b);
+        b.wait(1_000);
+        b.hub.devices.remove(LIGHT_ID);
+        hall(&mut b, left);
+        b.restart();
+        b.hub.gp_resume(b.now);
+        b.wait(61_000);
+        assert_eq!(
+            (b.state(id).0, b.press(10)),
+            (BindState::Pending, 0),
+            "{others}"
+        );
+        let why = |t: &TargetState| t.error.as_ref().is_some_and(|e| e.contains("not known"));
+        assert!(b.binding(id).targets.iter().any(why));
+    }
+}
+
+/// Only a whole interview shows that there is no sink. Routers of an older
+/// zigbee-rs do not list theirs: they are asked.
+#[test]
+fn what_an_interview_does_not_tell_is_no_answer() {
+    type Edit = fn(&mut crate::device::Device);
+    let edits: [(&str, Edit); 2] = [
+        ("partial", |d| d.interview_partial = true),
+        ("imported", |d| d.imported = 1),
+    ];
+    for (what, edit) in edits {
+        let mut b = bench(false);
+        edit(b.hub.devices.get_mut(LIGHT_ID).unwrap());
+        let id = b.create();
+        assert_eq!(
+            (b.state(id).0, b.press(10)),
+            (BindState::Pending, 0),
+            "{what}"
+        );
+    }
+    #[cfg(feature = "cold-data")]
+    {
+        let mut b = bench(false);
+        let mut k = b.hub.devices.get_mut(LIGHT_ID).unwrap().k_mut();
+        k.degraded = true;
+        drop(k);
+        let id = b.create();
+        assert_eq!((b.state(id).0, b.press(10)), (BindState::Pending, 0));
+    }
+
+    let old = SimDevice::new(LIGHT, LIGHT_NWK, LogicalType::Router, true, 0x6D6B)
+        .endpoint(11, 0x0104, 0x0100, &[0x0000, 0x0003, 0x0004, 0x0006], &[])
+        .basic("Zigbee-RS", "ESP32-H2-Router", 0x01);
+    let mut b = bench_with(old);
+    b.light.pairings = vec![sink(b.sw, 0x02, 3, 5)];
+    let id = b.create();
+    assert_eq!((b.state(id).0, b.press(10)), (BindState::Pending, 0));
+    b.serve();
+    assert_eq!((b.press(11), b.light.pairings.len()), (1, 0));
+}
+
+/// A frame that waited in the hub does nothing any more; what goes out
+/// for a press carries the time it was heard.
+#[test]
+fn an_old_press_is_dropped() {
+    use std::time::{Duration, Instant};
+    let mut b = bench(false);
+    b.create();
+    let heard = Instant::now().checked_sub(Duration::from_secs(4)).unwrap();
+    let press = |c| frame(b.sw, 0x02, 0x22, vec![], c, 3, 1);
+    assert!(!b.hub.on_gp_heard(press(10), heard, b.now));
+    assert!(b.hub.transport.aps().is_empty());
+    let heard = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+    assert!(b.hub.on_gp_heard(press(11), heard, b.now));
+    assert_eq!(b.hub.transport.aps()[0].options.heard, Some(heard));
+}
+
 /// Nothing is known yet of a light whose interview has not come to its
 /// endpoints.
 #[test]
@@ -935,6 +1076,9 @@ fn a_binding_id_is_never_used_twice() {
     assert_eq!(b.create(), 3);
     b.hub.gp_reserve("gpb/00000009", &[]);
     assert_eq!(b.create(), 10);
+    // A cleared registry starts again.
+    b.hub.gp_forget();
+    assert_eq!(b.create(), 1);
     b.hub.gp.next_id = u32::MAX;
     let e = b
         .hub

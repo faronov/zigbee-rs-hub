@@ -30,27 +30,48 @@ pub mod generic {
     }
 }
 
-/// No bindings.
+/// Bindings of a backup file, kept for an image that runs them.
 pub mod bindings {
-    /// Never made.
-    pub enum GpBindingRecord {}
+    /// A record as it came.
+    pub struct GpBindingRecord {
+        /// Its ID.
+        pub id: u32,
+        /// JSON text for the store.
+        pub text: String,
+    }
 }
 
 /// What the application stores and restores.
 pub mod stored {
-    pub use super::super::{GP_BIND_KEY, GP_MARK_KEY};
+    pub use super::super::{GP_BIND_KEY, GP_MARK_KEY, MAX_BINDINGS};
     use super::bindings::GpBindingRecord;
     use serde_json::Value as J;
 
-    /// A backup's bindings are left out: nothing here could run them.
-    pub fn check_bindings(_piece: &J, _list: &mut Vec<GpBindingRecord>) -> Result<(), String> {
+    /// Bindings of a backup file, added to `list` as they arrive in pieces.
+    /// The image that runs them checks the rest, and takes them as a
+    /// backup's (`restored`).
+    pub fn check_bindings(piece: &J, list: &mut Vec<GpBindingRecord>) -> Result<(), String> {
+        for v in piece.as_array().ok_or("gp_bindings is not a list")? {
+            let at = list.len();
+            let id = v["id"].as_u64().and_then(|i| u32::try_from(i).ok());
+            let id = id.filter(|i| *i > 0 && list.iter().all(|b| b.id != *i));
+            let Some(id) = id.filter(|_| at < MAX_BINDINGS) else {
+                return Err(format!("gp_bindings[{at}]: its ID, or too many"));
+            };
+            let mut v = v.clone();
+            v["restored"] = true.into();
+            let text = v.to_string();
+            list.push(GpBindingRecord { id, text });
+        }
         Ok(())
     }
 }
 
 impl<T: ZigbeeTransport> Hub<T> {
     /// No backend of this image has a sink.
-    pub fn on_gp_event(&mut self, _ev: GpEvent, _now: Millis) {}
+    pub fn on_gp_heard(&mut self, _: GpEvent, _: std::time::Instant, _now: Millis) -> bool {
+        true
+    }
     /// Nothing to store.
     pub fn gp_export(&self) -> impl Iterator<Item = (String, Vec<u8>)> + '_ {
         std::iter::empty()
@@ -62,9 +83,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         Ok(())
     }
     /// There are none.
-    pub fn gp_replace_bindings(&mut self, _list: Vec<bindings::GpBindingRecord>) {}
+    pub fn gp_forget(&mut self) {}
+    /// Nothing waits.
+    pub fn gp_waits(&self) -> bool {
+        false
+    }
     /// Nothing waits.
     pub fn gp_resume(&mut self, _now: Millis) {}
+    pub(crate) fn gp_group_changed(&mut self) {}
     pub(crate) fn gp_probe_result(&mut self, _nwk: u16, _recs: &[ReadRecord], _now: Millis) {}
     pub(crate) fn gp_tick(&mut self, _now: Millis) {}
     pub(crate) fn gp_window_tick(&mut self, _now: Millis) {}

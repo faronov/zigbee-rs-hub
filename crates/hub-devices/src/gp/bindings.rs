@@ -3,16 +3,21 @@
 //!
 //! A light with its own Green Power sink may execute the same press too
 //! (a binding of an older hub, or one made at the light). A binding is
-//! therefore `pending` until every such target has said that it holds no
-//! pairing with the GPD; the hub takes off what it finds ([`GpLink`]).
+//! therefore `pending` until every target has said that it holds no pairing
+//! with the GPD, or has shown in a complete interview that it has no sink;
+//! the hub takes off what it finds ([`GpLink`]). Anything else is no answer.
+
+use std::time::Instant;
 
 use crate::json;
 use serde_json::{Map, Value as J};
 
 use super::types::*;
 use crate::device::{DeviceKind, InterviewStep, Millis, ts};
+use crate::fingerprint::{EndpointFp, Fingerprint};
 use crate::hub::control::Then;
-use crate::hub::{ApiError, Hub, HubEvent, Purpose};
+use crate::hub::zgroups::Member;
+use crate::hub::{ApiError, Hub, HubEvent, Purpose, is_stub};
 use crate::transport::{ApsDst, ApsRequest, Request, TxOptions, ZigbeeTransport};
 use crate::zcl::frame::{ReadRecord, Status};
 use crate::zcl::{
@@ -20,8 +25,7 @@ use crate::zcl::{
     frame as zf,
 };
 
-/// Bindings a hub holds.
-pub const MAX_BINDINGS: usize = 64;
+pub use super::MAX_BINDINGS;
 /// Members of a group target.
 pub const MAX_MEMBERS: usize = 128;
 
@@ -38,6 +42,8 @@ const RECHECK_MS: Millis = 15 * 60 * 1000;
 /// Bindings that wait for something else than an answer are looked at again
 /// after this long.
 const PUMP_MS: Millis = 60_000;
+/// The state of a target that left the network: nothing waits for it.
+const LEFT: &str = "it left the network";
 /// Removals of one pairing before the target counts as refusing.
 const MAX_ROUNDS: u8 = 2;
 
@@ -152,7 +158,7 @@ pub enum TargetStep {
     Translation,
     /// GP Translation Table Request sent.
     Verify,
-    /// Programmed and verified.
+    /// Runs nothing of the GPD itself: the hub may ([`Hub::proven`]).
     Done,
     /// Removal: Translation Table Update (remove) sent.
     RemoveTranslation,
@@ -199,7 +205,8 @@ pub struct GpBindingRecord {
     /// State.
     #[serde(flatten)]
     pub state: BindState,
-    /// On-device targets; of a pending one, the targets it waits for.
+    /// On-device targets; of the hub's, the devices the command reaches,
+    /// [`TargetStep::Done`] once one is known not to run the GPD itself.
     pub targets: Vec<TargetState>,
     /// Executor to switch to once the old one is removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -207,19 +214,6 @@ pub struct GpBindingRecord {
 }
 
 impl GpBindingRecord {
-    /// Whether a press runs it: not while it is pending, refused or failed.
-    /// A target runs it until its removal is confirmed.
-    pub(super) fn in_effect(&self) -> bool {
-        match self.executor {
-            Some(Executor::Hub) => self.state == BindState::Active,
-            Some(Executor::Device) => matches!(
-                self.state,
-                BindState::Active | BindState::Drift | BindState::Removing
-            ),
-            None => false,
-        }
-    }
-
     /// Whether it waits for its targets.
     fn moving(&self) -> bool {
         matches!(
@@ -229,8 +223,21 @@ impl GpBindingRecord {
         )
     }
 
-    /// API representation.
+    /// The hub runs it.
+    fn active(&self) -> bool {
+        self.executor == Some(Executor::Hub) && self.state == BindState::Active
+    }
+
+    /// API representation: an active binding waits for no target.
     pub fn to_json(&self) -> J {
+        let mut v = self.full_json();
+        if self.active() {
+            v["targets"] = json!([]);
+        }
+        v
+    }
+
+    pub(super) fn full_json(&self) -> J {
         let mut v = serde_json::to_value(self).unwrap_or_default();
         if let Some(o) = v.as_object_mut() {
             o.insert("gpd".into(), self.gpd.device_id().into());
@@ -388,8 +395,10 @@ pub(crate) struct SinkPage {
 
 /// What stands between a binding and a target.
 enum Standing {
-    /// No Green Power sink there, or the target left the network.
+    /// No Green Power sink there.
     Free,
+    /// It left the network: it hears no press, until it is back.
+    Left,
     /// It has a sink, or may have one: ask.
     Ask,
     /// It cannot be asked now.
@@ -410,6 +419,14 @@ pub struct CreateBinding {
     /// Executor.
     #[serde(default)]
     pub executor: ExecutorChoice,
+}
+
+/// Routers of zigbee-rs before its #138 may have a Green Power sink and not
+/// list endpoint 242. Those without one have the same names.
+fn unlisted_sink(fp: &Fingerprint) -> bool {
+    fp.manufacturer_name.as_deref() == Some("Zigbee-RS")
+        && (fp.model_id.as_deref())
+            .is_some_and(|m| m.starts_with("ESP32-") && m.ends_with("-Router"))
 }
 
 /// Why `executor: device` is refused.
@@ -485,13 +502,7 @@ fn no_sink(status: u8) -> bool {
 
 impl<T: ZigbeeTransport> Hub<T> {
     pub(super) fn binding_event(&mut self, id: u32) {
-        let Some(body) = self.binding(id).map(GpBindingRecord::to_json) else {
-            return;
-        };
-        self.emit(HubEvent::Gp {
-            kind: "gp/binding".into(),
-            body,
-        });
+        self.emit(HubEvent::GpBinding(id));
     }
 
     fn binding(&self, id: u32) -> Option<&GpBindingRecord> {
@@ -510,11 +521,9 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Tells that `b` is gone.
     pub(super) fn binding_gone(&mut self, b: &GpBindingRecord) {
-        let mut body = b.to_json();
-        body["state"] = "removed".into();
         self.emit(HubEvent::Gp {
             kind: "gp/binding".into(),
-            body,
+            body: json!({"id": b.id, "state": "removed"}),
         });
     }
 
@@ -527,16 +536,52 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// The device endpoints a command of the hub reaches: a group's
-    /// members as the hub knows them, else as the binding names them.
+    /// members as the hub knows them, else as the binding names them. One
+    /// the binding names whose device the hub does not know now (its record
+    /// cannot be read, so it is out of the hub's group too) may hear the
+    /// group all the same.
     fn reached(&self, target: &BindTarget) -> Vec<(String, u8)> {
-        if let BindTarget::Group { group, .. } = target {
-            let known = self.zg.groups.iter().find(|g| g.id == *group);
-            if let Some(g) = known.filter(|g| !g.members.is_empty()) {
-                let m = g.members.iter();
-                return m.map(|m| (m.device.clone(), m.endpoint)).collect();
+        let mut l = Self::target_endpoints(target);
+        let BindTarget::Group { group, .. } = target else {
+            return l;
+        };
+        let known = self.zg.groups.iter().find(|g| g.id == *group);
+        if let Some(g) = known.filter(|g| !g.members.is_empty()) {
+            let is = |m: &Member, d: &str, e: u8| m.device == d && m.endpoint == e;
+            l.retain(|(d, e)| {
+                g.members.iter().any(|m| is(m, d, *e)) || !self.devices.contains_key(d)
+            });
+            for m in &g.members {
+                if !l.iter().any(|(d, e)| is(m, d, *e)) {
+                    l.push((m.device.clone(), m.endpoint));
+                }
             }
         }
-        Self::target_endpoints(target)
+        l
+    }
+
+    /// The hub may run `b`: each device it reaches is known not to run the
+    /// GPD itself, or has left the network. The one rule for every press.
+    fn proven(&self, b: &GpBindingRecord) -> bool {
+        let done =
+            |d: &str| (b.targets.iter()).any(|t| t.device == d && t.step == TargetStep::Done);
+        let left = |d: &str| self.devices.get(d).is_some_and(|d| d.left);
+        self.reached(&b.target)
+            .iter()
+            .all(|(d, _)| done(d) || left(d))
+    }
+
+    /// Whether a press runs `b`. A target runs its own until its removal is
+    /// confirmed.
+    fn in_effect(&self, b: &GpBindingRecord) -> bool {
+        match b.executor {
+            Some(Executor::Hub) => b.state == BindState::Active && self.proven(b),
+            Some(Executor::Device) => matches!(
+                b.state,
+                BindState::Active | BindState::Drift | BindState::Removing
+            ),
+            None => false,
+        }
     }
 
     fn nwk_of(&self, device: &str) -> Option<u16> {
@@ -618,7 +663,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             payload: f.encode(),
             options: TxOptions {
                 ack: true,
-                extended_timeout: false,
+                ..TxOptions::default()
             },
         };
         self.send_tracked(device, req, Purpose::GpProbe(nwk), tsn, false, now);
@@ -699,24 +744,33 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.gp.remote.remove(&tsn)
     }
 
+    /// What is known of `device`. Only a complete interview shows that there
+    /// is no sink; a listed one is asked in any case.
     fn standing(&self, device: &str) -> Standing {
         let Some(d) = self.devices.get(device) else {
             return Standing::Unknown("not known to the hub now");
         };
         if d.left {
-            return Standing::Free;
+            return Standing::Left;
         }
         let k = d.k();
-        let eps = &k.fp.endpoints;
-        match eps.iter().find(|e| e.ep == super::GP_ENDPOINT) {
-            Some(e) if e.in_clusters.contains(&cl::GREEN_POWER) => Standing::Ask,
-            Some(_) => Standing::Free,
-            None if k.active_eps.contains(&super::GP_ENDPOINT) => Standing::Ask,
-            // The device listed its endpoints: 242 is not among them.
-            None if !k.active_eps.is_empty() => Standing::Free,
-            None if d.interview == InterviewStep::Done && !d.interview_partial => Standing::Free,
-            None => Standing::Unknown("its interview is not complete"),
+        if k.is_degraded() {
+            return Standing::Unknown("its record cannot be read now");
         }
+        let gp = super::GP_ENDPOINT;
+        let listed = k.active_eps.contains(&gp);
+        let ep = k.fp.endpoints.iter().find(|e| e.ep == gp);
+        let sink = |e: &EndpointFp| is_stub(e) || e.in_clusters.contains(&cl::GREEN_POWER);
+        if ep.map_or(listed, sink) {
+            return Standing::Ask;
+        }
+        if d.interview != InterviewStep::Done || d.interview_partial || d.imported != 0 {
+            return Standing::Unknown("its interview is not complete");
+        }
+        if !listed && unlisted_sink(&k.fp) {
+            return Standing::Ask;
+        }
+        Standing::Free
     }
 
     /// Brings every binding under way forward: finds the targets still to
@@ -737,8 +791,9 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     fn pump_once(&mut self, now: Millis) {
-        let moving = self.gp.bindings.iter().filter(|b| b.moving());
-        let ids: Vec<u32> = moving.map(|b| b.id).collect();
+        // Another device in its group, or one that is back: they wait again.
+        let is = |b: &&GpBindingRecord| b.moving() || (b.active() && !self.proven(b));
+        let ids: Vec<u32> = self.gp.bindings.iter().filter(is).map(|b| b.id).collect();
         let mut want: Vec<(GpdId, String, Option<u32>)> = Vec::new();
         for id in ids {
             self.binding_advance(id, &mut want);
@@ -790,6 +845,11 @@ impl<T: ZigbeeTransport> Hub<T> {
     fn binding_advance(&mut self, id: u32, want: &mut Vec<(GpdId, String, Option<u32>)>) {
         let Some(b) = self.binding(id) else { return };
         let (gpd, removing) = (b.gpd, b.state == BindState::Removing);
+        let reached = if removing {
+            Vec::new()
+        } else {
+            self.reached(&b.target)
+        };
         let end = if removing {
             TargetStep::Removed
         } else {
@@ -799,7 +859,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             b.targets.clone()
         } else {
             let mut l: Vec<TargetState> = Vec::new();
-            for (device, endpoint) in self.reached(&b.target) {
+            for (device, endpoint) in reached.iter().cloned() {
                 if l.iter().any(|t| t.device == device) {
                     continue;
                 }
@@ -825,7 +885,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                     && o.targets.iter().any(on_it)
             });
             match self.standing(&t.device) {
-                Standing::Free => (t.step, t.error) = (end, None),
+                Standing::Left if !removing => t.error = Some(LEFT.into()),
+                Standing::Free | Standing::Left => (t.step, t.error) = (end, None),
                 Standing::Unknown(why) => t.error = Some(why.into()),
                 Standing::Ask if others && !removing => {
                     t.error = Some(
@@ -835,21 +896,39 @@ impl<T: ZigbeeTransport> Hub<T> {
                 Standing::Ask => want.push((gpd, t.device.clone(), others.then_some(id))),
             }
         }
-        let finished = targets.iter().all(|t| t.step == end);
         let Some(b) = self.binding_mut(id) else {
             return;
         };
-        let changed = b.targets != targets;
+        let mut changed = b.targets != targets;
         b.targets = targets;
+        if !removing {
+            // What the group's members are is kept with the binding: one the
+            // hub does not know at its next start is waited for.
+            if let BindTarget::Group { members, .. } = &mut b.target {
+                let mut l = reached;
+                l.truncate(MAX_MEMBERS);
+                changed |= *members != l;
+                *members = l;
+            }
+            changed |= b.active();
+            b.state = BindState::Pending;
+        }
+        let Some(b) = self.binding(id) else { return };
+        let finished = match removing {
+            true => b.targets.iter().all(|t| t.step == end),
+            false => self.proven(b),
+        };
         if !finished {
             if changed {
                 self.binding_event(id);
             }
             return;
         }
+        let Some(b) = self.binding_mut(id) else {
+            return;
+        };
         if !removing {
             b.state = BindState::Active;
-            b.targets.clear();
             return self.binding_event(id);
         }
         match b.next_choice.take() {
@@ -1168,7 +1247,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         // Also what no request waits for: an interview that ended.
         let due = self.gp.links.iter().any(|l| !l.busy && l.due <= now);
-        if due || (now >= self.gp.pump_at && self.gp.bindings.iter().any(|b| b.moving())) {
+        if due || (now >= self.gp.pump_at && !self.gp.bindings.is_empty()) {
             self.gp_pump(now);
         }
     }
@@ -1282,6 +1361,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.gp_pump(now);
     }
 
+    /// A group's members changed: looked at with the next tick. A press
+    /// before it runs only what [`Self::proven`] allows.
+    pub(crate) fn gp_group_changed(&mut self) {
+        self.gp.pump_at = 0;
+    }
+
     /// The operator forgot `device`: nobody waits for it any more.
     pub(crate) fn gp_target_forgotten(&mut self, device: &str) {
         let mut ids = Vec::new();
@@ -1292,7 +1377,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                 members.retain(|(d, _)| d != device);
                 hit = n != members.len();
             }
-            if let Some(t) = b.targets.iter_mut().find(|t| t.device == device) {
+            if b.executor == Some(Executor::Hub) {
+                b.targets.retain(|t| t.device != device);
+            } else if let Some(t) = b.targets.iter_mut().find(|t| t.device == device) {
                 (t.step, t.error) = (TargetStep::Removed, None);
                 hit = true;
             }
@@ -1318,7 +1405,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// Hub-side execution (13.8 b).
-    pub(crate) fn gp_execute_bindings(&mut self, f: &GpFrame, now: Millis) {
+    pub(crate) fn gp_execute_bindings(&mut self, f: &GpFrame) {
         let list: Vec<GpBindingRecord> = self
             .gp
             .bindings
@@ -1326,8 +1413,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             .filter(|b| {
                 b.gpd == f.gpd_id
                     && b.executor == Some(Executor::Hub)
-                    && b.state == BindState::Active
                     && b.matches(f.command_id, &f.payload)
+                    && self.in_effect(b)
             })
             .cloned()
             .collect();
@@ -1370,11 +1457,12 @@ impl<T: ZigbeeTransport> Hub<T> {
                 payload: frame.encode(),
                 options: TxOptions {
                     ack: !group,
-                    extended_timeout: false,
+                    heard: Some(self.gp.heard.unwrap_or_else(Instant::now)),
+                    ..TxOptions::default()
                 },
             };
+            // Now or never: it is not kept, and not sent again.
             let _ = self.transport.submit(Request::Aps(req));
-            let _ = now;
         }
     }
 
@@ -1394,7 +1482,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .gp
             .bindings
             .iter()
-            .filter(|b| b.gpd == gpd_id && b.in_effect() && b.matches(cmd, &payload))
+            .filter(|b| b.gpd == gpd_id && b.matches(cmd, &payload) && self.in_effect(b))
             .collect();
         if bs.is_empty() {
             return None;

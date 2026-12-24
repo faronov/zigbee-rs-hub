@@ -25,13 +25,19 @@ use crate::transport::ZigbeeTransport;
 
 impl GpBindingRecord {
     fn stored(&self) -> J {
-        let mut v = self.to_json();
+        let mut v = self.full_json();
+        if let (BindTarget::Group { members, .. }, Some(l)) =
+            (&self.target, v["targets"].as_array_mut())
+        {
+            // More members than a record names: those are asked again.
+            l.retain(|t| members.iter().any(|(m, _)| t["device"] == m.as_str()));
+        }
         for t in v["targets"].as_array_mut().into_iter().flatten() {
             if let Some(t) = t.as_object_mut() {
                 t.remove("last_verified");
                 t.remove("error");
                 // A read of the target is no reason to write the record.
-                if t.get("step").is_some_and(|s| s != "removed") {
+                if t.get("step").is_some_and(|s| s != "removed" && s != "done") {
                     t.remove("step");
                 }
             }
@@ -40,7 +46,8 @@ impl GpBindingRecord {
     }
 
     /// A stored record; `backup`: from a backup file, so the targets may
-    /// hold something else by now.
+    /// hold something else by now. One no hub writes is refused: what its
+    /// state says about the targets cannot be relied on.
     fn restored(v: &J, backup: bool) -> Result<Self, String> {
         // The parser of `gp/bindings/create`: the stored fields are its.
         let c: CreateBinding = serde_json::from_value(json!({
@@ -51,40 +58,37 @@ impl GpBindingRecord {
             "executor": v["choice"],
         }))
         .map_err(|e| e.to_string())?;
+        let next: Option<ExecutorChoice> =
+            serde_json::from_value(v["next_choice"].clone()).map_err(|e| e.to_string())?;
+        // Or an image without Green Power restored it (hub-app `gphold`).
+        let backup = backup || v["restored"] == true;
         let id = v["id"].as_u64().and_then(|i| i.try_into().ok());
         let gpd = GpdId::from_device_id(&c.gpd).ok_or("no Green Power device ID")?;
         let text = |k: &str| v[k].as_str().map(str::to_string);
         let (device, hub) = (Some(Executor::Device), Some(Executor::Hub));
-        let executor = match &v["executor"] {
-            J::Null => None,
-            x if x == "device" => device,
-            x if x == "hub" => hub,
-            _ => return Err("unknown executor".into()),
-        };
-        // What the hub runs, or was about to decide on, starts as `pending`
-        // unless its targets were found free before.
-        let (executor, state) = match (v["state"].as_str().unwrap_or(""), executor) {
-            ("active", Some(Executor::Hub)) if !backup => (hub, BindState::Active),
-            ("active", Some(Executor::Device)) if !backup => (device, BindState::Active),
-            ("active" | "pending" | "drift", Some(Executor::Device)) => (device, BindState::Drift),
-            ("removing", Some(Executor::Device)) => (device, BindState::Removing),
-            ("failed", Some(Executor::Device)) => (
+        let name = v["state"].as_str().unwrap_or("");
+        // Of a backup, or not known to be free: found out again.
+        let (executor, state) = match (v["executor"].as_str(), name) {
+            (Some("hub"), "active") if !backup => (hub, BindState::Active),
+            (Some("hub"), "active" | "pending") => (hub, BindState::Pending),
+            (Some("device"), "active") if !backup => (device, BindState::Active),
+            (Some("device"), "active" | "drift") => (device, BindState::Drift),
+            (Some("device"), "removing") => (device, BindState::Removing),
+            (Some("device"), "failed") => (
                 device,
                 BindState::Failed {
                     zcl_status: text("zcl_status"),
-                    reason: text("reason").unwrap_or_default(),
+                    reason: text("reason").ok_or("failed without a reason")?,
                 },
             ),
-            ("unsupported", _) => (None, BindState::Unsupported),
-            ("pending" | "failed", None) if c.executor == ExecutorChoice::Device => {
-                (None, BindState::Unsupported)
-            }
-            ("active", None) => return Err("active without an executor".into()),
-            ("active" | "pending" | "failed" | "removing" | "drift", _) => {
-                (hub, BindState::Pending)
-            }
-            _ => return Err("unknown state".into()),
+            (None, "unsupported") if v["executor"].is_null() => (None, BindState::Unsupported),
+            _ => return Err(format!("state {name} with executor {}", v["executor"])),
         };
+        if (next.is_some() && state != BindState::Removing)
+            || (executor == hub && c.executor == ExecutorChoice::Device)
+        {
+            return Err("the executor and the requested one do not fit".into());
+        }
         let mut targets = Vec::new();
         for t in v["targets"].as_array().ok_or("no targets")? {
             let ep = t["endpoint"].as_u64().and_then(|e| e.try_into().ok());
@@ -93,22 +97,29 @@ impl GpBindingRecord {
             };
             let named = match &c.target {
                 BindTarget::Device { device, .. } => device == d,
-                BindTarget::Group { .. } => true,
+                BindTarget::Group { members, .. } => members.iter().any(|(m, _)| m == d),
             };
             if !named {
-                return Err("targets of another device".into());
+                return Err("a target the binding does not name".into());
             }
+            let step = match t["step"].as_str() {
+                None if t["step"].is_null() => TargetStep::CheckPairing,
+                // What was known of the lamp of another time says nothing.
+                Some("done") if executor == hub && backup => TargetStep::CheckPairing,
+                Some("done") if executor == hub => TargetStep::Done,
+                Some("removed") if executor == device => TargetStep::Removed,
+                _ => return Err(format!("target step {} in state {name}", t["step"])),
+            };
             targets.push(TargetState {
                 device: d.to_string(),
                 endpoint,
-                step: match (&t["step"], executor == device) {
-                    (J::Null, _) | (_, false) => TargetStep::CheckPairing,
-                    (s, _) if s == "removed" => TargetStep::Removed,
-                    _ => return Err("unknown target step".into()),
-                },
+                step,
                 last_verified: None,
                 error: None,
             });
+        }
+        if executor == device && targets.is_empty() {
+            return Err("on no device".into());
         }
         let b = Self {
             id: id.ok_or("no ID")?,
@@ -119,14 +130,8 @@ impl GpBindingRecord {
             choice: c.executor,
             executor,
             state,
-            // The hub's own waits for whom it finds when it starts.
-            targets: if executor == device {
-                targets
-            } else {
-                Vec::new()
-            },
-            next_choice: serde_json::from_value(v["next_choice"].clone())
-                .map_err(|e| e.to_string())?,
+            targets,
+            next_choice: next,
         };
         b.check()?;
         Ok(b)
@@ -194,8 +199,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         Ok(())
     }
 
-    /// Replaces all bindings (a restored backup's; none when the network's
-    /// records are cleared). Nothing is sent before [`Self::gp_resume`].
+    /// The network's records are cleared: no bindings, their IDs start
+    /// again.
+    pub fn gp_forget(&mut self) {
+        self.gp_replace_bindings(Vec::new());
+        self.gp.next_id = 0;
+    }
+
+    /// Replaces all bindings (a restored backup's). Nothing is sent before
+    /// [`Self::gp_resume`].
     #[inline(never)]
     pub fn gp_replace_bindings(&mut self, list: Vec<GpBindingRecord>) {
         for b in std::mem::take(&mut self.gp.bindings) {
@@ -211,8 +223,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
-    /// Once per NCP session, when the network is up: the targets of
-    /// bindings under way are asked.
+    /// Bindings came from the store or a backup, and nobody has asked their
+    /// targets yet: [`Self::gp_resume`] is due once the network is up,
+    /// whatever brought them (the start, a restore, an adoption).
+    pub fn gp_waits(&self) -> bool {
+        !self.gp.ready && !self.gp.bindings.is_empty()
+    }
+
+    /// The network is up: the targets of bindings under way are asked.
     pub fn gp_resume(&mut self, now: Millis) {
         self.gp.ready = true;
         self.verify_bindings(None, now);
@@ -242,6 +260,19 @@ mod tests {
     #[test]
     fn a_binding_reads_back() {
         let target = json!([{"device": "zb:0000000000000001", "endpoint": 11}]);
+        // What a hub knew of a lamp holds after its restart, not in a
+        // backup.
+        let done = json!([{"device": "zb:0000000000000001", "endpoint": 11, "step": "done"}]);
+        let r = with(json!({"targets": done}));
+        assert_eq!(GpBindingRecord::restored(&r, false).unwrap().stored(), r);
+        let kept = with(json!({"targets": done, "restored": true}));
+        for b in [
+            GpBindingRecord::restored(&r, true),
+            GpBindingRecord::restored(&kept, false),
+        ] {
+            let want = with(json!({"targets": target, "state": "pending"}));
+            assert_eq!(b.unwrap().stored(), want);
+        }
         for (edits, state, backup) in [
             (json!({}), "active", "pending"),
             (json!({"state": "pending"}), "pending", "pending"),
@@ -299,6 +330,15 @@ mod tests {
             json!({"targets": null}),
             json!({"targets": [{"device": "zb:1"}]}),
             json!({"target": {"device": "zb:1", "endpoint": 1}, "targets": [{"device": "zb:2", "endpoint": 1}]}),
+            json!({"targets": [{"device": "zb:0000000000000002", "endpoint": 11}]}),
+            json!({"executor": "hub", "state": "removing"}),
+            json!({"executor": "hub", "state": "drift"}),
+            json!({"executor": "hub", "state": "unsupported"}),
+            json!({"executor": "hub", "choice": "device"}),
+            json!({"executor": "device"}),
+            json!({"executor": "device", "state": "failed"}),
+            json!({"executor": null, "state": "pending"}),
+            json!({"next_choice": "hub"}),
             json!({"executor": "device", "targets": [{"device": "zb:1", "endpoint": 1, "step": "gone"}]}),
             json!({"action": {"cluster": 6, "command": 2, "payload": {"mode": "fixed", "bytes": [1, 2, 3, 4, 5, 6, 7, 8, 9]}}}),
         ] {

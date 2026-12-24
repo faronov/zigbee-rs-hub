@@ -16,7 +16,11 @@
 
 - **Firmware for EmberZNet and Z-Stack radios only no longer contains the
   Green Power code**, which could not work there: `gp/*` API requests answer
-  `unsupported` and say why. The image is smaller.
+  `unsupported` and say why. Stored bindings are kept and stay in backups.
+  The image is some 65 KB smaller.
+- **A Green Power press runs its binding only while it is fresh**: received in
+  the present session with the radio and at most 3 seconds old. After a
+  stall or a lost link the lights no longer react to an old press.
 
 ### Fixes
 
@@ -37,6 +41,9 @@
 - **Green Power: a failed commissioning shows its real reason.** Most reason
   names did not match the radio's codes, for example "Unsupported" for a
   missing key.
+- **Green Power: a light added to a group is checked first.** If it runs the
+  switch itself, the group's binding waits until the hub has taken that off,
+  so a toggle never runs twice.
 - **Restore: large backups go to the hub in smaller pieces.** With many
   groups the web page could send more at once than an ESP hub takes. A
   damaged list is refused before anything is changed.

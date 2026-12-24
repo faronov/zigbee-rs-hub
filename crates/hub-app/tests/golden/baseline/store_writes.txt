@@ -33,7 +33,8 @@ kv_put dev/gp:00f40002 75 B
 kv_put st/gp:00f40002 17 B
 @ gp: binding, the pairing taken off the light
 kv_put bnd/gp 13 B
-kv_put gpb/00000001 262 B
+kv_put gpb/00000001 309 B
+kv_put gpb/00000001 322 B
 @ app stop
 @ app restart: registry restored, NCP device import
 kv_put st/zb:6d6b00000000c0b0 41 B
@@ -43,6 +44,7 @@ kv_put st/zb:6d6b00000000c0b0 41 B
 device_del b0c0000000006b6d
 kv_del dev/zb:6d6b00000000c0b0
 kv_del st/zb:6d6b00000000c0b0
+kv_put gpb/00000001 262 B
 kv_put removed 9 B
 @ api: network/info, hub/info, hub/system, network/diagnostics
 @ backup: export

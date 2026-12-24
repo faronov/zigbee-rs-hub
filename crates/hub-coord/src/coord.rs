@@ -97,7 +97,7 @@ pub enum CoordEvent {
         relays: Vec<u16>,
     },
     /// Green Power event.
-    Gp(Box<GpEvent>),
+    Gp(Box<GpEvent>, std::time::Instant),
     /// [`Progress`] of a request.
     Progress {
         /// The request.

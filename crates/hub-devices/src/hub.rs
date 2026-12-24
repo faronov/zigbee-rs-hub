@@ -349,9 +349,13 @@ pub enum HubEvent {
         /// Body: a JSON object with its own `topic` field.
         text: String,
     },
+    /// Green Power binding `id` changed (`gp/binding`): as
+    /// [`GroupUpdated`](Self::GroupUpdated).
+    GpBinding(u32),
     /// GP topic events (13.7).
     Gp {
-        /// `gp/commissioning`, `gp/pending`, `gp/commissioned`, `gp/failed`, `gp/binding`.
+        /// `gp/commissioning`, `gp/pending`, `gp/commissioned`, `gp/failed`,
+        /// `gp/binding` (removed).
         kind: String,
         /// Body.
         body: J,
@@ -1246,6 +1250,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             options: TxOptions {
                 ack: true,
                 extended_timeout: extended,
+                ..TxOptions::default()
             },
         };
         let _ = self.transport.submit(Request::Aps(req));

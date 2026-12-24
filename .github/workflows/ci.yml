@@ -196,6 +196,7 @@ jobs:
       - run: tools/ci/hub-devices.sh test-hub-app-lite
       - run: tools/ci/hub-devices.sh test-hub-app-cold-stress
       - run: tools/ci/hub-devices.sh test-hub-web-nodefault
+      - run: tools/ci/hub-devices.sh web-upload
       - run: tools/ci/hub-devices.sh hub-web-budgets
       - run: tools/ci/hub-devices.sh test-hub-web-ota
       - name: hub-app without `ota` links no hub-ota

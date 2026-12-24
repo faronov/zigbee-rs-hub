@@ -1,6 +1,9 @@
 //! The Green Power engine: commissioning, frames, settings.
 
 use std::collections::VecDeque;
+use std::time::Instant;
+
+use hub_coord::PRESS_MAX_AGE;
 
 use crate::json;
 use serde_json::Value as J;
@@ -159,6 +162,8 @@ pub struct GpHubState {
     pub again: bool,
     /// When they are looked at again at the latest.
     pub pump_at: Millis,
+    /// When the frame being handled was received.
+    pub heard: Option<Instant>,
     /// Commissioning window.
     pub window: GpWindow,
     /// GPDs in bidirectional commissioning (≤ [`MAX_PENDING`]).
@@ -218,6 +223,21 @@ fn fp_from_payload(
 }
 
 impl<T: ZigbeeTransport> Hub<T> {
+    /// A GP event the coordinator received at `heard`. A frame that waited
+    /// for longer than [`PRESS_MAX_AGE`] is dropped (`false`), unless it is
+    /// part of a commissioning: nobody expects a press to work then.
+    pub fn on_gp_heard(&mut self, ev: GpEvent, heard: Instant, now: Millis) -> bool {
+        if matches!(&ev, GpEvent::Frame(f) if f.command_id < 0xE0)
+            && heard.elapsed() > PRESS_MAX_AGE
+        {
+            return false;
+        }
+        self.gp.heard = Some(heard);
+        self.on_gp_event(ev, now);
+        self.gp.heard = None;
+        true
+    }
+
     /// GP events from the NCP.
     pub fn on_gp_event(&mut self, ev: GpEvent, now: Millis) {
         let Some(ev) = self.gp_early(ev) else {
@@ -673,7 +693,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         // Hub-side virtual bindings (13.8 b) run on passed-through frames.
         // Events fire either way (a binding never swallows an event).
         if f.result == frame_result::PASSED_THROUGH {
-            self.gp_execute_bindings(f, now);
+            self.gp_execute_bindings(f);
         }
         self.gp_last_frame = Some((f.gpd_id, f.command_id, f.payload.clone()));
         for (i, et, attrs) in fired {

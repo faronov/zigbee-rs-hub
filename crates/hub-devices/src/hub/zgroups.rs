@@ -658,6 +658,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     fn group_event(&mut self, id: u16) {
         self.zg.dirty = true;
+        self.gp_group_changed();
         if self.group_withheld(id) {
             return;
         }

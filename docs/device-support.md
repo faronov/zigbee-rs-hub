@@ -2736,9 +2736,9 @@ uses. Their backends do not report the `green_power` capability and the web
 page has no Green Power tab. An image for such radios only (zrh-gw03,
 zrh-gw90, zrh-s3-mg21, zrh-mp10 and the other EZSP and Z-Stack images) is
 built without the feature `green-power`: `gp/*` requests answer
-`unsupported`, and Green Power bindings that another image stored, or that a
-restored backup holds, are not used. The stored ones stay in the store and
-are back with an image that has the feature.
+`unsupported` and say that this hub cannot run bindings. It keeps the ones
+another image stored, puts them into its backups and takes them from a
+restored one. An image with the feature runs them again.
 
 ### 13.2 Identity and commissioning data
 
@@ -2945,7 +2945,7 @@ Manufacturer-specific frames (no example device uses them yet; illustrative):
 | `gp/targets/cleanup {device}` (API 1.17) | `GP_REMOTE_SINK_TABLE_REQUEST`, per GPD `GP_PAIRING_CONFIGURATION{remove pairing}` | takes bindings off a target that the hub has no record of (13.8); `gp/cleanup` events tell the result |
 | event `gp/cleanup` (API 1.17) | the cleanup above | `{device, gpd, cleaned, error}`; `gpd` null: nothing to remove, or the table could not be read (`error`) |
 | event `gp/target` | the probe above | `{device, capabilities}` (the probe result) |
-| event `gp/binding` | the steps above | the binding record (`{id, gpd, trigger, target, action, choice, executor, state, targets, …}`, `zcl_status?`); `state: "removed"` once deleted. `targets[].last_verified` is in ms, unlike the other times |
+| event `gp/binding` | the steps above | the binding record (`{id, gpd, trigger, target, action, choice, executor, state, targets, …}`, `zcl_status?`); `{id, state: "removed"}` once deleted. `targets[].last_verified` is in ms, unlike the other times |
 | device field `warnings: ["gp_unsecured"]` | `EVT_GP_COMMISSIONED` record security level | shown as a badge; set for level 0 or below `security_min` (13.1) |
 
 ### 13.8 GP bindings (D23)
@@ -2972,13 +2972,20 @@ target:
 
 **When a binding takes effect.** A target with its own Green Power sink may
 run the same press as well: a hub up to 0.7.4 programmed it, or the switch
-was paired at the light. A Toggle would then run twice. A binding therefore
-starts as `pending` and becomes `active` when every device it reaches is
-known not to run the switch:
+was paired at the light. A Toggle would then run twice. The hub therefore
+runs a binding only after a positive answer about each device it reaches.
+Until then it is `pending`. There are two such answers: the device's
+complete interview shows no sink, or its sink was read and does not have the
+switch. Anything else is no answer and waits: a device the hub does not know
+now, a record it cannot read, an interview that is not complete.
 
-- a device without the GP cluster 0x0021 as a server on endpoint 242 (most
-  lamps are proxies only), or one that left the network, has no sink: the
-  binding is `active` at once;
+- A device without the GP cluster 0x0021 as a server on endpoint 242 (most
+  lamps are proxies only) has no sink: the binding is `active` at once. The
+  zigbee-rs ESP32 router images before zigbee-rs#138 can have a sink and not
+  list endpoint 242, and they have the same names as those without one: they
+  are asked;
+- a device that left the network hears no press; nobody waits for it until
+  it is back;
 - any other is asked with `GP_REMOTE_SINK_TABLE_REQUEST` by GPD ID.
   `NOT_FOUND`, an empty complete answer or "unsupported" means free. If it
   has the GPD, the hub sends `GP_PAIRING_CONFIGURATION{remove pairing}`
@@ -2992,7 +2999,10 @@ known not to run the switch:
   `targets[].error`. It is asked again after 15 minutes, when it announces
   itself, at `gp/bindings/verify` and at the next NCP start;
 - for a group, the members the hub knows are asked (14.9), or the binding's
-  `members` when it knows none.
+  `members` when it knows none. The binding keeps the list. A member the hub
+  does not know at its next start is waited for: the light may still hear
+  the group. When a device is added to the group, no press runs for the
+  group until that device was checked.
 
 At most 4 such requests are under way at once. An answer counts only for the
 request it belongs to: one that comes after the binding was deleted changes
@@ -3048,6 +3058,16 @@ or not GP-capable at all.
   frames (ZRHP 7.11).
 - No effect while the hub is down; the UI shows hub-side bindings as
   "needs the hub".
+- *Only fresh presses.* A press runs a binding when it was received in the
+  present session with the radio and is at most 3 seconds old, counted from
+  its reception in the hub's radio thread. An older one is dropped with a
+  log line, events included. The command goes out once: it is not kept for
+  the next session, and not sent again when the radio is busy or the link
+  was lost. The NCP itself may hold a few frames while it has no session. It
+  delivers them at the start of the next one, before the hub's session is
+  ready, so they run nothing. `EVT_GP_FRAME` does not tell how long a frame
+  waited in the NCP: during a session this can be as long as the hub is slow
+  to read (its event queue holds 1.5 KB).
 
 **Interaction with entities and Home Assistant automations.**
 
@@ -3069,25 +3089,29 @@ or not GP-capable at all.
 store in `hubdata` (16.1), at most 64: the record of `gp/bindings/list`
 without what only the running hub knows (`last_verified`, `error`). The
 records belong to the network, like the groups (14.9), and are read after
-the devices. An `active` binding works at once after a restart; a `pending`
-one goes on when the network is up.
+the devices. An `active` binding works at once after a restart, for the
+devices that were checked before; a `pending` one goes on when the network
+is up.
 
-- IDs are never used twice: `bnd/gp` holds the last one given out, and the
-  IDs of records that cannot be read stay taken.
+- `gp/bindings/create`, `update` and `delete` are answered after the change
+  is stored. A binding that cannot be stored is not made (`failed`).
+- IDs are not used twice: `bnd/gp` holds the last one given out, and the IDs
+  of records that cannot be read stay taken. Clearing the network's records
+  starts them again.
 - `network/backup` puts the bindings, as the hub has them at the moment of
   the request, into `metadata.internal.zigbee_rs.gp_bindings`. Stored
   bindings or groups that the hub cannot read are not in the file; their
   keys are listed in `unreadable` beside it.
 - `network/restore` checks all bindings of a file before it changes
-  anything: known states and executors, unique IDs, valid targets, at most
-  64. One that is damaged refuses the restore. The file's bindings replace
+  anything: a state that fits its executor, unique IDs, targets that the
+  binding names, at most 64. One that is damaged refuses the restore. The file's bindings replace
   the hub's and start as `pending`, because the targets may have changed
   since the backup. Older files without the field leave the hub's bindings.
 - *Downgrade.* Hubs up to 0.7.4 do not know these records and do not delete
   them when they clear or replace the network. They do delete `bnd/gp`
   within half a minute. Bindings found without `bnd/gp` are therefore not
-  restored: after a downgrade and a new upgrade they have to be created
-  again.
+  restored, and they are deleted before a new `bnd/gp` is written: after a
+  downgrade and a new upgrade they have to be created again.
 
 The GPD's key is not stored with a binding, and since API 1.17 not in
 the device record either: the NCP's sink has it, and the hub needs it for

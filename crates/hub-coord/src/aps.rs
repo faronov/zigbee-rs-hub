@@ -20,7 +20,16 @@ pub struct TxOptions {
     pub ack: bool,
     /// Bit 5, extended timeout (sleepy destinations).
     pub extended_timeout: bool,
+    /// The request passes on a button press received then: it goes out in
+    /// the session the press came in and before the press is
+    /// [`PRESS_MAX_AGE`] old, or is refused. It is never kept for a later
+    /// session nor sent again.
+    #[serde(skip)]
+    pub heard: Option<std::time::Instant>,
 }
+
+/// A press older than this does nothing any more.
+pub const PRESS_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// One `APS_DATA_REQUEST`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -111,6 +111,13 @@ step_test_hub_web_nodefault() {
   cargo test -p hub-web --no-default-features
 }
 
+# The page's upload of a backup to restore: frames within the hub's limit.
+# Skipped on a build machine without Node.js (the CI's has it).
+step_web_upload() {
+  [ -n "${CI:-}" ] || command -v node >/dev/null || { echo "no node: skipped"; return; }
+  node crates/hub-web/tests/upload.mjs
+}
+
 # Every variant's page and modules compressed again within their
 # budgets: the same for every feature selection, so once (the runs
 # below check their own embedded build). Each variant's bytes printed

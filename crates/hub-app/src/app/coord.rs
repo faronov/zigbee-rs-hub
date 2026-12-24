@@ -106,7 +106,11 @@ impl Runner {
                     self.admin.health.lock().unwrap().route(ieee, src, r);
                 }
             }
-            CoordEvent::Gp(e) => self.engine.on_gp_event(*e, now),
+            CoordEvent::Gp(e, heard) => {
+                if !self.engine.on_gp_heard(*e, heard, now) {
+                    warn!("app: a Green Power frame waited {} ms: dropped", heard.elapsed().as_millis());
+                }
+            }
             CoordEvent::NetworkState(c) => {
                 let state = match c {
                     NetChange::Down => "down",

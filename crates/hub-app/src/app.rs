@@ -802,6 +802,8 @@ struct Runner {
     store_state: Option<&'static str>,
     /// NCP cookie the hub endpoint's group memberships were replayed in.
     groups_for: Option<u32>,
+    /// ... and the Green Power bindings' targets.
+    gp_for: Option<u32>,
     /// The catalog store and its downloads.
     catalog: Option<CatalogService>,
     /// Without one, the `catalog/` requests' answers with the reason.
@@ -981,6 +983,7 @@ impl Runner {
             ncp_resets: None,
             store_state: None,
             groups_for: None,
+            gp_for: None,
             catalog: service,
             no_catalog: crate::catalog::service::Unavailable(
                 unavailable.unwrap_or_else(|| "this hub has no catalog store".into()),

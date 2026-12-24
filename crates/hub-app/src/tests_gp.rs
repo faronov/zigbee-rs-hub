@@ -132,8 +132,16 @@ impl Hub {
     }
 
     fn create(&self) -> J {
-        self.ok(json!({"type": "gp/bindings/create", "gpd": format!("gp:{GPD:08x}"), "trigger": {"command_id": 0x22},
-            "target": {"group": GROUP}, "action": {"cluster": 6, "command": 2, "payload": {"mode": "derived"}}}))
+        self.ok(Self::wish())
+    }
+
+    fn create_refused(&self) -> String {
+        self.refused(Self::wish())
+    }
+
+    fn wish() -> J {
+        json!({"type": "gp/bindings/create", "gpd": format!("gp:{GPD:08x}"), "trigger": {"command_id": 0x22},
+            "target": {"group": GROUP}, "action": {"cluster": 6, "command": 2, "payload": {"mode": "derived"}}})
     }
 
     fn list(&self) -> J {
@@ -175,8 +183,8 @@ fn gp_bindings_survive_a_restart_and_a_restore() {
         (&made["id"], &made["executor"], &made["state"]),
         (&json!(1), &json!("hub"), &json!("active"))
     );
+    assert!(stored(&r), "before the answer");
     press(&r, 10);
-    wait("the record", || stored(&r));
     let (backup, _) = h.backup();
     stop(&h.app);
 
@@ -188,7 +196,7 @@ fn gp_bindings_survive_a_restart_and_a_restore() {
     assert_eq!(h.create()["id"], 2);
     h.delete(2);
     h.delete(1);
-    wait("the record deleted", || !stored(&r));
+    assert!(!stored(&r), "before the answer");
 
     // The backup brings it back, in effect once the network is up.
     let list = json!([h.backup().1["gp_bindings"].clone(), backup["metadata"]["internal"]["zigbee_rs"]["gp_bindings"].clone()]);
@@ -208,6 +216,41 @@ fn gp_bindings_survive_a_restart_and_a_restore() {
     r.sim.stop();
 }
 
+/// The targets of waiting bindings are asked whatever brought the records:
+/// here an adoption, long after the session came up.
+#[test]
+fn waiting_bindings_go_on_after_an_adoption() {
+    use hub_coord::{BackendKind, OwnerTag};
+    use hub_ncp::coord::owner::identity;
+    let mem = crate::tests_baseline::SharedMem::new(32, 4096);
+    let open = || Store::open(Box::new(mem.clone())).unwrap();
+    let r = rig(open());
+    let h = Hub::formed(&r);
+    h.create();
+    stop(&h.app);
+    r.ncp.shutdown();
+    r.sim.stop();
+    // It waited when the hub stopped, and another coordinator ran since.
+    let mut s = open();
+    let mut b: J = serde_json::from_slice(&s.kv_get(RECORD).unwrap()).unwrap();
+    b["state"] = "pending".into();
+    s.kv_put(RECORD, b.to_string().as_bytes()).unwrap();
+    let other = OwnerTag::new(BackendKind::Ezsp, identity(s.state()));
+    s.kv_put(hub_store::OWNER_KEY, other.encode().as_bytes()).unwrap();
+    let n = s.state().network.unwrap();
+    let r = crate::tests::rig_with(s, |sim| {
+        sim.with(|s| (s.network_state, s.pan_id, s.ext_pan_id, s.channel, s.key) = (2, n.pan_id, n.ext_pan_id, n.channel, n.network_key));
+    });
+    let h = Hub::new(&r);
+    assert_eq!(h.list(), json!([]), "hidden");
+    std::thread::sleep(Duration::from_millis(1500));
+    h.ok(json!({"type": "network/registry/adopt", "confirm": true}));
+    wait("the binding in effect", || h.list()[0]["state"] == "active");
+    stop(&h.app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 /// A change the hub has confirmed is in the next backup, stored or not.
 #[test]
 fn a_backup_has_the_bindings_as_they_are() {
@@ -216,9 +259,13 @@ fn a_backup_has_the_bindings_as_they_are() {
     let h = Hub::formed(&r);
     let count = |z: &J| z["gp_bindings"].as_array().unwrap().len();
     flash.fail_writes(true);
-    h.create();
-    assert_eq!(count(&h.backup().1), 1);
-    h.delete(1);
+    // What cannot be stored is not made, and a deletion says so.
+    assert!(h.create_refused().contains("not made"));
+    assert_eq!(count(&h.backup().1), 0);
+    flash.fail_writes(false);
+    let id = h.create()["id"].clone();
+    flash.fail_writes(true);
+    assert!(h.refused(json!({"type": "gp/bindings/delete", "binding": id})).contains("cannot be stored"));
     assert_eq!(count(&h.backup().1), 0);
     flash.fail_writes(false);
 

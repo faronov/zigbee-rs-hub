@@ -1548,6 +1548,7 @@ impl ApiServer {
                 HubEvent::EntityState(_) => Some("entities"),
                 HubEvent::DeviceUpdated(_) => Some("devices"),
                 HubEvent::GroupUpdated(_) | HubEvent::BindingsUpdated(_) => Some("groups"),
+                HubEvent::GpBinding(_) => Some("gp"),
                 _ => None,
             };
             // Nobody to make it for.
@@ -1666,6 +1667,14 @@ impl ApiServer {
                 HubEvent::AppText { topic, text } => {
                     self.publish_to(topic, &text, to, out);
                     return;
+                }
+                HubEvent::GpBinding(id) => {
+                    // Gone since: its `removed` follows.
+                    let Some(mut body) = hub.gp_binding_item(id) else {
+                        return;
+                    };
+                    body["topic"] = "gp/binding".into();
+                    ("gp", body)
                 }
                 HubEvent::Gp { kind, mut body } => {
                     if let Some(o) = body.as_object_mut() {

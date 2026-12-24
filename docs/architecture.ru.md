@@ -295,7 +295,7 @@ hubctl --serial /dev/ttyACM0 --baud 1000000 soak 60 --echo-size 64 --echo-depth 
   движок, сборка с приложением на S3 (нужна разработческая таблица 4 МБ).
 
 ## Этап 2: приложение на ядре хоста (`hub-app`, ветка `stage2`)
-<!-- source: #stage-2-the-application-on-the-host-core-hub-app-branch-stage2 sha256:a695be1573b8 -->
+<!-- source: #stage-2-the-application-on-the-host-core-hub-app-branch-stage2 sha256:892080544c2a -->
 
 Движок устройств (`hub-devices`) работает на ядре ZRHP-хоста (`hub-ncp`):
 
