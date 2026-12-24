@@ -19,8 +19,10 @@ pub const FRAME_OVERHEAD: usize = 64;
 /// default): the most that frames are put together for.
 pub const SEGMENT: usize = 1440;
 
-/// A client whose socket took nothing for this long is closed.
-pub const STALLED_MS: u32 = 4000;
+/// A client whose socket took nothing for this long is closed. lwIP sends lost
+/// data again 1.5 s after it, and when that is lost too, 4.5 s after it: a
+/// shorter limit closes every client at a radio gap of 1.5 s.
+pub const STALLED_MS: u32 = 6000;
 
 /// Frame types (RFC 6455 5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
