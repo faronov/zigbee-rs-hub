@@ -167,7 +167,9 @@ Otherwise C code meets IRAM through a pointer from Rust:
 | `esp_flash_read` (journal, catalog, NVS) | for a buffer outside DRAM: reads into one of its own from the heap (DRAM, up to 16 KiB, smaller when less is free), then copies | works; fails with `ESP_ERR_NO_MEM` when DRAM has no block left for it |
 | `esp_flash_write` (journal, updater, NVS) | for data outside DRAM: copies 32 bytes at a time to its stack before the caches go off | works, in more and smaller writes; needs no heap |
 | Cache disabled (flash writes) | one core: no other task runs; interrupt handlers in IRAM touch their drivers' own memory | no Rust interrupt handler exists; the one Rust function that runs with the cache off (`lines.rs`) uses no heap, checked on this image by `tools/check-iram-fn.py` |
-| NCP UART (`uart_write_bytes`, `uart_read_bytes`) | copies to and from the driver's ring buffers in the caller's task; its interrupt handler sees the rings only | works |
+| NCP UART (`uart_read_bytes`) | copies from the driver's ring buffer in the caller's task; its interrupt handler sees the rings only | never Rust's memory: `uart::read` lets it write to its stack and copies from there |
+| NCP UART (`uart_write_bytes`) | reads the frame in the caller's task, into the driver's ring buffer | works |
+| Wi-Fi scan (`esp_wifi_scan_get_ap_records`), task statistics (`uxTaskGetSystemState`, the console's `cpu`) | fill the caller's array of records, bytes among them, in a task | works |
 | lwIP sockets (`send`, `recv`, `sendto`, `poll`) | copies into its own buffers in the caller's task; `poll`'s record is on the caller's stack | works |
 | Ethernet and Wi-Fi DMA | their own descriptors and buffers (`MALLOC_CAP_DMA`), filled from lwIP's | never Rust's memory |
 | `esp_http_server` | headers and bodies through the socket calls above; its own state is C's | works |
@@ -176,8 +178,9 @@ Otherwise C code meets IRAM through a pointer from Rust:
 | littlefs, MQTT, TLS | not in `zrh-gw03` | an image that opts in with them needs this table checked again |
 | Thread stacks | `pthread_create` asks for DRAM only | never IRAM |
 
-"Works" is at the byte price: such buffers are byte data, so they are in
-DRAM anyway unless it is full.
+"Works" is at the byte price. A buffer of its own (`Vec<u8>`,
+`Box<[u8]>`) is byte data and in DRAM unless that is full; an array of
+bytes inside a larger Rust value goes where the value goes, usually IRAM.
 
 ## Device limit
 

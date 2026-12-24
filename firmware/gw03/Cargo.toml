@@ -19,7 +19,7 @@ esp-idf-svc = "=0.54.2"
 hub-core = { workspace = true }
 # The lite edition's EZSP image: the EZSP backend alone (no ZRHP host core,
 # no MG24 tools, no `files` region), `Resources::LITE_EZSP`.
-zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-ezsp"] }
+zrh-gateway = { path = "../gateway", default-features = false, features = ["iram-heap", "lite-ezsp"] }
 
 [build-dependencies]
 embuild = "0.33"

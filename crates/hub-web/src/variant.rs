@@ -20,7 +20,7 @@ use std::vec::Vec;
 /// `upd`);
 /// `gstore` (`gateway` without `tiup`: the radio image stored before it is
 /// flashed, the Dongle Max's MG24: the zigbee-rs NCP from the release
-/// mirror).
+/// mirror); `iram` (Settings › Hub: the second heap's row).
 // Sorted, one entry per line: additions from parallel pull requests merge
 // without conflicts (CONTRIBUTING.md, "Registries and lists").
 #[rustfmt::skip]
@@ -32,6 +32,7 @@ pub const SECTIONS: &[&str] = &[
     "gstore",
     "hub",
     "hx",
+    "iram",
     "linux",
     "matter",
     "ota",
@@ -64,13 +65,17 @@ pub struct Features {
     /// The Linux hub (firmware/linux): its update settings and own update
     /// (module `upd`).
     pub linux: bool,
+    /// Part of the Rust heap is in the classic ESP32's IRAM
+    /// (docs/iram-heap.md): the row that shows it.
+    pub iram: bool,
 }
 
 impl Features {
     /// Every distinct combination: `ota_store` implies `ota`, `dev`
     /// implies `advanced`, `ti_update` implies `gateway`; `matter` only
     /// with `report` (the builds with the bridge have room for both);
-    /// `linux` only as the Linux hub builds it.
+    /// `linux` only as the Linux hub builds it, `iram` as the lite edition's
+    /// images do.
     #[allow(dead_code)]
     pub fn all() -> Vec<Features> {
         let mut v = Vec::new();
@@ -80,7 +85,7 @@ impl Features {
             for (gateway, ti_update) in [(false, false), (true, false), (true, true)] {
                 for (advanced, dev) in [(false, false), (true, false), (true, true)] {
                     for (ota, ota_store) in [(false, false), (true, false), (true, true)] {
-                        v.push(Features { advanced, ota, ota_store, gateway, dev, health_extras, ti_update, report, matter, linux: false });
+                        v.push(Features { advanced, ota, ota_store, gateway, dev, health_extras, ti_update, report, matter, linux: false, iram: false });
                     }
                 }
             }
@@ -88,6 +93,8 @@ impl Features {
         // The Linux hub's (firmware/linux).
         let linux = Features { advanced: true, ota: true, ota_store: true, health_extras: true, report: true, matter: true, ..Default::default() };
         v.push(Features { linux: true, ..linux });
+        // The images with the IRAM heap (zrh-gw03).
+        v.push(Features { ota: true, gateway: true, health_extras: true, ti_update: true, iram: true, ..Default::default() });
         v
     }
 
@@ -103,6 +110,7 @@ impl Features {
             ("gstore", self.gateway && !self.ti_update),
             ("hub", !self.gateway),
             ("hx", self.health_extras),
+            ("iram", self.iram),
             ("linux", self.linux),
             ("matter", self.matter),
             ("ota", ota),

@@ -276,6 +276,7 @@ mod tests {
         report: cfg!(feature = "report"),
         matter: cfg!(feature = "matter"),
         linux: cfg!(feature = "linux"),
+        iram: cfg!(feature = "iram"),
     };
 
     const PLAIN: Features = Features {
@@ -289,6 +290,7 @@ mod tests {
         report: false,
         matter: false,
         linux: false,
+        iram: false,
     };
 
     fn gunzip(gz: &[u8]) -> String {
@@ -371,7 +373,7 @@ mod tests {
     /// sizes. The same for every feature selection: CI runs it once
     /// (`cargo test -p hub-web -- --ignored`), not in each selection's run.
     #[test]
-    #[ignore = "all 163 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
+    #[ignore = "all 164 variants compressed again: once per CI run, `cargo test -p hub-web -- --ignored`"]
     fn every_variant_fits_its_budgets() {
         let sizes: Vec<(Features, usize, Vec<(&str, usize)>)> = std::thread::scope(|s| {
             let jobs: Vec<_> = Features::all()

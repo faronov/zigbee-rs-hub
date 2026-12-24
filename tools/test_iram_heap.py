@@ -217,7 +217,7 @@ class ScanTests(unittest.TestCase):
 
 class OptionTests(unittest.TestCase):
     def test_an_image_with_the_heap_has_every_part_of_it(self):
-        """sdkconfig, component, compiler flags and CI scan go together; the other images have none."""
+        """sdkconfig, component, web UI row, compiler flags and CI scan go together; the other images have none."""
         with_heap = []
         for cargo in sorted((ROOT / "firmware").glob("*/Cargo.toml")):
             crate = cargo.parent
@@ -230,6 +230,7 @@ class OptionTests(unittest.TestCase):
             parts = {
                 "sdkconfig": "firmware/gateway/sdkconfig.iram-heap" in text,
                 "component": "../components/iram_heap" in text,
+                "web row": '"iram-heap"' in text,
                 "flags": "target-feature=-s32c1i,-fp" in flags,
                 "scan": job.is_file() and "tools/check-iram-heap.py" in job.read_text(),
                 "sdkconfig check": job.is_file() and "check_lite_sdkconfig" in job.read_text() and "firmware/gateway/sdkconfig.iram-heap" in text,

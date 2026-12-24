@@ -144,10 +144,10 @@ step_test_hub_web_gateway() {
   cargo test -p hub-web --features advanced,ota-store,gateway,health-extras,report
 }
 
-# The lite edition's page (zrh-lite): streamed OTA, gateway cards, the TI radio's update, the health extras,
-# no advanced console.
+# The lite edition's page (zrh-lite; zrh-gw03 with the IRAM heap's row too): streamed OTA, gateway cards, the TI
+# radio's update, the health extras, no advanced console.
 step_test_hub_web_lite() {
-  cargo test -p hub-web --features ota,gateway,health-extras,ti-update
+  cargo test -p hub-web --features ota,gateway,health-extras,ti-update,iram
 }
 
 # The developer edition's pages (devtools: the ZCL console module always served), S3 and Dongle-M.

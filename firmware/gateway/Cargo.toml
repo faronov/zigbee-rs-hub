@@ -202,6 +202,9 @@ lite-ezsp = [
     "lite",
     "zrh-espapp/lite-ezsp",
 ]
+# The image has the IRAM heap (docs/iram-heap.md): the web UI's row for it.
+# The heap itself is the image crate's sdkconfig, component and flags.
+iram-heap = ["hub-web/iram"]
 # Measurement only (firmware/lite `proxy-dongle-m`): `hubdata` is a
 # 256 KiB window of the Dongle Max's claimed `files` region (its Zigbee OTA
 # image store's area), so the proxy keeps its journal in flash as the
