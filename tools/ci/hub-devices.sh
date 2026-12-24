@@ -16,8 +16,11 @@ step_clippy_hub_coord_testkit() {
   cargo clippy -p hub-coord --all-targets --features testkit -- -D warnings
 }
 
-# Without the bank reader (feature bank, off in the images without bank slots).
+# Without the bank reader (feature bank, off in the images without bank slots),
+# and without Green Power too (green-power, off in the images whose radio
+# cannot do it).
 step_clippy_hub_devices_nodefault() {
+  cargo clippy -p hub-devices --no-default-features --features green-power --all-targets -- -D warnings
   cargo clippy -p hub-devices --no-default-features --all-targets -- -D warnings
 }
 

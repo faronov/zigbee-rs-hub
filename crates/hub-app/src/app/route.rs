@@ -129,6 +129,8 @@ const OPTIONAL_SERVICES: &[(&str, &str)] = &[
     ("ncp/", "this hub has no NCP firmware updater"),
     #[cfg(not(feature = "ota"))]
     ("ota/", "Zigbee device OTA is not in this firmware build"),
+    #[cfg(not(feature = "green-power"))]
+    ("gp/", "Green Power is not in this firmware build: it works with a zigbee-rs radio"),
     #[cfg(feature = "no-ias-ace")]
     ("alarm/", "the alarm panel is not in this firmware build (zrh-gw03)"),
 ];
@@ -350,7 +352,9 @@ impl Runner {
             crate::admin::HostRecords {
                 known: known(),
                 groups: list(GROUP_KEY, engine.zg_export()),
-                gp_bindings: list(GP_BIND_KEY, engine.gp_export()),
+                // Without Green Power the stored ones are not read: none
+                // written, not an empty list.
+                gp_bindings: if cfg!(feature = "green-power") { list(GP_BIND_KEY, engine.gp_export()) } else { String::new() },
                 unreadable: registry.unreadable().filter(|(k, _)| ours(k)).map(|(k, _)| k.to_string()).collect(),
             }
         };

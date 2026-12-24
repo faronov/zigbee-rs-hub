@@ -22,6 +22,7 @@ use crate::device::*;
 use crate::expr::{ExprCtx, ExprEnv, Value};
 use crate::fingerprint::EndpointFp;
 use crate::generic::{GenericInput, generic_entities};
+#[cfg(feature = "green-power")]
 use crate::gp::types::GpdId;
 use crate::intern::Sym;
 use crate::know::{Ep, Knowledge};
@@ -646,8 +647,10 @@ pub struct Hub<T: ZigbeeTransport> {
     /// entry outlives its last device only until the next purge
     /// ([`Self::purge_schemas`]). A few entries: searched in order.
     pub(crate) schema_cache: Vec<(Vec<u8>, Weak<Definition>)>,
+    #[cfg(feature = "green-power")]
     pub(crate) gp: crate::gp::GpHubState,
     /// The GP frame being processed (for event `bindings` attributes).
+    #[cfg(feature = "green-power")]
     pub(crate) gp_last_frame: Option<(GpdId, u8, Vec<u8>)>,
     /// Features advertised and accepted (8.5).
     pub features: Vec<&'static str>,
@@ -879,7 +882,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             events_peak: 0,
             schema_decoder: None,
             schema_cache: Vec::new(),
+            #[cfg(feature = "green-power")]
             gp: Default::default(),
+            #[cfg(feature = "green-power")]
             gp_last_frame: None,
             features: HUB_FEATURES.to_vec(),
             catalog_on_demand: None,

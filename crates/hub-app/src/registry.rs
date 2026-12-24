@@ -138,6 +138,15 @@ pub fn kept(kv: &dyn KvStore, id: &str, epid: [u8; 8]) -> Option<DeviceSnapshot>
 
 type Records = Vec<(String, Vec<u8>)>;
 
+/// The Green Power bindings are read and written; else an image without
+/// Green Power leaves the stored ones as they are.
+const GP: bool = cfg!(feature = "green-power");
+
+/// A record of the Green Power bindings.
+fn is_gp(key: &str) -> bool {
+    key == GP_MARK_KEY || key.starts_with(GP_BIND_KEY)
+}
+
 /// Registry bookkeeping.
 #[derive(Debug, Default)]
 pub struct Registry {
@@ -298,15 +307,17 @@ impl Registry {
             let mut zg = s.keys(GROUP_KEY);
             zg.extend(s.keys(BIND_KEY));
             let marked = zg.iter().any(|k| k == GP_MARK_KEY);
-            let gp = s.keys(GP_BIND_KEY);
-            if marked {
+            let gp = if GP { s.keys(GP_BIND_KEY) } else { Vec::new() };
+            if !GP {
+                zg.retain(|k| !is_gp(k));
+            } else if marked {
                 zg.extend(gp.iter().cloned());
             } else if !gp.is_empty() {
                 // The sweep deletes them ([`hub_devices::gp::stored`]).
                 warn!("registry: an older hub ran on these records: its {} Green Power bindings are not restored, create them again", gp.len());
             }
             for key in zg {
-                if key == GP_MARK_KEY || key.starts_with(GP_BIND_KEY) {
+                if is_gp(&key) {
                     engine.gp_reserve(&key, &s.get(GP_MARK_KEY).unwrap_or_default());
                     if key == GP_MARK_KEY {
                         continue;
@@ -612,7 +623,7 @@ impl Registry {
                     kept.push(k);
                 }
                 let stored = [GROUP_KEY, BIND_KEY, GP_BIND_KEY].into_iter().flat_map(|p| s.keys(p));
-                dels.extend(stored.filter(|k| !kept.contains(k)));
+                dels.extend(stored.filter(|k| (GP || !is_gp(k)) && !kept.contains(k)));
             });
         }
         if sweep {
@@ -836,6 +847,7 @@ pub(crate) mod tests {
     /// A Green Power device's record of an older hub holds its key: it is
     /// written again without it, with the first flush.
     #[test]
+    #[cfg(feature = "green-power")]
     fn a_stored_green_power_key_is_removed() {
         use hub_coord::gp::{GpEvent, GpSinkRecord, GpdId};
         let gpd_id = GpdId::SrcId(0x00F4_0002);
@@ -1352,6 +1364,25 @@ pub(crate) mod tests {
         assert_eq!(after[i].1[0], record::MAGIC, "replaced");
         assert!(after.iter().enumerate().all(|(j, r)| j == i || *r == recs[j]));
         assert_eq!(reg.unreadable_count(), recs.len() - 1);
+    }
+
+    /// An image without Green Power neither reads nor deletes the bindings
+    /// another image stored: they are back with it.
+    #[test]
+    #[cfg(not(feature = "green-power"))]
+    fn without_green_power_its_records_stay() {
+        let (mut e, mut reg) = (engine(), Registry::default());
+        let kv = Mutex::new(Store::volatile());
+        let recs = [(GP_MARK_KEY, "a mark"), ("gpb/00000003", "a binding")];
+        kv::with(&kv, |s| recs.iter().try_for_each(|(k, v)| s.put(k, v.as_bytes()))).unwrap();
+        reg.load(&kv, &mut e, 0);
+        assert_eq!(reg.unreadable_count(), 0);
+        reg.touched("grp:", false, 1);
+        reg.flush(&kv, &mut e, SWEEP_MS + 10, true);
+        for (k, v) in recs {
+            assert_eq!(kv::with(&kv, |s| s.get(k)).as_deref(), Some(v.as_bytes()), "{k}");
+        }
+        assert_eq!(e.gp_export().count(), 0);
     }
 
     /// A device record that cannot be decoded (a format of a later build,

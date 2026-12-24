@@ -14,6 +14,10 @@
   `pending` and shows why
   ([docs/device-support.md](docs/device-support.md#138-gp-bindings-d23)).
 
+- **Firmware for EmberZNet and Z-Stack radios only no longer contains the
+  Green Power code**, which could not work there: `gp/*` API requests answer
+  `unsupported` and say why. The image is smaller.
+
 ### Fixes
 
 - **Green Power bindings survive a restart of the hub** and are part of

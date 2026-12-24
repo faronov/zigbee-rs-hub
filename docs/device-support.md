@@ -2731,6 +2731,15 @@ commands, and every accepted command reaches the hub as `EVT_GP_FRAME` with
 GPD commands take effect through the hub's entities, events and **GP
 bindings** (D23, 13.8), which the hub executes.
 
+**Other radios.** EmberZNet (EZSP) and Z-Stack radios have no sink the hub
+uses. Their backends do not report the `green_power` capability and the web
+page has no Green Power tab. An image for such radios only (zrh-gw03,
+zrh-gw90, zrh-s3-mg21, zrh-mp10 and the other EZSP and Z-Stack images) is
+built without the feature `green-power`: `gp/*` requests answer
+`unsupported`, and Green Power bindings that another image stored, or that a
+restored backup holds, are not used. The stored ones stay in the store and
+are back with an image that has the feature.
+
 ### 13.2 Identity and commissioning data
 
 | Field | Source |

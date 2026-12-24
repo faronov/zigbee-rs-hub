@@ -17,15 +17,11 @@ use serde_json::Value as J;
 
 use super::bindings::*;
 use super::types::GpdId;
+pub use super::{GP_BIND_KEY, GP_MARK_KEY};
 use crate::device::Millis;
 use crate::hub::Hub;
 use crate::json;
 use crate::transport::ZigbeeTransport;
-
-/// Store key prefix of the GP bindings.
-pub const GP_BIND_KEY: &str = "gpb/";
-/// The bindings' mark (see the module).
-pub const GP_MARK_KEY: &str = "bnd/gp";
 
 impl GpBindingRecord {
     fn stored(&self) -> J {

@@ -1251,6 +1251,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.gp_pump(now);
     }
 
+    /// One binding, as `gp/bindings/list` has it.
+    pub(crate) fn gp_binding_item(&self, id: u32) -> Option<J> {
+        self.binding(id).map(GpBindingRecord::to_json)
+    }
+
     /// The bindings `gp/bindings/list` takes: of this source, to this device.
     pub(crate) fn gp_binding_ids(&self, gpd: Option<&str>, target: Option<&str>) -> Vec<u32> {
         self.gp

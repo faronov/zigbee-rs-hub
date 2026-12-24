@@ -47,7 +47,10 @@ default = [
     "zrhp",
 ]
 # The ZRHP backend (`hub-ncp`): `Backend::zrhp`, `App::start`, `App::start_with`.
-zrhp = ["dep:hub-ncp", "hub-link?/zrhp"]
+zrhp = ["dep:hub-ncp", "green-power", "hub-link?/zrhp"]
+# Green Power in the engine and the API (hub-devices `green-power`): with a
+# backend that has a sink. EZSP and Z-Stack have none.
+green-power = ["hub-devices/green-power"]
 # The EZSP backend (`hub-ezsp`, EmberZNet NCPs): `Backend::ezsp`.
 ezsp = ["dep:hub-ezsp", "hub-link?/ezsp"]
 # The ZNP backend (`hub-znp`, TI Z-Stack 3.x.0 coordinators): `Backend::znp`.

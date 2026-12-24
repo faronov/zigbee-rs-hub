@@ -3,6 +3,7 @@
 
 #[cfg(not(feature = "no-ias-ace"))]
 mod ace;
+#[cfg(feature = "green-power")]
 mod api_heap;
 mod app_frames;
 #[cfg(feature = "bank")]
@@ -11,7 +12,9 @@ mod bank;
 mod cold;
 #[cfg(feature = "advanced")]
 mod console;
+#[cfg(feature = "green-power")]
 mod gp;
+#[cfg(feature = "green-power")]
 mod gp_bindings;
 mod groups;
 mod heap;

@@ -184,7 +184,7 @@ impl SnapshotStream {
             list(&mut steps, "groups", None, Items::Groups);
             list(&mut steps, "bindings", None, Items::GroupBindings);
         }
-        if has("gp") {
+        if cfg!(feature = "green-power") && has("gp") {
             // Not `bindings`: the `groups` topic's key (ZDO binding records).
             list(&mut steps, "gp_bindings", None, Items::GpBindings);
             steps.push_back(Step::Field("gp_commissioning", Field::GpCommissioning));
@@ -464,11 +464,7 @@ impl SnapshotStream {
                         }
                         return;
                     }
-                    Items::GpBindings => {
-                        let id = self.nums[n];
-                        let b = hub.gp.bindings.iter().find(|b| b.id == id);
-                        b.map(|b| vec![b.to_json()])
-                    }
+                    Items::GpBindings => hub.gp_binding_item(self.nums[n]).map(|b| vec![b]),
                 };
                 for v in values.iter().flatten() {
                     let wanted = match &self.list {

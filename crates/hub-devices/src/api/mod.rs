@@ -14,7 +14,10 @@ use crate::json;
 use base64::Engine as _;
 use serde_json::Value as J;
 
-use crate::device::{Device, DeviceKind, Millis};
+#[cfg(feature = "green-power")]
+use crate::device::DeviceKind;
+use crate::device::{Device, Millis};
+#[cfg(feature = "green-power")]
 use crate::hub::control::GpRemoved;
 use crate::hub::{ApiError, Hub, HubEvent};
 use crate::model::{Binding, Definition, LayerSource};
@@ -1233,6 +1236,7 @@ impl ApiServer {
                 "user_definitions": hub.user_definitions().all().len(),
                 "features": hub.features,
             }),
+            #[cfg(feature = "green-power")]
             R::GpCommissioningOpen {
                 duration_s,
                 involve_proxies,
@@ -1241,11 +1245,14 @@ impl ApiServer {
                 hub.gp_commissioning_open(duration_s, involve_proxies, exit_on_first_pairing, now)?;
                 J::Null
             }
+            #[cfg(feature = "green-power")]
             R::GpCommissioningClose => {
                 hub.gp_commissioning_close(now)?;
                 J::Null
             }
+            #[cfg(feature = "green-power")]
             R::GpCommissioningStatus => hub.gp_commissioning_status(now),
+            #[cfg(feature = "green-power")]
             R::GpDevicesList => hub
                 .devices()
                 .filter(|d| d.gp.is_some())
@@ -1275,6 +1282,7 @@ impl ApiServer {
                     r
                 })
                 .collect(),
+            #[cfg(feature = "green-power")]
             R::GpDevicesRemove { id, send_remove } => {
                 let gpd = match hub.device(&id).map(|d| d.kind.clone()) {
                     Some(DeviceKind::Gp { gpd_id }) => gpd_id,
@@ -1283,26 +1291,33 @@ impl ApiServer {
                 // The record goes once the Sink Table entry is gone.
                 hub.gp_remove(gpd, send_remove, GpRemoved::Entry(id), now)?
             }
+            #[cfg(feature = "green-power")]
             R::GpConfig {
                 security_level,
                 communication_mode,
             } => hub.gp_set_config(security_level, communication_mode, now)?,
+            #[cfg(feature = "green-power")]
             R::GpConfigGet => hub.gp_config(),
+            #[cfg(feature = "green-power")]
             R::GpBindingsCreate(c) => hub.create_binding(c, now)?,
+            #[cfg(feature = "green-power")]
             R::GpBindingsUpdate {
                 binding_id,
                 executor,
                 action,
                 trigger,
             } => hub.update_binding(binding_id, executor, action, trigger, now)?,
+            #[cfg(feature = "green-power")]
             R::GpBindingsDelete { binding_id } => {
                 hub.delete_binding(binding_id, now)?;
                 J::Null
             }
+            #[cfg(feature = "green-power")]
             R::GpBindingsVerify { binding_id } => {
                 hub.verify_bindings(binding_id, now);
                 J::Null
             }
+            #[cfg(feature = "green-power")]
             R::GpTargetsCleanup { device } => {
                 if hub.device(&device).and_then(|d| d.nwk()).is_none() {
                     return Err(missing(&device));
@@ -1310,6 +1325,7 @@ impl ApiServer {
                 hub.cleanup_target(&device, now);
                 J::Null
             }
+            #[cfg(feature = "green-power")]
             R::GpTargetsProbe { device } => {
                 if hub.device(&device).and_then(|d| d.nwk()).is_none() {
                     return Err(missing(&device));
@@ -1817,6 +1833,7 @@ pub(crate) fn network_info<T: ZigbeeTransport>(hub: &mut Hub<T>, now: Millis) ->
 
 impl<T: ZigbeeTransport> Hub<T> {
     /// Drops a device record without network traffic.
+    #[cfg(feature = "green-power")]
     pub(crate) fn remove_device_entry(&mut self, id: &str) {
         if let Some(d) = self.devices.remove(id) {
             for e in &d.entities {
@@ -1830,5 +1847,5 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "green-power"))]
 mod tests;

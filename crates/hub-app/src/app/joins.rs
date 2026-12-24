@@ -3,6 +3,7 @@
 //! again, and migrated devices applied.
 
 use hub_devices::gp::bindings::GpBindingRecord;
+#[cfg(feature = "green-power")]
 use hub_devices::gp::stored::GP_BIND_KEY;
 
 use super::*;
@@ -251,6 +252,11 @@ impl Runner {
         }
         self.loaded();
         self.note_touched(now);
+        #[cfg(not(feature = "green-power"))]
+        if gp_bindings.is_some() {
+            warn!("app: the backup's Green Power bindings are left out: this image has no Green Power");
+        }
+        #[cfg(feature = "green-power")]
         if let Some(l) = gp_bindings {
             info!("app: {} Green Power bindings from the restored backup", l.len());
             self.registry.replaced(GP_BIND_KEY);
