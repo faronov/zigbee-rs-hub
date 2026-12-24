@@ -34,6 +34,7 @@
 //!   refuses), and the hub runs on.
 
 use std::ffi::CString;
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::Duration;
 
@@ -45,7 +46,7 @@ use esp_idf_svc::sys;
 use hub_app::App;
 use hub_devices::hub::ApiError;
 use hub_update::factory::{self, End, Updater};
-use hub_update::handoff::{self, Good, Kind, Request, nvs};
+use hub_update::handoff::{self, Good, Kind, Request, TrialStep, nvs};
 use hub_update::otadata::SlotState;
 use hub_update::slot::Trial;
 use log::{error, warn};
@@ -58,11 +59,11 @@ use crate::ota;
 pub use hub_update::handoff::{AfterCrash, QUICK_RESET_UPTIME_S, QUICK_RESETS, after_crash};
 
 /// Healthy run before an image on trial confirms itself.
-pub const CONFIRM_AFTER: Duration = Duration::from_secs(60);
+pub const CONFIRM_AFTER: Duration = Duration::from_secs(handoff::CONFIRM_AFTER_S as u64);
 /// An image on trial not healthy by then restarts unconfirmed: the
 /// bootloader then starts the updater, which puts the last good release
 /// back (a hang that crashes nothing must not keep a bad image).
-pub const TRIAL_DEADLINE: Duration = Duration::from_secs(10 * 60);
+pub const TRIAL_DEADLINE: Duration = Duration::from_secs(handoff::TRIAL_DEADLINE_S as u64);
 /// How long the hub is away for an install, for clients (reboot, the
 /// updater's network and download, the new image's start).
 pub const OFFLINE_S: u32 = 90;
@@ -433,6 +434,7 @@ pub fn at_boot() {
     if !safeboot_present() {
         return;
     }
+    arm_deadline();
     // The updater's boot check first: an unfinished install of it blocks every way into it.
     drop(updater());
     let Some(n) = sb() else { return };
@@ -534,10 +536,12 @@ fn clear_failed_runs() {
 }
 
 /// An image on trial confirms itself once `healthy` holds after
-/// [`CONFIRM_AFTER`] of uptime (checked every second, on a thread); a
-/// confirmed one records itself as the last good release. A trial counts as
-/// a failed run until it confirms (`sb/fails`); any image that runs healthy
-/// clears the count.
+/// [`CONFIRM_AFTER`] of uptime (checked every second, on a thread:
+/// `handoff::trial_step`); a confirmed one records itself as the last good
+/// release. Until a confirmation has succeeded the deadline holds
+/// ([`arm_deadline`]), also without the thread. A trial counts as a failed
+/// run until it confirms (`sb/fails`); any image that runs healthy clears
+/// the count.
 pub fn confirm_when_healthy(healthy: impl Fn() -> bool + Send + 'static) {
     let trial = ota::trial(true);
     match trial {
@@ -565,39 +569,100 @@ pub fn confirm_when_healthy(healthy: impl Fn() -> bool + Send + 'static) {
     if trial != Trial::Pending && fails() == 0 {
         return;
     }
+    let pending = trial == Trial::Pending;
     let spawned = spawn("fw-trial", 4096, Box::new(move || {
+        let mut failed = None;
         loop {
             std::thread::sleep(Duration::from_secs(1));
-            let up = Duration::from_micros(unsafe { sys::esp_timer_get_time() } as u64);
-            if up >= CONFIRM_AFTER && healthy() {
-                break;
-            }
-            if up >= TRIAL_DEADLINE {
-                if trial == Trial::Pending {
-                    error!("firmware: not healthy within {} min of trial: restarting unconfirmed", TRIAL_DEADLINE.as_secs() / 60);
-                    if let Some(h) = HOST.get() {
-                        (h.restart)();
+            let up = uptime_s();
+            match handoff::trial_step(up, failed, &healthy) {
+                TrialStep::Wait => {}
+                TrialStep::Confirm if !pending => break,
+                TrialStep::Confirm => match ota::confirm() {
+                    Ok(true) => {
+                        disarm_deadline();
+                        warn!("firmware: confirmed");
+                        record_good();
+                        break;
                     }
-                    unsafe { sys::esp_restart() };
+                    // Confirmed by other means.
+                    Ok(false) if ota::trial(true) == Trial::Confirmed => {
+                        disarm_deadline();
+                        break;
+                    }
+                    r => {
+                        error!("firmware: not confirmed: {}", r.err().unwrap_or_else(|| "no longer on trial".into()));
+                        failed = Some(up);
+                    }
+                },
+                // Not healthy, no trial: the failed runs stay counted.
+                TrialStep::GiveUp if !pending => return,
+                TrialStep::GiveUp => {
+                    error!("firmware: not confirmed within {} min of trial: restarting unconfirmed", handoff::TRIAL_DEADLINE_S / 60);
+                    restart_now()
                 }
-                // Not healthy: the failed runs stay counted.
-                return;
-            }
-        }
-        if trial == Trial::Pending {
-            match ota::confirm() {
-                Ok(true) => {
-                    warn!("firmware: confirmed");
-                    record_good();
-                }
-                Ok(false) => {}
-                Err(e) => warn!("firmware: {e}"),
             }
         }
         clear_failed_runs();
     }));
     if let Err(e) = spawned {
+        if pending {
+            // Too little memory for its stack: nothing would confirm this image.
+            error!("firmware: the trial thread: {e}: restarting unconfirmed");
+            restart_now()
+        }
         warn!("firmware: the trial thread: {e}");
+    }
+}
+
+fn uptime_s() -> u32 {
+    u32::try_from(unsafe { sys::esp_timer_get_time() } / 1_000_000).unwrap_or(u32::MAX)
+}
+
+fn restart_now() -> ! {
+    if let Some(h) = HOST.get() {
+        (h.restart)();
+    }
+    unsafe { sys::esp_restart() }
+}
+
+/// The trial's deadline while this image is unconfirmed (an `esp_timer`).
+static DEADLINE: AtomicPtr<sys::esp_timer> = AtomicPtr::new(core::ptr::null_mut());
+
+/// The trial thread restarts an unconfirmed image at the deadline; this
+/// timer does when the thread never came or is stuck.
+const DEADLINE_GRACE_S: u32 = 30;
+
+unsafe extern "C" fn deadline(_: *mut core::ffi::c_void) {
+    unsafe { sys::esp_restart() }
+}
+
+/// An image on trial, before the hub takes its memory: whatever happens to
+/// the rest of the boot, it does not run on unconfirmed.
+fn arm_deadline() {
+    if ota::trial(true) != Trial::Pending || !DEADLINE.load(Ordering::Acquire).is_null() {
+        return;
+    }
+    let args = sys::esp_timer_create_args_t { callback: Some(deadline), name: c"fw-deadline".as_ptr(), ..Default::default() };
+    let mut timer = core::ptr::null_mut();
+    let left = handoff::TRIAL_DEADLINE_S + DEADLINE_GRACE_S - uptime_s().min(handoff::TRIAL_DEADLINE_S);
+    let armed = unsafe {
+        sys::esp_timer_create(&args, &mut timer) == sys::ESP_OK && sys::esp_timer_start_once(timer, u64::from(left) * 1_000_000) == sys::ESP_OK
+    };
+    if !armed {
+        error!("firmware: no timer for the trial's deadline: restarting unconfirmed");
+        restart_now()
+    }
+    DEADLINE.store(timer, Ordering::Release);
+}
+
+fn disarm_deadline() {
+    let timer = DEADLINE.swap(core::ptr::null_mut(), Ordering::AcqRel);
+    if !timer.is_null() {
+        unsafe {
+            sys::esp_timer_stop(timer);
+            sys::esp_timer_delete(timer);
+        }
     }
 }
 

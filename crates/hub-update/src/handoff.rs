@@ -108,6 +108,40 @@ pub fn idle_exit_after_s(fails: u8) -> u32 {
     let doubled = u64::from(IDLE_EXIT_S) << u32::from(fails.saturating_sub(1).min(16));
     doubled.min(u64::from(IDLE_EXIT_MAX_S)) as u32
 }
+/// An image on trial confirms itself after this much uptime, once healthy.
+pub const CONFIRM_AFTER_S: u32 = 60;
+/// An image that has not confirmed itself by this uptime restarts
+/// unconfirmed: the updater puts the last good release back.
+pub const TRIAL_DEADLINE_S: u32 = 600;
+/// A confirmation that failed is tried again after this long.
+pub const CONFIRM_RETRY_S: u32 = 10;
+
+/// What a running image does about its trial now ([`trial_step`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrialStep {
+    Wait,
+    Confirm,
+    /// Past the deadline and not confirmed.
+    GiveUp,
+}
+
+/// The step at `up_s` of uptime; `failed_s`: when the last confirmation
+/// failed. Only one that succeeded ends the trial: a failed one leaves the
+/// deadline in force.
+pub fn trial_step(up_s: u32, failed_s: Option<u32>, healthy: impl FnOnce() -> bool) -> TrialStep {
+    let due = up_s >= CONFIRM_AFTER_S
+        && failed_s.is_none_or(|t| up_s >= t.saturating_add(CONFIRM_RETRY_S));
+    if up_s >= TRIAL_DEADLINE_S && failed_s.is_some() {
+        TrialStep::GiveUp
+    } else if due && healthy() {
+        TrialStep::Confirm
+    } else if up_s >= TRIAL_DEADLINE_S {
+        TrialStep::GiveUp
+    } else {
+        TrialStep::Wait
+    }
+}
+
 /// The first recovery wait of a hub whose crash loop cannot go to its
 /// updater (broken, or being installed): [`after_crash`].
 pub const RECOVERY_WAIT_S: u32 = 600;
@@ -529,6 +563,25 @@ pub fn hand_over<A: Armed>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_trial_ends_only_by_a_confirmation_that_succeeded() {
+        use super::TrialStep::{Confirm, GiveUp, Wait};
+        use super::trial_step;
+        // Healthy from the start: not before a minute.
+        assert_eq!(trial_step(59, None, || true), Wait);
+        assert_eq!(trial_step(60, None, || true), Confirm);
+        // Never healthy: until the deadline.
+        assert_eq!(trial_step(599, None, || false), Wait);
+        assert_eq!(trial_step(600, None, || false), GiveUp);
+        // Healthy only at the last moment still counts.
+        assert_eq!(trial_step(600, None, || true), Confirm);
+        // A failed confirmation: again after 10 s, and the deadline stays.
+        assert_eq!(trial_step(69, Some(60), || true), Wait);
+        assert_eq!(trial_step(70, Some(60), || true), Confirm);
+        assert_eq!(trial_step(600, Some(60), || true), GiveUp);
+        assert_eq!(trial_step(601, Some(600), || true), GiveUp);
+    }
+
     #[test]
     fn only_resets_by_hand_count_as_quick_resets() {
         use super::{QUICK_RESETS, quick_reset};

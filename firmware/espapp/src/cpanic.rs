@@ -67,7 +67,7 @@ pub const COMMIT: &str = env!("ZRH_GIT_COMMIT");
 /// its ELF.
 pub const RELEASE: bool = cfg!(zrh_release);
 
-const MAGIC: u32 = u32::from_le_bytes(*b"CPN6");
+const MAGIC: u32 = u32::from_le_bytes(*b"CPN7");
 const BOOTS_MAGIC: u32 = u32::from_le_bytes(*b"BTC2");
 /// Frames kept: a Rust panic's abort takes about 12 of them (abort, the
 /// panic machinery, the failed `unwrap`) before the code that panicked.
@@ -87,6 +87,8 @@ struct Record {
     uptime_s: u32,
     /// Unix time, 0: the clock was not set.
     wall: u32,
+    /// The application keeps it in its store ([`report_stored`]).
+    stored: u32,
     core: u32,
     exception: u32,
     pc: u32,
@@ -113,6 +115,7 @@ const EMPTY: Record = Record {
     boot_id: 0,
     uptime_s: 0,
     wall: 0,
+    stored: 0,
     core: 0,
     exception: 0,
     pc: 0,
@@ -236,6 +239,7 @@ unsafe extern "C" fn __wrap_esp_panic_handler(info: *mut PanicInfo) {
         copy_c(&mut r.version, d.version.as_ptr());
         copy_str(&mut r.commit, COMMIT);
         r.release = u32::from(RELEASE);
+        r.stored = 0;
         (r.depth, r.corrupted) = (0, 0);
         r.magic = MAGIC;
         if !f.is_null() {
@@ -313,7 +317,8 @@ pub fn init() {
         let n = (u16::from_le_bytes([msg[8], msg[9]]) as usize).min(msg.len() - 10);
         String::from_utf8_lossy(&msg[10..10 + n]).into_owned()
     });
-    msg[..4].fill(0);
+    // The message stays: a boot that does not start the application (a crash
+    // loop on its way to the updater) leaves it for `take_report`.
     let reason = unsafe { sys::esp_reset_reason() };
     let kind = classify(reason, record.is_some());
     let alloc = unsafe { (&raw const ALLOC_FAIL).read() };
@@ -528,8 +533,44 @@ pub fn firmware_id() -> hub_app::crash::Firmware {
     hub_app::crash::Firmware { version, commit, elf_sha256, release: RELEASE }
 }
 
-/// The previous boot's crash as a report for the application, once
-/// (`Platform::take_crash`).
+/// A crash no application has kept yet, though this boot's reset is no
+/// crash: the updater ran in between and restarted by software into the
+/// image it put back, or the crashed boots never came as far as the store.
+#[cfg(feature = "app")]
+fn unreported() -> Option<Record> {
+    // SAFETY: plain reads of RTC memory written only by the panic handler and `report_stored`.
+    let (r, boots) = unsafe { (*(&raw const RECORD), *(&raw const BOOTS)) };
+    let known = r.magic == MAGIC && boots[0] == BOOTS_MAGIC && r.boot_id != 0 && (r.exception as usize) < KINDS.len();
+    (known && r.stored == 0 && (1..=UNREPORTED_BOOTS).contains(&boots[1].wrapping_sub(r.boot))).then_some(r)
+}
+
+/// An [`unreported`] record is at most this many boots old (else RTC memory
+/// that only looks like one).
+#[cfg(feature = "app")]
+const UNREPORTED_BOOTS: u32 = 1000;
+
+/// The Rust panic message of boot `boot`.
+#[cfg(feature = "app")]
+fn panic_of(boot: u32) -> Option<String> {
+    // SAFETY: as in `init`; the hook writes it only while this boot panics.
+    let msg = unsafe { *(&raw const PANIC_MSG) };
+    (&msg[..4] == PANIC_MAGIC && msg[4..8] == boot.to_le_bytes()).then(|| {
+        let n = (u16::from_le_bytes([msg[8], msg[9]]) as usize).min(msg.len() - 10);
+        String::from_utf8_lossy(&msg[10..10 + n]).into_owned()
+    })
+}
+
+/// The application keeps the report of [`take_report`] (`Platform::crash_stored`).
+#[cfg(feature = "app")]
+pub fn report_stored() {
+    // SAFETY: an aligned word of RTC memory; the panic handler writes it only when this boot ends.
+    unsafe { (&raw mut RECORD.stored).write_volatile(1) };
+}
+
+/// The last crash as a report for the application, once
+/// (`Platform::take_crash`): the previous boot's, or an older one that is
+/// [`unreported`]. Only the first counts for the crash guards
+/// ([`crashed_last_boot`]).
 #[cfg(feature = "app")]
 pub fn take_report() -> Option<hub_app::crash::Report> {
     use hub_app::crash::{AllocFailures, Firmware, Report};
@@ -537,19 +578,24 @@ pub fn take_report() -> Option<hub_app::crash::Report> {
     // Taken also without a crash: the previous boot's lines stay in RAM no longer.
     let log = crate::logs::take_previous();
     let b = BOOT.get()?;
-    if !crashed_last_boot() || TAKEN.swap(true, Ordering::Relaxed) {
+    if TAKEN.swap(true, Ordering::Relaxed) {
         return None;
     }
+    let crashed = crashed_last_boot();
+    let record = if crashed { b.record.as_deref().copied() } else { Some(unreported()?) };
+    // What the previous boot left belongs to the crash only if that boot crashed.
+    let previous = crashed || b.record.is_some();
     let mut rep = Report {
-        reset: b.kind.into(),
-        panic: b.panic.clone(),
-        alloc_failures: (b.alloc[1] > 0).then(|| AllocFailures { count: b.alloc[1], last_size: b.alloc[2], last_caps: b.alloc[3], last_ms: b.alloc[4] }),
-        coredump: crate::coredump::of_last_crash(),
-        log,
+        reset: if crashed { b.kind } else { hub_app::crash::reset_of(record.map_or("", |r| KINDS[r.exception as usize])) }.into(),
+        panic: if previous { b.panic.clone() } else { record.and_then(|r| panic_of(r.boot)) },
+        alloc_failures: (previous && b.alloc[1] > 0)
+            .then(|| AllocFailures { count: b.alloc[1], last_size: b.alloc[2], last_caps: b.alloc[3], last_ms: b.alloc[4] }),
+        coredump: crate::coredump::of_last_crash().filter(|_| previous),
+        log: if previous { log } else { Vec::new() },
         ..Report::default()
     };
     // ESP_RST_PANIC without a record: its reset kind (and core dump) only.
-    if let Some(r) = b.record.as_deref() {
+    if let Some(r) = &record {
         let (_, _, running_sha) = firmware();
         let sha = hex(&r.elf_sha256);
         // A record of this image whose commit was not set: the running one's.

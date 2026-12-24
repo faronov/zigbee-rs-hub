@@ -49,6 +49,16 @@ one it has seen. A report stays until someone clears it
 (`hub/crash/clear`, the web UI's Clear); `hub/crash/ack` (Home Assistant's
 repair issue, the web UI's Seen) marks it seen.
 
+The panic handler's record stays in RTC memory until the application has
+stored it. If a new firmware crashes during its trial and the updater puts
+the last good release back, that release reports the crash (`firmware`
+names the image that crashed), although its own reset was a software one;
+so does a hub that crashed several times before its application started
+(the last crash only, without the log and the failed allocations if other
+boots came in between). A power cut loses the record. Such a late report
+does not count as a crash of the running firmware (`hub/system` `crash`,
+the crash streak).
+
 The clients write the Markdown report a user pastes into an issue
 (firmware, time, reason, backtrace, the log and the commands that decode
 it): the web UI (Copy report) and Home Assistant, from the same fields.

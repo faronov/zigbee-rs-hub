@@ -106,6 +106,16 @@ impl Coredump {
     }
 }
 
+/// The [`Report::reset`] of a crash by its [`Report::kind`], where the
+/// reset that followed it is no longer known.
+pub fn reset_of(kind: &str) -> &'static str {
+    match kind {
+        "interrupt watchdog" => "interrupt_watchdog",
+        "task watchdog" => "task_watchdog",
+        _ => "panic",
+    }
+}
+
 /// What a crashed boot left (see the module docs). Registers are those of
 /// the crashed task at the exception.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

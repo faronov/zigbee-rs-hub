@@ -90,7 +90,7 @@ impl Admin {
         w.finish()
     }
 
-    /// The previous boot's crash from the platform into the host store
+    /// The last crash not kept yet, from the platform into the host store
     /// (at the app's start).
     pub fn load_crash(&mut self, kv: &dyn KvStore) {
         match crash::tidy(kv) {
@@ -102,7 +102,7 @@ impl Admin {
         let now = Some(wall_s()).filter(|t| *t >= clock::VALID_AFTER_UNIX);
         match crash::store(kv, &r, now) {
             Ok(id) => {
-                warn!("crash report {id}: the previous boot crashed ({}, {}: {})", r.firmware.version, r.reset, r.reason);
+                warn!("crash report {id}: a boot crashed ({}, {}: {})", r.firmware.version, r.reset, r.reason);
                 if let Some(p) = &self.platform {
                     p.crash_stored();
                 }

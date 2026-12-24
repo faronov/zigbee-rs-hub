@@ -138,8 +138,9 @@ pub trait Platform: Send + Sync {
         Vec::new()
     }
 
-    /// The previous boot's crash, handed over once at the app's start (the
-    /// app keeps it in the host store, `hub/crash`).
+    /// The previous boot's crash, or an older one no app kept yet (the
+    /// updater ran in between), handed over once at the app's start (the app
+    /// keeps it in the host store, `hub/crash`).
     fn take_crash(&self) -> Option<crate::crash::Report> {
         None
     }
