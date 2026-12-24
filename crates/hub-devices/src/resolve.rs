@@ -3,13 +3,13 @@
 //! entity key, apply the generic knobs, and produce one resolved entity
 //! set with stable endpoints.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::expr::{ExprCtx, ExprEnv, Value};
 use crate::fingerprint::Fingerprint;
 use crate::intern::Sym;
 use crate::model::*;
+use crate::vecmap::VecMap;
 use crate::zcl::{PROFILE_GP, cluster as cl};
 
 /// Features this engine build implements (8.5 `requires`).
@@ -697,7 +697,7 @@ fn apply_patch(e: &mut EntityDef, p: &EntityPatch) {
 }
 
 /// The merged entities by endpoint and key.
-type Merged = BTreeMap<(u8, String), Box<ResolvedEntity>>;
+type Merged = VecMap<(u8, String), Box<ResolvedEntity>>;
 
 /// Adds an entity, or replaces the one of its endpoint and key; `order`:
 /// the keys as first added.
@@ -842,10 +842,8 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
     let disable = layers.iter().any(|(d, _)| d.generic.disable);
     // The topmost layer's `x-configure`: the generic configure asked for.
     res.generic_configure = layers.iter().rev().find_map(|(d, _)| d.generic_configure());
-    // Boxed values: the Xtensa LLVM backend (Rust 1.90.0.0) fails
-    // instruction selection ("Cannot select: Constant<5376>") on the btree
-    // node code of this map with ~488-byte values inline.
-    let mut merged: Merged = BTreeMap::new();
+    // Boxed values: inserts and removals move the entries after them.
+    let mut merged: Merged = VecMap::new();
     let mut order: Vec<(u8, String)> = Vec::new();
     for mut e in (input.generic)(power) {
         let device_level = matches!(e.value.binding, Binding::DeviceField(_));
@@ -982,8 +980,10 @@ pub fn resolve(input: &ResolveInput<'_>) -> Resolution {
             }
         }
     }
-    let ep_names: BTreeMap<u8, String> =
-        crate::vecmap::btree_map(layers.iter().flat_map(|(d, _)| d.endpoints.clone()));
+    let ep_names: VecMap<u8, String> = layers
+        .iter()
+        .flat_map(|(d, _)| d.endpoints.clone())
+        .collect();
     let mut entities: Vec<ResolvedEntity> = order
         .into_iter()
         .filter_map(|k| merged.remove(&k).map(|b| *b))

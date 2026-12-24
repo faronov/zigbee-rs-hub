@@ -148,7 +148,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             .map(|(k, _)| *k)
             .collect();
         for t in late {
-            if let Some(tk) = self.tickets.remove(&t) {
+            if let Some(tk) = self.take_ticket(t) {
                 self.clear_pending_state(&tk);
                 self.emit(HubEvent::CommandResult {
                     ticket: t,

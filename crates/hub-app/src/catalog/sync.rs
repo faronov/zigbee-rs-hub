@@ -28,7 +28,6 @@
 //! ([`RETRY_MIN_MS`] doubling up to [`RETRY_MAX_MS`]; a shard that
 //! failed at most hourly).
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -38,6 +37,7 @@ use hub_devices::device::Millis;
 use hub_devices::hub::Hub;
 use hub_devices::transport::ZigbeeTransport;
 use hub_update::fetch::Fetch;
+use hub_vecmap::VecMap;
 use log::{info, warn};
 use serde_json::Value as J;
 use sha2::{Digest, Sha256};
@@ -202,7 +202,7 @@ pub struct Sync {
     /// it gets it at once (only what matched the devices then was kept).
     /// Only shards whose download was attempted: not when a run plans
     /// them, nor those a run that stopped or went offline had left.
-    tried: BTreeMap<u8, Millis>,
+    tried: VecMap<u8, Millis>,
     /// The shards a run that went offline on a shard (or was stopped) had
     /// left, a bit each: not fetched automatically until `held_until`
     /// ([`SHARD_RETRY_MS`] later), so that they do not cost a run (and a
@@ -236,7 +236,7 @@ impl Sync {
             kicked: None,
             failures: 0,
             last_error: None,
-            tried: BTreeMap::new(),
+            tried: VecMap::new(),
             held: [0; 4],
             held_until: 0,
             released: Vec::new(),

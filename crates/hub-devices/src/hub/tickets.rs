@@ -13,7 +13,7 @@ pub(crate) struct Ticket {
 }
 
 /// Whether a command still waits for DP `dp` of device `id`.
-pub(crate) fn tuya_awaited(tickets: &BTreeMap<u64, Ticket>, id: &str, dp: u8) -> bool {
+pub(crate) fn tuya_awaited(tickets: &crate::vecmap::VecMap<u64, Ticket>, id: &str, dp: u8) -> bool {
     tickets
         .values()
         .any(|t| t.tuya_dps.iter().any(|(d, p)| d == id && *p == dp))
@@ -25,6 +25,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.next_ticket += 1;
         self.tickets.insert(t, Ticket::default());
         t
+    }
+
+    /// Removes a ticket; the last one takes the map's room with it.
+    pub(super) fn take_ticket(&mut self, t: u64) -> Option<Ticket> {
+        let tk = self.tickets.remove(&t);
+        if self.tickets.is_empty() {
+            self.tickets.shrink_to_fit();
+        }
+        tk
     }
 
     pub(crate) fn ticket_add(
@@ -56,7 +65,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             tk.error = err;
         }
         if tk.remaining == 0 && tk.tuya_dps.is_empty() {
-            let tk = self.tickets.remove(&t).unwrap();
+            let tk = self.take_ticket(t).unwrap();
             self.finish_ticket(t, tk, now);
         }
     }
@@ -123,7 +132,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             })
             .collect();
         for t in done {
-            if let Some(mut tk) = self.tickets.remove(&t) {
+            if let Some(mut tk) = self.take_ticket(t) {
                 tk.optimistic.clear();
                 self.finish_ticket(t, tk, now);
             }

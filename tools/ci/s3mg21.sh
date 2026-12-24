@@ -14,7 +14,7 @@ step_s32c1i_flag() {
 # the MQTT bridge on its own client (no esp-mqtt, no TLS), the hubdata store, PSRAM.
 s3mg21_symbols() {  # ELF, image name
   syms=$("$nm" -C "$1")
-  for s in mbedtls_ssl_handshake _dtoa_r _strtod_l mbedtls_sha512_ mbedtls_gcm_ esp_aes_gcm_ \
+  for s in mbedtls_ssl_handshake _dtoa_r _strtod_l mbedtls_sha512_ mbedtls_gcm_ esp_aes_gcm_ mbedtls_aria_ \
            esp_mqtt_client_init 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::' 'hub_znp::' \
            'zrh_gateway::ncp::' 'zrh_gateway::files::' 'zrh_gateway::bsl::' 'zrh_gateway::tiflash::' 'zrh_gateway::eth::'; do
     if grep -q "$s" <<<"$syms"; then echo "$s linked into $2"; exit 1; fi

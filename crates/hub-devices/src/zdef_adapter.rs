@@ -647,7 +647,7 @@ fn identity(d: &mut Definition, zd: &mut z::Definition, keep: bool) {
     // being run without it.
     d.requires = zd.requires.iter().map(|f| feature_name(*f)).collect();
     d.priority = zd.priority.unwrap_or(0) as i32;
-    d.endpoints = crate::vecmap::btree_map(take(&mut zd.endpoints, keep));
+    d.endpoints = take(&mut zd.endpoints, keep).into_iter().collect();
 }
 
 /// The device fields, generic knobs, configure ops, rules and flags of

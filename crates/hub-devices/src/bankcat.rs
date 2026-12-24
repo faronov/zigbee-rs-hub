@@ -11,8 +11,6 @@
 //! [`StoreCatalog`] combines both; resolution sees one catalog (9.5: "catalog
 //! bank = fetched cache").
 
-#[cfg(feature = "bank")]
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::Value as J;
@@ -350,7 +348,7 @@ impl BankCatalog {
 
     /// Index entries of a fingerprint, unique by location.
     pub fn locations(&self, fp: &Fingerprint) -> Vec<BankLocation> {
-        let mut seen = BTreeSet::new();
+        let mut seen = crate::vecmap::VecSet::new();
         for h in fingerprint_keys(fp) {
             for e in self.bank.lookup(h) {
                 seen.insert((e.block, e.slot));

@@ -959,6 +959,7 @@ name = "hub-ezsp"
 version = "0.1.0"
 dependencies = [
  "hub-coord",
+ "hub-vecmap",
  "log",
 ]
 

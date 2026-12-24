@@ -6,7 +6,7 @@ mod backup;
 mod jobs;
 mod requests;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
 use std::thread;
@@ -24,6 +24,7 @@ use hub_coord::{
     NetChange, NetState, NetworkIdentity, NetworkOwnership, NetworkParams, Progress, Reply,
     Request, RequestId, RestoreStarts, Route, SessionEvent, SessionState, TablesRead, Terminal,
 };
+use hub_vecmap::VecMap;
 use log::{debug, info, warn};
 
 use super::admin::{Answer, Job, Op, Slot};
@@ -410,7 +411,7 @@ struct Worker<T: Transport, C: Clock> {
     version: Option<EzspVersion>,
     info: Option<Arc<NcpInfo>>,
     caps: Option<Arc<hub_coord::Capabilities>>,
-    config: BTreeMap<u8, u16>,
+    config: VecMap<u8, u16>,
     max_payload: Option<u8>,
     eui64: Eui64,
     net: NetState,
@@ -466,7 +467,7 @@ struct Worker<T: Transport, C: Clock> {
     failed_starts: u32,
     /// Capacities fitted to the NCP's memory, kept for the boot's later
     /// sessions (by configuration ID).
-    fits: BTreeMap<u8, Fit>,
+    fits: VecMap<u8, Fit>,
     report_at: u64,
     // NCP health watchdog.
     wd: Option<Watchdog>,
@@ -565,7 +566,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             version: None,
             info: None,
             caps: None,
-            config: BTreeMap::new(),
+            config: VecMap::new(),
             max_payload: None,
             eui64: Eui64::default(),
             net: NetState::None,
@@ -600,7 +601,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             times: SessionTimes::default(),
             start: None,
             failed_starts: 0,
-            fits: BTreeMap::new(),
+            fits: VecMap::new(),
             report_at: 0,
             wd,
             wd_seen: (0, 0),
