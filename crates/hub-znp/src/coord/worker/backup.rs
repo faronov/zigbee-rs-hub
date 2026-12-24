@@ -263,12 +263,18 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 return;
             }
         };
-        // The reads first; then the network the restore was decided on (or
-        // the blank one its leave left), before the NV is written.
+        // Every read first (the cleared items' lengths too); then the
+        // network the restore was decided on (or the blank one its leave
+        // left); then only writes, stopped by a reconnect.
+        let lens = match self.clear_nv_lengths() {
+            Ok(l) => l,
+            Err(e) => return slot.answer(Answer::Restore(Err(host_error(&e)))),
+        };
         if let Err(e) = self.expected(expect) {
             slot.answer(Answer::Restore(Err(e)));
             return;
         }
+        let link = self.link_seen_now();
         let mut report = RestoreReport {
             nwk_fc_start: start,
             ..RestoreReport::default()
@@ -284,7 +290,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             plan.devices.len()
         );
         self.end_session();
-        match self.restore_write(&plan, o, &mut report, at) {
+        match self.restore_write(&plan, o, &mut report, at, (lens, link)) {
             Ok(()) => {
                 self.left_fc = None;
                 self.pending = Some(Pending::Restore(
@@ -315,8 +321,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         o: RestoreOptions,
         report: &mut RestoreReport,
         at: Relink,
+        (lens, link): ([(u16, u16); 5], Option<u32>),
     ) -> Result<(), HostError> {
-        self.clear_nv()?;
+        self.clear_nv_known(lens, link)?;
         self.raw_reset()?;
         self.same_link(at)?;
         // A temporary network with random parameters on the backup's

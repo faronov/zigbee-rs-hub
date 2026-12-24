@@ -342,9 +342,10 @@ pub(super) fn note_name(n: u8) -> &'static str {
 /// only that one: the backend's report of what its mutation made
 /// ([`Made`]: the session, the coordinator's IEEE, the network up with its
 /// identity). A radio that runs another network, is another radio or is in
-/// another session by then (a reconnect, a swap) is not bound to the records
-/// (they decide on it as usual), and the job answers `in_doubt`; so is a
-/// result without that report. Fails when the ownership could not be saved
+/// another session by then (a reconnect, a swap) is not bound to the records,
+/// nor later through the tag `forming` left (they hold until the operator
+/// decides), and the job answers `in_doubt`; so is a result without that
+/// report. Fails when the ownership could not be saved
 /// (the next session would not bring it up as the hub's).
 pub(super) fn replace<T>(net: &dyn NetworkAdmin, records: &dyn Records, f: impl FnOnce() -> Result<(T, Option<Made>), ApiError>) -> Result<T, ApiError> {
     records.replacing();
@@ -355,7 +356,13 @@ pub(super) fn replace<T>(net: &dyn NetworkAdmin, records: &dyn Records, f: impl 
         let st = net.status()?;
         (made.network.state == NetState::Up && made.is(g, &st) && net.admin_generation() == g).then_some((st.ownership, st.epoch?))
     });
-    let saved = records.replaced(now.as_ref().map(|(o, e)| (o, *e)));
+    let saved = match (&r, &now) {
+        (Ok(_), None) => {
+            records.replaced_in_doubt();
+            Ok(())
+        }
+        _ => records.replaced(now.as_ref().map(|(o, e)| (o, *e))),
+    };
     let (v, _) = r?;
     if now.is_none() {
         return Err(ApiError::new(

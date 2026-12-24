@@ -380,5 +380,23 @@ mod tests {
         assert_eq!(r.unwrap_err().code, "in_doubt", "no report of what was made");
         replace(&Gen(st(0x11, 0xA1)), &records, || Ok(((), Some(made)))).unwrap();
         assert_eq!(records.registry(), RegistryState::Owned);
+
+        // As a restore runs: the tag `forming` leaves (X's extended PAN ID
+        // only), B with X's identity but another coordinator reported
+        // meanwhile (a reconnect), then again: B's session never opens.
+        let records = NcpNvRecords::open(hub_coord::BackendKind::Znp, Store::volatile());
+        // B's session 7 (the backend's traffic word), as a reconnect starts it.
+        records.traffic().store(hub_coord::worker::traffic_closed(7), std::sync::atomic::Ordering::SeqCst);
+        let b = st(0x11, 0xB2);
+        let r = replace(&Gen(b.clone()), &records, || {
+            records.forming(Some([0x11; 8]));
+            records.observe(Some((&b.ownership, 7)));
+            Ok(((), Some(made)))
+        });
+        assert_eq!(r.unwrap_err().code, "in_doubt");
+        assert!(!records.verified(), "B's traffic opened");
+        records.traffic().store(hub_coord::worker::traffic_closed(8), std::sync::atomic::Ordering::SeqCst);
+        records.observe(Some((&b.ownership, 8)));
+        assert!(!records.verified(), "B's next session opened");
     }
 }

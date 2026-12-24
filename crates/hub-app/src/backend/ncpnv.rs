@@ -714,6 +714,13 @@ impl Records for NcpNvRecords {
         }
     }
 
+    fn replaced_in_doubt(&self) {
+        let mut st = self.state();
+        st.replacing = false;
+        st.hold = true;
+        self.close_traffic();
+    }
+
     fn tx_power_set(&self, dbm: i8) {
         let key = self.tx_power_key();
         if let Err(e) = self.store().kv_put(&key, dbm.to_string().as_bytes()) {

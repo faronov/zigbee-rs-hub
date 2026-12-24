@@ -2141,6 +2141,41 @@ fn a_request_that_timed_out_unsent_is_never_sent() {
     sim.stop();
 }
 
+/// The network read after a bound formation's confirmation is bound to
+/// that session too: a restart while it is out (a reconnect, maybe another
+/// radio) publishes nothing as formed; the formation is in doubt.
+#[test]
+fn a_formations_network_read_is_bound_to_its_session() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    let generation = hub.session_generation().unwrap();
+    let reads = |sim: &SimNcp| sim.state().requests.iter().filter(|(id, _)| *id == ids::NWK_GET_INFO).count();
+    let before = reads(&sim);
+    // A reboot that keeps the cookie: an unbound read would be sent again.
+    sim.with(|s| {
+        s.same_cookie_reboots = true;
+        s.hold = Some(ids::NWK_GET_INFO);
+    });
+    let h = hub.clone();
+    let req = FormRequest { channel_mask: 1 << 15, ..FormRequest::default() };
+    let forming = std::thread::spawn(move || h.form_in(req, Some(generation)));
+    let t = std::time::Instant::now();
+    while reads(&sim) == before || !sim.state().requests.iter().any(|(id, _)| *id == ids::NWK_FORM) {
+        assert!(t.elapsed() < T, "no network read after the formation");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    sim.reboot();
+    while hub.session_generation().is_none_or(|g| g == generation) {
+        assert!(t.elapsed() < 2 * T, "no new session");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    sim.with(|s| s.hold = None);
+    let r = forming.join().unwrap();
+    assert!(r.is_err(), "published from another session: {r:?}");
+    hub.shutdown();
+    sim.stop();
+}
+
 /// A bound formation the NCP already received is not "never sent" after a
 /// same-cookie reboot: its outcome is unknown, and the store keeps the
 /// network being formed (unconfirmed) instead of going back.

@@ -2809,7 +2809,20 @@ fn ezsp_backup_restores_onto_a_new_dongle() {
 #[cfg(feature = "znp")]
 #[test]
 fn znp_a_restore_admitted_on_a_blank_stick_refuses_a_network_that_came_up() {
-    use hub_znp::command::{Callback, id};
+    znp_restore_refuses_a_network_that_came_up_at(hub_znp::command::id::SYS_NV_LENGTH);
+}
+
+/// The same while the job reads the lengths of the NV items it clears
+/// (`SYS_OSAL_NV_LENGTH`): all read before the network is compared.
+#[cfg(feature = "znp")]
+#[test]
+fn znp_a_restore_reads_the_cleared_items_lengths_before_the_network() {
+    znp_restore_refuses_a_network_that_came_up_at(hub_znp::command::id::SYS_OSAL_NV_LENGTH);
+}
+
+#[cfg(feature = "znp")]
+fn znp_restore_refuses_a_network_that_came_up_at(read: u8) {
+    use hub_znp::command::Callback;
     let src = Rig::znp(znp_sim(true, 0xDD), Store::volatile());
     let (sid, rx) = session(&src.app);
     wait("owned", || info(&src.app, sid, &rx)["ownership"] == "owned");
@@ -2823,7 +2836,7 @@ fn znp_a_restore_admitted_on_a_blank_stick_refuses_a_network_that_came_up() {
     let cleared = |sim: &hub_znp::sim::Sim| sim.ncp(|n| n.requests().iter().filter(|r| **r == (0x01, 0x12)).count());
     let before = cleared(&sim);
     sim.ncp(|n| {
-        n.callbacks_before_answer_to((0x01, id::SYS_NV_LENGTH), vec![Callback::StateChange { state: hub_znp::types::dev_state::ZB_COORD }])
+        n.callbacks_before_answer_to((0x01, read), vec![Callback::StateChange { state: hub_znp::types::dev_state::ZB_COORD }])
     });
     let r = call(&rig.app, sid, &rx, 2, json!({"type": "network/restore", "backup": backup}));
     assert_eq!(r["error"]["code"], "network_changed", "{r}");

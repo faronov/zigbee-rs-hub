@@ -1603,7 +1603,10 @@ impl Hub {
             }
             return Err(Error::Other(format!("formation failed: state {} zb_status 0x{:02X}", ev.state, ev.zb_status)));
         }
-        let nwk = self.get_network_info(CallOpts::default())?;
+        // Read and published in the formation's session: after a restart
+        // (a reconnect, maybe another radio) nothing of it is the formation's.
+        let nwk = self.get_network_info(CallOpts { session, ..CallOpts::default() })?;
+        self.same_session(session)?;
         record.channel = nwk.channel;
         self.formed(record);
         warn!("hub: formed PAN 0x{:04X} on channel {}", pan_id, nwk.channel);
