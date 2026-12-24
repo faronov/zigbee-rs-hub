@@ -1104,13 +1104,15 @@ GPD не опрашиваются; доступность только пасс�
 у выключателей доступности нет.
 
 ### 13.7 Ввод в эксплуатацию (WebSocket)
-<!-- source: #137-commissioning-ux-websocket sha256:9191907df451 -->
+<!-- source: #137-commissioning-ux-websocket sha256:c25d059617b3 -->
 
 `gp/commissioning/open` (до 600 с, с прокси, выход после первого
 сопряжения), `gp/commissioning/close`, `gp/commissioning/status`, события
 `gp/commissioning`, `gp/pending`, `gp/commissioned`, `gp/failed`;
 `gp/devices/list|remove`, `gp/config`. Ключ GPD API не возвращает, и хаб его
-не хранит (13.8).
+не хранит (13.8). Пока настройки sink не записаны через API, `gp/config/get`
+показывает те, с которыми стартует NCP: уровень 0x00, режим 1 (производная
+группа каждого GPD); `group` — группа, которую передаёт запись режима 2.
 
 ### 13.8 Привязки GP (D23)
 <!-- source: #138-gp-bindings-d23 sha256:e2c4718aada7 -->
@@ -1460,7 +1462,7 @@ Zigbee OTA-сервер хаба (кластер 0x0019); поведение —
 `block_data`, `upload/*`, `store/format`, `devices/*`, `start`, `abort`.
 
 ### 14.12 Прошивка хаба и его NCP
-<!-- source: #1412-firmware-of-the-hub-and-of-its-ncp sha256:5735293c4b53 -->
+<!-- source: #1412-firmware-of-the-hub-and-of-its-ncp sha256:e1c50472c4de -->
 
 Функции обслуживания `firmware` (сам хаб: через программу обновления
 safeboot или второй слот) и `ncp_update` (его NCP); одно обновление за
@@ -1469,6 +1471,10 @@ safeboot или второй слот) и `ncp_update` (его NCP); одно о
 программу обновления подписанного релиза,
 [safeboot.md](safeboot.ru.md#обновление-updater)),
 `ncp/update/begin|chunk|end|abort|start|restore`, `ncp/backend/set`.
+Перед перепрошивкой через загрузчик (ESP32-H2, EFR32MG24) хаб предупреждает
+NCP zigbee-rs о перезапуске (`SYS_RESET`, ожидание не дольше 1 с), чтобы тот
+записал отложенные счётчики, в том числе выключателей Green Power; если NCP не
+отвечает, следует жёсткий сброс.
 Подписи и утверждения релизов — [release-signing.md](release-signing.ru.md).
 Радио CC13x4/CC26x4 (CC2674P10 донгла SONOFF Dongle-MP10): `ncp/update/status`
 сообщает `family: "cc26x4"` (на платах с CC2652 — `"cc26x2"`); образ — файл

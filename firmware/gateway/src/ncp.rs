@@ -798,6 +798,7 @@ fn job(image: &J, o: StartOpts) -> Result<String, String> {
         }
     }
     let mut region = files::radio().ok_or("no radio area in the files region")?;
+    crate::hub::announce_reset();
     let lease = uart::lease().map_err(|u| format!("the MG24 UART is in use ({u:?})"))?;
     let from = running();
     let maintenance = info.kind() == ImageKind::Maintenance;

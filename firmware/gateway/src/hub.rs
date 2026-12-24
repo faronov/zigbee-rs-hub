@@ -446,6 +446,17 @@ pub fn ncp_hold() -> Option<&'static str> {
     None
 }
 
+/// Tells a zigbee-rs NCP that the update resets it next
+/// ([`Hub::announce_reset`]); EmberZNet needs no notice.
+pub fn announce_reset() {
+    #[cfg(feature = "zrhp")]
+    if let Some(h) = ZRHP.get()
+        && !h.announce_reset(hub_ncp::lifecycle::ANNOUNCE_WAIT)
+    {
+        warn!("ncp: the NCP did not take the announced restart: a hard reset");
+    }
+}
+
 /// The NCP that never answered since the start (left in its ROM loader by
 /// an interrupted flash, a crashed firmware) is reset once, when nothing
 /// came within `wait` (ZRHP only; in EZSP builds the boot's detection

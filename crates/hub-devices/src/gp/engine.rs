@@ -101,7 +101,8 @@ impl Default for GpWindow {
     }
 }
 
-/// Sink configuration last written with `GP_SINK_CONFIG` (`gp/config`).
+/// Sink configuration last written with `GP_SINK_CONFIG` (`gp/config`), else
+/// the one the NCP starts with: the hub writes none by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GpSinkSettings {
     /// `gpsSecurityLevel`.
@@ -116,7 +117,8 @@ impl Default for GpSinkSettings {
     fn default() -> Self {
         Self {
             security_level: 0,
-            communication_mode: 2,
+            // Derived groupcast.
+            communication_mode: 1,
             from_api: false,
         }
     }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zigbee_zrhp::codec::Rest;
 use zigbee_zrhp::msg::data::{ApsDataRequest, ApsDst};
@@ -206,6 +206,28 @@ fn a_failed_resume_is_not_taken_for_done_at_the_next_resync() {
     assert!(hub.wait_status(T, |s| s.resumes > resumes));
     assert_eq!(sim.state().endpoints, vec![1], "endpoint replayed at the next session");
     hub.shutdown();
+    sim.stop();
+}
+
+/// An update tells the NCP before it takes the reset line, and does not wait
+/// for one that hangs or has no session.
+#[test]
+fn a_reset_is_announced_and_an_ncp_that_hangs_holds_nothing_up() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    let boots = sim.state().boots;
+    assert!(hub.announce_reset(T));
+    assert_eq!(sim.state().boots, boots + 1, "restarted by itself before the lines are taken");
+    assert!(hub.wait_status(T, |s| s.resumes > 1));
+    sim.with(|s| s.stall = Some(ids::SYS_RESET));
+    let t = Instant::now();
+    assert!(!hub.announce_reset(Duration::from_millis(200)));
+    assert!(t.elapsed() < T / 2);
+    assert_eq!(sim.state().boots, boots + 1);
+    hub.shutdown();
+    let t = Instant::now();
+    assert!(!hub.announce_reset(T));
+    assert!(t.elapsed() < Duration::from_millis(500));
     sim.stop();
 }
 
