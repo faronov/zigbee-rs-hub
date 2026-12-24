@@ -93,6 +93,13 @@ impl Admin {
         self.board.lock().unwrap().running()
     }
 
+    /// Whether a job that replaces the network or changes its channel runs:
+    /// what devices do meanwhile is not their own doing.
+    pub fn network_changing(&self) -> bool {
+        let jobs = ["channel change", "restore", "import", "network reset", "form", "network adopt"];
+        self.board.lock().unwrap().kinds().any(|k| jobs.contains(&k))
+    }
+
     /// Scan progress from the coordinator: `done` of `total` channels.
     #[inline(never)]
     pub fn scan_progress(&self, done: u8, total: u8) {

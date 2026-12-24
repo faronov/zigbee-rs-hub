@@ -667,6 +667,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         ieee: u64,
         nwk: Option<u16>,
     ) -> Result<Terminal, HostError> {
+        // Behind its new join under another address: not that one.
+        let now = self.nwk_cache.iter().find(|(i, _)| *i == ieee);
+        if now.is_some_and(|(_, n)| nwk.is_some_and(|x| x != *n)) {
+            return Ok(Terminal::Done(Reply::None));
+        }
         self.nwk_cache.retain(|(i, _)| *i != ieee);
         let parent = self
             .parents

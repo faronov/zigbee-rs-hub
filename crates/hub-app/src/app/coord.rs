@@ -72,10 +72,12 @@ impl Runner {
                 warn!("app: {kind:?} of {ieee:016x} (0x{nwk:04X}) denied, joining {}", if self.permit_left == 0 { "closed" } else { "open" });
                 self.engine.on_join_denied(ieee, nwk, kind, self.permit_left == 0, now);
             }
-            // The device stays (unavailable with the reason `left` until it
+            // A device that said it leaves for good is removed, what the
+            // user typed about it kept until it joins again
+            // (`left_for_good`).
+            // Any other stays: unavailable with the reason `left` until it
             // is heard again, unless it said it rejoins or only aged out of
-            // the NCP's child table); removal stays the operator's
-            // (`devices/remove`).
+            // the NCP's child table.
             CoordEvent::DeviceLeft { ieee, nwk, rejoin, aged_out } => {
                 info!("app: device {ieee:016x} (0x{nwk:04X}) {}, rejoin {rejoin:?}", if aged_out { "aged out" } else { "left" });
                 let removed = self.removed.contains(ieee);
@@ -86,7 +88,12 @@ impl Runner {
                 if let Some(who) = who {
                     self.admin.health.lock().unwrap().left(who, rejoin, aged_out);
                 }
-                self.engine.on_leave(ieee, nwk, rejoin, removed, aged_out, now);
+                if !aged_out && self.left_for_good(ieee, nwk, rejoin, now) {
+                    self.device_gone(&hub_devices::hub::zigbee_id(ieee), now);
+                    self.ncp_imported.remove(&ieee);
+                } else {
+                    self.engine.on_leave(ieee, nwk, rejoin, removed, aged_out, now);
+                }
             }
             CoordEvent::ChildPoll { ieee, nwk, frame_pending } => self.engine.on_child_poll(ieee, nwk, frame_pending, now),
             CoordEvent::RouteRecord { src, relays } => {
@@ -298,8 +305,8 @@ impl Runner {
             if self.engine.devices().any(|x| x.ieee() == Some(d.ieee)) {
                 continue;
             }
-            // Removed by the operator: back only when it joins.
-            if self.removed.contains(d.ieee) {
+            // Removed by the operator, or left: back only when it joins.
+            if self.removed.contains(d.ieee) || self.registry.is_departed(&hub_devices::hub::zigbee_id(d.ieee)) {
                 removed += 1;
                 continue;
             }

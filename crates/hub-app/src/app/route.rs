@@ -245,7 +245,8 @@ impl Runner {
 
     /// `devices/remove` of a device the engine lacks whose record is stored
     /// but not loaded (it could not be read or decoded, the engine holds
-    /// its limit): `not_found` saying so; with `force` its stored record
+    /// its limit): `not_found` saying so; with `force`, or if the device
+    /// left by itself (what is kept of it goes), its stored record
     /// and last values are deleted, and it is not imported from the NCP
     /// again unless it is paired again.
     #[inline(never)]
@@ -255,8 +256,9 @@ impl Runner {
         if v["cancel"] == true || self.engine.device(device).is_some() {
             return None;
         }
-        let why = self.registry.unloaded_device(device)?;
-        let r = if v["force"] != true {
+        let left = self.registry.is_departed(device);
+        let why = if left { "" } else { self.registry.unloaded_device(device)? };
+        let r = if v["force"] != true && !left {
             Err(hub_devices::hub::ApiError::new("not_found", format!("{device} is stored but not loaded ({why}); force deletes its stored record, and the device is asked to leave when it is heard")))
         } else {
             self.registry.forget(&*self.records, device).map_err(|e| hub_devices::hub::ApiError::new("failed", e)).map(|()| {

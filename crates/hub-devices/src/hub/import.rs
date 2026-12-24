@@ -296,9 +296,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             return Ok(action);
         }
         let mut s = snapshot(d, mode);
-        if let Some(old) = self.devices.get(&id) {
-            // The user's settings of a device imported before stay.
-            let mine = DeviceSnapshot::of(old);
+        // The user's settings of a device imported before, or that left,
+        // stay.
+        let mine = self.devices.get(&id).map(DeviceSnapshot::of);
+        if mine.is_none() {
+            self.made.push(d.ieee);
+        }
+        if let Some(mine) = mine.or_else(|| self.kept.as_ref()?(&id)) {
             s.user_name = mine.user_name.or(s.user_name);
             s.disabled = mine.disabled;
             s.pinned = mine.pinned;

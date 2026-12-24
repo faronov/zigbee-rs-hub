@@ -10311,6 +10311,10 @@
        "id": {
         "type": "string",
         "description": "Device ID: `zb:<IEEE, 16 hex digits>`, `gp:<GPD source ID, 8 hex digits>` or `grp:<group, 4 hex digits>`"
+       },
+       "reason": {
+        "type": "string",
+        "description": "API 1.17, only when nobody asked for it: `left` (it left the network by itself; it has its name and settings again if it joins again); an open set"
        }
       },
       "required": [

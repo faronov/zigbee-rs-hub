@@ -807,7 +807,8 @@ admin job threads ─► NetworkAdmin (blocking allowed)
   (`Request::RemoveDevice`; ZRHP: `NWK_REMOVE_DEVICE`, which
   the zigbee-rs NCP answers `UNSUPPORTED_COMMAND`, then `TBL_INVALIDATE`
   of its `DEVICE` entry, spec 8.3 I5, and the host store's device record;
-  EZSP: below) and the app remembers its IEEE in the network record
+  EZSP: below; nothing when the device has joined again under another
+  address by then) and the app remembers its IEEE in the network record
   `removed` (format byte 1, then IEEE addresses, the newest 64; written
   at once). The import skips a remembered device the inventory still
   lists (a child entry until it ages out, a router neighbor that ignored
@@ -1064,11 +1065,13 @@ zrhp = ["dep:hub-ncp"]
   (`restore_check`), then the NCP's stored network is left and the records
   are tagged with the backup's extended PAN ID before the backend restores
   it; it needs `force` over a stored network and over records of another
-  network (`Records::may_restore`). A `DeviceLeft` keeps the device (EZSP does not say
-  whether it rejoins): the engine marks it unavailable with
-  `unavailable_reason: "left"` (`device_updated`, its entities' states)
-  until its next frame or rejoin; removal stays the operator's
-  (`devices/remove`). ZRHP reports no leaves.
+  network (`Records::may_restore`). A `DeviceLeft` with `rejoin: Some(false)`
+  (the device's own Leave: ZRHP, ZNP) removes the device, what the user
+  typed about it kept until it joins again (`hub_app::registry`,
+  [device-support.md, 4.6](device-support.md#46-availability)); with
+  `None` (EZSP, a parent's report) it keeps the device: the engine marks it
+  unavailable with `unavailable_reason: "left"` (`device_updated`, its
+  entities' states) until its next frame or rejoin.
 - **Tests.** `hub-app` `tests_backends` runs one suite on both simulated
   NCPs: join → interview → command → report, groups, permit join,
   `network/form` then `network/reset`, and on EZSP the `NcpNv` decision

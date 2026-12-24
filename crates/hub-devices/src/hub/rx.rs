@@ -68,12 +68,10 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// `EVT_APS_DATA_INDICATION`.
     pub fn on_aps_indication(&mut self, ind: ApsIndication, now: Millis) {
         self.rx_n = self.rx_n.wrapping_add(1);
-        let id = match ind
-            .src_ieee
-            .map(zigbee_id)
-            .filter(|i| self.devices.contains_key(i))
-        {
-            Some(i) => Some(i),
+        // Named by its IEEE it is that device or none of the hub's: its
+        // short address may be another's by now.
+        let id = match ind.src_ieee.filter(|i| *i != 0) {
+            Some(i) => Some(zigbee_id(i)).filter(|i| self.devices.contains_key(i)),
             None => self.id_by_nwk(ind.src_nwk),
         };
         if ind.profile == 0 && ind.cluster == zdo::cluster::DEVICE_ANNCE {
@@ -131,11 +129,15 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// A hint, rate-limited by the NCP: the queue still waits for frames
     /// when no report comes.
     pub fn on_child_poll(&mut self, ieee: Option<u64>, nwk: u16, frame_pending: bool, now: Millis) {
-        let by_ieee = ieee.map(zigbee_id).filter(|i| self.devices.contains_key(i));
-        let Some(id) = by_ieee.clone().or_else(|| self.id_by_nwk(nwk)) else {
+        let ieee = ieee.filter(|i| *i != 0);
+        let id = match ieee {
+            Some(i) => Some(zigbee_id(i)).filter(|i| self.devices.contains_key(i)),
+            None => self.id_by_nwk(nwk),
+        };
+        let Some(id) = id else {
             return;
         };
-        if by_ieee.is_some()
+        if ieee.is_some()
             && self
                 .devices
                 .get(&id)

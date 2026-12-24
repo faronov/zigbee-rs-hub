@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use super::import::{PLUG, SENSOR, imported, plug, sensor};
 use super::*;
 use crate::api::{ApiServer, Frame};
-use crate::device::InterviewStep;
+use crate::device::{Device, DeviceKind, InterviewStep};
 use crate::fingerprint::EndpointFp;
 use crate::hub::import::*;
 use crate::hub::{device_of_uid, zigbee_id};
@@ -777,6 +777,59 @@ fn touched_devices_are_known_before_they_are_told() {
     let touched: Vec<String> = n.hub.take_touched().into_iter().collect();
     assert_eq!(touched, [id(2)], "made and gone, nobody is told");
     n.finish();
+}
+
+/// A device that leaves by itself while a load is told, its turn yet to
+/// come: gone with the reason, as without the load.
+#[test]
+fn a_device_that_leaves_during_a_load_says_why() {
+    let mut hub = hub_with(&[]);
+    for d in &sources(2) {
+        hub.import_device(d, IMPORT_VERIFY, T0).unwrap();
+    }
+    hub.zg_merge_groups(&[group(1, "Desk", &[0, 1])], T0);
+    let mut n = Net::new(hub);
+    n.hub.begin_load();
+    for d in &sources(2) {
+        n.hub.import_device(d, IMPORT_RECONFIGURE, T0).unwrap();
+    }
+    n.hub.end_load();
+    assert!(n.hub.leaves_for_good(PLUG + 1, 0x5A02, Some(false)));
+    n.hub.leave_for_good(PLUG + 1, 0x5A02, T0);
+    n.finish();
+    let removed: Vec<J> = n
+        .frames
+        .iter()
+        .map(|f| serde_json::from_str::<J>(f).unwrap()["event"].clone())
+        .filter(|e| e["topic"] == "device_removed")
+        .collect();
+    let gone = json!({"topic": "device_removed", "id": id(1), "reason": "left"});
+    assert_eq!(removed, [gone]);
+    let members = n.client.groups["1"]["members"].as_array().unwrap().len();
+    assert_eq!(members, 1);
+}
+
+/// It is back before the load told of it (for clients it only changed): it
+/// has what was kept of it.
+#[test]
+fn a_device_back_during_a_load_has_its_settings() {
+    let mut hub = hub_with(&[]);
+    hub.kept = Some(Box::new(|id| {
+        let kind = DeviceKind::Zigbee { ieee: 0, nwk: 0 };
+        let mut d = Device::new(id.into(), kind, 0);
+        d.user_name = Some("Desk lamp".into());
+        Some(crate::persist::DeviceSnapshot::of(&d))
+    }));
+    hub.on_device_joined(PLUG, 0x5A01, T0);
+    hub.drain_events();
+    hub.begin_load();
+    hub.device_mut(&id(0)).unwrap().user_name = None;
+    hub.emit(HubEvent::DeviceUpdated(id(0)));
+    hub.leave_for_good(PLUG, 0x5A01, T0);
+    hub.on_device_joined(PLUG, 0x5A09, T0);
+    hub.end_load();
+    let name = hub.device(&id(0)).unwrap().user_name.as_deref();
+    assert_eq!(name, Some("Desk lamp"));
 }
 
 /// Kept values put back on a device clients know are told, once.

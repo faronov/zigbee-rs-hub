@@ -195,13 +195,19 @@ impl<T: ZigbeeTransport> Hub<T> {
                                 .unwrap_or_else(|| default.clone()),
                         );
                     }
+                    let mut cold = crate::cold::Cold::<EntityUser>::default();
+                    if let Some(i) = d.cold.later.iter().position(|o| o.uid == uid) {
+                        let o = d.cold.later.swap_remove(i);
+                        cold.user_name = o.name;
+                        cold.user_enabled = o.enabled;
+                    }
                     added.push(uid.clone());
                     entities.push(Entity {
                         r,
                         state: st,
                         orphaned: false,
                         read: new_read,
-                        cold: Default::default(),
+                        cold,
                     });
                 }
             }

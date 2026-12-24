@@ -283,7 +283,7 @@ UART занят программой обновления NCP). Его keepalive
 завершает запрос как `Unknown` через `confirm_timeout` (60 с).
 
 ## Индикации
-<!-- source: #indications sha256:fe6b729c689f -->
+<!-- source: #indications sha256:1a32d3fccc12 -->
 
 - `AF_INCOMING_MSG` / `AF_INCOMING_MSG_EXT` → `ApsIndication` (профиль
   зарегистрированной конечной точки, LQI; Z-Stack не сообщает RSSI:
@@ -320,7 +320,11 @@ UART занят программой обновления NCP). Его keepalive
 - `ZDO_END_DEVICE_ANNCE_IND` и сырое Device_annce (`MSG_CB` 0x0013) — одно
   объявление (дубли устраняются в пределах 3 с).
 - `ZDO_LEAVE_IND` → `DeviceLeft` с его флагом повторного подключения;
-  собственный уход координатора игнорируется.
+  собственный уход координатора и просьбы уйти игнорируются. Z-Stack
+  посылает его об услышанном NWK Leave (`ZDO_LeaveInd`), а не об
+  Update-Device «device left» от роутера, поэтому устройство, ушедшее без
+  возврата, удаляется из хаба
+  ([device-support.ru.md, 4.6](device-support.ru.md#46-доступность)).
 - `ZDO_STATE_CHANGE_IND`: 9 → сеть поднята (читается заново), 0/1 → сеть
   опущена.
 - `ZDO_SRC_RTG_IND` (координатор, будучи концентратором, сохранил Route

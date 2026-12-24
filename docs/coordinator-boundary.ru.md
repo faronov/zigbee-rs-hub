@@ -441,7 +441,7 @@ admin job threads ─► NetworkAdmin (blocking allowed)
    раз; EZSP и ZNP держат излишек в FIFO worker.
 
 ## 4. Отображение ZRHP (`hub_ncp::coord`)
-<!-- source: #4-zrhp-mapping-hub_ncpcoord sha256:8ee9729b02fa -->
+<!-- source: #4-zrhp-mapping-hub_ncpcoord sha256:4c58dade19d8 -->
 
 - **Насос в потоке `hub-lifecycle`** заменяет прежний форвардер: команды
   приложения и события NCP идут через одну очередь; управляющие запросы —
@@ -480,6 +480,8 @@ admin job threads ─► NetworkAdmin (blocking allowed)
 (64 слота), звонок `Input::Coord`, предел 2048, отмена, конечные точки
 перед `SessionEvent::Up`, перечень устройств как собственный запрос
 приложения, запоминание удалённых устройств (`removed`, до 64),
+удаление не трогает радио, если устройство уже подключилось снова под
+другим адресом,
 `NetChange`, `network/info` из `CoordStatus`, автоматизации, ждущие
 открытых управляющих запросов. Рост образа — около +15 КБ (позже 5,4 КБ
 возвращено).
@@ -516,7 +518,7 @@ Dongle Max запускались начало сессии, ёмкости, р�
 контракта для всех бэкендов.
 
 ## 6. Функции Cargo и размер
-<!-- source: #6-cargo-features-and-size sha256:656b56591a56 -->
+<!-- source: #6-cargo-features-and-size sha256:4b76b8f52ef6 -->
 
 ```toml
 # hub-app
@@ -553,8 +555,10 @@ zrhp = ["dep:hub-ncp"]
   ожиданием до 3 с после старта или конца сессии; флаг трафика несёт
   эпоху; `network/form` — только там, где нет сети и записи можно
   перезаписать (`Records::may_form`); восстановление проверяется бэкендом
-  до любых изменений; `DeviceLeft` оставляет устройство недоступным с
-  причиной `left`; на ZRHP NCP с чужой сетью (`Mismatch`) делает записи
+  до любых изменений; `DeviceLeft` с `rejoin: Some(false)` (Leave самого
+  устройства: ZRHP, ZNP) удаляет устройство, храня заданные пользователем
+  имена и настройки до его возвращения (`hub_app::registry`), а с `None` (EZSP, сообщение
+  родителя) оставляет недоступным с причиной `left`; на ZRHP NCP с чужой сетью (`Mismatch`) делает записи
   `unverified`, пока работает;
 - тесты: `tests_backends` гоняет один набор на всех симулированных NCP;
   `hubctl --backend ezsp --sim`; CI-задача `hub-app-ezsp`;

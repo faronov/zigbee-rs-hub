@@ -55,7 +55,7 @@ impl Runner {
                         self.mfr.interviewed(i, now);
                     }
                 }
-                HubEvent::DeviceRemoved(device) => {
+                HubEvent::DeviceRemoved(device, _) => {
                     if let Some(i) = ieee(device) {
                         self.mfr.forget(i);
                     }

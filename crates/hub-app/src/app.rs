@@ -63,6 +63,7 @@ mod ownership;
 
 mod coord;
 mod joins;
+mod leave;
 mod route;
 mod setup;
 mod tick;
@@ -768,6 +769,9 @@ struct Runner {
     removed_skipped: usize,
     /// The devices the operator removed (not imported again).
     removed: Removed,
+    /// Devices made whose record of before is still to be replaced, and when
+    /// that is tried again.
+    back: (Vec<u64>, Millis),
     /// Devices the NCP device import added in this process.
     ncp_imported: VecSet<u64>,
     /// Those of them without a stored record when a replacement of the
@@ -907,6 +911,9 @@ impl Runner {
             let kv: Arc<dyn hub_store::KvStore> = records.clone();
             engine.set_device_records(Box::new(crate::registry::StoreRecords(kv)));
         }
+        let kv: Arc<dyn hub_store::KvStore> = records.clone();
+        let running = net.clone();
+        engine.kept = Some(Box::new(move |id| crate::registry::kept(&*kv, id, running.status()?.network?.ext_pan_id)));
         engine.set_schema_decoder(Box::new(ZdefSchemaDecoder));
         // Without the OTA server, OTA cluster commands take the engine's
         // generic path (a requested Default Response, no OTA answer).
@@ -960,6 +967,7 @@ impl Runner {
             imported: 0,
             removed_skipped: 0,
             removed: Removed::default(),
+            back: Default::default(),
             ncp_imported: VecSet::new(),
             replaced_imports: VecSet::new(),
             refreshed: false,
@@ -1227,8 +1235,10 @@ impl Runner {
     /// not interviewed at their old addresses on the new network; the
     /// new network's import, or a join, adds them again. Stored devices
     /// stay (they must join again), and so do those in `keep` (the
-    /// restored network's, of a `network/import`).
+    /// restored network's, of a `network/import`). Of devices that left the
+    /// replaced network by themselves nothing is kept.
     pub(super) fn drop_replaced_imports(&mut self, keep: &[u64]) {
+        self.registry.forget_all_departed(&*self.records);
         let mut gone = std::mem::take(&mut self.replaced_imports);
         for ieee in self.unstored_imports() {
             gone.insert(ieee);
@@ -1319,6 +1329,7 @@ impl Runner {
         loop {
             self.engine.end_refused();
             self.note_touched(now);
+            self.note_back(now);
             // Automations do not wait for the clients.
             let live = self.engine.live_events();
             if !live.is_empty() {

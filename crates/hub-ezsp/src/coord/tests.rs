@@ -2635,6 +2635,24 @@ fn a_removal_asks_a_router_to_leave_and_erases_other_keys() {
         ];
         let mut rig = Rig::new(cfg);
         rig.next_up();
+        rig.inject(|_| Callback::TrustCenterJoin {
+            new_node_id: 0x2222,
+            new_node_eui64: other,
+            status: DeviceUpdate::STANDARD_SECURITY_UNSECURED_JOIN,
+            policy_decision: JoinDecision::USE_PRECONFIGURED_KEY,
+            parent_of_new_node_id: 0,
+        });
+        rig.until("joined", |l| {
+            l.iter()
+                .any(|e| matches!(e, CoordEvent::DeviceJoined { .. }))
+        });
+        // Of the association before, behind the new join: nothing is erased.
+        let id = rig.submit(Request::RemoveDevice {
+            ieee: 0x22,
+            nwk: Some(0x2221),
+        });
+        assert_eq!(rig.outcome(id), Terminal::Done(Reply::None));
+        assert!(rig.sim.ncp(|n| n.config().key_table[1].is_some()));
         for (ieee, nwk) in [(0x11, 0x1111), (0x22, 0x2222), (0x33, 0x3333)] {
             let id = rig.submit(Request::RemoveDevice {
                 ieee,

@@ -18,6 +18,11 @@ use crate::driver::Message;
 /// missed its End Device Timeout, a router child its Link Status); it need
 /// not have left the network.
 pub(crate) const LEFT_CHILD_TIMEOUT: u8 = 4;
+/// `EVT_DEVICE_LEFT.reason`: the NCP heard the device's own NWK Leave, the
+/// only report that carries its rejoin bit. Every other one (2: a parent's
+/// Update-Device "device left", also of a child it lost; 3: the trust
+/// center's removal; 0: unknown) leaves flags bit 0 clear without knowing.
+const LEFT_OWN_LEAVE: u8 = 1;
 
 fn gpd(id: &wg::GpdId) -> eg::GpdId {
     match *id {
@@ -116,15 +121,19 @@ pub fn coord_event(m: &Message) -> Option<CoordEvent> {
             let e: EvtDeviceAuthorized = m.decode().ok()?;
             CoordEvent::DeviceAuthorized { ieee: e.ieee.to_u64(), nwk: e.nwk, result: e.result }
         }
-        // Flags bit 0: it leaves to rejoin; reason 4: a child of the NCP
-        // aged out (an end device missed its timeout, a router child its
-        // Link Status), which need not be a leave.
+        // Flags bit 0: it leaves to rejoin (clear: only its own Leave says
+        // that it does not); reason 4: a child of the NCP aged out (an end
+        // device missed its timeout, a router child its Link Status), which
+        // need not be a leave.
         ids::EVT_DEVICE_LEFT => {
             let e: EvtDeviceLeft = m.decode().ok()?;
             CoordEvent::DeviceLeft {
                 ieee: e.ieee.to_u64(),
                 nwk: e.nwk,
-                rejoin: Some(e.flags & 0x01 != 0),
+                rejoin: match e.flags & 0x01 != 0 {
+                    true => Some(true),
+                    false => (e.reason == LEFT_OWN_LEAVE).then_some(false),
+                },
                 aged_out: e.reason == LEFT_CHILD_TIMEOUT,
             }
         }
@@ -396,7 +405,13 @@ mod tests {
             ev(ids::EVT_DEVICE_LEFT, crate::driver::encode_body(&e).unwrap())
         };
         assert_eq!(left(0x01, 1), Some(CoordEvent::DeviceLeft { ieee: 7, nwk: 0x1234, rejoin: Some(true), aged_out: false }));
-        assert_eq!(left(0, 4), Some(CoordEvent::DeviceLeft { ieee: 7, nwk: 0x1234, rejoin: Some(false), aged_out: true }));
+        assert_eq!(left(0, 1), Some(CoordEvent::DeviceLeft { ieee: 7, nwk: 0x1234, rejoin: Some(false), aged_out: false }));
+        assert_eq!(left(0, 4), Some(CoordEvent::DeviceLeft { ieee: 7, nwk: 0x1234, rejoin: None, aged_out: true }));
+        // A parent's report, the trust center's removal, an unknown reason:
+        // nobody heard whether it rejoins.
+        for (flags, reason) in [(0x04, 2), (0x02, 3), (0, 0)] {
+            assert_eq!(left(flags, reason), Some(CoordEvent::DeviceLeft { ieee: 7, nwk: 0x1234, rejoin: None, aged_out: false }));
+        }
         let poll = |ieee, fp| {
             let e = EvtChildPoll::new(0x4F21, ieee, fp, 0);
             ev(ids::EVT_CHILD_POLL, crate::driver::encode_body(&e).unwrap())

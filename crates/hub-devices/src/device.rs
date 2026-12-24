@@ -1272,6 +1272,9 @@ pub struct DeviceCold {
     pub pinned: Option<String>,
     /// Hub-binding option values (`opt.<key>`).
     pub options: VecMap<String, Value>,
+    /// The user's names and flags of entities the device does not have
+    /// (yet): each is the entity's once it appears; kept with the device.
+    pub later: Vec<crate::persist::EntitySnap>,
     /// Warnings (`gp_unsecured`, configure failures).
     pub warnings: Vec<String>,
     /// Catalog definitions the device matches that this firmware cannot
@@ -1391,6 +1394,7 @@ impl ColdData for DeviceCold {
             && self.interview_resume_at == 0
             && self.pinned.is_none()
             && self.options.is_empty()
+            && self.later.is_empty()
             && self.warnings.is_empty()
             && self.refused.is_empty()
             && !self.refused_recheck

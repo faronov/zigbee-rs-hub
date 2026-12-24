@@ -11,7 +11,10 @@
 //! device's ([`Registry::forget`]). A device record not loaded (that, or
 //! beyond the engine's limit) is not replaced by a device the engine made
 //! otherwise (the NCP device import, a rejoin), only once the device was
-//! paired again ([`Registry::release`]). `udef/<definition id>` → zdef CBOR of a user definition, `usrc/<id>` →
+//! paired again ([`Registry::release`]). A device that leaves by itself
+//! ([`Registry::depart`]) has its record rewritten to what the user typed
+//! about it: not loaded, not counted, given back when the device is made
+//! again ([`kept`]), whose new record replaces it. `udef/<definition id>` → zdef CBOR of a user definition, `usrc/<id>` →
 //! its source text for the editor (`{"format", "text"}`). A device is
 //! written when the engine reports it added or changed, and in a sweep
 //! every [`SWEEP_MS`]; the store skips identical values, and a snapshot
@@ -102,6 +105,35 @@ pub fn decode(b: &[u8]) -> Result<DeviceSnapshot, String> {
     }
 }
 
+/// What is kept of device `id`, which left the network `epid` by itself
+/// ([`Registry::depart`]); what it left another with is nothing here. Never
+/// while this thread holds the store.
+pub fn kept(kv: &dyn KvStore, id: &str, epid: [u8; 8]) -> Option<DeviceSnapshot> {
+    let key = format!("{DEV}{id}");
+    let bytes = kv::with(kv, |s| {
+        let b = s.get(&key);
+        if b.is_none() && !s.keys(&key).is_empty() {
+            warn!("registry: {key} could not be read: the device starts anew");
+        }
+        b
+    })?;
+    let (_, left, plain) = record::departed(&bytes)?;
+    if left != epid {
+        info!("registry: {id} had left another network: it starts anew");
+        return None;
+    }
+    match decode(plain) {
+        Ok(s) => {
+            info!("registry: {id} is back: it has its name and settings again");
+            Some(s)
+        }
+        Err(e) => {
+            warn!("registry: {key}: {e}: the device starts anew");
+            None
+        }
+    }
+}
+
 type Records = Vec<(String, Vec<u8>)>;
 
 /// Registry bookkeeping.
@@ -110,6 +142,8 @@ pub struct Registry {
     dirty: VecSet<String>,
     removed: VecSet<String>,
     dirty_since: Option<Millis>,
+    /// The next flush does not wait ([`Self::hurry`]).
+    hurried: bool,
     /// Groups or bindings changed.
     zg_dirty: bool,
     /// Generation of the reporting defaults in the store.
@@ -140,6 +174,8 @@ pub struct Registry {
     unloaded: VecSet<String>,
     /// Those that could not be read or decoded, and why.
     bad: VecMap<String, String>,
+    /// Records of devices that left by themselves, and their numbers.
+    departed: VecMap<String, u32>,
     /// Device records not loaded that the device's new record may replace
     /// (it was paired again).
     released: VecSet<String>,
@@ -213,12 +249,17 @@ impl Registry {
         let (mut n, mut beyond, mut json) = (0, 0, 0);
         let gate = kv::with(kv, |s| {
             for key in s.keys(DEV) {
+                let bytes = s.get(&key);
+                if let Some((seq, ..)) = bytes.as_deref().and_then(record::departed) {
+                    self.departed.insert(key, seq);
+                    continue;
+                }
                 if engine.full() && engine.device(&key[DEV.len()..]).is_none() {
                     self.unloaded.insert(key);
                     beyond += 1;
                     continue;
                 }
-                let Some(bytes) = s.get(&key) else {
+                let Some(bytes) = bytes else {
                     self.keep_unreadable(key, "could not be read");
                     continue;
                 };
@@ -317,8 +358,8 @@ impl Registry {
                     continue;
                 }
                 // Group devices are not stored as devices.
-                HubEvent::DeviceRemoved(id) if id.starts_with("grp:") => continue,
-                HubEvent::DeviceRemoved(id) => {
+                HubEvent::DeviceRemoved(id, _) if id.starts_with("grp:") => continue,
+                HubEvent::DeviceRemoved(id, _) => {
                     self.touched(id, true, now);
                     continue;
                 }
@@ -354,6 +395,12 @@ impl Registry {
         }
     }
 
+    /// What changed is written with the next flush, at the end of the
+    /// input being handled.
+    pub fn hurry(&mut self) {
+        self.hurried = true;
+    }
+
     /// User definitions changed (upload, delete): written with the next
     /// flush, [`FLUSH_MS`] from now, instead of at the sweep (a reboot
     /// right after an upload lost it on the BR board).
@@ -373,6 +420,11 @@ impl Registry {
     /// Writes device `id`'s record, unless the store holds it. Whether the
     /// store has it now (the engine's knowledge of it may leave RAM).
     pub fn store_device<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, id: &str) -> bool {
+        // Not before what is stored of its life before is gone ([`Self::back`]).
+        !self.is_departed(id) && self.store(kv, engine, id)
+    }
+
+    fn store<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, id: &str) -> bool {
         let Some(bytes) = engine.snapshot_device(id).map(|s| encode(&s)) else { return false };
         let stored = kv::with(kv, |s| self.put(s, &format!("{DEV}{id}"), &bytes));
         #[cfg(feature = "cold-data")]
@@ -382,13 +434,92 @@ impl Registry {
         stored
     }
 
+    /// Device `id` leaves network `epid` by itself: its record becomes, in
+    /// one write, what the user typed about it. Whether the store took it
+    /// (else nothing changed). Of more than `max` such records the oldest
+    /// goes.
+    pub fn depart<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &Engine<T>, id: &str, epid: [u8; 8], max: usize) -> bool {
+        let key = format!("{DEV}{id}");
+        let Some(mut s) = engine.snapshot_device(id) else { return false };
+        s.keep_what_the_user_typed();
+        let seq = self.departed.values().max().map_or(0, |n| n.wrapping_add(1));
+        let bytes = record::encode_departed(seq, epid, &s);
+        if !kv::with(kv, |s| self.put(s, &key, &bytes)) {
+            return false;
+        }
+        self.departed.insert(key, seq);
+        while self.departed.len() > max
+            && let Some(oldest) = self.departed.iter().min_by_key(|(_, n)| **n).map(|(k, _)| k.clone())
+        {
+            info!("registry: {oldest}: more than {max} devices left, forgotten");
+            self.forget_departed(kv, &oldest[DEV.len()..]);
+        }
+        true
+    }
+
+    /// The devices that left but are in the engine: they came back while
+    /// the records were hidden.
+    pub fn departed_here<T: ZigbeeTransport>(&self, engine: &Engine<T>) -> Vec<u64> {
+        self.departed.iter().filter_map(|(k, _)| engine.device(&k[DEV.len()..])?.ieee()).collect()
+    }
+
+    /// Whether device `id` left by itself and is not back.
+    pub fn is_departed(&self, id: &str) -> bool {
+        self.departed.contains_key(&format!("{DEV}{id}"))
+    }
+
+    /// Device `id` was made while the store has a record of its life
+    /// before: it had left by itself (or the record could not be read).
+    /// What else is stored of that life goes first, then its record is
+    /// written: one of a device on the hub from here on. Whether that is
+    /// done.
+    pub fn back<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, id: &str) -> bool {
+        let key = format!("{DEV}{id}");
+        if !self.departed.contains_key(&key) && !self.released.contains(&key) {
+            return true;
+        }
+        let gone = kv::with(kv, |s| {
+            for prefix in [crate::laststate::KEY, "ota/d/"] {
+                let k = format!("{prefix}{id}");
+                if !s.keys(&k).is_empty() {
+                    s.delete(&k)?;
+                }
+            }
+            Ok::<_, std::io::Error>(())
+        });
+        if let Err(e) = &gone {
+            warn!("registry: what is stored of {id} from before: {e}");
+        }
+        gone.is_ok() && self.store(kv, engine, id)
+    }
+
+    /// What is kept of device `id`, if it left by itself, goes; if the store
+    /// does not delete it now, with the sweep.
+    pub fn forget_departed(&mut self, kv: &dyn KvStore, id: &str) {
+        let key = format!("{DEV}{id}");
+        if self.departed.remove(&key).is_some()
+            && let Err(e) = kv::with(kv, |s| s.delete(&key))
+        {
+            warn!("registry: delete {key}: {e}");
+        }
+    }
+
+    /// The network was replaced: the same for every device that left the one
+    /// before.
+    pub fn forget_all_departed(&mut self, kv: &dyn KvStore) {
+        let keys: Vec<String> = self.departed.iter().map(|(k, _)| k.clone()).collect();
+        for k in keys {
+            self.forget_departed(kv, &k[DEV.len()..]);
+        }
+    }
+
     /// Writes what changed: coalesced event-driven writes, and a sweep of
     /// every device and user definition every [`SWEEP_MS`]. Whether a
     /// device record was written or found stored (the engine's knowledge
     /// of such a device may leave RAM).
     pub fn flush<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, now: Millis, force: bool) -> bool {
         let sweep = force || now.saturating_sub(self.last_sweep) >= SWEEP_MS;
-        let due = force || self.dirty_since.is_some_and(|t| now.saturating_sub(t) >= FLUSH_MS);
+        let due = std::mem::take(&mut self.hurried) || force || self.dirty_since.is_some_and(|t| now.saturating_sub(t) >= FLUSH_MS);
         let defaults = engine.reporting_defaults();
         if defaults.generation != self.report_gen && (force || self.report_retry.is_none_or(|(at, _)| now >= at)) {
             let r = kv::with(kv, |s| {
@@ -491,9 +622,9 @@ impl Registry {
                 self.put(s, k, v);
             }
             // What was not loaded stays (devices beyond the limit, records
-            // that could not be read).
+            // that could not be read, devices that left by themselves).
             let network = self.loaded && s.gate() == Gate::Open;
-            let skip = |k: &String| (!network && kv::scope(k) == Scope::Network) || self.unloaded.contains(k);
+            let skip = |k: &String| (!network && kv::scope(k) == Scope::Network) || self.unloaded.contains(k) || self.departed.contains_key(k);
             for k in dels.iter().filter(|k| !skip(k)) {
                 if let Err(e) = s.delete(k) {
                     self.errors += 1;
@@ -531,6 +662,7 @@ impl Registry {
         self.failed.retain(hub);
         self.bad.retain(|k, _| hub(k));
         self.released.clear();
+        self.departed.clear();
         self.unsaved.clear();
         self.unsaved_news.clear();
         self.loaded = true;
@@ -555,8 +687,8 @@ impl Registry {
     }
 
     /// Deletes the stored record of device `id` that is not loaded, and its
-    /// last values (`devices/remove` with `force`). Only while the
-    /// records are this hub's.
+    /// last values (`devices/remove` with `force`, or of a device that left
+    /// by itself). Only while the records are this hub's.
     pub fn forget(&mut self, kv: &dyn KvStore, id: &str) -> Result<(), String> {
         let key = format!("{DEV}{id}");
         kv::with(kv, |s| {
@@ -573,6 +705,7 @@ impl Registry {
         self.bad.remove(&key);
         self.released.remove(&key);
         self.failed.remove(&key);
+        self.departed.remove(&key);
         Ok(())
     }
 
@@ -599,8 +732,9 @@ impl Registry {
             self.failed.remove(k);
             return true;
         }
-        // The store would take the same value for the one it holds.
-        if unreadable {
+        // The store would take the same value for the one it holds. One that
+        // can be read by now is not deleted before the new one is there.
+        if unreadable && s.get(k).is_none() {
             let _ = s.delete(k);
         }
         let device = k.strip_prefix(DEV);
@@ -611,6 +745,7 @@ impl Registry {
                 self.unloaded.remove(k);
                 self.bad.remove(k);
                 self.released.remove(k);
+                self.departed.remove(k);
                 if let Some(id) = device
                     && self.unsaved.remove(id)
                 {
@@ -770,6 +905,86 @@ pub(crate) mod tests {
         fn erase(&mut self, sector: u32) -> std::io::Result<()> {
             self.0.lock().unwrap().erase(sector)
         }
+    }
+
+    /// Devices that left have a record of what is kept: not loaded and not
+    /// counted, not swept, refused by a build that does not know it, the
+    /// oldest gone first, also over a restart.
+    #[test]
+    fn devices_that_left_keep_a_small_record() {
+        const NET: [u8; 8] = [7; 8];
+        let flash = Shared::new();
+        let open = || Mutex::new(Store::open(Box::new(flash.clone())).unwrap());
+        let id = |i: u64| hub_devices::hub::zigbee_id(i);
+        let nwk = |i: u64| 0x1000 + i as u16;
+        let leave = |kv: &Mutex<Store>, e: &mut Engine<MockTransport>, reg: &mut Registry, i: u64| {
+            assert!(reg.depart(kv, e, &id(i), NET, 3));
+            e.leave_for_good(i, nwk(i), 5);
+            reg.note(&e.drain_events(), 5);
+            reg.flush(kv, e, 6, true);
+        };
+        let left = |reg: &Registry| (1..=5).filter(|i| reg.is_departed(&id(*i))).collect::<Vec<_>>();
+        let kv = open();
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        for i in 1..=5 {
+            e.on_device_joined(i, nwk(i), 1);
+        }
+        for i in [4, 3, 2, 1] {
+            leave(&kv, &mut e, &mut reg, i);
+        }
+        assert_eq!(left(&reg), [1, 2, 3], "4 left first");
+        let has = |i: u64, net| kept(&kv, &id(i), net).is_some();
+        assert!(has(1, NET) && !has(4, NET) && !has(5, NET));
+        assert!(!has(1, [8; 8]), "another network");
+        let old = kv::get(&kv, &format!("{DEV}{}", id(1))).unwrap();
+        assert!(decode(&old).unwrap_err().contains("record flags"));
+
+        drop(kv);
+        let kv = open();
+        let cfg = HubConfig { max_devices: Some(1), ..HubConfig::default() };
+        let mut e = Engine::new(MockTransport::default(), cfg, Box::new(MemoryCatalog::default()));
+        let mut reg = Registry::default();
+        reg.load(&kv, &mut e, 0);
+        reg.flush(&kv, &mut e, SWEEP_MS, true);
+        assert_eq!((reg.restored, reg.unloaded.len(), left(&reg)), (1, 0, vec![1, 2, 3]));
+
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        e.on_device_joined(3, nwk(3), 1);
+        assert_eq!(reg.departed_here(&e), [3]);
+        reg.flush(&kv, &mut e, 2, true);
+        assert_eq!(left(&reg), [1, 2, 3], "first what else is stored of it goes");
+        assert!(reg.back(&kv, &mut e, &id(3)));
+        assert_eq!(left(&reg), [1, 2]);
+        leave(&kv, &mut e, &mut reg, 5);
+        leave(&kv, &mut e, &mut reg, 3);
+        assert_eq!(left(&reg), [1, 3, 5], "2 left before 1");
+        assert_eq!(kv::with(&kv, |s| s.keys(DEV)).len(), 3);
+        flash.fail_writes(true);
+        e.on_device_joined(4, nwk(4), 7);
+        assert!(!reg.depart(&kv, &e, &id(4), NET, 3));
+        assert_eq!(left(&reg), [1, 3, 5]);
+        flash.fail_writes(false);
+
+        // 1 cannot be read at the start, but once it is paired again: its
+        // new record replaces the old, never without either.
+        let key = format!("{DEV}{}", id(1));
+        let at = kv.lock().unwrap().state().kv[&key].data.places().expect("in RAM")[0].0;
+        flash.0.lock().unwrap().read_faults = Some((at..at + 1, usize::MAX));
+        let (mut e, mut reg) = (engine(), Registry::default());
+        reg.load(&kv, &mut e, 0);
+        assert!(reg.unloaded_device(&id(1)).is_some());
+        flash.0.lock().unwrap().read_faults = None;
+        assert!(reg.release(&id(1)) && kept(&kv, &id(1), NET).is_some());
+        e.on_device_joined(1, nwk(1), 1);
+        let done = (0..4000).step_by(40).any(|bytes| {
+            flash.0.lock().unwrap().budget = Some(bytes);
+            let done = reg.back(&kv, &mut e, &id(1));
+            assert!(done || kept(&kv, &id(1), NET).is_some(), "cut after {bytes} B");
+            done
+        });
+        assert!(done && decode(&kv::get(&kv, &key).unwrap()).is_ok());
     }
 
     /// A device record the store cannot read is neither restored nor

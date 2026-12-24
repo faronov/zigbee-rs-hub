@@ -955,6 +955,8 @@ impl Pump {
                 let msg_id = if invalidate.is_some() { ids::NWK_REMOVE_DEVICE } else { ids::TBL_INVALIDATE };
                 match crate::lifecycle::purge_tolerated(msg_id, &ieee, success(r).map(|_| ())) {
                     Ok(()) => match invalidate {
+                        // It joined between the two requests: not that one.
+                        Some(_) if self.hub.joined_again(ieee, None) => control_outcome(Ok(())),
                         Some(payload) => match self.start(ids::TBL_INVALIDATE, payload, CallOpts::default()) {
                             Ok(ticket) => {
                                 self.control = Some(Control { id, op: Op::Remove { ieee, invalidate: None }, ticket });
@@ -1171,6 +1173,8 @@ impl Pump {
                     .and_then(|p| self.start(ids::NWK_SET_MANUFACTURER_CODE, p, CallOpts::default()))
                     .map(|t| (Op::ManufacturerCode, t))
             }
+            // Behind its new join under another address: not that one.
+            Cmd::Remove { nwk, ieee } if hub.joined_again(ieee, Some(nwk)) => return self.done(id, control_outcome(Ok(()))),
             Cmd::Remove { nwk, ieee } => hub.purge_requests(nwk, ieee).and_then(|[(id, remove), (_, invalidate)]| {
                 self.start(id, remove, CallOpts::default())
                     .map(|t| (Op::Remove { ieee, invalidate: Some(invalidate) }, t))
@@ -1387,6 +1391,42 @@ mod tests {
             "the child entry stays"
         );
         assert_eq!(ieees(&mut coord, &q), [child]);
+        drop(coord);
+        hub.shutdown();
+        sim.stop();
+    }
+
+    /// A purge of the association before, behind the device's new join
+    /// under another address, touches nothing.
+    #[test]
+    fn a_purge_behind_a_new_join_is_dropped() {
+        use zigbee_zrhp::msg::network::EvtDeviceJoined;
+        let (hub, sim, mut coord, q) = rig();
+        events_until(
+            &q,
+            |e| matches!(e, CoordEvent::Session(s) if matches!(**s, SessionEvent::Up { .. })),
+        );
+        let ieee = 0x00158d0001a2b3c9u64;
+        for nwk in [0x5678, 0x5679] {
+            let ev = EvtDeviceJoined {
+                nwk,
+                ieee: Ieee::from_u64(ieee),
+                parent_nwk: 0,
+                join_type: 0,
+                capability: 0x8E,
+                decision: 0,
+            };
+            sim.inject_event(ids::EVT_DEVICE_JOINED, crate::driver::encode_body(&ev).unwrap());
+        }
+        events_until(&q, |e| matches!(e, CoordEvent::DeviceJoined { nwk: 0x5679, .. }));
+        for (nwk, purges) in [(0x5678, 0), (0x5679, 1)] {
+            let req = Request::RemoveDevice { ieee, nwk: Some(nwk) };
+            let id = coord.submit(req, None).unwrap();
+            events_until(&q, |e| done(e, id));
+            assert_eq!(sent(&sim, ids::NWK_REMOVE_DEVICE), purges, "0x{nwk:04X}");
+            assert_eq!(sent(&sim, ids::TBL_INVALIDATE), purges);
+            assert_eq!(hub.store_state().devices.len(), 1 - purges);
+        }
         drop(coord);
         hub.shutdown();
         sim.stop();

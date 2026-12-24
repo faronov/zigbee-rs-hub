@@ -102,6 +102,13 @@ impl LastValues {
         }
     }
 
+    /// Device `id` was removed: its values go now, not with the next save
+    /// (it may be made again before that). Not deleted, they go then.
+    pub fn forget(&mut self, kv: &dyn KvStore, id: &str) {
+        self.touched(id, true);
+        let _ = kv::with(kv, |s| s.delete(&format!("{KEY}{id}")));
+    }
+
     /// Notes engine events (before they go to the API).
     #[inline(never)]
     pub fn note<T: ZigbeeTransport>(&mut self, events: &[HubEvent], engine: &Engine<T>) {
@@ -120,7 +127,7 @@ impl LastValues {
                 HubEvent::DeviceUpdated(id) => {
                     self.slow.insert(id.clone());
                 }
-                HubEvent::DeviceRemoved(id) => self.touched(id, true),
+                HubEvent::DeviceRemoved(id, _) => self.touched(id, true),
                 // Removed and added again before the flush: its values stay.
                 HubEvent::DeviceAdded(id) => {
                     self.removed.remove(id);
@@ -224,7 +231,7 @@ mod tests {
         let kv = Mutex::new(Store::volatile());
         kv::with(&kv, |s| s.put("st/zb:1", b"{}")).unwrap();
         let mut e = Engine::new(MockTransport::default(), HubConfig::default(), Box::new(MemoryCatalog::default()));
-        let (removed, added) = (HubEvent::DeviceRemoved("zb:1".into()), HubEvent::DeviceAdded("zb:1".into()));
+        let (removed, added) = (HubEvent::DeviceRemoved("zb:1".into(), None), HubEvent::DeviceAdded("zb:1".into()));
         let mut lv = LastValues::default();
         lv.load(&kv, &mut e, 0);
         lv.note(&[removed.clone(), added], &e);
@@ -251,7 +258,7 @@ mod tests {
         kv::with(&kv, |s| s.put(key, json).and_then(|()| s.put("st/zb:00124b0000000002", b"{}"))).unwrap();
         let mut lv = LastValues::default();
         lv.load(&kv, &mut e, 0);
-        lv.note(&[HubEvent::DeviceRemoved("zb:00124b0000000002".into())], &e);
+        lv.note(&[HubEvent::DeviceRemoved("zb:00124b0000000002".into(), None)], &e);
         flash.fail_writes(true);
         lv.flush(&kv, &e, 10, true);
         assert_eq!(lv.errors, 2);

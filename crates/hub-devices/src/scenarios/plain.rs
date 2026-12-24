@@ -113,7 +113,7 @@ fn restoring_a_device_the_engine_has_replaces_it_in_place() {
     assert!(
         !events
             .iter()
-            .any(|e| matches!(e, HubEvent::DeviceRemoved(_) | HubEvent::DeviceAdded(_))),
+            .any(|e| matches!(e, HubEvent::DeviceRemoved(..) | HubEvent::DeviceAdded(_))),
         "{events:?}"
     );
     assert!(

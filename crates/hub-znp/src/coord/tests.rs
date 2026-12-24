@@ -1015,6 +1015,13 @@ fn removal_inventory_and_gp() {
     assert_eq!(inv.devices.len(), 2);
     let c = inv.devices.iter().find(|d| d.nwk == Some(0x1001)).unwrap();
     assert_eq!(c.device_type, Some(2));
+    // Of the association before, behind the new join: nothing is asked.
+    let old = r.submit(Request::RemoveDevice {
+        ieee: u64::from_le_bytes(router_child),
+        nwk: Some(0x2001),
+    });
+    assert_eq!(r.terminal(old), Terminal::Done(Reply::None));
+    assert!(r.sim.ncp(|n| n.removals().is_empty()));
     let rm = r.submit(Request::RemoveDevice {
         ieee: u64::from_le_bytes(router_child),
         nwk: Some(0x2002),
