@@ -17,12 +17,14 @@ is typed in the gateway's shell (SSH as root).
 > [zigate-gateways.md](zigate-gateways.md) instead. A gateway that worked as
 > a router (Lumi-Router) stops routing for its old network.
 
-> **In the hub, only "Create network".** In this test build never use "Back
-> up and reset", the ERASE prompt or `network/reset`: their fixes are not in
-> it yet. After the flash the radio stores no network, and "Create network"
-> is all you need.
+> **The network in the hub.** After the flash the radio stores no network:
+> Devices › Network › **Create network**. To replace a network later:
+> Settings › New network, type `RESET`, **Back up and reset**, confirm (the
+> page saves a backup first and sends the token of the network it shows; a
+> network that changed meanwhile is refused). A radio that holds a network
+> it does not run asks you to type `ERASE` instead.
 
-**Status: test build, not a release; neither gateway has run it.** One
+**Status: the released hub 0.7.5; neither gateway has run it.** One
 JN5169 module without a front end ran the `JN5169_M00_ETSI` image with this
 hub (the hub on macOS): the session, a backup with keys, joins, interviews,
 a mains plug and sleepy remotes, a night soak. Not tested: any OpenLumi
@@ -33,7 +35,7 @@ bootloader only), the RF output (the limits are the variant tables').
 
 | File | What |
 |---|---|
-| `zigbee-rs-hub-<version>-linux-armv7` | the hub: static (musl), armv7 hard-float, 7.0 MB |
+| `zigbee-rs-hub-<version>-linux-armv7` | the hub: the official release binary (static, musl, armv7 hard-float, 7.0 MB), as published with its signature |
 | `jn516x-tool-linux-armv7` | flashes the radio (and reads it: `info`); static, 3.5 MB; from [hwlab](https://github.com/faronov/hwlab) commit `b7de0e7` (`cmd/jn516x-tool`), sha256 `3e3443eca40e55fa05d03973225bc27cce83f2ad2f0a8bc7e95c910479e6af2b` |
 | `jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin` | the DGNWG05LM's image (JN5169 without a front end, +8 dBm, ETSI) |
 | `jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin` | the ZHWG11LM's image (SKY66112 front end on, its limits) |
@@ -46,6 +48,9 @@ Only these two gateways. **Never cross the images:** the ZHWG11LM image
 drives front-end lines a DGNWG05LM does not have; the other image leaves the
 ZHWG11LM's front end off (the radio deaf and mute). The tool refuses the
 wrong one for the board, and each flash command checks the board first.
+
+**Time:** about 30 minutes in all; the flash itself takes a minute or two
+(an estimate: it ran against a simulated bootloader only).
 
 ## Before you start
 
@@ -203,27 +208,24 @@ cannot run at all, stop and send its output.
    ```sh
    cp /tmp/zigbee-rs-hub-*-linux-armv7 /usr/bin/zigbee-rs-hub
    umask 077; mkdir -p /etc/zigbee-rs-hub/data
-   [ -s /etc/zigbee-rs-hub/data/token ] || tr -dc a-f0-9 </dev/urandom | head -c 24 >/etc/zigbee-rs-hub/data/token
+   [ -s /etc/zigbee-rs-hub/data/token ] || tr -dc a-f0-9 </dev/urandom 2>/dev/null | head -c 24 >/etc/zigbee-rs-hub/data/token
    ```
 
-3. **Run** it in the foreground (Ctrl-C stops it):
+3. **Run** it once in the foreground (Ctrl-C stops it):
 
    ```sh
    zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false
    ```
 
-4. **Open** `http://GATEWAY:8080/` and give the token (`cat
+   Open `http://GATEWAY:8080/` and give the token (`cat
    /etc/zigbee-rs-hub/data/token`). The page is reachable from the whole
-   LAN; every request needs the token. To keep it off the LAN, add
-   `--listen 127.0.0.1` and use `ssh -L 8080:127.0.0.1:8080
-   root@GATEWAY`. Then: "Create network" (only that: see the top),
-   Permit join, pair a device, its
-   page (interview, entities, commands).
+   LAN; every request needs the token. Then: Devices › Network › "Create
+   network", Permit join, pair a device, its page (interview, entities,
+   commands). Stop it with Ctrl-C.
 
-Optional, **start at boot** (procd; the output goes to the system log, a
-ring buffer in RAM: `logread -e zigbee-rs-hub`). It listens on the loopback
-only (`--listen 127.0.0.1`: open the page through `ssh -L`); drop that
-option only if the page must be reachable from the LAN (with the token):
+4. **Start it at boot** (procd). It listens on the LAN like the run above,
+   with the token; its output goes to the system log, a ring buffer in
+   RAM (`logread -e zigbee-rs-hub`):
 
 ```sh
 cat > /etc/init.d/zigbee-rs-hub <<'EOF'
@@ -232,7 +234,7 @@ START=99
 USE_PROCD=1
 start_service() {
 	procd_open_instance
-	procd_set_param command /usr/bin/zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false --listen 127.0.0.1
+	procd_set_param command /usr/bin/zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false
 	procd_set_param respawn 3600 5 0
 	procd_set_param stdout 1
 	procd_set_param stderr 1
@@ -241,11 +243,29 @@ start_service() {
 EOF
 chmod +x /etc/init.d/zigbee-rs-hub
 /etc/init.d/zigbee-rs-hub enable && /etc/init.d/zigbee-rs-hub start
-echo /etc/zigbee-rs-hub/ >> /etc/sysupgrade.conf   # sysupgrade keeps the data
+grep -qx /etc/zigbee-rs-hub/ /etc/sysupgrade.conf || echo /etc/zigbee-rs-hub/ >> /etc/sysupgrade.conf
 ```
 
-Leave the hub's self-update off (the default): a release would replace
-the test build with one without the ZiGate backend.
+It starts at every boot and again after a crash; the last line keeps
+the data through a sysupgrade. To keep the page off the LAN, add
+`--listen 127.0.0.1` to the command line and open it through
+`ssh -L 8080:127.0.0.1:8080 root@GATEWAY`.
+
+5. **Home Assistant** (optional): install the *zigbee-rs hub* integration
+   (HACS, custom repository `https://github.com/faronov/ha-zigbee-rs-hub`),
+   then Settings › Devices & services › Add integration › zigbee-rs hub:
+   the gateway's address, port `8080` and the token.
+
+**Updates.** The hub in this kit is the official 0.7.5 armv7 release
+binary; it has the ZiGate backend, and so do the later releases. Its own
+update (Settings › Firmware) is off by default: add `--self-update true`
+to the command line to turn it on. It downloads the signed release; when
+the overlay has no room for two binaries, the new one waits in `/tmp` and
+replaces `/usr/bin/zigbee-rs-hub` at the restart (a power cut during that
+copy, about a second, leaves no binary: keep the release file at hand).
+By hand: `/etc/init.d/zigbee-rs-hub stop`, copy the new release's
+`zigbee-rs-hub-<version>-linux-armv7` (checked against its `SHA256SUMS`)
+over `/usr/bin/zigbee-rs-hub`, `/etc/init.d/zigbee-rs-hub start`.
 
 ## What to send back
 
@@ -263,12 +283,28 @@ the test build with one without the ZiGate backend.
 
 ## Leaving the test
 
-There is no way back to the radio's old firmware (no backup). To leave,
-stop the hub (Ctrl-C, or `/etc/init.d/zigbee-rs-hub stop` and `disable`).
-Public radio images exist outside this guide, flashed with OpenLumi's own
-tools: DGNWG05LM: OpenLumi's ZiGate firmware 3.24 or Lumi-Router;
-ZHWG11LM: Lumi-Router only (it sets its SKY66112 up), never ZiGate 3.24,
-which has no settings for that front end. Then put the noted services back:
+There is no way back to the radio's old firmware itself (no backup). To
+leave, stop the hub and keep it from starting:
+
+```sh
+/etc/init.d/zigbee-rs-hub stop; /etc/init.d/zigbee-rs-hub disable
+```
+
+**Back to OpenLumi's ZiGate firmware** (DGNWG05LM only), with OpenLumi's
+own tools, as on its Zigbee2MQTT page
+([openlumi.github.io](https://openlumi.github.io/zigbee2mqtt.html)): its
+ZiGate 3.24 image (checked against its SHA-256 before the flash), then its
+persistent data erased (the network of this test is gone; Zigbee2MQTT
+forms a new one):
+
+```sh
+wget https://github.com/openlumi/ZiGate/releases/download/20260908-0737--4764/ZigbeeNodeControlBridge_JN5169_COORDINATOR_115200.bin -O /tmp/zigate.bin
+echo "f27441dcb06a1915444c02a4125c504b076475b9dc13abad8608f7ab2f890ceb  /tmp/zigate.bin" | sha256sum -c - && jnflash /tmp/zigate.bin && jntool erase_pdm
+```
+
+The **ZHWG11LM** takes Lumi-Router only (it sets its SKY66112 up; see
+OpenLumi's pages), never the ZiGate image, which has no settings for that
+front end. Then put the noted services back:
 
 ```sh
 grep -qx '# complete' /root/zrh-services && while read s r e; do [ "$s" = "#" ] && continue; if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
