@@ -95,7 +95,7 @@ Decided 2026-11-24; `zrh-donglem` 0.2.0 (0.3.0: the version of the hub release):
 | Flash | 16 MiB (Puya, JEDEC 85 20 18), no flash encryption, no secure boot |
 | Console | CP2102N USB-UART on UART0; its DTR/RTS drive EN/GPIO0 (classic auto-reset); USB product "SONOFF Dongle Max MG24" |
 | Radio | EFR32MG24A420F1536IM48; stock firmware "1.0.0" (EmberZNet NCP, EZSP over ASH), 115 200 Bd, no RTS/CTS; Gecko bootloader at 115 200 |
-| Stock ESP32 firmware | "Dongle-M" 1.0.7, ESP-IDF v5.2.1, in `ota_0`; second-stage bootloader ESP-IDF v5.2.1 (silent log) |
+| Stock ESP32 firmware | "Dongle-M" 1.0.7, ESP-IDF v5.2.1, in `ota_0`; second-stage bootloader ESP-IDF v5.2.1, which logs on UART1, the MG24's UART, not on the console (the hub clears what it leaves in that UART: `firmware/gateway/src/uart.rs`) |
 
 Pins (`hub_core::profile::DONGLE_M`, the single source the firmware uses;
 SONOFF's guide "Running ESPHome firmware on Dongle-M" and its ESPHome
