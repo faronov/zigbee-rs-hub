@@ -318,9 +318,9 @@ you made any. The updater stays `zrh-safeboot` 0.2.3; the API is 1.17.
   different models its devices are: devices of one model share its
   definition. **With every device another model, count on about 20.** On the
   ZB-GW03's image, on Wi-Fi with a browser page and a second client but
-  without a radio, 20 left 23 KB of memory at the lowest point and 24 left
-  14 KB (0.7.4: 20 were on the edge, 24 restarted). With 28 the hub does not
-  start, as before. With devices of a few models, as in most homes, the hub
+  without a radio, 20 left 17 KB of memory at the lowest point in 12 minutes
+  and 24 left 4 KB (0.7.4: 20 were on the edge, 24 restarted). With 28 the
+  hub does not start, as before. With devices of a few models, as in most homes, the hub
   reaches its own limit first: 25 devices on `zrh-lite`, 33 on `zrh-gw03`,
   `zrh-gw90` and `zrh-lite-znp`. Joining closes by itself while too little
   memory is free, so pairing devices one by one stops in time.
