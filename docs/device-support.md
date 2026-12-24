@@ -1631,11 +1631,25 @@ reuse a context variable name (7.3).
 |---|---|---|
 | `x` | the binding's decoded value (`int`, `float`, `bool`, `str`, `bytes`) | `from`, `to` (the value being written) |
 | `payload` | `bytes` | event `when`/`event`/`attrs`, `gp {cmd}` bindings, `raw` DPs, `press.payload` |
-| `state.<key>` | the current state of another entity of the same device | everything except `present_if`; read-only, no cycles (the compiler orders entities and rejects cycles) |
+| `state.<key>` | the current state of another entity of the same device; in `from`, `state.<own key>` is the entity's value before this report (`null` if none) | everything except `present_if`; read-only; cycles between different entities are forbidden (zdefc does not check this) |
 | `opt.<key>` | value of a `hub` binding entity | everything except `present_if` |
 | `last` | `str`/`null`: the entity's previous event type | event `when`/`event` |
 | `gpd.device_id`, `gpd.manufacturer_id`, `gpd.model_id`, `gpd.src_id` | `int` | GP definitions, `present_if` |
 | `fp.app_version`, `fp.hw_version`, `fp.mfr_code`, `fp.sw_build`, `fp.stack_version`, `fp.zcl_version`, `fp.date_code`, `fp.manufacturer`, `fp.model` | `int`/`str` (names trimmed of trailing spaces and NULs) | `present_if` |
+
+An entity keeps its last value over a report that clears it with its own
+state, e.g. the reason a plug gives for a switch-off and takes back at once:
+
+```yaml
+from: 'x == 0 ? state.trip ?? "none" : lookup(x, {1: "over_current"}, "other")'
+```
+
+- It survives a restart of the hub like every state. States are stored every
+  15 minutes (every 6 hours when only diagnostic ones of the device changed)
+  and at a clean restart: a power loss can lose the newest.
+- The same value again changes nothing: `last_changed` stays.
+- `state.<key>` is the first entity with that key: not for a key the device
+  has on several endpoints.
 
 ### 7.4 Built-in functions
 
