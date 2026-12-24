@@ -20,8 +20,10 @@ RUST = "_ZN3hub3run17h0123456789abcdefE"
 CODE, DATA = 0x400D1000, 0x3F400000
 ENTRY, RETW, NOP = 0x004136, 0x000090, 0x0020F0
 S32C1I, L8UI, L32I = 0x00E322, 0x000322, 0x002322
-JX = 0x0002A0
-ADDX4, ADDX8, L32I_A2 = 0xA02280, 0xB02280, 0x002222  # a2 = a2 << 2 + a8, a2 << 3 + a8; a2 = [a2]
+MEMW = 0x0020C0
+ADDX2, ADDX4, ADDX8 = 0x909280, 0xA09280, 0xB09280  # a9 = (a2 << 1, 2, 3) + a8
+L32I_A9, JX = 0x002922, 0x0002A0  # a2 = [a9]; jx a2
+MOVI_A3_1 = 0x01A032
 
 
 def j(at: int, to: int) -> int:
@@ -38,6 +40,15 @@ def call8(at: int, to: int) -> int:
 
 def l32r(at: int, literal: int) -> int:
     return ((literal - (at + 3 & ~3) >> 2) & 0xFFFF) << 8 | 0x81
+
+
+def bltu(at: int, to: int, r=3) -> int:
+    """To `to` if a3 < a2 (`r` 11: BGEU, a3 >= a2)."""
+    return (to - at - 4 & 0xFF) << 16 | r << 12 | 0x327
+
+
+def words(*w: int) -> bytes:
+    return b"".join((x & 0xFFFFFFFF).to_bytes(4, "little") for x in w)
 
 
 def ins(*words: int) -> bytes:
@@ -116,70 +127,125 @@ class ScanTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             check.review("gap f 6")
 
-    def test_a_computed_jump_needs_its_own_table(self):
-        at = lambda *offsets: b"".join((CODE + o).to_bytes(4, "little") for o in offsets)
-        pool = DATA.to_bytes(4, "little") + at(28)
-        # a8: the table; a2: its index; a2 = the word: `jx a2`.
-        load = [l32r(CODE + 11, CODE), ADDX4, L32I_A2]
-        code = pool + ins(ENTRY, *load, JX, NOP, S32C1I, RETW)
-        f = {RUST: (8, len(code))}
-        self.assertIn(f"s32c1i: 1 in Rust function {RUST}", run(code, f, data=at(26)))
-        self.assertIn("a table (0x3f400000) that is not its function's", run(code, f)[0])
-        # Kept on the stack meanwhile, past a call, or copied.
-        kept = pool + ins(ENTRY, l32r(CODE + 11, CODE), 0x046182, call8(CODE + 17, CODE + 8), 0x042182, ADDX4, L32I_A2, JX, NOP, RETW)
-        self.assertEqual(run(kept, {RUST: (8, len(kept))}, data=at(32)), [])
-        # Astra's case: a jump with a known target does not vouch for another one.
-        two = lambda second: pool + ins(ENTRY, beqz(CODE + 11, CODE + 20), l32r(CODE + 14, CODE + 4), 0x0008A0) + second + b"\0" * 5 + ins(RETW)
-        long_branch = two(ins(RETW))
-        self.assertEqual(run(long_branch, {RUST: (8, len(long_branch))}), [])
-        unknown = two(ins(JX))
-        self.assertEqual(run(unknown, {RUST: (8, len(unknown))}), [f"{CODE + 20:#x} in {RUST}: a computed jump to anything"])
+    # GCC's jump table from CODE + 4: a3 = 1; if (a3 < a2) goto default (CODE + 25); goto table[a2] (28 or 31).
+    HEAD = [ENTRY, MOVI_A3_1, bltu(CODE + 10, CODE + 25)]
+    TABLE = [l32r(CODE + 13, CODE), ADDX4, L32I_A9, JX]
+    CASES = [RETW, RETW, S32C1I, RETW]
+    ENTRIES = words(CODE + 28, CODE + 31)
 
-    def test_a_jump_must_be_known_on_every_way_to_it(self):
-        pool = lambda *a: b"".join(x.to_bytes(4, "little") for x in a)
-        JX_A8 = 0x0008A0
-        go = lambda code, at, **k: " ".join(run(code, {RUST: (at, len(code))}, **k))
-        # `beqz` goes round the load of the table's address.
-        code = pool(DATA) + ins(ENTRY, beqz(CODE + 7, CODE + 13), l32r(CODE + 10, CODE), ADDX4, L32I_A2, JX, NOP, RETW)
-        self.assertIn("a computed jump to anything", go(code, 4, data=pool(CODE + 25)))
-        # Astra's two: a constant and an undefined way, a constant and one outside the function.
-        code = pool(CODE + 20, 0) + ins(ENTRY, beqz(CODE + 11, CODE + 17), l32r(CODE + 14, CODE), JX_A8, RETW)
-        self.assertIn("a computed jump to anything", go(code, 8))
-        code = pool(CODE + 26, 0x40300000) + ins(ENTRY, beqz(CODE + 11, CODE + 20), l32r(CODE + 14, CODE), j(CODE + 17, CODE + 23), l32r(CODE + 20, CODE + 4), JX_A8, RETW)
-        self.assertIn("a constant (0x40300000) that is not its function's", go(code, 8))
-        # A table and another function's.
-        code = pool(DATA, DATA + 8) + ins(ENTRY, beqz(CODE + 11, CODE + 20), l32r(CODE + 14, CODE), j(CODE + 17, CODE + 23), l32r(CODE + 20, CODE + 4), ADDX4, L32I_A2, JX, NOP, RETW)
-        self.assertIn("a table (0x3f400008) that is not its function's", go(code, 8, data=pool(CODE + 35, 0, 0x40300000)))
+    def jump(self, head=None, table=None, cases=None, data=ENTRIES, allow="", more=b"", name=RUST) -> str:
+        code = words(DATA) + ins(*(head or self.HEAD), *(table or self.TABLE), *(cases or self.CASES)) + more
+        return " ".join(run(code, {name: (4, len(code) - 4)}, allow, data=data))
 
-    def test_a_table_ends_where_the_next_one_begins(self):
-        """Two matches of a function, their tables side by side: the first
-        jump does not lead into the second match, past its table's load."""
-        pool = lambda *a: b"".join(x.to_bytes(4, "little") for x in a)
-        first = [ENTRY, l32r(CODE + 11, CODE), ADDX4, L32I_A2, 0x002382, JX]  # From 8. a8 is something else then.
-        second = [NOP, l32r(CODE + 29, CODE + 4), NOP, ADDX4, L32I_A2, JX, RETW]  # From 26; behind the load: 32.
-        code = pool(DATA, DATA + 4) + ins(*first, *second)
-        data = pool(CODE + 26, CODE + 44, CODE + 32)
-        self.assertEqual(run(code, {RUST: (8, len(code))}, data=data), [])
+    def test_gccs_jump_table_is_read(self):
+        """Each case is read, and nothing behind the bound."""
+        self.assertEqual(self.jump(), f"s32c1i: 1 in Rust function {RUST}")
+        self.assertEqual(self.jump(data=self.ENTRIES + words(0, 0x40300000)), f"s32c1i: 1 in Rust function {RUST}")
+        good = dict(cases=[RETW, RETW, L32I, RETW])
+        self.assertEqual(self.jump(**good), "")
+        # NOP and MEMW between; the bound in the check; the check that jumps over `j default`.
+        self.assertEqual(self.jump(table=[l32r(CODE + 13, CODE), ADDX4, L32I_A9, MEMW, JX], head=[ENTRY, MOVI_A3_1, bltu(CODE + 10, CODE + 28)],
+                                   data=words(CODE + 31, CODE + 34), **good), "")
+        self.assertEqual(self.jump(head=[ENTRY, NOP, (CODE + 25 - CODE - 14) << 16 | 0x22F6], **good), "")  # bgeui a2, 2
+        over = [bltu(CODE + 10, CODE + 16, 11), j(CODE + 13, CODE + 31), NOP, l32r(CODE + 19, CODE), ADDX4, L32I_A9, JX]
+        self.assertEqual(self.jump(head=[ENTRY, MOVI_A3_1], table=over, data=words(CODE + 34, CODE + 37), **good), "")
+        self.assertEqual(self.jump(head=[ENTRY, MOVI_A3_1], table=[0x0222B6, *over[1:]], data=words(CODE + 34, CODE + 37), **good), "")  # bltui a2, 2
+
+    def test_a_computed_jump_is_that_table_or_an_error(self):
+        """The review's cases among them: a scale that is dropped, a register
+        that a loop changes, a spill overwritten through a copy of a1."""
+        l32i_a8_spill, far = 0x042182, words(CODE + 28, 0x40300000)
+        for name, case, why in (
+            ("addx2", dict(table=[self.TABLE[0], ADDX2, *self.TABLE[2:]]), "no ADDX4"),
+            ("addx8", dict(table=[self.TABLE[0], ADDX8, *self.TABLE[2:]]), "no ADDX4"),
+            ("one entry of two", dict(data=far), "not each of its 2 entries"),
+            ("no second entry", dict(data=words(CODE + 28)), "not each of its 2 entries"),
+            ("no table", dict(table=[l32r(CODE + 13, CODE - 4), *self.TABLE[1:]]), "not each of its 2 entries"),
+            ("not at offset 0", dict(table=[*self.TABLE[:2], 0x012922, JX]), "no load at offset 0"),
+            ("another register", dict(table=[*self.TABLE[:3], 0x0004A0]), "no load at offset 0"),
+            ("no check", dict(head=[ENTRY, MOVI_A3_1, NOP]), "no bounds check"),
+            ("the sum elsewhere", dict(table=[self.TABLE[0], 0xA04280, *self.TABLE[2:]]), "no ADDX4"),
+            ("the table elsewhere", dict(table=[self.TABLE[0] ^ 0xF0, *self.TABLE[1:]]), "no L32R"),
+            ("the table over the index", dict(table=[self.TABLE[0] ^ 0xA0, 0xA09220, *self.TABLE[2:]]), "no L32R"),
+            ("another index in BGEUI", dict(head=[ENTRY, NOP, (CODE + 25 - CODE - 14) << 16 | 0x24F6]), "no bounds check"),
+            ("another index checked", dict(head=[ENTRY, MOVI_A3_1, bltu(CODE + 10, CODE + 25) ^ 0x60]), "no bounds check"),
+            ("a check that leads there both ways", dict(head=[ENTRY, MOVI_A3_1, bltu(CODE + 10, CODE + 13)]), "both ways"),
+            ("no constant bound", dict(head=[ENTRY, L32I ^ 0x0010, bltu(CODE + 10, CODE + 25)]), "no bounds check with a constant"),
+            ("a negative bound", dict(head=[ENTRY, 0xFFAF32, bltu(CODE + 10, CODE + 25)]), "no bounds check with a constant"),
+            ("a spill for the table", dict(table=[l32i_a8_spill, *self.TABLE[1:]]), "no L32R"),
+            ("a constant", dict(table=[NOP, NOP, l32r(CODE + 19, CODE) ^ 0xA0, JX]), "no load"),
+            ("nothing known", dict(table=[NOP, NOP, NOP, JX]), ""),
+        ):
+            with self.subTest(name):
+                self.assertRegex(self.jump(**case), rf"{CODE + 22:#x} in \S+: a computed jump that is not GCC's jump table \(.*{why}.*\) and not listed")
+
+    def test_the_bound_is_what_the_straight_line_before_the_check_puts_there(self):
+        nop_n = b"\x3d\xf0"
+        def go(head: bytes) -> str:
+            at = CODE + 7 + len(head)
+            code = words(DATA) + ins(ENTRY) + head + ins(bltu(at, at + 15), l32r(at + 3, CODE), ADDX4, L32I_A9, JX, RETW, RETW, RETW)
+            return " ".join(run(code, {RUST: (4, len(code) - 4)}, data=words(at + 18, at + 21)))
+        movi_n = lambda v: ((v & 15) << 12 | 0x30C | (v & 0x70)).to_bytes(2, "little")
+        self.assertEqual(go(movi_n(1) + nop_n), "")
+        self.assertEqual(go(ins(MOVI_A3_1, MEMW)), "")
+        for name, head in (("negative", movi_n(-1) + nop_n), ("written since", ins(MOVI_A3_1, 0x002432)), ("a call since", ins(MOVI_A3_1, call8(CODE + 10, CODE + 4)))):
+            with self.subTest(name):
+                self.assertIn("no bounds check with a constant before it", go(head))
+
+    def test_no_other_way_leads_into_a_jump_table(self):
+        # From behind it (a loop) to its L32R, its ADDX4 and its JX, and past the MOVI to the check.
+        for to, why in ((13, "other ways lead"), (16, "other ways lead"), (22, "other ways lead"), (10, "no bounds check with a constant")):
+            with self.subTest(to=to):
+                self.assertIn(why, self.jump(cases=[RETW, NOP, L32I, j(CODE + 34, CODE + to)]))
+        # A call, and an entry of the table itself.
+        self.assertIn("other ways lead", self.jump(cases=[RETW, call8(CODE + 28, CODE + 16), RETW, RETW]))
+        self.assertIn("other ways lead", self.jump(data=words(CODE + 28, CODE + 16), cases=[RETW, RETW, RETW, RETW]))
+        # The only way, but a branch.
+        apart = [self.TABLE[0], j(CODE + 16, CODE + 22), RETW, *self.TABLE[1:]]
+        self.assertIn("a branch leads", self.jump(head=[ENTRY, MOVI_A3_1, bltu(CODE + 10, CODE + 31)], table=apart, data=words(CODE + 34, CODE + 37)))
+        # A table that no aligned load reads.
+        code = words(DATA + 2) + ins(*self.HEAD, *self.TABLE, RETW, RETW, RETW, RETW)
+        self.assertIn("not each of its 2 entries", " ".join(run(code, {RUST: (4, len(code) - 4)}, data=b"\0\0" + self.ENTRIES + b"\0\0")))
+
+    def test_a_target_outside_the_code_is_an_error(self):
+        """It was tried for ever, or dropped."""
+        for branch in (j, beqz):
+            self.assertIn(f"{CODE + 0x200:#x}: outside the image's code, reached from the branch at {CODE + 3:#x}", " ".join(run(ins(ENTRY, branch(CODE + 3, CODE + 0x200), RETW))))
+        self.assertIn("outside the image's code, reached from the call", " ".join(run(ins(ENTRY, call8(CODE + 3, CODE + 0x200), RETW))))
+        self.assertEqual(run(ins(ENTRY, call8(CODE + 3, CODE + 0x200), RETW), other={"ets_printf": CODE + 0x200}), [])
+        self.assertIn("outside the image's code", " ".join(run(ins(ENTRY, j(CODE + 3, CODE + 0x200)), other={"ets_printf": CODE + 0x200})))
 
     def test_a_reviewed_jump_has_to_fit(self):
         # a8 = h, a2 = a8 + 8 * index; the targets h+0x10 and h+0x18.
-        code = (CODE + 4).to_bytes(4, "little") + ins(l32r(CODE + 4, CODE), ADDX8, JX)
+        code = words(CODE + 4) + ins(l32r(CODE + 4, CODE), 0xB02280, JX)
         code += b"\0" * (20 - len(code)) + (ins(NOP, 0x003000) + b"\0\0") * 2 + b"\0" * 4
         h, x = {"h": (4, 0), "next": (40, 0)}, ins(0x003000) + b"\0"
         go = lambda line, code=code: " ".join(run(code + x, h, line))
-        self.assertIn("plus an index, for which no line", go(""))
-        self.assertEqual(go("slots h+0x6 h+0x10 8 2"), "")
-        for line, why in (("slots h+0x6 h+0x10 8 4", "no line of iram-heap-c.txt fits"),  # one of them is in `next`
-                          ("slots h+0x6 h+0x12 8 2", "no line of iram-heap-c.txt fits"),
-                          ("slots h+0x6 h+0x80 8 2", "h+0x80 in iram-heap-c.txt: behind its end"),
-                          ("slots nobody+0x6 h+0x10 8 2", "0 functions of that name"),
-                          ("slots h+0x6 h+0x10 8 2\nslots h+0x0 h+0x10 8 2", "slots h+0x0 in iram-heap-c.txt: no jump there that needs it (stale)")):
+        body = "8100008022b0a00200"
+        self.assertIn("not listed in", go(""))
+        self.assertEqual(go(f"jump h+0x6 {body} h+0x0 h+0x10 8 2"), "")
+        for line, why in ((f"jump h+0x6 {body} h+0x0 h+0x10 8 4", "behind the end of h"),  # One of them is in `next`.
+                          (f"jump h+0x6 {body} h+0x4 h+0x10 8 2", "what it loads is not h+0x4"),
+                          (f"jump h+0x6 {body} h+0x0 h+0x80 8 2", "h+0x80 in iram-heap-c.txt: behind its end"),
+                          (f"jump h+0x6 {body.replace('b0', 'a0')} h+0x0 h+0x10 8 2", f"its bytes are {body}"),
+                          (f"jump nobody+0x6 {body} h+0x0 h+0x10 8 2", "0 functions of that name"),
+                          (f"jump h+0x6 {body} h+0x0 h+0x10 8 2\njump h+0x3 {body} h+0x0 h+0x10 8 2", "the jump h+0x3 in iram-heap-c.txt: none there (stale)")):
             with self.subTest(line=line):
                 self.assertIn(why, go(line))
-        self.assertIn("s32c1i: 1 in h", go("slots h+0x6 h+0x10 8 2", code[:28] + ins(S32C1I) + code[31:]))
-        for line in ("slots h 6 3 1", "slots h+0x6 h+0x10 0 2", "slots h+0x6 h+0x10 8 2\nslots h+0x6 h+0x10 8 2"):
+        self.assertIn("s32c1i: 1 in h", go(f"jump h+0x6 {body} h+0x0 h+0x10 8 2", code[:28] + ins(S32C1I) + code[31:]))
+        for line in ("jump h 6 3 1", f"jump h+0x6 {body} h+0x0 h+0x10 0 2", "jump h+0x6 a00200 h+0x0 h+0x10 8 2", f"table h+0x6 {body} 0"):
             with self.assertRaises(SystemExit):
                 check.review(line)
+
+    def test_a_reviewed_table_has_its_entries_read(self):
+        head = [ENTRY, NOP, bltu(CODE + 10, CODE + 25)]  # The bound comes from elsewhere.
+        body = (words(DATA) + ins(*head, *self.TABLE))[10:]
+        body = (body[:4] + b"\0\0" + body[6:]).hex()
+        go = lambda count, body=body: self.jump(head=head, name="f", allow=f"table f+0x12 {body} {count}")
+        self.assertIn("s32c1i: 1 in f, not in", go(2))
+        self.assertNotIn("computed jump", go(2))
+        self.assertIn("not each of its 3 entries", go(3))
+        self.assertIn("its bytes are", go(2, body.replace("a0", "90", 1)))
 
     def test_a_reading_out_of_step_is_an_error(self):
         # Into the middle of an instruction, and code over a literal.
@@ -231,7 +297,7 @@ class OptionTests(unittest.TestCase):
                 "sdkconfig": "firmware/gateway/sdkconfig.iram-heap" in text,
                 "component": "../components/iram_heap" in text,
                 "web row": '"iram-heap"' in text,
-                "flags": "target-feature=-s32c1i,-fp" in flags,
+                "flags": "target-feature=-s32c1i,-fp" in flags and "jump-tables=no" in flags,
                 "scan": job.is_file() and "tools/check-iram-heap.py" in job.read_text(),
                 "sdkconfig check": job.is_file() and "check_lite_sdkconfig" in job.read_text() and "firmware/gateway/sdkconfig.iram-heap" in text,
             }

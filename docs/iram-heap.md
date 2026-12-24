@@ -76,7 +76,7 @@ loss of power.
 | Settings | `firmware/gateway/sdkconfig.iram-heap` | one core (ESP-IDF's byte emulation needs it; the second core's 32 KiB cache becomes heap), `CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY`, Wi-Fi's fast paths and the ring buffers in flash; ESP-IDF's RTC memory heap off (it would count as DRAM in every memory check, and a crash report would cut a stack there short; `check_lite_sdkconfig` in `tools/release-images.py` checks the generated file) |
 | Placement | `crates/hub-core/src/iram_heap.rs`, `firmware/espapp/src/alloc.rs` | blocks of word-aligned types up to 8 KiB prefer IRAM; byte data (`String`, `Vec<u8>`: JSON, frames, I/O buffers) and larger blocks prefer DRAM |
 | Atomics, `memcmp`, `memmove` | `firmware/components/iram_heap` | atomics that work in IRAM; the two functions by words (the ROM's go byte by byte) |
-| Compiler flags | `.cargo/config.toml`: `-s32c1i,-fp` | see [What must not touch IRAM](#what-must-not-touch-iram) |
+| Compiler flags | `.cargo/config.toml`: `-s32c1i,-fp`; `-Cjump-tables=no` | see [What must not touch IRAM](#what-must-not-touch-iram); without jump tables CI can follow all of Rust's code |
 | Limits | `Resources::LITE_EZSP` | as before: the device limit ([below](#device-limit)), and every guard on the DRAM |
 
 A byte, half-word or unaligned access in IRAM traps, and ESP-IDF carries it
@@ -126,9 +126,14 @@ It is enforced, not agreed on:
 2. **CI and the release scan the linked image**
    (`tools/check-iram-heap.py`, the `gw03` job and `hub-release.yml`). The
    scan decodes the code itself, from every function, call, branch and
-   jump table; each computed jump is traced to its own table. Every byte of the image's code must then be an instruction it
-   reached, a constant that code loads, or a rest in which none of these
-   instructions can be read; anything else is an error. One of them in a
+   jump table. Rust has no jump tables here (`-Cjump-tables=no`). Any other
+   computed jump must be GCC's jump table to the letter, with a constant
+   bound and every entry inside the function, or be listed with its exact
+   bytes and targets in `tools/iram-heap-c.txt`; where a jump of another
+   form leads is not guessed, it is an error. Every byte of the image's code
+   must then be an instruction the scan reached, a constant that code loads,
+   or a rest in which none of these instructions can be read; anything else
+   is an error too. One of the instructions in a
    Rust function fails the build. So does one in a C or assembly function
    that `tools/iram-heap-c.txt` does not list with a reason, another number
    of them than listed, a line of that list that no longer applies, Rust
@@ -243,7 +248,8 @@ For a classic ESP32 image without PSRAM (`zrh-gw90`, `zrh-lite`,
 1. `firmware/gateway/sdkconfig.iram-heap` in its sdkconfig list, in its
    `Cargo.toml` and in `boards/images/<image>.toml`, then `boardc`.
 2. `../components/iram_heap` among its `extra_components`.
-3. `-C target-feature=-s32c1i,-fp` in its `.cargo/config.toml`.
+3. `-C target-feature=-s32c1i,-fp` and `-Cjump-tables=no` in its
+   `.cargo/config.toml`, and the `iram-heap` feature of `zrh-gateway`.
 4. `tools/check-iram-heap.py` in its CI script and in the release.
 5. This repository's bootloader on every board it runs on, or a check that
    the one there leaves the NCP's UART alone ([One core](#one-core)).
