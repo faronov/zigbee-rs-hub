@@ -170,7 +170,10 @@ clear sb/req, sb/last = outcome
    which installs the last good release; the hub then reports that the
    image did not confirm itself. An image that is not healthy within 10
    minutes restarts unconfirmed (a hang that crashes nothing must not keep
-   it), and one that otadata says already failed its trial
+   it); so does one whose confirmation fails (tried again every 10 s until
+   then) and, at once, one without the memory for the thread that would
+   confirm it. A timer armed before the hub starts restarts it half a minute
+   after the 10 minutes if that thread is stuck. One that otadata says already failed its trial
    (`ABORTED`/`INVALID`, read from the otadata entries themselves, never
    taken for confirmed) restarts too.
 
@@ -457,8 +460,8 @@ such path; the updater's answer has `"mode": "safeboot"`).
   can install the updater; installing the updater again ends it ([Updating the
   updater](#updating-the-updater)).
 - **An image that never confirms:** the bootloader starts the updater,
-  which installs the last good release after 2 minutes. An image that is
-  not healthy within 10 minutes of its trial restarts itself unconfirmed.
+  which installs the last good release after 2 minutes. An image that has
+  not confirmed itself within 10 minutes of its trial restarts unconfirmed.
 - **The updater's own idle exit** (`hub_update::handoff::idle_exit`): no
   client for 10 minutes and the slot still holds the image it found at
   its start: it boots the hub again. A slot that a write touched (cut

@@ -140,6 +140,9 @@ impl hub_app::Platform for Gateway {
     fn take_crash(&self) -> Option<hub_app::crash::Report> {
         zrh_espapp::cpanic::take_report()
     }
+    fn crash_stored(&self) {
+        zrh_espapp::cpanic::report_stored()
+    }
     fn firmware(&self) -> Option<hub_app::crash::Firmware> {
         Some(zrh_espapp::cpanic::firmware_id())
     }
