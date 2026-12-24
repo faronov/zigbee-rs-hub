@@ -1320,7 +1320,8 @@ fn a_leave_after_a_network_report_since_the_token_is_refused() {
 /// anew.
 #[test]
 fn a_leave_compares_what_the_radio_answers() {
-    let tampers: [(&str, fn(&mut HubNetState)); 3] = [
+    type Tamper = (&'static str, fn(&mut HubNetState));
+    let tampers: [Tamper; 3] = [
         ("another IEEE", |n| n.ieee = 0x0015_8D00_0099_0001),
         ("another network", |n| n.ext_pan_id ^= 0xFF),
         ("passthrough off", |n| n.mode = 0),
