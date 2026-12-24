@@ -650,7 +650,7 @@ fn groups_bindings_and_one_device_take_an_item_at_a_time() {
             req["type"], c.peak, c.largest, c.bytes
         );
         assert!(
-            c.largest <= 3 * PIECE && c.peak < max,
+            c.largest <= 11 * 1024 && c.peak < max,
             "{}: {c:?}",
             req["type"]
         );
@@ -712,8 +712,11 @@ fn groups_bindings_and_one_device_take_an_item_at_a_time() {
     }
     hub.drain_events();
     let id = crate::hub::zigbee_id(ieee);
+    // With HUB_COLD_STRESS the device's knowledge is read from its record
+    // at every use, and unpacked for that.
+    let read = isize::from(std::env::var_os("HUB_COLD_STRESS").is_some()) * 12 * 1024;
     let get = json!({"id": 1, "type": "devices/get", "device": id});
-    let r = bounded(&mut hub, &mut api, s, get, 30 * 1024);
+    let r = bounded(&mut hub, &mut api, s, get, 30 * 1024 + read);
     assert_eq!(r["id"], *id);
     assert_eq!(r["endpoints"].as_array().unwrap().len(), 10);
     assert_eq!(
@@ -721,7 +724,7 @@ fn groups_bindings_and_one_device_take_an_item_at_a_time() {
         r["resolution"]["mappings"].as_array().unwrap().len()
     );
     let diag = json!({"id": 1, "type": "devices/diagnostics", "device": id});
-    let r = bounded(&mut hub, &mut api, s, diag, 48 * 1024);
+    let r = bounded(&mut hub, &mut api, s, diag, 48 * 1024 + read);
     assert_eq!(r["fingerprint"]["endpoints"].as_array().unwrap().len(), 10);
     assert!(!r["frames"].as_array().unwrap().is_empty());
     assert_eq!(r, hub.diagnostics(&id).unwrap());
