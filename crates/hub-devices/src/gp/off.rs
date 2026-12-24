@@ -69,7 +69,7 @@ pub mod stored {
 
 impl<T: ZigbeeTransport> Hub<T> {
     /// No backend of this image has a sink.
-    pub fn on_gp_heard(&mut self, _: GpEvent, _: std::time::Instant, _now: Millis) -> bool {
+    pub fn on_gp_heard(&mut self, _: GpEvent, _: hub_coord::Heard, _now: Millis) -> bool {
         true
     }
     /// Nothing to store.

@@ -7,7 +7,7 @@
 //! with the GPD, or has shown in a complete interview that it has no sink;
 //! the hub takes off what it finds ([`GpLink`]). Anything else is no answer.
 
-use std::time::Instant;
+use hub_coord::Heard;
 
 use crate::json;
 use serde_json::{Map, Value as J};
@@ -1457,7 +1457,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 payload: frame.encode(),
                 options: TxOptions {
                     ack: !group,
-                    heard: Some(self.gp.heard.unwrap_or_else(Instant::now)),
+                    heard: Some(self.gp.heard.unwrap_or_else(Heard::now)),
                     ..TxOptions::default()
                 },
             };

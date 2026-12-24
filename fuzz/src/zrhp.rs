@@ -32,7 +32,7 @@ macro_rules! decode_all {
 /// One message as the hub takes it.
 pub fn message(m: &Message) {
     let _ = m.status();
-    let _ = hub_ncp::coord::convert::coord_event(m, std::time::Instant::now());
+    let _ = hub_ncp::coord::convert::coord_event(m, hub_coord::Heard::now());
     let _ = hub_ncp::coord::scan_progress(m);
     decode_all!(m;
         system::EvtNcpReady, system::SysNegotiateRsp<'_>, system::SysGetInfoRsp<'_>,

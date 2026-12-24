@@ -50,7 +50,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hub_coord::{
-    ApsDst, PRESS_MAX_AGE, BackendConfig, BackendKind, Code, CoordError, CoordEvent, CoordStatus, Coordinator,
+    ApsDst, Heard, PRESS_MAX_AGE, BackendConfig, BackendKind, Code, CoordError, CoordEvent, CoordStatus, Coordinator,
     EndpointConfig, EventQueue, Inventory, InventoryDevice, Kind, Progress, RadioControl, Reply,
     Request, RequestId, SessionEvent, Terminal,
 };
@@ -109,7 +109,7 @@ enum Cmd {
         busy: u8,
         dst: ApsDst,
         /// [`TxOptions::heard`](hub_coord::TxOptions::heard).
-        heard: Option<Instant>,
+        heard: Option<Heard>,
     },
     Gp {
         msg_id: u16,
@@ -139,7 +139,7 @@ enum Cmd {
 enum PumpMsg {
     Cmd(RequestId, Cmd),
     /// And when it came.
-    Ncp(Message, Instant),
+    Ncp(Message, Heard),
     Stop,
 }
 
@@ -331,7 +331,7 @@ impl ZrhpCoordinator {
     pub fn start(hub: Hub, cfg: BackendConfig, events: Arc<EventQueue>) -> Self {
         let shared = Arc::new(Shared::default());
         let sub = shared.clone();
-        hub.subscribe_into(Box::new(move |m| sub.inbox.send(PumpMsg::Ncp(m.clone(), Instant::now()))));
+        hub.subscribe_into(Box::new(move |m| sub.inbox.send(PumpMsg::Ncp(m.clone(), Heard::now()))));
         let pump = Pump {
             hub: hub.clone(),
             events: events.clone(),
@@ -603,7 +603,7 @@ pub(crate) struct Pump {
     /// Epoch of the session announced up.
     up: Option<u32>,
     /// The link session it is (its generation), and since when.
-    up_at: Option<(u32, Instant)>,
+    up_at: Option<(u32, Heard)>,
     inflight: Vec<Inflight>,
     /// APS requests waiting, in order, for a slot of the NCP.
     held: Vec<(RequestId, Cmd)>,
@@ -867,7 +867,7 @@ impl Pump {
         if self.up.is_some() {
             // The link was lost and is back before the pump saw it.
             if self.up_at.is_none_or(|(l, _)| l != link) {
-                self.up_at = Some((link, Instant::now()));
+                self.up_at = Some((link, Heard::now()));
             }
             return true;
         }
@@ -875,7 +875,7 @@ impl Pump {
             return true;
         }
         self.up = Some(epoch);
-        self.up_at = Some((link, Instant::now()));
+        self.up_at = Some((link, Heard::now()));
         let (info, caps) = self.shared.facts.of(&s);
         self.emit(CoordEvent::Session(Box::new(SessionEvent::Up {
             epoch,
@@ -1120,7 +1120,7 @@ impl Pump {
     /// Out of line: the decoding of an NCP event (`convert::coord_event`)
     /// stays off the frame of the pump's loop, under its requests' paths.
     #[inline(never)]
-    fn event(&mut self, m: &Message, at: Instant) -> bool {
+    fn event(&mut self, m: &Message, at: Heard) -> bool {
         if m.msg_id == ids::EVT_APS_DATA_CONFIRM {
             let i = self
                 .inflight
@@ -1144,9 +1144,9 @@ impl Pump {
 
     /// The session a press received at `heard` may go out in: the present
     /// one, if the press came in it and is not old.
-    fn press_session(&self, heard: Instant) -> Option<u32> {
+    fn press_session(&self, heard: Heard) -> Option<u32> {
         let (session, since) = self.up_at?;
-        (heard >= since && heard.elapsed() <= PRESS_MAX_AGE).then_some(session)
+        (heard.since(since) && heard.age() <= PRESS_MAX_AGE).then_some(session)
     }
 
     fn command(&mut self, id: RequestId, cmd: Cmd) -> bool {
@@ -2309,15 +2309,15 @@ mod tests {
     /// session the press came in, or not at all.
     #[test]
     fn a_press_is_never_sent_later() {
-        let press = |heard: Option<Instant>| {
+        let press = |heard: Option<Heard>| {
             let Request::Aps(mut r) = aps() else { unreachable!() };
             r.options.heard = heard;
             Request::Aps(r)
         };
         let (hub, sim, mut coord, q) = rig();
-        let before = Instant::now();
+        let before = Heard::now().earlier(Duration::from_millis(1));
         events_until(&q, |e| up(e).is_some());
-        let now = || Some(Instant::now());
+        let now = || Some(Heard::now());
         let ends = |id| {
             let evs = events_until(&q, |e| done(e, id));
             outcomes(&evs).into_iter().find(|(i, _)| *i == id).unwrap().1

@@ -2,10 +2,8 @@
 //! ([`CoordEvent`], [`ApsRequest`], [`hub_coord::gp`]; field names are 1:1
 //! with `zigbee_zrhp::msg`). Moved from `hub-app` (`convert.rs`).
 
-use std::time::Instant;
-
 use hub_coord::gp as eg;
-use hub_coord::{ApsDst as EApsDst, ApsIndication, ApsRequest, CoordEvent, JoinKind, NetChange};
+use hub_coord::{ApsDst as EApsDst, ApsIndication, ApsRequest, CoordEvent, Heard, JoinKind, NetChange};
 use zigbee_zrhp::codec::List;
 use zigbee_zrhp::msg::data::{ApsDataRequest, ApsDst, EvtApsDataIndication, indication_flags, tx_options};
 use zigbee_zrhp::msg::gp as wg;
@@ -72,7 +70,7 @@ fn translation(t: &wg::GpTranslation<'_>) -> eg::GpTranslation {
 }
 
 /// Converts an NCP event; `None` for events the hub does not take.
-pub fn coord_event(m: &Message, at: Instant) -> Option<CoordEvent> {
+pub fn coord_event(m: &Message, at: Heard) -> Option<CoordEvent> {
     let gp = |e| CoordEvent::Gp(Box::new(e), at);
     Some(match m.msg_id {
         ids::EVT_APS_DATA_INDICATION => {
@@ -382,7 +380,7 @@ mod tests {
             };
             let body = crate::driver::encode_body(&e).unwrap();
             let m = Message { kind: Kind::Event, msg_id: ids::EVT_GP_REMOTE_SINK_TABLE, tid: 1, payload: body };
-            let Some(CoordEvent::Gp(ev, _)) = coord_event(&m, Instant::now()) else { panic!() };
+            let Some(CoordEvent::Gp(ev, _)) = coord_event(&m, Heard::now()) else { panic!() };
             let want = eg::GpEvent::RemoteSinkTable {
                 src_nwk: 0x1234,
                 zcl_tsn: 9,
@@ -417,7 +415,7 @@ mod tests {
             asdu: Bytes16(&[0x18, 0x01, 0x0A]),
         };
         let m = Message { kind: Kind::Event, msg_id: ids::EVT_APS_DATA_INDICATION, tid: 1, payload: crate::driver::encode_body(&ind).unwrap() };
-        let Some(CoordEvent::Indication(i)) = coord_event(&m, Instant::now()) else { panic!() };
+        let Some(CoordEvent::Indication(i)) = coord_event(&m, Heard::now()) else { panic!() };
         assert_eq!(i.src_ieee, Some(0x00158d0001a2b3c4));
         assert_eq!(i.group, Some(0x0B84));
         assert_eq!(i.payload, [0x18, 0x01, 0x0A]);
@@ -426,19 +424,19 @@ mod tests {
         let last_hop = |last_hop_nwk| {
             let u = EvtApsDataIndication { dst_mode: 0x02, dst: 0, last_hop_nwk, ..ind.clone() };
             let m = Message { kind: Kind::Event, msg_id: ids::EVT_APS_DATA_INDICATION, tid: 1, payload: crate::driver::encode_body(&u).unwrap() };
-            let Some(CoordEvent::Indication(i)) = coord_event(&m, Instant::now()) else { panic!() };
+            let Some(CoordEvent::Indication(i)) = coord_event(&m, Heard::now()) else { panic!() };
             i.last_hop
         };
         assert_eq!((last_hop(0x5678), last_hop(0xFFFF)), (Some(0x5678), None));
         let b = EvtApsDataIndication { dst_mode: 0x0F, dst: 0xFFFD, ..ind.clone() };
         let m = Message { kind: Kind::Event, msg_id: ids::EVT_APS_DATA_INDICATION, tid: 1, payload: crate::driver::encode_body(&b).unwrap() };
-        let Some(CoordEvent::Indication(i)) = coord_event(&m, Instant::now()) else { panic!() };
+        let Some(CoordEvent::Indication(i)) = coord_event(&m, Heard::now()) else { panic!() };
         assert_eq!((i.broadcast, i.last_hop, i.group), (true, None, None));
     }
 
     #[test]
     fn joins_say_how_authorizations_refusals_leaves_and_child_polls_are_events() {
-        let ev = |msg_id, payload| coord_event(&Message { kind: Kind::Event, msg_id, tid: 1, payload }, Instant::now());
+        let ev = |msg_id, payload| coord_event(&Message { kind: Kind::Event, msg_id, tid: 1, payload }, Heard::now());
         let join = |join_type, decision| {
             let e = EvtDeviceJoined { nwk: 0x1234, ieee: Ieee::from_u64(7), parent_nwk: 0, join_type, capability: 0x80, decision };
             ev(ids::EVT_DEVICE_JOINED, crate::driver::encode_body(&e).unwrap())

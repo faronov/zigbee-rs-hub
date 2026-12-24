@@ -1,9 +1,8 @@
 //! The Green Power engine: commissioning, frames, settings.
 
 use std::collections::VecDeque;
-use std::time::Instant;
 
-use hub_coord::PRESS_MAX_AGE;
+use hub_coord::{Heard, PRESS_MAX_AGE};
 
 use crate::json;
 use serde_json::Value as J;
@@ -163,7 +162,7 @@ pub struct GpHubState {
     /// When they are looked at again at the latest.
     pub pump_at: Millis,
     /// When the frame being handled was received.
-    pub heard: Option<Instant>,
+    pub heard: Option<Heard>,
     /// Commissioning window.
     pub window: GpWindow,
     /// GPDs in bidirectional commissioning (≤ [`MAX_PENDING`]).
@@ -226,10 +225,8 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// A GP event the coordinator received at `heard`. A frame that waited
     /// for longer than [`PRESS_MAX_AGE`] is dropped (`false`), unless it is
     /// part of a commissioning: nobody expects a press to work then.
-    pub fn on_gp_heard(&mut self, ev: GpEvent, heard: Instant, now: Millis) -> bool {
-        if matches!(&ev, GpEvent::Frame(f) if f.command_id < 0xE0)
-            && heard.elapsed() > PRESS_MAX_AGE
-        {
+    pub fn on_gp_heard(&mut self, ev: GpEvent, heard: Heard, now: Millis) -> bool {
+        if matches!(&ev, GpEvent::Frame(f) if f.command_id < 0xE0) && heard.age() > PRESS_MAX_AGE {
             return false;
         }
         self.gp.heard = Some(heard);

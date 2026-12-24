@@ -911,14 +911,15 @@ fn what_an_interview_does_not_tell_is_no_answer() {
 /// for a press carries the time it was heard.
 #[test]
 fn an_old_press_is_dropped() {
-    use std::time::{Duration, Instant};
+    use hub_coord::Heard;
+    use std::time::Duration;
     let mut b = bench(false);
     b.create();
-    let heard = Instant::now().checked_sub(Duration::from_secs(4)).unwrap();
+    let heard = Heard::now().earlier(Duration::from_secs(4));
     let press = |c| frame(b.sw, 0x02, 0x22, vec![], c, 3, 1);
     assert!(!b.hub.on_gp_heard(press(10), heard, b.now));
     assert!(b.hub.transport.aps().is_empty());
-    let heard = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+    let heard = Heard::now().earlier(Duration::from_secs(1));
     assert!(b.hub.on_gp_heard(press(11), heard, b.now));
     assert_eq!(b.hub.transport.aps()[0].options.heard, Some(heard));
 }

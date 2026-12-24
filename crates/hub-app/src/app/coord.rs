@@ -108,7 +108,7 @@ impl Runner {
             }
             CoordEvent::Gp(e, heard) => {
                 if !self.engine.on_gp_heard(*e, heard, now) {
-                    warn!("app: a Green Power frame waited {} ms: dropped", heard.elapsed().as_millis());
+                    warn!("app: a Green Power frame waited {} ms: dropped", heard.age().as_millis());
                 }
             }
             CoordEvent::NetworkState(c) => {
