@@ -478,25 +478,25 @@ const NO_CI_TABLE: [&str; 1] = ["firmware/lite/partitions-safeboot.csv"];
 
 #[test]
 fn every_image_is_built_and_sized_as_the_workflows_do() {
-    let release = text(".github/workflows/hub-release.yml");
+    // The release's build jobs run one script per group of images.
+    let release = text("tools/release-group.sh");
+    assert!(text(".github/workflows/hub-release.yml").contains("run: tools/release-group.sh "));
     let ci = ci_text();
     for p in plans() {
         if let Some(script) = &p.script {
             // tools/build-hub-firmware.sh builds it (tools/test_hub_build.py
-            // checks how): --layout <script>, or its default (all) for the
-            // Thread BR board's layouts.
-            let named = has_token(
-                &release,
-                &format!("tools/build-hub-firmware.sh --layout {script} --locked"),
-            );
-            let all = matches!(script.as_str(), "4mb" | "8mb" | "devtools")
-                && release.lines().any(|l| {
-                    l.trim_end()
-                        .ends_with("tools/build-hub-firmware.sh --locked")
-                });
+            // checks how): --layout <script>, for the Thread BR board's
+            // layouts with the image's PSRAM mode.
+            let psram = match script.as_str() {
+                "4mb" | "8mb" | "devtools" => {
+                    format!("--psram {} ", p.psram.expect("a PSRAM mode"))
+                }
+                _ => String::new(),
+            };
+            let call = format!("tools/build-hub-firmware.sh {psram}--layout {script} --locked");
             assert!(
-                named || all,
-                "{}: hub-release.yml never runs build-hub-firmware.sh for {script}",
+                has_token(&release, &call),
+                "{}: tools/release-group.sh never runs {call}",
                 p.id
             );
         } else {
@@ -516,7 +516,7 @@ fn every_image_is_built_and_sized_as_the_workflows_do() {
                     None => !l.contains("--features"),
                     Some(w) => has_token(l, w),
                 }),
-                "{}: hub-release.yml never builds {} with {want:?}: {builds:?}",
+                "{}: tools/release-group.sh never builds {} with {want:?}: {builds:?}",
                 p.id,
                 p.krate
             );
@@ -524,12 +524,11 @@ fn every_image_is_built_and_sized_as_the_workflows_do() {
             // or a copy of the ELF there (the Dongle Max's developer edition).
             let target = [
                 format!("$GITHUB_WORKSPACE/{}", p.target_dir),
-                format!("${{{{ github.workspace }}}}/{}", p.target_dir),
                 format!("\"{}/$elf\"", p.target_dir),
             ];
             assert!(
                 p.target_dir == "target" || target.iter().any(|t| has_token(&release, t)),
-                "{}: hub-release.yml never builds into {}",
+                "{}: tools/release-group.sh never builds into {}",
                 p.id,
                 p.target_dir
             );
@@ -607,18 +606,12 @@ fn every_image_is_built_and_sized_as_the_workflows_do() {
             p.id
         );
         if let Some(u) = &p.updater {
-            let named = has_token(
-                &release,
-                &format!("tools/build-hub-firmware.sh --layout {} --locked", u.build),
-            );
-            let all = u.build == "safeboot"
-                && release.lines().any(|l| {
-                    l.trim_end()
-                        .ends_with("tools/build-hub-firmware.sh --locked")
-                });
             assert!(
-                named || all,
-                "{}: hub-release.yml never builds the updater (--layout {})",
+                has_token(
+                    &release,
+                    &format!("tools/build-hub-firmware.sh --layout {} --locked", u.build),
+                ),
+                "{}: tools/release-group.sh never builds the updater (--layout {})",
                 p.id,
                 u.build
             );

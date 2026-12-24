@@ -198,6 +198,11 @@ if [ "$layout" = pr2 ]; then
   save_sdkconfig "$root/target-pr2" zrh-pr2 zrh-pr2
 fi
 if [ "$layout" = pr2-matter ]; then
+  # rs-matter puts its build time into the image (Matter's "last known good" time, seconds since 2000): with
+  # SOURCE_DATE_EPOCH, as in a release, that time, so that the same commit gives the same bytes.
+  if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+    export RS_MATTER_BUILD_MATTER_SECS="${RS_MATTER_BUILD_MATTER_SECS:-$((SOURCE_DATE_EPOCH - 946684800))}"
+  fi
   ESP_IDF_SDKCONFIG_DEFAULTS="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.pr2;firmware/hub/sdkconfig.matter;boards/generated/sdkconfig/esp32s3-16mb-dio-80m-octal.defaults" \
     CARGO_TARGET_DIR="$root/target-pr2-matter" cargo build --release --features board-pr2,mqtt,advanced,ota-store,catalog-fetch,matter-bridge ${cargo_args[@]+"${cargo_args[@]}"}
   save_sdkconfig "$root/target-pr2-matter" zrh-pr2-matter zrh-pr2-matter
