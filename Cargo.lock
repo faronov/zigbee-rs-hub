@@ -1655,6 +1655,7 @@ dependencies = [
  "hub-core",
  "hub-devices",
  "hub-ezsp",
+ "hub-gp",
  "hub-link",
  "hub-ncp",
  "hub-ota",
@@ -1669,6 +1670,7 @@ dependencies = [
  "sha2 0.10.9",
  "zdef",
  "zdefc",
+ "zigbee-gp",
  "zigbee-zrhp",
 ]
 
@@ -1727,6 +1729,17 @@ dependencies = [
  "hub-coord",
  "hub-vecmap",
  "log",
+]
+
+[[package]]
+name = "hub-gp"
+version = "0.1.0"
+dependencies = [
+ "hub-coord",
+ "hub-store",
+ "log",
+ "zigbee-crypto",
+ "zigbee-gp",
 ]
 
 [[package]]
@@ -5083,7 +5096,7 @@ dependencies = [
 [[package]]
 name = "zigbee-crypto"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
+source = "git+https://github.com/faronov/zigbee-rs?rev=7a939b45aa3cdded831097bb66561422084ab5ec#7a939b45aa3cdded831097bb66561422084ab5ec"
 dependencies = [
  "aes 0.8.4",
  "heapless",
@@ -5092,7 +5105,7 @@ dependencies = [
 [[package]]
 name = "zigbee-gp"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
+source = "git+https://github.com/faronov/zigbee-rs?rev=7a939b45aa3cdded831097bb66561422084ab5ec#7a939b45aa3cdded831097bb66561422084ab5ec"
 dependencies = [
  "heapless",
  "zigbee-crypto",
@@ -5137,12 +5150,12 @@ dependencies = [
 [[package]]
 name = "zigbee-types"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
+source = "git+https://github.com/faronov/zigbee-rs?rev=7a939b45aa3cdded831097bb66561422084ab5ec#7a939b45aa3cdded831097bb66561422084ab5ec"
 
 [[package]]
 name = "zigbee-zrhp"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
+source = "git+https://github.com/faronov/zigbee-rs?rev=7a939b45aa3cdded831097bb66561422084ab5ec#7a939b45aa3cdded831097bb66561422084ab5ec"
 
 [[package]]
 name = "zlib-rs"

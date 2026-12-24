@@ -513,6 +513,11 @@ fn app_thread(parts: AppThread, rx: Receiver<Input>, stop: Arc<AtomicBool>) {
         r.restore();
         r.inbound = inbound;
         r.admin.backend = Some(kind);
+        #[cfg(feature = "host-gp")]
+        if kind != hub_coord::BackendKind::Zrhp {
+            let group = r.engine.cfg.gp_group;
+            r.engine.transport.gp = Some(crate::gphost::GpHost::new(group));
+        }
         #[cfg(feature = "remote-radio")]
         r.set_remote(kind, remote);
         r.run(rx);
@@ -553,7 +558,14 @@ impl App {
                 let _ = bell.send(Input::Coord);
             }),
         ));
-        let endpoints = BackendConfig { endpoints: vec![endpoint_config(&cfg.endpoint)] };
+        #[cfg_attr(not(feature = "host-gp"), allow(unused_mut))]
+        let mut endpoints = BackendConfig { endpoints: vec![endpoint_config(&cfg.endpoint)] };
+        // These NCPs have no Green Power sink: the hub runs it. EmberZNet
+        // hands over the GPDFs its radio hears, Z-Stack does not.
+        #[cfg(feature = "host-gp")]
+        if backend.kind != hub_coord::BackendKind::Zrhp {
+            endpoints.endpoints.push(hub_gp::endpoint(backend.kind == hub_coord::BackendKind::Ezsp));
+        }
         let (coord, net) = (backend.coordinator)(endpoints, events.clone());
         let admin = net.clone();
         let records = backend.kv;
@@ -1056,6 +1068,10 @@ impl Runner {
             if let Some(due) = self.ota.next_due() {
                 wait = wait.min(Duration::from_millis(due.saturating_sub(self.now())));
             }
+            #[cfg(feature = "host-gp")]
+            if let Some(ms) = self.engine.transport.gp.as_ref().and_then(|g| g.due_in()) {
+                wait = wait.min(Duration::from_millis(ms));
+            }
             // A snapshot waits for its sink to send the previous pieces.
             if !self.outboxes.is_empty() {
                 wait = wait.min(Duration::from_millis(10));
@@ -1099,6 +1115,8 @@ impl Runner {
         self.registry.flush(&*self.records, &mut self.engine, now, true);
         self.last.flush(&*self.records, &self.engine, now, true);
         self.removed.flush(&*self.records, now);
+        #[cfg(feature = "host-gp")]
+        self.engine.transport.gp_settle();
     }
 
     /// The tick when it is due, then what follows every input.
@@ -1121,8 +1139,32 @@ impl Runner {
     /// [`settle`], then the automation runs waiting for what it decided.
     fn settled(&mut self) {
         let now = self.now();
+        #[cfg(feature = "host-gp")]
+        self.gp_host(now);
         settle(&mut self.engine, now);
         self.resume_requests();
+    }
+
+    #[cfg(feature = "host-gp")]
+    fn gp_session(&mut self) {
+        if self.engine.transport.gp_session() {
+            self.engine.gp_sink_loaded();
+        }
+    }
+
+    /// The hub's own Green Power sink ([`crate::gphost`]): its requests and
+    /// timers, then its events into the engine.
+    #[cfg(feature = "host-gp")]
+    #[inline(never)]
+    fn gp_host(&mut self, now: Millis) {
+        let t = &mut self.engine.transport;
+        if t.gp.is_none() {
+            return;
+        }
+        t.gp_run(self.admin.platform.as_deref());
+        while let Some((e, heard)) = self.engine.transport.gp.as_mut().and_then(|g| g.event()) {
+            self.gp_event(e, heard, now);
+        }
     }
 
     /// Out of line: its locals are not in [`Self::run`]'s frame under the

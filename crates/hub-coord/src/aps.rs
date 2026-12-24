@@ -63,6 +63,19 @@ impl Heard {
     }
 }
 
+impl TxOptions {
+    /// Whether the request may go out in the session that is up since
+    /// `since` ([`Self::heard`]).
+    pub fn due(&self, since: Heard) -> bool {
+        self.heard
+            .is_none_or(|at| at.since(since) && at.age() <= PRESS_MAX_AGE)
+    }
+}
+
+/// The Green Power profile and cluster.
+pub const GP_PROFILE: u16 = 0xA1E0;
+/// The Green Power cluster.
+pub const GP_CLUSTER: u16 = 0x0021;
 /// A press older than this does nothing any more.
 pub const PRESS_MAX_AGE: Duration = Duration::from_secs(3);
 

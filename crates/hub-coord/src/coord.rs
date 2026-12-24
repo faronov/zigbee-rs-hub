@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::gp::DirectGpdf;
 use crate::{
     ApsIndication, Capabilities, CoordError, GpEvent, Heard, NetworkOwnership, Progress, Request,
     RequestId, Terminal,
@@ -99,6 +100,11 @@ pub enum CoordEvent {
     /// Green Power event.
     /// And when its frame came.
     Gp(Box<GpEvent>, Heard),
+    /// A GPDF the NCP's radio heard, for the sink on the hub
+    /// ([`GpSupport::direct`](crate::GpSupport::direct)).
+    Gpdf(Box<DirectGpdf>, Heard),
+    /// A Green Power frame a proxy sent, for the same sink.
+    GpAps(Box<ApsIndication>, Heard),
     /// [`Progress`] of a request.
     Progress {
         /// The request.
@@ -127,6 +133,17 @@ pub enum CoordEvent {
         /// How many.
         events: u32,
     },
+}
+
+impl CoordEvent {
+    /// A frame the worker of a backend without a sink of its own received
+    /// now.
+    pub fn received(i: ApsIndication) -> Self {
+        if i.profile == crate::GP_PROFILE && i.cluster == crate::GP_CLUSTER {
+            return Self::GpAps(Box::new(i), Heard::now());
+        }
+        Self::Indication(i)
+    }
 }
 
 /// How a device joined (ZRHP `EVT_DEVICE_JOINED.join_type`, EZSP's trust
@@ -327,14 +344,15 @@ pub trait RadioControl: Send + Sync {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackendConfig {
     /// The hub's endpoints; the backend registers them as its NCP
-    /// requires (ZRHP: once, then replayed on every resume).
+    /// requires (ZRHP: once, then replayed on every resume). One with the
+    /// GP endpoint (242) says that the hub runs the GP sink (EZSP, ZNP).
     pub endpoints: Vec<EndpointConfig>,
 }
 
 /// One hub endpoint. Mirrors `hub_ncp::store::EndpointRecord`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndpointConfig {
-    /// Endpoint (1..=240).
+    /// Endpoint (1..=240, or 242 for Green Power).
     pub ep: u8,
     /// Profile.
     pub profile: u16,

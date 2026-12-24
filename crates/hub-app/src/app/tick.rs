@@ -217,6 +217,8 @@ impl Runner {
             s.network_up = ready && st.network_state == NetState::Up;
             s.jobs = self.admin.jobs_running();
         }
+        #[cfg(feature = "host-gp")]
+        self.gp_session();
         self.store_tick();
         self.stack_tick();
         // The NCP health watchdog's resets go into the network log (its

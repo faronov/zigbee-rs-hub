@@ -31,6 +31,7 @@ zrh-gateway = { path = "../gateway", default-features = false, features = [
     "eth-ch390",
     "examples",
     "health-extras",
+    "host-gp",
     "hubdata",
     "mqtt",
     "ota-store",

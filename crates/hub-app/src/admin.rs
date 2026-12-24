@@ -484,9 +484,8 @@ impl Admin {
                 (c.backup.export, "backup"),
                 (c.backup.restore, "restore"),
                 (c.backend == BackendKind::Zrhp, "ncp_log"),
-                // Green Power: the zigbee-rs NCP's sink only (EZSP and ZNP
-                // refuse `gp/*`).
-                (c.backend == BackendKind::Zrhp, "green_power"),
+                // The NCP's sink (zigbee-rs), or the hub's own (`host-gp`).
+                (c.gp.sink || c.backend == BackendKind::Zrhp, "green_power"),
                 (c.install_codes.keys, "install_codes"),
                 (c.install_codes.only_policy, "install_code_only"),
                 (c.manufacturer_code, "manufacturer_code"),

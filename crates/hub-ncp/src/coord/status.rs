@@ -93,6 +93,10 @@ pub fn capabilities(n: &Negotiated) -> Capabilities {
             sink: n.has(caps::GREEN_POWER_SINK),
             proxy: n.has(caps::GREEN_POWER_PROXY),
             sink_table: cap(capacity::GP_SINK_TABLE),
+            // It answers GPDs itself.
+            direct: n.has(caps::GREEN_POWER_SINK),
+            bidirectional: n.has(caps::GREEN_POWER_SINK),
+            host_sink: false,
         },
         coex: n.has(caps::PTA_COEX),
         radio: RadioOps {

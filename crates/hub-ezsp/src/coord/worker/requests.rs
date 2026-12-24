@@ -135,6 +135,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     pub(super) fn send_aps(&mut self, id: RequestId, req: ApsRequest, timeout: Duration) {
+        if !req.options.due(self.up_since) {
+            warn!("ezsp: a press is dropped: it is old or of an earlier session");
+            return self.done(id, Terminal::Refused(CoordError::LinkDown));
+        }
         let v = self.version.expect("a session");
         let is_unicast = |dst: u16| dst < 0xFFF8;
         let options = |ack: bool| {
@@ -366,6 +370,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 .inventory()
                 .map(|inv| Terminal::Done(Reply::Inventory(Box::new(inv)))),
             Cmd::ManufacturerCode(code) => self.manufacturer_code(code),
+            Cmd::Gpdf(s) => self.gpdf(s),
             Cmd::Aps { .. } => unreachable!("APS requests are sent by send_aps"),
         };
         match r {
@@ -451,6 +456,52 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Response::SetManufacturerCode { status: Some(s) } => Err(HostError::Status {
                 frame_id: id::SET_MANUFACTURER_CODE,
                 status: s,
+            }),
+            r => Err(HostError::UnexpectedResponse(r)),
+        }
+    }
+
+    /// A GPDF for a GPD's receive window. EmberZNet queues one for all
+    /// GPDs and refuses the next while it is there, and takes one back only
+    /// under its own address (measured with 9.1.0): another GPD's goes
+    /// first.
+    fn gpdf(&mut self, s: GpdfSend) -> Result<Terminal, HostError> {
+        if !self.gp_support().bidirectional {
+            let e = CoordError::described(
+                CoordError::Unsupported,
+                "this NCP firmware's Green Power frames are not known",
+            );
+            return Ok(Terminal::Refused(e));
+        }
+        let mut send = GpSend {
+            add: false,
+            address: gp_address(&s.gpd_id),
+            command_id: s.command_id,
+            payload: s.payload,
+            handle: 0,
+            lifetime_ms: s.lifetime_ms,
+        };
+        let other = self.gp_queued.take().filter(|a| *a != send.address);
+        // Nothing queued: refused, which is as good.
+        self.host.call(&Command::DGpSend(send.clone()))?;
+        if s.lifetime_ms == 0 {
+            self.gp_queued = other;
+            return Ok(Terminal::Done(Reply::None));
+        }
+        if let Some(address) = other {
+            let old = GpSend {
+                address,
+                ..send.clone()
+            };
+            self.host.call(&Command::DGpSend(old))?;
+        }
+        send.add = true;
+        self.gp_queued = Some(send.address);
+        match self.host.call(&Command::DGpSend(send))? {
+            Response::DGpSend { status } if status.is_success() => Ok(Terminal::Done(Reply::None)),
+            Response::DGpSend { status } => Err(HostError::Status {
+                frame_id: id::D_GP_SEND,
+                status,
             }),
             r => Err(HostError::UnexpectedResponse(r)),
         }

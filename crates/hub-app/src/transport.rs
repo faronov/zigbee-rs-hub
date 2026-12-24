@@ -101,7 +101,7 @@ fn take(ids: &mut Vec<RequestId>, id: RequestId) -> bool {
 
 /// The transport.
 pub struct CoordTransport {
-    coord: Box<dyn Coordinator>,
+    pub(crate) coord: Box<dyn Coordinator>,
     admin: Arc<dyn NetworkAdmin>,
     /// IEEE → NWK of known devices (the address a removal names).
     pub nwk: hub_vecmap::VecMap<u64, u16>,
@@ -121,7 +121,7 @@ pub struct CoordTransport {
     /// Outcomes of finished APS requests, for the tick.
     done: Vec<(RequestId, Terminal)>,
     /// Outcomes of control requests, for the app as soon as it is back.
-    control: VecDeque<(RequestId, Outcome)>,
+    pub(crate) control: VecDeque<(RequestId, Outcome)>,
     /// APS outcome counters.
     pub counters: ApsCounters,
     /// The hub's records: whose they are (`network/info.registry`), and
@@ -136,6 +136,9 @@ pub struct CoordTransport {
     waiting: Vec<RequestId>,
     /// Ended by [`Self::expire_waiting`]: the backend's outcome is dropped.
     ended: Vec<RequestId>,
+    /// The hub's own Green Power sink ([`crate::gphost`]).
+    #[cfg(feature = "host-gp")]
+    pub gp: Option<crate::gphost::GpHost>,
 }
 
 impl CoordTransport {
@@ -160,6 +163,8 @@ impl CoordTransport {
             remote: None,
             waiting: Vec::new(),
             ended: Vec::new(),
+            #[cfg(feature = "host-gp")]
+            gp: None,
         }
     }
 
@@ -239,6 +244,10 @@ impl CoordTransport {
                 take(&mut self.own, id);
             }
             return Some(o);
+        }
+        #[cfg(feature = "host-gp")]
+        if self.gp.as_mut().is_some_and(|gp| gp.outcome(id, &o)) {
+            return None;
         }
         match o {
             Outcome::Done(t) if take(&mut self.aps, id) => {
@@ -326,6 +335,15 @@ impl ZigbeeTransport for CoordTransport {
             req => req,
         };
         let wait = self.held()?;
+        #[cfg(feature = "host-gp")]
+        if self.gp_takes(&req)
+            && let (Request::Gp(r), Some(gp)) = (&req, &mut self.gp)
+        {
+            let id = gp.submit(r.clone());
+            self.controls.push(id);
+            self.submitted += 1;
+            return Ok(id);
+        }
         let aps = matches!(req, Request::Aps(_));
         let unicast = match &req {
             Request::Aps(a) if a.options.ack && !matches!(a.dst, ApsDst::Group(_)) => Some(a.dst),
@@ -345,6 +363,18 @@ impl ZigbeeTransport for CoordTransport {
             self.submitted += 1;
         }
         Ok(id)
+    }
+
+    #[cfg(feature = "host-gp")]
+    fn gp_paired(&self, gpd: &hub_coord::gp::GpdId) -> Option<bool> {
+        self.gp.as_ref().and_then(|g| g.paired(gpd))
+    }
+
+    #[cfg(feature = "host-gp")]
+    fn gp_new_proxy(&mut self, nwk: u16) {
+        if let Some(g) = &mut self.gp {
+            g.new_proxy(nwk);
+        }
     }
 
     fn network_info(&mut self) -> Option<serde_json::Value> {

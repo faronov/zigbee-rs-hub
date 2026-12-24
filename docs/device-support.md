@@ -10,7 +10,7 @@ the definition format (sections 3.2–3.3, 6–9, 12.1, 13.3, 14.4) in
 entity engine (3–5, 10–13) in `crates/hub-devices`
 ([README](../crates/hub-devices/README.md)); the catalog, storage and the
 WebSocket API (9, 14, 16) in `crates/hub-app` and `crates/hub-web` (API
-version 1.17; each addition names the version that brought it). Not
+version 1.18; each addition names the version that brought it). Not
 implemented: the WASM hook (6.9, reserved only). Sections 17 and 18 mix
 measurements with the test plan. Code fragments are illustrations, not
 APIs, except where they name those crates.
@@ -2731,14 +2731,43 @@ commands, and every accepted command reaches the hub as `EVT_GP_FRAME` with
 GPD commands take effect through the hub's entities, events and **GP
 bindings** (D23, 13.8), which the hub executes.
 
-**Other radios.** EmberZNet (EZSP) and Z-Stack radios have no sink the hub
-uses. Their backends do not report the `green_power` capability and the web
-page has no Green Power tab. An image for such radios only (zrh-gw03,
-zrh-gw90, zrh-s3-mg21, zrh-mp10 and the other EZSP and Z-Stack images) is
-built without the feature `green-power`: `gp/*` requests answer
-`unsupported` and say that this hub cannot run bindings. It keeps the ones
-another image stored, puts them into its backups and takes them from a
-restored one. An image with the feature runs them again.
+**The hub's own sink (EZSP, Z-Stack).** These NCPs have no sink the hub
+could use, so the same zigbee-rs sink runs on the hub (`crates/hub-gp`,
+feature `host-gp`) behind the same requests and events. Everything above
+applies, with these differences:
+
+| | EZSP | Z-Stack |
+|---|---|---|
+| GPDs in the coordinator's own range | heard, and answered by its radio (`dGpSend`) | **not heard**: a router with a Green Power proxy has to be near them |
+| GPDs near a router with a proxy | yes | yes |
+| Bidirectional commissioning | the coordinator or a proxy answers | a proxy answers |
+| Versions | all the hub supports: EZSP 8 to 19 | measured on build 20250321 only |
+
+- `gp/commissioning/status` and the open event say in `warning` when a
+  proxy is needed, and whether the network has a router with one.
+- **Records.** `gp/s/<device id>` (Sink Table entry with the GPD's key and
+  frame counter) and `gp/key` (the shared key for GPDs that ask for one)
+  are network-scoped. The API and logs never show them. Counters are
+  written exactly for presses, within a budget, and every 64 frames for
+  reports; after a start the sink skips ahead by as much.
+- **Proxies that join later.** A router knows no GPD when it joins, and
+  after `network/reset` all of them are new. When the hub reads a router's
+  endpoint 242 or the router announces itself, the sink sends it a GP
+  Pairing for every paired GPD, one every 0.5 s, 10 s after it was seen.
+- **Another radio.** The keys stay in the sink that has them. After a
+  change between a zigbee-rs NCP and another backend, a GPD the new sink
+  does not know has the warning `gp_commission_again` and does nothing
+  until it is commissioned again.
+- The NCP's own proxy and sink tables are never written.
+
+**Radios without a sink in the image.** An image that has neither the
+zigbee-rs backend nor the hub's own sink (zrh-gw03 and zrh-s3-mg21, whose
+flash is too small for it, and the other EZSP and Z-Stack images without
+`host-gp`) is built without the feature `green-power`: the `green_power`
+capability is not reported, the web page has no Green Power tab, `gp/*`
+requests answer `unsupported` and say that this hub cannot run bindings. It
+keeps the ones another image stored, puts them into its backups and takes
+them from a restored one. An image with the feature runs them again.
 
 ### 13.2 Identity and commissioning data
 
@@ -2934,7 +2963,7 @@ Manufacturer-specific frames (no example device uses them yet; illustrative):
 | `gp/devices/list` | hub registry + `GP_SINK_TABLE_READ` | device records plus `security_level`, `frame_counter`, `sink` (the `R_GP_SINK` record without the key; the hub does not keep it, 13.8) and, since 1.2, `device_id` (GPD DeviceID) and `commands` (GPD commands from the commissioning payload and seen since, sorted); "on NCP but unknown to the hub" is not listed yet (14.5) |
 | `gp/devices/remove {device, send_remove: true}` | `GP_SINK_REMOVE{gpd_id, flags bit0}` | `send_remove` sends GP Pairing RemoveGPD to proxies |
 | `gp/config {security_level?, communication_mode?}` | `GP_SINK_CONFIG` | admin only; stays 0x00 (D14); a level > 0 would reject unsecured GPDs such as FlowerX GP. Since 1.2 an absent field keeps its current value (before: 0 and 2), values above 3 are `invalid_value`, and the result is the `gp/config/get` record |
-| `gp/config/get` (API 1.2) | hub state | `{security_level, communication_mode, group, source: "default"\|"api", warning}`: the configuration last written through the API since the hub started, else what the NCP starts with (0x00, mode 1: the derived group of each GPD); `group` is the one a write of mode 2 sends; `warning` is set for a level > 0 |
+| `gp/config/get` (API 1.2) | hub state | `{security_level, communication_mode, group, source: "default"\|"api", warning}`: the configuration written through the API (stored since API 1.18), else the defaults: level 0x00, and mode 1 (the derived group of each GPD) for a radio with its own sink, mode 2 (the group 0x0B84) for the sink on the hub: mode 1 takes one entry of the radio's small group table per GPD (EmberZNet: 16, with the hub's groups); it is written to the sink in every session; `warning` is set for a level > 0 |
 | event `gp/config` (API 1.2) | `GP_SINK_CONFIG` written | the `gp/config/get` record |
 | `gp/bindings/list {gpd?, target?}` | hub registry | binding records with executor, state and the targets they wait for (13.8) |
 | `gp/bindings/create {gpd, trigger, target, action, executor?: auto\|hub}` | `GP_REMOTE_SINK_TABLE_REQUEST`, `GP_PAIRING_CONFIGURATION{remove pairing}` for targets with a sink | admin only; returns the binding: `active`, or `pending` until no target runs the switch itself (`gp/binding` events follow); `executor: device` is `unsupported` (13.8) |
@@ -3287,7 +3316,9 @@ code feels familiar:
   `ncp_layout_mismatch` (`network/permit_join` with no network up,
   instead of `busy` with the NCP's raw status). 1.16 added the alarm panel
   (`alarm/*`, 5.4), 1.17 `gp/targets/cleanup` (13.8) and `device_removed`
-  `reason` (a device that left by itself is removed, 4.6).
+  `reason` (a device that left by itself is removed, 4.6), 1.18 the
+  `warning` of `gp/commissioning/status` and stored `gp/config` settings
+  (13.7).
 - Subscriptions first deliver a **snapshot** (all devices/entities/states with
   the current `seq`), then deltas with increasing `seq`, so a client never
   misses a change between "list" and "subscribe".

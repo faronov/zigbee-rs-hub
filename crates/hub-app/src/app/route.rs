@@ -188,6 +188,8 @@ impl Runner {
                 self.registry.flush(&*self.records, &mut self.engine, now, true);
                 self.last.flush(&*self.records, &self.engine, now, true);
                 self.removed.flush(&*self.records, now);
+                #[cfg(feature = "host-gp")]
+                self.engine.transport.gp_settle();
             }
             for frame in self.admin_request(sid, &mut head, now) {
                 self.send_owned(sid, frame);

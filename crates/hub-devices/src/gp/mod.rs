@@ -36,3 +36,5 @@ pub const MAX_BINDINGS: usize = 64;
 pub const GP_BIND_KEY: &str = "gpb/";
 /// The bindings' mark (see `stored`): kept by every image.
 pub const GP_MARK_KEY: &str = "bnd/gp";
+/// The sink settings of `gp/config`, once written through the API.
+pub const GP_CONFIG_KEY: &str = "gp/config";

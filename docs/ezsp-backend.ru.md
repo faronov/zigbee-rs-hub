@@ -330,7 +330,7 @@ Dongle Max — на 115 200, 460 800 и 921 600 Bd; сборки Nerivec — н�
 настроенную `baud`.
 
 ## Возможности
-<!-- source: #capabilities sha256:69a6251f585c -->
+<!-- source: #capabilities sha256:42c227409445 -->
 
 `backend: Ezsp`, `ownership: NcpNv`, `max_in_flight` =
 `APS_UNICAST_MESSAGE_COUNT`, `max_asdu` = `maximumPayloadLength`, размеры
@@ -339,7 +339,10 @@ Dongle Max — на 115 200, 460 800 и 921 600 Bd; сборки Nerivec — н�
 ключами) и восстановление, код производителя координатора
 (`setManufacturerCode`, кадр 0x0015, для подключения устройств LUMI:
 [coordinator-boundary.md §2.8](coordinator-boundary.ru.md#28-код-производителя-координатора-при-подключении-устройств-lumi);
-обычный код хаба на EZSP — `0x1049`). Пока нет фрагментации, Green Power и
+обычный код хаба на EZSP — `0x1049`). Green Power работает в
+собственном sink хаба ([device-support.md §13.1](device-support.ru.md#131-разделение-работы-с-ncp)):
+`gpepIncomingMessageHandler` (0x00C5) и `dGpSend` (0x00C6) и
+туннелированные кадры — на любой версии. Пока нет фрагментации и
 сосуществования. Бэкенд не сообщает способа обновления прошивки
 (`fw_update: None`): EFR32 прошивает прошивка шлюза через меню XMODEM
 загрузчика Gecko (`hub_core::gecko`; Dongle Max и ZB-GW03,
@@ -582,12 +585,11 @@ zigbee-rs с длинным опросом ровно раз в 30 с) Identify
   проверялось.
 
 ## Дальнейшие шаги
-<!-- source: #follow-ups sha256:d53f990d8fe4 -->
+<!-- source: #follow-ups sha256:46d8179dfa5a -->
 
 1. Сделано: бэкап и восстановление сети (OCB).
-2. **Green Power через EZSP** (в рамках продукта): конечная точка 242,
-   `gpepIncomingMessageHandler` → `CoordEvent::Gp`, таблицы sink и proxy,
-   `dGpSend`.
+2. Сделано: Green Power в собственном sink хаба; таблицы sink и proxy в NCP
+   не используются. Открыто: проверка на устройстве.
 3. Обновление прошивки NCP: сделано вне бэкенда — прошивка шлюза
    переводит EFR32 в загрузчик Gecko линиями платы и передаёт GBL по
    XMODEM-CRC (`hub_core::gecko`). Открыто: сообщать это как возможность

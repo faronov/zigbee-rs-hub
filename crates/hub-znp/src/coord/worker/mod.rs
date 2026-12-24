@@ -60,6 +60,11 @@ const JOIN_GRACE_MS: u64 = 10_000;
 const ZSTACK_BOOT_MS: u64 = 5_000;
 /// The hub's endpoint profile when a frame names none it registered.
 const HA_PROFILE: u16 = 0x0104;
+/// Green Power: the endpoint (registered when the hub runs the sink), its
+/// profile and cluster.
+const GP_ENDPOINT: u8 = 242;
+const GP_PROFILE: u16 = 0xA1E0;
+const GP_CLUSTER: u16 = 0x0021;
 /// ZDO clusters (Zigbee spec 2.4.3).
 const ZDO_DEVICE_ANNCE: u16 = 0x0013;
 /// Clamps a permit-join duration: 0xFF ("for ever") is no longer allowed
@@ -186,10 +191,10 @@ impl ZnpCoordinator {
             let timeout = deadline.unwrap_or(self.confirm_timeout);
             return Ok(Cmd::Aps { req, timeout });
         }
-        if let CoordRequest::Gp(_) = req {
+        if let CoordRequest::Gp(_) | CoordRequest::Gpdf(_) = req {
             return Err(CoordError::described(
                 CoordError::Unsupported,
-                "Green Power is not supported by the ZNP backend",
+                "Z-Stack has no Green Power sink (the hub runs it) and sends no Green Power frames",
             ));
         }
         if let CoordRequest::ManufacturerCode { .. } = req {
@@ -221,7 +226,10 @@ impl ZnpCoordinator {
                 only: install_codes_only,
             },
             CoordRequest::DeviceInventory => Cmd::Inventory,
-            CoordRequest::Aps(_) | CoordRequest::Gp(_) | CoordRequest::ManufacturerCode { .. } => {
+            CoordRequest::Aps(_)
+            | CoordRequest::Gp(_)
+            | CoordRequest::Gpdf(_)
+            | CoordRequest::ManufacturerCode { .. } => {
                 unreachable!("handled above")
             }
         })
@@ -371,6 +379,8 @@ struct Worker<T: Transport, C: Clock> {
     state: SessionState,
     epoch: u32,
     retry_at: u64,
+    /// When the session came up.
+    up_since: hub_coord::Heard,
     /// [`ZnpOptions::traffic`], requests held for at most
     /// [`ZnpOptions::traffic_hold`].
     gate: TrafficGate,
@@ -480,6 +490,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             state: SessionState::Down,
             epoch: 0,
             retry_at: 0,
+            up_since: hub_coord::Heard::now(),
             gate,
             backoff_ms,
             hello: None,
@@ -1035,6 +1046,21 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         };
     }
 
+    /// The hub runs the Green Power sink: it registered its endpoint.
+    fn host_sink(&self) -> bool {
+        self.endpoints.iter().any(|e| e.ep == GP_ENDPOINT)
+    }
+
+    /// The profile of a frame. MT names none, and Z-Stack hands a group's
+    /// frame to endpoint 1 when no endpoint is in the group: a proxy's
+    /// Green Power frames are told by where they come from.
+    fn profile_of_frame(&self, m: &Incoming) -> u16 {
+        if m.src_ep == GP_ENDPOINT && m.cluster == GP_CLUSTER && self.host_sink() {
+            return GP_PROFILE;
+        }
+        self.profile_of(m.dst_ep)
+    }
+
     /// The profile of hub endpoint `ep`.
     fn profile_of(&self, ep: u8) -> u16 {
         self.endpoints
@@ -1314,7 +1340,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             src_ep: m.src_ep,
             dst_ep: m.dst_ep,
             group: (m.group != 0).then_some(m.group),
-            profile: self.profile_of(m.dst_ep),
+            profile: self.profile_of_frame(&m),
             cluster: m.cluster,
             payload: m.data,
             lqi: m.lqi,
@@ -1322,7 +1348,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             last_hop: (!m.was_broadcast && m.group == 0 && m.mac_src < 0xFFF8).then_some(m.mac_src),
             broadcast: m.was_broadcast && m.group == 0,
         };
-        self.out.emit(CoordEvent::Indication(ind));
+        self.out.emit(CoordEvent::received(ind));
     }
 
     /// A ZDO answer from `src` on `path` (`same`: it is the AREQ / raw
@@ -1614,6 +1640,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.caps = Some(Arc::new(capabilities(
             self.opts.max_in_flight,
             self.opts.max_asdu,
+            self.host_sink(),
         )));
         self.times.rest_ms = lap(self);
         Ok(true)
@@ -1852,6 +1879,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         self.gate.session_up(self.epoch);
         self.up = true;
         self.state = SessionState::Ready;
+        self.up_since = hub_coord::Heard::now();
         self.stats.sessions += 1;
         self.backoff_ms = self.opts.retry_min.as_millis() as u64;
         self.publish();

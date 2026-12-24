@@ -97,6 +97,12 @@ pub struct HubConfig {
     /// unless it announces itself first; `None`: it starts at the join
     /// (EZSP).
     pub authorize_wait_ms: Option<Millis>,
+    /// Whether the coordinator hears Green Power devices in its own range
+    /// (`false`: Z-Stack, and EmberZNet versions whose frames are not
+    /// known); `None`: no Green Power, or not known yet.
+    pub gp_direct: Option<bool>,
+    /// The Green Power sink is the hub's own, not the radio's.
+    pub gp_own_sink: bool,
     /// Frames kept per device for `devices/diagnostics` (each takes 12 B
     /// and its payload).
     pub diag_frames: usize,
@@ -149,6 +155,8 @@ impl Default for HubConfig {
             clock: Clock::default(),
             hub_groups_max: None,
             authorize_wait_ms: None,
+            gp_direct: None,
+            gp_own_sink: false,
             diag_frames: crate::device::DIAG_FRAMES,
             diag_frames_bytes: None,
             max_devices: None,

@@ -58,6 +58,7 @@ default = [
     "ezsp",
     "files",
     "health-extras",
+    "host-gp",
     "json-migration",
     "mqtt",
     "ota-store",
@@ -83,6 +84,9 @@ examples = ["hub-app/examples"]
 # counters and tables, the energy scans and the light scan, a device's
 # hours. In every gateway image, the lite ones too.
 health-extras = ["hub-app/health-extras", "hub-web/health-extras"]
+# The hub's own Green Power sink for EZSP and Z-Stack radios (hub-app
+# `host-gp`): in the images with 16 MB of flash; not in the 4 MB ones.
+host-gp = ["hub-app/host-gp"]
 # The web UI's Report a problem and Report device support (hub-web
 # `report`, some 2.8 KB): in the full gateway images, not the lite ones.
 report = ["hub-web/report"]

@@ -40,7 +40,7 @@
 use hub_devices::device::Millis;
 #[cfg(not(feature = "green-power"))]
 use hub_devices::gp::bindings::GpBindingRecord;
-use hub_devices::gp::stored::{GP_BIND_KEY, GP_MARK_KEY};
+use hub_devices::gp::stored::{GP_BIND_KEY, GP_CONFIG_KEY, GP_MARK_KEY};
 use hub_devices::hub::zgroups::{BIND_KEY, GROUP_KEY};
 use hub_devices::hub::{Hub as Engine, HubEvent, device_of_uid};
 use hub_devices::model::LayerSource;
@@ -49,6 +49,7 @@ use hub_devices::record;
 use hub_devices::reporting::DEFAULTS_KEY;
 use hub_devices::transport::ZigbeeTransport;
 use hub_devices::zdef_adapter::{ZdefSchemaDecoder, load_cbor};
+use hub_store::kv::GP_SINK_MARK;
 use hub_store::{Gate, KvStore, Scope, kv};
 use hub_vecmap::{VecMap, VecSet};
 use log::{info, warn};
@@ -160,7 +161,7 @@ pub fn stored_gp(kv: &dyn KvStore) -> String {
 
 /// A record of the Green Power bindings.
 fn is_gp(key: &str) -> bool {
-    key == GP_MARK_KEY || key.starts_with(GP_BIND_KEY)
+    key == GP_SINK_MARK || key == GP_MARK_KEY || key == GP_CONFIG_KEY || key.starts_with(GP_BIND_KEY)
 }
 
 /// Registry bookkeeping.
@@ -322,6 +323,7 @@ impl Registry {
             }
             let mut zg = s.keys(GROUP_KEY);
             zg.extend(s.keys(BIND_KEY));
+            zg.retain(|k| k != GP_SINK_MARK);
             let marked = zg.iter().any(|k| k == GP_MARK_KEY);
             let gp = if GP { s.keys(GP_BIND_KEY) } else { Vec::new() };
             if !GP {
@@ -332,8 +334,11 @@ impl Registry {
                 // The sweep deletes them ([`hub_devices::gp::stored`]).
                 warn!("registry: an older hub ran on these records: its {} Green Power bindings are not restored, create them again", gp.len());
             }
+            if GP {
+                zg.extend(s.keys(GP_CONFIG_KEY));
+            }
             for key in zg {
-                if is_gp(&key) {
+                if key == GP_MARK_KEY || key.starts_with(GP_BIND_KEY) {
                     engine.gp_reserve(&key, &s.get(GP_MARK_KEY).unwrap_or_default());
                     if key == GP_MARK_KEY {
                         continue;
@@ -343,7 +348,8 @@ impl Registry {
                     self.keep_unreadable(key, "could not be read");
                     continue;
                 };
-                let r = if key.starts_with(GP_BIND_KEY) { engine.gp_import(&v) } else { engine.zg_import(&key, &v) };
+                let gp = key.starts_with(GP_BIND_KEY) || key == GP_CONFIG_KEY;
+                let r = if gp { engine.gp_import(&key, &v) } else { engine.zg_import(&key, &v) };
                 if let Err(e) = r {
                     self.keep_unreadable(key, &e);
                 }
@@ -412,7 +418,7 @@ impl Registry {
                     self.dirty_since.get_or_insert(now);
                     continue;
                 }
-                HubEvent::Gp { kind, .. } if kind == "gp/binding" => {
+                HubEvent::Gp { kind, .. } if kind == "gp/binding" || kind == "gp/config" => {
                     self.zg_dirty = true;
                     self.dirty_since.get_or_insert(now);
                     continue;

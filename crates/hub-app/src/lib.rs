@@ -55,6 +55,8 @@ pub mod ota;
 #[cfg(feature = "ota-store")]
 pub mod ota_store;
 pub mod paths;
+#[cfg(feature = "host-gp")]
+pub mod gphost;
 pub mod health;
 pub mod inbound;
 pub mod platform;

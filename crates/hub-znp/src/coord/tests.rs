@@ -1975,3 +1975,23 @@ fn a_held_admin_job_ends_when_the_reconnect_check_never_answers() {
     assert_eq!(r.coord().status().network_state, NetState::Up);
     r.finish();
 }
+
+/// A command for a button press goes out in the session the press came in,
+/// while it is fresh, or not at all.
+#[test]
+fn an_old_press_is_not_sent() {
+    let before = hub_coord::Heard::now();
+    let mut rig = Rig::new(SimConfig::default());
+    rig.wait_up(1);
+    let mut press = |heard| {
+        let mut r = aps(ApsDst::Nwk(0x1234), true);
+        if let Request::Aps(a) = &mut r {
+            a.options.heard = Some(heard);
+        }
+        let id = rig.submit(r);
+        rig.terminal(id)
+    };
+    assert!(matches!(press(before), Terminal::Refused(_)));
+    assert_eq!(press(hub_coord::Heard::now()), Terminal::Delivered);
+    rig.finish();
+}

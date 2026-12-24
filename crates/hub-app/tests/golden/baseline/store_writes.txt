@@ -30,6 +30,7 @@ kv_del grp/0001
 kv_put st/zb:6d6b00000000c0b0 35 B
 @ gp: sink config, commissioning
 kv_put dev/gp:00f40002 75 B
+kv_put gp/config 43 B
 kv_put st/gp:00f40002 17 B
 @ gp: binding, the pairing taken off the light
 kv_put bnd/gp 13 B

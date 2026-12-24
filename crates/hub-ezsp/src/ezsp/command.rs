@@ -32,6 +32,7 @@
 //! Every type encodes and decodes in both directions so the simulator can
 //! play the NCP and tests can round-trip.
 
+use super::gp::GpSend;
 use super::types::*;
 use super::version::EzspVersion;
 use super::wire::{DecodeError, Reader, Writer};
@@ -146,7 +147,7 @@ pub mod id {
             .is_none_or(|&(_, lo, hi)| (lo..=hi).contains(&v.get()))
     }
 
-    // Not typed yet (Green Power follow-up); the IDs are the same in EZSP
+    // Green Power ([`super::super::gp`]); the IDs are the same in EZSP
     // 13–18 (`ezsp-enum.h` of Gecko SDK 4.4.6 and Simplicity SDK 2024.6.0
     // / 2025.6.3).
     pub const GP_SINK_TABLE_INIT: u16 = 0x0070;
@@ -494,6 +495,8 @@ pub enum Command {
         eui64: Eui64,
         key: KeyData,
     },
+    /// `dGpSend`.
+    DGpSend(GpSend),
     /// Any other frame; parameters are passed through.
     Raw {
         frame_id: u16,
@@ -604,6 +607,7 @@ impl Command {
             Command::GetKeyTableEntry { .. } => id::GET_KEY_TABLE_ENTRY,
             Command::SetKeyTableEntry { .. } => id::SET_KEY_TABLE_ENTRY,
             Command::AddTransientLinkKey { .. } => id::ADD_TRANSIENT_LINK_KEY,
+            Command::DGpSend(_) => id::D_GP_SEND,
             Command::Raw { frame_id, .. } => *frame_id,
         }
     }
@@ -855,6 +859,7 @@ impl Command {
                 entry.write(&mut w);
             }
             Command::GetMulticastTableEntry { index } => w.u8(*index),
+            Command::DGpSend(s) => s.write(&mut w)?,
             Command::Raw { params, .. } => w.bytes(params),
         }
         Ok(w.into_inner())
@@ -970,6 +975,7 @@ impl Command {
                 entry: MulticastTableEntry::read(&mut r)?,
             },
             id::GET_MULTICAST_TABLE_ENTRY => Command::GetMulticastTableEntry { index: r.u8()? },
+            id::D_GP_SEND => Command::DGpSend(GpSend::read(&mut r)?),
             id::MAXIMUM_PAYLOAD_LENGTH => Command::MaximumPayloadLength,
             id::NOP => Command::Nop,
             id::SET_POLICY => Command::SetPolicy {
@@ -1304,6 +1310,9 @@ pub enum Response {
     InvalidCommand {
         reason: EzspStatus,
     },
+    DGpSend {
+        status: Status,
+    },
     /// Response to [`Command::Raw`].
     Raw {
         frame_id: u16,
@@ -1374,6 +1383,7 @@ impl Response {
             Response::SetKeyTableEntry { .. } => id::SET_KEY_TABLE_ENTRY,
             Response::AddTransientLinkKey { .. } => id::ADD_TRANSIENT_LINK_KEY,
             Response::InvalidCommand { .. } => id::INVALID_COMMAND,
+            Response::DGpSend { .. } => id::D_GP_SEND,
             Response::Raw { frame_id, .. } => *frame_id,
         }
     }
@@ -1393,6 +1403,7 @@ impl Response {
             | Response::SendBroadcast { status, .. }
             | Response::SendMulticast { status, .. }
             | Response::SetMulticastTableEntry { status }
+            | Response::DGpSend { status }
             | Response::GetMulticastTableEntry { status, .. }
             | Response::SetPolicy { status }
             | Response::SetInitialSecurityState { status }
@@ -1499,6 +1510,9 @@ impl Response {
             id::SEND_MULTICAST => Response::SendMulticast {
                 status: st(&mut r, Ember)?,
                 sequence: r.u8()?,
+            },
+            id::D_GP_SEND => Response::DGpSend {
+                status: st(&mut r, Ember)?,
             },
             id::SET_MULTICAST_TABLE_ENTRY => Response::SetMulticastTableEntry {
                 status: st(&mut r, Ember)?,
@@ -1723,6 +1737,7 @@ impl Response {
             }
             Response::NetworkInit { status }
             | Response::PermitJoining { status }
+            | Response::DGpSend { status }
             | Response::SetMulticastTableEntry { status } => st(&mut w, status, Ember)?,
             Response::NetworkState { state } => w.u8(state.0),
             Response::GetNetworkParameters {

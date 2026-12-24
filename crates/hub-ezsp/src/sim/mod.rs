@@ -61,6 +61,7 @@ use crate::ash::codec::{XOFF, XON};
 use crate::ash::{Ash, AshConfig, AshEvent, ResetCode};
 use crate::ezsp::command::{Callback, Command, Endpoint, Response, id};
 use crate::ezsp::frame::{self, ResponseFlags};
+use crate::ezsp::gp::GpSend;
 use crate::ezsp::types::*;
 use crate::ezsp::version::{EzspVersion, STACK_TYPE_MESH, StackVersion};
 use crate::host::{Clock, Transport};
@@ -341,6 +342,8 @@ pub struct SimNcp {
     endpoints: Vec<Endpoint>,
     network_up: bool,
     multicast: Vec<MulticastTableEntry>,
+    /// The one GPDF EmberZNet queues for a GPD's receive window.
+    gp_queue: Option<GpSend>,
     aps_sequence: u8,
     overflow_pending: bool,
     commands: Vec<u16>,
@@ -440,6 +443,7 @@ impl SimNcp {
             endpoints: Vec::new(),
             network_up: false,
             multicast,
+            gp_queue: None,
             aps_sequence: 0,
             overflow_pending: false,
             commands: Vec::new(),
@@ -754,6 +758,11 @@ impl SimNcp {
     }
 
     /// The multicast table.
+    pub fn gp_queue(&self) -> Option<&GpSend> {
+        self.gp_queue.as_ref()
+    }
+
+    /// The multicast table.
     pub fn multicast_table(&self) -> &[MulticastTableEntry] {
         &self.multicast
     }
@@ -879,6 +888,7 @@ impl SimNcp {
         self.endpoints.clear();
         self.network_up = false;
         self.multicast = vec![MulticastTableEntry::default(); self.cfg.multicast_table_size];
+        self.gp_queue = None;
         self.overflow_pending = false;
         self.policies.clear();
         self.transient_keys.clear();
@@ -1350,6 +1360,18 @@ impl SimNcp {
             | Command::SendBroadcast { .. }
             | Command::SendMulticast { .. }) => {
                 return self.send(v, cmd);
+            }
+            Command::DGpSend(s) => {
+                // One for all GPDs, taken back under its own address only.
+                let done = match &self.gp_queue {
+                    Some(q) => !s.add && q.address == s.address,
+                    None => s.add,
+                };
+                if done {
+                    self.gp_queue = s.add.then_some(s);
+                }
+                let status = if done { ok_ember } else { Self::index_error(v) };
+                Response::DGpSend { status }
             }
             Command::SetMulticastTableEntry { index, entry } => {
                 match self.multicast.get_mut(usize::from(index)) {

@@ -43,7 +43,7 @@ pub mod bindings {
 
 /// What the application stores and restores.
 pub mod stored {
-    pub use super::super::{GP_BIND_KEY, GP_MARK_KEY, MAX_BINDINGS};
+    pub use super::super::{GP_BIND_KEY, GP_CONFIG_KEY, GP_MARK_KEY, MAX_BINDINGS};
     use super::bindings::GpBindingRecord;
     use serde_json::Value as J;
 
@@ -79,7 +79,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Stored bindings are not read.
     pub fn gp_reserve(&mut self, _key: &str, _mark: &[u8]) {}
     /// Stored bindings are not read.
-    pub fn gp_import(&mut self, _bytes: &[u8]) -> Result<(), String> {
+    pub fn gp_import(&mut self, _key: &str, _bytes: &[u8]) -> Result<(), String> {
         Ok(())
     }
     /// There are none.
@@ -88,6 +88,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub fn gp_waits(&self) -> bool {
         false
     }
+    pub(crate) fn gp_proxy_seen(&mut self, _device: &str) {}
     /// Nothing waits.
     pub fn gp_resume(&mut self, _now: Millis) {}
     pub(crate) fn gp_group_changed(&mut self) {}

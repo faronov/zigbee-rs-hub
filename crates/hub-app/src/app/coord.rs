@@ -10,12 +10,22 @@ use super::*;
 const AUTHORIZE_WAIT_MS: Millis = 5_000;
 
 impl Runner {
+    /// A Green Power event whose frame was received at `heard`.
+    pub(super) fn gp_event(&mut self, e: hub_coord::GpEvent, heard: hub_coord::Heard, now: Millis) {
+        if !self.engine.on_gp_heard(e, heard, now) {
+            warn!("app: a Green Power frame waited {} ms: dropped", heard.age().as_millis());
+        }
+    }
+
     /// One event of the coordinator. Out of line, as [`Self::tick`]: their
     /// locals stay out of the frames under every input and event
     /// ([`Self::after`], the event queue's drain).
     #[inline(never)]
     pub(super) fn coord_event(&mut self, ev: CoordEvent) {
         let now = self.now();
+        // The sink must not miss the frames before the next tick.
+        #[cfg(feature = "host-gp")]
+        let session = matches!(ev, CoordEvent::NetworkState(_) | CoordEvent::Session(_) | CoordEvent::Ownership(_));
         match ev {
             CoordEvent::Indication(i) => {
                 if self.removed_heard(&i, now) {
@@ -106,9 +116,18 @@ impl Runner {
                     self.admin.health.lock().unwrap().route(ieee, src, r);
                 }
             }
-            CoordEvent::Gp(e, heard) => {
-                if !self.engine.on_gp_heard(*e, heard, now) {
-                    warn!("app: a Green Power frame waited {} ms: dropped", heard.age().as_millis());
+            CoordEvent::Gp(e, heard) => self.gp_event(*e, heard, now),
+            CoordEvent::GpAps(i, _heard) => {
+                #[cfg(feature = "host-gp")]
+                if self.engine.transport.gp.as_mut().is_some_and(|g| g.indication(&i, _heard)) {
+                    return;
+                }
+                self.engine.on_aps_indication(*i, now);
+            }
+            CoordEvent::Gpdf(_f, _heard) => {
+                #[cfg(feature = "host-gp")]
+                if let Some(gp) = &mut self.engine.transport.gp {
+                    gp.gpdf(&_f, _heard);
                 }
             }
             CoordEvent::NetworkState(c) => {
@@ -133,6 +152,8 @@ impl Runner {
                 // devices are interviewed at their join, as before.
                 SessionEvent::Up { info, caps, .. } => {
                     self.engine.cfg.authorize_wait_ms = (caps.backend == BackendKind::Zrhp).then_some(AUTHORIZE_WAIT_MS);
+                    self.engine.cfg.gp_direct = caps.gp.sink.then_some(caps.gp.direct);
+                    self.engine.cfg.gp_own_sink = caps.gp.sink && caps.backend != BackendKind::Zrhp;
                     // Reads under way are lost with the last session: what
                     // is still unknown is asked again in this one.
                     self.refreshed = false;
@@ -144,6 +165,10 @@ impl Runner {
             },
             CoordEvent::Ownership(o) => self.records.reported(&o, &self.engine.transport.status()),
             CoordEvent::Dropped { events } => warn!("app: {events} coordinator events lost"),
+        }
+        #[cfg(feature = "host-gp")]
+        if session {
+            self.gp_session();
         }
     }
 

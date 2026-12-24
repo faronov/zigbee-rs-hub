@@ -21,7 +21,7 @@ hub-core = { workspace = true }
 # Wi-Fi one at a time, updates through the updater, `Resources::LITE_ZNP`)
 # with what the 16 MB hubdata has room for: converter banks and web tools
 # (`catalog-full`) and the Zigbee OTA image store (`ota-store`).
-zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp", "catalog-full", "ota-store"] }
+zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp", "catalog-full", "ota-store", "host-gp"] }
 
 [build-dependencies]
 embuild = "0.33"

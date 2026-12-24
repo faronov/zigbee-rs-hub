@@ -38,8 +38,18 @@ pub struct Tables {
 /// Green Power support.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GpSupport {
-    /// The NCP runs a GP sink.
+    /// There is a GP sink: the NCP's, or the hub's behind this backend
+    /// ([`host_sink`](Self::host_sink)).
     pub sink: bool,
+    /// The sink runs on the hub: the backend hands over the frames for the
+    /// GP endpoint and refuses [`Request::Gp`](crate::Request::Gp).
+    pub host_sink: bool,
+    /// GPDs in the coordinator's own radio range are heard. Without it a
+    /// router with a GP proxy near them is required.
+    pub direct: bool,
+    /// The coordinator can answer a GPD it hears: bidirectional
+    /// commissioning without another proxy.
+    pub bidirectional: bool,
     /// The NCP runs a GP proxy.
     pub proxy: bool,
     /// Sink table capacity.
