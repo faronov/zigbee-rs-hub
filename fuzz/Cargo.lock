@@ -444,6 +444,7 @@ dependencies = [
  "hub-ota",
  "hub-update",
  "hub-web",
+ "hub-zigate",
  "hub-znp",
  "libc",
  "log",
@@ -536,6 +537,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-zigate"
+version = "0.1.0"
+dependencies = [
+ "hub-coord",
+ "log",
+]
+
+[[package]]
 name = "hub-znp"
 version = "0.1.0"
 dependencies = [
@@ -549,6 +558,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "hub-app",
+ "hub-coord",
  "hub-devices",
  "hub-ezsp",
  "hub-host",
@@ -1241,6 +1251,7 @@ dependencies = [
  "libm",
  "miniz_oxide 0.8.9",
  "sha2",
+ "zmij",
 ]
 
 [[package]]
@@ -1284,7 +1295,7 @@ checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 [[package]]
 name = "zigbee-crypto"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=25de86d34ec3e6bdbd73e42ac5467296269766b7#25de86d34ec3e6bdbd73e42ac5467296269766b7"
+source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
 dependencies = [
  "aes",
  "heapless",
@@ -1293,7 +1304,7 @@ dependencies = [
 [[package]]
 name = "zigbee-gp"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=25de86d34ec3e6bdbd73e42ac5467296269766b7#25de86d34ec3e6bdbd73e42ac5467296269766b7"
+source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
 dependencies = [
  "heapless",
  "zigbee-crypto",
@@ -1303,12 +1314,12 @@ dependencies = [
 [[package]]
 name = "zigbee-types"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=25de86d34ec3e6bdbd73e42ac5467296269766b7#25de86d34ec3e6bdbd73e42ac5467296269766b7"
+source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
 
 [[package]]
 name = "zigbee-zrhp"
 version = "0.1.0"
-source = "git+https://github.com/faronov/zigbee-rs?rev=25de86d34ec3e6bdbd73e42ac5467296269766b7#25de86d34ec3e6bdbd73e42ac5467296269766b7"
+source = "git+https://github.com/faronov/zigbee-rs?rev=c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302#c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302"
 
 [[package]]
 name = "zlib-rs"
