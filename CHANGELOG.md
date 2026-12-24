@@ -10,6 +10,333 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.5 (2026-12-24)
+
+Hubs on an ESP32 without PSRAM hold out with many devices now: the eWeLink
+ZB-GW03 (`zrh-gw03`), the AVATTO GW90-TI (`zrh-gw90`), the HamGeek HMG-01
+Plus (`zrh-lite`, `zrh-lite-znp`) and gateways of the same design. For every
+hub: a device that leaves the network is removed, and resetting or restoring
+a network is safer. An update keeps the network, the devices and the
+settings, but **not the Green Power bindings**: read *Before you update* if
+you made any. The updater stays `zrh-safeboot` 0.2.3; the API is 1.17.
+
+### Highlights
+
+- **Hubs without PSRAM no longer restart** with many devices, when Home
+  Assistant and a browser connect at the same moment, when a long list
+  (groups, bindings, the catalog search) is opened, or with a dozen
+  automation rules. Importing a network and taking over or deleting all
+  stored devices works on them, too (tried with 24 devices). What is left is
+  under *Known limitations*.
+- **A device that leaves the network by itself is removed** from the hub and
+  from Home Assistant. Paired again, it gets its name and options back, but
+  not its groups and bindings. EmberZNet radios cannot tell whether a device
+  comes back: there it stays as "left the network", with *Force remove*.
+- **Safer network reset and restore**: a reset erases only the network you
+  were shown, and a restore that was interrupted, for example by a power
+  cut, can be repeated.
+- **Green Power bindings survive a restart** and are part of the backups.
+- **ZiGate radios (NXP JN5169) on the Linux hub**, experimental: with the
+  Hub NCP firmware of
+  [zigate-jn5169-firmware](https://github.com/faronov/zigate-jn5169-firmware),
+  not with the stock one. Tested on one JN5169 module, not on a gateway
+  ([docs/zigate-backend.md](docs/zigate-backend.md)).
+- **Device catalog 2026.12.24**: about 4,800 definitions, 3,270 of them
+  complete, with corrected units for 58 devices. It is released on its own;
+  hubs from 0.4.0 on can use it.
+
+### Before you update
+
+- **Green Power bindings have to be created again.** This concerns only
+  battery-free Green Power switches bound to a light or a group in the hub,
+  which needs a zigbee-rs radio. Hubs up to 0.7.4 kept these bindings in
+  memory only and lost them at every restart, so also at the restart for this
+  update. Write them down first and create them again on 0.7.5; from then on
+  they stay. If a light still runs such a switch itself, the hub takes that
+  off first, and the binding shows as `pending` until the light confirms it.
+  The switches themselves stay paired. After a downgrade to 0.7.4 or older
+  the bindings are to be created again as well.
+- **Not with this update, but with the next one of a zigbee-rs radio**
+  (NCP 0.1.12, not released yet): a Green Power switch that was used a lot may
+  miss presses once after that update. This hub release does not change the
+  radio's firmware.
+- **API clients:** `network/reset` needs the `token` from `network/info`
+  now. Home Assistant's integration does not use it.
+
+### Upgrading from 0.7.x or 0.6.x
+
+- **ESP hubs with an updater**: Settings › Firmware › Check for update, then
+  Install, or Home Assistant's update entity. Updating straight from 0.6.0 or 0.7.0 to 0.7.5 is fine.
+- **The updater** is unchanged since 0.7.3 (0.2.3), and 0.7.5 works with
+  every older one. To replace an older updater, install
+  `zrh-safeboot-0.2.3-<board>.bin` from the hub once it runs 0.7.5
+  ([docs/safeboot.md](docs/safeboot.md#updating-the-updater)). Updaters 0.1.x
+  (from 0.5.0 or 0.6.0) install releases without checking the signature.
+- **From 0.5.0:** the notes of 0.6.0, and for the HMG-01 Plus those of
+  0.7.2, name the one USB install some boards need first.
+- **The Dongle Max** updates itself (two app slots), the **Linux hub** by its
+  package, image or add-on, as before.
+- **A hub that does not start any more** on 0.7.2 or 0.7.3 and stays in its
+  updater: the steps under [0.7.4](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#074-2026-12-22) install this release.
+- **Home Assistant's integration** 0.15.0 removes a device that left at
+  once; older ones still work.
+
+### New
+
+- **Green Power: take forgotten bindings off a light** with the API request
+  `gp/targets/cleanup` (API 1.17). Hubs up to 0.7.4 forgot their bindings
+  at every restart, while a light that ran one itself kept it
+  ([docs/device-support.md](docs/device-support.md#138-gp-bindings-d23)).
+
+### Experimental
+
+- **ZiGate backend (Linux)**: `backend = "zigate"` runs the Linux daemon on
+  a ZiGate (NXP JN5169) flashed with the Hub NCP ABI image of
+  zigate-jn5169-firmware, on a serial port or behind a TCP bridge
+  (`docs/zigate-backend.md`). The radio keeps the network, as with
+  EmberZNet and Z-Stack: forming, the network reset, permit join, groups,
+  APS data with delivery outcomes, ZDO, energy scan, the coordinator's
+  tables, diagnostics and the backup export with keys. No restore, install
+  codes, channel change or TX power yet. The stock ZiGate firmware (3.1e,
+  3.21, 3.23) is refused with its version: it answers ZCL itself. `auto`
+  never asks a ZiGate; `--probe --backend zigate` names the image.
+  Host-tested against a simulated image (the coordinator contract suite)
+  and partly on one JN5169 module (`docs/zigate-backend.md`, Hardware
+  run); a guide for the OpenLumi gateways DGNWG05LM and ZHWG11LM
+  (`docs/zigate-gateways.md`). Not in the ESP images nor the MIPS builds.
+
+### Changes
+
+- **A device that leaves the network by itself is removed** (API 1.17), as
+  with **Remove**, when it said itself that it does not come back. The event
+  `device_removed` then has `reason` `left`. If it joins the same hub again
+  (many devices leave when their button pairs them again), it
+  is interviewed anew and has its name, options and entity names back; its
+  groups and bindings are gone. Radios with Zigbee EmberZNet firmware (EZSP)
+  do not tell whether a device comes back, nor does a report from a distant
+  router: the device stays, shown as "left the network", with **Force remove**
+  ([docs/device-support.md](docs/device-support.md#46-availability)).
+- **`network/reset` erases only the network the client was shown** (API 1.17):
+  `network/info` has a `token` for the network and the radio's session. A
+  reset that erases a network needs it (`token_required` without it) and is
+  refused (`network_changed`, nothing changed) when the network came up, went
+  down or changed since, or the radio or the hub restarted. A stored network
+  that is not up cannot be backed up first: that needs `skip_backup` as well,
+  and the web page asks to type ERASE.
+- **`network/reset`, `form` and `adopt` need a radio that is ready**: while
+  the hub still connects to it they answer `invalid_state` and change
+  nothing. Before, a reset queued then could erase the network without a
+  backup once the radio came up.
+- **ESP hubs: a client that reads slowly is told how things are, not each
+  step.** While it catches up, for example behind its own snapshot, it gets
+  one `entity_state` for each entity that changed and one `device_updated`
+  for each device. Before, every report was queued for it, and it was
+  disconnected when they were too many. Button presses and other events are
+  still sent each.
+- **Automation rules see the state of groups**: for a condition a group's
+  state was always unknown, and a group's state trigger could fire after a
+  restart although nothing had changed.
+- **Green Power bindings are run by the hub.** Making the light run one
+  itself (`executor: "device"`) is no longer offered, because a restart in
+  between could leave both running it. If a light still has the switch, the
+  hub takes it off first; until the light confirms that, the binding is
+  `pending` and shows why
+  ([docs/device-support.md](docs/device-support.md#138-gp-bindings-d23)).
+- **A Green Power press runs its binding only while it is fresh**: received in
+  the present session with the radio and at most 3 seconds old. After a
+  stall or a lost link the lights no longer react to an old press.
+- **Firmware for EmberZNet and Z-Stack radios only no longer contains the
+  Green Power code**, which could not work there: `gp/*` API requests answer
+  `unsupported` and say why. Stored bindings are kept and stay in backups.
+  The image is some 65 KB smaller.
+- **ESP images 22 to 34 KB smaller**: the small maps left in the engine, the
+  catalog and the EZSP backend are kept as sorted vectors, as the hub's other
+  maps are. What the hub stores, sends and lists is the same, in the same
+  order ([docs/coordinator-profiles.md](docs/coordinator-profiles.md)).
+- **S3-MG21 images**: mbedTLS's unused ARIA and outgoing IP fragmentation are
+  left out as well ([docs/egony-s3-mg21.md](docs/egony-s3-mg21.md#size)).
+- **ESP32 and ESP32-S3 images about 16 KB smaller**: ESP-IDF linked the C library's
+  floating-point printf and scanf into every image, and nothing used them.
+  This puts the S3-MG21 images back under their size limit
+  ([docs/architecture.md](docs/architecture.md)).
+- **Thread stacks sized to their checked deepest paths**: more free
+  internal RAM on every image. The application thread takes 28 KiB without
+  PSRAM (was 32) and 32 KiB with it (was 40, the Thread BR board and the
+  ZBBridge-PR2 included), the ZNP worker 11 KiB (was 12) and the EZSP
+  worker 12 KiB (was 13 on the ZB-GW03, 16 elsewhere): 4–5 KiB more on the
+  lite edition, 8 KiB on the SLZB-06, 12 KiB on the Dongle Max with EZSP.
+  The device limits stay
+  ([docs/no-psram.md](docs/no-psram.md#the-application-threads-28-kib),
+  [docs/lite-edition.md](docs/lite-edition.md#stacks-after-074)).
+- **Less heap to find a device's definition**: the hub compares the
+  definitions that match a device by their match clauses, priority and
+  revision, read one at a time, and decodes only the one it chooses,
+  without a second copy of it. The peak of a device's resolution is
+  37–41 % lower for a TS011F plug and a TS0601 radiator valve. The
+  definition chosen is the same
+  ([docs/device-support.md](docs/device-support.md#91-bank-format)).
+
+### Fixes
+
+- **Hubs use far less memory for the messages waiting for a client's
+  confirmation.** Each message took two network buffers of 1.5 KB however
+  short it was, one for its header alone. Header and content go together now,
+  and several short messages waiting for one client share a buffer. Hubs
+  without PSRAM with two dozen busy devices had only a few KB left at such
+  moments.
+- **Hubs without PSRAM no longer restart when the catalog is searched on the
+  web page**: every stored definition was decoded to list their names.
+- **Hubs without PSRAM no longer run out of memory over a few large groups.**
+  When a device woke up, a copy of every group it was still to join was made
+  at once, whether anyone was connected or not. The hub now makes one at a
+  time, and saves groups and bindings one at a time.
+- **Hubs without PSRAM need far less memory for the groups, the bindings, a
+  device's details, the reporting defaults and the network log**, which were
+  made as one piece of 5 to 15 times the reply's size (16 groups of 24
+  members: 219 KB). They are sent piece by piece now. The replies are the
+  same.
+- **Hubs without PSRAM no longer run out of memory when Home Assistant and a
+  browser connect at the same moment** to a hub with two dozen busy devices.
+  One gets its snapshot after the other, up to 8 s later, nothing is queued
+  behind what a client has not taken while memory is short, and `hub/system`,
+  which both ask for again and again, needs a third of the memory.
+- **Hubs without PSRAM no longer restart when Home Assistant connects and
+  they have a few automations**: the reply with all automations took 9 KB of
+  memory for each ordinary one while it was made. With 12 of them the hub ran
+  out of memory, with devices from about 8 on, each time Home Assistant asked
+  for them. The automations and their traces are now sent one by one, and need
+  a few KB however many there are.
+- **Hubs without PSRAM close a client that falls behind while memory is low**
+  instead of running out of memory, and tell what was loaded only with memory
+  to spare: a stalled Wi-Fi connection could hold more than such a hub has
+  left with many devices.
+- **Adopting a registry or importing many devices no longer uses up the
+  memory**: the events of every loaded device were queued, and all the
+  clients' messages made, before the first one was sent. Clients are now told
+  a few events at a time, once everything is loaded, and as fast as they
+  read: before, clearing or importing two dozen devices disconnected them.
+  The hub goes on meanwhile; a client that is much too slow is disconnected.
+  Adopted groups send `group_updated` and kept last values `entity_state`,
+  which they did not.
+- **Importing many devices on hubs without PSRAM takes less than a third of
+  the memory** (43 KB instead of 190 KB for 14 devices, 52 KB instead of
+  283 KB for 24): from 14 devices on, a zrh-gw03 restarted at every try, with
+  the imported network on its radio and no devices. Each device is stored as
+  it goes in. `network/registry/clear` needs less, too.
+- **A radio gap of 1.5 to 4 s no longer disconnects the hub's clients**: lost
+  data is sent again after 1.5 s and after 4.5 s, but a client that took
+  nothing for 4 s was closed before the second time, so Home Assistant and the
+  web page both had to connect and load everything again. The limit is 6 s
+  now.
+- **ESP hubs: a client that reads slowly no longer holds up the others**:
+  every message and web request waited while the hub sent it one. When it
+  stopped reading for 2 s, a message could also be cut short and the next one
+  end up inside it.
+- **A hub installed from the updater after a crash loop starts at once.** The
+  crashes counted as quick resets, so the first start of the new image was
+  the sixth and went back to the updater, which then had to be told to start
+  the hub. Recorded crashes and software restarts no longer count.
+- **Restore: large backups go to the hub in smaller pieces.** With many
+  groups the web page could send more at once than an ESP hub takes. A
+  damaged list is refused before anything is changed.
+- **An interrupted restore or import can be repeated** (API 1.17): the hub
+  notes that it is changing the radio until the restored network is checked,
+  stored and running. Until then `network/info` and `hub/system` report
+  `restore_pending`: the radio's network may lack its counters, children or
+  link keys. Another try restores the radio again instead of taking it for
+  finished, with frame counters above those the interrupted tries may have
+  used, so that the devices accept the hub.
+- **A restore or an import runs only on the radio and the network it was
+  checked on**: after a restart, a reconnect or a change of the network it is
+  refused before anything changes. The stored devices are taken over only
+  while the radio runs the restored network, else the answer is `in_doubt`
+  with the previous backup.
+- **A radio or link that restarts in between gets no old command**: the
+  leave, the formation and the adoption are bound to the radio session they
+  were checked in, on every kind of radio. One the radio had received before
+  the connection broke is reported as "outcome unknown" (`in_doubt`), with
+  the previous backup, not as "nothing was sent"; one that timed out unsent
+  never goes out later.
+- **An import the hub cannot hold is refused before the radio's network is
+  touched**: for memory (`busy`, by the devices' entities and definitions),
+  the device limit (`device_limit`) or the store (`store_full`).
+- **`remove_missing` no longer empties the registry** when the imported
+  devices were refused at the device limit or by a full store: devices are
+  removed only once every device of the document is in and stored.
+- **A device whose stored record could not be read is stored again** when it
+  is imported after `network/registry/clear`; `stored: true` now means that
+  every imported device was written.
+- **`network/restore` answers once the backup's groups are stored**, and
+  fails if they cannot be; groups of records that were hidden until then no
+  longer come back beside them. An adopted group that replaces another with
+  its ID sends `group_updated`.
+- A device removed and paired again at once is no longer dropped from the
+  radio by its own removal, and no group or binding request to it stays
+  blocked until the hub restarts.
+- A late report of a device that is gone is no longer taken for one of the
+  device that has its network address now.
+- On zigbee-rs radios the network log no longer says `rejoin: false` for a
+  leave only a parent router reported: nobody heard whether the device
+  rejoins.
+- **Green Power bindings survive a restart of the hub** and are part of
+  network backups. They were kept in memory only and were gone after every
+  restart or update. Bindings made with 0.7.4 or older are not known after
+  the update: create them again. After a downgrade to 0.7.4 or older and a
+  new update they have to be created again as well
+  ([docs/device-support.md](docs/device-support.md#138-gp-bindings-d23)).
+- **Security: the hub keeps, sends and shows no Green Power key.** It stored a
+  switch's key in its own device record when the radio reported it, returned
+  it in `gp/devices/list` to anyone with an API session (on a radio whose key
+  export is unlocked), and programmed it into lights, or zeros when it did not
+  know the key. It does none of that now; old records are written again
+  without the key.
+- **Green Power: removing a binding from a light keeps the switch working
+  elsewhere.** The removal told the routers to stop forwarding the switch's
+  frames, also for the hub and for other lights.
+- **Green Power: a button event names only bindings that are in effect.**
+- **Green Power: a failed commissioning shows its real reason.** Most reason
+  names did not match the radio's codes, for example "Unsupported" for a
+  missing key.
+- **Green Power: a light added to a group is checked first.** If it runs the
+  switch itself, the group's binding waits until the hub has taken that off,
+  so a toggle never runs twice.
+- **MQTT**: a device removed or renamed while the broker is away no longer
+  leaves its old retained topics behind: the hub clears its discovery
+  configs, state and availability once the broker is back. Before, a removed
+  device stayed in Home Assistant until somebody deleted the topics.
+- **No `device_updated` with `device: null`** for a device that is gone
+  again; `device_removed` alone follows.
+- **A device no longer stays "interviewing" in the web UI** when an import or
+  an adoption ends its interview.
+- **Settings › Hub** no longer shows "undefined resumes, undefined
+  restarts" after the radio's firmware on EmberZNet and Z-Stack radios.
+  Only a zigbee-rs radio counts them, and only there they are shown.
+
+### Known limitations
+
+- **A hub without PSRAM still has a limit.** It depends on how many
+  different models its devices are: devices of one model share its
+  definition. **With every device another model, count on about 20.** On the
+  ZB-GW03's image, on Wi-Fi with a browser page and a second client but
+  without a radio, 20 left 23 KB of memory at the lowest point and 24 left
+  14 KB (0.7.4: 20 were on the edge, 24 restarted). With 28 the hub does not
+  start, as before. With devices of a few models, as in most homes, the hub
+  reaches its own limit first: 25 devices on `zrh-lite`, 33 on `zrh-gw03`,
+  `zrh-gw90` and `zrh-lite-znp`. Joining closes by itself while too little
+  memory is free, so pairing devices one by one stops in time.
+- **Very many group memberships** use up the memory of such a hub, too: with
+  24 devices about 190. Six groups of four are far from that
+  ([#448](https://github.com/faronov/zigbee-rs-hub/issues/448)).
+- **The way out of a hub with too many devices** is the one under
+  [0.7.4](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#074-2026-12-22), *Known limitations*.
+- **Green Power switches that only a router hears, not the hub's own radio**:
+  with a zigbee-rs radio on NCP 0.1.11 or older they can be paired, but
+  their presses do not arrive. NCP 0.1.12 will fix that.
+- **Tested in the simulator only:** the Green Power bindings of this release.
+- **Not tested on hardware:** Ethernet on a board without PSRAM, and this
+  release on an HMG-01 Plus, a GW90-TI, a ZB-GW03 or an S3-MG21. A ZB-GW03
+  ran a close test build for 12 hours with two devices.
+
 ## 0.7.4 (2026-12-22)
 
 A hotfix for hubs on an ESP32 without PSRAM: with about 12 devices or more
