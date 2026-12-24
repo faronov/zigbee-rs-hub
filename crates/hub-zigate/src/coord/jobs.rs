@@ -110,27 +110,62 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// [`hub_coord::Expected`] against the radio right before the erase:
-    /// its network state read (`HUB_NET_STATE`, which may change it), the
-    /// UART read and every queued report applied, then compared.
+    /// its network state read (`HUB_NET_STATE`), the UART read and every
+    /// queued report applied, then the radio's own answer compared, not
+    /// the worker's picture of it: another IEEE, passthrough off, a failed
+    /// status, another network or state than the session holds ends the
+    /// session (its picture is stale) and refuses. A reconnect of the link
+    /// not verified yet refuses too.
     fn expected(&mut self, expect: Option<hub_coord::Expected>) -> Result<(), CoordError> {
         let Some(e) = expect else { return Ok(()) };
-        match self.net_state() {
-            Ok(ns) => self.reconcile_network(&ns),
+        let ns = match self.net_state() {
+            Ok(ns) => ns,
             Err(e) => {
                 self.link_error(&e);
                 return Err(err(e));
             }
-        }
+        };
+        self.reconcile_network(&ns);
         self.keep_link();
         self.dispatch(true);
         if self.lost {
             return Err(CoordError::LinkDown);
         }
-        let ieee = self.info.as_ref().and_then(|i| i.ieee);
+        if self.reconnect_unverified() {
+            return Err(hub_coord::session_changed());
+        }
+        let state = match self.node_state_of(&ns) {
+            node_state::UP => NetState::Up,
+            node_state::DOWN => NetState::FormedDown,
+            _ => NetState::None,
+        };
+        let network =
+            (state != NetState::None).then(|| (ns.ext_pan_id_wire(), ns.pan_id, ns.channel));
+        let held = self
+            .network
+            .as_ref()
+            .map(|n| (n.ext_pan_id, n.pan_id, n.channel));
+        let why = if ns.ieee != self.ieee {
+            Some("the radio answers with another IEEE address")
+        } else if ns.mode != mode::ALL {
+            Some("the radio's passthrough is off (it restarted unseen)")
+        } else if ns.status != hub_status::OK {
+            Some("the radio reports a failed network state")
+        } else if state != self.net || (state != NetState::None && network != held) {
+            Some("the radio runs another network state than the session holds")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            warn!("zigate: before the erase: {why}: a new session");
+            self.rev = self.rev.wrapping_add(1);
+            self.lost = true;
+            return Err(hub_coord::network_changed());
+        }
         e.check(hub_coord::Expected::from_parts(
-            self.net,
+            state,
             self.network.as_ref(),
-            ieee,
+            Some(ns.ieee.to_le_bytes()),
             self.rev,
         ))
     }
@@ -206,7 +241,19 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// the formation or restore that follows binds to it.
     fn leave_reset(&mut self) -> Result<u32, CoordError> {
         let ieee = self.ieee;
-        match self.host.call(ty::ERASE_PERSISTENT_DATA, &[], None) {
+        // Sent on the connection the check above read, with no report
+        // queued since: else refused, nothing erased.
+        let remote = self.opts.remote.clone();
+        let seen = self.link_seen;
+        let mut still = move || remote.as_ref().is_none_or(|r| r.connections() == seen);
+        match self
+            .host
+            .call_unchanged(ty::ERASE_PERSISTENT_DATA, &[], None, &mut still)
+        {
+            Err(HostError::Changed) => {
+                self.dispatch(true);
+                return Err(hub_coord::network_changed());
+            }
             Ok(_) | Err(HostError::NcpReset | HostError::Timeout { .. }) => {}
             Err(e) => {
                 self.link_error(&e);
@@ -283,7 +330,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     fn tables(&mut self, routes: bool) -> TablesRead {
-        let ns = self.neighbours();
+        let ns = self.neighbours(false);
         let (neighbors, children) = match ns {
             Ok(ns) => {
                 let neighbors = ns
@@ -390,6 +437,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     owner: Owner::Zdo,
                     deadline: now + ms,
                     acked: false,
+                    ack_from: None,
                 });
                 self.zdo.push(ZdoWait {
                     nwk,
@@ -545,6 +593,18 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         ) {
             return Err(refuse("no network"));
         }
+        // Only the network the session took: an unusable stored state, or
+        // another network or channel than the session's, is not exported.
+        if let Some(why) = self.unusable(&ns) {
+            return Err(refuse(&why));
+        }
+        if self.network.as_ref().is_none_or(|n| {
+            (n.ext_pan_id, n.pan_id, n.channel) != (ns.ext_pan_id_wire(), ns.pan_id, ns.channel)
+        }) {
+            return Err(refuse(
+                "the radio runs another network or channel than the session's",
+            ));
+        }
         let ieee = ns.ieee.to_le_bytes();
         let mut items = vec![
             BackupItem::Node {
@@ -646,9 +706,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 add(i, row.nwk);
             }
         }
-        let neighbours = match self.neighbours() {
+        // The children come from the neighbour table: a keyed backup needs
+        // all of it (a child exported as a router loses its parent).
+        let neighbours = match self.neighbours(keys) {
             Ok(n) => n,
-            Err(e) if is_link_error(&e) => return Err(e),
+            Err(e) if keys || is_link_error(&e) => return Err(e),
             Err(e) => {
                 warn!("zigate: backup: neighbour table: {e}");
                 Vec::new()

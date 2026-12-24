@@ -143,6 +143,7 @@ pub fn hub_error(status: u8, zps: u8) -> CoordError {
 pub fn host_error(e: &HostError) -> CoordError {
     match e {
         HostError::Timeout { .. } => CoordError::Timeout,
+        HostError::Changed => hub_coord::network_changed(),
         HostError::Io(_) | HostError::NcpReset => {
             CoordError::described(CoordError::LinkDown, e.to_string())
         }

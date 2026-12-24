@@ -48,30 +48,53 @@ on OpenLumi (Xiaomi DGNWG05LM, Aqara ZHWG11LM): the
 ## Firmware
 
 The backend needs the **Hub NCP ABI image**; the stock ZiGate firmware is
-refused (below). Build it in the firmware repository (`HUB_NCP=1 sh
-scripts/build.sh all`, which also turns on the trusted-serial key export
-the hub's backups need) and flash the BIN with a JN5169 ROM-bootloader
-flasher (for example zigpy-zigate's flasher or NXP's JN51xx Production
-Flash Programmer), with the board in its flash mode (the ZiGate's switch
-or button, the PiZiGate's GPIO):
+refused (below). Build it in the firmware repository with **your board's
+RF module named**; there is no safe default:
 
-1. read and keep the whole flash first: it is the only way back to the
-   previous firmware. Some modules' JN5169 is read-protected (CRP): the
-   read is refused, and only a whole-flash erase lets the new image in;
-   the EEPROM, with the previous firmware's network, stays;
-2. write the Hub NCP image, then reset the board into its run mode;
-3. check it: `zigbee-rs-hub --radio /dev/ttyUSB0 --backend zigate --probe`
-   prints the firmware version, `hub_abi` `1.0`, the RF module and the
-   IEEE address, and exits 0 only for the Hub NCP image
-   (`--probe-rf-module JN5169_M00_ETSI` checks the variant too); a stock
-   image (it refuses `HUB_INFO`) is reported as such, an unanswered
-   `HUB_INFO` as unknown.
+```sh
+HUB_NCP=1 RF_MODULE=<your module> sh scripts/build.sh all
+```
 
-A network the previous firmware formed stays in the JN5169's persistent
-memory, and the hub reports it as the radio's network. A hub whose records
-carry no network yet (a new data directory) takes it as its own; a hub
-whose records are another network's keeps them closed until the operator
-adopts the radio's network or resets it (`docs/linux.md`, Radios).
+`RF_MODULE` caps the TX power per module and channel (the firmware's
+`docs/RF_MODULE_VARIANTS.md`): `JN5169_M00_ETSI` for a module without
+PA/LNA in the EU, the module maker's variant for others (a board with a
+SKY66112 front end, such as the ZHWG11LM, needs `ZHWG11LM_SKY66112`).
+Without it the build is `LEGACY`: the PHY's maximum on every channel
+with no limit set, which is out of the limits of modules with a power
+amplifier. `HUB_NCP=1` also turns on the trusted-serial key export the
+hub's backups need. The gateways' images are board-specific and come with
+their own guides ([test kit](zigate-gateways.md),
+[no-backup flash](zigate-gateways-flash.md)).
+
+Flash the BIN with a JN5169 ROM-bootloader flasher (for example
+zigpy-zigate's flasher or NXP's JN51xx Production Flash Programmer), with
+the board in its flash mode (the ZiGate's switch or button, the
+PiZiGate's GPIO):
+
+1. read and keep the whole flash **and the EEPROM** first: it is the only
+   way back to the previous firmware and its network. Some modules'
+   JN5169 is read-protected (CRP): the read is refused, and only a
+   whole-flash erase lets the new image in. Without a checked backup, use
+   the module only for an expendable network;
+2. **erase the EEPROM (the persistent data) unless it holds a network of
+   this same Hub NCP image**: another firmware's stack records must not be
+   booted by this image (the firmware's `docs/HUB_NCP_ABI.md`, persisted
+   state); the image itself only refuses its own application record when
+   it is another firmware's. After the erase the radio is factory new;
+3. write the Hub NCP image, then reset the board into its run mode;
+4. check it: `zigbee-rs-hub --radio /dev/ttyUSB0 --backend zigate --probe
+   --probe-rf-module <your module>` prints the firmware version, `hub_abi`
+   `1.0`, the RF module and the IEEE address, and exits 0 only for the
+   Hub NCP image of that variant; a stock image (it refuses `HUB_INFO`)
+   is reported as such, an unanswered `HUB_INFO` as unknown.
+
+A network this image formed (or restored) stays in the JN5169's
+persistent memory, and the hub reports it as the radio's network. A hub
+whose records carry no network yet (a new data directory) takes it as its
+own; a hub whose records are another network's keeps them closed until
+the operator adopts the radio's network or resets it (`docs/linux.md`,
+Radios). A whole-flash erase also erases the flash TCLK keys: devices that
+joined with their own link keys may have to be paired again.
 
 ## Configuration
 

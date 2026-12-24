@@ -134,6 +134,10 @@ pub enum HostError {
     TooLarge,
     /// The radio restarted while the command waited.
     NcpReset,
+    /// A guarded command ([`ZigateHost::call_unchanged`]) was not sent: a
+    /// network or restart report arrived, or the link connected again,
+    /// since the caller's last look.
+    Changed,
 }
 
 impl std::fmt::Display for HostError {
@@ -151,6 +155,9 @@ impl std::fmt::Display for HostError {
             }
             Self::TooLarge => f.write_str("command too large for one ZiGate frame"),
             Self::NcpReset => f.write_str("the radio restarted"),
+            Self::Changed => f.write_str(
+                "the radio reported a change, or its link connected again, before the command went out: not sent",
+            ),
         }
     }
 }
@@ -513,6 +520,7 @@ impl<T: Transport, C: Clock> ZigateHost<T, C> {
                 }),
                 self.cfg.resync_timeout.min(timeout),
                 false,
+                None,
             );
             match rs {
                 // A stock image answers it unhandled: in step all the same.
@@ -521,11 +529,48 @@ impl<T: Transport, C: Clock> ZigateHost<T, C> {
                 Err(e) => return Err(e),
             }
         }
-        let r = self.exchange(t, data, expect, timeout, true);
+        let r = self.exchange(t, data, expect, timeout, true, None);
         if matches!(r, Err(HostError::Timeout { .. })) {
             self.resync = true;
         }
         r
+    }
+
+    /// [`Self::call`] bound to what the caller last saw: the frames that
+    /// arrived meanwhile are queued as events first, and a network or
+    /// restart report among the queued events, a pending resync, or
+    /// `still()` false (the link connected again: maybe another radio)
+    /// refuses with [`HostError::Changed`], nothing written. The check and
+    /// the write follow each other with no read in between.
+    pub fn call_unchanged(
+        &mut self,
+        t: u16,
+        data: &[u8],
+        expect: Option<Expect>,
+        still: &mut dyn FnMut() -> bool,
+    ) -> Result<Answer, HostError> {
+        if self.resync {
+            return Err(HostError::Changed);
+        }
+        let timeout = self.cfg.command_timeout;
+        let r = self.exchange(t, data, expect, timeout, true, Some(still));
+        if matches!(r, Err(HostError::Timeout { .. })) {
+            self.resync = true;
+        }
+        r
+    }
+
+    /// Whether a queued event changes the network or the session.
+    fn state_event_queued(&self) -> bool {
+        self.events.iter().any(|f| {
+            matches!(
+                f.ty,
+                ty::NETWORK_JOINED_FORMED
+                    | ty::HUB_READY
+                    | ty::RESTART_FACTORY_NEW
+                    | ty::RESTART_NOT_FACTORY_NEW
+            )
+        })
     }
 
     fn exchange(
@@ -535,11 +580,17 @@ impl<T: Transport, C: Clock> ZigateHost<T, C> {
         expect: Option<Expect>,
         timeout: Duration,
         count: bool,
+        guard: Option<&mut dyn FnMut() -> bool>,
     ) -> Result<Answer, HostError> {
         trace_frame("tx", t, data);
         let bytes = encode(t, data).ok_or(HostError::TooLarge)?;
         // Frames already read are older than the command.
         self.pump(Duration::ZERO)?;
+        if let Some(still) = guard
+            && (self.state_event_queued() || !still())
+        {
+            return Err(HostError::Changed);
+        }
         self.transport.write_all(&bytes)?;
         self.counters.tx_frames += 1;
         if count {
@@ -710,6 +761,72 @@ mod tests {
         assert_eq!(host.transport_mut().asked.len(), 3, "a resync went first");
         call(&mut host).unwrap();
         assert_eq!(host.transport_mut().asked.len(), 4, "in step again");
+    }
+
+    /// A guarded command ([`ZigateHost::call_unchanged`]) is not written
+    /// when a network report came after the caller's last look (queued by
+    /// the command's own read), nor when the link connected again; with
+    /// neither it goes out.
+    #[test]
+    fn a_guarded_command_is_not_sent_after_a_network_report() {
+        #[derive(Default)]
+        struct Rec {
+            rx: VecDeque<u8>,
+            wrote: Vec<u16>,
+        }
+        impl Transport for Rec {
+            fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+                let mut frames = Vec::new();
+                Deframer::new(false).push(data, &mut frames);
+                for f in frames {
+                    self.wrote.push(f.ty);
+                    let st = Status {
+                        status: 0,
+                        seq: 0,
+                        ty: f.ty,
+                    };
+                    self.rx
+                        .extend(encode_with_lqi(ty::STATUS, &st.encode(), 0).unwrap());
+                }
+                Ok(())
+            }
+            fn read(&mut self, buf: &mut [u8], _: Duration) -> io::Result<usize> {
+                let n = buf.len().min(self.rx.len());
+                for (d, s) in buf.iter_mut().zip(self.rx.drain(..n)) {
+                    *d = s;
+                }
+                Ok(n)
+            }
+        }
+        let mut host = ZigateHost::new(
+            Rec::default(),
+            SystemClock::default(),
+            HostConfig::default(),
+        );
+        host.transport_mut().rx.extend(
+            encode_with_lqi(
+                ty::NETWORK_JOINED_FORMED,
+                &[4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15],
+                0,
+            )
+            .unwrap(),
+        );
+        let erase = |h: &mut ZigateHost<Rec, SystemClock>, still: bool| {
+            h.call_unchanged(ty::ERASE_PERSISTENT_DATA, &[], None, &mut || still)
+        };
+        assert!(matches!(erase(&mut host, true), Err(HostError::Changed)));
+        assert!(
+            host.transport_mut().wrote.is_empty(),
+            "written after the report"
+        );
+        while host.poll().is_some() {}
+        assert!(matches!(erase(&mut host, false), Err(HostError::Changed)));
+        assert!(
+            host.transport_mut().wrote.is_empty(),
+            "written after a reconnect"
+        );
+        erase(&mut host, true).unwrap();
+        assert_eq!(host.transport_mut().wrote, [ty::ERASE_PERSISTENT_DATA]);
     }
 
     #[test]

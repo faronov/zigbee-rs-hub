@@ -17,7 +17,7 @@ use hub_coord::{
 };
 
 use super::*;
-use crate::msg::{dst_mode, table, ty};
+use crate::msg::{ApsAck, HubNetState, dst_mode, table, ty};
 use crate::sim::{Sim, SimConfig, SimDevice, SimNetwork};
 
 /// Real-time limit of every wait.
@@ -782,6 +782,92 @@ impl BackupSink for Items {
     }
 }
 
+/// A keyed backup needs the whole neighbour table (it tells the children):
+/// a refused page fails it instead of exporting a sleepy child as a router.
+#[test]
+fn a_refused_neighbour_page_fails_a_keyed_backup() {
+    let mut rig = Rig::start(SimConfig {
+        devices: vec![
+            SimDevice {
+                ieee: DEVICE_IEEE,
+                nwk: DEVICE,
+                sleepy: false,
+            },
+            SimDevice {
+                ieee: 0x0015_8D00_00AB_0002,
+                nwk: 0x2222,
+                sleepy: true,
+            },
+        ],
+        ..SimConfig::default()
+    });
+    rig.up();
+    rig.sim.ncp(|n| n.busy_commands(ty::NEIGHBOURS, 1));
+    let r = rig.admin.backup_export(true, &mut Items(Vec::new()));
+    assert!(r.is_err(), "{r:?}");
+    let mut items = Items(Vec::new());
+    rig.admin.backup_export(true, &mut items).unwrap();
+    let child = items.0.iter().find_map(|i| match i {
+        BackupItem::Device(d) if d.ieee == 0x0015_8D00_00AB_0002u64.to_le_bytes() => {
+            Some(d.is_child)
+        }
+        _ => None,
+    });
+    assert_eq!(child, Some(true));
+    rig.finish();
+}
+
+/// The simulator pages its neighbour and route tables as the stack does:
+/// a ninth neighbour and a seventeenth route come with the next page.
+#[test]
+fn tables_are_read_past_their_first_page() {
+    let devices: Vec<SimDevice> = (0..20u16)
+        .map(|i| SimDevice {
+            ieee: 0x0015_8D00_0000_1000 + u64::from(i),
+            nwk: 0x1000 + i,
+            sleepy: false,
+        })
+        .collect();
+    let mut rig = Rig::start(SimConfig {
+        devices,
+        ..SimConfig::default()
+    });
+    rig.up();
+    let t = rig.admin.coordinator_tables(true);
+    assert_eq!(t.neighbors.unwrap().len(), 20);
+    assert_eq!(t.routes.unwrap().unwrap().len(), 20);
+    rig.finish();
+}
+
+/// An APS ACK with a request's counter but from another device (the
+/// counter wrapped while a sleepy device's request waited) is not that
+/// request's outcome.
+#[test]
+fn an_ack_from_another_device_does_not_end_a_request() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    rig.sim.ncp(|n| n.hold_confirms(true));
+    let id = rig.submit(Request::Aps(aps(ApsDst::Nwk(DEVICE), true)));
+    thread::sleep(Duration::from_millis(100));
+    let seq = rig.sim.ncp(|n| n.aps_counter());
+    let other = ApsAck {
+        status: 0xA7,
+        dst: 0x7777,
+        dst_ep: 1,
+        cluster: 6,
+        seq,
+    };
+    rig.sim
+        .ncp(|n| n.frame(ty::APS_DATA_ACK, &other.encode(), 0));
+    thread::sleep(Duration::from_millis(100));
+    rig.sim.ncp(|n| {
+        n.hold_confirms(false);
+        n.release_confirms();
+    });
+    assert_eq!(rig.outcome(id), Terminal::Delivered);
+    rig.finish();
+}
+
 #[test]
 fn the_backup_exports_keys_counters_and_devices() {
     let key = [0x77; 16];
@@ -1226,6 +1312,92 @@ fn a_leave_after_a_network_report_since_the_token_is_refused() {
     rig.admin.leave_reset_in(epoch, false, Some(seen)).unwrap();
     assert!(rig.sim.ncp(|n| n.network().is_none()));
     rig.finish();
+}
+
+/// The leave compares the radio's own answer, not the session's picture:
+/// another IEEE, another network or passthrough off (an unseen restart)
+/// in `HUB_NET_STATE` refuses it, nothing erased, and the session is read
+/// anew.
+#[test]
+fn a_leave_compares_what_the_radio_answers() {
+    let tampers: [(&str, fn(&mut HubNetState)); 3] = [
+        ("another IEEE", |n| n.ieee = 0x0015_8D00_0099_0001),
+        ("another network", |n| n.ext_pan_id ^= 0xFF),
+        ("passthrough off", |n| n.mode = 0),
+    ];
+    for (what, f) in tampers {
+        let mut rig = Rig::start(SimConfig::default());
+        rig.up();
+        let st = rig.coord().status();
+        let epoch = st.epoch.unwrap();
+        let seen = hub_coord::Expected::of(&st);
+        rig.sim.ncp(|n| n.tamper_net_state(Some(f)));
+        let r = rig.admin.leave_reset_in(epoch, false, Some(seen));
+        assert!(
+            r.as_ref().is_err_and(hub_coord::is_network_changed),
+            "{what}: {r:?}"
+        );
+        assert!(rig.sim.ncp(|n| n.network().is_some()), "{what}: erased");
+        assert!(
+            !rig.sim
+                .ncp(|n| n.commands().contains(&ty::ERASE_PERSISTENT_DATA)),
+            "{what}: erase sent"
+        );
+        rig.sim.ncp(|n| n.tamper_net_state(None));
+        rig.finish();
+    }
+}
+
+static RELINKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// A link that connects again whenever the radio answers `HUB_NET_STATE`
+/// (its tamper below): a reconnect while the leave reads the radio.
+#[derive(Debug)]
+struct Relinks;
+
+impl hub_coord::watchdog::RemoteLink for Relinks {
+    fn down(&self) -> Option<&'static str> {
+        None
+    }
+    fn connections(&self) -> u32 {
+        RELINKS.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// The link connects again while the leave reads the radio (maybe another
+/// radio behind the bridge, its cached identity alike): refused, nothing
+/// erased.
+#[test]
+fn a_leave_refuses_a_link_that_reconnected_during_its_reads() {
+    let (sim, transport, clock) = Sim::new(SimConfig::default());
+    let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
+    let o = ZigateOptions {
+        remote: Some(Arc::new(Relinks)),
+        ..opts()
+    };
+    let backend = BackendConfig {
+        endpoints: vec![hub_endpoint()],
+    };
+    let (coord, admin) = ZigateCoordinator::start(transport, clock, o, backend, q).unwrap();
+    let t = Instant::now();
+    while coord.status().session != SessionState::Ready
+        || coord.status().network_state != NetState::Up
+    {
+        assert!(t.elapsed() < T, "{:?}", coord.status());
+        thread::sleep(Duration::from_millis(5));
+    }
+    let st = coord.status();
+    let seen = hub_coord::Expected::of(&st);
+    sim.ncp(|n| {
+        n.tamper_net_state(Some(|_| {
+            RELINKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }))
+    });
+    let r = admin.leave_reset_in(st.epoch.unwrap(), false, Some(seen));
+    assert!(r.is_err(), "{r:?}");
+    assert!(sim.ncp(|n| n.network().is_some()), "erased");
+    assert!(!sim.ncp(|n| n.commands().contains(&ty::ERASE_PERSISTENT_DATA)));
+    coord.shutdown();
 }
 
 /// Another radio that answers after the reset (a swapped module behind a

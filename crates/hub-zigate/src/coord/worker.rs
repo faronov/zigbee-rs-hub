@@ -303,6 +303,10 @@ pub(super) struct Inflight {
     pub(super) deadline: u64,
     /// An acknowledged unicast: it ends on its APS ACK.
     pub(super) acked: bool,
+    /// Whom its APS ACK comes from: the destination's NWK address (when
+    /// known), endpoint and cluster. An ACK with its counter from another
+    /// device, endpoint or cluster is not its outcome.
+    pub(super) ack_from: Option<(Option<u16>, u8, u16)>,
 }
 
 /// A data request the radio refused as busy, waiting to be sent again.
@@ -393,7 +397,7 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     wd_at: u64,
     wd_seen: (u32, u32),
     pub(super) wd_hold: Option<&'static str>,
-    link_seen: u32,
+    pub(super) link_seen: u32,
     /// The next reconnect check after one that timed out (ms).
     link_check_at: u64,
     /// Reconnect checks that timed out in a row.
@@ -840,7 +844,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// Why the stored network of `ns` is not one this backend runs: a
     /// coordinator at address 0 with the radio's own IEEE and valid
     /// parameters.
-    fn unusable(&self, ns: &HubNetState) -> Option<String> {
+    pub(super) fn unusable(&self, ns: &HubNetState) -> Option<String> {
         if ns.status != hub_status::OK {
             return Some(format!("HUB_NET_STATE status {}", ns.status));
         }
@@ -1134,6 +1138,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// down). `false` while the connection is not verified: the caller
     /// holds traffic and admin jobs back. A radio that does not answer
     /// [`RECONNECT_TRIES`] times, or answers otherwise, gets a new session.
+    /// The radio's link connected again and the radio is not verified yet.
+    pub(super) fn reconnect_unverified(&self) -> bool {
+        self.opts
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.connections() != self.link_seen)
+    }
+
     fn check_reconnect(&mut self) -> bool {
         let Some(n) = self.opts.remote.as_ref().map(|r| r.connections()) else {
             return true;
@@ -1755,14 +1767,6 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }));
     }
 
-    fn take_inflight(&mut self, counter: u8) -> Option<Inflight> {
-        let k = self
-            .inflight
-            .iter()
-            .position(|f| f.counter == Some(counter))?;
-        Some(self.inflight.remove(k))
-    }
-
     fn end_outcome(&mut self, f: Inflight, t: Terminal) {
         match f.owner {
             Owner::Request(id) => self.done(id, t),
@@ -1802,9 +1806,24 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     fn on_ack(&mut self, a: ApsAck) {
-        let Some(f) = self.take_inflight(a.seq) else {
+        // The counter alone is ambiguous once it wrapped: the ACK must come
+        // from the request's destination, endpoint and cluster.
+        let mine = |f: &Inflight| {
+            f.counter == Some(a.seq)
+                && f.ack_from.is_none_or(|(to, ep, cluster)| {
+                    ep == a.dst_ep && cluster == a.cluster && to.is_none_or(|n| n == a.dst)
+                })
+        };
+        let Some(k) = self.inflight.iter().position(mine) else {
+            if self.inflight.iter().any(|f| f.counter == Some(a.seq)) {
+                debug!(
+                    "zigate: APS ACK {} from 0x{:04X} ep {} cluster 0x{:04X} is not its request's: ignored",
+                    a.seq, a.dst, a.dst_ep, a.cluster
+                );
+            }
             return;
         };
+        let f = self.inflight.remove(k);
         let t = if a.status == 0 {
             Terminal::Delivered
         } else {
@@ -1923,6 +1942,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             owner: Owner::Request(id),
             deadline: u64::MAX,
             acked: false,
+            ack_from: None,
         });
     }
 
@@ -2046,11 +2066,17 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 let deadline = self
                     .now()
                     .saturating_add(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX));
+                let to = match a.mode {
+                    dst_mode::NWK => Some(a.dst as u16),
+                    dst_mode::IEEE => self.nwk_of(a.dst),
+                    _ => None,
+                };
                 self.inflight.push(Inflight {
                     counter: Some(counter),
                     owner: Owner::Request(id),
                     deadline,
                     acked,
+                    ack_from: acked.then_some((to, a.dst_ep, a.cluster)),
                 });
             }
             Ok(Err(e)) if *e.meaning() == CoordError::Busy => {
@@ -2283,7 +2309,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     /// The neighbour table, page by page.
-    pub(super) fn neighbours(&mut self) -> Result<Vec<Neighbour>, HostError> {
+    /// The neighbour table, page by page. `strict`: all of it or an error
+    /// (a refused page, a cursor that does not advance, too many pages).
+    pub(super) fn neighbours(&mut self, strict: bool) -> Result<Vec<Neighbour>, HostError> {
+        let bad = |why: &str| HostError::Malformed {
+            ty: ty::NEIGHBOURS,
+            why: why.into(),
+        };
         let mut rows = Vec::new();
         let mut start = 0u8;
         for _ in 0..32 {
@@ -2302,13 +2334,31 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 },
             )?;
             if p.status != 0 {
+                if strict {
+                    return Err(bad(&format!(
+                        "neighbour table page at {start} refused (status {})",
+                        p.status
+                    )));
+                }
                 break;
             }
             rows.extend(p.rows.into_iter().filter(|n| n.used));
-            if p.next >= p.total || p.next <= start {
+            if p.next >= p.total {
+                return Ok(rows);
+            }
+            if p.next <= start {
+                if strict {
+                    return Err(bad(&format!(
+                        "neighbour table cursor stuck at {start} of {}",
+                        p.total
+                    )));
+                }
                 break;
             }
             start = p.next;
+        }
+        if strict {
+            return Err(bad("neighbour table: too many pages"));
         }
         Ok(rows)
     }
@@ -2343,7 +2393,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 add(&mut inv, ieee, row.nwk, None);
             }
         }
-        match self.neighbours() {
+        match self.neighbours(false) {
             Ok(ns) => {
                 for n in ns {
                     add(

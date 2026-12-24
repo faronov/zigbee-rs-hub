@@ -474,18 +474,23 @@ impl Ncp {
                         zed_timeout: 8,
                     })
                     .collect();
-                let next = start.saturating_add(rows.len() as u8).max(26);
+                // A 26-entry table, NEIGHBOURS_MAX slots a page, as the
+                // stack pages it.
+                let next = start.saturating_add(NEIGHBOURS_MAX).min(26);
                 let rsp = Neighbour::encode_page(start, 26, next, &rows);
                 self.emit(ty::NEIGHBOURS_RSP, &rsp, 0);
             }
             ty::ROUTES => {
                 self.status(f.ty, 0, 0);
+                let start = d.get(1).copied().unwrap_or(0);
                 let rows: Vec<RouteRow> = self
                     .cfg
                     .devices
                     .iter()
                     .filter(|d| !d.sleepy)
                     .enumerate()
+                    .skip(usize::from(start))
+                    .take(usize::from(ROUTES_MAX))
                     .map(|(i, d)| RouteRow {
                         index: i as u8,
                         dst: d.nwk,
@@ -496,7 +501,8 @@ impl Ncp {
                         tx_failures: 0,
                     })
                     .collect();
-                let rsp = RouteRow::encode_page(0, 40, 40, &rows);
+                let next = start.saturating_add(ROUTES_MAX).min(40);
+                let rsp = RouteRow::encode_page(start, 40, next, &rows);
                 self.emit(ty::ROUTES_RSP, &rsp, 0);
             }
             ty::MANUFACTURER_CODE => {
@@ -1323,6 +1329,11 @@ impl Ncp {
 
     pub fn ieee(&self) -> u64 {
         self.cfg.ieee
+    }
+
+    /// The APS counter of the last accepted send.
+    pub fn aps_counter(&self) -> u8 {
+        self.aps_counter
     }
 }
 
