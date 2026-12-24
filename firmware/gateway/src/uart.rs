@@ -167,9 +167,42 @@ fn port() -> Option<sys::uart_port_t> {
     (p != u32::MAX).then_some(p as sys::uart_port_t)
 }
 
+/// Resets the memory the three UARTs keep their FIFOs in.
+///
+/// ESP-IDF resets the NCP's UART at the start, but not this memory (the
+/// note at its `uart_ll_txfifo_rst`). A bootloader that logs on that UART
+/// (SONOFF's on the Dongle Max) may have characters left to send then: the
+/// FIFO's read and write addresses stay that far apart, and the NCP gets
+/// everything as many bytes late. With one core two bytes were (each frame
+/// needed a repeat); with two, starting the other core gave them time.
+#[cfg(esp32)]
+fn reset_memory() {
+    unsafe extern "C" {
+        fn periph_rcc_enter();
+        fn periph_rcc_exit();
+        fn esp_dport_access_reg_read(reg: u32) -> u32;
+        fn esp_rom_output_tx_wait_idle(uart: u8);
+    }
+    /// `DPORT_PERIP_RST_EN_REG`, its `DPORT_UART_MEM_RST`.
+    const PERIP_RST: u32 = 0x3FF0_00C4;
+    const UART_MEM: u32 = 1 << 24;
+    unsafe {
+        // The console's last line.
+        esp_rom_output_tx_wait_idle(0);
+        periph_rcc_enter();
+        let others = esp_dport_access_reg_read(PERIP_RST) & !UART_MEM;
+        for v in [others | UART_MEM, others] {
+            (PERIP_RST as *mut u32).write_volatile(v);
+        }
+        periph_rcc_exit();
+    }
+}
+
 /// Install the driver.
 pub fn init(c: &NcpUart, baud: u32) -> Result<(), EspError> {
     let port = sys::uart_port_t::from(c.port);
+    #[cfg(esp32)]
+    reset_memory();
     unsafe {
         let mut cfg: sys::uart_config_t = core::mem::zeroed();
         cfg.baud_rate = baud as i32;

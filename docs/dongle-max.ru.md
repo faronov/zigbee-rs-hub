@@ -90,7 +90,7 @@ hwlab esprom, загрузчик SONOFF и `ota_0` сохранены):
 | Bluetooth / BLE | **нет** (`CONFIG_BT_ENABLED=n`, его RAM остаётся куче) |
 
 ## Оборудование
-<!-- source: #hardware sha256:ce6fcdc1c817 -->
+<!-- source: #hardware sha256:447982482207 -->
 
 | Элемент | Значение |
 |---|---|
@@ -98,7 +98,7 @@ hwlab esprom, загрузчик SONOFF и `ota_0` сохранены):
 | Flash | 16 MiB (Puya, JEDEC 85 20 18), без шифрования flash, без secure boot |
 | Консоль | USB–UART CP2102N на UART0; его DTR/RTS управляют EN/GPIO0 (классический автосброс); продукт USB «SONOFF Dongle Max MG24» |
 | Радио | EFR32MG24A420F1536IM48; стоковая прошивка «1.0.0» (NCP EmberZNet, EZSP поверх ASH), 115 200 Бд, без RTS/CTS; Gecko bootloader на 115 200 |
-| Стоковая прошивка ESP32 | «Dongle-M» 1.0.7, ESP-IDF v5.2.1, в `ota_0`; загрузчик второй ступени ESP-IDF v5.2.1 (молчаливый лог) |
+| Стоковая прошивка ESP32 | «Dongle-M» 1.0.7, ESP-IDF v5.2.1, в `ota_0`; загрузчик второй ступени ESP-IDF v5.2.1; он пишет лог в UART1, то есть в UART MG24, а не в консоль (хаб сбрасывает то, что после него остаётся в этом UART: `firmware/gateway/src/uart.rs`) |
 
 Пины (`hub_core::profile::DONGLE_M`, единственный источник, который использует
 прошивка; руководство SONOFF «Running ESPHome firmware on Dongle-M» и его
