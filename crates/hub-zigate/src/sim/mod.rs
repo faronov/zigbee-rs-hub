@@ -5,7 +5,8 @@
 //! - framing (the trailing LQI byte), the outer `0x8000` before each typed
 //!   response, unknown commands answered `UNHANDLED`;
 //! - boot: `0x8024`/`0x8006` with a stored network or `0x8007`, then
-//!   `0x8D3F` with a new boot nonce; hub modes off after every reset;
+//!   `0x8D3F` with a new boot nonce; hub modes off after every reset and
+//!   at a stock host's first command (`mode::STOCK_HOST_ONLY`);
 //! - `HUB_APS_SEND` with its checks, the APS counter, `0x8012`/`0x8702`
 //!   confirms and `0x8011` ACKs; a sleepy child's frames wait for its poll;
 //! - passthrough indications (`0x8D35`), ZDO answers of the simulated
@@ -322,6 +323,9 @@ impl Ncp {
 
     fn command(&mut self, f: Frame) {
         self.commands.push(f.ty);
+        if mode::STOCK_HOST_ONLY.contains(&f.ty) {
+            self.mode = 0;
+        }
         if self.stall == Some(f.ty) {
             return;
         }

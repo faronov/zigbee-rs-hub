@@ -295,6 +295,26 @@ impl<C, J> Front<C, J> {
         self.shared.tickets.queued()
     }
 
+    /// Stops the worker and waits for it at most `max` (a backend that lets
+    /// the radio go first, as ZiGate does); whether it ended.
+    pub fn stop_and_wait(&mut self, max: Duration) -> bool {
+        self.stop();
+        let until = std::time::Instant::now() + max;
+        let Some(h) = &self.worker else {
+            return true;
+        };
+        while !h.is_finished() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if !h.is_finished() {
+            return false;
+        }
+        if let Some(h) = self.worker.take() {
+            let _ = h.join();
+        }
+        true
+    }
+
     /// Stops the worker and waits for it.
     pub fn shutdown(mut self) {
         self.stop();

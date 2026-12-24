@@ -145,7 +145,37 @@ impl Rig {
 
     fn finish(mut self) {
         self.coord.take().unwrap().shutdown();
+        // The image turns its modes off at these: the hub never sends them.
+        let cmds = self.sim.ncp(|n| n.commands().to_vec());
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| crate::msg::mode::STOCK_HOST_ONLY.contains(c)),
+            "{cmds:04X?}"
+        );
     }
+}
+
+#[test]
+fn stopping_the_hub_turns_the_passthrough_off() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    assert_eq!(rig.sim.ncp(|n| n.mode()), crate::msg::mode::ALL);
+    rig.coord.take().unwrap().shutdown();
+    assert_eq!(rig.sim.ncp(|n| n.mode()), 0);
+    let cmds = rig.sim.ncp(|n| n.commands().to_vec());
+    assert_eq!(cmds.last(), Some(&ty::HUB_SET_MODE), "{cmds:04X?}");
+}
+
+#[test]
+fn a_radio_that_does_not_answer_does_not_hold_the_stop() {
+    let mut rig = Rig::start(SimConfig::default());
+    rig.up();
+    rig.sim.ncp(|n| n.stall(Some(ty::HUB_SET_MODE)));
+    let t = Instant::now();
+    rig.coord.take().unwrap().shutdown();
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert_eq!(rig.sim.ncp(|n| n.mode()), crate::msg::mode::ALL);
 }
 
 #[test]

@@ -57,6 +57,11 @@ const NWK_FRAME_BUFFERED: u8 = 0xD4;
 const OCB_TRIES: u32 = 32;
 /// Clamps a permit-join duration: 0xFF ("for ever") is no longer allowed.
 const MAX_PERMIT_S: u8 = 254;
+/// How long a stopping hub waits for the radio to turn its passthrough off.
+const RELEASE_MS: u64 = 500;
+/// How long dropping the coordinator waits for its worker, which turns the
+/// passthrough off before it ends (SIGTERM: the process exits right after).
+pub const STOP_WAIT_MS: u64 = 1_500;
 /// ZDO clusters.
 pub(super) const ZDO_DEVICE_ANNCE: u16 = 0x0013;
 pub(super) const ZDO_NWK_UPDATE_NOTIFY: u16 = 0x8038;
@@ -103,12 +108,24 @@ pub(crate) type Msg = hub_coord::worker::Msg<Cmd, Job>;
 /// State shared by the coordinator, the admin handle and the worker.
 pub(crate) type Shared = hub_coord::worker::Shared<Cmd, Job>;
 
-/// The ZiGate coordinator backend. Dropping it stops the worker.
+/// The ZiGate coordinator backend. Dropping it stops the worker and waits
+/// for it (bounded), which turns the radio's passthrough off first.
 pub struct ZigateCoordinator {
     front: Front<Cmd, Job>,
     confirm_timeout: Duration,
     command_timeout: Duration,
     hold_controls: bool,
+}
+
+impl Drop for ZigateCoordinator {
+    fn drop(&mut self) {
+        if !self
+            .front
+            .stop_and_wait(Duration::from_millis(STOP_WAIT_MS))
+        {
+            warn!("zigate: the worker did not stop within {STOP_WAIT_MS} ms");
+        }
+    }
 }
 
 impl ZigateCoordinator {
@@ -161,9 +178,9 @@ impl ZigateCoordinator {
         self.front.queued()
     }
 
-    /// Stops the worker and waits for it.
+    /// Stops the worker and waits for it (at most [`STOP_WAIT_MS`]).
     pub fn shutdown(self) {
-        self.front.shutdown();
+        drop(self);
     }
 
     fn command(&self, req: CoordRequest, deadline: Option<Duration>) -> Result<Cmd, CoordError> {
@@ -530,7 +547,34 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             self.service();
         }
+        self.release_radio();
         self.stopped();
+    }
+
+    /// The hub stops or lets the radio go (SIGTERM, a backend or radio
+    /// change): the passthrough off, so that a stock ZiGate host started
+    /// next gets the stock interface. zigpy-zigate (ZHA) does not reset the
+    /// radio when it starts. Bounded: a radio that does not answer at once
+    /// keeps the modes until its next reset (the image also turns them off
+    /// at a stock host's first command).
+    fn release_radio(&mut self) {
+        if !self.up || self.lost {
+            return;
+        }
+        let tok = self.host.token();
+        let r = self.host.call_with(
+            ty::HUB_SET_MODE,
+            &msg::set_mode_request(tok, 0),
+            Some(Expect {
+                ty: ty::HUB_SET_MODE_RSP,
+                key: Key::Token(tok),
+            }),
+            Duration::from_millis(RELEASE_MS),
+        );
+        match r {
+            Ok(_) => info!("zigate: passthrough off: the radio is left for any ZiGate host"),
+            Err(e) => warn!("zigate: passthrough not turned off at stop: {e}"),
+        }
     }
 
     // ------------------------------------------------------------ session
