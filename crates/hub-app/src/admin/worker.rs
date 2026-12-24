@@ -30,6 +30,35 @@ impl Admin {
         self.launch(name, false, 1, Duration::from_secs(1), out, sid, id, body)
     }
 
+    /// Reads the Sink Table of the NCP `ieee` (zigbee-rs), after writing the
+    /// pairings of another radio into it: [`JobOut::GpTable`]. `false`: not
+    /// started, try again.
+    #[cfg(feature = "host-gp")]
+    pub(crate) fn gp_table(&mut self, out: Out, net: Arc<dyn NetworkAdmin>, records: Arc<dyn crate::Records>, ieee: u64) -> bool {
+        let refused = self.spawn("gp table", out, 0, 0, move |out| {
+            let over = kv::with(&*records, |kv| hub_gp::mirror::to_hand_over(kv, ieee));
+            let mut table = net.gp_sink_read();
+            if let (Some(over), Ok(have)) = (&over, &table) {
+                let missing: Vec<_> = over.iter().filter(|r| !have.iter().any(|h| h.gpd_id == r.gpd_id)).collect();
+                for r in &missing {
+                    match net.gp_sink_put(r) {
+                        Ok(_) => info!("gp: {} goes on with the radio's own sink", r.gpd_id),
+                        Err(e) => warn!("gp: the radio does not take {}: {e}", r.gpd_id),
+                    }
+                }
+                if !missing.is_empty() {
+                    table = net.gp_sink_read();
+                }
+            }
+            if let Err(e) = &table {
+                warn!("gp: the radio's sink table: {e}");
+            }
+            out(JobOut::GpTable(ieee, table.ok().filter(|_| over.is_some())));
+            Ok(Reply::Json(J::Null))
+        });
+        refused.is_empty()
+    }
+
     /// A background job on the heavy lane: answered at once with its ID;
     /// progress and the end come as `network` events, the result as a
     /// `job_result` frame to this session (and `network/job/result`).
@@ -43,7 +72,7 @@ impl Admin {
     #[allow(clippy::too_many_arguments)]
     fn launch(&mut self, kind: &'static str, background: bool, passes: u32, estimate: Duration, out: Out, sid: SessionId, id: u64, body: jobs::BgBody) -> Vec<String> {
         // Reads and settings do not wait for a scan.
-        let lane = if !background && matches!(kind, "diagnostics" | "TX power" | "install code" | "health") { Lane::Light } else { Lane::Heavy };
+        let lane = if !background && matches!(kind, "diagnostics" | "TX power" | "install code" | "health" | "gp table") { Lane::Light } else { Lane::Heavy };
         let (job, cancel) = match self.board.lock().unwrap().start(lane, kind, background, passes, estimate) {
             Ok(j) => j,
             Err(e) => return vec![frame(id, Err(e))],

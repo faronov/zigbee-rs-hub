@@ -139,6 +139,9 @@ pub struct CoordTransport {
     /// The hub's own Green Power sink ([`crate::gphost`]).
     #[cfg(feature = "host-gp")]
     pub gp: Option<crate::gphost::GpHost>,
+    /// The pairings of the NCP's sink, kept for another radio.
+    #[cfg(feature = "host-gp")]
+    pub gp_mirror: Option<Box<crate::gphost::GpNcp>>,
 }
 
 impl CoordTransport {
@@ -165,6 +168,8 @@ impl CoordTransport {
             ended: Vec::new(),
             #[cfg(feature = "host-gp")]
             gp: None,
+            #[cfg(feature = "host-gp")]
+            gp_mirror: None,
         }
     }
 
@@ -367,7 +372,11 @@ impl ZigbeeTransport for CoordTransport {
 
     #[cfg(feature = "host-gp")]
     fn gp_paired(&self, gpd: &hub_coord::gp::GpdId) -> Option<bool> {
-        self.gp.as_ref().and_then(|g| g.paired(gpd))
+        match (&self.gp, &self.gp_mirror) {
+            (Some(g), _) => g.paired(gpd),
+            (None, Some(m)) => m.paired(gpd),
+            _ => None,
+        }
     }
 
     #[cfg(feature = "host-gp")]

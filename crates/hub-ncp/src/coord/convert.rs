@@ -38,7 +38,23 @@ fn wire_gpd(id: &eg::GpdId) -> wg::GpdId {
     }
 }
 
-fn sink(r: &wg::GpSinkRecord) -> eg::GpSinkRecord {
+pub(super) fn wire_sink(r: &eg::GpSinkRecord) -> wg::GpSinkRecord {
+    wg::GpSinkRecord {
+        gpd_id: wire_gpd(&r.gpd_id),
+        device_id: r.device_id,
+        communication_mode: r.communication_mode,
+        group: r.group,
+        assigned_alias: r.assigned_alias,
+        flags: r.flags,
+        security_level: r.security_level,
+        key_type: r.key_type,
+        key: r.key,
+        frame_counter: r.frame_counter,
+        groupcast_radius: r.groupcast_radius,
+    }
+}
+
+pub(super) fn sink(r: &wg::GpSinkRecord) -> eg::GpSinkRecord {
     eg::GpSinkRecord {
         gpd_id: gpd(&r.gpd_id),
         device_id: r.device_id,

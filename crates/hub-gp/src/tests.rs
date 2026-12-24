@@ -23,7 +23,7 @@ const OTHER_PROXY: u16 = 0x93D1;
 const TOGGLE: u8 = 0x22;
 
 #[derive(Default)]
-struct Mem(BTreeMap<String, Vec<u8>>);
+pub(crate) struct Mem(BTreeMap<String, Vec<u8>>);
 
 impl Kv for Mem {
     fn get(&self, key: &str) -> Option<Vec<u8>> {

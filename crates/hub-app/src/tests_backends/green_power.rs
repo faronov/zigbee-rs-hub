@@ -243,3 +243,78 @@ fn a_switch_the_sink_does_not_know_asks_for_a_new_commissioning() {
     assert!(stored(&rig));
     rig.finish();
 }
+
+/// The radio changes, the network goes along by backup and restore: a
+/// zigbee-rs NCP gets the pairings of the hub's sink into its own, and the
+/// hub's sink those of that NCP, each with the key and a counter that
+/// accepts no old frame. While the NCP's key export is locked the hub only
+/// has what it knew.
+#[test]
+fn the_pairings_go_along_when_the_radio_changes() {
+    let flash = SharedFlash::new();
+    let mut stick = ezsp_sim(true, 0xDD);
+    stick.eui64 = Eui64([0x5A, 0x51, 0, 0, 0, 0, 1, 2]);
+    let rig = Rig::ezsp(stick, flash.store());
+    let (sid, rx) = session(&rig.app);
+    wait("ready", || groups(&rig).contains(&0x0B84));
+    ok(&call(&rig.app, sid, &rx, 1, json!({"type": "gp/commissioning/open", "duration_s": 60})));
+    heard(&rig, Some(&commissioning()), 1);
+    let list = |rig: &Rig, sid, rx: &_| ok(&call(&rig.app, sid, rx, 2, json!({"type": "gp/devices/list"}))).clone();
+    wait("the switch", || list(&rig, sid, &rx)[0]["id"] == GPD);
+    heard(&rig, None, 40);
+    let kept = |rig: &Rig| kv::with(&*rig.kv, |s| s.get("gp/owner"));
+    wait("its records", || kept(&rig).as_deref() == Some(b"hub"));
+    let backup = |rig: &Rig, sid, rx: &_| {
+        let b = json!({"type": "network/backup", "keep": true});
+        let mut b = ok(&call(&rig.app, sid, rx, 3, b)).clone();
+        b["devices"] = json!([]);
+        b
+    };
+    let restore = |rig: &Rig, sid, rx: &_, b: J| {
+        ok(&call(&rig.app, sid, rx, 4, json!({"type": "network/restore", "backup": b, "confirm": true, "allow_ieee_change": false})));
+    };
+    let b = backup(&rig, sid, &rx);
+    rig.finish();
+
+    // To the zigbee-rs NCP: its sink goes on.
+    let rig = Rig::zrhp_prepared(flash.store(), false, |n| n.with(|s| s.gp = true));
+    let (sid, rx) = session(&rig.app);
+    restore(&rig, sid, &rx, b);
+    let zsim = rig.zsim.clone().unwrap();
+    wait("the NCP's table", || zsim.with(|s| s.gp_sink.len()) == 1);
+    let e = zsim.with(|s| s.gp_sink[0].clone());
+    assert_eq!((e.key, e.security_level), (Some([0x6E; 16]), 3));
+    assert!(e.frame_counter >= 40, "{}", e.frame_counter);
+    wait("the NCP's records", || kept(&rig).is_some_and(|v| v != b"hub"));
+    assert!(list(&rig, sid, &rx)[0]["warnings"].as_array().is_none_or(|w| w.is_empty()));
+    // It works there for a while, and locks its keys.
+    zsim.with(|s| {
+        s.gp_sink[0].frame_counter = 5000;
+        s.gp_keys_locked = true;
+    });
+    rig.link.reset_ncp();
+    let counter = |rig: &Rig| {
+        let v = kv::with(&*rig.kv, |s| s.get(&format!("gp/s/{GPD}")))?;
+        let (e, _) = zigbee_gp::sink::SinkEntry::decode(&v[2..]).ok()?;
+        Some((e.key, e.frame_counter))
+    };
+    wait("the table read again", || counter(&rig) == Some((Some([0x6E; 16]), 5000)));
+    let b = backup(&rig, sid, &rx);
+    rig.finish();
+
+    // And back to a radio without a sink.
+    let mut stick = ezsp_sim(false, 0xEE);
+    stick.eui64 = Eui64([0x5A, 0x51, 0, 0, 0, 0, 1, 3]);
+    let rig = Rig::ezsp_fresh(stick, flash.store());
+    let (sid, rx) = session(&rig.app);
+    restore(&rig, sid, &rx, b);
+    wait("the hub's sink", || kept(&rig).as_deref() == Some(b"hub"));
+    assert!(list(&rig, sid, &rx)[0]["warnings"].as_array().is_none_or(|w| w.is_empty()));
+    let seen = |rig: &Rig| list(rig, sid, &rx)[0]["frame_counter"].as_u64();
+    heard(&rig, None, 4000);
+    thread::sleep(Duration::from_millis(300));
+    assert_ne!(seen(&rig), Some(4000), "an old frame");
+    heard(&rig, None, 5100);
+    wait("a press", || seen(&rig) == Some(5100));
+    rig.finish();
+}

@@ -287,6 +287,15 @@ impl NetworkAdmin for ZrhpAdmin {
         self.hub.stored_tx_power()
     }
 
+    fn gp_sink_read(&self) -> Result<Vec<hub_coord::gp::GpSinkRecord>, CoordError> {
+        let list = self.hub.gp_sink_read().map_err(coord_error)?;
+        Ok(list.iter().map(super::convert::sink).collect())
+    }
+
+    fn gp_sink_put(&self, record: &hub_coord::gp::GpSinkRecord) -> Result<bool, CoordError> {
+        self.hub.gp_sink_put(super::convert::wire_sink(record)).map_err(coord_error)
+    }
+
     fn ncp_log(&self, level: Option<u8>) -> Result<NcpLog, CoordError> {
         if let Some(level) = level {
             self.hub.set_ncp_log(level).map_err(coord_error)?;

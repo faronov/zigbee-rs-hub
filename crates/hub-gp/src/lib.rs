@@ -13,6 +13,7 @@
 //! network is known to be the one the records belong to.
 
 mod convert;
+pub mod mirror;
 mod remote;
 mod store;
 #[cfg(test)]
@@ -233,7 +234,11 @@ impl HostSink {
             self.sink.set_shared_key(KeyType::DerivedIndividualKey, k);
         }
         self.sink.take_dirty();
-        self.dirty = l.stale;
+        // The records are this sink's from now on (an empty store gets that
+        // with its first pairing).
+        let owner = kv.get(mirror::OWNER);
+        let other = owner.map_or(self.paired() > 0, |v| v != mirror::HUB.as_bytes());
+        self.dirty = l.stale || other;
         self.attached = true;
         if !self.sink.entries().is_empty() {
             info!("gp: {} paired devices restored", self.sink.entries().len());
@@ -950,6 +955,9 @@ impl HostSink {
             return Ok(());
         }
         store::save(kv, self.sink.entries(), &self.unread)?;
+        if kv.get(mirror::OWNER).is_none_or(|v| v != mirror::HUB.as_bytes()) {
+            kv.put(mirror::OWNER, mirror::HUB.as_bytes())?;
+        }
         self.dirty = false;
         Ok(())
     }

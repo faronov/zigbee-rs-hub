@@ -23,6 +23,7 @@ pub mod driver;
 pub mod fw;
 pub mod inproc;
 pub mod install_key;
+mod gp_table;
 pub mod inventory;
 pub mod lifecycle;
 #[cfg(any(test, feature = "sim"))]

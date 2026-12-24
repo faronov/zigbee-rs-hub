@@ -5,8 +5,9 @@
   well, not only with a zigbee-rs one. The Zigbee stack that handles them
   runs on the hub. A Z-Stack radio does not hear Green Power devices itself:
   a router with a Green Power proxy has to be near them, and the pairing
-  dialog says so. After a change from a zigbee-rs radio to one of these, or
-  back, Green Power devices have to be paired again; the hub marks them
+  dialog says so. When a network moves to another radio by backup and restore,
+  its Green Power devices go along; one whose key the old radio did not give
+  has to be paired again, and the hub marks it
   ([docs/device-support.md](docs/device-support.md#131-division-of-work-with-the-ncp)).
 
 ### Fixes

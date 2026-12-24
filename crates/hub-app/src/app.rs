@@ -517,6 +517,8 @@ fn app_thread(parts: AppThread, rx: Receiver<Input>, stop: Arc<AtomicBool>) {
         if kind != hub_coord::BackendKind::Zrhp {
             let group = r.engine.cfg.gp_group;
             r.engine.transport.gp = Some(crate::gphost::GpHost::new(group));
+        } else {
+            r.engine.transport.gp_mirror = Some(Box::default());
         }
         #[cfg(feature = "remote-radio")]
         r.set_remote(kind, remote);
@@ -1150,6 +1152,20 @@ impl Runner {
         if self.engine.transport.gp_session() {
             self.engine.gp_sink_loaded();
         }
+        let t = &mut self.engine.transport;
+        if t.gp_mirror.is_none() {
+            return;
+        }
+        let st = t.status();
+        let Some(m) = &mut t.gp_mirror else { return };
+        m.save(&*self.records);
+        if let Some(ieee) = m.due(&st, self.records.verified()) {
+            m.asked(st.epoch, true);
+            let started = self.admin.gp_table(self.job_out(), self.net.clone(), self.records.clone(), ieee);
+            if let Some(m) = &mut self.engine.transport.gp_mirror {
+                m.asked(st.epoch, started);
+            }
+        }
     }
 
     /// The hub's own Green Power sink ([`crate::gphost`]): its requests and
@@ -1235,6 +1251,13 @@ impl Runner {
                 }
                 JobOut::Replacing => self.replaced_imports = self.unstored_imports(),
                 JobOut::Import(b) => self.apply_import(*b, now),
+                #[cfg(feature = "host-gp")]
+                JobOut::GpTable(ieee, table) => {
+                    if let (Some(m), Some(t)) = (&mut self.engine.transport.gp_mirror, table) {
+                        m.table(&*self.records, ieee, &t);
+                        self.engine.gp_sink_loaded();
+                    }
+                }
             },
             #[cfg(feature = "mem-bench")]
             Input::Bench(op, tx) => {

@@ -2754,10 +2754,16 @@ applies, with these differences:
   after `network/reset` all of them are new. When the hub reads a router's
   endpoint 242 or the router announces itself, the sink sends it a GP
   Pairing for every paired GPD, one every 0.5 s, 10 s after it was seen.
-- **Another radio.** The keys stay in the sink that has them. After a
-  change between a zigbee-rs NCP and another backend, a GPD the new sink
-  does not know has the warning `gp_commission_again` and does nothing
-  until it is commissioned again.
+- **Another radio.** The hub keeps a copy of a zigbee-rs NCP's Sink Table
+  in the same records (`GP_SINK_TABLE_READ` once per session, then the
+  events), and `gp/owner` says whose they were last. After a change of the
+  radio, with the network moved by backup and restore, the hub's sink goes
+  on with them, or they are written into the new NCP (`GP_SINK_TABLE_PUT`,
+  no GP Pairing: the proxies keep theirs). A device that the same NCP no
+  longer has was removed there and is not written back. While the NCP's key
+  export is locked it gives no keys: a secured GPD the hub has no key of is
+  not copied, has the warning `gp_commission_again` on the new radio and
+  does nothing until it is commissioned again.
 - The NCP's own proxy and sink tables are never written.
 
 **Radios without a sink in the image.** An image that has neither the

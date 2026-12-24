@@ -3,8 +3,9 @@
 use hub_coord::gp::{self, GpSinkRecord, GpTranslation, TranslationPayload, frame_result};
 use zigbee_gp::cluster::{Pairing, PairingSink};
 use zigbee_gp::config::{TranslationRecord, TtPayload};
+use zigbee_gp::proxy::SinkGroup;
 use zigbee_gp::sink::{DEFAULT_SINK_COUNTER_PERSIST_STRIDE, SinkConfig, SinkDrop, SinkEntry, SinkOutcome};
-use zigbee_gp::types::{CommunicationMode, GpdId, derive_alias};
+use zigbee_gp::types::{CommunicationMode, GpdId, KeyType, SecurityLevel, derive_alias};
 
 /// zigbee-gp keeps an IEEE address in wire order.
 pub fn gpd_id(id: &GpdId) -> gp::GpdId {
@@ -37,6 +38,43 @@ pub fn record(e: &SinkEntry) -> GpSinkRecord {
         frame_counter: e.frame_counter,
         groupcast_radius: e.groupcast_radius,
     }
+}
+
+/// The record of a stored entry for another sink, with its key. Its counter
+/// covers the frames accepted since it was written.
+pub fn keyed_record(e: &SinkEntry) -> GpSinkRecord {
+    let unwritten = if e.counter_exact() || !e.security_level.is_protected() { 0 } else { DEFAULT_SINK_COUNTER_PERSIST_STRIDE };
+    GpSinkRecord { key: e.key, frame_counter: e.frame_counter.saturating_add(unwritten), ..record(e) }
+}
+
+/// The entry of an NCP's record; `None`: its key is missing, or it is none
+/// the sink can hold.
+pub fn entry(r: &GpSinkRecord) -> Option<SinkEntry> {
+    let level = SecurityLevel::from_bits(r.security_level);
+    let mut e = SinkEntry::new(sink_gpd_id(&r.gpd_id));
+    e.communication_mode = CommunicationMode::from_bits(r.communication_mode);
+    e.device_id = r.device_id;
+    e.mac_seq_cap = r.flags & 0x01 != 0;
+    e.rx_on_cap = r.flags & 0x02 != 0;
+    e.fixed_location = r.flags & 0x04 != 0;
+    e.assigned_alias = (r.assigned_alias != 0xFFFF).then_some(r.assigned_alias);
+    e.groupcast_radius = r.groupcast_radius;
+    if e.communication_mode == CommunicationMode::CommissionedGroupcast {
+        e.groups.push(SinkGroup { group: r.group, alias: None }).ok()?;
+    }
+    if level.is_protected() {
+        e.security_level = level;
+        e.key_type = KeyType::from_bits(r.key_type).ok()?;
+        e.key = Some(r.key?);
+    }
+    e.frame_counter = r.frame_counter;
+    Some(e)
+}
+
+/// Whether `r`, which has no key, can be under the key of `e`: the same
+/// level and key type, and a counter that went on.
+pub fn same_security(e: &SinkEntry, r: &GpSinkRecord) -> bool {
+    e.security_level as u8 == r.security_level && e.key_type as u8 == r.key_type && r.frame_counter >= e.frame_counter
 }
 
 /// `EVT_GP_FRAME.result` of an accepted frame.

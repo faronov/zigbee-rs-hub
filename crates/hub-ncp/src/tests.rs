@@ -2224,3 +2224,37 @@ fn a_transmitted_bound_formation_is_in_doubt_not_unsent() {
     hub.shutdown();
     sim.stop();
 }
+
+/// The Green Power Sink Table read in pages and written entry by entry,
+/// with its keys unless their export is locked.
+#[test]
+fn gp_sink_table_reads_and_takes_entries() {
+    use zigbee_zrhp::records::{GpSinkRecord, GpdId};
+    let (hub, sim) = formed(15);
+    let entry = |src, counter| GpSinkRecord {
+        gpd_id: GpdId::SrcId(src),
+        device_id: 0x02,
+        communication_mode: 2,
+        group: 0x0B84,
+        assigned_alias: 0xFFFF,
+        flags: 0x01,
+        security_level: 3,
+        key_type: 4,
+        key: Some([0xC0; 16]),
+        frame_counter: counter,
+        groupcast_radius: 0,
+    };
+    assert!(hub.gp_sink_read().unwrap().is_empty());
+    let all: Vec<_> = (1..=5).map(|n| entry(n, 100 * n)).collect();
+    for e in &all {
+        assert!(hub.gp_sink_put(e.clone()).unwrap());
+    }
+    assert!(!hub.gp_sink_put(entry(3, 9)).unwrap(), "there already");
+    let mut read = hub.gp_sink_read().unwrap();
+    for r in &mut read {
+        r.flags &= 0x07;
+    }
+    assert_eq!(read, all);
+    sim.with(|s| s.gp_keys_locked = true);
+    assert!(hub.gp_sink_read().unwrap().iter().all(|e| e.key.is_none()));
+}

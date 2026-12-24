@@ -11,9 +11,10 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use hub_coord::gp::DirectGpdf;
-use hub_coord::{ApsIndication, GpEvent, GpRequest, Heard, NetState, Progress, Reply, SessionState};
+use hub_coord::gp::{DirectGpdf, GpSinkRecord};
+use hub_coord::{ApsIndication, CoordStatus, GpEvent, GpRequest, Heard, NetState, Progress, Reply, SessionState};
 use hub_devices::transport::{Outcome, Request, RequestId, Terminal};
+use hub_gp::mirror::Mirror;
 use hub_gp::{HostSink, Network, Out};
 use hub_store::kv;
 use log::warn;
@@ -124,6 +125,53 @@ impl GpHost {
     /// Whether the sink has `gpd` (`None`: it does not work yet).
     pub fn paired(&self, gpd: &hub_coord::gp::GpdId) -> Option<bool> {
         self.sink.attached().then(|| self.sink.has(gpd))
+    }
+}
+
+/// The pairings of a zigbee-rs NCP's own sink, kept in the hub's store.
+#[derive(Default)]
+pub struct GpNcp {
+    mirror: Mirror,
+    /// The NCP session whose table was asked for.
+    asked: Option<u32>,
+}
+
+impl GpNcp {
+    /// The NCP whose table is to be read in this session.
+    pub fn due(&self, st: &CoordStatus, verified: bool) -> Option<u64> {
+        let up = st.session == SessionState::Ready && st.network_state == NetState::Up && verified;
+        let sink = st.caps.as_ref().is_some_and(|c| c.gp.sink && !c.gp.host_sink);
+        st.ncp.as_ref().and_then(|n| n.ieee).map(u64::from_le_bytes).filter(|_| up && sink && self.asked != st.epoch)
+    }
+
+    /// It is being read (`false`: try again).
+    pub fn asked(&mut self, epoch: Option<u32>, started: bool) {
+        self.asked = epoch.filter(|_| started);
+    }
+
+    /// The NCP's sink reported `e`.
+    pub fn event(&mut self, e: &GpEvent) {
+        self.mirror.event(e);
+    }
+
+    /// The table of the NCP `ieee`.
+    pub fn table(&mut self, records: &dyn Records, ieee: u64, table: &[GpSinkRecord]) {
+        kv::with(records, |kv| self.mirror.table(kv, ieee, table));
+        self.save(records);
+    }
+
+    /// Writes what changed.
+    pub fn save(&mut self, records: &dyn Records) {
+        if self.mirror.dirty()
+            && let Err(e) = kv::with(records, |kv| self.mirror.save(kv))
+        {
+            warn!("gp: the pairings of the radio's sink are not stored yet: {e}");
+        }
+    }
+
+    /// Whether the NCP's sink has `gpd` (`None`: its table was not read yet).
+    pub fn paired(&self, gpd: &hub_coord::gp::GpdId) -> Option<bool> {
+        self.mirror.has(gpd)
     }
 }
 

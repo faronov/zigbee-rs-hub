@@ -20,6 +20,7 @@ use zigbee_zrhp::msg::diag::{
     Child, Counter, DiagGetChildren, DiagGetChildrenRsp, DiagGetCounters, DiagGetCountersRsp, DiagGetNeighbors, DiagGetNeighborsRsp, DiagGetRoutes,
     DiagGetRoutesRsp, DiagResetCounters, Neighbor, Route,
 };
+use zigbee_zrhp::msg::gp::{GpSinkTablePut, GpSinkTablePutRsp, GpSinkTableRead, GpSinkTableReadRsp};
 use zigbee_zrhp::msg::firmware::{FwBegin, FwBeginRsp, FwFinishRsp, FwGetSlotsRsp, FwSlot, FwWrite, FwWriteRsp};
 use zigbee_zrhp::msg::network::{
     AckFramePending, EnergyResult, EvtChannelChanged, EvtEnergyScanResult, EvtNetworkState, EvtPermitJoinState, EvtChildPoll, NwkActiveScan, NwkActiveScanRsp, NwkChangeChannel,
@@ -30,7 +31,7 @@ use zigbee_zrhp::msg::system::{Capacity, EvtFatal, EvtNcpReady, SysGetInfoRsp, S
 use zigbee_zrhp::msg::tables::{TableKey, TblInvalidate, TblRead, TblReadEntry, TblReadRsp, TblSyncRsp};
 use zigbee_zrhp::msg::{Batch, Kind, RawMessage, ids};
 use zigbee_zrhp::queue::EndpointQueues;
-use zigbee_zrhp::records::{ChildInfo, DeviceRecord, LinkBlock, Record, device_flags};
+use zigbee_zrhp::records::{ChildInfo, DeviceRecord, GpSinkRecord, LinkBlock, Record, device_flags};
 use zigbee_zrhp::records::{NetworkKeyRecord, NetworkRecord, NodeRecord, RawRecords, RsParamsRecord, StreamCrc, TcLinkKeyRecord, verify_stream};
 use zigbee_zrhp::types::{Endpoint, Ieee, Status};
 
@@ -79,6 +80,12 @@ pub const STRIDE: u32 = 0x400;
 /// Simulated NCP state, inspectable by tests.
 #[derive(Debug, Clone)]
 pub struct SimState {
+    /// The NCP has a Green Power sink (`caps::GREEN_POWER_SINK`).
+    pub gp: bool,
+    /// Its Sink Table.
+    pub gp_sink: Vec<GpSinkRecord>,
+    /// `GP_SINK_TABLE_READ` leaves the keys out (the key export lock).
+    pub gp_keys_locked: bool,
     /// Boot cookie.
     pub cookie: u32,
     /// Boots so far.
@@ -534,6 +541,9 @@ impl SimNcp {
             log: Vec::new(),
             gp_tsn: 0x40,
             table_devices: Vec::new(),
+            gp: false,
+            gp_sink: Vec::new(),
+            gp_keys_locked: false,
             children: None,
             neighbors: None,
             silent_permit_join: false,
@@ -1144,6 +1154,7 @@ impl SimNcp {
                         | if s.unsupported.contains(&ids::NWK_ENERGY_SCAN) { 0 } else { caps::ENERGY_SCAN }
                         | if s.unsupported.contains(&ids::NWK_SET_TX_POWER) { 0 } else { caps::TX_POWER }
                         | if s.child_polls { caps::CHILD_POLL_EVENTS } else { 0 }
+                        | if s.gp { caps::GREEN_POWER_SINK } else { 0 }
                         | if s.route_records { crate::driver::NCP_ROUTE_RECORD_EVENTS } else { 0 }
                         | if s.install_codes { crate::install_key::INSTALL_KEYS } else { 0 },
                     capacities: List::new(&capacities),
@@ -1673,6 +1684,32 @@ impl SimNcp {
                     ok(encode!(DiagGetNeighborsRsp { total: list.len() as u8, entries: List::new(&entries) }))
                 }
             },
+            // Pages of two here as well.
+            ids::GP_SINK_TABLE_READ => {
+                let r: GpSinkTableRead = m.decode().unwrap();
+                let key = |e: &GpSinkRecord| e.key.filter(|_| !s.gp_keys_locked);
+                let page: Vec<Record> = s
+                    .gp_sink
+                    .iter()
+                    .skip(r.start.into())
+                    .take(2)
+                    .map(|e| Record::GpSink(GpSinkRecord { key: key(e), ..e.clone() }))
+                    .collect();
+                ok(encode!(GpSinkTableReadRsp { total: s.gp_sink.len() as u8, records: List::new(&page) }))
+            }
+            ids::GP_SINK_TABLE_PUT => {
+                let r: GpSinkTablePut = m.decode().unwrap();
+                let mut put = |r: Record| match r {
+                    Record::GpSink(e) if s.gp_sink.iter().any(|x| x.gpd_id == e.gpd_id) => Status::AlreadyExists,
+                    Record::GpSink(e) => {
+                        s.gp_sink.push(e);
+                        Status::Success
+                    }
+                    _ => Status::InvalidParameter,
+                };
+                let statuses: Vec<Status> = r.records.iter().map(&mut put).collect();
+                ok(encode!(GpSinkTablePutRsp { statuses: List::new(&statuses) }))
+            }
             ids::NWK_GROUP_MEMBERSHIP | ids::NWK_REMOVE_DEVICE | ids::GP_SINK_CONFIG | ids::GP_SINK_COMMISSIONING | ids::GP_SINK_REMOVE => {
                 s.log.push((m.header.msg_id, m.payload.to_vec()));
                 status(Status::Success)

@@ -116,7 +116,13 @@ impl Runner {
                     self.admin.health.lock().unwrap().route(ieee, src, r);
                 }
             }
-            CoordEvent::Gp(e, heard) => self.gp_event(*e, heard, now),
+            CoordEvent::Gp(e, heard) => {
+                #[cfg(feature = "host-gp")]
+                if let Some(m) = &mut self.engine.transport.gp_mirror {
+                    m.event(&e);
+                }
+                self.gp_event(*e, heard, now)
+            }
             CoordEvent::GpAps(i, _heard) => {
                 #[cfg(feature = "host-gp")]
                 if self.engine.transport.gp.as_mut().is_some_and(|g| g.indication(&i, _heard)) {

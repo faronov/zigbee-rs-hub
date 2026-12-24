@@ -837,6 +837,20 @@ pub trait NetworkAdmin: Send + Sync {
         None
     }
 
+    /// The Sink Table of the NCP's own Green Power sink, with the devices'
+    /// keys unless its key export is locked. [`CoordError::Unsupported`]: it
+    /// has none.
+    fn gp_sink_read(&self) -> Result<Vec<crate::gp::GpSinkRecord>, CoordError> {
+        Err(CoordError::Unsupported)
+    }
+
+    /// Gives the NCP's sink one paired device; the proxies are not told.
+    /// `false`: it has the device already.
+    fn gp_sink_put(&self, record: &crate::gp::GpSinkRecord) -> Result<bool, CoordError> {
+        let _ = record;
+        Err(CoordError::Unsupported)
+    }
+
     /// The NCP's log in the hub's log: sets its level first when `level`
     /// is given (0 off, 1 error … 5 trace; kept, and applied in every
     /// session), then its level and counters.
