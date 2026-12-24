@@ -60,6 +60,10 @@ impl Runner {
             info!("app: device {ieee:016x} removed: not imported from the NCP again unless it is paired again");
             self.removed.add(ieee);
             self.removed.ask_again(ieee, now);
+            let id = hub_devices::hub::zigbee_id(ieee);
+            self.device_gone(&id, now);
+            // It had left before, its new record not written yet.
+            self.registry.forget_departed(&*self.records, &id);
             // Created again, it is no longer the import's.
             self.ncp_imported.remove(&ieee);
         }
@@ -183,6 +187,7 @@ impl Runner {
                 // A stored record that could not be loaded gives way, as
                 // when the device is paired again.
                 self.registry.release(&id);
+                self.note_back(now);
                 unstored += usize::from(!self.registry.store_device(&*self.records, &mut self.engine, &id));
             }
             // What its record holds leaves RAM again, as at the start.

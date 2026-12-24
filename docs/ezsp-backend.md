@@ -676,8 +676,10 @@ brought up at all, "Stored networks"):
 
 The operator's TX power is kept as `ezsp/tx_power` (backend-scoped) and
 applied in every session (`EzspOptions::tx_power`). A device leave
-(`DeviceLeft`) keeps the device: unavailable with `unavailable_reason:
-"left"` until its next frame or rejoin; removal is `devices/remove`.
+(`DeviceLeft`) keeps the device, as the trust center does not say whether
+it rejoins: unavailable with `unavailable_reason: "left"` until its next
+frame or rejoin; removal is `devices/remove`. (Other backends know, and the
+hub removes such a device: [device-support.md, 4.6](device-support.md#46-availability).)
 
 ## Backup and restore
 
@@ -921,10 +923,11 @@ next wake-up, up to the engine's tries.
 - The XOFF timeout (1 s) and the 10 ms UART slice are choices.
 - Leaves: `trustCenterJoinHandler` DEVICE_LEFT becomes
   `CoordEvent::DeviceLeft` with `rejoin: None` (the trust center's update
-  does not say); the engine keeps the device, unavailable with the reason
-  `left` until it is heard again. The ZRHP adapter emits it from
-  `EVT_DEVICE_LEFT` with `rejoin` from its flags and `aged_out` for reason
-  4 (a child timeout, which EZSP's DEVICE_LEFT never reports). A DENY_JOIN decision
+  does not say, and a router reports a child it lost the same way); the
+  engine keeps the device, unavailable with the reason `left` until it is
+  heard again. The ZRHP adapter emits it from `EVT_DEVICE_LEFT` with
+  `rejoin` when the NCP heard the device's own Leave (reason 1) and
+  `aged_out` for reason 4 (a child timeout). A DENY_JOIN decision
   becomes `CoordEvent::JoinDenied` (the network log's refused joins).
 - `TxOptions::extended_timeout` only lengthens the backend's deadline
   ("Sleepy devices"); `setExtendedTimeout` is not sent (EmberZNet extends

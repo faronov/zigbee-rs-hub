@@ -330,7 +330,7 @@ fn delete_group_leaves_members_and_hub_membership() {
     assert_eq!(hub.groups_list()[0]["deleting"], true);
     let evs = hub.drain_events();
     assert!(evs.contains(&HubEvent::EntityRemoved(GROUP_LIGHT.into())));
-    assert!(evs.contains(&HubEvent::DeviceRemoved("grp:0001".into())));
+    assert!(evs.contains(&HubEvent::DeviceRemoved("grp:0001".into(), None)));
     hub.tick(T0 + 2000);
     sim.run(&mut hub, T0 + 2000);
     assert!(sim.dev(L1).groups.is_empty() && sim.dev(L2).groups.is_empty());

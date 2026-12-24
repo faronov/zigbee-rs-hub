@@ -18,6 +18,10 @@ impl Runner {
             return;
         }
         let Some(ieee) = self.engine.device_by_nwk(i.src_nwk).and_then(|d| d.ieee()) else { return };
+        // A late frame of the device that had the address before.
+        if i.src_ieee.is_some_and(|x| x != 0 && x != ieee) {
+            return;
+        }
         let (route, link) = self.admin.paths.lock().unwrap().route_of(i.src_nwk).unwrap_or((None, None));
         // Z-Stack's ZDO frames carry no LQI (the backend says 0, RSSI unknown).
         let lqi = Some(i.lqi).filter(|q| *q > 0 || i.rssi().is_some());

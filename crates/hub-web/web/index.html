@@ -508,7 +508,7 @@ const eg=e=>e.category=="diagnostic"?4:e.category?3:e.platform=="event"?2:/senso
   d.removal?el("span",{class:"badge bad"},d.removal=="removing"?"removing…":"remove failed"):"",
   (d.warnings||[]).includes("not_saved")?el("span",{class:"badge bad",title:"Storage full: not saved, gone after a restart"},"not saved"):"",
   d.interview=="complete"&&(d.warnings||[]).includes("configure_failed")?el("span",{class:"badge warn",title:"Some binds or reporting failed"},"configure partial"):"",
-  el("span",{class:"badge "+(d.available?"ok":"bad")},d.available?"online":"offline")],
+  d.available?el("span",{class:"badge ok"},"online"):el("span",{class:"badge bad"},d.unavailable_reason=="left"?"left the network":"offline")],
  // Under the title, on a line of its own.
  wkH=d=>d.interview!="complete"&&d.interview!="partial"&&d.sleepy?el("span",{class:"mut hint"},"P"+WK.slice(1)):"",
  pgId=()=>route(location.hash).d;
@@ -552,13 +552,13 @@ function devCard(id,f){
 // report:start
    bt("Report device support",()=>ui("rep").then(()=>rqDev(id))),
 // report:end
-   d.removal=="removing"?"":bt("Remove",()=>confirm("Remove "+(d.name||id)+"? It is asked to leave the network and goes once it confirms"+(d.sleepy?", when it next wakes up":"")+".")?act("devices/remove",{device:id,wait:false}):Promise.resolve(),"d"),d.sleepy&&!d.removal?rmF(d,id):""),rmRow(d,id),dgOpen.has(id)?dg||dgPanel(id):""]:[],
+   d.removal=="removing"?"":bt("Remove",()=>confirm("Remove "+(d.name||id)+"? It is asked to leave the network and goes once it confirms"+(d.sleepy?", when it next wakes up":"")+".")?act("devices/remove",{device:id,wait:false}):Promise.resolve(),"d"),(d.sleepy||d.unavailable_reason)&&!d.removal?rmF(d,id):""),rmRow(d,id),dgOpen.has(id)?dg||dgPanel(id):""]:[],
   ...c,f&&bOpen.has(id)?bindPanel(id):"",f&&rOpen.has(id)?rp||repPanel(id):"");
 }
 // A removal (API 1.6) waits for the device's answer; waiting or failed,
 // the device stays until it is forced out (forgotten without its answer),
-// or the removal is cancelled. A sleepy device may be forced out at once.
-function rmF(d,id){return bt("Force remove",()=>confirm("Forget "+(d.name||id)+" without its answer? If it stays on the network, it is asked to leave whenever it is heard.")?act("devices/remove",{device:id,force:true}):Promise.resolve(),"d")}
+// or the removal is cancelled. A sleepy device, or one that left, may be forced out at once.
+function rmF(d,id){return bt("Force remove",()=>confirm("Forget "+(d.name||id)+" without its answer? It is asked to leave whenever it is heard.")?act("devices/remove",{device:id,force:true}):Promise.resolve(),"d")}
 function rmRow(d,id){const r=(t,c)=>el("div",{class:"row acts"},t,rmF(d,id),bt(c,()=>act("devices/remove",{device:id,cancel:true})));
  return d.removal=="removing"?r(el("span",{class:"mut"},"Removing… waiting for the device"+(d.sleepy?"; sleepy devices answer when they wake: "+WK:"")),"Cancel"):
   d.removal?r(el("span",{class:"warn"},"Removal failed: "+d.removal_message),"Keep"):""}

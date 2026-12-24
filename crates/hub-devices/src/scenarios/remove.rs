@@ -506,6 +506,84 @@ fn a_waiting_removal_of_a_sleepy_device_can_be_forced() {
     assert_eq!(sent_now(&mut api, &mut hub), (vec![], vec![]));
 }
 
+/// Forgotten with an Add Group waiting for it to wake up, by its own leave
+/// or by `devices/remove`, a device is in no group and has nothing in
+/// flight: made again, the same request reaches it. A group being deleted
+/// goes with its last member.
+#[test]
+fn a_forgotten_device_leaves_no_group_request_behind() {
+    const SLEEPER: u64 = 0x0017880100bb0003;
+    let id = crate::hub::zigbee_id(SLEEPER);
+    let sleeper = SimDevice::new(SLEEPER, 0x4003, LogicalType::EndDevice, false, 0x100B)
+        .endpoint(1, 0x0104, 0x0100, &[0x0000, 0x0004, 0x0006], &[])
+        .basic("ACME", "Lamp", 0x03);
+    for own in [true, false] {
+        let (mut hub, mut sim, _api, _s) = setup();
+        sim.devices.push(sleeper.clone());
+        sim.join(&mut hub, SLEEPER, T0);
+        let t = T0 + 120_000;
+        hub.group_create("A", Some(1), false, t).unwrap();
+        hub.group_create("B", Some(2), false, t).unwrap();
+        for g in [1, 2] {
+            hub.group_add_member(g, &id, 1, t).unwrap();
+        }
+        hub.group_delete(2, false, t).unwrap();
+        assert_eq!(hub.groups_list().len(), 2, "asleep: it waits");
+        if own {
+            assert!(hub.leaves_for_good(SLEEPER, 0x4003, Some(false)));
+            hub.leave_for_good(SLEEPER, 0x4003, t);
+        } else {
+            hub.remove_device(&id, true, t).unwrap();
+        }
+        let groups = hub.groups_list();
+        assert_eq!(
+            (groups.len(), &groups[0]["members"]),
+            (1, &json!([])),
+            "own {own}"
+        );
+        sim.join(&mut hub, SLEEPER, t + 1_000);
+        hub.group_add_member(1, &id, 1, t + 2_000).unwrap();
+        sim.run(&mut hub, t + 2_000);
+        assert_eq!(
+            hub.groups_list()[0]["members"][0]["state"],
+            "ok",
+            "own {own}"
+        );
+    }
+}
+
+/// A device a cancelled removal had asked to leave does not leave by
+/// itself, until it joins again; one asked nothing (its request was still
+/// queued) does.
+#[test]
+fn a_leave_the_hub_asked_for_is_not_the_devices_own() {
+    let (mut hub, mut sim, mut api, s) = setup();
+    let t = T0 + 120_000;
+    let mut cancelled = |hub: &mut Hub<MockTransport>, id: &str| {
+        for req in [json!({"wait": false}), json!({"cancel": true})] {
+            let mut r = json!({"id": 1, "type": "devices/remove", "device": id});
+            r.as_object_mut()
+                .unwrap()
+                .extend(req.as_object().unwrap().clone());
+            send(&mut api, hub, s, r, t);
+        }
+    };
+    assert!(hub.leaves_for_good(PLUG, PLUG_NWK, Some(false)));
+    cancelled(&mut hub, IDP);
+    cancelled(&mut hub, IDR);
+    assert!(!hub.leaves_for_good(PLUG, PLUG_NWK, Some(false)), "asked");
+    assert!(
+        hub.leaves_for_good(REMOTE, REMOTE_NWK, Some(false)),
+        "asleep: never sent"
+    );
+    sim.run(&mut hub, t);
+    hub.on_join(PLUG, PLUG_NWK, JoinKind::Association, t + 1_000);
+    assert!(
+        hub.leaves_for_good(PLUG, PLUG_NWK, Some(false)),
+        "joined again"
+    );
+}
+
 /// A leave reported for a short address the device no longer has (it
 /// rejoined under a new one, the report of the old one came after) leaves
 /// it available; a leave of its current address does not. A rejoin makes

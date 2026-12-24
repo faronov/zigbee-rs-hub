@@ -119,6 +119,9 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// unavailable.
     pub(crate) fn device_joined(&mut self, ieee: u64, nwk: u16, wait: Option<Millis>, now: Millis) {
         let id = zigbee_id(ieee);
+        if let Some(n) = self.notes.get_mut(&id) {
+            n.asked_to_leave = false;
+        }
         if let Some(d) = self.devices.get_mut(&id) {
             d.awake_until = now + AWAKE_AFTER_JOIN_MS;
             let back = d.left || !d.available;
@@ -172,6 +175,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut d = Device::new(id.clone(), DeviceKind::Zigbee { ieee, nwk }, now);
         d.awake_until = now + AWAKE_AFTER_JOIN_MS;
         d.k_mut().paired = crate::templates::REVISION;
+        self.give_back(&mut d);
+        self.made.push(ieee);
         self.devices.insert(id.clone(), d);
         self.nwk_index.insert(nwk, ieee);
         self.emit(HubEvent::DeviceAdded(id.clone()));

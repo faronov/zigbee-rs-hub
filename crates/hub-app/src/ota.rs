@@ -343,6 +343,19 @@ impl Ota {
         self.snapshot_dirty = true;
     }
 
+    /// Device `id` was removed: its policy and job go.
+    pub fn forget(&mut self, kv: &dyn KvStore, id: &str) {
+        self.server.devices.remove(id);
+        self.dirty.remove(id);
+        let loaded = self.loaded;
+        kv::with(kv, |s| {
+            if loaded && s.gate() == Gate::Open {
+                let _ = s.delete(&format!("{DEV_PREFIX}{id}"));
+            }
+        });
+        self.snapshot_dirty = true;
+    }
+
     /// Whether the stored device states were loaded ([`load_devices`](Self::load_devices)).
     pub fn loaded(&self) -> bool {
         self.loaded
@@ -472,14 +485,7 @@ impl Ota {
             let gone: Vec<String> = self.server.devices.keys().filter(|id| engine.device(id).is_none()).cloned().collect();
             self.tx_failed.retain(|(d, _)| engine.device(d).is_some());
             for id in gone {
-                self.server.devices.remove(&id);
-                let loaded = self.loaded;
-                kv::with(kv, |s| {
-                    if loaded && s.gate() == Gate::Open {
-                        let _ = s.delete(&format!("{DEV_PREFIX}{id}"));
-                    }
-                });
-                self.snapshot_dirty = true;
+                self.forget(kv, &id);
             }
         }
         // Written once this hub's (see the module); kept until then.

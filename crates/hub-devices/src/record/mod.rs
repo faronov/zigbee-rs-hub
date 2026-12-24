@@ -79,6 +79,28 @@ const REPORTING: u32 = 1 << 21;
 const REFUSED: u32 = 1 << 22;
 const KNOWN: u32 = (1 << 23) - 1;
 
+/// What the record of a device that left by itself starts with: the magic,
+/// the format and one more flag, alone, that no reader of plain records
+/// knows ([`decode`] refuses it, also that of a build before: the device
+/// does not come up there, a new pairing replaces the record). A sequence
+/// number (four bytes), the extended PAN ID of the network it left (eight)
+/// and a plain record follow.
+const DEPARTED: [u8; 6] = [MAGIC, FORMAT, 0x80, 0x80, 0x80, 0x04];
+
+/// The record of a device that left network `epid` as number `seq`, `s` what
+/// is kept.
+pub fn encode_departed(seq: u32, epid: [u8; 8], s: &DeviceSnapshot) -> Vec<u8> {
+    [&DEPARTED[..], &seq.to_le_bytes(), &epid, &encode(s)].concat()
+}
+
+/// The number, the network and the plain record of an [`encode_departed`]
+/// one; `None`: it is another.
+pub fn departed(b: &[u8]) -> Option<(u32, [u8; 8], &[u8])> {
+    let (seq, rest) = b.strip_prefix(&DEPARTED)?.split_first_chunk()?;
+    let (epid, plain) = rest.split_first_chunk()?;
+    Some((u32::from_le_bytes(*seq), *epid, plain))
+}
+
 /// The device ID a kind gives.
 fn kind_id(k: &DeviceKind) -> String {
     match k {

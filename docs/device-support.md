@@ -696,7 +696,8 @@ State message (WebSocket, 14.3):
 | GP sensor without a known interval | Unavailable after 25 h without an accepted GPDF (D19; FlowerX GP and BGT1 GP today). |
 | Any device, per definition | `device.availability.timeout_s` replaces the computed timeout; `gp.report_interval_s` sets 3 × that for GP sensors. |
 | GP switch or energy harvesting | Never unavailable. `last_seen` only. |
-| A Zigbee device the coordinator reports as left (EZSP's trust center; ZRHP `EVT_DEVICE_LEFT` since API 1.4) | Unavailable at once, device record `unavailable_reason: "left"`, no checks; kept until its next frame or rejoin, or `devices/remove`. A ZRHP leave with the rejoin flag (bit 0) keeps the device available (it comes back), and so does a ZRHP child timeout (reason 4: the NCP dropped a child that missed its End Device Timeout, or a router child it no longer hears directly, which routes through others): the rules above decide. A leave of a short address the device no longer has keeps it available too: it rejoined under a new one, and the report of the old one came after the rejoin's join event or announcement (its parent's Update-Device, its own broadcast). The network log (14.2) has them either way (`left`, `aged_out`). |
+| A Zigbee device that says itself that it leaves for good | Removed at once (below). |
+| A Zigbee device the coordinator reports as left, without knowing that it is for good | Unavailable at once, device record `unavailable_reason: "left"`, no checks; kept until its next frame or rejoin, or `devices/remove`; the web UI says "left the network" and offers **Force remove**. A leave with the rejoin flag keeps the device available (it comes back), and so does a ZRHP child timeout (reason 4: the NCP dropped a child that missed its End Device Timeout, or a router child it no longer hears directly, which routes through others): the rules above decide. A leave of a short address the device no longer has keeps it available too: it rejoined under a new one, and the report of the old one came after the rejoin's join event or announcement (its parent's Update-Device, its own broadcast). The network log (14.2) has them either way (`left`, `aged_out`). |
 | A Zigbee device the coordinator reports as joined (a join or rejoin it admitted) | Available at once, whatever made it unavailable. |
 
 While a device is unavailable its record says why (`unavailable_reason`,
@@ -704,6 +705,53 @@ API 1.4 for all but `left`): `left`, `no_response` (a mains device failed
 the active check), `timeout` (silent beyond its timeout), and since when
 (`unavailable_since`, the hub's clock in s; this run: a restart forgets it,
 `left` stays derived).
+
+**Devices that leave by themselves** (API 1.17). A device whose own NWK
+Leave was heard, without the rejoin flag, is removed from the hub at once,
+as with `devices/remove`: from the lists, the web UI, Home Assistant, MQTT
+and Matter. Its `device_removed` event says `"reason": "left"`, the network
+log keeps the entry. It counts only when nothing else can be meant: the
+report names the device's IEEE and the short address it has now, no
+`devices/remove` asked it to leave (also not one that was cancelled), the
+NCP's network is up and no job resets, restores or moves it to another
+channel, and the host store took the copy described below. Any other leave
+leaves the device on the hub as in the table. What a backend knows:
+
+| Backend | Report | The hub |
+|---|---|---|
+| ZRHP | `EVT_DEVICE_LEFT` reason 1: the NCP heard the device's own Leave, with its rejoin bit | removes it, or keeps it when it rejoins |
+| ZRHP | reason 2, a parent router's Update-Device "device left" (also of a child the router lost); 3, removed by the trust center; 0, unknown | unavailable, `left`: nobody heard a rejoin bit |
+| ZRHP | reason 4, aged out of the NCP's child table | not a leave |
+| ZNP | `ZDO_LEAVE_IND`: a NWK Leave the coordinator heard, with its request and rejoin bits. Z-Stack 3.0.2 (`ZDSecMgrUpdateDeviceInd`) drops a router's report without telling the host | removes it, or keeps it when it rejoins; a leave request is ignored |
+| EZSP | `trustCenterJoinHandler` DEVICE_LEFT: the device's own Leave and a router's report look the same, neither with a rejoin bit; `childJoinHandler` has none either | never removes: unavailable, `left` |
+
+So a device several hops away is removed only if the coordinator itself
+heard its Leave. A battery device whose Leave nobody heard becomes
+unavailable by its timeout. A Leave is secured with the network key: only
+who has that key can forge one.
+
+The device is gone as after `devices/remove`: its place in groups, its
+bindings, readings, OTA policy, what the hub learnt about it. Automations
+that name it stay and do nothing, as then. The coordinator is not asked to
+purge it: the radio dropped it on its Leave, and it may be joining again.
+
+Many devices send a Leave when their button pairs them again, to the same
+hub. The device's record (`dev/<device>`, 16.1) is therefore not deleted but
+rewritten, in one write, to what the user typed about the device itself (its
+name, options and disabled flag, its entities' names and enabled flags) and
+the network's extended PAN ID. It is not loaded and not counted in the
+device limit. When the same IEEE joins the same network again (or is
+imported) it is interviewed as a new device and has these from its first
+event on, an entity's once the entity appears; its new record replaces the
+old before that event. A record of another network, or one that cannot be
+read then, gives nothing back. A
+pinned definition and changed reporting are not kept. At most 16 devices
+that left are kept (8 on a hub without PSRAM); the one that left first goes
+first, there is no limit in days. `devices/remove` with the device's ID,
+`network/reset`, forming, adopting or restoring a network and
+`network/registry/clear` forget them. An older hub version does not know
+such a record: it lists it among those it cannot read
+(`app.registry_unreadable`), and pairing the device again replaces it.
 
 `available` is per device; HA marks all its entities. `last_seen`, `lqi` and
 `rssi` (from `EVT_APS_DATA_INDICATION` / `EVT_GP_FRAME`) are device fields and
@@ -3169,7 +3217,8 @@ code feels familiar:
   `fault` (a radio that runs no Zigbee stack: `ncp_layout_mismatch`), the
   errors' `reason` and `hint`, and the error codes `network_not_up` and
   `ncp_layout_mismatch` (`network/permit_join` with no network up,
-  instead of `busy` with the NCP's raw status).
+  instead of `busy` with the NCP's raw status). 1.17 added
+  `device_removed` `reason` (a device that left by itself is removed, 4.6).
 - Subscriptions first deliver a **snapshot** (all devices/entities/states with
   the current `seq`), then deltas with increasing `seq`, so a client never
   misses a change between "list" and "subscribe".
@@ -3278,14 +3327,16 @@ code feels familiar:
 | `devices/list` | — | device records (4.1) |
 | `devices/get` | `device` | device record + endpoints + resolution summary |
 | `devices/update` | `device`, `name`, `disabled` | device record |
-| `devices/remove` | `device`; `force` (forget it at once; a device stored but not loaded, 16.1: its stored record goes); API 1.6: `wait` (default true), `cancel` | As Zigbee2MQTT's (`device.removeFromNetwork()`), since API 1.6: the device is asked to leave, ZDO Mgmt_Leave_req (rejoin false, children kept) to its address (an end device's parent holds it for its next poll), and stays until it confirms. A sleepy device's request waits in its queue (first in line) until it is next heard from: any frame, its rejoin, and on a zigbee-rs NCP since 0.1.4 its data poll (3.1). It is removed when it answers SUCCESS, when the coordinator reports that it left (a leave or Update-Device "device left") or when the NCP drops it from its child table (ZRHP reason 4); then the coordinator purges it (below). Meanwhile its record says `removal: "removing"` with `removal_deadline` (4.1): 15 s for a mains device, for a sleepy one 1 h or twice its check-in interval, whichever is longer (at most 24 h). Without an answer by then, a refusal (`status`) or a request that cannot be delivered, it stays with `removal: "remove_failed"`, `removal_reason` and `removal_message`. The answer is one of `{"status": "removed"}` (it confirmed, or left), `{"status": "removing", "deadline"}` (still waiting for the device, until `deadline`, the hub's clock) or the error `remove_failed` with the message (`cancelled` when it was cancelled). By default (`wait` absent, as older clients send it) it waits only while the leave request is on its way, at most 15 s (clients time out): a mains device's outcome, an awake sleepy device's outcome or `removing` after 15 s; a request queued for a sleeping device answers `removing` at once. `wait: true` waits for the outcome however long, `wait: false` answers at once. The outcome is always the event `device_removal` (topic `devices`: `device`, `status` `removed`, `remove_failed` with `reason` and `message`, or `cancelled`), besides `device_removed` or `device_updated`. Another `devices/remove` while it waits joins the waiting removal; after a failure it asks again. `cancel: true` ends a waiting or failed removal (a leave request still queued is dropped), the device stays: `{"status": "cancelled"}` (`invalid_value` if there is none). `force: true` forgets the device at once, `{"status": "removed"}`, also while its removal waits (a sleepy device that does not wake up; the waiting removal and the requests that wait for it are answered `removed` too, its queued leave request is dropped): one Mgmt_Leave_req and the coordinator's removal are still sent, nothing waits for them (an end device's parent holds the leave request for its next poll; later, a removed device heard again is asked again, below). The web UI's device page offers **Force remove** while a removal waits or after it failed, and beside **Remove** for a sleepy device (it confirms first); the boards' consoles send it with `api <json>` (`api {"type":"devices/remove","device":"<id>","force":true}`). The coordinator's removal: ZRHP `NWK_REMOVE_DEVICE` (flags bit2: the Trust Center's removal through its parent; a zigbee-rs NCP since zigbee-rs #113 asks its child to leave and drops it from its durable child table, older ones answer `UNSUPPORTED_COMMAND`) and `TBL_INVALIDATE` of its `DEVICE` entry, the host store's device record; EZSP an APS Remove-Device to a router of the neighbor table, else its key table entry is erased. The hub remembers the device as removed (network record `removed`, the last 64): the import of the NCP's devices skips it while the NCP still lists it (a child until it ages out, a router that ignored the leave). A device that still holds the network key is admitted again on its next secured rejoin (EmberZNet; the zigbee-rs NCP since its 0.1.3): heard again while joining is closed (a secured or trust center rejoin, its Device_annce, a frame with its IEEE) it is asked to leave again, Mgmt_Leave_req and the coordinator's removal, at most once a minute, stays removed and its frames go no further (`removed_device_back` event, topic `network`). Paired again it is back as any device, as when a migration import or the registry creates it: a new join the trust center admitted (an association needs joining open on the network; the hub does not count joining opened on one router only), or a rejoin or announcement while joining is open or closed less than 10 s ago. Only a new network key keeps out for good a device that holds the current one and ignores the leave: `network/reset`, then pair the other devices again (the hub has no key rotation yet). Forming, resetting or restoring the network forgets the list. A group device (`grp:`): the group is deleted (14.9). GP: 13.7 |
+| `devices/remove` | `device`; `force` (forget it at once; a device stored but not loaded, 16.1: its stored record goes; for one that left by itself, 4.6, not needed: what is kept of it goes); API 1.6: `wait` (default true), `cancel` | As Zigbee2MQTT's (`device.removeFromNetwork()`), since API 1.6: the device is asked to leave, ZDO Mgmt_Leave_req (rejoin false, children kept) to its address (an end device's parent holds it for its next poll), and stays until it confirms. A sleepy device's request waits in its queue (first in line) until it is next heard from: any frame, its rejoin, and on a zigbee-rs NCP since 0.1.4 its data poll (3.1). It is removed when it answers SUCCESS, when the coordinator reports that it left (a leave or Update-Device "device left") or when the NCP drops it from its child table (ZRHP reason 4); then the coordinator purges it (below). Meanwhile its record says `removal: "removing"` with `removal_deadline` (4.1): 15 s for a mains device, for a sleepy one 1 h or twice its check-in interval, whichever is longer (at most 24 h). Without an answer by then, a refusal (`status`) or a request that cannot be delivered, it stays with `removal: "remove_failed"`, `removal_reason` and `removal_message`. The answer is one of `{"status": "removed"}` (it confirmed, or left), `{"status": "removing", "deadline"}` (still waiting for the device, until `deadline`, the hub's clock) or the error `remove_failed` with the message (`cancelled` when it was cancelled). By default (`wait` absent, as older clients send it) it waits only while the leave request is on its way, at most 15 s (clients time out): a mains device's outcome, an awake sleepy device's outcome or `removing` after 15 s; a request queued for a sleeping device answers `removing` at once. `wait: true` waits for the outcome however long, `wait: false` answers at once. The outcome is always the event `device_removal` (topic `devices`: `device`, `status` `removed`, `remove_failed` with `reason` and `message`, or `cancelled`), besides `device_removed` or `device_updated`. Another `devices/remove` while it waits joins the waiting removal; after a failure it asks again. `cancel: true` ends a waiting or failed removal (a leave request still queued is dropped), the device stays: `{"status": "cancelled"}` (`invalid_value` if there is none). `force: true` forgets the device at once, `{"status": "removed"}`, also while its removal waits (a sleepy device that does not wake up; the waiting removal and the requests that wait for it are answered `removed` too, its queued leave request is dropped): one Mgmt_Leave_req and the coordinator's removal are still sent, nothing waits for them (an end device's parent holds the leave request for its next poll; later, a removed device heard again is asked again, below). The web UI's device page offers **Force remove** while a removal waits or after it failed, and beside **Remove** for a sleepy device (it confirms first); the boards' consoles send it with `api <json>` (`api {"type":"devices/remove","device":"<id>","force":true}`). The coordinator's removal: ZRHP `NWK_REMOVE_DEVICE` (flags bit2: the Trust Center's removal through its parent; a zigbee-rs NCP since zigbee-rs #113 asks its child to leave and drops it from its durable child table, older ones answer `UNSUPPORTED_COMMAND`) and `TBL_INVALIDATE` of its `DEVICE` entry, the host store's device record; EZSP an APS Remove-Device to a router of the neighbor table, else its key table entry is erased. The hub remembers the device as removed (network record `removed`, the last 64): the import of the NCP's devices skips it while the NCP still lists it (a child until it ages out, a router that ignored the leave). A device that still holds the network key is admitted again on its next secured rejoin (EmberZNet; the zigbee-rs NCP since its 0.1.3): heard again while joining is closed (a secured or trust center rejoin, its Device_annce, a frame with its IEEE) it is asked to leave again, Mgmt_Leave_req and the coordinator's removal, at most once a minute, stays removed and its frames go no further (`removed_device_back` event, topic `network`). Paired again it is back as any device, as when a migration import or the registry creates it: a new join the trust center admitted (an association needs joining open on the network; the hub does not count joining opened on one router only), or a rejoin or announcement while joining is open or closed less than 10 s ago. Only a new network key keeps out for good a device that holds the current one and ignores the leave: `network/reset`, then pair the other devices again (the hub has no key rotation yet). Forming, resetting or restoring the network forgets the list. A group device (`grp:`): the group is deleted (14.9). GP: 13.7 |
 | `devices/reinterview` | `device` | progress events `interview_progress` |
 | `devices/reconfigure` | `device` | per-step results (binds, reporting, reads) |
 | `devices/diagnostics` | `device` | fingerprint, layers and their hashes, `catalog_refused` (catalog definitions it matches that need features this firmware lacks, 9.3), configure results, unknown attributes and Tuya DPs seen, expression error counters, `counters` (also `rejoins`, `announces`, `leaves`), last 50 frames (hex), GP commissioning payload, `interview_partial`, `interview_resumes` (partial interviews resumed on a rejoin this run, 3.1), `interview_quirk` (`lumi`: completed from the model this run, 3.1); API 1.4: `interview_step` (the current or last step, `done`), `interview_since` (while partial), `interview_failed` (4.1) |
 | `devices/pin_definition` | `device`, `definition` (id or null) | new resolution |
 
 Events (topic `devices`): `device_added`, `device_updated` (any registry field,
-availability, `last_seen` at most once per minute), `device_removed`,
+availability, `last_seen` at most once per minute), `device_removed` (`id`;
+API 1.17 `reason` `left`: it left by itself, 4.6; no `reason`: removed on
+request; other values may follow),
 `interview_progress`, `resolution_changed` (layers, added/removed/orphaned entities; removed ones also get `entity_removed`);
 API 1.6: `device_removal` (`device`, `status`: how a removal ended, see
 `devices/remove`).
@@ -3329,7 +3380,7 @@ device the hub does not know too) — `{"topic": "device_network", "event":
 | `joined` | `decision` (`admitted`, `denied`), `how` (`association`, `direct`), `reason` when denied: `permit_closed` (joining was closed on the hub then) or `refused` (the trust center's own decision) |
 | `rejoined` | as `joined`, `how` `secured` (with the network key) or `tc` (through the trust center); `prev_nwk` when the address changed |
 | `announced` | a Device_annce; `prev_nwk` when the address changed |
-| `left` | `reason` `self` or `removed` (after `devices/remove`); `rejoin` when the backend says (ZRHP flags bit 0; EZSP's trust center does not). A leave of an address the device no longer has is logged with that address; the device stays available (4.6) |
+| `left` | `reason` `self` or `removed` (after `devices/remove`); `rejoin` when the backend knows (4.6: the device's own Leave on ZRHP and ZNP; not a parent's report, nor EZSP's trust center). A leave of an address the device no longer has is logged with that address; the device stays available (4.6) |
 | `aged_out` | ZRHP only (`EVT_DEVICE_LEFT` reason 4): the NCP dropped it from its child table after a timeout; not a leave (4.6), not counted in `leaves`, the host store keeps its record |
 | `ncp_reset` | Not a device's: the NCP health watchdog (14.6) reset the coordinator; `device` is the coordinator (`hub/info` `coordinator_ieee`), `nwk` 0, `reason` `timeouts`, `keepalive` or `not_ready` |
 

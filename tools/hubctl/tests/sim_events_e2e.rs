@@ -140,7 +140,14 @@ fn sim_events(backend: &str) {
         assert_eq!(c.device(P2)["available"], true);
     }
     c.call(json!({"type": "sim/leave", "device": P2}));
-    c.wait("the leave", |c| c.device(P2)["unavailable_reason"] == "left");
+    if backend == "zrhp" {
+        // Its own Leave, without rejoin: gone, and back when it joins again.
+        c.wait("the leave", |c| c.device(P2).is_null());
+        c.call(json!({"type": "sim/join", "device": P2}));
+        c.wait("the return", |c| c.device(P2)["interview"] == "complete");
+    } else {
+        c.wait("the leave", |c| c.device(P2)["unavailable_reason"] == "left");
+    }
     let p1 = c.device(P1);
     assert_eq!((&p1["nwk"], &p1["rejoins"], &p1["announces"]), (&json!(0x5A21), &json!(1), &json!(1)), "{p1}");
 

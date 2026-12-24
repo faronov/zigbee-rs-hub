@@ -137,6 +137,8 @@ impl Runner {
         }
         if self.registry.loaded {
             self.load_removed();
+            self.back = (self.registry.departed_here(&self.engine), 0);
+            self.note_back(now);
         }
         // A value of a device not restored yet would be dropped.
         if self.registry.loaded && !self.last.loaded {

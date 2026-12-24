@@ -1338,7 +1338,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// Remembers the short address of `ieee` (joins, announcements).
     fn learn(&mut self, ieee: u64, nwk: u16) {
-        self.nwk_cache.retain(|(i, _)| *i != ieee);
+        // The address is this device's now, whoever had it.
+        self.nwk_cache.retain(|(i, n)| *i != ieee && *n != nwk);
         if self.nwk_cache.len() >= NWK_CACHE {
             self.nwk_cache.pop_front();
         }

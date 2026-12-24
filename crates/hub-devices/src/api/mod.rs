@@ -1543,8 +1543,12 @@ impl ApiServer {
                     let Some(r) = told(hub, &id) else { return };
                     ("devices", json!({"topic": "device_updated", "device": r}))
                 }
-                HubEvent::DeviceRemoved(id) => {
-                    ("devices", json!({"topic": "device_removed", "id": id}))
+                HubEvent::DeviceRemoved(id, reason) => {
+                    let mut body = json!({"topic": "device_removed", "id": id});
+                    if let Some(r) = reason {
+                        body["reason"] = r.into();
+                    }
+                    ("devices", body)
                 }
                 HubEvent::InterviewProgress { device, step } => (
                     "devices",
@@ -1816,7 +1820,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.notes.remove(id);
             self.defs.purge();
             self.purge_schemas();
-            self.emit(HubEvent::DeviceRemoved(id.to_string()));
+            self.emit(HubEvent::DeviceRemoved(id.to_string(), None));
         }
     }
 }

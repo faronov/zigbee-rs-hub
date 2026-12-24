@@ -886,7 +886,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             for u in old.uids {
                 self.emit(HubEvent::EntityRemoved(u));
             }
-            self.emit(HubEvent::DeviceRemoved(group_device_id(id)));
+            self.emit(HubEvent::DeviceRemoved(group_device_id(id), None));
         }
     }
 
@@ -1160,10 +1160,14 @@ impl<T: ZigbeeTransport> Hub<T> {
             .map_err(|e| ApiError::new("busy", e.to_string()))
     }
 
-    /// (Re)sends what is not confirmed: memberships, removals, bindings;
-    /// drops members and records of devices that are gone.
-    fn zg_pump(&mut self, now: Millis) {
-        let mut todo = Vec::new();
+    /// Drops what waited for an answer of device `id`, forgotten, and the
+    /// members and records of devices that are gone.
+    pub(crate) fn zg_forget(&mut self, id: &str) {
+        self.zg.inflight.retain(|(d, _)| d != id);
+        self.zg_drop_gone();
+    }
+
+    fn zg_drop_gone(&mut self) {
         let mut changed = Vec::new();
         let devices = &self.devices;
         let z = &mut self.zg;
@@ -1173,6 +1177,23 @@ impl<T: ZigbeeTransport> Hub<T> {
             if g.members.len() != n {
                 changed.push(g.id);
             }
+        }
+        let n = z.bindings.len();
+        z.bindings.retain(|b| devices.contains_key(&b.device));
+        z.dirty |= z.bindings.len() != n;
+        for id in changed {
+            self.zg_finish_delete(id);
+            self.group_event(id);
+            self.zg_sync(id);
+        }
+    }
+
+    /// (Re)sends what is not confirmed: memberships, removals, bindings;
+    /// drops members and records of devices that are gone.
+    fn zg_pump(&mut self, now: Millis) {
+        self.zg_drop_gone();
+        let mut todo = Vec::new();
+        for g in &self.zg.groups {
             for m in &g.members {
                 let op = match m.state {
                     MemberState::Pending => ZgOp::AddGroup(g.id, m.endpoint),
@@ -1182,10 +1203,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 todo.push((m.device.clone(), op));
             }
         }
-        let n = z.bindings.len();
-        z.bindings.retain(|b| devices.contains_key(&b.device));
-        z.dirty |= z.bindings.len() != n;
-        for b in &z.bindings {
+        for b in &self.zg.bindings {
             for o in b.ops.iter().filter(|o| o.failed.is_none()) {
                 todo.push((b.device.clone(), ZgOp::Bind(o.entry, o.unbind)));
             }
@@ -1194,11 +1212,6 @@ impl<T: ZigbeeTransport> Hub<T> {
             if !self.zg.busy(&d, &op) {
                 self.zg_send(&d, op, now);
             }
-        }
-        for id in changed {
-            self.zg_finish_delete(id);
-            self.group_event(id);
-            self.zg_sync(id);
         }
     }
 

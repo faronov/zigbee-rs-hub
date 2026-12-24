@@ -64,8 +64,10 @@ pub enum CoordEvent {
         ieee: u64,
         /// Short address it had (0xFFFF when unknown).
         nwk: u16,
-        /// Whether it announced a rejoin; `None` when the backend does not
-        /// know (EZSP's trust center reports a leave without it).
+        /// Whether it announced a rejoin: `Some(false)` only when its own
+        /// Leave was heard and said that it does not (the hub removes such
+        /// a device); `None` when the backend does not know (EZSP's trust
+        /// center reports a leave without it; a ZRHP parent's report).
         rejoin: Option<bool>,
         /// The NCP only dropped it from its child table after a timeout
         /// (ZRHP reason 4: an end device missed its End Device Timeout, a

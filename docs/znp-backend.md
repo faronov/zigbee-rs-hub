@@ -297,7 +297,10 @@ A confirm that never comes ends the request `Unknown` after
 - `ZDO_END_DEVICE_ANNCE_IND` and the raw Device_annce (`MSG_CB` 0x0013)
   are one announcement (deduplicated within 3 s).
 - `ZDO_LEAVE_IND` → `DeviceLeft` with its rejoin flag; the coordinator's
-  own ignored.
+  own and leave requests ignored. Z-Stack sends it for a NWK Leave it heard
+  (`ZDO_LeaveInd`), not for a router's Update-Device "device left", so a
+  device that leaves without rejoin is removed from the hub
+  ([device-support.md, 4.6](device-support.md#46-availability)).
 - `ZDO_STATE_CHANGE_IND`: 9 → network up (read again), 0/1 → down.
 - `ZDO_SRC_RTG_IND` (the coordinator, a concentrator, stored a device's
   Route Record) → `RouteRecord` (the passive network map), counted.

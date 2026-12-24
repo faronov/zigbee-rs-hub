@@ -48,6 +48,7 @@ mod dispatch;
 pub(crate) mod ikea;
 pub mod import;
 mod interview;
+mod leave;
 mod load;
 pub(crate) mod lumi;
 mod materialize;
@@ -243,8 +244,9 @@ pub enum HubEvent {
     DeviceAdded(String),
     /// `device_updated`.
     DeviceUpdated(String),
-    /// `device_removed`.
-    DeviceRemoved(String),
+    /// `device_removed`; why, when it was not asked for: `left` (it left
+    /// the network by itself, API 1.17).
+    DeviceRemoved(String, Option<&'static str>),
     /// `interview_progress`.
     InterviewProgress {
         /// Device.
@@ -694,6 +696,11 @@ pub struct Hub<T: ZigbeeTransport> {
     /// IEEE addresses of the Zigbee devices `devices/remove` removed, for
     /// the application ([`Hub::take_removed`]).
     removed: Vec<u64>,
+    /// What is kept of a device that left by itself, asked when a device
+    /// is made (joined, imported): it has it from the start.
+    pub kept: Option<leave::KeptSettings>,
+    /// The Zigbee devices made ([`Hub::take_made`]).
+    made: Vec<u64>,
     /// Devices whose interview the lumi quirk completed ([`lumi`]) this
     /// run: their diagnostics' `interview_quirk` (a few devices: not a
     /// field of every [`Device`]).
@@ -893,6 +900,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             import_queue: std::collections::VecDeque::new(),
             import_probe_last: None,
             removed: Vec::new(),
+            kept: None,
+            made: Vec::new(),
             interview_quirks: Vec::new(),
             group_table_full: false,
             netlog: std::collections::VecDeque::new(),
@@ -943,6 +952,13 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// coordinator's tables do not bring them back).
     pub fn take_removed(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.removed)
+    }
+
+    /// The IEEE addresses of the Zigbee devices that joined or were
+    /// imported new since the last call: at once, whatever clients are told
+    /// and when.
+    pub fn take_made(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.made)
     }
 
     /// Takes the frames of [`Hub::app_clusters`].
@@ -1247,6 +1263,11 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Drops a device, its entities and what waits for it, without network
     /// traffic (a removed device; the hub's records of a network cleared).
     pub fn forget_device(&mut self, id: &str) {
+        self.forget_because(id, None);
+    }
+
+    /// [`Self::forget_device`] with the event's reason.
+    pub(crate) fn forget_because(&mut self, id: &str, reason: Option<&'static str>) {
         self.touch(id);
         self.removal_gone(id);
         self.awaiting_auth.retain(|(x, _)| x != id);
@@ -1260,7 +1281,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.notes.remove(id);
         self.defs.purge();
         self.purge_schemas();
-        self.emit(HubEvent::DeviceRemoved(id.to_string()));
+        self.emit(HubEvent::DeviceRemoved(id.to_string(), reason));
+        // A load forgets many: the next tick drops what is left of them.
+        if self.loading == 0 {
+            self.zg_forget(id);
+        }
     }
 
     /// Distinct entity definitions the devices' entities share.

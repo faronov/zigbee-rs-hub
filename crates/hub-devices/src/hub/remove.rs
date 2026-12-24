@@ -290,6 +290,12 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(r) = self.removals.remove(id) else {
             return false;
         };
+        // Sent already: a leave that follows is the hub's doing.
+        let unsent = self.devices.get(id).is_some_and(|d| {
+            let mut q = d.wait.queue.iter();
+            q.any(|q| q.purpose == Purpose::Remove)
+        });
+        self.note(id).asked_to_leave |= !unsent;
         self.drop_leave(id);
         self.outcome(id, "cancelled", None);
         let e = ApiError::new("cancelled", "the removal was cancelled");

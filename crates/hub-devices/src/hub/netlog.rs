@@ -107,6 +107,9 @@ pub struct DevNote {
     /// mains device did not answer the availability check), `timeout`
     /// (silent longer than its availability timeout).
     pub unavailable: Option<(Millis, &'static str)>,
+    /// A cancelled `devices/remove` had asked it to leave: its leave is not
+    /// its own ([`super::leave`]), until it joins again.
+    pub asked_to_leave: bool,
 }
 
 fn how(kind: JoinKind) -> &'static str {

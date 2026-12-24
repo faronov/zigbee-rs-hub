@@ -152,6 +152,11 @@ impl Board {
         self.running.len()
     }
 
+    /// The kinds of the jobs running.
+    pub fn kinds(&self) -> impl Iterator<Item = &'static str> {
+        self.running.iter().map(|r| r.kind)
+    }
+
     /// The job ended.
     pub fn finish(&mut self, job: u64) {
         self.running.retain(|r| r.job != job);

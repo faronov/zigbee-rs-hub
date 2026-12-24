@@ -1883,6 +1883,14 @@ impl Hub {
         Ok(())
     }
 
+    /// Whether `ieee` has a record of a join, since its purge began
+    /// (`was` `None`) or under another address than `was`: a purge of the
+    /// association before would drop the new one.
+    pub(crate) fn joined_again(&self, ieee: [u8; 8], was: Option<u16>) -> bool {
+        let store = self.inner.store.lock().unwrap();
+        store.state().devices.get(&ieee).is_some_and(|d| was.is_none_or(|n| n < 0xFFF8 && d.nwk != n))
+    }
+
     /// [`purge_device`](Self::purge_device): the store's record goes, then
     /// these requests, in order, each [`purge_tolerated`].
     pub(crate) fn purge_requests(&self, nwk: u16, ieee: [u8; 8]) -> Result<[(u16, Vec<u8>); 2], Error> {

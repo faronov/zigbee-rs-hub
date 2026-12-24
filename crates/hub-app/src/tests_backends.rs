@@ -31,6 +31,8 @@ use serde_json::{Value as J, json};
 use crate::tests::{T, call, cfg, ok, session};
 use crate::{App, Backend};
 
+mod left;
+
 const PLUG: u64 = 0x5A52_5300_0000_0001;
 const PLUG_NWK: u16 = 0x5A01;
 const SWITCH: &str = "zb:5a52530000000001:1:switch";
@@ -68,8 +70,13 @@ trait SimLink: Send + Sync {
     /// A join (`how` as ZRHP's `join_type`: 0 association, 1 secured
     /// rejoin, 2 trust center rejoin) the trust center admits or refuses.
     fn join_as(&self, ieee: u64, nwk: u16, how: u8, denied: bool);
-    /// The coordinator reports that a device left.
+    /// The coordinator reports that a device left (ZRHP, ZNP: its own
+    /// Leave, without rejoin).
     fn leave(&self, ieee: u64, nwk: u16);
+    /// The same without knowing whether it rejoins.
+    fn leave_reported(&self, ieee: u64, nwk: u16) {
+        self.leave(ieee, nwk);
+    }
     /// Joining is open on the NCP.
     fn permit_open(&self) -> bool;
     /// Groups the hub endpoint is a member of on the NCP.
@@ -167,6 +174,12 @@ impl SimLink for Zrhp {
     fn leave(&self, ieee: u64, nwk: u16) {
         use zigbee_zrhp::msg::network::EvtDeviceLeft;
         let ev = EvtDeviceLeft { nwk, ieee: zigbee_zrhp::types::Ieee::from_u64(ieee), flags: 0, reason: 1 };
+        self.sim.inject_event(zigbee_zrhp::msg::ids::EVT_DEVICE_LEFT, hub_ncp::driver::encode_body(&ev).unwrap());
+    }
+
+    fn leave_reported(&self, ieee: u64, nwk: u16) {
+        use zigbee_zrhp::msg::network::EvtDeviceLeft;
+        let ev = EvtDeviceLeft { nwk, ieee: zigbee_zrhp::types::Ieee::from_u64(ieee), flags: 4, reason: 2 };
         self.sim.inject_event(zigbee_zrhp::msg::ids::EVT_DEVICE_LEFT, hub_ncp::driver::encode_body(&ev).unwrap());
     }
 
@@ -821,8 +834,16 @@ fn join_interview_command_and_report() {
         rig.link.indicate(&report);
         wait(&format!("{kind:?}: reported off"), || state(&rig.app, sid, &rx, SWITCH) == json!(false));
         assert!(rig.app.status().aps.accepted > 0);
-        // A leave: kept, unavailable with its reason, until heard again.
-        rig.link.leave(PLUG, PLUG_NWK);
+        // A leave of which the backend does not know whether the device
+        // rejoins (its parent's report): kept, unavailable with its reason,
+        // until heard again.
+        rig.link.leave_reported(PLUG, PLUG_NWK);
+        #[cfg(feature = "znp")]
+        if kind == Kind::Znp {
+            // Z-Stack always knows (`left.rs`).
+            rig.finish();
+            continue;
+        }
         let get = || ok(&call(&rig.app, sid, &rx, 5, json!({"type": "devices/get", "device": "zb:5a52530000000001"}))).clone();
         wait(&format!("{kind:?}: the plug left"), || get()["available"] == false);
         assert_eq!(get()["unavailable_reason"], "left");
@@ -870,7 +891,7 @@ fn joins_refusals_rejoins_announcements_and_leaves_are_logged() {
             thread::sleep(Duration::from_millis(300));
             answered.lock().unwrap().len() == n
         });
-        rig.link.leave(PLUG, 0x5A11);
+        rig.link.leave_reported(PLUG, 0x5A11);
         wait(&format!("{kind:?}: five entries"), || log().len() == 5);
 
         let l = log();
@@ -983,7 +1004,7 @@ fn a_child_that_aged_out_of_the_ncp_has_not_left() {
     let d = get();
     assert_eq!((&d["available"], d.get("unavailable_reason"), d.get("leaves")), (&json!(true), None, None), "{d}");
 
-    rig.link.leave(PLUG, PLUG_NWK);
+    rig.link.leave_reported(PLUG, PLUG_NWK);
     wait("the plug left", || get()["unavailable_reason"] == "left");
     rig.finish();
 }

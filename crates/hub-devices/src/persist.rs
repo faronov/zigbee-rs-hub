@@ -251,6 +251,19 @@ impl DeviceSnapshot {
         Self::with(d, &d.k())
     }
 
+    /// Drops all but the device's identity, name, options and disabled
+    /// flag and its entities' names and flags: what is kept of a device
+    /// that left by itself.
+    pub fn keep_what_the_user_typed(&mut self) {
+        let kind = self.kind.clone();
+        let mut s = Self::of(&Device::new(std::mem::take(&mut self.id), kind, 0));
+        s.user_name = self.user_name.take();
+        s.disabled = self.disabled;
+        s.options = std::mem::take(&mut self.options);
+        s.entities = std::mem::take(&mut self.entities);
+        *self = s;
+    }
+
     /// The persistent part of `d` with knowledge `k`.
     pub(crate) fn with(d: &Device, k: &Knowledge) -> Self {
         // `not_saved` is the store's word on this record: not stored.
@@ -356,6 +369,7 @@ impl DeviceSnapshot {
                     name: e.cold.user_name.clone(),
                     enabled: e.cold.user_enabled,
                 })
+                .chain(d.cold.later.iter().cloned())
                 .collect(),
             reporting: d
                 .cold
@@ -603,6 +617,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                 if let Some(e) = d.entities.iter_mut().find(|e| e.is(&dev, &o.uid)) {
                     e.cold.user_name = o.name;
                     e.cold.user_enabled = o.enabled;
+                } else {
+                    d.cold.later.push(o);
                 }
             }
             // Most devices have none of what it holds.

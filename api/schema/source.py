@@ -1109,7 +1109,7 @@ EVENTS: dict[str, dict[str, Any]] = {
     },
     "device_added": {"on": "devices", "schema": obj({"device": ref("device")}, ("device",)), "summary": "A device joined (or was imported)"},
     "device_updated": {"on": "devices", "schema": obj({"device": ref("device")}, ("device",)), "summary": "A device record changed"},
-    "device_removed": {"on": "devices", "schema": obj({"id": DEVICE_ID}, ("id",)), "summary": "A device is gone"},
+    "device_removed": {"on": "devices", "schema": obj({"id": DEVICE_ID, "reason": desc(S, "API 1.17, only when nobody asked for it: `left` (it left the network by itself; it has its name and settings again if it joins again); an open set")}, ("id",)), "summary": "A device is gone"},
     "interview_progress": {"on": "devices", "schema": obj({"device": DEVICE_ID, "step": S}, ("device", "step")), "summary": "An interview step"},
     "resolution_changed": {
         "on": "devices",

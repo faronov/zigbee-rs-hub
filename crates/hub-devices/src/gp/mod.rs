@@ -669,7 +669,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         for e in &d.entities {
             self.emit(HubEvent::EntityRemoved(e.uid(&d.id)));
         }
-        self.emit(HubEvent::DeviceRemoved(id.to_string()));
+        self.emit(HubEvent::DeviceRemoved(id.to_string(), None));
         Ok(())
     }
 

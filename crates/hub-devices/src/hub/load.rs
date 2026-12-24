@@ -40,6 +40,8 @@ struct Telling {
     id: String,
     /// It is gone: its entities, then itself.
     gone: bool,
+    /// Why ([`HubEvent::DeviceRemoved`]).
+    reason: Option<&'static str>,
     /// The entities clients know of it at this point.
     known: Vec<String>,
     /// `device_added` first (else `device_updated`, if either is due).
@@ -73,6 +75,8 @@ struct Touched {
     progress: bool,
     /// `group_updated` or `group_removed` is due.
     group: bool,
+    /// Why it went last.
+    reason: Option<&'static str>,
 }
 
 impl Touched {
@@ -87,7 +91,7 @@ impl Touched {
         };
         match e {
             HubEvent::DeviceAdded(_) => (self.was, self.updated) = (None, true),
-            HubEvent::DeviceRemoved(_) => self.was = Some(Vec::new()),
+            HubEvent::DeviceRemoved(..) => self.was = Some(Vec::new()),
             HubEvent::DeviceUpdated(_) => self.updated = true,
             HubEvent::ResolutionChanged { .. } => self.resolved = true,
             HubEvent::InterviewProgress { .. } => self.progress = true,
@@ -146,7 +150,9 @@ fn known(d: &Device, e: &Entity) -> Known {
 /// The device (or group device) an event that a load withholds is about.
 fn subject(e: &HubEvent) -> Option<&str> {
     Some(match e {
-        HubEvent::DeviceAdded(id) | HubEvent::DeviceUpdated(id) | HubEvent::DeviceRemoved(id) => id,
+        HubEvent::DeviceAdded(id)
+        | HubEvent::DeviceUpdated(id)
+        | HubEvent::DeviceRemoved(id, _) => id,
         HubEvent::InterviewProgress { device, .. } | HubEvent::ResolutionChanged { device, .. } => {
             device
         }
@@ -200,6 +206,7 @@ impl Load {
                 resolved: t.resolved,
                 progress: t.progress,
                 group: false,
+                reason: None,
             });
         }
         // The latest first: the device being loaded.
@@ -416,6 +423,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             resolved: false,
             progress: false,
             group: false,
+            reason: None,
         };
         for e in queued.into_iter().rev() {
             t.untold(e);
@@ -463,7 +471,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             HubEvent::DeviceAdded(_) | HubEvent::DeviceUpdated(_) => t.updated = true,
             _ => {}
         }
-        if matches!(e, HubEvent::DeviceRemoved(_)) {
+        if let HubEvent::DeviceRemoved(_, reason) = e {
+            t.reason = *reason;
             // What it reported before is about a device nobody knows.
             self.events.retain(|e| match e {
                 HubEvent::EntityEvent { uid, .. } => device_of_uid(uid) != id,
@@ -522,6 +531,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         Some(Telling {
             id,
             gone,
+            reason: t.reason,
             known,
             first: (new || gone || t.updated || resolved).then_some(new),
             added,
@@ -549,7 +559,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             let first = t.first.take()?;
             debug_assert!(!first, "nobody knew it");
-            return Some(HubEvent::DeviceRemoved(std::mem::take(&mut t.id)));
+            return Some(HubEvent::DeviceRemoved(std::mem::take(&mut t.id), t.reason));
         }
         let d = self.devices.get(&t.id)?;
         if let Some(new) = t.first.take() {
@@ -637,7 +647,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
         } else if !new {
             out.extend(was.into_iter().map(|k| HubEvent::EntityRemoved(k.uid)));
-            out.push(HubEvent::DeviceRemoved(t.id));
+            out.push(HubEvent::DeviceRemoved(t.id, None));
         }
         if t.group || made || entity && self.zg_group_ids().contains(&id) {
             out.extend(self.zg_record_event(id, t.listed));
