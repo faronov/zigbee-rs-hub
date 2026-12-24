@@ -26,7 +26,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hub_coord::RegistryState;
+use hub_coord::{Heard, RegistryState};
 use hub_coord::watchdog::{Health, Hold, Holds, Stuck, Verdict, Watchdog, WatchdogConfig, WatchdogMemory, WatchdogReport};
 use log::{error, info, warn};
 use zigbee_zrhp::codec::List;
@@ -358,8 +358,9 @@ pub type Rng = Arc<dyn Fn(&mut [u8]) + Send + Sync>;
 
 /// A subscriber of the NCP's events ([`Hub::subscribe_into`]): called on
 /// the lifecycle thread with every event, in order, after the store has
-/// taken it; `false` unsubscribes it. Must not block.
-pub type Subscriber = Box<dyn FnMut(&Message) -> bool + Send>;
+/// taken it, and with when the driver received it (a Green Power frame; for
+/// the others in no session); `false` unsubscribes it. Must not block.
+pub type Subscriber = Box<dyn FnMut(&Message, Heard) -> bool + Send>;
 
 /// The coordinator's pump on its way to the lifecycle's thread
 /// ([`Hub::host_pump`]); `closed` once that thread has stopped.
@@ -592,7 +593,7 @@ impl Hub {
     /// Every NCP event from now on.
     pub fn subscribe(&self) -> Receiver<Message> {
         let (tx, rx) = mpsc::channel();
-        self.subscribe_into(Box::new(move |m| tx.send(m.clone()).is_ok()));
+        self.subscribe_into(Box::new(move |m, _| tx.send(m.clone()).is_ok()));
         rx
     }
 
@@ -669,6 +670,10 @@ impl Hub {
                 (None, false) => Duration::from_secs(3600),
             };
             match events.recv_timeout(wait) {
+                // The NCP's events are taken here and not in on_driver_event,
+                // whose frame (a resume's) would be under all they do.
+                Ok(DriverEvent::Event(m)) => self.event(&m, Heard::now(0)),
+                Ok(DriverEvent::GpFrame(e)) => self.event(&e.0, e.1),
                 Ok(ev) => {
                     if !self.on_driver_event(ev) {
                         break;
@@ -698,9 +703,8 @@ impl Hub {
         drop((late, pump));
     }
 
-    /// One driver event; `false` once the driver stopped. Out of line:
-    /// tools/zrhp-stacks.sh anchors the subscribers' call (the pump's
-    /// inbox) on it.
+    /// One driver event but the NCP's ([`Self::event`]); `false` once the
+    /// driver stopped. Out of line: a resume needs a large frame.
     #[inline(never)]
     fn on_driver_event(&self, ev: DriverEvent) -> bool {
         match ev {
@@ -725,10 +729,7 @@ impl Hub {
                     }
                 }
             }
-            DriverEvent::Event(m) => {
-                self.on_event(&m);
-                self.inner.subscribers.lock().unwrap().retain_mut(|s| s(&m));
-            }
+            DriverEvent::Event(_) | DriverEvent::GpFrame(_) => {}
             DriverEvent::Request(m) => self.on_ncp_request(&m),
             DriverEvent::Incompatible(why) => self.note_error(format!("NCP incompatible: {why}")),
             DriverEvent::PeerReset { .. } | DriverEvent::LinkLost { .. } | DriverEvent::LinkUp(_) => {
@@ -1329,6 +1330,15 @@ impl Hub {
             _ => {}
         }
         Ok(())
+    }
+
+    /// An event, for the store and then for the subscribers. Out of line:
+    /// tools/zrhp-stacks.sh anchors the subscribers' call (the pump's
+    /// inbox) on it.
+    #[inline(never)]
+    fn event(&self, m: &Message, heard: Heard) {
+        self.on_event(m);
+        self.inner.subscribers.lock().unwrap().retain_mut(|s| s(m, heard));
     }
 
     fn on_event(&self, m: &Message) {

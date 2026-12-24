@@ -162,8 +162,9 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// `network/permit_join` on one router or all; `include_gp` then opens
-    /// the GP commissioning window for as long; `install_codes_only`: the
-    /// trust center admits devices with an install code only.
+    /// the GP commissioning window for as long, or closes it (0);
+    /// `install_codes_only`: the trust center admits devices with an install
+    /// code only.
     pub fn permit_join(
         &mut self,
         duration_s: u8,
@@ -185,14 +186,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         {
             return Err(e);
         }
-        if duration_s > 0 && self.full() {
-            return Err(ApiError::new(
-                "device_limit",
-                format!(
-                    "the hub holds its limit of {} devices (no PSRAM): remove a device before joining another",
-                    self.devices.len()
-                ),
-            ));
+        if duration_s > 0 {
+            self.has_room()?;
         }
         let ticket = self.answer_ticket();
         let then = Then::PermitJoin {
@@ -207,6 +202,20 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         self.control(req, then, Some(ticket), now);
         self.answer(ticket)
+    }
+
+    /// `device_limit` when no new device fits.
+    pub(crate) fn has_room(&self) -> Result<(), ApiError> {
+        if !self.full() {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            "device_limit",
+            format!(
+                "the hub holds its limit of {} devices (no PSRAM): remove a device before joining another",
+                self.devices.len()
+            ),
+        ))
     }
 
     /// Submits a control request; a refusal ends it at once.
@@ -369,6 +378,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 // checked before the request were older).
                 (Err(e), _) if refused_not_up(&e) => Some(Err(self.not_up_now())),
                 (Err(e), _) => Some(Err(busy(e))),
+                #[cfg(feature = "green-power")]
+                (Ok(()), Some(0)) => {
+                    self.gp_close(answer, at);
+                    None
+                }
                 #[cfg(feature = "green-power")]
                 (Ok(()), Some(d)) => {
                     self.gp_open(u16::from(d), true, false, answer, at);

@@ -322,7 +322,7 @@ impl Host {
         let hub = Hub::start(cfg, rx, tx, None, store, rng());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
-        hub.subscribe_into(Box::new(move |m| {
+        hub.subscribe_into(Box::new(move |m, _| {
             log.lock().unwrap().push(m.msg_id);
             true
         }));

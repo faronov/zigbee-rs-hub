@@ -658,6 +658,45 @@ fn auth_subscribe_snapshot_deltas_and_commands() {
     )));
 }
 
+/// A duration of 0 closes the Green Power window, whichever command says it.
+#[test]
+fn zero_duration_closes_the_gp_window() {
+    let mut hub = hub_with(&[]);
+    let mut api = ApiServer::new("hub", "t");
+    let (s, _) = api.connect();
+    api.handle_text(&mut hub, s, r#"{"type": "auth", "token": "t"}"#, T0);
+    let mut id = 0;
+    let mut ok = |hub: &mut _, body: J| {
+        id += 1;
+        assert_eq!(call(&mut api, hub, s, id, body)["success"], true);
+    };
+    for close in [
+        json!({"type": "network/permit_join", "duration_s": 0, "include_gp": true}),
+        json!({"type": "gp/commissioning/open", "duration_s": 0}),
+    ] {
+        ok(
+            &mut hub,
+            json!({"type": "network/permit_join", "duration_s": 120, "include_gp": true}),
+        );
+        assert!(hub.gp.window.open);
+        hub.transport.take();
+        ok(&mut hub, close.clone());
+        assert!(!hub.gp.window.open, "{close}");
+        let actions: Vec<u8> = hub
+            .transport
+            .take()
+            .iter()
+            .filter_map(|x| match x {
+                crate::transport::Sent::Gp(GpRequest::SinkCommissioning { action, .. }, _) => {
+                    Some(*action)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actions, [0], "{close}");
+    }
+}
+
 #[test]
 fn definitions_validate_upload_preview_scaffold() {
     let mut hub = hub_with(&[]);

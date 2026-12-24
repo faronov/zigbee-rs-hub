@@ -56,6 +56,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hub_coord::Heard;
 use log::{debug, info, trace, warn};
 use zigbee_zrhp::codec::{Bytes8, Reader, Wire};
 use zigbee_zrhp::frame::{ResetReason, TX_BUFFER_LEN};
@@ -563,6 +564,10 @@ pub enum DriverEvent {
     Incompatible(String),
     /// An NCP event.
     Event(Message),
+    /// A Green Power frame (`EVT_GP_FRAME`), and when it came in which
+    /// session: a press is not acted on later. Boxed: the channel's blocks
+    /// hold 31 events each.
+    GpFrame(Box<(Message, Heard)>),
     /// An NCP → host request (`TBL_LOOKUP`, `TBL_WRITEBACK`); answer it with
     /// [`Client::respond`].
     Request(Message),
@@ -1818,7 +1823,13 @@ impl<T: PortTx> Driver<T> {
                     }
                 }
                 self.match_confirm(&m);
-                self.emit(DriverEvent::Event(m));
+                let ev = if m.msg_id == ids::EVT_GP_FRAME {
+                    let heard = Heard::now(self.shared.generation.load(Ordering::SeqCst));
+                    DriverEvent::GpFrame(Box::new((m, heard)))
+                } else {
+                    DriverEvent::Event(m)
+                };
+                self.emit(ev);
             }
             Kind::Request => self.emit(DriverEvent::Request(m)),
         }
