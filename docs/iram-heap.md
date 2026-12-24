@@ -22,69 +22,52 @@ named; **estimated** and **planned** are said so.
 
 ## What it gives and costs
 
-**Measured on `zrh-gw03`'s own configuration** (a classic ESP32 rev 1.0
-development board without PSRAM and **without a radio**, over Wi-Fi, a
-development build of this change against the build without it, December
-2026; six device models, the 0 and 33 devices restored from flash):
+Least free DRAM with two clients from the first second and page loads, both
+sides measured the same way on the code of 0.7.5 (December 2026). KB are
+1000 bytes.
 
-| | Without, 0 devices | With, 0 devices | Without, 33 devices | With, 33 devices | With, 64 devices |
-|---|---:|---:|---:|---:|---:|
-| DRAM free at idle | 117.6 KB | 160.2 KB | 52.4 KB | **151.0 KB** | 117.8 KB |
-| Least DRAM free (page and two clients) | 87.2 KB | 134.1 KB | 21.1 KB | **123.0 KB** | 88.4 KB |
-| IRAM heap free, of 97.4 KB | – | 70.8 KB | – | 12.5 KB | 10.2 KB |
-| `hub/system` | 56 ms | 69 ms | 60 ms | 72 ms | 69 ms |
-| `entities/list` | 17 ms | 22 ms | 1.26 s | 1.64 s | 3.22 s |
-| Snapshot for a new client | 28 ms | 40 ms | 2.20 s | 2.84 s | 5.65 s |
+**`zrh-gw03`'s image on a development board without a radio** (classic
+ESP32 rev 1.0, Wi-Fi, 2 minutes each; the devices restored from flash):
 
-Each "with" figure here and below, idle or least, counts up to 8 KB of RTC
-memory that ESP-IDF adds to the heap with one core and that takes no DMA
-(7.8 KB of the 151.0 KB; under load it was used up). It is off now
-([below](#how-it-works)). So about 35 KB more DRAM with no device and about
-90 KB more with 33, for answers that take 1.2 to 1.4 times as long. Most of the slowdown is the
-single core and the code moved to flash, not the emulated accesses. The
-image's size does not change. A soak of 37 minutes with 64 devices and two
-clients ended without a restart (least DRAM 46.4 KB).
-
-**Measured with a live radio**, the same test on both sides: `zrh-lite`
-built for the SONOFF Dongle Max with its PSRAM off (ZRHP at 460 800 Bd,
-Wi-Fi, Home Assistant connected, page loads and an API client, the radio
-reset twice, 13 minutes; the restored devices do not exist, so they turn
-unavailable after 10 minutes):
-
-| Devices | Without: idle | Least | Largest block | With: idle | Least | Largest block |
-|---|---:|---:|---:|---:|---:|---:|
-| 12, all of different models | 40.4 | **2.7** | 16.4 | 136.4 | **103.3** | 122.9 |
-| 16, of six models | 46.8 | **7.8** | 34.8 | 139.2 | **110.6** | 127.0 |
-| 16, all of different models | 27.5 | **out of memory after 1 min** | – | 133.1 | **103.6** | 127.0 |
-| 24, all of different models | – | **restarts in a loop** | – | 107.8 | **78.2** | 90.1 |
-
-Free DRAM in KB; the smallest largest block seen. The image without the
-IRAM heap is `main` at 819b620e, the one with it this change on 0.7.4;
-both had 0.7.4's application stack, 4 KiB more than now. In every run that
-lasted, both radio resets were followed by the same reads of the unknown
-states.
-
-Ethernet's driver was started in this image without a cable: it took about
-5 KB of DRAM (its DMA buffers can only come from there), and the hub went
-on over Wi-Fi.
-
-**Measured with `zrh-gw03` itself** (a build of this change without the RTC
-memory; the development board without a radio, over Wi-Fi; the requests of
-Home Assistant and of a browser, both from the first second):
-
-| Devices, all of different models | Least DRAM free | Largest block |
+| Devices | 0.7.5 | With the IRAM heap |
 |---|---:|---:|
-| 12 | 120.7 KB | 127.0 KB |
-| 24 | 103.4 KB | 114.7 KB |
-| 24, 13 minutes with 37 page loads | 88.7 KB | 98.3 KB |
-| 24, the released 0.7.4 | **out of memory at each of 4 starts** | – |
+| 16, all of different models | 35.6 | **114.0** |
+| 20, all different | 22.7 | **118.2** |
+| 24, all different | 14.0; 4.3 after 12 min | **112.8**; 94.8 after 13 min |
+| 26, all different | 1.9, one restart | **103.4** |
+| 28, all different | does not start | **89.6** |
+| 33, all different | does not start | **58.7** |
+| 33, of six models | 32.9 | **123.8** |
 
-The atomics lost nothing in ten runs in either memory. The update from
-0.7.4 and the way back kept devices, settings and token; an image reset
-before it had confirmed itself was replaced by 0.7.4 from the release.
+**With a live radio:** the same image built for the SONOFF Dongle Max with
+its PSRAM off (EmberZNet 9.1 at 115 200 Bd, Wi-Fi, 3 minutes each; the
+restored devices do not exist, so the hub looks for them on the air):
 
-Not measured: Ethernet with traffic, an EmberZNet (EZSP) radio on one
-core, joins and reports of real devices, a real loss of power.
+| Devices | 0.7.5 | With the IRAM heap |
+|---|---:|---:|
+| 16, all of different models | 21.3 | **116.8** |
+| 20, all different | 2.7 | **103.6** |
+| 24, all different | too little to answer `hub/system` | **97.2** |
+| 33, all different | not tried | **44.8** |
+| 33, of six models | 7.7 | **105.2** |
+
+**The price** is one core and slower answers: with that radio 1.05 to 1.2
+times as long (16 devices: `hub/system` 60 → 69 ms, `devices/list` 212 →
+225 ms, `entities/list` 0.91 → 1.07 s); without a radio, on 0.7.4, it was
+1.2 to 1.4 times. The image does not grow.
+
+**On a real ZB-GW03** (a tester's, EmberZNet 9.0.2 at 115 200 Bd, Wi-Fi, a
+test image on the code before 0.7.5): 12.5 hours with two devices, no
+crash, no UART overrun or line error, 109 of 109 messages delivered, least
+DRAM 105 KiB.
+
+The atomics lost nothing in either memory. The update from the release
+before, the way back and an update reset before it had confirmed itself
+kept devices, settings and token. The Ethernet driver takes about 5 KB of
+DRAM; without a cable the hub goes on over Wi-Fi.
+
+Not measured: Ethernet with traffic, more than a few real devices, a real
+loss of power.
 
 ## How it works
 
@@ -185,7 +168,7 @@ Otherwise C code meets IRAM through a pointer from Rust:
 | `esp_flash_write` (journal, updater, NVS) | for data outside DRAM: copies 32 bytes at a time to its stack before the caches go off | works, in more and smaller writes; needs no heap |
 | Cache disabled (flash writes) | one core: no other task runs; interrupt handlers in IRAM touch their drivers' own memory | no Rust interrupt handler exists; the one Rust function that runs with the cache off (`lines.rs`) uses no heap, checked on this image by `tools/check-iram-fn.py` |
 | NCP UART (`uart_write_bytes`, `uart_read_bytes`) | copies to and from the driver's ring buffers in the caller's task; its interrupt handler sees the rings only | works |
-| lwIP sockets (`send`, `recv`, `sendto`) | copies into its own buffers in the caller's task | works |
+| lwIP sockets (`send`, `recv`, `sendto`, `poll`) | copies into its own buffers in the caller's task; `poll`'s record is on the caller's stack | works |
 | Ethernet and Wi-Fi DMA | their own descriptors and buffers (`MALLOC_CAP_DMA`), filled from lwIP's | never Rust's memory |
 | `esp_http_server` | headers and bodies through the socket calls above; its own state is C's | works |
 | mbedTLS hardware AES, SHA, MPI | on the classic ESP32 the CPU feeds their registers, no DMA; the image has no TLS, Wi-Fi's keys are C's | never Rust's memory |
@@ -201,12 +184,11 @@ DRAM anyway unless it is full.
 **Now:** `zrh-gw03` keeps its limit of 33 devices (`max_devices`), and
 joining stops below 48 KiB of free DRAM (`join_min_free`), as before.
 What changes is that the memory is there: a device costs about 3 KB when
-many are of a few models, and 4 to 5.5 KB when each is another model
-(measured, `zrh-lite` with ZRHP). Without the IRAM heap 24 devices of
-different models already restarted that board in a loop; with it 33 ran (22
-minutes, a test build), and 48 did not (it ran out of DRAM as soon as a
-client connected). The limit is not raised to what the six-model test held
-(64), because a home with 48 different models would not start.
+many are of a few models, and 4 to 5.5 KB when each is another model. 33
+devices of different models now run; on 0.7.4 with the IRAM heap 48 did not
+(the hub ran out of DRAM as soon as a client connected). So the limit is
+not raised to the 64 that a test with six models held: a home with 48
+different models would not start.
 
 **Planned, not built:** a limit that follows the free memory instead of a
 count.
@@ -233,10 +215,16 @@ The second core is off (`CONFIG_FREERTOS_UNICORE`): ESP-IDF allows the
 byte emulation only so, and its cache becomes heap.
 
 - **NCP UART:** its interrupt handler stays in IRAM and runs during flash
-  writes. Measured at 460 800 Bd with ZRHP under Wi-Fi load: no overrun
-  and no line error in four runs of 13 minutes. At
-  115 200 Bd with EmberZNet (`zrh-gw03`'s radio) it is **not measured**;
-  the FIFO then lasts four times as long.
+  writes. No overrun and no line error at 115 200 Bd with EmberZNet (12.5
+  hours on a real ZB-GW03, five runs of 3 minutes on the Dongle Max) nor at
+  460 800 Bd with ZRHP under Wi-Fi load (four runs of 13 minutes).
+- **Another maker's bootloader:** with SONOFF's, the UART the NCP is on
+  still held two characters of a line end when this image, sooner ready
+  with one core, took it over. From then on everything the hub sent went
+  out two bytes late: the radio understood only repeats, and the session
+  took minutes to start. With this repository's bootloader, which every
+  image that has the IRAM heap is installed with, it does not happen
+  (measured: the same image on the same board).
 - **Task watchdog:** the hub's thread may keep the core busy for seconds
   with a long list; the watchdog only warns there (5 s). Seen once in a
   test that ran the benchmark and a memory test at the same time, never in
@@ -254,7 +242,9 @@ For a classic ESP32 image without PSRAM (`zrh-gw90`, `zrh-lite`,
 2. `../components/iram_heap` among its `extra_components`.
 3. `-C target-feature=-s32c1i,-fp` in its `.cargo/config.toml`.
 4. `tools/check-iram-heap.py` in its CI script and in the release.
-5. A measurement on hardware with its own radio. Its limits
+5. This repository's bootloader on every board it runs on, or a check that
+   the one there leaves the NCP's UART alone ([One core](#one-core)).
+6. A measurement on hardware with its own radio. Its limits
    (`hub_core::resources`) stay as they are until then.
 
 Without step 2 or 3 the image does not link or compile; without step 4
