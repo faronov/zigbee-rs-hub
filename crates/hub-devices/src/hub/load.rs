@@ -324,7 +324,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// The state of an entity or a group for the clients; automations saw
     /// it. `None`: it is gone.
-    fn state_now(&self, uid: &str) -> Option<HubEvent> {
+    pub(crate) fn state_now(&self, uid: &str) -> Option<HubEvent> {
         let mut s = match group_of(device_of_uid(uid)) {
             Some(g) => self.zg_main_state(g).filter(|s| s["uid"] == *uid)?,
             None => {

@@ -183,6 +183,23 @@ struct Net {
     pump: Option<thread::JoinHandle<()>>,
 }
 
+/// A platform with much to say in `hub/system`, member by member.
+struct Facts;
+
+const FACTS: usize = 12;
+
+impl hub_app::Platform for Facts {
+    fn system_parts(&self, put: &mut dyn FnMut(&str, J)) {
+        for i in 0..FACTS {
+            let facts = (0..22).map(|k| (format!("fact_{k}"), J::from(format!("value {i} {k}"))));
+            put(&format!("part_{i}"), J::Object(facts.collect()));
+        }
+    }
+    fn random(&self, buf: &mut [u8]) {
+        buf.fill(7);
+    }
+}
+
 impl Net {
     /// The app with the no-PSRAM profile's limits on a formed network whose
     /// `n` simulated devices answer it (not joined yet).
@@ -213,6 +230,7 @@ impl Net {
             diag_frames_bytes: r.diag_frames_bytes,
             #[cfg(feature = "cold-data")]
             cold_cache: r.cold_cache,
+            platform: Some(Arc::new(Facts)),
             ..AppConfig::default()
         };
         let app = App::start_backend(Backend::zrhp(ncp.clone()), cfg, None);
@@ -346,6 +364,36 @@ impl hub_app::SessionSink for Reads {
         self.0.fetch_add(usize::from(text.contains("\"device_added\"")), Ordering::SeqCst);
         true
     }
+}
+
+/// `hub/system` is written member by member: its reply takes the heap of its
+/// text and of one member's tree, not of all of them (20 KB on an ESP32,
+/// while clients ask for it every few seconds).
+#[test]
+fn hub_system_needs_no_tree_of_everything() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let net = Net::start(0);
+    let (sid, rx) = session(&net.app);
+    call(&net.app, sid, &rx, 1, json!({"type": "hub/system"}));
+    let base = live();
+    PEAK.store(base, Ordering::SeqCst);
+    net.app.text(sid, json!({"id": 2, "type": "hub/system"}).to_string());
+    let text = loop {
+        let f = rx.recv_timeout(T).unwrap();
+        if f.contains("\"id\":2") {
+            break f;
+        }
+    };
+    let peak = PEAK.load(Ordering::SeqCst) - base;
+    let v: J = text.parse().unwrap();
+    let v = &v["result"];
+    assert_eq!(v["part_11"]["fact_21"], "value 11 21");
+    for k in ["app", "store", "ncp", "time", "time_synced", "boot_id"] {
+        assert!(!v[k].is_null(), "{k}: {v}");
+    }
+    eprintln!("hub/system of {} B: {peak} B of heap", text.len());
+    assert!(peak < 40 * 1024, "{peak} B");
+    net.finish();
 }
 
 /// The stored devices load after the start (their records adopted) with a

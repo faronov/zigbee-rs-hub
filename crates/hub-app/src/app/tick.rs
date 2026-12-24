@@ -196,7 +196,7 @@ impl Runner {
         let dead: Vec<SessionId> = self
             .sinks
             .iter_mut()
-            .filter_map(|(sid, s)| (!s.alive() || (probe && !s.keepalive())).then_some(*sid))
+            .filter_map(|(sid, s)| (!s.alive() || (probe && s.backlog() == 0 && !s.keepalive())).then_some(*sid))
             .collect();
         for sid in dead {
             self.drop_session(sid);

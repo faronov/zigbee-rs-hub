@@ -292,8 +292,9 @@ pub struct AppConfig {
     /// ([`Platform::heap`](crate::Platform::heap); `Resources::join_min_free`):
     /// a new device's records and models come out of it.
     pub join_min_free: Option<usize>,
-    /// Internal heap free for clients to be told more of a load, and for a
-    /// device that shows new attributes to be resolved again
+    /// Internal heap free for clients to be told more of a load, for a
+    /// message behind others, for a snapshot (one client's at a time) and for
+    /// a device that shows new attributes to be resolved again
     /// (`Resources::load_min_free`); `None`: always, and at once.
     pub load_min_free: Option<usize>,
     /// Request bytes waiting for the app thread, per session and in all
@@ -741,8 +742,8 @@ struct Runner {
     sinks: VecMap<SessionId, Box<dyn SessionSink>>,
     /// Sessions whose snapshot is being sent piece by piece.
     outboxes: VecMap<SessionId, Outbox>,
-    /// Subscriptions whose snapshot waits for a load to be told.
-    waiting: Vec<(SessionId, u64)>,
+    /// Subscriptions whose snapshot waits, the first first.
+    waiting: Vec<route::Waiting>,
     /// A load is told.
     telling: Option<route::TellingLoad>,
     /// Since when a device waits for memory to be resolved again.
@@ -1053,6 +1054,9 @@ impl Runner {
             if self.sinks.values().any(|s| s.backlog() > 0) {
                 wait = wait.min(Duration::from_millis(20));
             }
+            if !self.waiting.is_empty() {
+                wait = wait.min(Duration::from_millis(50));
+            }
             // The rest of a load is to be told.
             if self.engine.load_pending() {
                 wait = wait.min(Duration::from_millis(5));
@@ -1271,17 +1275,18 @@ impl Runner {
 
     /// Less than [`AppConfig::load_min_free`] is free.
     fn low_memory(&self) -> bool {
-        self.cfg.load_min_free.is_some_and(|min| self.cfg.platform.as_ref().and_then(|p| p.heap()).is_some_and(|(free, _)| free < min))
+        route::low_memory(&self.cfg)
     }
 
     /// One device that waits to be resolved again (`HubConfig::resolve_later`):
     /// not while a load is told (it would be told of again, and both need
-    /// the memory), nor while memory is short, for [`RESOLVE_WAIT`] at most.
+    /// the memory), nor while a snapshot is sent or memory is short, for
+    /// [`RESOLVE_WAIT`] at most.
     fn resolve_next(&mut self, now: Millis) {
         if !self.engine.resolve_due() || self.engine.load_pending() {
             return;
         }
-        if self.low_memory() && self.resolve_wait.get_or_insert_with(Instant::now).elapsed() < RESOLVE_WAIT {
+        if (self.low_memory() || !self.outboxes.is_empty()) && self.resolve_wait.get_or_insert_with(Instant::now).elapsed() < RESOLVE_WAIT {
             return;
         }
         self.resolve_wait = None;
@@ -1295,6 +1300,7 @@ impl Runner {
         if !self.outboxes.is_empty() {
             self.pump_outboxes();
         }
+        self.catch_up();
         if self.catalog.as_ref().is_some_and(|c| c.needs_pump()) {
             self.pump_catalog();
         }

@@ -495,7 +495,7 @@ impl Admin {
         }
         let v = &head.v;
         let r = match head.ty.as_str() {
-            "hub/system" => Ok(self.system(&ctx)),
+            "hub/system" => return vec![self.system(&ctx, id).unwrap_or_else(|e| frame(id, Err(e)))],
             "hub/logs" => self.logs(v),
             "hub/time" => return vec![self.time_frame(id)],
             "hub/time/set" => match self.set_time(&**ctx.records, v) {

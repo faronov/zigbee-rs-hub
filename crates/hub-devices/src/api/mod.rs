@@ -8,6 +8,8 @@
 pub mod messages;
 mod snapshot;
 
+use std::collections::VecDeque;
+
 use crate::json;
 use base64::Engine as _;
 use serde_json::Value as J;
@@ -211,6 +213,26 @@ struct Session {
     waiting: VecSet<u64>,
     /// Command ticket → request ID.
     tickets: VecMap<u64, u64>,
+    /// While it is slow ([`ApiServer::hold`]): what it is told once it has
+    /// caught up.
+    owed: Option<Owed>,
+}
+
+/// The entities whose state changed and the devices whose record did, each
+/// once: the event is made when its turn comes, of how it is then.
+#[derive(Debug, Default)]
+struct Owed {
+    states: VecDeque<String>,
+    devices: VecDeque<String>,
+}
+
+/// The sessions an event goes to.
+#[derive(Clone, Copy, PartialEq)]
+enum To {
+    All,
+    /// Those that are not slow.
+    Prompt,
+    One(SessionId),
 }
 
 /// The API state of the hub.
@@ -613,6 +635,98 @@ impl ApiServer {
         }
         let topics: Vec<String> = sess.subs.get(&id)?.iter().cloned().collect();
         Some(SnapshotStream::new(hub, &topics, id, self.seq))
+    }
+
+    /// Session `s` does not take what it is sent as fast as it comes: from
+    /// now on it gets no `entity_state` and `device_updated` but those of
+    /// [`Self::owed`], at its own pace. A message for each would pile up;
+    /// other events (a button press, a new device) still go to it.
+    pub fn hold(&mut self, s: SessionId) {
+        if let Some(sess) = self.sessions.get_mut(&s) {
+            sess.owed.get_or_insert_default();
+        }
+    }
+
+    /// Whether session `s` is [held](Self::hold).
+    pub fn is_held(&self, s: SessionId) -> bool {
+        self.sessions.get(&s).is_some_and(|x| x.owed.is_some())
+    }
+
+    /// The next event held for session `s`: a frame for each of its
+    /// subscriptions, none when what it was about is gone. `None`: it has
+    /// caught up and gets events as they come again.
+    pub fn owed<T: ZigbeeTransport>(
+        &mut self,
+        hub: &mut Hub<T>,
+        s: SessionId,
+    ) -> Option<Vec<String>> {
+        let sess = self.sessions.get_mut(&s)?;
+        let owed = sess.owed.as_mut()?;
+        // A device's record before its entities' states.
+        let next = match owed.devices.pop_front() {
+            Some(id) => Some(HubEvent::DeviceUpdated(id)),
+            None => match owed.states.pop_front() {
+                Some(uid) => hub.state_now(&uid),
+                None => {
+                    sess.owed = None;
+                    return None;
+                }
+            },
+        };
+        let mut frames = Vec::new();
+        let mut out = Outlet {
+            send: &mut |_, frame| {
+                frames.push(frame);
+                true
+            },
+            refused: Vec::new(),
+        };
+        if let Some(ev) = next {
+            self.tell(hub, ev, To::One(s), &mut out);
+        }
+        Some(frames)
+    }
+
+    /// Notes what `ev` changes for the held sessions. Whether the others
+    /// are all it goes to.
+    fn note_owed(&mut self, ev: &HubEvent) -> bool {
+        let slow = |topic: &'static str| {
+            move |s: &&mut Session| s.subs.values().any(|t| t.contains(topic))
+        };
+        let held = self.sessions.values_mut();
+        fn once(list: &mut VecDeque<String>, id: &str) {
+            if !list.iter().any(|x| x == id) {
+                list.push_back(id.to_string());
+            }
+        }
+        match ev {
+            HubEvent::EntityState(s) => {
+                let Some(uid) = s.get("uid").and_then(J::as_str) else {
+                    return false;
+                };
+                for o in held
+                    .filter(slow("entities"))
+                    .filter_map(|s| s.owed.as_mut())
+                {
+                    once(&mut o.states, uid);
+                }
+                true
+            }
+            HubEvent::DeviceUpdated(id) => {
+                for o in held.filter(slow("devices")).filter_map(|s| s.owed.as_mut()) {
+                    once(&mut o.devices, id);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether anyone of `to` listens to `topic`.
+    fn heard(&self, topic: &str, to: To) -> bool {
+        self.sessions
+            .iter()
+            .any(|(sid, s)| to.has(*sid, s) && s.subs.values().any(|t| t.contains(topic)))
     }
 
     fn request<T: ZigbeeTransport>(
@@ -1351,29 +1465,54 @@ impl ApiServer {
             refused: Vec::new(),
         };
         for ev in events {
-            let ev = match ev {
+            match ev {
                 HubEvent::CommandResult { ticket, result } => {
                     self.deliver(ticket, result.map(|_| json!({"status": "ok"})), &mut out);
-                    continue;
                 }
-                HubEvent::Answer { ticket, result } => {
-                    self.deliver(ticket, result, &mut out);
-                    continue;
-                }
+                HubEvent::Answer { ticket, result } => self.deliver(ticket, result, &mut out),
                 #[cfg(feature = "advanced")]
                 HubEvent::ConsoleResult { ticket, result } => {
                     self.deliver(ticket, result, &mut out);
-                    continue;
                 }
-                ev => ev,
+                ev => {
+                    let to = if self.note_owed(&ev) {
+                        To::Prompt
+                    } else {
+                        To::All
+                    };
+                    self.tell(hub, ev, to, &mut out);
+                }
+            }
+        }
+        out.refused
+    }
+
+    /// Event `ev` to the sessions of `to`.
+    fn tell<T: ZigbeeTransport>(
+        &mut self,
+        hub: &mut Hub<T>,
+        ev: HubEvent,
+        to: To,
+        out: &mut Outlet,
+    ) {
+        {
+            let topic = match &ev {
+                HubEvent::EntityState(_) => Some("entities"),
+                HubEvent::DeviceUpdated(_) => Some("devices"),
+                _ => None,
             };
+            // Nobody to make it for.
+            if topic.is_some_and(|t| !self.heard(t, to)) {
+                self.seq += u64::from(!matches!(to, To::One(_)));
+                return;
+            }
             let (topic, body) = match ev {
                 HubEvent::DeviceAdded(id) => {
-                    let Some(r) = told(hub, &id) else { continue };
+                    let Some(r) = told(hub, &id) else { return };
                     ("devices", json!({"topic": "device_added", "device": r}))
                 }
                 HubEvent::DeviceUpdated(id) => {
-                    let Some(r) = told(hub, &id) else { continue };
+                    let Some(r) = told(hub, &id) else { return };
                     ("devices", json!({"topic": "device_updated", "device": r}))
                 }
                 HubEvent::DeviceRemoved(id) => {
@@ -1394,13 +1533,13 @@ impl ApiServer {
                 ),
                 HubEvent::EntityAdded(uid) => {
                     let Some(r) = told_entity(hub, &uid) else {
-                        continue;
+                        return;
                     };
                     ("entities", json!({"topic": "entity_added", "entity": r}))
                 }
                 HubEvent::EntityUpdated(uid) => {
                     let Some(r) = told_entity(hub, &uid) else {
-                        continue;
+                        return;
                     };
                     ("entities", json!({"topic": "entity_updated", "entity": r}))
                 }
@@ -1444,8 +1583,8 @@ impl ApiServer {
                 }
                 HubEvent::App { topic, body } => (topic, body),
                 HubEvent::AppText { topic, text } => {
-                    self.publish_to(topic, &text, &mut out);
-                    continue;
+                    self.publish_to(topic, &text, to, out);
+                    return;
                 }
                 HubEvent::Gp { kind, mut body } => {
                     if let Some(o) = body.as_object_mut() {
@@ -1455,15 +1594,17 @@ impl ApiServer {
                     }
                     ("gp", body)
                 }
-                HubEvent::CommandResult { .. } | HubEvent::Answer { .. } => continue,
+                HubEvent::CommandResult { .. } | HubEvent::Answer { .. } => return,
                 #[cfg(feature = "advanced")]
-                HubEvent::ConsoleResult { .. } => continue,
+                HubEvent::ConsoleResult { .. } => return,
                 #[cfg(feature = "advanced")]
                 HubEvent::Frame(body) => ("frames", body),
             };
-            self.publish_to(topic, &body.to_string(), &mut out);
+            let text = body.to_string();
+            // Not both while the frames are made.
+            drop(body);
+            self.publish_to(topic, &text, to, out);
         }
-        out.refused
     }
 
     /// The deferred result of a ticket to the request that started it.
@@ -1498,13 +1639,13 @@ impl ApiServer {
             },
             refused: Vec::new(),
         };
-        self.publish_to(topic, body, &mut outlet);
+        self.publish_to(topic, body, To::All, &mut outlet);
         out
     }
 
-    fn publish_to(&mut self, topic: &str, body: &str, out: &mut Outlet) {
+    fn publish_to(&mut self, topic: &str, body: &str, to: To, out: &mut Outlet) {
         self.seq += 1;
-        for (sid, sess) in &self.sessions {
+        for (sid, sess) in self.sessions.iter().filter(|(sid, s)| to.has(**sid, s)) {
             for (sub, topics) in &sess.subs {
                 if topics.contains(topic)
                     && !sess.waiting.contains(sub)
@@ -1521,6 +1662,16 @@ impl ApiServer {
                     out.give(*sid, t);
                 }
             }
+        }
+    }
+}
+
+impl To {
+    fn has(self, sid: SessionId, s: &Session) -> bool {
+        match self {
+            To::All => true,
+            To::Prompt => s.owed.is_none(),
+            To::One(x) => x == sid,
         }
     }
 }

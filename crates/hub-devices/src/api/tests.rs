@@ -297,6 +297,101 @@ fn a_device_removed_while_its_snapshot_is_sent_leaves_valid_json() {
     assert_eq!(devices[0]["id"], ids[0].as_str());
 }
 
+/// A session that is held is told each changed state and record once, as
+/// they are when its turn comes, and nothing of what is gone; everything else
+/// goes to it as it comes, and all events to the others.
+#[test]
+fn a_held_session_is_told_the_outcome() {
+    let (mut hub, mut api, _) = subscribed();
+    let first = *api.sessions.keys().next().unwrap();
+    let (s, _) = api.connect();
+    api.handle_text(&mut hub, s, r#"{"type":"auth","token":"secret"}"#, T0);
+    for id in [1, 2] {
+        let m = json!({"id": id, "type": "subscribe", "topics": ["devices", "entities", "events"]});
+        api.handle_text(&mut hub, s, &m.to_string(), T0);
+    }
+    hub.drain_events();
+    let ids: Vec<String> = hub.devices().map(|d| d.id.clone()).collect();
+    let uids: Vec<String> = hub.devices().map(|d| d.uid(0)).collect();
+    let uid = |d: &str| uids.iter().find(|u| u.starts_with(d)).unwrap().clone();
+    let topics = |f: &[(SessionId, String)], of: SessionId| -> Vec<String> {
+        let own = f.iter().filter(|(x, _)| *x == of);
+        own.map(|(_, f)| {
+            f.parse::<J>().unwrap()["event"]["topic"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect()
+    };
+    let changes = |hub: &mut Hub<MockTransport>, names: &[&str]| {
+        for name in names {
+            for d in &ids {
+                let Some(dev) = hub.devices.get_mut(d) else {
+                    continue;
+                };
+                dev.user_name = Some((*name).into());
+                hub.emit(HubEvent::DeviceUpdated(d.clone()));
+                hub.publish_state(&uid(d));
+            }
+        }
+        hub.emit(HubEvent::EntityEvent {
+            uid: uid(&ids[0]),
+            event_type: "press".into(),
+            attributes: Default::default(),
+            time: 1.0,
+            seen: false,
+        });
+        hub.drain_events()
+    };
+    api.hold(s);
+    assert!(api.is_held(s) && !api.is_held(first));
+    let events = changes(&mut hub, &["one", "two", "three"]);
+    let told = api.pump_events(&mut hub, events);
+    // Both of its subscriptions.
+    assert_eq!(topics(&told, s), ["entity_event", "entity_event"]);
+    let others = topics(&told, first);
+    assert_eq!(others.iter().filter(|t| *t == "device_updated").count(), 6);
+    assert_eq!(others.iter().filter(|t| *t == "entity_state").count(), 6);
+    hub.remove_device(&ids[1], true, T0).unwrap();
+    let events = hub.drain_events();
+    let gone = topics(&api.pump_events(&mut hub, events), s);
+    assert_eq!(gone.last().unwrap(), "device_removed");
+    let mut owed = Vec::new();
+    while let Some(frames) = api.owed(&mut hub, s) {
+        // None for what is gone.
+        assert!(
+            api.is_held(s) && matches!(frames.len(), 0 | 2),
+            "{frames:?}"
+        );
+        owed.extend(frames);
+    }
+    assert!(!api.is_held(s));
+    let owed = parse(&owed);
+    let what: Vec<_> = owed
+        .iter()
+        .map(|f| (f["id"].as_u64(), f["event"]["topic"].as_str().unwrap()))
+        .collect();
+    let (d, e) = ("device_updated", "entity_state");
+    assert_eq!(
+        what,
+        [(Some(1), d), (Some(2), d), (Some(1), e), (Some(2), e)]
+    );
+    assert_eq!(owed[0]["event"]["device"]["name"], "three");
+    assert_eq!(owed[2]["event"]["uid"], uid(&ids[0]).as_str());
+    assert!(owed[2]["event"].get("seen").is_none());
+    // As before.
+    let events = changes(&mut hub, &["four"]);
+    let told = api.pump_events(&mut hub, events);
+    assert!(
+        topics(&told, s)
+            .iter()
+            .filter(|t| *t == "entity_state")
+            .count()
+            >= 2
+    );
+}
+
 /// The keys of a snapshot's `event` object in order, duplicates kept
 /// (`serde_json::Value` keeps only the last of a duplicated key).
 fn event_keys(text: &str) -> Vec<String> {

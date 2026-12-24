@@ -28,6 +28,17 @@ pub trait Platform: Send + Sync {
         J::Object(Default::default())
     }
 
+    /// [`system`](Self::system) member by member: `put` writes each away
+    /// before the next is made. All of them at once took 20 KB on an ESP32,
+    /// so a hub without PSRAM has this one instead.
+    fn system_parts(&self, put: &mut dyn FnMut(&str, J)) {
+        if let J::Object(o) = self.system() {
+            for (k, v) in o {
+                put(&k, v);
+            }
+        }
+    }
+
     /// The 2.4 GHz Wi-Fi channel the hub's own radio uses (1–14): the
     /// energy scan steers the Zigbee channel away from it.
     fn wifi_channel(&self) -> Option<u8> {
