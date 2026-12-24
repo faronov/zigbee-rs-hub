@@ -196,6 +196,10 @@ Both console variants leave mbedTLS's SHA-512 and GCM out of the app
 frames retain SHA-1, SHA-256 and AES-CMAC. Ed25519 uses its own SHA-512
 in Rust, and the updater keeps its separate HTTPS configuration.
 
+As in the other ESP32 and ESP32-S3 images, C's printf and scanf come without floating point
+(16 KB; `firmware/espapp/src/nofloat.rs`): the hub formats and parses its
+numbers in Rust, and no ESP-IDF code in the images prints one.
+
 ## Questions for the first run
 
 - Do the radio's UART, RTS/CTS, reset and bootloader entry work on the

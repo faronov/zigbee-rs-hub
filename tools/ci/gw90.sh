@@ -50,7 +50,7 @@ step_check_size() {
   tools="$(dirname "$nm")"
   elf=target/xtensa-esp32-espidf/release/zrh-gw90
   syms=$("$nm" -C "$elf")
-  for s in mbedtls_ssl_handshake esp_mqtt_client_init esp_psram_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::'; do
+  for s in mbedtls_ssl_handshake _dtoa_r _strtod_l esp_mqtt_client_init esp_psram_init 'hub_ezsp::' 'hub_mqtt::' 'hub_link::' 'hub_ncp::' 'zigbee_zrhp::'; do
     if grep -q "$s" <<<"$syms"; then echo "$s linked into zrh-gw90"; exit 1; fi
   done
   for s in 'hub_znp::' 'CatalogStore::activate' 'WebInstall::begin' 'hub_ota::store::ImageStore'; do
