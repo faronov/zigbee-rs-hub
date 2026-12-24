@@ -2,7 +2,7 @@
 <!-- source: zigate-gateways-flash.md sha256:e3b0c44298fc -->
 
 # Тестовый комплект: хаб на шлюзах с JN5169 (прошивка без резервной копии)
-<!-- source: #test-kit-the-hub-on-jn5169-gateways-flash-without-a-backup sha256:cb07c9088df1 -->
+<!-- source: #test-kit-the-hub-on-jn5169-gateways-flash-without-a-backup sha256:5d8b67068f53 -->
 
 Для тестировщиков с сетью Zigbee, которую **не жалко потерять**: хаб для
 Linux (один статический бинарник armv7 с бэкендом ZiGate), инструмент,
@@ -19,13 +19,15 @@ Xiaomi Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) и Aqara Hub
 > и идите по [zigate-gateways.ru.md](zigate-gateways.ru.md). Шлюз, работавший
 > роутером (Lumi-Router), перестаёт маршрутизировать для своей прежней сети.
 
-> **В хабе — только «Create network».** В этой тестовой сборке никогда не
-> используйте «Back up and reset», запрос ERASE или `network/reset`: их
-> исправлений в ней ещё нет. После прошивки в радио нет сети, и «Create
-> network» — всё, что нужно.
+> **Сеть в хабе.** После прошивки в радио нет сети: Devices › Network ›
+> **Create network**. Чтобы позже заменить сеть: Settings › New network,
+> введите `RESET`, **Back up and reset**, подтвердите (страница сначала
+> сохраняет резервную копию и отправляет токен показанной сети; сеть,
+> изменившаяся тем временем, отклоняется). Если радио хранит сеть, но не
+> запускает её, страница попросит ввести `ERASE`.
 
-**Статус: тестовая сборка, не релиз; ни на одном из шлюзов она не
-запускалась.** Один модуль JN5169 без усилителя работал с образом
+**Статус: хаб из релиза 0.7.5; ни на одном из шлюзов он не
+запускался.** Один модуль JN5169 без усилителя работал с образом
 `JN5169_M00_ETSI` и этим хабом (хаб на macOS): сессия, резервная копия с
 ключами, входы в сеть, опросы, сетевая розетка и спящие пульты, ночной
 прогон. Не проверено: шлюзы с OpenLumi, `jn516x-tool` на настоящем железе
@@ -33,11 +35,11 @@ Xiaomi Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) и Aqara Hub
 (пределы — из таблиц вариантов).
 
 ## Комплект
-<!-- source: #kit sha256:1835245a0415 -->
+<!-- source: #kit sha256:50694adfb24b -->
 
 | Файл | Что |
 |---|---|
-| `zigbee-rs-hub-<версия>-linux-armv7` | хаб: статический (musl), armv7 hard-float, 7,0 МБ |
+| `zigbee-rs-hub-<версия>-linux-armv7` | хаб: официальный бинарник релиза (статический, musl, armv7 hard-float, 7,0 МБ), как он опубликован с подписью |
 | `jn516x-tool-linux-armv7` | прошивает радио (и читает его: `info`); статический, 3,5 МБ; из [hwlab](https://github.com/faronov/hwlab), коммит `b7de0e7` (`cmd/jn516x-tool`), sha256 `3e3443eca40e55fa05d03973225bc27cce83f2ad2f0a8bc7e95c910479e6af2b` |
 | `jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin` | образ для DGNWG05LM (JN5169 без усилителя, +8 дБм, ETSI) |
 | `jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin` | образ для ZHWG11LM (усилитель SKY66112 включён, его пределы) |
@@ -51,6 +53,9 @@ Xiaomi Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) и Aqara Hub
 оставляет усилитель ZHWG11LM выключенным (радио глухое и немое).
 Инструмент отвергает образ не той платы, а каждая команда прошивки сначала
 проверяет плату.
+
+**Время:** около 30 минут на всё; сама прошивка — минута-две (оценка:
+она проверялась только с симулятором загрузчика).
 
 ## Перед началом
 <!-- source: #before-you-start sha256:ccd5f50927bf -->
@@ -187,7 +192,7 @@ EEPROM, пишет образ, заголовок загрузки послед�
 пришлите его вывод.
 
 ## Проверка и запуск хаба
-<!-- source: #probe-then-run-the-hub sha256:5c514472198a -->
+<!-- source: #probe-then-run-the-hub sha256:8e37daf864ca -->
 
 1. **Проверьте** (только чтение):
 
@@ -218,28 +223,24 @@ EEPROM, пишет образ, заголовок загрузки послед�
    ```sh
    cp /tmp/zigbee-rs-hub-*-linux-armv7 /usr/bin/zigbee-rs-hub
    umask 077; mkdir -p /etc/zigbee-rs-hub/data
-   [ -s /etc/zigbee-rs-hub/data/token ] || tr -dc a-f0-9 </dev/urandom | head -c 24 >/etc/zigbee-rs-hub/data/token
+   [ -s /etc/zigbee-rs-hub/data/token ] || tr -dc a-f0-9 </dev/urandom 2>/dev/null | head -c 24 >/etc/zigbee-rs-hub/data/token
    ```
 
-3. **Запустите** на переднем плане (Ctrl-C останавливает):
+3. **Запустите** его один раз на переднем плане (Ctrl-C останавливает):
 
    ```sh
    zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false
    ```
 
-4. **Откройте** `http://ШЛЮЗ:8080/` и введите токен (`cat
+   Откройте `http://ШЛЮЗ:8080/` и введите токен (`cat
    /etc/zigbee-rs-hub/data/token`). Страница доступна из всей локальной
-   сети; каждому запросу нужен токен. Чтобы закрыть её от сети, добавьте
-   `--listen 127.0.0.1` и заходите через `ssh -L 8080:127.0.0.1:8080
-   root@ШЛЮЗ`. Затем: «Create network» (только это, см. начало),
-   Permit join, сопрягите устройство,
-   его страница (опрос, сущности, команды).
+   сети; каждому запросу нужен токен. Затем: Devices › Network › «Create
+   network», Permit join, сопрягите устройство, его страница (опрос,
+   сущности, команды). Остановите хаб клавишами Ctrl-C.
 
-По желанию — **запуск при загрузке** (procd; вывод идёт в системный
-журнал — кольцевой буфер в RAM: `logread -e zigbee-rs-hub`). Он слушает
-только loopback (`--listen 127.0.0.1`: страницу открывайте через `ssh -L`);
-уберите этот параметр, только если страница должна быть доступна из
-локальной сети (с токеном):
+4. **Запуск при загрузке** (procd). Хаб слушает локальную сеть, как при
+   запуске выше, с токеном; его вывод идёт в системный журнал — кольцевой
+   буфер в RAM (`logread -e zigbee-rs-hub`):
 
 ```sh
 cat > /etc/init.d/zigbee-rs-hub <<'EOF'
@@ -248,7 +249,7 @@ START=99
 USE_PROCD=1
 start_service() {
 	procd_open_instance
-	procd_set_param command /usr/bin/zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false --listen 127.0.0.1
+	procd_set_param command /usr/bin/zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false
 	procd_set_param respawn 3600 5 0
 	procd_set_param stdout 1
 	procd_set_param stderr 1
@@ -257,11 +258,30 @@ start_service() {
 EOF
 chmod +x /etc/init.d/zigbee-rs-hub
 /etc/init.d/zigbee-rs-hub enable && /etc/init.d/zigbee-rs-hub start
-echo /etc/zigbee-rs-hub/ >> /etc/sysupgrade.conf   # sysupgrade сохранит данные
+grep -qx /etc/zigbee-rs-hub/ /etc/sysupgrade.conf || echo /etc/zigbee-rs-hub/ >> /etc/sysupgrade.conf
 ```
 
-Самообновление хаба не включайте (по умолчанию выключено): релиз заменил
-бы тестовую сборку сборкой без бэкенда ZiGate.
+Хаб запускается при каждой загрузке и снова после сбоя; последняя
+строка сохраняет данные при sysupgrade. Чтобы закрыть страницу от
+локальной сети, добавьте в командную строку `--listen 127.0.0.1` и
+открывайте её через `ssh -L 8080:127.0.0.1:8080 root@ШЛЮЗ`.
+
+5. **Home Assistant** (по желанию): установите интеграцию *zigbee-rs hub*
+   (HACS, свой репозиторий `https://github.com/faronov/ha-zigbee-rs-hub`),
+   затем Settings › Devices & services › Add integration › zigbee-rs hub:
+   адрес шлюза, порт `8080` и токен.
+
+**Обновления.** Хаб в этом комплекте — официальный бинарник релиза 0.7.5
+для armv7; в нём есть бэкенд ZiGate, как и в следующих релизах.
+Самообновление (Settings › Firmware) по умолчанию выключено: чтобы
+включить его, добавьте в командную строку `--self-update true`. Хаб
+скачивает подписанный релиз; если в overlay нет места для двух
+бинарников, новый ждёт в `/tmp` и заменяет `/usr/bin/zigbee-rs-hub` при
+перезапуске (сбой питания во время этого копирования, около секунды,
+оставляет без бинарника: держите файл релиза под рукой). Вручную:
+`/etc/init.d/zigbee-rs-hub stop`, скопируйте поверх
+`/usr/bin/zigbee-rs-hub` файл `zigbee-rs-hub-<версия>-linux-armv7` нового
+релиза (проверенный по его `SHA256SUMS`), `/etc/init.d/zigbee-rs-hub start`.
 
 ## Что прислать
 <!-- source: #what-to-send-back sha256:a2159762b8cf -->
@@ -280,15 +300,30 @@ echo /etc/zigbee-rs-hub/ >> /etc/sysupgrade.conf   # sysupgrade сохранит
   ведёт себя не так, — Report device support на его странице.
 
 ## Как выйти из теста
-<!-- source: #leaving-the-test sha256:bb22d02836c0 -->
+<!-- source: #leaving-the-test sha256:da53e1b31cff -->
 
-Пути назад к старой прошивке радио нет (копии нет). Чтобы выйти,
-остановите хаб (Ctrl-C или `/etc/init.d/zigbee-rs-hub stop` и `disable`).
-Публичные образы радио есть вне этого руководства, их прошивают
-собственными средствами OpenLumi: DGNWG05LM — прошивка ZiGate 3.24 от
-OpenLumi или Lumi-Router; ZHWG11LM — только Lumi-Router (он настраивает
-свой SKY66112), никогда не ZiGate 3.24, в которой нет настроек для этого
-усилителя. Затем верните записанные службы:
+Пути назад к самой старой прошивке радио нет (копии нет). Чтобы выйти,
+остановите хаб и отключите его запуск:
+
+```sh
+/etc/init.d/zigbee-rs-hub stop; /etc/init.d/zigbee-rs-hub disable
+```
+
+**Назад к прошивке ZiGate от OpenLumi** (только DGNWG05LM), собственными
+средствами OpenLumi, как на её странице про Zigbee2MQTT
+([openlumi.github.io](https://openlumi.github.io/zigbee2mqtt.html)): её
+образ ZiGate 3.24 (перед прошивкой проверяется по SHA-256), затем
+стирание его постоянных данных (сеть этого теста пропадает; Zigbee2MQTT
+создаст новую):
+
+```sh
+wget https://github.com/openlumi/ZiGate/releases/download/20260908-0737--4764/ZigbeeNodeControlBridge_JN5169_COORDINATOR_115200.bin -O /tmp/zigate.bin
+echo "f27441dcb06a1915444c02a4125c504b076475b9dc13abad8608f7ab2f890ceb  /tmp/zigate.bin" | sha256sum -c - && jnflash /tmp/zigate.bin && jntool erase_pdm
+```
+
+**ZHWG11LM** берёт только Lumi-Router (он настраивает свой SKY66112; см.
+страницы OpenLumi), никогда не образ ZiGate, в котором нет настроек для
+этого усилителя. Затем верните записанные службы:
 
 ```sh
 grep -qx '# complete' /root/zrh-services && while read s r e; do [ "$s" = "#" ] && continue; if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
