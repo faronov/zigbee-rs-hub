@@ -173,10 +173,15 @@ images (*Images …*), on GitHub's runners:
    complete, of this commit and with the SHA-256 recorded where it was
    built; then `tools/release-images.py` packages them, as before.
 4. *Release set* checks that these files and the Linux binaries are the ones
-   their jobs recorded, and puts them into one manifest.
-
-Signing and publishing did not change
-([release-signing.md](release-signing.md#the-protected-signing-step)).
+   their jobs recorded, and puts them into one manifest. The SHA-256 of the
+   final `SHA256SUMS` is its output.
+5. *Sign*, the container image's push and *Publish* compare the set they
+   downloaded with that value (`tools/check-release-set.sh`) and stop when it
+   is missing or differs: *Sign* before the step that has the release key
+   ([release-signing.md](release-signing.md#the-protected-signing-step)), the
+   other two before the signature's files join the set. A dry run, which has
+   none of these jobs, tries the check with the right, an empty and a wrong
+   value.
 
 The split changes no file: built with 0.7.5's commit and times, the jobs
 gave the published release's 94 images, binaries and other build products

@@ -2,8 +2,11 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -149,6 +152,59 @@ class Handover(unittest.TestCase):
     def test_an_elf_without_the_s32c1i_check_fails(self):
         self.reindex("pr2", lambda d: d.update(s32c1i={}))
         self.fails("target-pr2/.*: no S32C1I check")
+
+
+@unittest.skipUnless(shutil.which("sha256sum"), "sha256sum (coreutils)")
+class ReleaseSet(unittest.TestCase):
+    """tools/check-release-set.sh: `sign`, `docker-push` and `publish` take only the set `assemble` made."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name) / "dist"
+        self.dir.mkdir()
+        (self.dir / "a.bin").write_text("a")
+        (self.dir / "release-manifest.json").write_text("{}")
+        self.sums = self.list_files()
+
+    def list_files(self) -> str:
+        sums = self.dir / "SHA256SUMS"
+        sums.write_text("".join(f"{ri.sha256(p)}  {p.name}\n" for p in sorted(self.dir.iterdir()) if p != sums))
+        return ri.sha256(sums)
+
+    def check(self, sums: str | None):
+        env = {k: v for k, v in os.environ.items() if k != "SUMS"} | ({} if sums is None else {"SUMS": sums})
+        return subprocess.run([ROOT / "tools/check-release-set.sh", "dist"], cwd=self.dir.parent, env=env,
+                              capture_output=True, text=True)
+
+    def test_the_recorded_set_passes(self):
+        run = self.check(self.sums)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_no_or_another_value_fails(self):
+        for sums in (None, "", "0" * 64, self.sums[:-1], self.sums + "\n" + self.sums):
+            self.assertNotEqual(self.check(sums).returncode, 0, sums)
+
+    def test_a_set_that_only_agrees_with_itself_fails(self):
+        (self.dir / "a.bin").write_text("b")
+        self.assertIn("a file differs", self.check(self.sums).stderr)
+        self.list_files()
+        self.assertIn("SHA256SUMS differs", self.check(self.sums).stderr)
+
+    def test_an_unlisted_file_fails(self):
+        (self.dir / "image-signatures.json").write_text("{}")
+        self.assertIn("other files", self.check(self.sums).stderr)
+
+    def test_the_protected_jobs_check_first(self):
+        check = ("              env:\n                  SUMS: ${{ needs.assemble.outputs.sums }}\n"
+                 "              run: tools/check-release-set.sh dist\n")
+        for name, before in (("sign", "secrets.RELEASE_MANIFEST_SIGNING_KEY"),
+                             ("docker-push", "name: hub-release-signature"), ("publish", "name: hub-release-signature")):
+            text = job(name)
+            self.assertEqual(text.count(check), 1, name)
+            self.assertLess(text.index("name: hub-release-set"), text.index(check), name)
+            self.assertLess(text.index(check), text.index(before), name)
+            self.assertRegex(text, r"needs: \[[^]]*\bassemble\b", name)
 
 
 if __name__ == "__main__":

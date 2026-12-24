@@ -692,6 +692,10 @@ jobs:
             - uses: actions/download-artifact@v4
               with:
                   name: hub-release-set
+            - name: The set `assemble` made, before the signature's files join it
+              env:
+                  SUMS: ${{ needs.assemble.outputs.sums }}
+              run: tools/check-release-set.sh dist
             - uses: actions/download-artifact@v4
               if: needs.build.outputs.channel != 'dev'
               with:
@@ -776,6 +780,10 @@ jobs:
         needs: [build, linux, linux-mips]
         if: ${{ !cancelled() && needs.build.result == 'success' && needs.linux.result == 'success' }}
         runs-on: ubuntu-latest
+        # The SHA-256 of the final dist/SHA256SUMS: `sign`, `docker-push` and `publish` compare the set they
+        # downloaded with it (tools/check-release-set.sh).
+        outputs:
+            sums: ${{ steps.sums.outputs.sums }}
         steps:
             - uses: actions/checkout@v4
             - uses: actions/download-artifact@v4
@@ -795,16 +803,11 @@ jobs:
                   MIPS: ${{ toJSON(needs.linux-mips.outputs) }}
               run: |
                   set -euo pipefail
-                  sum() { sha256sum "$1" | cut -d' ' -f1; }
-                  [ -n "$SUMS" ] && [ "$(sum dist/SHA256SUMS)" = "$SUMS" ] \
-                    || { echo "::error::dist/SHA256SUMS is not the one the build job recorded"; exit 1; }
-                  (cd dist && sha256sum -c --quiet SHA256SUMS)
-                  diff <(cut -c67- dist/SHA256SUMS | sort) <(ls dist | grep -vx SHA256SUMS | sort) \
-                    || { echo "::error::dist/ has other files than its list"; exit 1; }
+                  tools/check-release-set.sh dist
                   for arch in x86_64 aarch64 armv7; do test -f "linux/zigbee-rs-hub-$arch"; done
                   for f in linux/*; do
                     want=$(jq -rn --argjson a "$LINUX" --argjson b "$MIPS" --arg k "${f#linux/zigbee-rs-hub-}" '($a + $b)[$k] // empty')
-                    [ -n "$want" ] && [ "$(sum "$f")" = "$want" ] \
+                    [ -n "$want" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ] \
                       || { echo "::error::$f is not the binary its build job recorded"; exit 1; }
                     echo "$want  $f"
                   done
@@ -819,6 +822,23 @@ jobs:
                   done
                   python3 tools/release-images.py --add-linux linux --version "$VERSION" --out dist
                   (cd dist && sha256sum -c SHA256SUMS)
+            - name: The SHA-256 of the release set's list
+              id: sums
+              run: echo "sums=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
+            # A dry run runs no `sign`, `docker-push` or `publish`: their check of the set, with the value they
+            # get, without one and with a wrong one.
+            - name: Rehearsal of the protected jobs' check of the set (dry run)
+              if: needs.build.outputs.dry_run == 'true'
+              env:
+                  SUMS: ${{ steps.sums.outputs.sums }}
+              run: |
+                  set -euo pipefail
+                  tools/check-release-set.sh dist
+                  for wrong in "" "$(printf 0%.0s {1..64})"; do
+                    if SUMS="$wrong" tools/check-release-set.sh dist; then
+                      echo "::error::tools/check-release-set.sh accepts '$wrong'"; exit 1
+                    fi
+                  done
             - name: Signing rehearsal (dry run, throwaway key)
               if: needs.build.outputs.dry_run == 'true'
               run: |
@@ -877,6 +897,10 @@ jobs:
             - uses: actions/download-artifact@v4
               with:
                   name: hub-release-set
+            - name: The set `assemble` made, before anything is signed
+              env:
+                  SUMS: ${{ needs.assemble.outputs.sums }}
+              run: tools/check-release-set.sh dist
             - name: The release set is this tag's, not yet signed
               run: |
                   set -euo pipefail
@@ -938,6 +962,10 @@ jobs:
             - uses: actions/download-artifact@v4
               with:
                   name: hub-release-set
+            - name: The set `assemble` made, before the signature's files join it
+              env:
+                  SUMS: ${{ needs.assemble.outputs.sums }}
+              run: tools/check-release-set.sh dist
             - uses: actions/download-artifact@v4
               if: needs.build.outputs.channel != 'dev'
               with:

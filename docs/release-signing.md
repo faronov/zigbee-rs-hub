@@ -152,7 +152,8 @@ Both release workflows have the same shape:
    for a **required reviewer**, it is limited to the release tags
    (deployment policy `hub-v*` / `ncp-v*`), and only it can read the
    environment secrets. It checks out the tagged commit, refuses a set that
-   is not this tag's and commit's or is already signed, refuses to run if
+   is not this tag's and commit's, is already signed or (the hub) is not the
+   one **assemble** recorded the SHA-256 of, refuses to run if
    the environment has no required reviewer (GitHub would create a missing
    environment unprotected), signs (NCP: the `FW_*` files first, then the
    manifest), and **verifies the result with the committed public keys**:

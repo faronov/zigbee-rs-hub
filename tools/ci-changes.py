@@ -188,6 +188,7 @@ RELEASE_INPUTS = (
     ".github/workflows/hub-release.yml",
     "boards/**",
     "keys/**",
+    "tools/check-release-set.sh",
     "tools/release-group.sh",
     "tools/release-images.py",
     "tools/release-inputs.py",
