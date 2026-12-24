@@ -147,8 +147,12 @@ pub struct Bridge {
     dirty: Vec<String>,
     info_dirty: bool,
     devices_due: Option<u64>,
-    /// Discovery config topics published per device.
+    /// Discovery config topics published per device; kept while the broker
+    /// is away, so what is gone by then can be cleared.
     configs: Vec<(String, Vec<String>)>,
+    /// Retained topics nobody publishes any more since the broker is away:
+    /// cleared before anything else once it is back.
+    gone: Vec<String>,
     now_ms: u64,
     next_network_poll: u64,
     /// Counters.
@@ -185,6 +189,7 @@ impl Bridge {
             info_dirty: false,
             devices_due: None,
             configs: Vec::new(),
+            gone: Vec::new(),
             now_ms: 0,
             next_network_poll: 0,
             stats: Stats::default(),
@@ -536,10 +541,8 @@ impl Bridge {
         for (id, old, new) in self.names.assign(&self.m.devices) {
             if let Some(o) = &old {
                 // Zigbee2MQTT clears the retained topics of the old name.
-                if self.born {
-                    self.enqueue(Msg::clear(self.t(o)), true);
-                    self.enqueue(Msg::clear(self.t(&format!("{o}/availability"))), true);
-                }
+                self.clear(self.t(o));
+                self.clear(self.t(&format!("{o}/availability")));
             }
             if new.is_some() && self.born && self.m.devices.contains_key(&id) {
                 self.jobs.push_back(Job::Availability(id.clone()));
@@ -581,16 +584,15 @@ impl Bridge {
             return;
         };
         let ieee = self.m.devices.get(id).map(|d| d.ieee_address());
+        self.note_configs(id);
+        let i = self.configs.iter().position(|(d, _)| d == id);
+        let mut topics = i.map(|i| self.configs.swap_remove(i).1).unwrap_or_default();
+        topics.push(self.t(&friendly));
+        topics.push(self.t(&format!("{friendly}/availability")));
+        for t in topics {
+            self.clear(t);
+        }
         if self.born {
-            let i = self.configs.iter().position(|(d, _)| d == id);
-            for t in i.map(|i| self.configs.swap_remove(i).1).unwrap_or_default() {
-                self.enqueue(Msg::clear(t), true);
-            }
-            self.enqueue(Msg::clear(self.t(&friendly)), true);
-            self.enqueue(
-                Msg::clear(self.t(&format!("{friendly}/availability"))),
-                true,
-            );
             self.bridge_event(
                 "device_leave",
                 Obj::new()
@@ -708,10 +710,11 @@ impl Bridge {
             }
             "entity_removed" => {
                 if let Some(uid) = ev["uid"].as_str()
-                    && let Some(e) = self.m.entities.remove(uid)
+                    && let Some(dev) = self.m.entities.get(uid).map(|e| e.device().to_string())
                 {
+                    self.note_configs(&dev);
+                    self.m.entities.remove(uid);
                     self.devices_dirty();
-                    let dev = e.device().to_string();
                     self.discovery_job(&dev);
                     self.mark_dirty(dev);
                 }
@@ -803,7 +806,12 @@ impl Bridge {
     pub fn on_connected(&mut self) {
         self.connected = true;
         self.born = false;
-        self.queue.clear();
+        // Not sent before the connection broke.
+        let unsent = self
+            .queue
+            .drain(..)
+            .filter(|m| m.retain && m.payload.is_empty());
+        self.gone.extend(unsent.map(|m| m.topic));
         self.queued = 0;
         self.jobs.clear();
     }
@@ -820,7 +828,6 @@ impl Bridge {
         self.queued = 0;
         self.jobs.clear();
         self.dirty.clear();
-        self.configs.clear();
         self.enqueue(
             Msg::json(
                 self.t("bridge/state"),
@@ -844,6 +851,15 @@ impl Bridge {
 
     /// Adds a message to the bounded queue; `essential` ones (responses,
     /// events, clears) go in even when it is full, others are dropped.
+    /// Clears a retained topic, now or once the broker is back.
+    fn clear(&mut self, topic: String) {
+        if self.born {
+            self.enqueue(Msg::clear(topic), true);
+        } else {
+            self.gone.push(topic);
+        }
+    }
+
     fn enqueue(&mut self, m: Msg, essential: bool) {
         let n = m.size();
         if !essential && self.queued + n > self.limits.queue_bytes {
@@ -1193,6 +1209,9 @@ impl Bridge {
         if !self.born {
             self.birth();
         }
+        if let Some(t) = self.gone.pop() {
+            return Some(Msg::clear(t));
+        }
         if let Some(m) = self.queue.pop_front() {
             self.queued -= m.size();
             return Some(m);
@@ -1304,24 +1323,8 @@ impl Bridge {
                 None
             }
             Job::Discovery(id) => {
-                let coord = format!(
-                    "0x{}",
-                    self.coordinator.as_deref().unwrap_or("0000000000000000")
-                );
-                let d = self.m.devices.get(&id)?;
                 let friendly = self.names.get(&id)?.to_string();
-                let l = Layout::of(&self.m, d);
-                let ctx = discovery::Ctx {
-                    base: &self.cfg.base_topic,
-                    prefix: &self.cfg.discovery_prefix,
-                    coordinator: &coord,
-                    version: &self.version,
-                };
-                let cfgs = if d.disabled {
-                    Vec::new()
-                } else {
-                    discovery::device_configs(&ctx, &l, &friendly)
-                };
+                let cfgs = self.device_configs(&id, &friendly)?;
                 let topics: Vec<String> = cfgs.iter().map(|(t, _)| t.clone()).collect();
                 let old = match self.configs.iter_mut().find(|(d, _)| *d == id) {
                     Some((_, t)) => std::mem::replace(t, topics.clone()),
@@ -1339,6 +1342,41 @@ impl Bridge {
                 None
             }
         }
+    }
+
+    /// Before something of device `id` goes: the hub may have published its
+    /// configs before a restart, the broker still has them.
+    fn note_configs(&mut self, id: &str) {
+        if !self.cfg.discovery || self.configs.iter().any(|(d, _)| d == id) {
+            return;
+        }
+        let Some(friendly) = self.names.get(id).map(str::to_string) else {
+            return;
+        };
+        let cfgs = self.device_configs(id, &friendly).unwrap_or_default();
+        self.configs
+            .push((id.to_string(), cfgs.into_iter().map(|(t, _)| t).collect()));
+    }
+
+    /// Device `id`'s discovery configs: topics and payloads.
+    fn device_configs(&self, id: &str, friendly: &str) -> Option<Vec<(String, J)>> {
+        let coord = format!(
+            "0x{}",
+            self.coordinator.as_deref().unwrap_or("0000000000000000")
+        );
+        let d = self.m.devices.get(id)?;
+        let l = Layout::of(&self.m, d);
+        let ctx = discovery::Ctx {
+            base: &self.cfg.base_topic,
+            prefix: &self.cfg.discovery_prefix,
+            coordinator: &coord,
+            version: &self.version,
+        };
+        Some(if d.disabled {
+            Vec::new()
+        } else {
+            discovery::device_configs(&ctx, &l, friendly)
+        })
     }
 
     fn bridge_info(&self) -> J {
