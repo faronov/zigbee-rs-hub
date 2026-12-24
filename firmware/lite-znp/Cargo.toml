@@ -17,7 +17,7 @@ test = false
 # Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
 esp-idf-svc = "=0.54.2"
 hub-core = { workspace = true }
-zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp"] }
+zrh-gateway = { path = "../gateway", default-features = false, features = ["iram-heap", "lite-znp"] }
 
 [features]
 # Measurement only (docs/lite-edition.md, "Memory"): the image on the
@@ -30,5 +30,9 @@ embuild = "0.33"
 
 [package.metadata.esp-idf-sys]
 # zrh-lite's settings (the gateway's, the no-PSRAM profile's, the lite
-# edition's), then this image's name.
-esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/lite-znp/sdkconfig.defaults", "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"]
+# edition's), then this image's name and the IRAM heap.
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/lite-znp/sdkconfig.defaults", "firmware/gateway/sdkconfig.iram-heap", "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"]
+
+[[package.metadata.esp-idf-sys.extra_components]]
+# iram_heap: atomics, memcmp and memmove for the IRAM heap (docs/iram-heap.md).
+component_dirs = ["../components/iram_heap"]

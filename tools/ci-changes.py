@@ -156,9 +156,9 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     # The Wi-Fi driver's timer guard: linked into every image (firmware/espapp's and firmware/gateway's
     # extra component; zrh-s31hub through S31_INPUTS), its check run by every image job's stack step.
     (("firmware/components/wifi_timer_guard/**", "tools/check-wifi-timer-guard.py"), frozenset(IMAGES)),
-    # The ESP32's IRAM as a second heap (zrh-gw03) and its scan; the scan's positive control.
-    (("firmware/components/iram_heap/**", "firmware/gateway/sdkconfig.iram-heap", "tools/check-iram-heap.py", "tools/iram-heap-c.txt"),
-     frozenset({"gw03"})),
+    # The ESP32's IRAM as a second heap and its scan: the images that have it.
+    (("firmware/components/iram_heap/**", "firmware/gateway/sdkconfig.iram-heap", "tools/check-iram-heap.py", "tools/check-iram-heap-image.sh",
+      "tools/iram-heap-c.txt"), frozenset({"gw03", "lite"})),
     # The CH390 driver: zrh-mp10's, and a dependency of every S3 updater (firmware/safeboot's S3 builds: the
     # Thread BR board's, the ZBBridge-PR2's, the S3-MG21's, the Dongle-MP10's).
     (("firmware/ch390/**", "firmware/components/**"), frozenset({"tbr", "pr2", "s3mg21", "mp10"})),

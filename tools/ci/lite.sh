@@ -8,15 +8,13 @@
 # zigbee-rs NCP on the radio), zrh-lite-znp with the ZNP backend (TI's
 # Z-Stack on the radio).
 step_build_lite() {
-  cd firmware/lite
-  ../../tools/ci-retry-download.sh cargo build --release
-  ../../tools/save-sdkconfig.sh target zrh-lite zrh-lite
+  (cd firmware/lite && ../../tools/ci-retry-download.sh cargo build --release && ../../tools/save-sdkconfig.sh target zrh-lite zrh-lite)
+  ESP_TOOLCHAIN="$ESP_TOOLCHAIN" tools/check-iram-heap-image.sh lite
 }
 
 step_build_lite_znp() {
-  cd firmware/lite-znp
-  ../../tools/ci-retry-download.sh cargo build --release
-  ../../tools/save-sdkconfig.sh target zrh-lite-znp zrh-lite-znp
+  (cd firmware/lite-znp && ../../tools/ci-retry-download.sh cargo build --release && ../../tools/save-sdkconfig.sh target zrh-lite-znp zrh-lite-znp)
+  ESP_TOOLCHAIN="$ESP_TOOLCHAIN" tools/check-iram-heap-image.sh lite-znp
 }
 
 step_stacks() {
@@ -62,6 +60,8 @@ step_check_size() {
   # The ESP-IDF configuration both were built with.
   cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
   if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in the lite images"; exit 1; fi
+  # One core, no RTC memory among the DRAM (docs/iram-heap.md), and the lite settings.
+  python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_lite_sdkconfig(open(sys.argv[1]).read())' "$cfg"
   grep -qx 'CONFIG_MBEDTLS_TLS_DISABLED=y' "$cfg"
   grep -qx 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"' "$cfg"
   grep -qx 'CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y' "$cfg"
@@ -114,9 +114,8 @@ step_release_images() {
 # zrh-lite-znp on the LilyGO T-Internet-POE's profile, after the lite release dry run: its build
 # reuses the lite ESP-IDF build directory, whose sdkconfig then names zrh-tipoe.
 step_build_tipoe() {
-  cd firmware/tipoe
-  ../../tools/ci-retry-download.sh cargo build --release
-  ../../tools/save-sdkconfig.sh target zrh-tipoe zrh-tipoe
+  (cd firmware/tipoe && ../../tools/ci-retry-download.sh cargo build --release && ../../tools/save-sdkconfig.sh target zrh-tipoe zrh-tipoe)
+  ESP_TOOLCHAIN="$ESP_TOOLCHAIN" tools/check-iram-heap-image.sh tipoe
 }
 
 # Its stacks, the lite checks (no PSRAM, no TLS, no EZSP, MQTT, remote radio or ZRHP host; the ZNP
@@ -138,6 +137,8 @@ step_check_size_tipoe() {
   cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
   grep -q '^CONFIG_APP_PROJECT_VER="zrh-tipoe-' "$cfg"
   if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in zrh-tipoe"; exit 1; fi
+  # One core, no RTC memory among the DRAM (docs/iram-heap.md), and the lite settings.
+  python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_lite_sdkconfig(open(sys.argv[1]).read())' "$cfg"
   grep -qx 'CONFIG_MBEDTLS_TLS_DISABLED=y' "$cfg"
   grep -qx 'CONFIG_ESPTOOLPY_FLASHSIZE="4MB"' "$cfg"
   grep -qx 'CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y' "$cfg"
