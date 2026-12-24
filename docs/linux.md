@@ -219,6 +219,8 @@ start_service() {
     procd_set_param command /usr/bin/zigbee-rs-hub --config /etc/zigbee-rs-hub/config.toml --data-dir /etc/zigbee-rs-hub/data
     # Started again when it exits (a lost radio, a failed restart).
     procd_set_param respawn 3600 5 0
+    # Time to save the data at a stop (procd's default is 5 s).
+    procd_set_param term_timeout 75
     procd_set_param stderr 1
     procd_close_instance
 }
@@ -253,6 +255,11 @@ matches Debian, Ubuntu and Raspberry Pi OS only). A new named volume takes
 the image's `/data` (owner 1000, mode 0700); a bind mount (`-v
 /srv/zigbee-rs-hub:/data`) needs `chown 1000:1000` first. Choose the user
 before the first start: files a root container wrote are root's.
+
+**Stopping:** at a stop the hub saves its data, which takes a moment on a
+slow disk or SD card; it waits up to 60 s for that. Docker kills a container
+after 10 s: give it more with `--stop-timeout 75` at `docker run`
+(`stop_grace_period: 75s` in Compose).
 
 **An adapter unplugged:** the hub opens the device again when it is back;
 the container's device node may be stale after a replug (another device
@@ -557,6 +564,10 @@ space_reserve_kib = 1024         # what stays free on the overlay
 - **Signals:** SIGTERM and SIGINT stop the daemon after the registry is
   saved and the radio session closed; SIGHUP restarts it in place (the
   configuration is read again), as `hub/reboot` (the web UI's Restart) does.
+  It waits up to 60 s for the data to be saved, and logs an error when it
+  stops without that. The service manager must not kill it earlier:
+  systemd's default (90 s) is enough, Docker's (10 s) and procd's (5 s) are
+  not ([Docker](#docker), [OpenWrt](#openwrt-mips-mipsel)).
 - **Logs:** stderr; under systemd with journald priorities, else with UTC
   times. `hub/logs` (the web UI's log) has the last 64 KiB, but not a
   generated API token: that is printed on stderr only.

@@ -192,7 +192,7 @@ EEPROM, пишет образ, заголовок загрузки послед�
 пришлите его вывод.
 
 ## Проверка и запуск хаба
-<!-- source: #probe-then-run-the-hub sha256:8e37daf864ca -->
+<!-- source: #probe-then-run-the-hub sha256:80bb99bd0a33 -->
 
 1. **Проверьте** (только чтение):
 
@@ -251,6 +251,8 @@ start_service() {
 	procd_open_instance
 	procd_set_param command /usr/bin/zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false
 	procd_set_param respawn 3600 5 0
+	# Time to save the data at a stop (procd's default is 5 s).
+	procd_set_param term_timeout 75
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance

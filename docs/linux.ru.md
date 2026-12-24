@@ -196,7 +196,7 @@ ModemManager`) или исключите адаптер (`ENV{ID_MM_DEVICE_IGNOR
 правиле udev).
 
 ### OpenWrt (mips, mipsel)
-<!-- source: #openwrt-mips-mipsel sha256:e891ce0fb68c -->
+<!-- source: #openwrt-mips-mipsel sha256:392078336adc -->
 
 Цели MIPS в Rust — tier 3 (нет готовой стандартной библиотеки): релиз
 собирает их по возможности (неудачная сборка лишь выкидывает их из этого
@@ -227,13 +227,15 @@ start_service() {
     procd_set_param command /usr/bin/zigbee-rs-hub --config /etc/zigbee-rs-hub/config.toml --data-dir /etc/zigbee-rs-hub/data
     # Started again when it exits (a lost radio, a failed restart).
     procd_set_param respawn 3600 5 0
+    # Time to save the data at a stop (procd's default is 5 s).
+    procd_set_param term_timeout 75
     procd_set_param stderr 1
     procd_close_instance
 }
 ```
 
 ## Docker
-<!-- source: #docker sha256:15a7eb521bdb -->
+<!-- source: #docker sha256:f19fe165b3d3 -->
 
 ```sh
 radio=/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_…
@@ -262,6 +264,11 @@ OS). Новый именованный том получает `/data` обра�
 0700); bind mount (`-v /srv/zigbee-rs-hub:/data`) сначала требует `chown
 1000:1000`. Выберите пользователя до первого запуска: файлы, записанные
 контейнером от root, принадлежат root.
+
+**Остановка:** при остановке хаб сохраняет свои данные; на медленном диске или
+SD-карте это занимает время, и хаб ждёт до 60 с. Docker убивает контейнер
+через 10 с: дайте ему больше параметром `--stop-timeout 75` у `docker run`
+(`stop_grace_period: 75s` в Compose).
 
 **Адаптер отключён:** хаб снова открывает устройство, когда оно вернётся;
 узел устройства в контейнере после повторного подключения может устареть
@@ -575,11 +582,15 @@ space_reserve_kib = 1024         # what stays free on the overlay
   устанавливается при перезапуске.
 
 ## Поведение
-<!-- source: #behaviour sha256:c3e53af7e1f2 -->
+<!-- source: #behaviour sha256:47d6c973f2f6 -->
 
 - **Сигналы:** SIGTERM и SIGINT останавливают демон после сохранения реестра
   и закрытия сессии радио; SIGHUP перезапускает его на месте (конфигурация
   читается заново), как `hub/reboot` (кнопка **Restart** в веб-интерфейсе).
+  Сохранения данных он ждёт до 60 с и пишет в лог ошибку, если остановился
+  без этого. Менеджер служб не должен убивать его раньше: стандартных 90 с
+  systemd хватает, 10 с Docker и 5 с procd — нет ([Docker](#docker),
+  [OpenWrt](#openwrt-mips-mipsel)).
 - **Логи:** stderr; под systemd — с приоритетами journald, иначе со временем
   UTC. `hub/logs` (лог в веб-интерфейсе) содержит последние 64 KiB, но не
   сгенерированный API-токен: он печатается только в stderr.

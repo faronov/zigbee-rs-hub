@@ -49,6 +49,9 @@ use crate::platform::{Control, Linux};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The catalog store (as `hubdata`'s catalog area).
 const CATALOG_BYTES: u32 = 1 << 20;
+/// How long a stop waits for the hub's data to be saved: below systemd's
+/// 90 s (`DefaultTimeoutStopSec`), after which it kills the daemon.
+const SAVE_LIMIT: Duration = Duration::from_secs(60);
 
 /// The thread that waits for the signals (its `pthread_t`; 0 before it
 /// runs). It never ends.
@@ -169,6 +172,30 @@ fn token(
         file.display()
     );
     Ok((t, Some(file)))
+}
+
+/// Stops the app once its data are saved; whether they are within `limit`.
+/// On a slow disk that takes a while, and the process's end would cut it
+/// off.
+fn stop_app(app: &App, limit: Duration) -> bool {
+    let start = Instant::now();
+    if app.shutdown_within(limit.min(Duration::from_secs(5))) {
+        return true;
+    }
+    log::warn!(
+        "the hub's data are still being saved (a slow disk?): waiting up to {} s",
+        limit.as_secs()
+    );
+    let saved = app.shutdown_within(limit.saturating_sub(start.elapsed()));
+    if saved {
+        log::info!("saved after {} s", start.elapsed().as_secs());
+    } else {
+        log::error!(
+            "the hub's data were not saved within {} s: stopping anyway, the last changes may be lost",
+            limit.as_secs()
+        );
+    }
+    saved
 }
 
 /// Runs the hub until a signal or `hub/reboot`; whether to restart.
@@ -471,11 +498,10 @@ fn run(cfg: &Config, signals: libc::sigset_t) -> Result<bool, String> {
             Ok(Ok(())) => {}
         }
     }
-    mqtt.stop();
     let st = app.status();
-    if !app.shutdown() {
-        log::warn!("the application did not stop within 5 s");
-    }
+    // Before what waits for others: a broker that hangs does not cost data.
+    stop_app(&app, SAVE_LIMIT);
+    mqtt.stop();
     if let Some(hub) = &started.zrhp {
         hub.shutdown();
         let _ = hub.client().wait_state(Duration::from_secs(2), |s| {
@@ -713,5 +739,82 @@ fn main() -> ExitCode {
             log::error!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(all(test, feature = "sim"))]
+mod tests {
+    use super::*;
+    use hub_app::{Backend, SessionSink};
+    use hub_store::{Flash, MemFlash, kv};
+    use std::io;
+    use std::sync::atomic::AtomicU64;
+
+    /// A disk whose next write takes `delay` ms once that is set.
+    #[derive(Clone)]
+    struct SlowDisk {
+        flash: Arc<Mutex<MemFlash>>,
+        delay: Arc<AtomicU64>,
+    }
+
+    impl Flash for SlowDisk {
+        fn sector_size(&self) -> u32 {
+            self.flash.lock().unwrap().sector_size()
+        }
+        fn sectors(&self) -> u32 {
+            self.flash.lock().unwrap().sectors()
+        }
+        fn read(&mut self, offset: u32, buf: &mut [u8]) -> io::Result<()> {
+            self.flash.lock().unwrap().read(offset, buf)
+        }
+        fn write(&mut self, offset: u32, data: &[u8]) -> io::Result<()> {
+            std::thread::sleep(Duration::from_millis(self.delay.swap(0, Ordering::SeqCst)));
+            self.flash.lock().unwrap().write(offset, data)
+        }
+        fn erase(&mut self, sector: u32) -> io::Result<()> {
+            self.flash.lock().unwrap().erase(sector)
+        }
+    }
+
+    struct Replies(std::sync::mpsc::Sender<String>);
+
+    impl SessionSink for Replies {
+        fn send(&mut self, text: &str) -> bool {
+            self.0.send(text.into()).is_ok()
+        }
+    }
+
+    #[test]
+    fn a_stop_waits_for_a_slow_disk() {
+        let disk = SlowDisk {
+            flash: Arc::new(Mutex::new(MemFlash::new(JOURNAL_BYTES / SECTOR, SECTOR))),
+            delay: Arc::default(),
+        };
+        // What a start would find on the disk now.
+        let groups = |d: &SlowDisk| {
+            let copy = d.flash.lock().unwrap().clone();
+            let store = Mutex::new(Store::open(Box::new(copy)).unwrap());
+            kv::with(&store, |s| s.keys("grp/").len())
+        };
+        let (_sim, ncp, clock) = hub_znp::sim::Sim::new(hub_znp::sim::SimConfig::default());
+        let store = Store::open(Box::new(disk.clone())).unwrap();
+        let backend = Backend::znp(ncp, clock, Default::default(), store);
+        let app = App::start_backend(backend, AppConfig::default(), None);
+        assert!(app.wait(Duration::from_secs(60), |s| s.endpoint_registered));
+        let (tx, replies) = std::sync::mpsc::channel();
+        let session = app.connect_trusted(Box::new(Replies(tx))).unwrap();
+        let create = r#"{"id":1,"type":"groups/create","name":"Kitchen","hub_member":false}"#;
+        disk.delay.store(7_000, Ordering::SeqCst);
+        assert!(app.text(session, create.into()));
+        let reply = std::iter::from_fn(|| replies.recv_timeout(Duration::from_secs(60)).ok())
+            .find(|t| t.contains(r#""id":1"#))
+            .expect("a reply");
+        assert!(reply.contains(r#""success":true"#), "{reply}");
+        assert_eq!(groups(&disk), 0, "saved before the stop");
+
+        assert!(!stop_app(&app, Duration::from_millis(100)));
+        assert_eq!(groups(&disk), 0);
+        assert!(stop_app(&app, SAVE_LIMIT));
+        assert_eq!(groups(&disk), 1);
     }
 }

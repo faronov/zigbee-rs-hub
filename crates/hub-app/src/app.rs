@@ -720,8 +720,13 @@ impl App {
     /// Persist and stop; whether the app thread stopped within 5 s (it
     /// writes nothing more then).
     pub fn shutdown(&self) -> bool {
+        self.shutdown_within(Duration::from_secs(5))
+    }
+
+    /// [`Self::shutdown`], waiting up to `limit`. Asked again it waits on.
+    pub fn shutdown_within(&self, limit: Duration) -> bool {
         let _ = self.tx.send(Input::Shutdown);
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + limit;
         while !self.stopped.load(Ordering::SeqCst) && Instant::now() < until {
             thread::sleep(Duration::from_millis(5));
         }
