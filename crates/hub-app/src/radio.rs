@@ -49,6 +49,8 @@ fn kind_of(s: &str) -> Option<BackendKind> {
         "zrhp" => Some(BackendKind::Zrhp),
         "ezsp" => Some(BackendKind::Ezsp),
         "znp" => Some(BackendKind::Znp),
+        #[cfg(feature = "zigate")]
+        "zigate" => Some(BackendKind::Zigate),
         _ => None,
     }
 }

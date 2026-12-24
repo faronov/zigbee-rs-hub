@@ -27,7 +27,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use hub_coord::{ApsDst, CoordStatus, Coordinator, NetState, NetworkAdmin, RegistryState};
+use hub_coord::{ApsDst, BackendKind, CoordStatus, Coordinator, NetState, NetworkAdmin, RegistryState};
 #[cfg(feature = "zrhp")]
 use hub_coord::NcpFault;
 use hub_devices::hub::ApiError;
@@ -377,6 +377,17 @@ impl ZigbeeTransport for CoordTransport {
     }
 }
 
+/// `ncp.backend` of `k`: `None` for a backend API 1 has no value for.
+pub fn api_backend(k: BackendKind) -> Option<&'static str> {
+    match k {
+        BackendKind::Zrhp | BackendKind::Ezsp | BackendKind::Znp => Some(k.as_str()),
+        // The ZiGate (hub-coord's feature `zigate`, possibly from another
+        // crate of the build).
+        #[allow(unreachable_patterns)]
+        _ => None,
+    }
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -417,6 +428,11 @@ pub fn network_info(st: &CoordStatus, tx_power_requested: Option<i8>, registry: 
             o[k] = v.into();
         }
     }
+    // The radio picks the PAN ID itself (ZiGate): `network/reset` and
+    // `network/form` refuse `pan_id`. Absent: it takes one.
+    if st.caps.as_ref().is_some_and(|c| !c.radio.form_ids) {
+        o["form_pan_id"] = false.into();
+    }
     if let Some(r) = registry {
         o["registry"] = registry_json(r);
     }
@@ -434,9 +450,10 @@ pub fn network_info(st: &CoordStatus, tx_power_requested: Option<i8>, registry: 
             "flow_control": s.flow_control,
         });
         // API 1.11: whose protocol `protocol` is (`zrhp`, `ezsp`, `znp`: ZRHP,
-        // EZSP or Z-Stack's MT version).
-        if let Some(c) = &st.caps {
-            ncp_o["backend"] = c.backend.as_str().into();
+        // EZSP or Z-Stack's MT version). Absent for a backend API 1 has no
+        // value for (the Linux daemon's ZiGate: `hub/system` `radio`).
+        if let Some(b) = st.caps.as_ref().and_then(|c| api_backend(c.backend)) {
+            ncp_o["backend"] = b.into();
         }
         // What SYS_GET_INFO told, when the NCP answered it.
         if let Some(ieee) = &s.ieee {

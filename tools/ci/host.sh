@@ -4,7 +4,7 @@
 . "$(dirname "$0")/lib.sh"
 
 step_test() {
-  cargo test -p hub-core -p hub-update -p hub-vecmap -p hub-store -p hub-coord -p hub-ncp -p hub-ota -p hub-app -p hub-web -p hub-mqtt -p hub-matter -p hubctl -p hub-ezsp -p hub-znp
+  cargo test -p hub-core -p hub-update -p hub-vecmap -p hub-store -p hub-coord -p hub-ncp -p hub-ota -p hub-app -p hub-web -p hub-mqtt -p hub-matter -p hubctl -p hub-ezsp -p hub-znp -p hub-zigate
 }
 
 # The host core with zrh-lite's link (feature minimal-link: the minimal
@@ -41,7 +41,7 @@ step_hub_link() {
   cargo clippy -p hub-link --all-targets --all-features -- -D warnings
   cargo test -p hub-link --all-features
   deps=$(cargo tree -p hub-link -e normal --prefix none)
-  if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp|hub-znp) ' <<<"$deps"; then exit 1; fi
+  if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp|hub-znp|hub-zigate) ' <<<"$deps"; then exit 1; fi
 }
 
 step_hub_app_no_remote_radio() {
@@ -67,6 +67,20 @@ step_hub_znp_fmt_clippy() {
 step_hub_znp_core() {
   cargo test -p hub-znp --no-default-features
   deps=$(cargo tree -p hub-znp --no-default-features -e normal --prefix none)
+  if [ "$(wc -l <<<"$deps")" -ne 1 ]; then echo "$deps"; exit 1; fi
+}
+
+# hub-zigate (ZiGate core, simulated Hub NCP image, ZiGate backend; the
+# Linux daemon only): fmt, clippy, no other backend's dependency, and the
+# core alone on std.
+step_hub_zigate() {
+  cargo fmt -p hub-zigate -- --check
+  cargo clippy -p hub-zigate --all-targets --all-features -- -D warnings
+  cargo clippy -p hub-zigate --no-default-features --all-targets -- -D warnings
+  cargo test -p hub-zigate --no-default-features
+  deps=$(cargo tree -p hub-zigate -e normal --prefix none)
+  if grep -E '^(zigbee-zrhp|hub-ncp|hub-ezsp|hub-znp|hub-store) ' <<<"$deps"; then exit 1; fi
+  deps=$(cargo tree -p hub-zigate --no-default-features -e normal --prefix none)
   if [ "$(wc -l <<<"$deps")" -ne 1 ]; then echo "$deps"; exit 1; fi
 }
 

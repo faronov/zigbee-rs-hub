@@ -28,6 +28,9 @@ docs/sonoff-dongle-mp10.md
 docs/sonoff-zbbridge-pr2.md
 docs/zb-gw03.md
 docs/zbbridge-pro.md
+docs/zigate-gateways.md
+docs/zigate-gateways-backup.md
+docs/zigate-gateways-flash.md
 
 # User guides: setup, updates, features
 docs/setup.md

@@ -119,6 +119,8 @@ jobs:
         run: tools/ci/host.sh hub-znp-fmt-clippy
       - name: hub-znp core without the backend (std only)
         run: tools/ci/host.sh hub-znp-core
+      - name: hub-zigate fmt, clippy, and no other backend's dependency (ZiGate core, simulated Hub NCP image, ZiGate backend; Linux only)
+        run: tools/ci/host.sh hub-zigate
       - name: hub-mqtt without the advanced console
         run: tools/ci/host.sh hub-mqtt
       - name: hub-ota and hub-app without the OTA image store and the full catalog (the 4 MB images)

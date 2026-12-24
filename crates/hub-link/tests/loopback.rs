@@ -1,6 +1,7 @@
 //! The link against a loopback "bridge": a TCP server that pumps the
 //! bytes between its client and a simulated NCP (ZRHP: `hub-ncp`'s
-//! simulator; EZSP: `hub-ezsp`'s; ZNP: `hub-znp`'s), as ESPHome's
+//! simulator; EZSP: `hub-ezsp`'s; ZNP: `hub-znp`'s; ZiGate: `hub-zigate`'s),
+//! as ESPHome's
 //! `stream_server` pumps them between its client and the radio's UART.
 //! Connect, drop and reconnect, an outage longer than the backends' link
 //! timeouts, an NCP reset seen and one missed, and garbage on the stream.
@@ -18,7 +19,7 @@ use hub_coord::{
 use hub_ezsp::SystemClock;
 use hub_ezsp::coord::{EzspAdmin, EzspCoordinator, EzspOptions, LinkReport};
 use hub_ezsp::sim::{Faults, Sim, SimConfig, SimTransport};
-use hub_link::bridge::{Bridge, EzspSim, ZnpSim, ZrhpSim};
+use hub_link::bridge::{Bridge, EzspSim, ZigateSim, ZnpSim, ZrhpSim};
 use hub_link::{LinkState, TcpAddr, TcpConfig, TcpLink};
 use hub_ncp::driver::CallOpts;
 use hub_ncp::lifecycle::{FormRequest, Hub, HubConfig, Rng};
@@ -664,4 +665,70 @@ fn znp_garbage_on_the_stream_is_reported() {
     wait("the warning", || rig.link.status().warning.is_some());
     assert!(rig.link.status().protocol_errors >= 20);
     rig.link.shutdown();
+}
+
+fn zigate_rig(
+    bridge: &Bridge,
+) -> (
+    hub_zigate::coord::ZigateCoordinator,
+    Arc<Mutex<hub_zigate::coord::LinkReport>>,
+    TcpLink,
+) {
+    let link = link(bridge.addr());
+    let report = Arc::new(Mutex::new(hub_zigate::coord::LinkReport::default()));
+    let opts = hub_zigate::coord::ZigateOptions {
+        retry_min: Duration::from_millis(200),
+        link: Some(report.clone()),
+        remote: Some(Arc::new(link.clone())),
+        ..Default::default()
+    };
+    let q = Arc::new(EventQueue::new(64, Box::new(|| {})));
+    let (coord, _admin) = hub_zigate::coord::ZigateCoordinator::start(
+        link.port(),
+        hub_zigate::SystemClock::default(),
+        opts,
+        BackendConfig::default(),
+        q,
+    )
+    .unwrap();
+    hub_link::zigate::attach(&link, &report);
+    (coord, report, link)
+}
+
+/// The ZiGate over TCP: the session starts; a drop changes nothing (the
+/// radio's boot nonce is the session's); a restart while the bridge is
+/// away (its restart frames went nowhere, passthrough is off again) starts
+/// a new session after the reconnect, which turns passthrough on again.
+#[test]
+fn zigate_over_tcp_checks_the_radio_after_a_reconnect() {
+    let (sim, transport, _clock) = hub_zigate::sim::Sim::new(Default::default());
+    let bridge = Bridge::start(ZigateSim(transport));
+    let (coord, report, link) = zigate_rig(&bridge);
+    let ready = || coord.status().session == SessionState::Ready;
+    let sessions = || report.lock().unwrap().sessions;
+    wait("a ZiGate session over TCP", ready);
+    // Nothing else is sent meanwhile (no keepalive for a minute).
+    let asked = sim.ncp(|n| n.commands().len());
+    bridge.outage(Duration::from_millis(300));
+    wait("the reconnect", || link.status().connects == 2);
+    wait("the radio checked", || {
+        sim.ncp(|n| n.commands().len()) > asked
+    });
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!((sessions(), sim.ncp(|n| n.resets())), (1, 0));
+
+    bridge.outage(Duration::from_secs(1));
+    wait("the drop", || {
+        link.status().state == LinkState::Disconnected
+    });
+    sim.ncp(|n| n.spontaneous_reset());
+    wait("the reconnect", || link.status().connects == 3);
+    wait("a new session after the missed restart", || {
+        ready() && sessions() == 2
+    });
+    assert_eq!(sim.ncp(|n| n.mode()), 3);
+    let st = link.status();
+    assert_eq!((st.state, st.warning), (LinkState::Connected, None));
+    coord.shutdown();
+    link.shutdown();
 }

@@ -43,6 +43,7 @@ and a Home Assistant add-on, from hub 0.5.0; [docs/linux.md](linux.md)).
 | `crates/hub-app` | Stage 2: the engine on a coordinator backend (`Backend`: ZRHP with feature `zrhp`, EZSP with `ezsp`), transport, device registry in the host store and its ownership (`NcpNv` decision for EZSP), app thread with the API sessions, catalog verifier (trusted keys) |
 | `crates/hub-ezsp` | ASH + EZSP host for EmberZNet NCPs (EZSP 8–18), simulated NCP, the EZSP coordinator backend ([`docs/ezsp-backend.md`](ezsp-backend.md)) |
 | `crates/hub-znp` | TI MT (ZNP) host for Z-Stack 3.x.0 coordinator firmware (CC2652P/P7, CC1352P, CC2674P10), simulated Z-Stack NCP, the ZNP coordinator backend ([`docs/znp-backend.md`](znp-backend.md)) |
+| `crates/hub-zigate` | ZiGate host for the Hub NCP ABI image of zigate-jn5169-firmware (NXP JN5169), simulated image, the ZiGate coordinator backend of the Linux daemon ([`docs/zigate-backend.md`](zigate-backend.md)) |
 | `crates/hub-mqtt` | Zigbee2MQTT-compatible MQTT bridge: topics, payloads and exposes from the hub's entities, HA MQTT discovery, the bridge thread with reconnects; a desktop MQTT client and a test broker |
 | `crates/hub-ncp` | Phase 1: portable ZRHP host core (`std`): link driver, sessions/resume, client API, NCP lifecycle, `FW_*` streaming, host store journal, simulated NCP (`sim`) |
 | `crates/hub-host` | The hub on a general-purpose OS (`hubctl`, the Linux daemon): HTTP server with the web UI and the WebSocket API, the NCP on a serial port (flow control, DTR/RTS reset) or a remote radio over TCP, simulated devices |

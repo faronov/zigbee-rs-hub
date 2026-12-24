@@ -20,6 +20,7 @@ hub-mqtt = { workspace = true }
 hub-ncp = { workspace = true }
 hub-ezsp = { workspace = true }
 hub-znp = { workspace = true }
+hub-zigate = { workspace = true, optional = true }
 # A remote radio over TCP (`--radio tcp://…`), as the ESP hubs'.
 hub-link = { workspace = true, features = ["zrhp", "ezsp", "znp"] }
 hub-store = { workspace = true }
@@ -61,7 +62,11 @@ default = [
     "https",
     "matter",
     "sim",
+    "zigate",
 ]
+# `--backend zigate`: a ZiGate (NXP JN5169) running the Hub NCP ABI image
+# (hub-zigate, docs/zigate-backend.md); Linux only, never an ESP image.
+zigate = ["dep:hub-zigate", "hub-app/zigate", "hub-host/zigate", "hub-link/zigate"]
 # The Matter bridge (docs/matter-bridge.md): the hub's devices as bridged
 # endpoints of a Matter Aggregator, on the host's network (UDP 5540, mDNS
 # on 5353 beside the host's responder). On unless `matter = false`.
@@ -82,4 +87,4 @@ matter = [
 https = ["hub-host/https"]
 # `--radio sim`: the simulated NCPs and devices (not on 32-bit MIPS, which
 # lacks the 64-bit atomics of the EZSP simulator).
-sim = ["hub-host/sim"]
+sim = ["hub-host/sim", "hub-zigate?/sim"]

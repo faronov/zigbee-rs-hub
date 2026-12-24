@@ -132,7 +132,7 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     # A member's manifest is the workspace's: every cargo command reads it.
     (("*Cargo.toml",), ALL),
     # The Linux daemon and the host-only crates and tools: no ESP image links them.
-    (("firmware/linux/**", "crates/hub-host/**", "crates/zdefc-wasm/**", "tools/hubctl/**",
+    (("firmware/linux/**", "crates/hub-host/**", "crates/hub-zigate/**", "crates/zdefc-wasm/**", "tools/hubctl/**",
       "tools/zrhp-skew/**", "tools/zdef-size/**", "tools/firmware-clippy/**",
       "tools/build-linux.sh", "tools/ci-retry-registry.sh", "api/**"), frozenset({RUST})),
     # One image's own crate (its sdkconfig, sources, build script).

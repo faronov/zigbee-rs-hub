@@ -1661,6 +1661,7 @@ dependencies = [
  "hub-store",
  "hub-update",
  "hub-vecmap",
+ "hub-zigate",
  "hub-znp",
  "log",
  "miniz_oxide 0.8.9",
@@ -1741,6 +1742,7 @@ dependencies = [
  "hub-ota",
  "hub-update",
  "hub-web",
+ "hub-zigate",
  "hub-znp",
  "libc",
  "log",
@@ -1758,6 +1760,7 @@ dependencies = [
  "hub-coord",
  "hub-ezsp",
  "hub-ncp",
+ "hub-zigate",
  "hub-znp",
  "libc",
  "log",
@@ -1857,6 +1860,14 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "sha2 0.10.9",
  "zopfli",
+]
+
+[[package]]
+name = "hub-zigate"
+version = "0.1.0"
+dependencies = [
+ "hub-coord",
+ "log",
 ]
 
 [[package]]
@@ -5110,6 +5121,7 @@ dependencies = [
  "hub-store",
  "hub-update",
  "hub-web",
+ "hub-zigate",
  "hub-znp",
  "libc",
  "log",

@@ -1,6 +1,7 @@
 //! The radio and its coordinator backend: a serial port, or a remote radio
 //! over TCP (`hub_link`, as the ESP hubs' remote radio:
-//! `docs/remote-radio.md`), on the ZRHP, the EZSP or the ZNP backend
+//! `docs/remote-radio.md`), on the ZRHP, the EZSP, the ZNP or (feature
+//! `zigate`, never asked by `auto`) the ZiGate backend
 //! (`auto`: the radio is asked, as the SONOFF Dongle Max firmware asks its
 //! MG24, and for a TI Z-Stack radio too: `hub_app::backend::select`); or
 //! the simulated NCPs (`--radio sim`). `--probe` asks and only prints what
@@ -62,6 +63,9 @@ pub struct Info {
     pub ezsp_link: Option<Arc<Mutex<LinkReport>>>,
     /// The ZNP worker's report.
     pub znp_link: Option<Arc<Mutex<hub_znp::coord::LinkReport>>>,
+    /// The ZiGate worker's report.
+    #[cfg(feature = "zigate")]
+    pub zigate_link: Option<Arc<Mutex<hub_zigate::coord::LinkReport>>>,
     settings: J,
 }
 
@@ -82,6 +86,8 @@ impl Info {
             serial: None,
             ezsp_link: None,
             znp_link: None,
+            #[cfg(feature = "zigate")]
+            zigate_link: None,
             settings,
         }
     }
@@ -113,6 +119,16 @@ impl Info {
             let r = l.lock().unwrap_or_else(|p| p.into_inner());
             v["znp"] =
                 json!({"sessions": r.sessions, "failed_starts": r.failed_starts, "fw": r.fw});
+        }
+        #[cfg(feature = "zigate")]
+        if let Some(l) = &self.zigate_link {
+            let r = l.lock().unwrap_or_else(|p| p.into_inner());
+            v["zigate"] = json!({
+                "sessions": r.sessions,
+                "failed_starts": r.failed_starts,
+                "fw": r.fw,
+                "incompatible": r.incompatible,
+            });
         }
         v
     }
@@ -162,6 +178,31 @@ fn zrhp_line(cfg: &Config) -> Line {
     }
 }
 
+/// The ZiGate's serial port as a link: a USB adapter unplugged and plugged
+/// in again power-cycles the radio, its restart frames sent while the port
+/// was closed. The backend checks the radio after each reopen, and its
+/// watchdog holds while the port is lost.
+#[cfg(feature = "zigate")]
+struct ReopenedPort(SerialLink);
+
+#[cfg(feature = "zigate")]
+impl std::fmt::Debug for ReopenedPort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ReopenedPort({})", self.0.path())
+    }
+}
+
+#[cfg(feature = "zigate")]
+impl hub_coord::watchdog::RemoteLink for ReopenedPort {
+    fn down(&self) -> Option<&'static str> {
+        (!self.0.status().connected).then_some("the radio's serial port is lost")
+    }
+
+    fn connections(&self) -> u32 {
+        self.0.status().reopens.saturating_add(1)
+    }
+}
+
 /// A remote radio's UART rate: the configured `baud` only (the bridge's).
 fn remote_baud(cfg: &Config) -> Option<u32> {
     cfg.baud_set.then_some(cfg.baud)
@@ -198,6 +239,95 @@ fn hint(data: &DataDir) -> Option<BackendKind> {
         "znp" => Some(BackendKind::Znp),
         _ => None,
     }
+}
+
+/// `--probe --backend zigate`: `HUB_INFO` and the firmware version (no
+/// mode, nothing written; the other probes are never sent to a ZiGate).
+#[cfg(feature = "zigate")]
+fn probe_zigate(src: &Source, radio: &str, rf_module: Option<&str>) -> J {
+    use hub_zigate::host::{Expect, HostConfig, HostError, Key, ZigateHost};
+    use hub_zigate::msg::{self, HUB_ABI, HubInfo, hub_cap, status, ty};
+    let port: hub_zigate::DynTransport = match src {
+        Source::Serial(s) => Box::new(s.port()),
+        Source::Tcp(t) => Box::new(t.port()),
+    };
+    let mut host = ZigateHost::new(
+        port,
+        hub_zigate::SystemClock::default(),
+        HostConfig::default(),
+    );
+    let _ = host.discard();
+    let version = host
+        .call(
+            ty::GET_VERSION,
+            &[],
+            Some(Expect {
+                ty: ty::VERSION,
+                key: Key::None,
+            }),
+        )
+        .ok()
+        .and_then(|a| a.rsp)
+        .and_then(|f| Some(u32::from_be_bytes(f.data.get(..4)?.try_into().ok()?)));
+    let info = host.hub_call(ty::HUB_INFO, msg::hub_info_request);
+    let mut v = json!({
+        "radio": radio,
+        "backend": version.map(|_| "zigate"),
+        "firmware": version.map(msg::version_string),
+        "probes": [{"probe": "zigate", "error": version.is_none().then_some("no answer to 0x0010")}],
+    });
+    v["usable"] = false.into();
+    match info.as_ref().map(|d| HubInfo::decode(d)) {
+        Ok(Ok(i)) => {
+            v["found"] = format!(
+                "ZiGate {} with the Hub NCP ABI {}.{} (feature set {:08X}, RF module {})",
+                v["firmware"].as_str().unwrap_or("?"),
+                i.abi.0,
+                i.abi.1,
+                i.build_id,
+                i.rf_module_name()
+            )
+            .into();
+            v["ieee"] = format!("{:016x}", i.ieee).into();
+            v["hub_abi"] = format!("{}.{}", i.abi.0, i.abi.1).into();
+            v["rf_module"] = i.rf_module_name().into();
+            v["max_asdu"] = i.max_asdu().into();
+            let abi = i.abi.0 == HUB_ABI.0 && i.hub_caps & hub_cap::REQUIRED == hub_cap::REQUIRED;
+            let rf_ok = rf_module.is_none_or(|m| m == i.rf_module_name());
+            v["usable"] = (abi && rf_ok).into();
+            if !abi {
+                v["error"] = format!(
+                    "Hub NCP ABI {}.{} (capabilities 0x{:X}) is not supported",
+                    i.abi.0, i.abi.1, i.hub_caps
+                )
+                .into();
+            } else if !rf_ok {
+                v["error"] = format!(
+                    "RF module {}, not {}",
+                    i.rf_module_name(),
+                    rf_module.unwrap_or_default()
+                )
+                .into();
+            }
+        }
+        Ok(Err(e)) => v["error"] = format!("HUB_INFO: {e}").into(),
+        // The command refused: a firmware without the Hub NCP ABI.
+        Err(
+            e @ HostError::Status {
+                status: status::UNHANDLED_COMMAND | status::INCORRECT_PARAMETERS,
+                ..
+            },
+        ) if version.is_some() => {
+            v["found"] = "a stock ZiGate firmware without the Hub NCP ABI (not usable: flash the HUB_NCP=1 image)".into();
+            v["error"] = format!("HUB_INFO: {e}").into();
+        }
+        // No answer is not a refusal: a busy or booting radio, a bad link.
+        Err(e) if version.is_some() => {
+            v["error"] = format!("HUB_INFO not answered ({e}) although 0x0010 was: not known what runs; run --probe again").into();
+        }
+        Err(e) => v["error"] = format!("HUB_INFO: {e}").into(),
+    }
+    v
 }
 
 /// Asks the radio which backend talks to it (the one that answered last
@@ -292,6 +422,15 @@ fn open(radio: &Radio, cfg: &Config) -> Result<Source, String> {
 pub fn probe(cfg: &Config, rng: Rng) -> Result<J, String> {
     let radio = cfg.radio.as_ref().ok_or("no radio")?;
     let src = open(radio, cfg)?;
+    #[cfg(feature = "zigate")]
+    if cfg.backend == config::Backend::Zigate {
+        let v = probe_zigate(&src, &radio.to_string(), cfg.probe_rf_module.as_deref());
+        match &src {
+            Source::Serial(s) => s.stop(),
+            Source::Tcp(t) => t.shutdown(),
+        }
+        return Ok(v);
+    }
     let (_, v) = hub_host::probe::report(&radio.to_string(), &mut prober(&src, cfg, rng));
     match &src {
         Source::Serial(s) => s.stop(),
@@ -326,6 +465,8 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
         (config::Backend::Zrhp, _) => BackendKind::Zrhp,
         (config::Backend::Ezsp, _) => BackendKind::Ezsp,
         (config::Backend::Znp, _) => BackendKind::Znp,
+        #[cfg(feature = "zigate")]
+        (config::Backend::Zigate, _) => BackendKind::Zigate,
         (_, Some(d)) => d.backend,
         (_, None) => BackendKind::Ezsp,
     };
@@ -417,6 +558,40 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
                 }
             }
         }
+        // A ZiGate with the Hub NCP ABI image: 115200 Bd, no reset line
+        // (the backend's reset is 0x0011), over TCP as the ZNP radio.
+        #[cfg(feature = "zigate")]
+        (BackendKind::Zigate, src) => {
+            let report = Arc::new(Mutex::new(hub_zigate::coord::LinkReport::default()));
+            let mut opts = hub_zigate::coord::ZigateOptions {
+                link: Some(report.clone()),
+                ..Default::default()
+            };
+            info.zigate_link = Some(report.clone());
+            match src {
+                Source::Serial(link) => {
+                    opts.baud = cfg.baud;
+                    opts.flow_control = cfg.flow == Flow::RtsCts;
+                    opts.remote = Some(Arc::new(ReopenedPort(link.clone())));
+                    let port: hub_zigate::DynTransport = Box::new(link.port());
+                    info.serial = Some(link);
+                    Backend::zigate(port, hub_zigate::SystemClock::default(), opts, store)
+                }
+                Source::Tcp(link) => {
+                    hub_link::zigate::attach(&link, &report);
+                    opts.baud = remote_baud(cfg).unwrap_or(0);
+                    opts.remote = Some(Arc::new(link.clone()));
+                    let port: hub_zigate::DynTransport = Box::new(link.port());
+                    let b = Backend::zigate(port, hub_zigate::SystemClock::default(), opts, store);
+                    info.tcp = Some(link.clone());
+                    b.remote(link)
+                }
+            }
+        }
+        // hub-coord's ZiGate kind from another crate of the build: the
+        // configuration refuses it without this crate's feature.
+        #[allow(unreachable_patterns)]
+        (_, _) => return Err("backend zigate: this build has no ZiGate backend".into()),
     };
     Ok(Started {
         backend,
@@ -433,6 +608,37 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
 #[cfg(feature = "sim")]
 fn start_sim(cfg: &Config, store: Store, rng: Rng) -> Result<Started, String> {
     use hub_host::{simdev, simdev_z2m, simota};
+    #[cfg(feature = "zigate")]
+    if cfg.backend == config::Backend::Zigate {
+        use hub_zigate::sim::{Sim, SimConfig};
+        // The simulated radio runs the hub's network.
+        let sc = SimConfig::default();
+        let n = sc.network.unwrap_or_default();
+        let mut store = store;
+        let own = hub_coord::NetworkIdentity {
+            ext_pan_id: n.ext_pan_id.to_le_bytes(),
+            key_id: Some(hub_coord::NetworkIdentity::key_id_for(&n.key)),
+            pan_id: n.pan_id,
+            channel: n.channel,
+            key_seq: n.key_seq,
+            coordinator_ieee: sc.ieee.to_le_bytes(),
+        };
+        hub_app::NcpNvRecords::own_simulated(&mut store, BackendKind::Zigate, own)
+            .map_err(|e| format!("store: {e}"))?;
+        let (_sim, transport, clock) = Sim::new(sc);
+        log::info!("radio: simulated ZiGate (Hub NCP ABI)");
+        return Ok(Started {
+            backend: Backend::zigate(
+                transport,
+                clock,
+                hub_zigate::coord::ZigateOptions::default(),
+                store,
+            ),
+            info: Info::new(cfg, BackendKind::Zigate),
+            zrhp: None,
+            sim: None,
+        });
+    }
     if cfg.backend == config::Backend::Znp {
         use hub_znp::sim::{Sim, SimConfig};
         let (sim, transport, clock) = Sim::new(SimConfig::default());

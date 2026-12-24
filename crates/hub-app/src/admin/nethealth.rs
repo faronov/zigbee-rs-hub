@@ -34,6 +34,9 @@ impl Admin {
             Some(BackendKind::Zrhp) if route_records => Some("paths from the zigbee-rs NCP's Route Records and the last hop of every frame"),
             Some(BackendKind::Zrhp) => Some("the zigbee-rs NCP sends no Route Records yet: a device behind routers shows its last hop only"),
             Some(BackendKind::Znp) => Some("paths from Route Records and the last hop of every frame (Z-Stack reports no RSSI)"),
+            // The ZiGate (feature `zigate`, which hub-coord may have from another crate).
+            #[allow(unreachable_patterns)]
+            Some(_) => Some("the ZiGate reports no Route Records, last hop or RSSI: a device shows the LQI of its last relay"),
             None => None,
         });
         if snap.is_empty() {
@@ -51,6 +54,8 @@ impl Admin {
             Some(BackendKind::Zrhp) if route_records => None,
             Some(BackendKind::Zrhp) => Some("the zigbee-rs NCP sends no Route Records yet: route changes are changes of a device's last hop"),
             Some(BackendKind::Znp) => Some("Z-Stack reports no RSSI and few NCP counters: the hub's own delivery counters stand in"),
+            #[allow(unreachable_patterns)]
+            Some(_) => Some("the ZiGate reports no RSSI, Route Records or NCP counters: the hub's own delivery counters stand in"),
             None => None,
         });
         #[cfg(feature = "health-extras")]

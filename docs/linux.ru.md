@@ -27,7 +27,7 @@ serial-over-TCP в локальной сети. Это один статичес
 | `mips`, `mipsel` | да, по возможности (soft-float, без `--radio sim`; попадают в релиз, если их nightly-сборка прошла) | нет | роутеры с OpenWrt и RAM от 64 MB (ниже) |
 
 ## Радио
-<!-- source: #radios sha256:d3fff657efb8 -->
+<!-- source: #radios sha256:fa5c11f71d56 -->
 
 | Радио | Чип, прошивка | `radio` | `backend` | `baud`, `flow`, `reset` |
 |---|---|---|---|---|
@@ -39,6 +39,7 @@ serial-over-TCP в локальной сети. Это один статичес
 | NCP zigbee-rs на плате nRF52840 с собственным USB (ProMicro, совместимая с nice!nano, Nordic nRF52840 Dongle PCA10059) | nRF52840, ZRHP; проверено на ProMicro с NCP 0.1.11 и хабом 0.7.3 (2026-12-22); PCA10059 — в USB-порту хаба на ESP32-S31 | `/dev/serial/by-id/usb-Zigbee-RS_nRF52840-ProMicro-NCP_<serial>-if00` (ProMicro) | `zrhp` (или `auto`) | 115200 (USB CDC игнорирует скорость), `none`; права на порт: [Последовательные порты](#последовательные-порты) |
 | SONOFF ZBDongle-P (и другие стики TI) | TI CC2652P/P7, CC1352P, координатор Z-Stack 3.x.0 (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (или `auto`) | 115200, `none`, рекомендуется `dtr-rts`; **экспериментально** ([docs/znp-backend.md](znp-backend.ru.md): проверено на одном ZBDongle-P) |
 | SMLIGHT SLZB-06, -06P7, UZG-01, HamGeek HMG-01 Plus (радио TI за TCP-мостом) | TI CC2652P/P7, Z-Stack 3.x.0 | `tcp://…:6638` | `znp` (или `auto`) | собственная скорость моста; **экспериментально** (хостовые тесты и стик CC2652P за локальным мостом; на этих платах ещё не запускалось) |
+| ZiGate v1, PiZiGate, ZiGate Ethernet (`ser2net`) | NXP JN5169, **образ Hub NCP ABI** из zigate-jn5169-firmware (не стоковые 3.1e/3.21) | `/dev/ttyUSB0`, `/dev/ttyAMA0` или `tcp://…` | только `zigate` (никогда `auto`) | 115200, `none`, `reset` `none`; **экспериментально, на железе не квалифицировано** ([docs/zigate-backend.md](zigate-backend.ru.md): прошивка, ограничения, чек-лист HIL) |
 
 `auto` опрашивает радио при каждом старте: проба EmberZNet (сброс ASH и
 версия), проба zigbee-rs (рукопожатие связи ZRHP), затем проба Z-Stack (MT
@@ -368,7 +369,7 @@ OS). Новый именованный том получает `/data` обра�
 дополнения: его объявляет обнаружение через Supervisor.
 
 ## Конфигурация
-<!-- source: #configuration sha256:2fb466a85282 -->
+<!-- source: #configuration sha256:3a8bfd662709 -->
 
 Каждый ключ можно задать в файле конфигурации (TOML; `.json` — JSON-объект,
 как `/data/options.json` у дополнения), переменной окружения `ZRH_<KEY>` и
@@ -382,7 +383,7 @@ OS). Новый именованный том получает `/data` обра�
 |---|---|---|
 | `radio` | (обязателен) | последовательное устройство, `tcp://HOST[:PORT]` (порт по умолчанию 6638; IPv6 в квадратных скобках) или `sim` |
 | `serial_port` | | последовательное устройство, используется, когда `radio` пуст (список устройств дополнения) |
-| `backend` | `auto` | `auto` (EmberZNet, zigbee-rs, затем Z-Stack), `zrhp`, `ezsp`, `znp` (Z-Stack 3.x.0 на последовательном порту или по TCP; экспериментально) |
+| `backend` | `auto` | `auto` (EmberZNet, zigbee-rs, затем Z-Stack), `zrhp`, `ezsp`, `znp` (Z-Stack 3.x.0 на последовательном порту или по TCP; экспериментально), `zigate` (ZiGate с образом Hub NCP ABI; экспериментально, `auto` его не выбирает, [docs/zigate-backend.md](zigate-backend.ru.md)) |
 | `baud` | 115200 | скорость порта; для TCP-радио — скорость UART моста, если известна (по ней ZRHP распределяет кадры своей связи) |
 | `flow` | `none` | `none`, `rtscts`, `xonxoff` (только EZSP) |
 | `write_chunk` | `auto` | сколько байт кадра пишется в последовательное радио за раз, каждый кусок отдельной записью: от `0` (кадры целиком) до 4096; `auto` пишет по 64 в SEGGER J-Link VCOM (у nRF52840 DK, см. «Радио») и кадры целиком в любой другой порт. Заданное значение, включая `0`, перекрывает `auto`; на TCP-радио не влияет |
@@ -414,10 +415,15 @@ OS). Новый именованный том получает `/data` обра�
 | `space_reserve_percent` | 5 | … или такая доля от неё, что больше (не более 64 MiB) (см. [Свободное место](#свободное-место)) |
 
 `--probe` (только командная строка) опрашивает радио и печатает ответившее
-(см. «Радио»); `--check-config` печатает конфигурацию; оба завершаются.
+(см. «Радио»); с `--backend zigate` опрашивается только ZiGate (`HUB_INFO` и
+его версия), и код выхода 0 бывает только для образа Hub NCP ABI
+(отклонённый `HUB_INFO` — стоковая прошивка; оставшийся без ответа
+сообщается как неизвестно что, а не как стоковая), а с `--probe-rf-module M`
+— только если образ сообщает вариант RF-модуля `M`; `--check-config`
+печатает конфигурацию; оба завершаются.
 
-`--radio sim` запускает симулированное радио (ZRHP, или `--backend ezsp`, или
-`--backend znp`), чтобы попробовать хаб без оборудования; `--sim-devices`
+`--radio sim` запускает симулированное радио (ZRHP, или `--backend ezsp`,
+`--backend znp` или `--backend zigate`), чтобы попробовать хаб без оборудования; `--sim-devices`
 добавляет две розетки и датчик, `--sim-z2m-devices` — датчик, лампу, розетку
 и пульт (ZRHP).
 

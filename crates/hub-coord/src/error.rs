@@ -13,6 +13,10 @@ pub enum BackendKind {
     Ezsp,
     /// TI Z-Stack ZNP (MT commands).
     Znp,
+    /// ZiGate (NXP JN5169) running the Hub NCP ABI image (feature
+    /// `zigate`).
+    #[cfg(feature = "zigate")]
+    Zigate,
 }
 
 impl BackendKind {
@@ -22,6 +26,8 @@ impl BackendKind {
             Self::Zrhp => "zrhp",
             Self::Ezsp => "ezsp",
             Self::Znp => "znp",
+            #[cfg(feature = "zigate")]
+            Self::Zigate => "zigate",
         }
     }
 }
@@ -32,6 +38,8 @@ impl fmt::Display for BackendKind {
             Self::Zrhp => "ZRHP",
             Self::Ezsp => "EZSP",
             Self::Znp => "ZNP",
+            #[cfg(feature = "zigate")]
+            Self::Zigate => "ZiGate",
         })
     }
 }

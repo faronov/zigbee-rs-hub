@@ -9,6 +9,8 @@
 //! - [`ZnpPort`]: the ZNP host's transport (`hub_znp::Transport`) on a
 //!   [`LinkPort`], with the TI sticks' RTS reset (a bare [`LinkPort`] is
 //!   one too, without it: the probe of `auto`).
+//! - [`LinkPort`] is also the ZiGate host's transport
+//!   (`hub_zigate::Transport`, feature `zigate`): DTR and RTS untouched.
 //! - [`BridgeLines`]: a hardware reset through DTR and RTS wired as the
 //!   two-transistor auto-reset circuit of ESP boards, which the SONOFF
 //!   ZBDongle-E and -P copy: RTS (without DTR) holds the radio in reset,
@@ -909,6 +911,22 @@ impl hub_ezsp::Transport for LinkPort {
 /// select::probe_znp`): DTR and RTS untouched, no reset line. The backend
 /// runs on a [`ZnpPort`].
 impl hub_znp::Transport for LinkPort {
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        self.send(data)
+    }
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
+        self.recv(buf, timeout)
+    }
+    fn discard_input(&mut self) -> io::Result<()> {
+        self.clear();
+        Ok(())
+    }
+}
+
+/// The ZiGate host's transport: the port as it is (DTR and RTS untouched;
+/// the backend resets the radio with `0x0011`).
+#[cfg(feature = "zigate")]
+impl hub_zigate::Transport for LinkPort {
     fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
         self.send(data)
     }

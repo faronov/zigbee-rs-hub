@@ -312,7 +312,12 @@ impl std::fmt::Debug for TcpLink {
 
 /// The NCP health watchdog judges nothing while the link is down: no reset
 /// would reach the radio, and the radio is not at fault.
-#[cfg(any(feature = "zrhp", feature = "ezsp", feature = "znp"))]
+#[cfg(any(
+    feature = "zrhp",
+    feature = "ezsp",
+    feature = "znp",
+    feature = "zigate"
+))]
 impl hub_coord::watchdog::RemoteLink for TcpLink {
     fn down(&self) -> Option<&'static str> {
         (self.state() != LinkState::Connected).then_some("radio link down")

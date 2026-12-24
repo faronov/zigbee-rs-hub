@@ -39,7 +39,9 @@ serial-over-TCP bridge. Every option is also a configuration file key
   --backend B          auto (default: ask the radio), zrhp (zigbee-rs NCP),
                        ezsp (EmberZNet NCP: SONOFF ZBDongle-E, SLZB-06M/07),
                        znp (TI Z-Stack 3.x.0: SONOFF ZBDongle-P, SLZB-06/-06P7
-                       or UZG-01 with Z-Stack; experimental)
+                       or UZG-01 with Z-Stack; experimental), zigate (a
+                       ZiGate, NXP JN5169, with the Hub NCP ABI firmware
+                       image; experimental; never asked by auto)
   --baud N             serial rate (default 115200)
   --flow F             none (default), rtscts, xonxoff (EZSP only)
   --write-chunk N      bytes of a frame written at once to a serial radio:
@@ -106,7 +108,11 @@ updates and downloads (docs/linux.md):
   --probe              ask the radio what it runs (EZSP, ZRHP, then Z-Stack,
                        as auto; nothing written), print it as JSON (backend,
                        firmware, version, IEEE, the probes) and exit; status
-                       1 when nothing answered
+                       1 when nothing answered; with --backend zigate
+                       status 0 only for the Hub NCP ABI image
+  --probe-rf-module M  with --probe --backend zigate: status 0 only when
+                       the image reports RF module variant M as well
+                       (e.g. JN5169_M00_ETSI, ZHWG11LM_SKY66112)
   --version, --help
 simulated radio (--radio sim):
   --sim-devices        two plugs and a temperature sensor
@@ -176,6 +182,10 @@ pub enum Backend {
     /// A TI Z-Stack 3.x.0 coordinator (ZNP), on a serial port or behind a
     /// TCP bridge.
     Znp,
+    /// A ZiGate (NXP JN5169) with the Hub NCP ABI image, on a serial port
+    /// or behind a TCP bridge (builds with the `zigate` feature). Never
+    /// probed by `auto`.
+    Zigate,
 }
 
 impl Backend {
@@ -185,6 +195,7 @@ impl Backend {
             "zrhp" | "zigbee-rs" => Some(Backend::Zrhp),
             "ezsp" | "ember" => Some(Backend::Ezsp),
             "znp" | "zstack" | "z-stack" => Some(Backend::Znp),
+            "zigate" => Some(Backend::Zigate),
             _ => None,
         }
     }
@@ -195,6 +206,7 @@ impl Backend {
             Backend::Zrhp => "zrhp",
             Backend::Ezsp => "ezsp",
             Backend::Znp => "znp",
+            Backend::Zigate => "zigate",
         }
     }
 }
@@ -286,6 +298,9 @@ pub struct Config {
     pub check: bool,
     /// `--probe`.
     pub probe: bool,
+    /// `--probe-rf-module`: the RF module variant a ZiGate must report for
+    /// `--probe` to succeed.
+    pub probe_rf_module: Option<String>,
 }
 
 impl Default for Config {
@@ -321,6 +336,7 @@ impl Default for Config {
             sim: SimOptions::default(),
             check: false,
             probe: false,
+            probe_rf_module: None,
         }
     }
 }
@@ -472,6 +488,7 @@ struct Cli {
     sim: SimOptions,
     check: bool,
     probe: bool,
+    probe_rf_module: Option<String>,
     early: Option<Early>,
 }
 
@@ -509,6 +526,17 @@ fn cli(args: &[String]) -> Result<Cli, String> {
             }
             Ok(())
         };
+        if name == "--probe-rf-module" {
+            let v = match inline {
+                Some(v) => v,
+                None => {
+                    i += 1;
+                    args.get(i - 1).ok_or("--probe-rf-module: a value")?.clone()
+                }
+            };
+            c.probe_rf_module = Some(v);
+            continue;
+        }
         let key = name.strip_prefix("--").map(|k| k.replace('-', "_"));
         match key {
             Some(k) if k == "config" || KEYS.contains(&k.as_str()) => {
@@ -600,6 +628,7 @@ impl Config {
         cfg.sim = cli.sim;
         cfg.check = cli.check;
         cfg.probe = cli.probe;
+        cfg.probe_rf_module = cli.probe_rf_module;
         cfg.validate()?;
         Ok(Ok(cfg))
     }
@@ -642,7 +671,8 @@ impl Config {
             "radio" => self.radio = Some(Radio::parse(v)?),
             "serial_port" => *serial_port = Some(Radio::parse(v)?),
             "backend" => {
-                self.backend = Backend::parse(v).ok_or_else(|| bad("auto, zrhp, ezsp or znp"))?
+                self.backend =
+                    Backend::parse(v).ok_or_else(|| bad("auto, zrhp, ezsp, znp or zigate"))?
             }
             "baud" => {
                 self.baud = v
@@ -770,11 +800,27 @@ impl Config {
                         (or radio = \"…\" in the configuration file, ZRH_RADIO)"
                 .into());
         };
-        if self.flow == Flow::XonXoff && matches!(self.backend, Backend::Zrhp | Backend::Znp) {
-            return Err("flow xonxoff: EZSP only (ZRHP and ZNP frames are binary)".into());
+        if self.flow == Flow::XonXoff
+            && matches!(self.backend, Backend::Zrhp | Backend::Znp | Backend::Zigate)
+        {
+            return Err("flow xonxoff: EZSP only (ZRHP, ZNP and ZiGate frames are binary)".into());
+        }
+        if self.backend == Backend::Zigate {
+            if !cfg!(feature = "zigate") {
+                return Err("backend zigate: this build has no ZiGate backend".into());
+            }
+            if self.reset != Reset::None {
+                return Err(
+                    "reset dtr-rts: not with zigate (the backend resets the radio with 0x0011)"
+                        .into(),
+                );
+            }
         }
         if self.reset == Reset::DtrRts && self.flow == Flow::RtsCts {
             return Err("reset dtr-rts needs RTS: not with flow rtscts".into());
+        }
+        if self.probe_rf_module.is_some() && (!self.probe || self.backend != Backend::Zigate) {
+            return Err("--probe-rf-module: with --probe --backend zigate".into());
         }
         match radio {
             Radio::Sim if self.probe => {
@@ -791,7 +837,7 @@ impl Config {
             _ if self.sim.any() => return Err("--sim-…: with --radio sim only".into()),
             _ => {}
         }
-        if matches!(self.backend, Backend::Ezsp | Backend::Znp)
+        if matches!(self.backend, Backend::Ezsp | Backend::Znp | Backend::Zigate)
             && (self.sim.z2m_devices || self.sim.ts011f || self.sim.ota)
         {
             return Err(
@@ -1222,6 +1268,44 @@ mod tests {
         ] {
             let e = load(&format!("--radio sim {bad}"), &[], None).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_zigate_on_a_serial_port_or_a_bridge() {
+        let c = load(
+            "--radio /dev/ttyUSB0 --backend zigate --baud 115200",
+            &[],
+            None,
+        );
+        let tcp = load("--radio tcp://192.0.2.1:9999 --backend zigate", &[], None);
+        if !cfg!(feature = "zigate") {
+            assert!(c.unwrap_err().contains("no ZiGate backend"));
+            return;
+        }
+        assert_eq!(c.unwrap().backend, Backend::Zigate);
+        assert_eq!(tcp.unwrap().backend, Backend::Zigate);
+        let file = r#"radio = "/dev/ttyACM0"
+backend = "zigate"
+"#;
+        let c = load("--config /c.toml", &[], Some(("/c.toml", file))).unwrap();
+        assert_eq!((c.backend, c.baud), (Backend::Zigate, 115_200));
+        for (a, why) in [
+            (
+                "--radio /dev/ttyUSB0 --backend zigate --reset dtr-rts",
+                "0x0011",
+            ),
+            (
+                "--radio /dev/ttyUSB0 --backend zigate --flow xonxoff",
+                "EZSP only",
+            ),
+            (
+                "--radio sim --backend zigate --sim-z2m-devices",
+                "ZRHP simulator only",
+            ),
+        ] {
+            let e = load(a, &[], None).unwrap_err();
+            assert!(e.contains(why), "{a}: {e}");
         }
     }
 }

@@ -19,6 +19,7 @@ hub-ota = { workspace = true, optional = true }
 hub-ncp = { workspace = true, optional = true }
 hub-ezsp = { workspace = true, optional = true }
 hub-znp = { workspace = true, optional = true }
+hub-zigate = { workspace = true, optional = true }
 # A remote radio's TCP link (feature `remote-radio`), with the backends'
 # port traits.
 hub-link = { workspace = true, optional = true }
@@ -51,6 +52,9 @@ zrhp = ["dep:hub-ncp", "hub-link?/zrhp"]
 ezsp = ["dep:hub-ezsp", "hub-link?/ezsp"]
 # The ZNP backend (`hub-znp`, TI Z-Stack 3.x.0 coordinators): `Backend::znp`.
 znp = ["dep:hub-znp", "hub-link?/znp"]
+# The ZiGate backend (`hub-zigate`, a JN5169 with the Hub NCP ABI image):
+# `Backend::zigate`. The Linux daemon only, never an ESP image.
+zigate = ["dep:hub-zigate", "hub-coord/zigate", "hub-link?/zigate"]
 # A remote radio over TCP (`hub-link`, `docs/remote-radio.md`): the radio
 # setting, `hub/radio`, `Backend::remote`; radios of the backends built in
 # (ZRHP, EZSP, ZNP). About 45 KB of an image; off in the SLZB-06 image.
@@ -137,6 +141,7 @@ ed25519-compact = { version = "2.1", default-features = false }
 hub-ncp = { workspace = true, features = ["sim"] }
 hub-ezsp = { workspace = true, features = ["sim"] }
 hub-znp = { workspace = true, features = ["sim"] }
+hub-zigate = { workspace = true, features = ["sim"] }
 # A loopback bridge to a simulated NCP (the remote radio tests).
 hub-link = { workspace = true, features = ["bridge"] }
 zigbee-zrhp = { workspace = true, features = ["std"] }

@@ -1172,7 +1172,7 @@ ESP-хаб не шлёт ему каждый `entity_state` и `device_updated`:
 нет в очереди, всегда принимает кадр в пределах своего бюджета.
 
 ### 14.2 Устройства и сеть
-<!-- source: #142-devices-and-network sha256:659b37106c1a -->
+<!-- source: #142-devices-and-network sha256:d01124040609 -->
 
 `hub/info`, `network/info`, `network/permit_join`, `network/events`,
 `devices/list`, `devices/get`, `devices/update`, `devices/remove`,
@@ -1267,6 +1267,10 @@ ZRHP сначала читает сеть NCP, а его драйвер срав
 или другое радио к этому моменту к ним не привязываются, а запрос
 отвечает `in_doubt` с `previous_backup`.
 
+`form_pan_id` в `network/info` — `false`, когда PAN ID выбирает само радио
+(ZiGate): тогда `network/reset` и `network/form` отвергают `pan_id` до
+того, как что-либо сотрут; в остальных случаях поля нет.
+
 `devices/remove` (API 1.6) просит устройство покинуть сеть и ждёт его
 ответа; сонное устройство получает запрос, когда проснётся. `force: true`
 удаляет устройство сразу, в том числе пока его удаление ещё ждёт ответа:
@@ -1308,7 +1312,7 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 вкладки Green Power веб-интерфейса.
 
 ### 14.6 Обслуживание сети и хаба (API 1.2)
-<!-- source: #146-network-and-hub-maintenance-api-12 sha256:6bfea6ef91f8 -->
+<!-- source: #146-network-and-hub-maintenance-api-12 sha256:6c61034f8da2 -->
 
 Запросы к NCP выполняются как задания в двух очередях: **тяжёлые**
 (сканирования, карта, смена канала, бэкап, восстановление, сброс) и
