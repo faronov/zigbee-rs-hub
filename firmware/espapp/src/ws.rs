@@ -71,7 +71,7 @@ const MAX_FRAME: usize = hub_core::resources::WS_MAX_FRAME;
 /// Largest control frame payload (RFC 6455 5.5).
 const MAX_CONTROL: usize = 125;
 
-/// Frames one outbox run sends before it yields to the httpd thread's
+/// Writes one outbox run makes before it yields to the httpd thread's
 /// other work (incoming frames, handshakes); it queues itself again.
 const PUMP_BATCH: usize = 16;
 
@@ -181,8 +181,8 @@ impl Endpoint {
     /// A completed handshake on `fd`; `link`: it may ask for the API token
     /// with the hub's button ([`may_link`]).
     fn open(&self, hd: httpd_handle_t, fd: i32, link: bool) {
-        // A frame's header and payload are written separately:
-        // with Nagle the payload waited for the client's delayed ACK.
+        // With Nagle a message waited for the client's delayed ACK of the
+        // one before.
         let on: i32 = 1;
         unsafe {
             lwip_setsockopt(
@@ -354,7 +354,7 @@ unsafe extern "C" fn pump(arg: *mut c_void) {
     run(arg.cast());
 }
 
-/// Writes up to [`PUMP_BATCH`] frames, on the httpd thread.
+/// Up to [`PUMP_BATCH`] writes, on the httpd thread.
 fn run(hd: httpd_handle_t) {
     let done = OUTBOX.lock().unwrap().pump(now_ms(), PUMP_BATCH, &mut |fd, bytes| {
         if is_websocket(hd, fd) { write(fd, bytes) } else { Err(Broken) }

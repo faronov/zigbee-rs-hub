@@ -4,8 +4,9 @@
 //! One thread writes for every client. A socket may take part of a frame: the
 //! rest stays first in that connection's queue, and nothing else goes to it
 //! before the frame is whole (bytes in between would be read as its
-//! payload). The other clients go on meanwhile. `firmware/espapp` `ws` has
-//! the sockets.
+//! payload). The other clients go on meanwhile. What is queued for a client
+//! when its turn comes goes in as few TCP segments as it fits; nothing waits
+//! for more to come. `firmware/espapp` `ws` has the sockets.
 
 use std::collections::VecDeque;
 
@@ -13,6 +14,10 @@ use hub_core::resources::{Resources, WsAdmit, WsQueue, ws_admit, ws_may_wait};
 
 /// Bytes a queued frame costs besides its payload.
 pub const FRAME_OVERHEAD: usize = 64;
+
+/// The data of a full TCP segment (`CONFIG_LWIP_TCP_MSS`, ESP-IDF's
+/// default): the most that frames are put together for.
+pub const SEGMENT: usize = 1440;
 
 /// A client whose socket took nothing for this long is closed.
 pub const STALLED_MS: u32 = 4000;
@@ -73,22 +78,30 @@ impl Frame {
         (h, n)
     }
 
-    /// Offers what is left of it. Whether the socket took some, and whether
-    /// it has all of it now.
-    fn write(&mut self, fd: i32, write: Write) -> Result<(bool, bool), Broken> {
+    fn left(&self) -> usize {
+        self.header().1 + self.payload.len() - self.sent
+    }
+
+    /// Adds what is left of it to `out`, as far as there is room.
+    fn copy_to(&self, out: &mut Vec<u8>) {
         let (head, n) = self.header();
-        let before = self.sent;
-        loop {
-            let rest = if self.sent < n { &head[self.sent..n] } else { &self.payload[self.sent - n..] };
-            if rest.is_empty() {
-                return Ok((true, true));
-            }
-            match write(fd, rest)?.min(rest.len()) {
-                0 => return Ok((self.sent > before, false)),
-                took => self.sent += took,
-            }
+        let (head, payload) = (&head[self.sent.min(n)..n], &self.payload[self.sent.saturating_sub(n)..]);
+        for part in [head, payload] {
+            let room = out.capacity() - out.len();
+            out.extend_from_slice(&part[..part.len().min(room)]);
         }
     }
+}
+
+/// An empty buffer for `n` bytes, or `None` while the heap has no such block.
+fn buffer(n: usize) -> Option<Vec<u8>> {
+    #[cfg(test)]
+    if tests::NO_BLOCK.get() {
+        return None;
+    }
+    let mut b = Vec::new();
+    b.try_reserve_exact(n).ok()?;
+    Some(b)
 }
 
 struct Client {
@@ -107,6 +120,63 @@ struct Client {
 impl Client {
     fn between_frames(&self) -> bool {
         self.frames.front().is_none_or(|f| f.sent == 0)
+    }
+
+    /// One write of what is queued: whole segments of a long frame as they
+    /// are, else what is left of the first frame and the next ones together,
+    /// up to a segment. lwIP keeps a full segment's buffer for each write
+    /// until the client has confirmed it: a header, or a short event, on its
+    /// own took as much as 1440 B. How many bytes the socket took, and
+    /// whether that was all.
+    fn write(&mut self, write: Write) -> Result<(usize, bool), Broken> {
+        let Some(f) = self.frames.front() else { return Ok((0, true)) };
+        let (head, n) = f.header();
+        let long = f.sent.checked_sub(n).map_or(0, |at| (f.payload.len() - at) / SEGMENT * SEGMENT);
+        let mut offer = |bytes: &[u8]| write(self.fd, bytes).map(|took| (took.min(bytes.len()), took >= bytes.len()));
+        let done = if long > 0 {
+            offer(&f.payload[f.sent - n..][..long])?
+        } else {
+            // The answer to a PING goes behind the frame being sent.
+            let most = if self.pong.is_some() { 1 } else { usize::MAX };
+            let mut all = 0;
+            for f in self.frames.iter().take(most) {
+                all += f.left();
+                if all >= SEGMENT {
+                    break;
+                }
+            }
+            match buffer(all.min(SEGMENT)) {
+                Some(mut b) => {
+                    for f in self.frames.iter().take(most) {
+                        if b.len() == b.capacity() {
+                            break;
+                        }
+                        f.copy_to(&mut b);
+                    }
+                    offer(&b)?
+                }
+                None if f.sent < n => offer(&head[f.sent..n])?,
+                None => offer(&f.payload[f.sent - n..])?,
+            }
+        };
+        self.took(done.0);
+        Ok(done)
+    }
+
+    /// The socket has the next `n` bytes: the frames it has whole go.
+    fn took(&mut self, mut n: usize) {
+        while let Some(f) = self.frames.front_mut() {
+            let part = n.min(f.left());
+            f.sent += part;
+            n -= part;
+            if f.left() > 0 {
+                return;
+            }
+            let (cost, over) = (f.cost(), f.over);
+            self.count.queued -= cost;
+            self.count.over -= if over { cost } else { 0 };
+            self.frames.pop_front();
+        }
     }
 }
 
@@ -225,14 +295,16 @@ impl Outbox {
     /// ended so). The connection is out of the outbox then.
     pub fn farewell(&mut self, fd: i32, payload: &[u8], write: Write) {
         if self.clients.iter().any(|c| c.fd == fd && c.between_frames()) {
-            let mut f = Frame { op: Op::Close, fin: true, over: false, payload: payload.into(), sent: 0 };
-            let _ = f.write(fd, write);
+            let f = Frame { op: Op::Close, fin: true, over: false, payload: payload.into(), sent: 0 };
+            let mut b = Vec::with_capacity(f.left());
+            f.copy_to(&mut b);
+            let _ = write(fd, &b);
         }
         self.close(fd);
     }
 
-    /// Writes up to `most` frames, the clients in turn, to the sockets that
-    /// have room; `now` in ms.
+    /// Up to `most` writes, the clients in turn, to the sockets that have
+    /// room; `now` in ms.
     pub fn pump(&mut self, now: u32, most: usize, write: Write) -> Pumped {
         let mut out = Pumped::default();
         let mut left = most;
@@ -253,26 +325,24 @@ impl Outbox {
                     c.count.queued += f.cost();
                     c.frames.push_front(f);
                 }
-                let Some(f) = c.frames.front_mut() else { continue };
+                if c.frames.is_empty() {
+                    continue;
+                }
                 if left == 0 {
                     out.more = true;
                     return out;
                 }
                 left -= 1;
                 any = true;
-                match f.write(c.fd, write) {
+                match c.write(write) {
                     Ok((_, true)) => {
-                        let (cost, over) = (f.cost(), f.over);
-                        c.count.queued -= cost;
-                        c.count.over -= if over { cost } else { 0 };
-                        c.frames.pop_front();
                         c.stuck = None;
                         continue;
                     }
-                    Ok((some, false)) => {
+                    Ok((took, false)) => {
                         full.push(c.fd);
                         let since = *c.stuck.get_or_insert(now);
-                        if some {
+                        if took > 0 {
                             c.stuck = Some(now);
                             continue;
                         }
@@ -295,15 +365,26 @@ impl Outbox {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::collections::BTreeMap;
 
     use super::*;
 
-    /// Sockets with room for so many bytes, and what each took.
+    thread_local! {
+        /// The heap has no block for a write of several frames.
+        pub(super) static NO_BLOCK: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// The budgets of every kind of image.
+    const PROFILES: [Resources; 4] = [Resources::PSRAM, Resources::NO_PSRAM, Resources::LITE, Resources::LITE_EZSP];
+
+    /// Sockets with room for so many bytes, what each took, and in what
+    /// writes.
     #[derive(Default)]
     struct Net {
         room: BTreeMap<i32, usize>,
         got: BTreeMap<i32, Vec<u8>>,
+        writes: BTreeMap<i32, Vec<usize>>,
         broken: Vec<i32>,
     }
 
@@ -316,6 +397,9 @@ mod tests {
             let n = b.len().min(*room);
             *room -= n;
             self.got.entry(fd).or_default().extend(&b[..n]);
+            if n > 0 {
+                self.writes.entry(fd).or_default().push(n);
+            }
             Ok(n)
         }
 
@@ -343,6 +427,20 @@ mod tests {
         o.push(fd, 1, op, fin, payload.to_vec(), &Resources::PSRAM, usize::MAX)
     }
 
+    /// A short text message as it goes over the wire.
+    fn frame(p: &[u8]) -> Vec<u8> {
+        let mut b = vec![0x81];
+        match p.len() {
+            n @ ..126 => b.push(n as u8),
+            n => {
+                b.push(126);
+                b.extend((n as u16).to_be_bytes());
+            }
+        }
+        b.extend(p);
+        b
+    }
+
     fn two() -> Outbox {
         let mut o = Outbox::new();
         o.open(1, 1);
@@ -350,16 +448,23 @@ mod tests {
         o
     }
 
-    /// A socket takes the pieces of a message a few bytes at a time, also in
-    /// the middle of a header: the client reads whole frames.
+    /// A socket takes the pieces of a message, and short messages after it,
+    /// a few bytes at a time, also in the middle of a header: the client
+    /// reads whole frames. Also while there is no memory to join them.
     #[test]
     fn a_frame_goes_on_where_the_socket_stopped() {
-        for step in [1, 3, 4, 5, 1000, 5760, 70_000] {
+        for (step, no_block) in [1, 3, 4, 5, 700, 1000, 1441, 5760, 70_000].into_iter().flat_map(|s| [(s, false), (s, true)]) {
+            NO_BLOCK.set(no_block);
             let (mut o, mut net) = (two(), Net::default());
-            let pieces = [vec![b'a'; 8192], vec![b'b'; 125], vec![b'c'; 126], vec![b'd'; 66_000]];
-            for (i, p) in pieces.iter().enumerate() {
-                let op = if i == 0 { Op::Text } else { Op::Continuation };
-                assert_eq!(text(&mut o, 1, op, i == 3, p), Pushed::Queued);
+            let mut frames: Vec<_> = [(8192, b'a'), (125, b'b'), (126, b'c'), (66_000, b'd')]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (n, b))| (u8::from(i == 0), i == 3, vec![b; n]))
+                .collect();
+            frames.extend((0..9).map(|i| (1, true, vec![i; 10 + usize::from(i) * 97])));
+            for (op, fin, p) in &frames {
+                let op = if *op == 1 { Op::Text } else { Op::Continuation };
+                assert_eq!(text(&mut o, 1, op, *fin, p), Pushed::Queued);
             }
             let mut now = 0;
             while !o.is_empty() {
@@ -368,9 +473,135 @@ mod tests {
                 now += STALLED_MS - 1;
             }
             assert_eq!(o.queued(1, 1), 0);
-            let want: Vec<_> = pieces.into_iter().enumerate().map(|(i, p)| (u8::from(i == 0), i == 3, p)).collect();
-            assert_eq!(net.frames(1), want, "{step}");
+            assert_eq!(net.frames(1), frames, "{step} {no_block}");
         }
+        NO_BLOCK.set(false);
+    }
+
+    /// What is queued goes in full segments, the last one aside: no header
+    /// and no short message has one of its own. A message that comes alone
+    /// goes at once, whole. The budgets are freed as before.
+    #[test]
+    fn what_is_queued_shares_segments() {
+        for r in PROFILES {
+            let (mut o, mut net) = (two(), Net::default());
+            net.room.extend([(1, usize::MAX), (2, usize::MAX)]);
+            let push = |o: &mut Outbox, fd, p: Vec<u8>| assert_eq!(o.push(fd, 1, Op::Text, true, p, &r, usize::MAX), Pushed::Queued);
+            push(&mut o, 1, vec![b'x'; 300]);
+            assert_eq!(net.pump(&mut o, 0), Pumped::default());
+            assert_eq!(net.writes[&1], [304]);
+
+            // As many as every profile takes: 20 events and a piece.
+            for i in 0..20u8 {
+                push(&mut o, 1, vec![i; 300]);
+            }
+            push(&mut o, 1, vec![b'p'; r.snapshot_chunk_bytes]);
+            push(&mut o, 2, vec![b'y'; 50]);
+            while net.pump(&mut o, 0).more {}
+            let writes = &net.writes[&1][1..];
+            let bytes = 20 * 304 + r.snapshot_chunk_bytes + 4;
+            assert_eq!(writes.iter().sum::<usize>(), bytes);
+            let (last, full) = writes.split_last().unwrap();
+            assert!(full.iter().all(|w| w % SEGMENT == 0) && *last <= SEGMENT, "{writes:?}");
+            assert_eq!(full.iter().sum::<usize>(), (bytes - 1) / SEGMENT * SEGMENT);
+            assert_eq!(net.writes[&2], [52], "each client's own");
+            assert_eq!(net.frames(1).len(), 22);
+            assert_eq!((o.queued(1, 1), o.queued(2, 1), o.is_empty()), (0, 0, true));
+        }
+    }
+
+    /// A client reads a little at a time while messages keep coming, with
+    /// the budgets of every profile: it gets each message once, whole and in
+    /// order, or falls behind; the other one gets all of its own.
+    #[test]
+    fn a_slow_reader_gets_its_messages_whole() {
+        for r in PROFILES {
+            for seed in 1..40u32 {
+                let (mut o, mut net) = (two(), Net::default());
+                net.room.extend([(1, 0), (2, usize::MAX)]);
+                let mut x = seed;
+                let mut rand = |n: u32| {
+                    x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    (x >> 16) % n
+                };
+                let (mut sent, mut other, mut now) = (Vec::new(), Vec::new(), 0);
+                for i in 0..200u32 {
+                    let most = if rand(8) == 0 { 4000 } else { 500 };
+                    let p = vec![i as u8; rand(most) as usize];
+                    match o.push(1, 1, Op::Text, true, p.clone(), &r, usize::MAX) {
+                        Pushed::Queued => sent.push(p.clone()),
+                        end => {
+                            assert!(matches!(end, Pushed::Behind(..) | Pushed::Gone));
+                            net.room.insert(1, 0);
+                        }
+                    }
+                    assert_eq!(o.push(2, 1, Op::Text, true, p.clone(), &r, usize::MAX), Pushed::Queued);
+                    other.push(p);
+                    if o.is_open(1, 1) {
+                        *net.room.get_mut(&1).unwrap() += rand(700) as usize;
+                    }
+                    assert_eq!(net.pump(&mut o, now).close, []);
+                    now += 10;
+                }
+                let payloads = |net: &Net, fd| net.frames(fd).into_iter().map(|f| f.2).collect::<Vec<_>>();
+                assert_eq!(payloads(&net, 2), other);
+                if o.is_open(1, 1) {
+                    net.room.insert(1, usize::MAX);
+                    while net.pump(&mut o, now).more {}
+                    assert_eq!(payloads(&net, 1), sent);
+                } else {
+                    let whole: Vec<u8> = sent.iter().flat_map(|p| frame(p)).collect();
+                    assert!(whole.starts_with(net.got.get(&1).map_or(&[], |g| g)), "a part of what was sent");
+                }
+                assert!(o.is_empty() && o.queued(1, 1) + o.queued(2, 1) == 0);
+            }
+        }
+    }
+
+    /// The connection ends in the middle of a write of several messages:
+    /// those the socket has whole are done, a CLOSE goes only between two,
+    /// nothing is left, and the other client gets the rest of its own.
+    #[test]
+    fn a_client_that_closes_amid_joined_messages_leaves_nothing() {
+        for (room, whole) in [(204, Some(1)), (408, Some(2)), (300, None), (205, None)] {
+            for r in PROFILES {
+                let (mut o, mut net) = (two(), Net::default());
+                net.room.extend([(1, room), (2, room)]);
+                for i in 0..5 {
+                    for fd in [1, 2] {
+                        assert_eq!(o.push(fd, 1, Op::Text, true, vec![i; 200], &r, usize::MAX), Pushed::Queued);
+                    }
+                }
+                net.pump(&mut o, 0);
+                assert_eq!(o.queued(1, 1), (5 - room / 204) * (200 + FRAME_OVERHEAD));
+                net.room.extend([(1, usize::MAX), (2, usize::MAX)]);
+                o.farewell(1, &1000u16.to_be_bytes(), &mut |fd, b| net.write(fd, b));
+                match whole {
+                    Some(n) => {
+                        assert_eq!(net.frames(1).len(), n + 1);
+                        assert_eq!(net.frames(1)[n], (8, true, vec![3, 232]));
+                        assert_eq!(net.writes[&1].last(), Some(&4), "header and payload in one");
+                    }
+                    None => assert_eq!(net.got[&1].len(), room),
+                }
+                assert_eq!((o.is_open(1, 1), o.queued(1, 1)), (false, 0));
+                net.pump(&mut o, 1);
+                assert_eq!(net.frames(2).len(), 5);
+                assert!(o.is_empty());
+            }
+        }
+        // The socket fails at the next write.
+        let (mut o, mut net) = (two(), Net::default());
+        net.room.extend([(1, 300), (2, usize::MAX)]);
+        for i in 0..5 {
+            text(&mut o, 1, Op::Text, true, &[i; 200]);
+            text(&mut o, 2, Op::Text, true, &[i; 200]);
+        }
+        net.pump(&mut o, 0);
+        net.broken.push(1);
+        assert_eq!(net.pump(&mut o, 1).close, [(1, false)]);
+        assert!(o.is_empty() && !o.is_open(1, 1) && net.got[&1].len() == 300);
+        assert_eq!(net.frames(2).len(), 5);
     }
 
     /// The hub's PING and the answer to the client's go between frames, the
@@ -425,14 +656,14 @@ mod tests {
     fn a_stuck_client_holds_up_nobody() {
         let (mut o, mut net) = (two(), Net::default());
         net.room.extend([(1, 100), (2, usize::MAX)]);
-        for i in 0..40u8 {
+        for i in 0..100u8 {
             text(&mut o, 1, Op::Text, true, &[i; 300]);
             text(&mut o, 2, Op::Text, true, &[i; 300]);
         }
         let first = net.pump(&mut o, 0);
         assert!(first.more, "the thread has other work, too");
         while net.pump(&mut o, 0).more {}
-        assert_eq!(net.frames(2).len(), 40);
+        assert_eq!(net.frames(2).len(), 100);
         assert_eq!((o.queued(2, 1), net.got[&1].len()), (0, 100));
         assert_eq!(net.pump(&mut o, STALLED_MS - 1), Pumped::default());
         // It took some: the time starts again.
