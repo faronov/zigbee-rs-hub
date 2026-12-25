@@ -5,7 +5,7 @@
 //! it under a lock; the tests drive it with the real device engine.
 
 use hub_devices::api::{MAX_JSON_DEPTH, json_nests_within};
-use hub_mqtt::model::{Device, Entity, Model, State, array_items};
+use hub_mqtt::model::{Device, Entity, Model, Splitter, State};
 use hub_vecmap::VecMap;
 use log::{info, warn};
 use hub_devices::json;
@@ -497,25 +497,33 @@ impl Bridge {
     }
 
     fn on_snapshot(&mut self, text: &str) {
-        let parse = parse_frame;
         let mut m = Model::default();
-        for t in array_items(text, "devices").unwrap_or_default() {
-            if let Some(d) = parse(t).as_ref().and_then(Device::from_record) {
-                m.devices.insert(d.id.clone(), Box::new(d));
+        // The devices come first, then the entities, then their states.
+        Splitter::default().feed(text, |key, item| {
+            let Some(v) = std::str::from_utf8(item).ok().and_then(parse_frame) else {
+                return;
+            };
+            match key {
+                "devices" => {
+                    if let Some(d) = Device::from_record(&v) {
+                        m.devices.insert(d.id.clone(), Box::new(d));
+                    }
+                }
+                "entities" => {
+                    if let Some(e) = Entity::from_record(&v) {
+                        m.entities.insert(e.uid.clone(), Box::new(e));
+                    }
+                }
+                "states" => {
+                    if let Some((uid, st, _)) = State::from_msg(&v)
+                        && let Some(e) = m.entities.get_mut(&uid)
+                    {
+                        e.st = Some(st);
+                    }
+                }
+                _ => {}
             }
-        }
-        for t in array_items(text, "entities").unwrap_or_default() {
-            if let Some(e) = parse(t).as_ref().and_then(Entity::from_record) {
-                m.entities.insert(e.uid.clone(), Box::new(e));
-            }
-        }
-        for t in array_items(text, "states").unwrap_or_default() {
-            if let Some((uid, st, _)) = parse(t).as_ref().and_then(State::from_msg)
-                && let Some(e) = m.entities.get_mut(&uid)
-            {
-                e.st = Some(st);
-            }
-        }
+        });
         self.m = m;
         // Devices removed while the bridge was away give their endpoints up.
         let devices = &self.m.devices;
