@@ -1038,6 +1038,33 @@ fn restored_groups_replace_those_of_records_hidden_until_then() {
     r.sim.stop();
 }
 
+/// A hub without PSRAM has no room for all groups of a larger hub's backup:
+/// the answer names those it left out.
+#[test]
+fn a_restore_names_the_groups_it_left_out() {
+    use crate::tests::stop;
+    let r = rig(Store::volatile());
+    let app = App::start(r.ncp.clone(), AppConfig { groups_bytes: Some(2 * 1024), ..cfg() });
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    let groups: Vec<J> = (1..=9).map(|i| json!({"id": i, "name": format!("Room {i}"), "hub_member": false, "members": [], "scenes": []})).collect();
+    let res = restore(&app, sid, &rx, 1, json!(groups));
+    let left_out = ok(&res)["groups_left_out"].as_array().unwrap().clone();
+    let list = ok(&call(&app, sid, &rx, 2, json!({"type": "groups/list"}))).clone();
+    let kept = list.as_array().unwrap().len();
+    assert!((1..9).contains(&kept), "{list}");
+    assert_eq!(kept + left_out.len(), 9);
+    assert_eq!(left_out.last().unwrap(), "Room 9");
+    let stored = r.ncp.with_store(|s| s.kv_keys("grp/").len());
+    assert_eq!(stored, kept);
+    // All of them fit: nothing to name.
+    let res = restore(&app, sid, &rx, 3, json!(groups[..1]));
+    assert!(ok(&res).get("groups_left_out").is_none(), "{res}");
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 /// Groups of a backup the store refuses: the restore says so.
 #[test]
 fn restored_groups_that_are_not_stored_fail_the_restore() {

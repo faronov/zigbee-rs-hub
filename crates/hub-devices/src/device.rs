@@ -700,6 +700,12 @@ impl EntityState {
         self.more.if_set().and_then(|m| m.cold.if_set())
     }
 
+    /// Sizes of its heap blocks (0: none), without texts and what is cold.
+    pub(crate) fn blocks(&self) -> [usize; 2] {
+        let more = usize::from(self.more.is_set()) * size_of::<StateMore>();
+        [more, self.parts().capacity() * size_of::<(Sym, Value)>()]
+    }
+
     /// Releases what no longer holds anything (`shrink`: and the room
     /// beyond the parts).
     pub fn tidy(&mut self, shrink: bool) {

@@ -83,6 +83,9 @@ impl hub_app::Platform for Gateway {
         if let Some(m) = r.max_devices {
             limits["max_devices"] = m.into();
         }
+        if let Some(m) = r.groups_bytes {
+            limits["groups_bytes"] = m.into();
+        }
         put("limits", limits);
         #[cfg(feature = "files")]
         put("storage", crate::files::status_json());

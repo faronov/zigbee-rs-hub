@@ -12,9 +12,12 @@ thread_local! {
     static LIVE: Cell<isize> = const { Cell::new(0) };
     static PEAK: Cell<isize> = const { Cell::new(0) };
     static LARGEST: Cell<usize> = const { Cell::new(0) };
+    static BLOCKS: Cell<isize> = const { Cell::new(0) };
 }
 
 fn count(d: isize) {
+    let esp = ((d.abs() + 3) / 4 * 4).max(12) + 4;
+    let _ = BLOCKS.try_with(|b| b.set(b.get() + if d > 0 { esp } else { -esp }));
     let _ = LIVE.try_with(|l| {
         let v = l.get() + d;
         l.set(v);
@@ -68,4 +71,9 @@ pub fn peak_and_largest<R>(f: impl FnOnce() -> R) -> (R, isize, usize) {
     LARGEST.with(|l| l.set(0));
     let r = f();
     (r, PEAK.with(Cell::get) - base, LARGEST.with(Cell::get))
+}
+
+/// The live heap as the ESP32's allocator has it.
+pub fn blocks() -> isize {
+    BLOCKS.with(Cell::get)
 }

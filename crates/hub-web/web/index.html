@@ -861,7 +861,7 @@ $("#rsf").onchange=async e=>{
  if(!confirm("Restore network PAN "+b.pan_id+", channel "+b.channel+" with "+(b.devices||[]).length+" devices onto this hub's radio? Never run the old coordinator at the same time."+gpNot(b)))return;
  $("#bks").textContent="restoring…";
  try{const u=q=>upload(b,q).catch(err=>{const m=err.message,k=["force","confirm","confirm_ieee_write_once"].find(k=>!q[k]&&m.includes("set "+k+" "));if(k&&confirm(m+"\n\nGo on?"))return u({...q,[k]:!0});throw err});let r=await u({});
-  if(r){kept(r.previous_backup);$("#bks").textContent="Restored PAN "+hex(r.pan_id,4)+" on channel "+r.channel+": "+r.devices+" devices, "+r.children+" children, "+r.link_keys_on_ncp+" link keys"}}
+  if(r){kept(r.previous_backup);$("#bks").textContent="Restored PAN "+hex(r.pan_id,4)+" on channel "+r.channel+": "+r.devices+" devices, "+r.children+" children, "+r.link_keys_on_ncp+" link keys"+(r.groups_left_out?"; no room for groups: "+r.groups_left_out.join(", "):"")}}
  catch(err){$("#bks").textContent="";toast("restore: "+err.message)}};
 $("#nrb").onclick=e=>{
  if($("#nconf").value!="RESET")return toast("Type RESET to confirm");

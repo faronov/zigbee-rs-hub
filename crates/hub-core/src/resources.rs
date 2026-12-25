@@ -81,6 +81,11 @@ pub struct Resources {
     /// 250 B until it is answered or given up: 100 members added together
     /// took 25 KB.
     pub group_requests: Option<usize>,
+    /// Heap the groups, their members, scenes and bindings may take together
+    /// (`None`: no limit). A group takes about 0.35 KB, each of its members
+    /// 52 B, a scene 90 B a member, a binding 16 B (32-bit). More of them
+    /// are refused; those stored are loaded.
+    pub groups_bytes: Option<usize>,
     /// Frames kept per device for `devices/diagnostics`.
     pub diag_frames: usize,
     /// Bytes of the recent log lines kept for `hub/logs` (internal heap
@@ -171,6 +176,7 @@ impl Resources {
         health_hours: 24,
         max_devices: None,
         group_requests: None,
+        groups_bytes: None,
         diag_frames: 50,
         diag_frames_bytes: None,
         log_ring_bytes: 3 * 1024,
@@ -227,6 +233,13 @@ impl Resources {
         health_hours: 6,
         max_devices: Some(NO_PSRAM_MAX_DEVICES),
         group_requests: Some(8),
+        // Six rooms of four lamps, a group of all, two scenes in each and
+        // four remotes take 6.5 KB. Measured on the classic ESP32 on Wi-Fi
+        // with 24 devices and 11.6 KB of a test bridge (as if there were
+        // 31): with all of it used 31 KB are free, and two clients that
+        // ask for every list without a pause leave 8 to 11 KB of them at
+        // the least; one such run of five ran out.
+        groups_bytes: Some(8 * 1024),
         diag_frames: 8,
         // Every device's 8 frames up to about 15 devices (frames of
         // ~26 B), fewer each beyond.
@@ -290,6 +303,10 @@ impl Resources {
         // network's).
         passive_paths: LITE_MAX_DEVICES + 8,
         health_devices: LITE_MAX_DEVICES + 8,
+        // The ZRHP host core leaves less than the other images: at 25
+        // devices, with the no-PSRAM profile's 8 KiB of them, two clients
+        // that ask for every list without a pause used up the rest.
+        groups_bytes: Some(5 * 1024),
         // Half the no-PSRAM profile's 6 h: 0.10 KB a device instead of
         // 0.15 (the weak-link reasons are judged over these hours).
         health_hours: 3,
@@ -327,6 +344,7 @@ impl Resources {
         max_devices: Some(LITE_ZNP_MAX_DEVICES),
         passive_paths: LITE_ZNP_MAX_DEVICES + 8,
         health_devices: LITE_ZNP_MAX_DEVICES + 8,
+        groups_bytes: Self::NO_PSRAM.groups_bytes,
         ..Self::LITE
     };
 
@@ -340,6 +358,7 @@ impl Resources {
         max_devices: Some(LITE_EZSP_MAX_DEVICES),
         passive_paths: LITE_EZSP_MAX_DEVICES + 8,
         health_devices: LITE_EZSP_MAX_DEVICES + 8,
+        groups_bytes: Self::NO_PSRAM.groups_bytes,
         ..Self::LITE
     };
 
@@ -609,16 +628,18 @@ mod tests {
         // The SLZB-06's full Wi-Fi stays Ethernet-only; the lite station is
         // the measured fallback.
         assert_eq!((base.wifi_fallback_min_free, lite.wifi_fallback_min_free), (None, Some(68 * 1024)));
-        // The ZNP image: only the device limit and the tables that follow
-        // it differ.
+        // The ZNP image: only the device limit, the tables that follow it
+        // and the room for groups differ.
         let znp = Resources::LITE_ZNP;
         let same = Resources {
             max_devices: lite.max_devices,
             passive_paths: lite.passive_paths,
             health_devices: lite.health_devices,
+            groups_bytes: lite.groups_bytes,
             ..znp
         };
         assert_eq!(same, lite);
+        assert!(znp.groups_bytes > lite.groups_bytes);
         assert!(znp.max_devices > lite.max_devices);
         // The EZSP image: the same, with its own device limit.
         let ezsp = Resources::LITE_EZSP;
@@ -626,9 +647,11 @@ mod tests {
             max_devices: lite.max_devices,
             passive_paths: lite.passive_paths,
             health_devices: lite.health_devices,
+            groups_bytes: lite.groups_bytes,
             ..ezsp
         };
         assert_eq!(same, lite);
+        assert!(ezsp.groups_bytes > lite.groups_bytes);
         assert!(ezsp.max_devices > lite.max_devices && ezsp.max_devices <= znp.max_devices);
     }
 

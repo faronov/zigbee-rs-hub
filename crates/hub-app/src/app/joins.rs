@@ -228,7 +228,11 @@ impl Runner {
             }
             a.removed = gone.len();
         }
-        a.groups = self.engine.zg_merge_groups(&b.groups, now);
+        let groups = self.engine.zg_merge_groups(&b.groups, now);
+        (a.groups, a.groups_left_out) = (groups.taken, groups.left_out);
+        if !a.groups_left_out.is_empty() {
+            warn!("app: import: no room for {} groups: {}", a.groups_left_out.len(), a.groups_left_out.join(", "));
+        }
         if b.replaces {
             // Before the forced flush below stores them: the replaced
             // network's NCP-imported devices the import does not list.
@@ -249,18 +253,20 @@ impl Runner {
     }
 
     /// A restored backup's groups and Green Power bindings replace the hub's, those of records the
-    /// restore made readable too. Whether they are stored.
+    /// restore made readable too. The groups that had no room, by name;
+    /// `None`: not stored.
     #[inline(never)]
     pub(super) fn restore_groups(
         &mut self,
         groups: Option<&[serde_json::Value]>,
         gp_bindings: Option<Vec<GpBindingRecord>>,
         now: Millis,
-    ) -> bool {
+    ) -> Option<Vec<String>> {
         self.engine.begin_load();
         self.check_registry(now);
-        if let Some(l) = groups {
-            self.engine.zg_replace_groups(l, now);
+        let left_out = groups.map(|l| self.engine.zg_replace_groups(l, now).left_out).unwrap_or_default();
+        if !left_out.is_empty() {
+            warn!("app: no room for {} groups of the restored backup: {}", left_out.len(), left_out.join(", "));
         }
         self.loaded();
         self.note_touched(now);
@@ -283,7 +289,7 @@ impl Runner {
         self.registry.flush(&*self.records, &mut self.engine, now, true);
         info!("app: {} groups from the restored backup", self.engine.zg.groups.len());
         let open = kv::with(&*self.records, |s| s.gate()) == hub_store::Gate::Open;
-        kept && self.registry.loaded && open && self.registry.errors == errors
+        (kept && self.registry.loaded && open && self.registry.errors == errors).then_some(left_out)
     }
 
     /// `permit_join` events whoever opened or closed joining (API, console,

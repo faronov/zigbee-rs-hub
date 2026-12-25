@@ -1511,7 +1511,7 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 вкладки Green Power веб-интерфейса.
 
 ### 14.6 Обслуживание сети и хаба (API 1.2)
-<!-- source: #146-network-and-hub-maintenance-api-12 sha256:414feb4e048f -->
+<!-- source: #146-network-and-hub-maintenance-api-12 sha256:193e4ace17db -->
 
 Запросы к NCP выполняются как задания в двух очередях: **тяжёлые**
 (сканирования, карта, смена канала, бэкап, восстановление, сброс) и
@@ -1556,12 +1556,15 @@ Assistant и Интернета, включая расписания; вычис
 delete|enable|run|traces`.
 
 ### 14.9 Группы, сцены и привязки (API 1.3)
-<!-- source: #149-groups-scenes-and-bindings-api-13 sha256:6823d270dbfa -->
+<!-- source: #149-groups-scenes-and-bindings-api-13 sha256:236f69a605c0 -->
 
 Группы Zigbee хаба (ID 0x0001–0xFFF7, кроме группы GP 0x0B84; конечная
 точка хаба может входить в группу), сцены по группам, привязки
 устройство–устройство и устройство–группа. Запросы: `groups/*`,
-`scenes/*`, `bindings/*`.
+`scenes/*`, `bindings/*`. У хаба без PSRAM на всё это есть предел памяти
+(`limits.groups_bytes` в `hub/system`): сверх него ответ `no_space`, а
+группы резервной копии или импорта, которым нет места, перечислены в
+`groups_left_out` ([no-psram.md](no-psram.ru.md#группы-сцены-и-привязки)).
 
 ### 14.10 Мост MQTT (совместимый с Zigbee2MQTT; API 1.3)
 <!-- source: #1410-mqtt-bridge-zigbee2mqtt-compatible-api-13 sha256:7130b3d69f25 -->

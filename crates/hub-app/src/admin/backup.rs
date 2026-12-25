@@ -583,28 +583,29 @@ impl Admin {
             out(JobOut::Reimport);
             // Confirmed: the answer says they are stored.
             let stored = if groups.is_none() && gp_bindings.is_none() {
-                Ok(())
+                Ok(Vec::new())
             } else {
                 super::import::wait_writable(&*records, "the Green Power bindings and groups of the backup were not restored; restore again").and_then(|()| {
                     let (done, rx) = std::sync::mpsc::channel();
                     out(JobOut::Groups { groups, gp_bindings, done });
                     match rx.recv_timeout(super::import::APPLY_WAIT) {
-                        Ok(true) => Ok(()),
-                        Ok(false) => Err(ApiError::new("failed", "the network was restored, but the Green Power bindings and groups of the backup could not be stored; restore again")),
+                        Ok(Some(left_out)) => Ok(left_out),
+                        Ok(None) => Err(ApiError::new("failed", "the network was restored, but the Green Power bindings and groups of the backup could not be stored; restore again")),
                         Err(_) => Err(ApiError::new("timeout", "the network was restored, but the Green Power bindings and groups of the backup were not taken in time; restore again")),
                     }
                 })
             };
             out(JobOut::Event(json!({"topic": "network_updated", "reason": "restored"})));
-            if let Err(e) = stored {
-                return failed_with_backup(id, e, previous.as_ref());
-            }
+            let left_out = match stored {
+                Ok(l) => l,
+                Err(e) => return failed_with_backup(id, e, previous.as_ref()),
+            };
             let note = note_name;
             // The previous network's backup (kept as bkp/replaced/<epid>
             // unless it is the backup's network, and as bkp/last unless the
             // records were another network's), as network/reset answers it.
             let prev = previous_backup(previous.as_ref())?;
-            let mut w = Jw::result(id, 400 + 40 * report.notes.len() + prev.len())?;
+            let mut w = Jw::result(id, 400 + 40 * report.notes.len() + left_out.iter().map(|n| n.len() + 8).sum::<usize>() + prev.len())?;
             w.obj().key("pan_id").num(restore.pan_id).key("channel").num(restore.channel);
             w.key("coordinator_ieee").str(&be_hex(&restore.coordinator_ieee)).key("devices").num(restore.devices.len());
             w.key("nwk_fc_start").num(report.nwk_fc_start).key("aps_fc_start").num(report.aps_fc_start);
@@ -613,7 +614,15 @@ impl Admin {
             for (i, n) in &report.notes {
                 w.obj().key("index").num(i).key("note").str(note(*n)).end_obj();
             }
-            w.end_arr().key("previous_network_backed_up").num(previous.is_some()).key("previous_backup").raw(&prev).end_obj();
+            w.end_arr();
+            if !left_out.is_empty() {
+                w.key("groups_left_out").arr();
+                for name in &left_out {
+                    w.str(name);
+                }
+                w.end_arr();
+            }
+            w.key("previous_network_backed_up").num(previous.is_some()).key("previous_backup").raw(&prev).end_obj();
             drop(previous);
             Ok(Reply::Frame(w.finish()?))
         })

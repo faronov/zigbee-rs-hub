@@ -33,6 +33,8 @@ PSRAM that finds none still does not start the application.
 | Network map kept for every client | ≤ 96 KiB | none | the requester gets its map; `network/topology` with `refresh: false` answers `null` |
 | Passive network map (`passive_paths`) | 256 devices | 32 devices (the device limit and 8; the lite edition 33, ZNP and EZSP 41) | 40 B each, RAM only ([network-map.md](network-map.md)) |
 | Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 32 devices (as the map), 6 h (the lite edition: 3 h) | 440 / 152 B each (lite: 104 B), RAM only ([network-health.md](network-health.md)) |
+| Groups, scenes and bindings (`groups_bytes`) | no limit | 8 KiB in all | about 52 B a group member, 350 B a group, 0.1 KB a scene, 16 B a binding ([below](#groups-scenes-and-bindings)) |
+| Group, scene and binding requests at a time (`group_requests`) | no limit | 8 | a request out takes ~250 B until it is answered |
 | HTTP sockets | 7, LRU purge | 3, no purge | one browser, one integration, one short request |
 | WebSocket queue per client / all | 128 / 384 KiB | 16 / 32 KiB | with less than 20 KiB of internal RAM free (`ws_min_free`) a client that is behind is closed before its budget is full; with less than 32 KiB (`load_min_free`) clients are not told more of an import or adoption, nothing is queued behind what a client has not taken, a snapshot waits (up to 8 s), and a device with new attributes is not resolved again; snapshots are sent to one client at a time |
 | Requests waiting per client / all (`ws_in_client_bytes`) | 64 / 160 KiB | 20 / 36 KiB | room is reserved before a frame is read: a client whose frame does not fit is closed (1013), [device-support.md](device-support.md) 14.1 "Flow control" |
@@ -68,6 +70,25 @@ PSRAM loads them). Below `join_min_free` it answers `low_memory`, and a
 device added while joining is open with less free closes joining (event
 `join_closed`, topic `network`). Devices restored at boot or imported
 are bounded by the device limit only.
+
+### Groups, scenes and bindings
+
+A hub without PSRAM keeps groups with their members, scenes and bindings
+in 8 KiB of its memory (`hub/system` `limits.groups_bytes`). What is
+counted is what their heap takes on the ESP32: six rooms of four lamps, a
+group of all 24, two scenes in each and four remotes bound to rooms take
+about 7 KB. A new group, member, scene or binding over that is refused
+with `no_space`; the message says what is used and how many more members
+fit. What is stored already is always loaded, also over the limit. A
+backup's or an import's groups may take as much as the hub held before, or
+the limit where that is more; groups beyond it are left out whole and
+named in `groups_left_out`. A binding table read from a device keeps the
+entries that fit, its `error` says how many.
+
+At most 8 of the requests that make them are out at a time, the oldest
+first; the others wait as `pending`. For a sleeping device four more wait
+in its queue. After a restart the unconfirmed ones go through the same
+limit.
 
 The NCP health watchdog (device-support 14.6) runs as with PSRAM, with
 the same thresholds and its backoff kept in the store. Its state is

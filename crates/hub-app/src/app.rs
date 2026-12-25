@@ -283,6 +283,8 @@ pub struct AppConfig {
     /// Group, scene and binding requests sent at once
     /// (`Resources::group_requests`).
     pub group_requests: Option<usize>,
+    /// Heap of groups, scenes and bindings (`Resources::groups_bytes`).
+    pub groups_bytes: Option<usize>,
     /// Frames each device keeps for its diagnostics
     /// (`Resources::diag_frames`).
     pub diag_frames: usize,
@@ -340,6 +342,7 @@ impl Default for AppConfig {
             health_eval_s: 60,
             max_devices: None,
             group_requests: None,
+            groups_bytes: None,
             diag_frames: hub_devices::device::DIAG_FRAMES,
             diag_frames_bytes: None,
             #[cfg(feature = "cold-data")]
@@ -921,6 +924,7 @@ impl Runner {
             tz_offset_s: cfg.tz_offset_s,
             max_devices: cfg.max_devices,
             group_requests: cfg.group_requests,
+            groups_bytes: cfg.groups_bytes,
             diag_frames: cfg.diag_frames,
             diag_frames_bytes: cfg.diag_frames_bytes,
             #[cfg(feature = "cold-data")]

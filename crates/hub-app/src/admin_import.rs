@@ -1005,6 +1005,9 @@ impl Admin {
                 "pending_verification": applied.pending,
                 "previous_network_backed_up": previous.is_some(),
             });
+            if !applied.groups_left_out.is_empty() {
+                result["groups_left_out"] = applied.groups_left_out.into();
+            }
             if let Some(r) = &report {
                 let n = &mut result["network"];
                 n["nwk_fc_start"] = r.nwk_fc_start.into();

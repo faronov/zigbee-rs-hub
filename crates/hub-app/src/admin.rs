@@ -181,8 +181,9 @@ pub enum JobOut {
     Reimport,
     /// A restored backup's groups and Green Power bindings
     /// (`groups`, `gp_bindings` in `metadata.internal.zigbee_rs`) replace
-    /// the hub's; the app answers whether they are stored.
-    Groups { groups: Option<Vec<J>>, gp_bindings: Option<Vec<GpBindingRecord>>, done: std::sync::mpsc::Sender<bool> },
+    /// the hub's; the app answers once they are stored with the names of
+    /// the groups that had no room, else with `None`.
+    Groups { groups: Option<Vec<J>>, gp_bindings: Option<Vec<GpBindingRecord>>, done: std::sync::mpsc::Sender<Option<Vec<String>>> },
     /// An import's devices and groups for the engine (`network/import`);
     /// the app answers on the batch's channel once they are stored.
     Import(Box<crate::migrate::Batch>),

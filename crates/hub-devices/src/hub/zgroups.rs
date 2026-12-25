@@ -24,6 +24,8 @@ use super::control::{AnswerTo, GroupTail, Then};
 use super::*;
 use crate::api::{Each, text_of};
 use crate::commands::{Action, CommandAck};
+use crate::device::StateMore;
+use crate::intern::Sym;
 use crate::transport::{CoordError, Request};
 use crate::zcl::types::Reader;
 use crate::zdo::BindDst;
@@ -94,7 +96,10 @@ pub struct Scene {
     /// Name (kept by the hub).
     pub name: String,
     /// Last store per member `<device>/<ep>`: `pending`, `ok` or the
-    /// status (runtime only).
+    /// status (runtime only; with [`HubConfig::groups_bytes`] the `ok` ones
+    /// go once all have answered).
+    ///
+    /// [`HubConfig::groups_bytes`]: crate::hub::HubConfig::groups_bytes
     pub results: Vec<(String, String)>,
     /// When it was stored last ([`ZgState::ask`]; runtime only).
     asked: u16,
@@ -191,8 +196,8 @@ pub enum ZgOp {
 /// an entity definition in RAM.
 #[derive(Debug, Clone, Default)]
 struct GroupEntities {
-    /// Change signature of the records.
-    sig: String,
+    /// Hash of what the records are made of.
+    sig: u64,
     /// The on/off entity's platform and the representative member entity.
     main: Option<(Platform, String)>,
     /// Entity uids (main first, then scenes).
@@ -271,6 +276,7 @@ impl ZgState {
         let i = match self.bindings.iter().position(|b| b.device == dev) {
             Some(i) => i,
             None => {
+                self.bindings.reserve_exact(1);
                 self.bindings.push(DeviceBindings {
                     device: dev.to_string(),
                     ..Default::default()
@@ -283,8 +289,103 @@ impl ZgState {
     fn insert(&mut self, g: Group) {
         self.groups.retain(|x| x.id != g.id);
         let i = self.groups.partition_point(|x| x.id < g.id);
+        self.groups.reserve_exact(1);
         self.groups.insert(i, g);
     }
+}
+
+/// What a block of `n` bytes takes of the ESP32's heap: whole words, 12 B at
+/// least, and the allocator's word.
+const fn block(n: usize) -> usize {
+    match n.next_multiple_of(4) {
+        0 => 0,
+        n if n < 12 => 16,
+        n => n + 4,
+    }
+}
+
+const fn items<T>(n: usize) -> usize {
+    block(n * size_of::<T>())
+}
+
+fn vec_ram<T>(v: &Vec<T>, each: impl Fn(&T) -> usize) -> usize {
+    items::<T>(v.capacity()) + v.iter().map(each).sum::<usize>()
+}
+
+fn text_ram(s: &String) -> usize {
+    block(s.capacity())
+}
+
+fn opt_ram(s: &Option<String>) -> usize {
+    s.as_ref().map_or(0, text_ram)
+}
+
+/// What a group's entities take once it has a member ([`GroupEntities`]:
+/// representative, IDs, the state of a light with four parts).
+const GROUP_ENTITIES: usize =
+    block(size_of::<StateMore>()) + items::<(Sym, Value)>(4) + 3 * block(28) + items::<String>(1);
+
+/// One more member (its device's ID of 19 bytes).
+const MEMBER: usize = size_of::<Member>() + block(19);
+
+impl Group {
+    /// What it takes of the heap besides its place in the list.
+    fn ram(&self) -> usize {
+        let ents = self.ents.as_ref().map_or(0, |e| {
+            e.main.as_ref().map_or(0, |m| text_ram(&m.1))
+                + vec_ram(&e.uids, text_ram)
+                + e.state.blocks().map(block).iter().sum::<usize>()
+        });
+        text_ram(&self.name)
+            + vec_ram(&self.members, |m| text_ram(&m.device) + opt_ram(&m.error))
+            + vec_ram(&self.scenes, |s| {
+                text_ram(&s.name) + vec_ram(&s.results, |r| text_ram(&r.0) + text_ram(&r.1))
+            })
+            + opt_ram(&self.hub_error)
+            + ents
+    }
+
+    /// What adding it takes at most.
+    fn cost(&self) -> usize {
+        size_of::<Self>() + self.ram() + GROUP_ENTITIES + block(self.name.len())
+    }
+
+    /// What it is called in a message.
+    fn label(&self) -> String {
+        if self.name.is_empty() {
+            format!("group 0x{:04X}", self.id)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+impl ZgState {
+    /// What groups, scenes and bindings take of the heap.
+    pub fn ram(&self) -> usize {
+        vec_ram(&self.groups, Group::ram) + self.bindings_ram()
+    }
+
+    fn bindings_ram(&self) -> usize {
+        vec_ram(&self.bindings, |b| {
+            text_ram(&b.device)
+                + vec_ram(&b.table, |_| 0)
+                + vec_ram(&b.ops, |o| opt_ram(&o.failed))
+                + opt_ram(&b.read_error)
+        })
+    }
+}
+
+/// What became of a list of groups given at once.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GroupsTaken {
+    /// Added or changed; of a restored list, the hub endpoint's
+    /// memberships asked for.
+    pub taken: usize,
+    /// Those with no room ([`HubConfig::groups_bytes`]), by name.
+    ///
+    /// [`HubConfig::groups_bytes`]: crate::hub::HubConfig::groups_bytes
+    pub left_out: Vec<String>,
 }
 
 /// What a group contributes to a list ([`Hub::zg_items`]).
@@ -732,7 +833,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// their records' signature, and of the state published last.
     pub(super) fn zg_known(&self, id: u16) -> Option<(Vec<String>, u64, u64)> {
         let ge = self.zg.get(id)?.ents.as_ref()?;
-        Some((ge.uids.clone(), super::load::hash(&ge.sig), ge.last))
+        Some((ge.uids.clone(), ge.sig, ge.last))
     }
 
     /// The state message of group `id`'s on/off entity.
@@ -979,6 +1080,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             sig += &format!("|{}={}", s.id, s.name);
             uids.push(format!("{dev}:{GROUP_EP}:scene_{}", s.id));
         }
+        let sig = super::load::hash(&sig);
         let Some(g) = self.zg.get_mut(id) else {
             return;
         };
@@ -1094,6 +1196,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         } else {
             st.set_value(onoff);
         }
+        st.tidy(true);
         let available = self.group_available(g);
         let Some(ge) = self.zg.get_mut(id).and_then(|g| g.ents.as_mut()) else {
             return;
@@ -1474,11 +1577,32 @@ impl<T: ZigbeeTransport> Hub<T> {
         if got > 0 && next < total {
             return self.zg_send(id, ZgOp::MgmtBind(next), now);
         }
-        b.table = std::mem::take(&mut b.pages);
+        let mut table = std::mem::take(&mut b.pages);
+        let (had, read) = (b.table.len(), table.len());
+        let mut kept = read;
+        if let Some(max) = self.cfg.groups_bytes {
+            let room = max.saturating_sub(self.zg.ram()) / size_of::<BindEntry>();
+            kept = read.min(had + room);
+            // Those the hub knows first: made over it, or read before.
+            let b = self.zg.binds(id);
+            let mut known = 0;
+            for i in 0..table.len() {
+                if b.table.contains(&table[i]) {
+                    table[known..=i].rotate_right(1);
+                    known += 1;
+                }
+            }
+            table.truncate(kept);
+        }
+        table.shrink_to_fit();
+        let b = self.zg.binds(id);
+        b.table = table;
         b.total = Some(u64::from(total));
         b.read_at = Some(ts(now));
         b.reading = false;
-        b.read_error = None;
+        b.read_error = (kept < read).then(|| {
+            format!("{kept} of {read} bindings kept: no room for more (this hub has no PSRAM)")
+        });
         self.bindings_event(id);
     }
 
@@ -1553,6 +1677,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.zg_sync(gid);
             }
             ZgOp::StoreScene(gid, sid, ep) => {
+                let limited = self.cfg.groups_bytes.is_some();
                 if let Some(s) = self
                     .zg
                     .get_mut(gid)
@@ -1561,6 +1686,12 @@ impl<T: ZigbeeTransport> Hub<T> {
                     let k = mkey(id, ep);
                     s.results.retain(|(x, _)| *x != k);
                     s.results.push((k, r.err().unwrap_or_else(|| "ok".into())));
+                    // Without PSRAM only the failures stay once all have
+                    // answered: 90 B a member that say nothing.
+                    if limited && s.results.iter().all(|r| r.1 != PENDING) {
+                        s.results.retain(|r| r.1 != "ok");
+                        s.results.shrink_to_fit();
+                    }
                     self.group_event(gid);
                 }
             }
@@ -1577,7 +1708,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                     Ok(()) => {
                         b.ops.remove(i);
                         b.table.retain(|e| *e != entry);
+                        b.ops.shrink_to_fit();
                         if !unbind {
+                            b.table.reserve_exact(1);
                             b.table.push(entry);
                         }
                     }
@@ -1805,6 +1938,36 @@ impl<T: ZigbeeTransport> Hub<T> {
         Ok(())
     }
 
+    /// Refuses `what`, which takes `more` bytes, when groups, scenes and
+    /// bindings would take more than [`HubConfig::groups_bytes`] with it.
+    ///
+    /// [`HubConfig::groups_bytes`]: crate::hub::HubConfig::groups_bytes
+    fn zg_room(&self, what: &str, more: usize) -> Result<(), ApiError> {
+        let Some(max) = self.cfg.groups_bytes else {
+            return Ok(());
+        };
+        // The entities of a new group are made with the next tick.
+        let bare = self.zg.groups.iter().filter(|g| g.ents.is_none());
+        let used = self.zg.ram() + bare.count() * GROUP_ENTITIES;
+        if more == 0 || used + more <= max {
+            return Ok(());
+        }
+        let kb = |n: usize| format!("{}.{}", n / 1024, n % 1024 * 10 / 1024);
+        let fits = match max.saturating_sub(used) / MEMBER {
+            0 => "no more group member fits".to_string(),
+            n => format!("about {n} more group members fit"),
+        };
+        Err(ApiError::new(
+            "no_space",
+            format!(
+                "no room for {what}: this hub has no PSRAM and keeps {} KB for groups, scenes and \
+                 bindings, {} KB are used ({fits}); delete a group, a scene or a binding first",
+                kb(max),
+                kb(used),
+            ),
+        ))
+    }
+
     /// `groups/create`.
     pub fn group_create(
         &mut self,
@@ -1829,7 +1992,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if hub_member {
             self.hub_group_room()?;
         }
-        self.zg.insert(Group {
+        let g = Group {
             id,
             name: name.to_string(),
             hub_member,
@@ -1838,7 +2001,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             deleting: false,
             hub_error: None,
             ents: None,
-        });
+        };
+        self.zg_room("one more group", g.cost())?;
+        self.zg.insert(g);
         if hub_member {
             let ticket = self.answer_ticket();
             self.hub_membership(id, true, GroupTail::Create, Some(ticket), now);
@@ -1866,6 +2031,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         let joins = hub_member == Some(true) && self.group_mut(id).is_ok_and(|g| !g.hub_member);
         if joins {
             self.hub_group_room()?;
+        }
+        let old = self.group_mut(id)?.name.len();
+        if let Some(n) = name {
+            self.zg_room(
+                "a longer name",
+                2 * block(n.len()).saturating_sub(block(old)),
+            )?;
         }
         let g = self.group_mut(id)?;
         if let Some(n) = name {
@@ -1922,8 +2094,17 @@ impl<T: ZigbeeTransport> Hub<T> {
                 format!("{device} endpoint {ep} has no Groups cluster (0x0004)"),
             ));
         }
+        let new = !self
+            .group_mut(id)?
+            .members
+            .iter()
+            .any(|m| m.device == device && m.endpoint == ep);
+        if new {
+            self.zg_room("one more group member", MEMBER)?;
+        }
         let asked = self.zg.ask();
         let g = self.group_mut(id)?;
+        g.members.reserve_exact(usize::from(new));
         match g
             .members
             .iter_mut()
@@ -2071,6 +2252,22 @@ impl<T: ZigbeeTransport> Hub<T> {
                 .find(|s| !g.scenes.iter().any(|x| x.id == *s))
                 .ok_or_else(|| ApiError::new("no_space", "no free scene ID"))?,
         };
+        // Its name (in the entity's records too), its ID, its results.
+        let results = items::<(String, String)>(members.len())
+            + members
+                .iter()
+                .map(|(d, _)| block(d.len() + 4) + block(PENDING.len()))
+                .sum::<usize>();
+        let named = name.map_or(12, str::len);
+        let more = match g.scenes.iter().find(|s| s.id == sid) {
+            Some(s) => {
+                results.saturating_sub(vec_ram(&s.results, |r| text_ram(&r.0) + text_ram(&r.1)))
+            }
+            None => size_of::<Scene>() + 2 * block(named) + 2 * block(20) + results,
+        };
+        self.zg_room("the scene", more)?;
+        let g = self.group_mut(id)?;
+        g.scenes.reserve_exact(1);
         let i = match g.scenes.iter().position(|s| s.id == sid) {
             Some(i) => i,
             None => {
@@ -2192,6 +2389,30 @@ impl<T: ZigbeeTransport> Hub<T> {
                 return Err(bad(format!("endpoint {ep} has no cluster 0x{c:04X}")));
             }
         }
+        if !unbind {
+            let have = self.zg.bindings.iter().find(|b| b.device == dev);
+            let new = clusters.iter().filter(|c| {
+                let entry = BindEntry {
+                    ep,
+                    cluster: **c,
+                    dst,
+                };
+                !have.is_some_and(|b| {
+                    b.table.contains(&entry) || b.ops.iter().any(|o| o.entry == entry)
+                })
+            });
+            let new = new.count();
+            let record = match have {
+                Some(_) => 0,
+                None => size_of::<DeviceBindings>() + block(dev.len()) + 2 * block(1),
+            };
+            // An entry and, until the device has it, its request.
+            let each = size_of::<BindEntry>() + size_of::<BindOp>();
+            self.zg_room(
+                "the binding",
+                if new == 0 { 0 } else { new * each + record },
+            )?;
+        }
         let asked = self.zg.ask();
         let b = self.zg.binds(&dev);
         let mut new = Vec::new();
@@ -2205,6 +2426,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             if (!unbind && known) || (unbind && cancelled && !known) {
                 continue;
             }
+            b.ops.reserve_exact(1);
             b.ops.push(BindOp {
                 entry,
                 unbind,
@@ -2489,8 +2711,18 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Replaces all groups (a restored backup's, in their stored form), and
     /// the hub endpoint's memberships with them.
+    ///
+    /// With a limit ([`HubConfig::groups_bytes`]) they may take what the hub
+    /// holds now, if that is more; the others are left out, whole.
+    ///
+    /// [`HubConfig::groups_bytes`]: crate::hub::HubConfig::groups_bytes
     #[inline(never)]
-    pub fn zg_replace_groups(&mut self, groups: &[J], now: Millis) -> usize {
+    pub fn zg_replace_groups(&mut self, groups: &[J], now: Millis) -> GroupsTaken {
+        // Both by what adding a group takes: the hub's own backup fits.
+        let mut used = self.zg.bindings_ram();
+        let held = used + self.zg.groups.iter().map(Group::cost).sum::<usize>();
+        let max = self.cfg.groups_bytes.map(|m| m.max(held));
+        let mut left_out = Vec::new();
         let old: Vec<u16> = self.zg.groups.iter().map(|g| g.id).collect();
         for id in old {
             self.touch(&group_device_id(id));
@@ -2501,31 +2733,60 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.zg.groups.retain(|g| g.id != id);
             self.group_event(id);
         }
+        self.zg.groups.shrink_to_fit();
         for g in groups.iter().filter_map(group_from) {
+            let cost = g.cost();
+            if max.is_some_and(|m| used + cost > m) {
+                left_out.push(g.label());
+                continue;
+            }
+            used += cost;
             let id = g.id;
             self.touch(&group_device_id(id));
             self.zg.insert(g);
             self.zg_sync(id);
             self.group_event(id);
         }
-        self.groups_resync(now)
+        GroupsTaken {
+            taken: self.groups_resync(now),
+            left_out,
+        }
     }
 
     /// Adds imported groups (in their stored form) to the hub's: a group
     /// the hub has gets the members and, if it has none, the name; the
     /// members already hold the group (it is device-side), so nothing is
     /// sent to them. The hub endpoint joins the new groups while the
-    /// coordinator's group table has room. How many groups were added or
-    /// changed.
+    /// coordinator's group table has room. A group with no room
+    /// ([`HubConfig::groups_bytes`]) is left out, or as it was.
+    ///
+    /// [`HubConfig::groups_bytes`]: crate::hub::HubConfig::groups_bytes
     #[inline(never)]
-    pub fn zg_merge_groups(&mut self, groups: &[J], now: Millis) -> usize {
-        let mut changed = 0;
+    pub fn zg_merge_groups(&mut self, groups: &[J], now: Millis) -> GroupsTaken {
+        let (mut taken, mut left_out) = (0, Vec::new());
         for g in groups.iter().filter_map(group_from) {
             let id = g.id;
+            let more = match self.zg.get(id).filter(|have| !have.deleting) {
+                None => g.cost(),
+                Some(have) => {
+                    let new = g.members.iter().filter(|m| {
+                        !have
+                            .members
+                            .iter()
+                            .any(|x| x.device == m.device && x.endpoint == m.endpoint)
+                    });
+                    MEMBER * new.count()
+                }
+            };
+            if self.zg_room("the group", more).is_err() {
+                left_out.push(g.label());
+                continue;
+            }
             self.touch(&group_device_id(id));
             let join = match self.zg.get_mut(id) {
                 Some(have) if !have.deleting => {
                     let before = (have.name.clone(), have.members.len());
+                    have.members.reserve_exact(more / MEMBER);
                     if have.name.is_empty() {
                         have.name = g.name;
                     }
@@ -2551,13 +2812,13 @@ impl<T: ZigbeeTransport> Hub<T> {
                     join
                 }
             };
-            changed += 1;
+            taken += 1;
             self.zg_sync(id);
             self.group_event(id);
             if join {
                 self.hub_membership(id, true, GroupTail::None, None, now);
             }
         }
-        changed
+        GroupsTaken { taken, left_out }
     }
 }

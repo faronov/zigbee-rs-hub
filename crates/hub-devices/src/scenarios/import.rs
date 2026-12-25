@@ -581,7 +581,7 @@ fn imported_groups_join_the_hubs_without_device_traffic() {
         {"device": "zb:5a52530000000002", "endpoint": 1, "state": "ok"}
     ]);
     let groups = [serde_json::json!({"id": 0x1001, "name": "Living room", "members": members})];
-    assert_eq!(hub.zg_merge_groups(&groups, T0), 1);
+    assert_eq!(hub.zg_merge_groups(&groups, T0).taken, 1);
     let g = hub.zg.groups.iter().find(|g| g.id == 0x1001).unwrap();
     assert_eq!(
         (g.name.as_str(), g.members.len(), g.hub_member),
@@ -597,8 +597,8 @@ fn imported_groups_join_the_hubs_without_device_traffic() {
         "the hub endpoint joins it"
     );
     // The same import again changes nothing; a group the hub has keeps its name.
-    assert_eq!(hub.zg_merge_groups(&groups, T0 + 1), 0);
+    assert_eq!(hub.zg_merge_groups(&groups, T0 + 1).taken, 0);
     let renamed = [serde_json::json!({"id": 0x1001, "name": "Other", "members": []})];
-    assert_eq!(hub.zg_merge_groups(&renamed, T0 + 2), 0);
+    assert_eq!(hub.zg_merge_groups(&renamed, T0 + 2).taken, 0);
     assert_eq!(hub.zg.groups[0].name, "Living room");
 }

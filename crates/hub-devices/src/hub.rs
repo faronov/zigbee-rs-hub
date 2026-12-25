@@ -96,6 +96,10 @@ pub struct HubConfig {
     /// not answered yet, at most (`None`: all at once). Each takes about
     /// 250 B until it is.
     pub group_requests: Option<usize>,
+    /// Heap groups, their members, scenes and bindings may take together
+    /// (`None`: no limit): more of them are refused. Stored ones are loaded
+    /// whatever they take, and a remote's own bindings are kept.
+    pub groups_bytes: Option<usize>,
     /// A new device's interview waits this long after its join for the
     /// trust center's `DeviceAuthorized` (the backend reports it: ZRHP),
     /// unless it announces itself first; `None`: it starts at the join
@@ -159,6 +163,7 @@ impl Default for HubConfig {
             clock: Clock::default(),
             hub_groups_max: None,
             group_requests: None,
+            groups_bytes: None,
             authorize_wait_ms: None,
             gp_direct: None,
             gp_own_sink: false,

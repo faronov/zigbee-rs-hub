@@ -77,6 +77,8 @@ pub struct Applied {
     pub failed: usize,
     /// Groups added or changed.
     pub groups: usize,
+    /// Groups with no room on this hub, by name.
+    pub groups_left_out: Vec<String>,
     /// Devices forgotten (`remove_missing`).
     pub removed: usize,
     /// The registry was written (else it is once the records are this
