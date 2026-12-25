@@ -24,12 +24,18 @@ is typed in the gateway's shell (SSH as root).
 > network that changed meanwhile is refused). A radio that holds a network
 > it does not run asks you to type `ERASE` instead.
 
-**Status: the released hub 0.7.5; neither gateway has run it.** One
-JN5169 module without a front end ran the `JN5169_M00_ETSI` image with this
-hub (the hub on macOS): the session, a backup with keys, joins, interviews,
-a mains plug and sleepy remotes, a night soak. Not tested: any OpenLumi
-gateway, `jn516x-tool` on real hardware (it ran against a simulated
-bootloader only), the RF output (the limits are the variant tables').
+**Status: the released hub 0.7.6; neither gateway has run it.** One
+JN5169 module without a front end ran an earlier `JN5169_M00_ETSI` image
+with this hub (the hub on macOS): the session, a backup with keys, joins,
+interviews, a mains plug and sleepy remotes, a night soak. The images in
+this kit add fixes for other ZiGate hosts and for another firmware's
+network in the EEPROM. The kit's `JN5169_M00_ETSI` image then ran on the
+same module, flashed over its stored network: the network kept, remotes,
+Zigbee2MQTT and ZHA's zigpy-zigate on it. The `ZHWG11LM_SKY66112` image has
+not run on hardware. Not tested: any
+OpenLumi gateway, `jn516x-tool` on real hardware (it ran against a
+simulated bootloader only), the RF output (the limits are the variant
+tables').
 
 ## Kit
 
@@ -134,14 +140,14 @@ the application. It changes nothing. Keep its output for the report.
 
 ```sh
 cat /tmp/sysinfo/board_name      # must print xiaomi,dgnwg05lm: else stop here
-/tmp/jn516x-tool-linux-armv7 flash --no-backup --sha256 bef68eaec3e3de87d440a066d85400dd37c7514db28b05c7398e5feb6bb844f3 /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin
+/tmp/jn516x-tool-linux-armv7 flash --no-backup --sha256 a9082f2a5a4bde4c858173a0167a7a692817671c8ff1a3195b5440c3c9c7ce38 /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin
 ```
 
 ## Flash: Aqara ZHWG11LM
 
 ```sh
 cat /tmp/sysinfo/board_name      # must print aqara,zhwg11lm: else stop here
-/tmp/jn516x-tool-linux-armv7 flash --no-backup --sha256 ae8f2fe52de0fa44a33823d2b7c8da5383fadb1d68dc6aa2f84588a042ef8360 /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin
+/tmp/jn516x-tool-linux-armv7 flash --no-backup --sha256 cf58895662892e904f49ced00b5b41b396a81077f78dcfa5d610453a0b4aa145 /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin
 ```
 
 ## What the flash does, success and failure
@@ -258,7 +264,7 @@ the data through a sysupgrade. To keep the page off the LAN, add
    then Settings › Devices & services › Add integration › zigbee-rs hub:
    the gateway's address, port `8080` and the token.
 
-**Updates.** The hub in this kit is the official 0.7.5 armv7 release
+**Updates.** The hub in this kit is the official 0.7.6 armv7 release
 binary; it has the ZiGate backend, and so do the later releases. Its own
 update (Settings › Firmware) is off by default: add `--self-update true`
 to the command line to turn it on. It downloads the signed release; when
