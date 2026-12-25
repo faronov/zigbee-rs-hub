@@ -18,7 +18,8 @@ named; **estimated** and **planned** are said so.
 |---|---|
 | `zrh-gw03` ([zb-gw03.md](zb-gw03.md)) | **yes**, the first one |
 | `zrh-lite`, `zrh-lite-znp` ([lite-edition.md](lite-edition.md)) | **yes**; `zrh-tipoe` too, which is `zrh-lite-znp` on another board (not released) |
-| `zrh-gw90`, `zrh-slzb06` | no; possible ([Another image](#another-image)), each after a measurement of its own |
+| `zrh-gw90` ([avatto-gw90.md](avatto-gw90.md)) | **yes** |
+| `zrh-slzb06` | no; possible ([Another image](#another-image)), after a run on a unit |
 | Images with PSRAM (`zrh-donglem`, `zrh-zbbp`, `zrh-teth`, the ESP32-S3 ones) | no: their Rust data is in PSRAM |
 
 ## What it gives and costs
@@ -147,7 +148,7 @@ It is enforced, not agreed on:
 1. **It does not compile** without the two flags: `alloc.rs` has a
    `compile_error!` for each.
 2. **CI and the release scan the linked image**
-   (`tools/check-iram-heap.py`, the `gw03` and `lite` jobs and `hub-release.yml`). The
+   (`tools/check-iram-heap.py`, the `gw03`, `gw90` and `lite` jobs and `hub-release.yml`). The
    scan decodes the code itself, from every function, call, branch and
    jump table. Rust has no jump tables here (`-Cjump-tables=no`). Any other
    computed jump must be GCC's jump table to the letter, with a constant
@@ -265,7 +266,7 @@ byte emulation only so, and its cache becomes heap.
 
 ## Another image
 
-For a classic ESP32 image without PSRAM (`zrh-gw90`, `zrh-slzb06`):
+For a classic ESP32 image without PSRAM (`zrh-slzb06`):
 
 1. `firmware/gateway/sdkconfig.iram-heap` in its sdkconfig list, in its
    `Cargo.toml` and in `boards/images/<image>.toml`, then `boardc`.

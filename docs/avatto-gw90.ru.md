@@ -34,7 +34,7 @@ GW90-TI — шлюз с PoE: **ESP32-D0WDR2-V3** с **16 MB** flash, Ethernet PH
 | Zigbee OTA устройств | образы передаются потоком от клиента | потоком или **хранятся в хранилище образов хаба** |
 
 ## Почему без PSRAM
-<!-- source: #why-no-psram sha256:2a00fa435f11 -->
+<!-- source: #why-no-psram sha256:e77ae0cceb50 -->
 
 У D0WDR2-V3 в корпусе есть 2 MB PSRAM. ESP-IDF управляет ей с тактовой
 частотой flash (GPIO6) и **GPIO16 как выбором кристалла (chip select)**
@@ -44,11 +44,11 @@ CC2652P, поэтому PSRAM использовать нельзя: стоко�
 включает. `zrh-gw90` — сборка без PSRAM (`firmware/gateway/sdkconfig.no-psram`:
 `CONFIG_SPIRAM` выключен, ESP-IDF её никогда не опрашивает) с пределами
 профиля без PSRAM ([no-psram.md](no-psram.ru.md)); GPIO17 — тактовая частота
-Ethernet, которую он выдаёт. Атомики Rust сохраняют S32C1I (вся RAM
-внутренняя).
+Ethernet, которую он выдаёт. Часть кучи Rust лежит в IRAM ESP32, и хаб
+работает на одном ядре ([iram-heap.md](iram-heap.ru.md)).
 
 ### Сброс радио — это chip select PSRAM
-<!-- source: #the-radio-reset-is-the-psrams-chip-select sha256:0a073739dc8c -->
+<!-- source: #the-radio-reset-is-the-psrams-chip-select sha256:a1876d1e8979 -->
 
 Сброс радио (GPIO16 в низком уровне) заодно выбирает неиспользуемую PSRAM,
 которая сидит на тактовой линии flash (GPIO6) и линиях данных (GPIO7–10).
@@ -61,8 +61,8 @@ Ethernet, которую он выдаёт. Атомики Rust сохраняю
 сброса — GPIO16 (`BoardProfile::psram_cs_line`), каждый спад этой линии
 записывается между двумя передачами flash, внутри защиты, которую ESP-IDF
 берёт для собственных операций с flash (хуки `start`/`end` стандартного
-чипа flash: блокировка операций flash, кеши обоих ядер выключены, другое
-ядро остановлено; несколько микросекунд, из IRAM:
+чипа flash: планировщик остановлен, прерывания вне IRAM и кеш выключены
+на единственном работающем ядре; несколько микросекунд, из IRAM:
 `firmware/gateway/src/lines.rs` `write_with_flash_idle`, его код проверяется
 в CI скриптом `tools/check-iram-fn.py`). Подъёму линии ничего не нужно. Отчёт
 о загрузке об этом сообщает (`GPIO16: also the in-package PSRAM's chip

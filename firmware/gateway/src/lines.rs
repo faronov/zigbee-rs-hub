@@ -51,9 +51,10 @@ type EndHook = unsafe extern "C" fn(*mut core::ffi::c_void) -> sys::esp_err_t;
 
 /// Drives `gpio` (an output of GPIO0–31) low between two flash transfers:
 /// inside the default flash chip's `start`/`end` hooks, the guard every
-/// `esp_flash` operation takes (on this build: the flash operation lock,
-/// both CPUs' caches off, the other CPU stalled, this one's interrupts off),
-/// so neither core's cache nor another task's flash operation is on the bus
+/// `esp_flash` operation takes (two cores: the flash operation lock, both
+/// CPUs' caches off, the other CPU stalled, this one's interrupts off; one
+/// core, docs/iram-heap.md: the scheduler stopped, its interrupts and cache
+/// off), so neither a cache nor another task's flash operation is on the bus
 /// at the falling edge. Without the hooks, an ordinary write.
 fn quiet_low(gpio: u8) {
     unsafe {
