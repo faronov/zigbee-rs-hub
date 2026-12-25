@@ -7,7 +7,7 @@ reads ELFs, bootloaders and sdkconfigs from the builds' target dirs. This tool
 moves those files between the jobs and checks them:
 
     tools/release-inputs.py groups [--no-donglem]           # a JSON list, for the matrix
-    tools/release-inputs.py s32c1i GROUP                    # the S32C1I check of the group's ELFs
+    tools/release-inputs.py s32c1i GROUP                    # the checks of the group's ELFs for S32C1I and the like
     tools/release-inputs.py pack GROUP --commit SHA --out DIR
     tools/release-inputs.py collect DIR --commit SHA --digests JSON [--no-donglem]
 
@@ -19,7 +19,9 @@ job's output, which reaches the collecting job apart from the artifact.
 the downloaded artifacts). It fails closed: every group must be there with its
 digest and this commit, its files exactly those the group must have, each with
 the SHA-256 recorded where it was built; and every ELF whose Rust heap is in
-PSRAM (release-images.py --list-elfs) must have passed the S32C1I check there.
+PSRAM (release-images.py --list-elfs) must have passed the S32C1I check there,
+every one whose heap is partly in the ESP32's IRAM (docs/iram-heap.md) the scan
+for what corrupts data in it.
 """
 
 from __future__ import annotations
@@ -153,19 +155,43 @@ def psram_elfs(donglem: bool = True) -> dict[str, str]:
     return found
 
 
+# In the sdkconfig list of every image with the IRAM heap.
+IRAM_HEAP = "firmware/gateway/sdkconfig.iram-heap"
+
+
+def iram_elfs(donglem: bool = True) -> set[str]:
+    """The ELF of every released image whose Rust heap is partly in the ESP32's IRAM."""
+    table = images()
+    return {f"{i['target_dir']}/{i['rust_target']}/release/{i['package']}" for g in groups(donglem)
+            for i in (table[name] for name in GROUPS[g]["images"]) if IRAM_HEAP in i["sdkconfig"]}
+
+
+def objdump(chip: str) -> str:
+    found = sorted(glob.glob(str(ROOT / f".embuild/espressif/tools/**/xtensa-{chip}-elf-objdump"), recursive=True))
+    if not found:
+        raise InputsError(f"no xtensa-{chip}-elf-objdump")
+    return found[0]
+
+
+def check_iram(group: str) -> dict[str, str]:
+    """The scan of the group's ELFs with the IRAM heap for instructions that corrupt data there; path ->
+    SHA-256 of what passed. Its positive control runs in ci.yml, with the image's other checks."""
+    checked = {}
+    for elf in sorted(iram_elfs() & set(elfs(group))):
+        print(f"{elf}:", flush=True)
+        if not (ROOT / elf).is_file():
+            raise InputsError(f"{elf} missing")
+        subprocess.run(["tools/check-iram-heap.py", objdump("esp32"), elf], cwd=ROOT, check=True)
+        checked[elf] = sha256(ROOT / elf)
+    return checked
+
+
 def check_s32c1i(group: str) -> dict[str, str]:
     """The S32C1I check of the group's ELFs whose Rust heap is in PSRAM, where S32C1I is not atomic between
     the cores (the 0.2.0 crashes); path -> SHA-256 of what passed. Then, per chip, ci.yml's positive
     control: Rust atomics built with S32C1I must fail the check, each of the control's six found."""
     listed = {e: c for e, c in psram_elfs().items() if e in elfs(group)}
     checked = {}
-
-    def objdump(chip: str) -> str:
-        found = sorted(glob.glob(str(ROOT / f".embuild/espressif/tools/**/xtensa-{chip}-elf-objdump"), recursive=True))
-        if not found:
-            raise InputsError(f"no xtensa-{chip}-elf-objdump")
-        return found[0]
-
     for elf, chip in listed.items():
         print(f"{elf}:", flush=True)
         if not (ROOT / elf).is_file():
@@ -252,6 +278,9 @@ def collect(source: Path, commit: str, digests: dict[str, str], donglem: bool = 
     for elf in psram if psram is not None else psram_elfs(donglem):
         if elf not in placed or checked.get(elf) != placed[elf]["sha256"]:
             raise InputsError(f"{elf}: no S32C1I check of this ELF in its build job")
+    for elf in sorted(iram_elfs(donglem)):
+        if elf not in placed or checked.get(elf) != placed[elf]["sha256"]:
+            raise InputsError(f"{elf}: no scan for what corrupts data in IRAM of this ELF in its build job")
     for group in want:
         for path in json.loads((source / (ARTIFACT + group) / INDEX).read_text())["files"]:
             target = root / path
@@ -283,7 +312,7 @@ def main() -> None:
         if args.command == "groups":
             print(json.dumps(groups(not args.no_donglem)))
         elif args.command == "s32c1i":
-            checked = check_s32c1i(args.group)
+            checked = check_s32c1i(args.group) | check_iram(args.group)
             (ROOT / CHECKED).parent.mkdir(exist_ok=True)
             (ROOT / CHECKED).write_text(json.dumps(checked))
         elif args.command == "pack":

@@ -429,6 +429,7 @@ jobs:
               run: tools/release-group.sh ${{ matrix.group }}
             # Every hub ELF of the group whose Rust heap is in PSRAM, where S32C1I is not atomic between the cores
             # (the 0.2.0 crashes), and ci.yml's positive control. `build` checks that no released ELF was left out.
+            # Those whose heap is partly in the ESP32's IRAM (docs/iram-heap.md): nothing that corrupts data there.
             - name: No S32C1I compare-and-set in the released hub images' Rust code
               run: python3 tools/release-inputs.py s32c1i ${{ matrix.group }}
             - name: The files for the packaging, with their SHA-256
