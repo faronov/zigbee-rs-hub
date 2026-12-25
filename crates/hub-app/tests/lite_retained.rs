@@ -77,12 +77,14 @@ use zigbee_zrhp::types::Ieee;
 /// with its reason.
 ///
 /// Started +80, +70 and +50 B (in this order): the state of the Green Power settings.
+/// Started +834, +794 and +876 B: main's drift since they were last measured (+650, +610 and
+/// +724 B, at 111beff6), and #415's own +184, +184 and +152 B (when each event was received).
 // Sorted, one entry per line: additions from parallel pull requests merge
 // without conflicts (CONTRIBUTING.md, "Registries and lists").
 const BASELINE: &[(&str, isize, isize)] = &[
-    ("ezsp", 17_980, 2_711),
-    ("znp", 16_950, 2_717),
-    ("zrhp", 25_210, 2_711),
+    ("ezsp", 18_814, 2_711),
+    ("znp", 17_744, 2_717),
+    ("zrhp", 26_086, 2_711),
 ];
 
 /// Above the baseline by more than 1 % and `slack` fails (threads and
