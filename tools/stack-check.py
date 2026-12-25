@@ -20,7 +20,20 @@ bytes objdump decodes out of step do (data or padding after a `retw` in
 ESP-IDF's C code, 148 of them in a gateway image). Their PC-relative
 "literal" moves with the layout: in one build such a load in
 `lwip_recvfrom` named `core::slice::sort::stable::driftsort_main`, a
-4 KiB frame, and put it on the network thread's path. Not followed: `pthread_task_func` (a thread's entry: it runs on the new
+4 KiB frame, and put it on the network thread's path.
+
+A loaded word that equals a function's address can also be a number: the
+upper half of the `f64` 5.0 is 0x40140000, and in one zrh-lite the linker
+put `Hub::end_request` exactly there, which gave
+`generic::generic_entities`, where 5.0 is an entity's limit, a call of it
+and the application thread 14 KB too much. The bytes do not tell the two
+apart, the linker does: an address has a relocation, a number has none. The
+images are linked with `--emit-relocs`, which keeps them in the ELF
+([`relocations`]; nothing of the image itself changes), and only a word
+with one is an address. An ELF without them is refused, and so is a word
+without one that is called.
+
+Not followed: `pthread_task_func` (a thread's entry: it runs on the new
 thread's stack), the panic, abort and out-of-memory paths (the boot ends
 there) and calls through a vtable, which the disassembly does not show.
 `--dyn CALLER=PATTERN` adds such calls back: edges from CALLER to every
@@ -98,6 +111,7 @@ matches nothing.
 import argparse
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -108,7 +122,8 @@ SYM = re.compile(r"^([0-9a-f]{8}) .{6}F \S+\t([0-9a-f]{8}) ")
 ADDR = re.compile(r"^\s*([0-9a-f]+):")
 ENTRY = re.compile(r"\tentry\ta1, (0x[0-9a-f]+|\d+)$")
 CALL = re.compile(r"\tcall(?:0|4|8|12)\t([0-9a-f]{8}) <(.+)>$")
-L32R = re.compile(r"\tl32r\ta\d+, [0-9a-f]{8} <.*> \(([0-9a-f]{8}) <(.+)>\)$")
+# The literal's address, what is in it, the function there.
+L32R = re.compile(r"\tl32r\ta\d+, ([0-9a-f]{8}) <.*> \(([0-9a-f]{8}) <(.+)>\)$")
 
 # Code: the ESP32's IRAM (0x4008…) and flash text (0x400d…), the S3's IRAM
 # (0x4037…) and flash text (0x42…).
@@ -180,6 +195,10 @@ def pointer_use(insns, i, reg):
     return "unknown"
 
 
+class NoRelocation(Exception):
+    """A word is called although the linker relocated nothing there."""
+
+
 class Graph:
     """Functions of a disassembly: frame (`entry` size) and callees."""
 
@@ -191,9 +210,11 @@ class Graph:
         self.by_name = {}
 
     @classmethod
-    def parse(cls, lines, sizes=None):
+    def parse(cls, lines, sizes=None, relocated=None):
         """`sizes`: function start address -> its symbol's size; the lines
-        past it (data decoded as code) are not the function's."""
+        past it (data decoded as code) are not the function's. `relocated`:
+        where the ELF has an address ([`relocations`]); None: not known,
+        every word that equals a function's address counts as one."""
         g = cls()
         sizes = sizes or {}
         funcs = []
@@ -219,14 +240,14 @@ class Graph:
             if m:
                 funcs[-1][1].append((line, m.group(1), [x.strip() for x in (m.group(2) or "").split(",")]))
         for a, body in funcs:
-            g.callees[a], g.loads[a] = g._edges(a, body)
+            g.callees[a], g.loads[a] = g._edges(a, body, relocated)
         # Only edges to known functions (ROM ones have no disassembly).
         for a in g.callees:
             g.callees[a] = {t for t in g.callees[a] if t in g.name}
             g.loads[a] = {t for t in g.loads[a] if t in g.name}
         return g
 
-    def _edges(self, a, body):
+    def _edges(self, a, body, relocated=None):
         """Callees: direct calls, and the functions whose address an `l32r`
         loads unless every such address is only passed on (a thread's or a
         task's entry, an HTTP handler, an event callback)."""
@@ -245,10 +266,14 @@ class Graph:
                 continue
             m = L32R.search(line)
             # Never into a1 (the stack pointer): misdecoded bytes (module docs).
-            if m and "+" not in m.group(2) and args and args[0] != "a1":
-                t = int(m.group(1), 16)
+            if m and "+" not in m.group(3) and args and args[0] != "a1":
+                t = int(m.group(2), 16)
                 if CODE_LO <= t < CODE_HI:
                     u = pointer_use(insns, i, args[0])
+                    if relocated is not None and int(m.group(1), 16) not in relocated:
+                        if u == "called":
+                            raise NoRelocation(f"{self.name[a]} calls what this loads, but the ELF has no relocation at 0x{m.group(1)}: {line.strip()}")
+                        continue  # A number.
                     prev = use.get(t)
                     # called > unknown > passed
                     if prev is None or u == "called" or (u == "unknown" and prev == "passed"):
@@ -476,6 +501,19 @@ class Graph:
 # Paths tried through one recursion before falling back to the sum of its
 # frames (a bound, not a path).
 SEARCH_CAP = 200_000
+
+
+def relocations(elf):
+    """Where the ELF file `elf` (its bytes) has the address of a symbol: the
+    places of the R_XTENSA_32 relocations `--emit-relocs` keeps for the
+    loaded sections. Empty: linked without it."""
+    table, (entsize, count) = struct.unpack_from("<I", elf, 32)[0], struct.unpack_from("<2H", elf, 46)
+    headers = [struct.unpack_from("<10I", elf, table + i * entsize) for i in range(count)]
+    out = set()
+    for _, kind, _, _, offset, size, _, info, _, _ in headers:
+        if kind == 4 and headers[info][2] & 2:  # SHT_RELA of an SHF_ALLOC section
+            out.update(place for place, what, _ in struct.iter_unpack("<IIi", elf[offset:offset + size]) if what & 0xFF == 1)
+    return out
 
 
 def disassemble(objdump, elf, stats=None):
@@ -824,9 +862,18 @@ def main(argv=None):
     p.add_argument("--frames", type=int, default=0, help="also list the N largest frames")
     a = p.parse_args(argv)
     stats = {}
+    with open(a.elf, "rb") as f:
+        relocated = relocations(f.read())
+    if not relocated:
+        print(f"{a.elf} has no relocations: link it with --emit-relocs (its crate's build.rs), a loaded word may be a number or a function's address")
+        return 2
     lines, sizes = disassemble(a.objdump, a.elf, stats)
     print(f"resync: {stats.get('targets', 0)} branch target(s) in {stats.get('functions', 0)} function(s) decoded again after alignment fill")
-    g = Graph.parse(lines, sizes)
+    try:
+        g = Graph.parse(lines, sizes, relocated)
+    except NoRelocation as e:
+        print(e)
+        return 2
     rc = apply_dyn(g, a.dyn, a.dyn_if) or apply_edges(g, a.edge + (load_edges(a.edges) if a.edges else []))
     if rc:
         return rc
