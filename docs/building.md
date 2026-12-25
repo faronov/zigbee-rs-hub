@@ -124,6 +124,14 @@ include faronov/zigbee-rs#15 (a master CI deploy, 10–20 min after the
 merge); a tagged run with the Dongle Max checks that revision's
 `flasher_site.py` and the live page and fails otherwise.
 
+**No branch CI between the signature and the flasher's deploy.** Hubs offer
+a release on their own page only once the flasher's list has it, and that
+deploy waits for a GitHub runner like every other job: hub-v0.7.7 came 42
+minutes late, behind branch CI. Before the `sign` job is approved, let the
+running branch CI of both repositories finish or cancel it, and push nothing until
+<https://faronov.github.io/zigbee-rs/flasher/releases.json> names the new
+tag. This holds until a release has #506, whose page also asks GitHub.
+
 ## Screenshots
 
 The screenshots in the README and in `docs/images/ui/` show the web UI on a
