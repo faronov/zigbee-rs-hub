@@ -99,4 +99,4 @@ embuild = "0.33"
 # crate's direct dependencies' metadata): firmware/hub, firmware/s31hub.
 # The gateway images get it from firmware/gateway's.
 [[package.metadata.esp-idf-sys.extra_components]]
-component_dirs = ["../components/wifi_timer_guard"]
+component_dirs = ["../components/wifi_timer_guard", "../components/thread_exit"]

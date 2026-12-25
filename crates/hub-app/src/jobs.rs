@@ -387,9 +387,9 @@ type Task = Box<dyn FnOnce(Option<&AtomicBool>) + Send>;
 /// The long-lived job thread, started with the app while the heap is
 /// still in one piece. A thread per job needs its whole stack in one free
 /// block every time: after hours of uptime the S3's heap had 51 KB free
-/// but no block of 12 KiB, and every job failed with `os error 12`; each
-/// thread also left about 300 B behind. Jobs run here; only a job that
-/// starts while another one runs gets a thread of its own.
+/// but no block of 12 KiB, and every job failed with `os error 12`. Jobs
+/// run here; only a job that starts while another one runs gets a thread
+/// of its own.
 pub struct Worker {
     /// The next task and the worker's wake-up (no channel: its generic
     /// code would cost more flash than this).
