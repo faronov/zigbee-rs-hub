@@ -39,6 +39,10 @@ tables').
 
 ## Kit
 
+Download `zigbee-rs-jn5169-gateways-flash-0.7.6-rc2.zip` from the
+[Hub NCP 1.0 rc2 pre-release](https://github.com/faronov/zigate-jn5169-firmware/releases/tag/hub-ncp-1.0-rc2)
+and unpack it. It holds:
+
 | File | What |
 |---|---|
 | `zigbee-rs-hub-<version>-linux-armv7` | the hub: the official release binary (static, musl, armv7 hard-float, 7.0 MB), as published with its signature |

@@ -40,7 +40,11 @@ Zigbee2MQTT и zigpy-zigate из ZHA на нём. Образ `ZHWG11LM_SKY66112`
 (пределы — из таблиц вариантов).
 
 ## Комплект
-<!-- source: #kit sha256:50694adfb24b -->
+<!-- source: #kit sha256:dfab56a5bade -->
+
+Скачайте `zigbee-rs-jn5169-gateways-flash-0.7.6-rc2.zip` из
+[предварительного выпуска Hub NCP 1.0 rc2](https://github.com/faronov/zigate-jn5169-firmware/releases/tag/hub-ncp-1.0-rc2)
+и распакуйте. В нём:
 
 | Файл | Что |
 |---|---|
