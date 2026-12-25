@@ -17,7 +17,7 @@ test = false
 # Exact, like firmware/espapp (its `record_error` depends on 0.53.0's layout).
 esp-idf-svc = "=0.54.2"
 hub-core = { workspace = true }
-zrh-gateway = { path = "../gateway", features = ["cold-data"] }
+zrh-gateway = { path = "../gateway", features = ["cold-data", "iram-heap"] }
 
 [features]
 # A remote radio over TCP instead of the board's (`docs/remote-radio.md`):
@@ -29,5 +29,10 @@ remote-radio = ["zrh-gateway/remote-radio"]
 embuild = "0.33"
 
 [package.metadata.esp-idf-sys]
-# The gateway's settings, the no-PSRAM profile's, then the board's.
-esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/slzb06/sdkconfig.defaults"]
+# The gateway's settings, the no-PSRAM profile's, the board's, then the IRAM
+# heap.
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/slzb06/sdkconfig.defaults", "firmware/gateway/sdkconfig.iram-heap"]
+
+[[package.metadata.esp-idf-sys.extra_components]]
+# iram_heap: atomics, memcmp and memmove for the IRAM heap (docs/iram-heap.md).
+component_dirs = ["../components/iram_heap"]

@@ -19,7 +19,7 @@ named; **estimated** and **planned** are said so.
 | `zrh-gw03` ([zb-gw03.md](zb-gw03.md)) | **yes**, the first one |
 | `zrh-lite`, `zrh-lite-znp` ([lite-edition.md](lite-edition.md)) | **yes**; `zrh-tipoe` too, which is `zrh-lite-znp` on another board (not released) |
 | `zrh-gw90` ([avatto-gw90.md](avatto-gw90.md)) | **yes** |
-| `zrh-slzb06` | no; possible ([Another image](#another-image)), after a run on a unit |
+| `zrh-slzb06` | **yes**; not released, no unit has run it ([no-psram.md](no-psram.md)) |
 | Images with PSRAM (`zrh-donglem`, `zrh-zbbp`, `zrh-teth`, the ESP32-S3 ones) | no: their Rust data is in PSRAM |
 
 ## What it gives and costs
@@ -158,7 +158,7 @@ It is enforced, not agreed on:
 1. **It does not compile** without the two flags: `alloc.rs` has a
    `compile_error!` for each.
 2. **CI and the release scan the linked image**
-   (`tools/check-iram-heap.py`, the `gw03`, `gw90` and `lite` jobs and `hub-release.yml`). The
+   (`tools/check-iram-heap.py`, the `gw03`, `gw90`, `lite` and `slzb06` jobs and `hub-release.yml`). The
    scan decodes the code itself, from every function, call, branch and
    jump table. Rust has no jump tables here (`-Cjump-tables=no`). Any other
    computed jump must be GCC's jump table to the letter, with a constant
@@ -215,7 +215,8 @@ Otherwise C code meets IRAM through a pointer from Rust:
 | mbedTLS hardware AES, SHA, MPI | on the classic ESP32 the CPU feeds their registers, no DMA; the image has no TLS, Wi-Fi's keys are C's | never Rust's memory |
 | NVS | copies keys and values | works |
 | Flash chips' own drivers, IPv4 fragments, static ARP entries (`zrh-lite`, `zrh-lite-znp`; `zrh-gw03` leaves them out) | the chip drivers get `esp_flash`'s bounced buffers, the others lwIP's own | never Rust's memory |
-| littlefs, MQTT, TLS | in none of these images (checked in the linked ones) | an image that opts in with them needs this table checked again |
+| MQTT client, TLS under it (`zrh-slzb06`) | `esp_mqtt_client_publish` copies topic and payload into the client's own buffer; its record, its outbox and mbedTLS's memory are asked for as byte-accessible | works; none of theirs is in IRAM |
+| littlefs | in none of these images (checked in the linked ones) | an image that opts in with it needs this table checked again |
 | Thread stacks | `pthread_create` asks for DRAM only | never IRAM |
 
 "Works" is at the byte price. A buffer of its own (`Vec<u8>`,
@@ -276,7 +277,7 @@ byte emulation only so, and its cache becomes heap.
 
 ## Another image
 
-For a classic ESP32 image without PSRAM (`zrh-slzb06`):
+For a classic ESP32 image without PSRAM:
 
 1. `firmware/gateway/sdkconfig.iram-heap` in its sdkconfig list, in its
    `Cargo.toml` and in `boards/images/<image>.toml`, then `boardc`.
@@ -289,4 +290,4 @@ For a classic ESP32 image without PSRAM (`zrh-slzb06`):
 
 Without step 2 or 3 the image does not link or compile; without step 4
 `tools/test_iram_heap.py` fails. Check the table above for what the image
-has and these have not (`files` on littlefs, MQTT, TLS).
+has and these have not (`files` on littlefs).
