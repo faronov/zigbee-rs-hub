@@ -11,10 +11,10 @@
 //! state, a group's) is made at a time, so neither the list nor a large
 //! contiguous buffer is ever held. The device list is taken when the
 //! message is asked for, the keys of the other lists (groups, bindings, a
-//! device's entities) when their turn comes; each item is looked up by its
-//! key when it is rendered, so an item removed or inserted between pieces
-//! never makes another one left out or repeated. An item gone meanwhile is
-//! left out, and the events that follow repeat whatever changed.
+//! device's or group's entities) when their turn comes; each item is looked
+//! up by its key when it is rendered, so an item removed or inserted between
+//! pieces never makes another one left out or repeated. An item gone
+//! meanwhile is left out, and the events that follow repeat whatever changed.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -24,7 +24,7 @@ use serde_json::Value as J;
 
 use crate::device::Millis;
 use crate::hub::Hub;
-use crate::hub::zgroups::{ZgList, group_device_id, group_of};
+use crate::hub::zgroups::{group_device_id, group_of};
 use crate::transport::ZigbeeTransport;
 
 /// What a device contributes to a list.
@@ -40,7 +40,12 @@ enum PerDevice {
 /// Lists of the groups and bindings, item by item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Items {
-    Zg(ZgList),
+    /// The groups' device records.
+    GroupDevices,
+    /// The groups' entity records, one at a time as a device's.
+    GroupEntities,
+    /// Their states.
+    GroupStates,
     Groups,
     GroupBindings,
     GpBindings,
@@ -125,8 +130,8 @@ pub struct SnapshotStream {
     keyed: bool,
     /// Group IDs, Green Power binding IDs.
     nums: Vec<u32>,
-    /// Source devices of ZDO bindings, or the entity uids of the device at
-    /// [`pos`](Self::pos).
+    /// Source devices of ZDO bindings, or the entity uids of the device or
+    /// group at [`pos`](Self::pos).
     names: Vec<String>,
     /// The items a list result takes, or whose snapshot it is.
     list: List,
@@ -163,7 +168,7 @@ impl SnapshotStream {
                 &mut steps,
                 "devices",
                 Some(PerDevice::Record),
-                Items::Zg(ZgList::Devices),
+                Items::GroupDevices,
             );
         }
         if has("entities") {
@@ -171,13 +176,13 @@ impl SnapshotStream {
                 &mut steps,
                 "entities",
                 Some(PerDevice::Entities),
-                Items::Zg(ZgList::Entities),
+                Items::GroupEntities,
             );
             list(
                 &mut steps,
                 "states",
                 Some(PerDevice::States),
-                Items::Zg(ZgList::States),
+                Items::GroupStates,
             );
         }
         if has("groups") {
@@ -224,11 +229,11 @@ impl SnapshotStream {
     /// The result of list request `id`: the same text as its
     /// `ServerMessage::ok` with the whole list.
     pub(crate) fn result<T: ZigbeeTransport>(hub: &Hub<T>, id: u64, list: List) -> Self {
-        let per = |per, zg| vec![Step::Devices(per), Step::Items(Items::Zg(zg))];
+        let per = |per, groups| vec![Step::Devices(per), Step::Items(groups)];
         let mut steps = match list {
-            List::Devices | List::Subscribed(_) => per(PerDevice::Record, ZgList::Devices),
-            List::Entities(_) => per(PerDevice::Entities, ZgList::Entities),
-            List::States(_) => per(PerDevice::States, ZgList::States),
+            List::Devices | List::Subscribed(_) => per(PerDevice::Record, Items::GroupDevices),
+            List::Entities(_) => per(PerDevice::Entities, Items::GroupEntities),
+            List::States(_) => per(PerDevice::States, Items::GroupStates),
             List::Groups => vec![Step::Items(Items::Groups)],
             List::Endpoints => vec![Step::Devices(PerDevice::Endpoints)],
             List::NetworkEvents | List::ReportingDefaults => Vec::new(),
@@ -420,7 +425,10 @@ impl SnapshotStream {
             Step::Items(kind) => {
                 if !self.keyed {
                     match kind {
-                        Items::Zg(_) | Items::Groups => {
+                        Items::GroupDevices
+                        | Items::GroupEntities
+                        | Items::GroupStates
+                        | Items::Groups => {
                             let groups = self.ids.iter().filter_map(|id| group_of(id));
                             self.nums = groups.map(u32::from).collect()
                         }
@@ -448,10 +456,34 @@ impl SnapshotStream {
                     self.next();
                     return;
                 }
-                self.pos = (n + 1, 0);
                 // An item gone meanwhile is left out: the events that follow say so.
-                let values = match kind {
-                    Items::Zg(z) => hub.zg_items(z, self.nums[n] as u16),
+                if matches!(kind, Items::GroupEntities | Items::GroupStates) {
+                    if k == 0 {
+                        self.names = hub.zg_uids(self.nums[n] as u16);
+                    }
+                    let Some(uid) = self.names.get(k) else {
+                        self.names = Vec::new();
+                        self.pos = (n + 1, 0);
+                        return;
+                    };
+                    self.pos = (n, k + 1);
+                    let wanted = match &self.list {
+                        List::Entities(Some(dev)) => *dev == group_device_id(self.nums[n] as u16),
+                        List::States(Some(uids)) => uids.contains(uid),
+                        _ => true,
+                    };
+                    let v = match kind {
+                        _ if !wanted => None,
+                        Items::GroupEntities => hub.zg_entity_record(uid),
+                        _ => hub.zg_state_of(uid),
+                    };
+                    if let Some(v) = v {
+                        item(&mut self.first, w, &v);
+                    }
+                    return;
+                }
+                self.pos = (n + 1, 0);
+                let value = match kind {
                     Items::Groups => {
                         if let Some(g) = hub.zg_group_item(self.nums[n] as u16) {
                             item(&mut self.first, w, &g);
@@ -464,17 +496,11 @@ impl SnapshotStream {
                         }
                         return;
                     }
-                    Items::GpBindings => hub.gp_binding_item(self.nums[n]).map(|b| vec![b]),
+                    Items::GpBindings => hub.gp_binding_item(self.nums[n]),
+                    _ => hub.zg_device_record(&group_device_id(self.nums[n] as u16)),
                 };
-                for v in values.iter().flatten() {
-                    let wanted = match &self.list {
-                        List::Entities(Some(dev)) => v["device"] == **dev,
-                        List::States(Some(uids)) => uids.iter().any(|u| v["uid"] == **u),
-                        _ => true,
-                    };
-                    if wanted {
-                        item(&mut self.first, w, v);
-                    }
+                if let Some(v) = value {
+                    item(&mut self.first, w, &v);
                 }
             }
             Step::Members => {

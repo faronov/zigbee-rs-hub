@@ -250,6 +250,7 @@ fn start_hub() {
         health_devices: r.health_devices,
         health_hours: r.health_hours,
         max_devices: r.max_devices,
+        group_requests: r.group_requests,
         diag_frames: r.diag_frames,
         diag_frames_bytes: r.diag_frames_bytes,
         join_min_free: r.join_min_free,

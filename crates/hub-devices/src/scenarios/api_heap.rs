@@ -11,7 +11,7 @@ use serde_json::{Value as J, json};
 use super::heap::peak_and_largest;
 use super::*;
 use crate::api::{ApiServer, Frame, ServerMessage};
-use crate::hub::zgroups::ZgList;
+use crate::hub::zgroups::group_device_id;
 use crate::testutil::sim::{Sim, SimDevice};
 use crate::zcl::{TypedValue, ZclType, ZclValue};
 use crate::zdo::LogicalType;
@@ -274,15 +274,12 @@ fn list_requests(hub: &Hub<MockTransport>) -> Vec<J> {
 }
 
 /// The whole list as the engine built it before it went piece by piece:
-/// every record in one `Value` (the group items as `Hub::zg_items` makes
-/// them, one group at a time).
+/// every record in one `Value`.
 fn whole_list(hub: &Hub<MockTransport>, req: &J) -> J {
-    let groups = |kind| {
-        hub.zg_group_ids()
-            .into_iter()
-            .filter_map(move |g| hub.zg_items(kind, g))
-            .flatten()
-    };
+    let groups = || hub.zg_group_ids().into_iter();
+    let group_entities = groups()
+        .flat_map(|g| hub.zg_uids(g))
+        .filter_map(|uid| hub.zg_entity_record(&uid));
     let device = req["device"].as_str();
     let uids: Option<Vec<&str>> = req["uids"]
         .as_array()
@@ -291,13 +288,13 @@ fn whole_list(hub: &Hub<MockTransport>, req: &J) -> J {
         "devices/list" => hub
             .devices()
             .map(|d| hub.device_record(d))
-            .chain(groups(ZgList::Devices))
+            .chain(groups().filter_map(|g| hub.zg_device_record(&group_device_id(g))))
             .collect(),
         "entities/list" => hub
             .devices()
             .filter(|d| device.is_none_or(|x| x == d.id))
             .flat_map(|d| d.entities.iter().map(move |e| e.record(&d.id)))
-            .chain(groups(ZgList::Entities).filter(|e| device.is_none_or(|x| e["device"] == x)))
+            .chain(group_entities.filter(|e| device.is_none_or(|x| e["device"] == x)))
             .collect(),
         "groups/list" => hub.groups_list().into(),
         "groups/endpoints" => hub.devices().flat_map(|d| hub.zg_endpoints(d)).collect(),
