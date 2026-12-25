@@ -346,7 +346,8 @@ pub fn read(buf: &mut [u8], ms: u32) -> io::Result<usize> {
         return Ok(0);
     }
     let ticks = ms.saturating_mul(sys::configTICK_RATE_HZ) / 1000;
-    let mut piece = [0u8; 64];
+    // Small: the ZRHP reader's 3 KiB stack is nearly used up here (tools/check-gateway-stacks.sh).
+    let mut piece = [0u8; 32];
     let n = unsafe { sys::uart_read_bytes(p, piece.as_mut_ptr().cast(), 1, ticks.max(u32::from(ms > 0))) };
     if n < 0 {
         return Err(io::Error::other("uart_read_bytes failed"));
