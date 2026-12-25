@@ -4370,7 +4370,8 @@ device at a time) into a queue bounded in bytes (12 KB without PSRAM,
 `dropped`). Inputs share one bounded channel: if the bridge falls behind
 the API, its session is dropped and a new one's snapshot replaces the
 model (`api_resyncs`). The bridge model keeps only the fields it maps;
-the snapshot is split into records without one JSON tree (3.4 KB per
+the snapshot comes in pieces, as a WebSocket client's, and is applied
+record by record, without one text, one JSON tree or a second model (3.4 KB per
 device measured on a 64-bit host, `tests/heap.rs`). On boards without
 PSRAM the bridge starts only with at least 64 KB of free internal heap
 (`low_memory` until then, checked every 30 s). Firmware cost: see

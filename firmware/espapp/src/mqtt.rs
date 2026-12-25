@@ -148,6 +148,12 @@ pub fn start(app: &hub_app::App, r: &hub_core::resources::Resources, settings: A
         // the engine: the bridge starts only with room to spare.
         heap_free: r.heap_guard.then_some(internal_free as fn() -> usize),
         min_free: r.mqtt_min_free,
+        // As a WebSocket client's.
+        pieces: hub_app::Pieces {
+            size: r.snapshot_chunk_bytes,
+            backlog: r.ws_client_bytes / 2 - r.snapshot_chunk_bytes,
+            held: r.ws_client_bytes,
+        },
     };
     #[cfg(not(feature = "mqtt-lite"))]
     let factory: hub_mqtt::TransportFactory = Arc::new(|| Box::new(Esp::default()) as Box<dyn Transport>);

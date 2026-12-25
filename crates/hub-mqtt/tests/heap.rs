@@ -6,24 +6,32 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 
-use hub_devices::api::ApiServer;
+use hub_app::{App, AppConfig, Pieces};
+use hub_devices::api::{ApiServer, Frame};
 use hub_devices::hub::{Hub, HubConfig};
 use hub_devices::resolve::MemoryCatalog;
 use hub_devices::sim_device::{Sim, SimDevice};
 use hub_devices::transport::MockTransport;
 use hub_devices::zcl::{TypedValue, ZclType, ZclValue};
 use hub_devices::zdo::LogicalType;
-use hub_mqtt::{Bridge, Limits, MqttConfig, Msg};
+use hub_mqtt::{
+    Bridge, Limits, MemoryStore, MqttConfig, MqttService, Msg, ServiceConfig, SettingsStore,
+};
+use hub_ncp::sim::SimNcp;
+use hub_ncp::store::Store;
+use hub_ncp::transport::{Line, pipe};
 
 struct Counting;
 
 static LIVE: AtomicIsize = AtomicIsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+static LARGEST: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         let n = LIVE.fetch_add(l.size() as isize, Ordering::Relaxed) + l.size() as isize;
         PEAK.fetch_max(n.max(0) as usize, Ordering::Relaxed);
+        LARGEST.fetch_max(l.size(), Ordering::Relaxed);
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
@@ -84,16 +92,24 @@ fn live() -> isize {
     LIVE.load(Ordering::SeqCst)
 }
 
-/// From here on, `PEAK` is the most live since.
+/// From here on, `PEAK` is the most live since, `LARGEST` the largest
+/// block.
 fn reset_peak() -> isize {
     let base = live();
     PEAK.store(base.max(0) as usize, Ordering::SeqCst);
+    LARGEST.store(0, Ordering::SeqCst);
     base
 }
 
 /// A bridge fed the API snapshot of `n` joined devices (not yet
 /// connected); the model's heap and the parse peak.
 fn bridge(n: u64, limits: Limits) -> (Bridge, isize, isize, usize) {
+    let (b, model, parse_peak, snapshot, ..) = bridge_and_hub(n, limits);
+    (b, model, parse_peak, snapshot)
+}
+
+/// A hub with `n` joined devices.
+fn hub_with(n: u64) -> Hub<MockTransport> {
     let mut hub = Hub::new(
         MockTransport::default(),
         HubConfig::default(),
@@ -106,6 +122,23 @@ fn bridge(n: u64, limits: Limits) -> (Bridge, isize, isize, usize) {
         sim.join(&mut hub, ieee, 1_000_000);
     }
     let _ = hub.drain_events();
+    hub
+}
+
+/// [`bridge`], its hub and its API session.
+fn bridge_and_hub(
+    n: u64,
+    limits: Limits,
+) -> (
+    Bridge,
+    isize,
+    isize,
+    usize,
+    Hub<MockTransport>,
+    ApiServer,
+    u64,
+) {
+    let mut hub = hub_with(n);
     let mut api = ApiServer::new("zigbee-rs-hub 0.1.8", "t");
     let (sid, hello) = api.connect();
     let mut frames = vec![hello];
@@ -138,7 +171,7 @@ fn bridge(n: u64, limits: Limits) -> (Bridge, isize, isize, usize) {
     let model = live() - before;
     let parse_peak = PEAK.load(Ordering::SeqCst) as isize - before;
     assert_eq!(b.devices() as u64, n);
-    (b, model, parse_peak, snapshot.len())
+    (b, model, parse_peak, snapshot.len(), hub, api, sid)
 }
 
 /// One publication step after another until there is none; each step's
@@ -225,4 +258,112 @@ fn reduced_bridge_devices_peak() {
         reduced_peak <= reduced_len as isize + 8 * 1024,
         "{reduced_peak} B for {reduced_len} B"
     );
+}
+
+/// A bridge that fell behind takes the hub's snapshot again: what that
+/// costs next to its model, a no-PSRAM hub's piece size.
+#[test]
+fn a_resync_holds_no_second_model() {
+    const PIECE: usize = 4 * 1024;
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut b, model, _, snapshot, mut hub, mut api, sid) = bridge_and_hub(24, Limits::default());
+    let count = |b: &Bridge| (b.devices(), b.model().entities.len());
+    let before = count(&b);
+    b.api_reset();
+    let base = reset_peak();
+    let sub = r#"{"id":9,"type":"subscribe","topics":["devices","entities","events","network"]}"#;
+    for f in api.handle_text_frames(&mut hub, sid, sub, 1_000_000, None) {
+        match f {
+            Frame::Text(t) => b.on_api(&t),
+            Frame::Snapshot(mut s) => {
+                let mut first = true;
+                while let Some((piece, last)) = s.next_piece(&mut hub, 1_000_000, PIECE) {
+                    assert!(!b.ready());
+                    b.on_api_piece(&piece, first, last);
+                    first = false;
+                }
+            }
+        }
+    }
+    let (peak, largest) = (
+        PEAK.load(Ordering::SeqCst) as isize - base,
+        LARGEST.load(Ordering::SeqCst),
+    );
+    println!(
+        "resync of 24 devices: model {model} B, snapshot {snapshot} B, peak {peak} B, largest block {largest} B"
+    );
+    assert!(b.ready());
+    assert_eq!(count(&b), before);
+    assert!(peak < model / 4 && peak < snapshot as isize / 4, "{peak}");
+    assert!(largest <= 2 * PIECE, "{largest}");
+}
+
+/// The service asks the hub for pieces: starting it with two dozen devices
+/// takes no block near the size of their snapshot.
+#[test]
+fn the_service_takes_the_snapshot_in_pieces() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (.., snapshot, hub, _, _) = bridge_and_hub(24, Limits::default());
+    let mut store = Store::volatile();
+    for d in hub.devices() {
+        let record = hub_devices::record::encode(&hub.snapshot_device(&d.id).unwrap());
+        store.kv_put(&format!("dev/{}", d.id), &record).unwrap();
+    }
+    let (host, ncp_end) = pipe::pair();
+    let sim = SimNcp::start(ncp_end);
+    let (rx, tx) = host.split();
+    let mut cfg = hub_ncp::lifecycle::HubConfig::default();
+    cfg.driver.lines = vec![Line::BR_DEFAULT];
+    let ncp = hub_ncp::lifecycle::Hub::start(
+        cfg,
+        rx,
+        tx,
+        None,
+        store,
+        std::sync::Arc::new(|b: &mut [u8]| b.fill(7)),
+    );
+    let wait = std::time::Duration::from_secs(20);
+    assert!(ncp.wait_ready(wait));
+    let app = App::start(ncp.clone(), AppConfig::default());
+    assert!(app.wait(wait, |s| s.devices == 24));
+
+    let settings = std::sync::Arc::new(MemoryStore::default());
+    let on = MqttConfig {
+        enabled: true,
+        // Nobody there: only the hub's side matters.
+        host: "127.0.0.1".into(),
+        port: 1,
+        ..MqttConfig::default()
+    };
+    settings.save(&on.to_store()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    reset_peak();
+    let piece = 2 * 1024;
+    let svc = MqttService::start(
+        &app,
+        settings,
+        std::sync::Arc::new(|| Box::new(hub_mqtt::tcp::TcpTransport::new())),
+        ServiceConfig {
+            // Its thread's stack is no heap here.
+            pieces: Pieces {
+                size: piece,
+                backlog: piece,
+                held: 16 * 1024,
+            },
+            ..ServiceConfig::default()
+        },
+    );
+    let until = std::time::Instant::now() + wait;
+    while svc.status().devices < 24 || svc.status().state == "waiting_for_hub" {
+        assert!(std::time::Instant::now() < until, "{:?}", svc.status());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let largest = LARGEST.load(Ordering::SeqCst);
+    println!("the service with 24 devices: snapshot {snapshot} B, largest block {largest} B");
+    assert_eq!(svc.status().api_resyncs, 0);
+    assert!(largest <= 16 * 1024 && largest < snapshot / 2, "{largest}");
+    svc.stop();
+    app.shutdown();
+    ncp.shutdown();
+    sim.stop();
 }
