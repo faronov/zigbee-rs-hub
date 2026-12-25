@@ -5,7 +5,7 @@
 # its partition tables (firmware/lite/partitions*.csv) and bootloader;
 # only the image's name differs. The console is UART0 on the board's debug
 # pads (no USB bridge).
-CONFIG_APP_PROJECT_VER="zrh-gw03-0.7.6"
+CONFIG_APP_PROJECT_VER="zrh-gw03-0.7.7"
 
 # The app's mbedtls_lite component also drops ARIA and uses a compact
 # software SHA-256 fallback. Change this file with that component so

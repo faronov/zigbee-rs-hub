@@ -10,6 +10,178 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.7 (2026-12-25)
+
+More room for hubs without PSRAM, and no more memory lost over the days:
+**install it on every hub without PSRAM** (eWeLink ZB-GW03, AVATTO GW90-TI,
+HamGeek HMG-01 Plus and gateways of the same design). And batteryless Green
+Power switches now work with EmberZNet and Z-Stack radios, too. An update
+keeps the network, the devices, the settings, the groups and the bindings. The
+updater stays `zrh-safeboot` 0.2.3; the API is 1.18.
+
+### Highlights
+
+- **Hubs without PSRAM no longer lose memory while they run.** Every finished
+  background job (a backup, a diagnostics page, the hourly health sample)
+  left about 190 bytes behind, about 4.5 KB a day.
+- **Much more free memory on the ZB-GW03 and the HMG-01 Plus** (`zrh-gw03`,
+  `zrh-lite`, `zrh-lite-znp`): the devices and their definitions now live in
+  a part of the ESP32's memory that was not used before. With 24 devices of
+  different models, 78 to 95 KB stay free at the lowest point on a test board,
+  where 0.7.5 was down to a few KB or did not start.
+- **Green Power with EmberZNet and Z-Stack radios:** batteryless switches and
+  sensors can be paired, used and bound to lights, not only with a zigbee-rs
+  radio.
+- **IKEA STYRBAR: holding an arrow no longer fires `on`.**
+
+### Before you update
+
+- **ZB-GW03 and HMG-01 Plus answer somewhat slower:** the hub uses one of the
+  ESP32's two cores for the additional memory. On the ZB-GW03's image a
+  request takes 1.05 to 1.4 times as long. The GW90-TI does not have the
+  additional memory yet; it keeps both cores.
+- **IKEA STYRBAR needs the device catalog 2026.12.25** (or newer). With that
+  catalog the remote has no `recall_scene` event any more: use
+  `arrow_left_hold` or `arrow_right_hold` in such an automation.
+- **Green Power with EmberZNet or Z-Stack radios:**
+  - a Z-Stack radio does not hear these devices itself: a router with a Green
+    Power proxy has to be near them; the pairing dialog says so;
+  - their pairings are in no backup, and they have to be paired again after a
+    change between a zigbee-rs radio and one of these. The hub names them;
+  - 0.7.6 and older do not know these pairings. After a way back the devices
+    are listed as unreadable and do nothing, and work again after the next
+    update.
+- **From 0.7.4 or older:** Green Power bindings have to be created again; read
+  *Before you update* under
+  [0.7.5](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#075-2026-12-24).
+- **From 0.7.5 or older, Linux hub in Docker or on OpenWrt:** give it 75 s to
+  stop; read *Before you update* under
+  [0.7.6](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#076-2026-12-25).
+
+### Upgrading from 0.7.x or 0.6.x
+
+- **ESP hubs with an updater**: Settings › Firmware › Check for update, then
+  Install, or Home Assistant's update entity. The Dongle Max updates itself,
+  the Linux hub by its package, image or add-on.
+- **The updater** is unchanged since 0.7.3 (0.2.3); this release works with
+  every older one.
+- **Home Assistant's integration** 0.15.0 and older ones work as before.
+
+### New
+
+- **Green Power with EmberZNet and Z-Stack radios**: batteryless switches
+  and sensors can be paired, used and bound to lights with these radios as
+  well, not only with a zigbee-rs one. The Zigbee stack that handles them
+  runs on the hub. A Z-Stack radio does not hear Green Power devices itself:
+  a router with a Green Power proxy has to be near them, and the pairing
+  dialog says so. After a change from a zigbee-rs radio to one of these, or
+  back, Green Power devices have to be paired again; the hub marks them
+  ([docs/device-support.md](docs/device-support.md#131-division-of-work-with-the-ncp)).
+- **Backups say what they leave out.** The pairings of Green Power devices are
+  in no network backup. The backup now names these devices, and the web page
+  tells you before a restore that they have to be paired again on another hub
+  or radio.
+
+### Changes
+
+- **More free memory on the lite edition** (`zrh-lite`, `zrh-lite-znp`:
+  HamGeek HMG-01 Plus): as on `zrh-gw03`, devices, entities and
+  definitions are kept in the ESP32's IRAM as far as they fit. With 24
+  devices of different models `zrh-lite` 0.7.5 did not start on a test
+  board; now 78 KB stay free at the lowest point. The hub uses one core for
+  it. The device limits stay 25 and 33. See
+  [iram-heap.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/iram-heap.md).
+- **More free memory on the eWeLink ZB-GW03**: `zrh-gw03` keeps its
+  devices, entities and definitions in the ESP32's IRAM as far as they fit,
+  which leaves the ordinary memory for the network and the clients. At the
+  lowest point about 80 to 100 KB more stay free: 24 devices of different
+  models leave 95 KB where 0.7.5 was down to 4, and 33 of them, with which
+  0.7.5 does not start, run. The hub uses one core for it, and answers take
+  1.05 to 1.4 times as long. The device limit stays 33. `hub/system` and
+  Settings › Hub show the second heap apart (`heap.iram`). See
+  [iram-heap.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/iram-heap.md).
+
+### Fixes
+
+- **ESP32 images no longer lose memory with each finished job** (#490).
+  Every thread that ended left about 190 bytes of internal RAM behind. On
+  the images without PSRAM (`zrh-lite`, `zrh-lite-znp`, `zrh-gw03`,
+  `zrh-gw90`) each backup, each diagnostics request and the hourly health
+  sample runs on a thread of its own, so a hub lost about 4.5 KB a day, and
+  one whose backup was requested in a loop ran out of memory within
+  minutes.
+- **Diagnostics: no "NCP uptime 0 min" on radios that do not tell it.**
+  EmberZNet, Z-Stack and ZiGate radios have no uptime to report, and the page
+  showed 0. It now leaves the row out, and `network/diagnostics` gives
+  `uptime_s: null`. "Free APS slots" is left out on Z-Stack and ZiGate as well:
+  the number was the hub's own limit, not the radio's. The "NCP watchdog" row
+  no longer says "0 min ago" when the time of the last reset is not known.
+- **IKEA STYRBAR: holding an arrow no longer fires `on`** (#415). The remote
+  sends an `on` that no button press caused at the start of every arrow hold,
+  and automations on `on` ran with it. The hub now drops it; a real press of On
+  is not delayed. This needs the STYRBAR's new definition from the catalog. That
+  definition also has no `recall_scene` event any more: the remote sent it only
+  in the middle of an arrow hold. An automation on it no longer runs; use
+  `arrow_left_hold` or `arrow_right_hold`. Older hubs that take the new
+  definition still fire the `on`. For authors of definitions: `x-mute`
+  ([docs/device-support.md](docs/device-support.md#67-events-and-buttons)).
+- **Hubs without PSRAM no longer need one large block of memory for the MQTT
+  bridge**: when the bridge started, or fell behind and took over all devices
+  again, it had the whole list made as one text (83 KB for 24 devices) and
+  built a second copy of its own next to the old one. It now takes the list in
+  pieces, as the web page and Home Assistant do, and one record at a time.
+- Green Power settings you change (`gp/config`) are kept over a restart and
+  written to the radio in every session, again until it confirms them. Before, a
+  restart of the radio brought its defaults back while the hub showed yours.
+- With the sink on the hub, removing a Green Power device deletes its bindings,
+  then its record, before the removal is confirmed. If the store refuses, the
+  removal fails and can be repeated.
+- The Green Power window opens only when joining would: not with too little
+  memory, and with an unavailable store only after you confirm it. It closes
+  when memory runs low.
+- The frame history and the frame subscription show of raw Green Power
+  commands only which command it was and its length: they can carry a key.
+- **IKEA E1524/E1810: the hub answers the remote's version read** (#416). The
+  remote reads the Basic ApplicationVersion of the hub, which said it has
+  none. The hub now answers 99, as Zigbee2MQTT does: according to its code the
+  remote may otherwise send repeated arrow clicks instead of arrow hold and
+  release. Only this model gets the answer. Not verified on a real remote
+  ([docs/device-support.md](docs/device-support.md)).
+
+### Known limitations
+
+- **Tested on a development board, not on the gateways themselves:** the
+  additional memory of `zrh-gw03`, `zrh-lite` and `zrh-lite-znp`. A ZB-GW03 ran
+  an earlier test build of it over Wi-Fi for 12 hours with two devices.
+  Ethernet under load is not tested on any board without PSRAM.
+- **The GW90-TI** (`zrh-gw90`) has the limits of 0.7.5: with every device
+  another model, count on about 20 devices.
+- **Many groups, scenes and bindings can use up the memory of a hub without
+  PSRAM** and restart it: on a ZB-GW03 image with 24 devices about 160 group
+  members, or six rooms of six lamps with two scenes each, were too many
+  before this release. The ZB-GW03 and the HMG-01 Plus have much more room
+  now; the GW90-TI and the SLZB-06 are as in 0.7.6
+  ([#448](https://github.com/faronov/zigbee-rs-hub/issues/448)).
+- **Green Power:** the pairings are in no backup
+  ([#477](https://github.com/faronov/zigbee-rs-hub/issues/477)), a change to or
+  from a zigbee-rs radio needs a new pairing
+  ([#478](https://github.com/faronov/zigbee-rs-hub/issues/478)), and a light
+  cannot run a binding without the hub
+  ([#479](https://github.com/faronov/zigbee-rs-hub/issues/479)).
+- **No MQTT bridge in the images without PSRAM.** An image of your own that has
+  it can run out of memory with many devices
+  ([#484](https://github.com/faronov/zigbee-rs-hub/issues/484)).
+- **After a network restore, a device that was reset to its factory settings
+  can fail its first attempt to pair again** on a zigbee-rs radio
+  ([#494](https://github.com/faronov/zigbee-rs-hub/issues/494)), and a second
+  attempt about 15 seconds later can be told to leave
+  ([zigbee-rs #160](https://github.com/faronov/zigbee-rs/issues/160)). If a
+  device does not join at the first attempt, remove it from the hub or wait
+  half a minute, then try again.
+- **A zigbee-rs radio on an ESP32-H2 heard almost nothing for about two
+  minutes, once**, while it still sent. The cause is not known
+  ([zigbee-rs #156](https://github.com/faronov/zigbee-rs/issues/156)).
+
 ## 0.7.6 (2026-12-25)
 
 A maintenance release: Green Power switches bound to lights keep working on

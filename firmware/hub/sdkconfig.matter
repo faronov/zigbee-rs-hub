@@ -5,7 +5,7 @@
 # Its own app version: zrh-pr2-matter, the experimental release image, is
 # told apart from zrh-pr2 by its name (the version is the hub's:
 # hub-release.yml checks it; tools/release-images.py reads it back).
-CONFIG_APP_PROJECT_VER="zrh-pr2-matter-0.7.6"
+CONFIG_APP_PROJECT_VER="zrh-pr2-matter-0.7.7"
 #
 # Matter runs on IPv6 (a link-local address at least: the bridge makes it
 # when the station is up, crates/hub-matter's firmware glue); SLAAC gives
