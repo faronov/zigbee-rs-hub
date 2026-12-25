@@ -12,6 +12,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+#[cfg(any(test, feature = "green-power"))]
+use hub_coord::gp::GpdfSend;
 use hub_coord::install_code::PendingCodes;
 use hub_coord::watchdog::{Health, Stuck, Verdict, Watchdog};
 use hub_coord::worker::{
@@ -20,9 +22,10 @@ use hub_coord::worker::{
 use hub_coord::{
     ApsDst, ApsRequest, BackendConfig, Beacon, ChannelChange, Child, Code, CoordError, CoordEvent,
     CoordStatus, Coordinator, DiagCounter, Diagnostics, EndpointConfig, EnergyChannel, EventQueue,
-    FormParams, Inventory, InventoryDevice, JoinKind, Kind, NcpInfo, NcpStatus, Neighbor,
-    NetChange, NetState, NetworkIdentity, NetworkOwnership, NetworkParams, Progress, Reply,
-    Request, RequestId, RestoreStarts, Route, SessionEvent, SessionState, TablesRead, Terminal,
+    FormParams, GpSupport, Inventory, InventoryDevice, JoinKind, Kind, NcpInfo, NcpStatus,
+    Neighbor, NetChange, NetState, NetworkIdentity, NetworkOwnership, NetworkParams, Progress,
+    Reply, Request, RequestId, RestoreStarts, Route, SessionEvent, SessionState, TablesRead,
+    Terminal,
 };
 use hub_vecmap::VecMap;
 use log::{debug, info, warn};
@@ -32,10 +35,14 @@ use super::convert::{
     CAPS_CONFIG, COUNTERS, capabilities, child_capability, energy_of_rssi, ezsp_error, host_error,
     indication, is_link_error, sent_terminal,
 };
+#[cfg(any(test, feature = "green-power"))]
+use super::convert::{direct_gpdf, gp_address};
 use super::{EzspOptions, Fitted, LinkReport, SessionTimes, StoredNetwork};
 use crate::ezsp::command::{
     BroadcastExtra, Callback, Command, Endpoint, MulticastExtra, Response, id,
 };
+#[cfg(any(test, feature = "green-power"))]
+use crate::ezsp::gp::{GpSend, GpepIncoming};
 use crate::ezsp::types::*;
 use crate::ezsp::version::EzspVersion;
 use crate::host::{
@@ -46,6 +53,9 @@ use crate::host::{
 /// [`CoordError::Busy`] (design §3.5, as the ZRHP backend).
 pub const COMMAND_CAP: usize = 2048;
 
+/// The Green Power endpoint: registered when the hub runs the sink.
+#[cfg(any(test, feature = "green-power"))]
+const GP_ENDPOINT: u8 = 242;
 /// IEEE → short address entries kept for IEEE-addressed requests.
 const NWK_CACHE: usize = 256;
 /// Child table entries read at most for a held network's child count
@@ -149,6 +159,8 @@ pub(crate) enum Cmd {
     },
     Inventory,
     ManufacturerCode(u16),
+    #[cfg(any(test, feature = "green-power"))]
+    Gpdf(GpdfSend),
 }
 
 /// The worker's input, in order.
@@ -269,7 +281,7 @@ impl EzspCoordinator {
         if let Request::Gp(_) = req {
             return Err(CoordError::described(
                 CoordError::Unsupported,
-                "Green Power is not supported by the EZSP backend yet",
+                "the NCP has no Green Power sink: the hub runs it",
             ));
         }
         // Without a session: queued while the application waits for the
@@ -297,6 +309,10 @@ impl EzspCoordinator {
             },
             Request::DeviceInventory => Cmd::Inventory,
             Request::ManufacturerCode { code } => Cmd::ManufacturerCode(code),
+            #[cfg(any(test, feature = "green-power"))]
+            Request::Gpdf(s) => Cmd::Gpdf(s),
+            #[cfg(not(any(test, feature = "green-power")))]
+            Request::Gpdf(_) => return Err(CoordError::Unsupported),
             Request::Aps(_) | Request::Gp(_) => unreachable!("handled above"),
         })
     }
@@ -404,6 +420,11 @@ struct Worker<T: Transport, C: Clock> {
     state: SessionState,
     epoch: u32,
     retry_at: u64,
+    /// When the callback under way was received, in which session.
+    heard: hub_coord::Heard,
+    /// The GPD whose GPDF was last given to the NCP to wait.
+    #[cfg(any(test, feature = "green-power"))]
+    gp_queued: Option<crate::ezsp::GpAddress>,
     /// [`EzspOptions::traffic`]: requests queued while it is closed wait
     /// for the application's decision ([`EzspOptions::traffic_hold`]).
     gate: TrafficGate,
@@ -561,6 +582,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             state: SessionState::Down,
             epoch: 0,
             retry_at: 0,
+            heard: hub_coord::Heard::now(0),
+            #[cfg(any(test, feature = "green-power"))]
+            gp_queued: None,
             gate,
             backoff_ms,
             version: None,
@@ -925,7 +949,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     fn on_event(&mut self, ev: HostEvent) {
         match ev {
-            HostEvent::Callback(cb) => self.on_callback(cb),
+            HostEvent::Callback(cb, at) => {
+                self.heard = hub_coord::Heard::ago(self.host.since(at), self.epoch);
+                self.on_callback(cb)
+            }
             HostEvent::NcpOverflow => {
                 self.stats.ncp_overflows += 1;
                 warn!("ezsp: the NCP ran out of memory (callbacks may be lost)");
@@ -945,7 +972,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// announcement reports the network), everything else waits.
     fn hold(&mut self, ev: HostEvent) {
         match ev {
-            HostEvent::Callback(Callback::StackStatus { status }) => match status.kind() {
+            HostEvent::Callback(Callback::StackStatus { status }, _) => match status.kind() {
                 StatusKind::NetworkUp => {
                     self.rev = self.rev.wrapping_add(1);
                     self.net = NetState::Up
@@ -1198,13 +1225,44 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         });
     }
 
-    /// The Green Power path (GP follow-up): `gpepIncomingMessageHandler`
-    /// will become [`CoordEvent::Gp`] frames and `dGpSentHandler` the
-    /// outcome of GP requests. Counted only for now.
-    fn gp_callback(&mut self, frame_id: u16, _params: &[u8]) {
-        if self.stats.gp_frames == 0 {
-            info!("ezsp: Green Power callback 0x{frame_id:04X} ignored (not supported yet)");
+    /// No Green Power sink on the hub in this build.
+    #[cfg(not(any(test, feature = "green-power")))]
+    fn gp_support(&self) -> GpSupport {
+        GpSupport::default()
+    }
+
+    /// What the backend offers a GP sink on the hub, which registered its
+    /// endpoint.
+    #[cfg(any(test, feature = "green-power"))]
+    fn gp_support(&self) -> GpSupport {
+        let host_sink = self.endpoints.iter().any(|e| e.ep == GP_ENDPOINT);
+        GpSupport {
+            sink: host_sink,
+            host_sink,
+            direct: host_sink,
+            bidirectional: host_sink,
+            ..GpSupport::default()
         }
+    }
+
+    /// A GPDF the radio heard goes to the hub's sink. `dGpSentHandler`
+    /// tells nothing: EmberZNet always reports status and handle 0.
+    fn gp_callback(&mut self, frame_id: u16, params: &[u8]) {
+        if frame_id != id::GPEP_INCOMING_MESSAGE_HANDLER {
+            return;
+        }
+        #[cfg(any(test, feature = "green-power"))]
+        if self.gp_support().direct {
+            match GpepIncoming::decode(params) {
+                Ok(f) => {
+                    let e = CoordEvent::Gpdf(Box::new(direct_gpdf(f)), self.heard);
+                    return self.out.emit(e);
+                }
+                Err(e) => debug!("ezsp: Green Power frame of {} bytes: {e}", params.len()),
+            }
+        }
+        #[cfg(not(any(test, feature = "green-power")))]
+        let _ = params;
         self.stats.gp_frames += 1;
     }
 
@@ -1317,7 +1375,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if let Some(ieee) = ind.src_ieee {
                 self.learn(ieee, ind.src_nwk);
             }
-            self.out.emit(CoordEvent::Indication(ind));
+            self.out.emit(CoordEvent::received(ind, self.heard));
         }
     }
 
@@ -1609,7 +1667,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             baud: self.opts.baud,
             flow_control: self.opts.flow_control,
         }));
-        self.caps = Some(Arc::new(capabilities(&self.config, self.max_payload)));
+        self.caps = Some(Arc::new(capabilities(
+            &self.config,
+            self.max_payload,
+            self.gp_support(),
+        )));
         self.times.rest_ms = lap(self);
         Ok(())
     }
@@ -1971,7 +2033,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// The network read ([`Self::after_network_up`]) published, its
     /// ownership reported.
     fn report_network(&mut self) {
-        self.caps = Some(Arc::new(capabilities(&self.config, self.max_payload)));
+        self.caps = Some(Arc::new(capabilities(
+            &self.config,
+            self.max_payload,
+            self.gp_support(),
+        )));
         self.publish();
         let o = self.ownership.clone();
         self.out.emit(CoordEvent::Ownership(Box::new(o)));

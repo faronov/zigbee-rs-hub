@@ -812,10 +812,11 @@ fn refused_control_requests_answer_as_before() {
     assert!(app.wait(T, |s| s.endpoint_registered));
     let (sid, rx) = session(&app);
     // The result follows the NCP's answer: the code as before, its status in words.
-    let c = call(&app, sid, &rx, 1, json!({"type": "gp/config", "security_level": 1}));
+    let c = call(&app, sid, &rx, 1, json!({"type": "gp/commissioning/open", "duration_s": 60}));
     assert_eq!(c["error"], json!({"code": "busy", "message": "the radio refused: not supported by this NCP firmware (ZRHP status 0x04)"}), "{c}");
-    let c = call(&app, sid, &rx, 2, json!({"type": "gp/config/get"}));
-    assert_eq!(c["result"]["security_level"], 0, "{c}");
+    // The settings are the hub's: kept, and written again until they are taken.
+    let c = call(&app, sid, &rx, 2, json!({"type": "gp/config", "security_level": 1}));
+    assert_eq!((&c["result"]["security_level"], &c["result"]["applied"]), (&json!(1), &json!(false)), "{c}");
     // An automation's request action has its result in place.
     let rule = json!({"id": "pj", "actions": [{"type": "request", "request": {"type": "network/permit_join", "duration_s": 30}}]});
     let c = call(&app, sid, &rx, 3, json!({"type": "automations/create", "rule": rule}));
@@ -829,7 +830,7 @@ fn refused_control_requests_answer_as_before() {
     r.sim.stop();
 }
 
-/// The NCP never answers `GP_SINK_CONFIG`: meanwhile the app answers API
+/// The NCP never answers `GP_SINK_COMMISSIONING`: meanwhile the app answers API
 /// requests at once, and the GP request ends as it always did, without an
 /// answer after the 10 s call timeout.
 #[test]
@@ -839,10 +840,10 @@ fn api_answers_while_the_ncp_stalls_a_control_request() {
     let app = App::start(r.ncp.clone(), cfg());
     assert!(app.wait(T, |s| s.endpoint_registered));
     let (sid, rx) = session(&app);
-    r.sim.with(|s| s.stall = Some(ids::GP_SINK_CONFIG));
+    r.sim.with(|s| s.stall = Some(ids::GP_SINK_COMMISSIONING));
     let t0 = std::time::Instant::now();
-    app.text(sid, json!({"type": "gp/config", "security_level": 1, "id": 1}).to_string());
-    while !r.sim.state().requests.iter().any(|(id, _)| *id == ids::GP_SINK_CONFIG) {
+    app.text(sid, json!({"type": "gp/commissioning/open", "duration_s": 60, "id": 1}).to_string());
+    while !r.sim.state().requests.iter().any(|(id, _)| *id == ids::GP_SINK_COMMISSIONING) {
         assert!(t0.elapsed() < T);
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -861,8 +862,8 @@ fn api_answers_while_the_ncp_stalls_a_control_request() {
     };
     assert!(t0.elapsed() >= Duration::from_secs(10), "{:?}", t0.elapsed());
     assert_eq!(gp["error"], json!({"code": "busy", "message": "NCP link down"}), "{gp}");
-    let c = call(&app, sid, &rx, 6, json!({"type": "gp/config/get"}));
-    assert_eq!(c["result"]["security_level"], 0, "{c}");
+    let c = call(&app, sid, &rx, 6, json!({"type": "gp/commissioning/status"}));
+    assert_eq!(c["result"]["open"], false, "{c}");
     app.shutdown();
     r.ncp.shutdown();
     r.sim.stop();

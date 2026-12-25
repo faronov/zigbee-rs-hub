@@ -5,7 +5,6 @@ use serde_json::{Map, Value as J};
 
 use super::types::{GpEvent, GpdId};
 use crate::device::Millis;
-use crate::hub::control::GpRemoved;
 use crate::hub::{ApiError, Hub};
 use crate::transport::ZigbeeTransport;
 use crate::zcl::frame::ReadRecord;
@@ -43,7 +42,7 @@ pub mod bindings {
 
 /// What the application stores and restores.
 pub mod stored {
-    pub use super::super::{GP_BIND_KEY, GP_MARK_KEY, MAX_BINDINGS};
+    pub use super::super::{GP_BIND_KEY, GP_CONFIG_KEY, GP_MARK_KEY, MAX_BINDINGS};
     use super::bindings::GpBindingRecord;
     use serde_json::Value as J;
 
@@ -79,7 +78,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Stored bindings are not read.
     pub fn gp_reserve(&mut self, _key: &str, _mark: &[u8]) {}
     /// Stored bindings are not read.
-    pub fn gp_import(&mut self, _bytes: &[u8]) -> Result<(), String> {
+    pub fn gp_import(&mut self, _key: &str, _bytes: &[u8]) -> Result<(), String> {
         Ok(())
     }
     /// There are none.
@@ -88,11 +87,17 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub fn gp_waits(&self) -> bool {
         false
     }
+    pub(crate) fn gp_proxy_seen(&mut self, _device: &str) {}
     /// Nothing waits.
     pub fn gp_resume(&mut self, _now: Millis) {}
     pub(crate) fn gp_group_changed(&mut self) {}
     pub(crate) fn gp_probe_result(&mut self, _nwk: u16, _recs: &[ReadRecord], _now: Millis) {}
     pub(crate) fn gp_tick(&mut self, _now: Millis) {}
+    pub(crate) fn gp_gone(&mut self, _gpd: GpdId) {}
+    /// No sink.
+    pub fn gp_session(&mut self) {}
+    /// No settings.
+    pub fn gp_apply_config(&mut self, _now: Millis) {}
     pub(crate) fn gp_window_tick(&mut self, _now: Millis) {}
     pub(crate) fn gp_target_announced(&mut self, _device: &str, _now: Millis) {}
     pub(crate) fn gp_target_forgotten(&mut self, _device: &str) {}
@@ -114,10 +119,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         &mut self,
         _gpd: GpdId,
         _send_remove: bool,
-        removed: GpRemoved,
+        id: String,
         _now: Millis,
     ) -> Result<J, ApiError> {
-        let GpRemoved::Device(id) = removed;
         self.forget_device(&id);
         Ok(J::Null)
     }

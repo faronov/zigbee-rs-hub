@@ -177,7 +177,7 @@ Watchdog здоровья NCP (`hub_coord::watchdog`, device-support 14.6) — �
 одноразовую запись IEEE (EZSP).
 
 ### 2.7 Хранилище хаба и метка hubdata
-<!-- source: #27-hub-owned-storage-and-hubdata-tagging sha256:5c92f940838d -->
+<!-- source: #27-hub-owned-storage-and-hubdata-tagging sha256:4bb56f09f124 -->
 
 Трейты `Kv` / `KvStore` (одна блокировка на вызов, без копирования); один
 журнал остаётся общим, поэтому хранение не меняется.
@@ -187,7 +187,7 @@ Watchdog здоровья NCP (`hub_coord::watchdog`, device-support 14.6) — �
 
 | Класс | Ключи |
 |---|---|
-| сетевые | `dev/`, `st/`, `grp/`, `bnd/`, `gpb/` (привязки GP; `bnd/gp` — их последний номер), `auto/`, `ota/d/`, `bkp/last`, `removed` |
+| сетевые | `dev/`, `st/`, `grp/`, `bnd/`, `gpb/` (привязки GP; `bnd/gp` — их последний номер), `gp/config` (настройки GP), `auto/`, `ota/d/`, `bkp/last`, `removed` |
 | хаба | `udef/`, `usrc/`, `cfg/tz`, `cfg/tz_name`, `cfg/ntp`, `cfg/catalog`, `cfg/report`, `ota/cfg`, `bkp/replaced/<ext_pan_id>` и их порядок `bkp/replaced` |
 | бэкенда | `cfg/tx_power` (на месте); новые — под `zrhp/`, `ezsp/`, `znp/` |
 

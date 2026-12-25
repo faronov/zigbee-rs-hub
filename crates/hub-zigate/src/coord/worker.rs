@@ -225,7 +225,7 @@ impl ZigateCoordinator {
                 let timeout = deadline.unwrap_or(self.confirm_timeout);
                 return Ok(Cmd::Aps { req, timeout });
             }
-            CoordRequest::Gp(_) => {
+            CoordRequest::Gp(_) | CoordRequest::Gpdf(_) => {
                 return Err(CoordError::described(
                     CoordError::Unsupported,
                     "Green Power is not supported by the ZiGate backend",
@@ -270,7 +270,9 @@ impl ZigateCoordinator {
                 code,
                 timeout: control,
             },
-            CoordRequest::Aps(_) | CoordRequest::Gp(_) => unreachable!("handled above"),
+            CoordRequest::Aps(_) | CoordRequest::Gp(_) | CoordRequest::Gpdf(_) => {
+                unreachable!("handled above")
+            }
         })
     }
 }

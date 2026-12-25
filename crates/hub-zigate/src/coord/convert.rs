@@ -200,9 +200,8 @@ pub fn capabilities(info: &HubInfo, max_in_flight: u16) -> Capabilities {
         },
         // The firmware's own GP proxy; no sink in the hub.
         gp: GpSupport {
-            sink: false,
             proxy: true,
-            sink_table: None,
+            ..GpSupport::default()
         },
         coex: false,
         radio: RadioOps {

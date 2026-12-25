@@ -135,6 +135,57 @@ pub mod frame_result {
     pub const COMMISSIONING_REPLY_SENT: u8 = 3;
     pub const DECOMMISSIONED: u8 = 4;
     pub const COMMISSIONING_STEP: u8 = 5;
+    pub const CHANNEL_CONFIGURATION_SENT: u8 = 6;
+}
+
+/// A GPDF the NCP's own radio heard, for the sink on the hub
+/// ([`GpSupport::direct`](crate::GpSupport::direct)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectGpdf {
+    /// GPD (SrcID 0: a frame without one, a Channel Request).
+    pub gpd_id: GpdId,
+    /// MAC sequence number.
+    pub mac_seq: u8,
+    /// Security level of the frame (0, 2 or 3).
+    pub security_level: u8,
+    /// Protected with an individual key.
+    pub individual_key: bool,
+    /// Auto-Commissioning bit.
+    pub auto_commissioning: bool,
+    /// The GPD listens for an answer after its next frame.
+    pub rx_after_tx: bool,
+    /// Security frame counter (levels 2 and 3).
+    pub frame_counter: u32,
+    /// GPD command: as received, so encrypted at level 3 unless
+    /// [`opened`](Self::opened).
+    pub command_id: u8,
+    /// Its payload, likewise.
+    pub payload: Vec<u8>,
+    /// MIC (levels 2 and 3).
+    pub mic: [u8; 4],
+    /// The NCP verified and decrypted the frame itself: its own table names
+    /// the GPD.
+    pub opened: bool,
+    /// GPP-GPD link: RSSI (bits 0-5) and link quality (bits 6-7).
+    pub link: u8,
+    /// LQI.
+    pub lqi: u8,
+}
+
+/// A GPDF for the NCP's own radio to send in a GPD's receive window
+/// ([`Request::Gpdf`](crate::Request::Gpdf)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpdfSend {
+    /// GPD.
+    pub gpd_id: GpdId,
+    /// GPD command.
+    pub command_id: u8,
+    /// Its payload.
+    pub payload: Vec<u8>,
+    /// The GPD's window has to come within this time, ms (the sink takes
+    /// the GPDF back then: not every NCP does). 0: the one queued for this
+    /// GPD is dropped and nothing sent.
+    pub lifetime_ms: u16,
 }
 
 /// `EVT_GP_FRAME`.

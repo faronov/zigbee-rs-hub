@@ -37,6 +37,9 @@ const PLUG: u64 = 0x5A52_5300_0000_0001;
 const PLUG_NWK: u16 = 0x5A01;
 const SWITCH: &str = "zb:5a52530000000001:1:switch";
 
+#[cfg(feature = "host-gp")]
+mod green_power;
+
 fn plug() -> SimDevice {
     SimDevice::new(PLUG, PLUG_NWK, LogicalType::Router, true, 0x1234)
         .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0006], &[])
@@ -400,6 +403,9 @@ impl SimLink for Znp {
 
     fn groups(&self) -> Vec<u16> {
         self.sim.ncp(|n| n.groups(1))
+    }
+    fn reset_ncp(&self) {
+        self.sim.ncp(|n| n.spontaneous_reset());
     }
     fn route(&self, src: u16, _ieee: u64, relays: &[u16]) {
         self.sim.ncp(|n| n.route(src, relays));
@@ -1730,7 +1736,8 @@ fn maintenance_lists_what_the_backend_runs() {
             maintenance = ok(&hub)["maintenance"].as_array().cloned().unwrap_or_default();
             maintenance.contains(&json!("diagnostics"))
         });
-        assert_eq!(maintenance.contains(&json!("green_power")), kind == Kind::Zrhp, "{kind:?}: {maintenance:?}");
+        let sink = kind == Kind::Zrhp || cfg!(feature = "host-gp");
+        assert_eq!(maintenance.contains(&json!("green_power")), sink, "{kind:?}: {maintenance:?}");
         assert_eq!(maintenance.contains(&json!("active_scan")), matches!(kind, Kind::Zrhp | Kind::Ezsp), "{kind:?}: {maintenance:?}");
         // `network/info` `ncp.backend` names whose `protocol` it is.
         let info = call(&rig.app, sid, &rx, 2, json!({"type": "network/info"}));
@@ -2714,10 +2721,12 @@ fn queued_requests_do_not_reach_the_network_after_an_ncp_reset() {
 #[test]
 fn the_hub_endpoint_joins_as_many_groups_as_the_ncp_table_holds() {
     use hub_ezsp::ezsp::ConfigId;
-    // An NCP image whose memory holds no more than 2 multicast entries.
+    // An NCP image whose memory holds no more than 2 multicast entries, and
+    // the one kept for the hub's own Green Power sink.
+    let entries = 2 + u8::from(cfg!(feature = "host-gp"));
     let mut sim = ezsp_sim(true, 0xDD);
-    sim.config_values = vec![(ConfigId::MULTICAST_TABLE_SIZE, 2)];
-    sim.multicast_table_size = 2;
+    sim.config_values = vec![(ConfigId::MULTICAST_TABLE_SIZE, entries.into())];
+    sim.multicast_table_size = entries.into();
     sim.table_memory = Some(0);
     let rig = Rig::ezsp(sim, Store::volatile());
     let (sid, rx) = session(&rig.app);

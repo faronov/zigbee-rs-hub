@@ -20,7 +20,6 @@ use crate::{JournalStats, Store};
 /// Key of the ownership tag: which backend and network the network-scoped
 /// records belong to.
 pub const OWNER_KEY: &str = "hub/owner";
-
 /// What a record belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
@@ -40,7 +39,7 @@ pub enum Scope {
 
 /// Network-scoped prefixes (a trailing `/`) and keys (`bkp/last/`: the
 /// parts of a large last backup, [`put_large`]).
-const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "gpb/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "removed"];
+const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "gpb/", "gp/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "removed"];
 const BACKEND: &[&str] = &["cfg/tx_power", "zrhp/", "ezsp/", "znp/"];
 
 fn listed(key: &str, list: &[&str]) -> bool {

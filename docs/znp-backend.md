@@ -250,7 +250,7 @@ session must report no network. Z-Stack announces no NWK leave here:
 | install codes ([install-codes.md](install-codes.md)) | `APP_CNF_BDB_ADD_INSTALLCODE` format 2 (the derived key) when a code is added, `ZDO_REMOVE_LINK_KEY` when it is removed or expires (not once its device joined); install codes only: `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY` while the window lasts | `install_codes`, `install_code_only` |
 | device removal | the address is forgotten; `ZDO_EXT_SEC_APS_REMOVE_REQ` through the parent when a router parented it, `ZDO_REMOVE_LINK_KEY`; the engine sends Mgmt_Leave_req itself | |
 | device inventory | the address manager (extended NV `ADDRMGR`, one read per entry: 285 entries on Koenkk's builds) | |
-| Green Power | refused (`CoordError::Unsupported`) | |
+| Green Power | the hub's own sink ([device-support.md §13.1](device-support.md#131-division-of-work-with-the-ncp)) through endpoint 242 (`AF_REGISTER`, `ZDO_EXT_ADD_GROUP`) | tunnelled frames only: build 20250321 reports no GPDF the coordinator hears itself (0 of all kinds tried, against 30 of 30 inter-PAN controls) |
 | coordinator manufacturer code ([coordinator-boundary.md §2.8](coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join)) | refused (`CoordError::Unsupported`): Z-Stack's node descriptor is compiled in (`ZDConfig.c`), no MT command or NV item sets it. Koenkk's coordinator firmware answers LUMI devices `0x115F` by itself | `manufacturer_code` false |
 
 In flight: at most 16 unicasts wait for their `AF_DATA_CONFIRM`
@@ -305,7 +305,8 @@ A confirm that never comes ends the request `Unknown` after
 - `ZDO_SRC_RTG_IND` (the coordinator, a concentrator, stored a device's
   Route Record) → `RouteRecord` (the passive network map), counted.
 - `APP_CNF_BDB_COMMISSIONING_NOTIFICATION`, `ZDO_CONCENTRATOR_IND`:
-  logged and counted. A Green Power AREQ is ignored and counted.
+  logged and counted. A Green Power AREQ is ignored and counted; none was
+  ever seen.
 
 ## Network operations
 
@@ -337,7 +338,7 @@ The simulator sends the raw copy 8 ms after the AREQ
 | `max_in_flight`, `max_asdu` | 16, 82 |
 | fragmentation | no |
 | group membership | yes; table size unknown (`APS_MAX_GROUPS` is not reported): `tables.multicast` none |
-| Green Power | no (`gp` empty) |
+| Green Power | the hub's sink (`gp.host_sink`); not `gp.direct`: a router with a proxy is required |
 | manufacturer code | no (`manufacturer_code` false) |
 | coexistence (PTA) | no |
 | radio | energy scan, channel change, TX power (range unknown); no active scan |
@@ -557,7 +558,7 @@ backdoor), then driven by `hubctl --backend znp --serial
 - Energy to dBm is an estimate.
 - The frame counter restore delta behaviour of real Z-Stack builds beyond
   the stick (Z-Stack writes the counter to NV in steps).
-- Active scan, Green Power and fragmentation are follow-ups. The radio's
+- Active scan and fragmentation are follow-ups. The radio's
   firmware update (TI ROM bootloader over the board's BSL line) exists
   in the lite edition's firmware, outside the backend; what ran on which
   board is in the board pages and `docs/compatibility.md`.

@@ -121,7 +121,7 @@ progress{width:12em}
 <section class="card"><h2>Commissioning</h2>
 <div class="row"><select id="gpdu"><option value="60">1 min</option><option value="180" selected>3 min</option><option value="600">10 min</option></select>
 <label><input type="checkbox" id="gpx" checked> involve proxies</label><label><input type="checkbox" id="gpf"> exit on first pairing</label>
-<button class="p" id="gpo">Open</button><button id="gpc" class="hide">Close</button><span id="gpt" class="mut"></span></div>
+<button class="p" id="gpo">Open</button><button id="gpc" class="hide">Close</button><span id="gpt" class="mut"></span></div><p id="gpwn" class="badge bad hide"></p>
 <div id="gpq"></div>
 </section>
 <section class="card"><h2>Devices <span id="gpn" class="mut"></span></h2><label class="mut"><input type="checkbox" id="gpr" checked> remove from proxies too</label><ul class="ents" id="gpl"></ul></section>
@@ -845,10 +845,11 @@ function asShow(r){asNets=r.networks;$("#ast").textContent="took "+sec(r.duratio
  const t=el("table",{},el("tr",{},...["Channel","PAN ID","Extended PAN ID","LQI","RSSI","Joining",""].map(h=>el("th",{},h))));
  for(const n of asNets.slice().sort((a,b)=>a.channel-b.channel))t.append(el("tr",{},el("td",{},n.channel),el("td",{},hex(n.pan_id,4)),el("td",{},n.ext_pan_id),el("td",{},n.lqi),el("td",{},n.rssi+" dBm"),el("td",{},n.permit_join?"open":"closed"),el("td",{class:"mut"},n.own?"this hub":"")));
  $("#as").textContent="";$("#as").append(asNets.length?t:el("p",{class:"mut"},"No other Zigbee networks heard."));drawScan()}
-$("#bkb").onclick=e=>busy(e.target,act("network/backup",{}).then(b=>{saveBackup(b);$("#bks").textContent="Backup of PAN "+b.pan_id+": "+b.devices.length+" devices"+(b.network_key?"":" — incomplete (no keys), cannot be restored")+(zrs(b).unreadable?"; unreadable records left out: "+zrs(b).unreadable:"")})).catch(()=>{});
+$("#bkb").onclick=e=>busy(e.target,act("network/backup",{}).then(b=>{saveBackup(b);$("#bks").textContent="Backup of PAN "+b.pan_id+": "+b.devices.length+" devices"+(b.network_key?"":" — incomplete (no keys), cannot be restored")+(zrs(b).unreadable?"; unreadable records left out: "+zrs(b).unreadable:"")+gpNot(b)})).catch(()=>{});
 $("#mgo").onclick=e=>{e.target.classList.add("hide");ui("mig").catch(()=>e.target.classList.remove("hide"))};
 $("#bkl").onclick=()=>act("network/backup/last").then(r=>r.backup?saveBackup(r.backup):toast("No backup yet")).catch(()=>{});
 // In frames of at most 12 KB (bytes; 99 for what is around an entry): the network, then its long lists in pieces.
+const gpNot=b=>{const l=zrs(b).green_power_not_included;return l?". Green Power devices not in the backup, pair them again on another hub or radio: "+l.join(", "):""};
 const zrs=b=>((b.metadata||{}).internal||{}).zigbee_rs||{};
 async function upload(b,q){
  b=structuredClone(b);const m=[],z=zrs(b);
@@ -856,7 +857,7 @@ async function upload(b,q){
  let r=await call("network/restore",{backup:b,...q,more:m.length>0});while(m.length)r=await call("network/restore",{...m.shift(),more:m.length>0});return r}
 $("#rsf").onchange=async e=>{
  const f=e.target.files[0];e.target.value="";if(!f)return;const t=await f.text();let b;try{b=JSON.parse(t)}catch{return toast("Not a JSON file")}
- if(!confirm("Restore network PAN "+b.pan_id+", channel "+b.channel+" with "+(b.devices||[]).length+" devices onto this hub's radio? Never run the old coordinator at the same time."))return;
+ if(!confirm("Restore network PAN "+b.pan_id+", channel "+b.channel+" with "+(b.devices||[]).length+" devices onto this hub's radio? Never run the old coordinator at the same time."+gpNot(b)))return;
  $("#bks").textContent="restoring…";
  try{const u=q=>upload(b,q).catch(err=>{const m=err.message,k=["force","confirm","confirm_ieee_write_once"].find(k=>!q[k]&&m.includes("set "+k+" "));if(k&&confirm(m+"\n\nGo on?"))return u({...q,[k]:!0});throw err});let r=await u({});
   if(r){kept(r.previous_backup);$("#bks").textContent="Restored PAN "+hex(r.pan_id,4)+" on channel "+r.channel+": "+r.devices+" devices, "+r.children+" children, "+r.link_keys_on_ncp+" link keys"}}
@@ -1215,9 +1216,11 @@ function gpEv(e){const t=e.topic.slice(3),o=p=>p.gpd!=e.gpd;
  gpQ();
 }
 function gpSt(s){gpW=s;gpP=s.pending||gpP;gpF=s.failed||gpF;gpEnd=s.state=="open"?s.remaining_s==null?Infinity:Date.now()+s.remaining_s*1000:0;gpTick();gpQ()}
+function gpWn(i,t){$(i).textContent=t||"";$(i).classList.toggle("hide",!t)}
 function gpTick(){
  clearTimeout(gpTick.h);const l=Math.round((gpEnd-Date.now())/1000),o=l>0,r=gpW.exit_reason;
  $("#gpt").textContent=o?"open"+(l<1e9?", "+l+" s left":"")+(gpW.exit_on_first_pairing?", until the first pairing":""):"closed"+(r&&r!="none"?" ("+r.replace("_"," ")+")":"");
+ gpWn("#gpwn",gpW.warning);
  $("#gpc").classList.toggle("hide",!o);if(o&&l<1e9)gpTick.h=setTimeout(gpTick,1000);
 }
 $("#gpo").onclick=()=>act("gp/commissioning/open",{duration_s:+V("gpdu"),involve_proxies:$("#gpx").checked,exit_on_first_pairing:$("#gpf").checked}).then(gpLS,()=>{});
@@ -1234,6 +1237,8 @@ function gpDev(){
  for(const d of gpD){const s=d.sink||{},m=s.communication_mode;
   u.append(el("li",{},el("div",{class:"n"},el("b",{},dA(d.id,d.name||d.id)),el("div",{class:"mut"},"ID "+d.src_id+" · type "+hex(d.device_id??s.device_id??0,2)+" · security "+d.security_level+" · counter "+d.frame_counter+(m!=null?" · mode "+m+(m==2?" group "+hex(s.group,4):""):"")+" · seen "+ago(d.last_seen))),
    (d.warnings||[]).includes("gp_unsecured")?el("span",{class:"badge bad"},"unsecured"):"",
+   (d.warnings||[]).includes("gp_commission_again")?el("span",{class:"badge bad"},"pair it again"):"",
+   (d.warnings||[]).includes("not_saved")?el("span",{class:"badge bad",title:"Tried again. After a power cut now, recorded presses could be repeated."},"counter not saved"):"",
    el("button",{class:"d",onclick:()=>{if(confirm("Remove "+(d.name||d.id)+"?"))act("gp/devices/remove",{device:d.id,send_remove:$("#gpr").checked}).then(()=>{gpLD();gpLB()},()=>{})}},"Remove")))}
  gpForm();
 }
@@ -1278,7 +1283,7 @@ $("#gbf").onsubmit=e=>{
  const ac={cluster:+V("bk"),command:+V("bx"),payload:{mode:m,bytes:m=="fixed"?(V("bpb").match(/[0-9a-f]{2}/gi)||[]).map(x=>parseInt(x,16)):undefined}};
  (gpEd?act("gp/bindings/update",{binding:gpEd,trigger:tr,action:ac}):act("gp/bindings/create",{gpd:V("bg"),trigger:tr,target:t=="#"?{group:+V("bgr")}:{device:t,endpoint:+V("be")},action:ac})).then(()=>{gpEdit();gpLB()},()=>{});
 };
-function gpCfg(c){V("gsl",c.security_level);V("gcm",c.communication_mode);$("#gcx").textContent=c.source+", group "+hex(c.group,4);const w=$("#gcw");w.textContent=c.warning;w.classList.toggle("hide",!c.warning)}
+function gpCfg(c){V("gsl",c.security_level);V("gcm",c.communication_mode);$("#gcx").textContent=c.source+", group "+hex(c.group,4)+(c.applied===!1?", not applied yet":"");gpWn("#gcw",c.warning)}
 $("#gcs").onclick=()=>{const l=+V("gsl");if(!l||confirm("Reject GPDs below level "+l+"?"))act("gp/config",{security_level:l,communication_mode:+V("gcm")}).then(gpCfg,()=>{})};
 // ---- end of Green Power tab ----
 // ---- Groups tab, bindings on the device pages (device-support 14.9) ----

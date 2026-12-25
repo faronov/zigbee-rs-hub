@@ -188,6 +188,8 @@ impl Runner {
                 self.registry.flush(&*self.records, &mut self.engine, now, true);
                 self.last.flush(&*self.records, &self.engine, now, true);
                 self.removed.flush(&*self.records, now);
+                #[cfg(feature = "host-gp")]
+                self.gp_settle();
             }
             for frame in self.admin_request(sid, &mut head, now) {
                 self.send_owned(sid, frame);
@@ -242,11 +244,22 @@ impl Runner {
         };
         #[cfg(feature = "green-power")]
         let binding = matches!(ty, "gp/bindings/create" | "gp/bindings/update" | "gp/bindings/delete").then(|| (head.id, ty == "gp/bindings/create"));
+        #[cfg(feature = "green-power")]
+        if ty == "gp/config" && self.engine.transport.status().caps.is_some_and(|c| !c.green_power()) {
+            let e = hub_devices::hub::ApiError::new("unsupported", "this radio has no Green Power sink");
+            return self.send_owned(sid, result(head.id, Err(e)));
+        }
+        #[cfg(feature = "green-power")]
+        let config = (ty == "gp/config").then(|| (head.id, self.engine.gp_wanted()));
         #[allow(unused_mut)]
         let mut frames = self.api.handle_head(&mut self.engine, sid, head, now, Some(ext));
         #[cfg(feature = "green-power")]
         if let Some((id, made)) = binding {
             self.store_binding(id, made, &mut frames, now);
+        }
+        #[cfg(feature = "green-power")]
+        if let Some((id, before)) = config {
+            self.store_config(id, before, &mut frames, now);
         }
         for frame in frames {
             self.deliver(sid, frame);
@@ -278,6 +291,22 @@ impl Runner {
             "done, but it cannot be stored: tried again; after a restart before that the binding is as it was"
         };
         *answer = result(id, Err(hub_devices::hub::ApiError::new("failed", why)));
+    }
+
+    /// The Green Power settings are stored before the request's answer goes
+    /// out and the sink gets them; else they stay those `before`.
+    #[cfg(feature = "green-power")]
+    #[inline(never)]
+    fn store_config(&mut self, id: u64, before: hub_devices::gp::GpSinkSettings, frames: &mut [Frame], now: Millis) {
+        let Some(Frame::Text(answer)) = frames.first_mut() else { return };
+        if !answer.contains("\"success\":true") {
+            return;
+        }
+        if self.registry.store_gp(&*self.records, &self.engine) {
+            return self.engine.gp_apply_config(now);
+        }
+        self.engine.gp_replace_settings(before);
+        *answer = result(id, Err(hub_devices::hub::ApiError::new("failed", "the settings cannot be stored: not changed")));
     }
 
     /// `devices/remove` of a device the engine lacks whose record is stored
@@ -380,6 +409,7 @@ impl Runner {
                 out.push(']');
                 out
             }
+            let gp = engine.devices().filter(|d| matches!(d.kind, hub_devices::device::DeviceKind::Gp { .. }));
             let ours = |k: &str| k.starts_with(GROUP_KEY) || k.starts_with(GP_BIND_KEY);
             crate::admin::HostRecords {
                 known: known(),
@@ -388,6 +418,7 @@ impl Runner {
                 gp_bindings: list(GP_BIND_KEY, engine.gp_export()),
                 #[cfg(not(feature = "green-power"))]
                 gp_bindings: crate::registry::stored_gp(&*self.records),
+                gp_devices: gp.map(|d| d.id.clone()).collect(),
                 unreadable: registry.unreadable().filter(|(k, _)| ours(k)).map(|(k, _)| k.to_string()).collect(),
             }
         };

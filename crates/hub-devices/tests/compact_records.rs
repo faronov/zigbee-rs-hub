@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use hub_devices::device::{DeviceKind, Refused};
 use hub_devices::fingerprint::{EndpointFp, Fingerprint, GpFingerprint};
 use hub_devices::gp::types::{GpSinkRecord, GpdId};
-use hub_devices::persist::{DeviceSnapshot, EntitySnap, GpSnap, ReportSnap, SchemaSnap};
+use hub_devices::persist::{DeviceSnapshot, EntitySnap, GpPairing, GpSnap, ReportSnap, SchemaSnap};
 use hub_devices::record::{self, FORMAT, MAGIC};
 use hub_devices::reporting::ReportSetting;
 use hub_devices::vecmap::VecMap;
@@ -389,6 +389,7 @@ impl Rng {
                     groupcast_radius: r.u8(),
                 }),
                 security_level: r.u8(),
+                pairing: r.opt(|r| GpPairing(r.vec(90, Rng::u8))),
             }),
             schema: self.opt(|r| SchemaSnap {
                 hash: r.vec(8, Rng::u8),

@@ -368,6 +368,10 @@ pub struct ExportInfo<'a> {
     pub groups: &'a str,
     /// The hub's Green Power bindings, likewise (`gp_bindings`).
     pub gp_bindings: &'a str,
+    /// Paired Green Power devices. Their pairings (keys, frame counters) are
+    /// not in the backup (`green_power_not_included`): after a restore onto
+    /// another hub or radio they have to be paired again.
+    pub gp_devices: &'a [String],
     /// Stored groups and bindings that could not be read: named, so that
     /// the file does not look complete (`unreadable`).
     pub unreadable: &'a [String],
@@ -580,6 +584,9 @@ pub fn from_export(export: Export, info: &ExportInfo<'_>, out: &mut String) -> R
     );
     if !info.unreadable.is_empty() {
         let _ = write!(out, ",\"unreadable\":{}", hub_devices::json!(info.unreadable));
+    }
+    if !info.gp_devices.is_empty() {
+        let _ = write!(out, ",\"green_power_not_included\":{}", hub_devices::json!(info.gp_devices));
     }
     if let Some(p) = info.tx_power_set {
         let _ = write!(out, ",\"tx_power\":{p}");
@@ -1067,6 +1074,7 @@ mod tests {
             host_devices: vec![host([9; 8], Some(0x1234), None), host(r.devices[0].0, Some(0x4D32), None)],
             groups: r#"[{"id":1,"name":"Kitchen","members":[]}]"#,
             gp_bindings: r#"[{"id":3}]"#,
+            gp_devices: &["gp:00000001".to_string()],
             unreadable: &["gpb/00000004".to_string()],
             ezsp_version: None,
             znp_version: None,
@@ -1080,6 +1088,7 @@ mod tests {
         assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["groups"][0]["name"], "Kitchen");
         assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["gp_bindings"][0]["id"], 3);
         assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["unreadable"], hub_devices::json!(["gpb/00000004"]));
+        assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["green_power_not_included"], hub_devices::json!(["gp:00000001"]));
         assert_eq!(v["coordinator_ieee"], "00124b0012345678");
         assert_eq!(v["pan_id"], "1a62");
         assert_eq!(v["channel_mask"], hub_devices::json!([15, 20, 25]));

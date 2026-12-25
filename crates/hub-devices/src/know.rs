@@ -1141,6 +1141,14 @@ pub(crate) fn rebuilding(d: &crate::device::Device) -> bool {
         && d.cold.warnings.iter().any(|w| w == RECORD_UNREADABLE)
 }
 
+/// Knowledge that may leave RAM. Not a Green Power device's: it is small,
+/// and its record has a part the engine does not know (its pairing), so it
+/// could not tell whether the store holds it.
+#[cfg(feature = "cold-data")]
+fn evictable(d: &crate::device::Device) -> bool {
+    d.know.resident() && d.gp.is_none()
+}
+
 #[cfg(feature = "cold-data")]
 impl<T: ZigbeeTransport> Hub<T> {
     /// Sets where the devices' knowledge is read from (the app's host
@@ -1170,9 +1178,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// [`HubConfig::cold_cache`](crate::hub::HubConfig) (with records set).
     pub fn cold_over(&self) -> bool {
         match (self.cfg.cold_cache, self.devices.source()) {
-            (Some(cap), Some(_)) => {
-                self.devices.values().filter(|d| d.know.resident()).count() > cap
-            }
+            (Some(cap), Some(_)) => self.devices.values().filter(|d| evictable(d)).count() > cap,
             _ => false,
         }
     }
@@ -1210,7 +1216,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let mut resident: Vec<(u32, String)> = self
             .devices
             .values()
-            .filter(|d| d.know.resident())
+            .filter(|d| evictable(d))
             .map(|d| (d.know.used(), d.id.clone()))
             .collect();
         let Some(over) = resident.len().checked_sub(cap).filter(|n| *n > 0) else {

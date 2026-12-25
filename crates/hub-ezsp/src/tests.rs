@@ -33,7 +33,7 @@ fn callbacks(events: &EventReceiver) -> Vec<Callback> {
         .drain()
         .into_iter()
         .filter_map(|e| match e {
-            HostEvent::Callback(c) => Some(c),
+            HostEvent::Callback(c, _) => Some(c),
             _ => None,
         })
         .collect()
@@ -48,7 +48,7 @@ fn wait_callback(
     for _ in 0..200 {
         host.pump(Duration::from_millis(100)).unwrap();
         while let Some(ev) = events.try_recv() {
-            if let HostEvent::Callback(c) = ev
+            if let HostEvent::Callback(c, _) = ev
                 && pred(&c)
             {
                 return c;

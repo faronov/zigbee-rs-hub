@@ -17,8 +17,6 @@ use serde_json::Value as J;
 #[cfg(feature = "green-power")]
 use crate::device::DeviceKind;
 use crate::device::{Device, Millis};
-#[cfg(feature = "green-power")]
-use crate::hub::control::GpRemoved;
 use crate::hub::{ApiError, Hub, HubEvent};
 use crate::model::{Binding, Definition, LayerSource};
 use crate::resolve::{Catalog, MemoryCatalog, ResolveInput, resolve};
@@ -1289,13 +1287,13 @@ impl ApiServer {
                     _ => return Err(missing(&id)),
                 };
                 // The record goes once the Sink Table entry is gone.
-                hub.gp_remove(gpd, send_remove, GpRemoved::Entry(id), now)?
+                hub.gp_remove(gpd, send_remove, id, now)?
             }
             #[cfg(feature = "green-power")]
             R::GpConfig {
                 security_level,
                 communication_mode,
-            } => hub.gp_set_config(security_level, communication_mode, now)?,
+            } => hub.gp_set_config(security_level, communication_mode)?,
             #[cfg(feature = "green-power")]
             R::GpConfigGet => hub.gp_config(),
             #[cfg(feature = "green-power")]
@@ -1838,22 +1836,6 @@ pub(crate) fn network_info<T: ZigbeeTransport>(hub: &mut Hub<T>, now: Millis) ->
         o.insert("time_synced".into(), synced.into());
     }
     Some(v)
-}
-
-impl<T: ZigbeeTransport> Hub<T> {
-    /// Drops a device record without network traffic.
-    #[cfg(feature = "green-power")]
-    pub(crate) fn remove_device_entry(&mut self, id: &str) {
-        if let Some(d) = self.devices.remove(id) {
-            for e in &d.entities {
-                self.emit(HubEvent::EntityRemoved(e.uid(&d.id)));
-            }
-            self.notes.remove(id);
-            self.defs.purge();
-            self.purge_schemas();
-            self.emit(HubEvent::DeviceRemoved(id.to_string(), None));
-        }
-    }
 }
 
 #[cfg(all(test, feature = "green-power"))]

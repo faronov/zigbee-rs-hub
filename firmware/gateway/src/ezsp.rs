@@ -269,7 +269,7 @@ fn probe(init: bool) -> String {
                         break;
                     }
                     let up = events.drain().into_iter().any(|ev| {
-                        matches!(ev, HostEvent::Callback(Callback::StackStatus { status }) if status.kind() == StatusKind::NetworkUp)
+                        matches!(ev, HostEvent::Callback(Callback::StackStatus { status }, _) if status.kind() == StatusKind::NetworkUp)
                     });
                     if up {
                         out += "stackStatus: NETWORK_UP\r\n";

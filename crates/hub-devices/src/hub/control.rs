@@ -94,11 +94,12 @@ pub(crate) enum Then {
     /// The GP commissioning window closed.
     GpClose,
     #[cfg(feature = "green-power")]
-    /// GP sink settings written.
-    GpConfig(GpSinkSettings),
+    /// GP sink settings written; then the window opens (its duration, proxies
+    /// involved, exit on the first pairing).
+    GpConfig(GpSinkSettings, Option<(u16, bool, bool)>),
     #[cfg(feature = "green-power")]
-    /// A GPD's Sink Table entry removed, then its device.
-    GpRemove(GpRemoved),
+    /// A GPD's Sink Table entry removed, then this device.
+    GpRemove(String),
     #[cfg(feature = "green-power")]
     /// A remote GP request, until the NCP accepts it with its ZCL TSN.
     GpRemote(Box<RemoteWait>),
@@ -114,15 +115,6 @@ pub(crate) enum GroupTail {
     Update,
     /// `groups/delete`.
     Delete,
-}
-
-/// The device record dropped once its Sink Table entry is gone.
-pub(crate) enum GpRemoved {
-    /// `gp/devices/remove`.
-    #[cfg(feature = "green-power")]
-    Entry(String),
-    /// `devices/remove`.
-    Device(String),
 }
 
 /// The ZCL TSN of a remote GP answer.
@@ -411,13 +403,20 @@ impl<T: ZigbeeTransport> Hub<T> {
                 J::Null
             })),
             #[cfg(feature = "green-power")]
-            Then::GpConfig(s) => Some(r.map_err(busy).map(|()| self.gp_sink_set(s))),
-            #[cfg(feature = "green-power")]
-            Then::GpRemove(removed) => Some(r.map_err(busy).map(|()| {
-                match removed {
-                    GpRemoved::Entry(id) => self.remove_device_entry(&id),
-                    GpRemoved::Device(id) => self.forget_device(&id),
+            Then::GpConfig(s, open) => {
+                self.gp_config_written(s, r.is_ok(), now);
+                match (r, open) {
+                    (Err(e), _) => Some(Err(busy(e))),
+                    (Ok(()), None) => Some(Ok(J::Null)),
+                    (Ok(()), Some((duration_s, proxies, exit))) => {
+                        self.gp_open(duration_s, proxies, exit, answer, now);
+                        None
+                    }
                 }
+            }
+            #[cfg(feature = "green-power")]
+            Then::GpRemove(id) => Some(r.map_err(busy).map(|()| {
+                self.forget_device(&id);
                 J::Null
             })),
             #[cfg(feature = "green-power")]

@@ -42,7 +42,8 @@ use crate::device::{DeviceKind, Refused};
 use crate::fingerprint::{EndpointFp, Fingerprint, GpFingerprint};
 use crate::gp::types::{GpSinkRecord, GpdId};
 use crate::persist::{
-    AttrSnap, DeviceSnapshot, EntitySnap, GpSnap, ReportSnap, SNAPSHOT_VERSION, SchemaSnap,
+    AttrSnap, DeviceSnapshot, EntitySnap, GpPairing, GpSnap, ReportSnap, SNAPSHOT_VERSION,
+    SchemaSnap,
 };
 use crate::reporting::ReportSetting;
 use crate::vecmap::VecMap;
@@ -540,6 +541,12 @@ pub fn encode(s: &DeviceSnapshot) -> Vec<u8> {
     }
     put_extra(&mut w, s, f);
     if let Some(g) = &s.gp {
+        if let Some(p) = &g.pairing {
+            // 3: the pairing of the hub's own sink. Hubs up to 0.7.5 refuse
+            // such a record: they keep it, and leave the device out.
+            w.u8(3);
+            w.bytes(&p.0);
+        }
         match &g.sink {
             None => w.u8(0),
             Some(k) => {
@@ -879,7 +886,12 @@ fn get_record(r: &mut R, s: &mut DeviceSnapshot) {
     }
     get_extra(r, s, f);
     if f & GP != 0 {
-        let k = r.u8();
+        let mut k = r.u8();
+        let pairing = (k == 3).then(|| {
+            let p = GpPairing(r.bytes().to_vec());
+            k = r.u8();
+            p
+        });
         let sink = (k > 0).then(|| {
             let gpd_id = get_gpd(r);
             let [device_id, communication_mode] = r.array();
@@ -905,6 +917,7 @@ fn get_record(r: &mut R, s: &mut DeviceSnapshot) {
         s.gp = Some(GpSnap {
             sink,
             security_level: r.u8(),
+            pairing,
         });
     }
     if f & SCHEMA != 0 {

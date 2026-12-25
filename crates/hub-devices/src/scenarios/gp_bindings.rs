@@ -287,7 +287,7 @@ impl Bench {
         for (k, v) in &records {
             self.hub.gp_reserve(k, v);
             if k != GP_MARK_KEY {
-                self.hub.gp_import(v).unwrap();
+                self.hub.gp_import(k, v).unwrap();
             }
         }
         self.hub.transport.take();
@@ -651,7 +651,7 @@ fn new_bindings_on_the_target_are_refused() {
 fn a_binding_on_the_target_is_kept_until_it_is_removed() {
     let mut b = programmed();
     let r = on_device(&mut b, 7, 0x22);
-    b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+    b.hub.gp_import("gpb/", r.to_string().as_bytes()).unwrap();
     b.hub.gp_resume(b.now);
     b.serve();
     assert!(b.sent.is_empty());
@@ -697,7 +697,7 @@ fn a_binding_on_the_target_is_kept_until_it_is_removed() {
     let mut b = programmed();
     for (id, command) in [(1, 0x22), (2, 0x20)] {
         let r = on_device(&mut b, id, command);
-        b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+        b.hub.gp_import("gpb/", r.to_string().as_bytes()).unwrap();
     }
     b.hub.delete_binding(1, b.now).unwrap();
     b.serve();
@@ -717,7 +717,7 @@ fn only_a_light_that_left_or_was_forgotten_needs_no_answer() {
     for case in ["left", "forgotten", "not loaded"] {
         let mut b = programmed();
         let r = on_device(&mut b, 1, 0x22);
-        b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+        b.hub.gp_import("gpb/", r.to_string().as_bytes()).unwrap();
         b.hub.gp_resume(b.now);
         match case {
             "left" => b.hub.devices.get_mut(LIGHT_ID).unwrap().left = true,
@@ -780,7 +780,7 @@ fn a_restart_does_not_put_a_waiting_binding_into_effect() {
     let mut r: serde_json::Value =
         serde_json::from_slice(&b.hub.gp_export().nth(1).unwrap().1).unwrap();
     (r["id"], r["state"]) = (json!(9), json!("pending"));
-    b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+    b.hub.gp_import("gpb/", r.to_string().as_bytes()).unwrap();
     b.sent.clear();
     b.wait(65_000);
     assert!(b.sent.is_empty());
@@ -1033,7 +1033,7 @@ fn leftovers_of_a_lost_binding_are_cleaned_up() {
     // A binding the light runs stays.
     let mut b = programmed();
     let r = on_device(&mut b, 1, 0x22);
-    b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+    b.hub.gp_import("gpb/", r.to_string().as_bytes()).unwrap();
     b.hub.cleanup_target(LIGHT_ID, b.now);
     b.serve();
     assert_eq!(b.light.pairings.len(), 1);
@@ -1051,7 +1051,7 @@ fn few_requests_are_under_way_at_once() {
         let mut r = r.clone();
         r["id"] = json!(id + i);
         r["gpd"] = json!(format!("gp:{i:08x}"));
-        b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+        b.hub.gp_import("gpb/", r.to_string().as_bytes()).unwrap();
     }
     b.hub.gp_resume(b.now);
     assert_eq!(b.hub.gp.remote.len(), 4);
@@ -1107,7 +1107,7 @@ fn a_hub_holds_64_bindings() {
 fn events_name_the_bindings_in_effect() {
     let mut b = programmed();
     let r = on_device(&mut b, 1, 0x22);
-    b.hub.gp_import(r.to_string().as_bytes()).unwrap();
+    b.hub.gp_import("gpb/", r.to_string().as_bytes()).unwrap();
     let id = b.create();
     let attrs = |b: &mut Bench, counter| {
         b.hub.drain_events();
@@ -1160,4 +1160,128 @@ fn the_hub_keeps_no_green_power_key() {
     assert!(!bytes.windows(16).any(|w| w == [0xAB; 16]));
     b.hub.restore_device(s, None, b.now).unwrap();
     assert!(none(&b));
+}
+
+/// Z-Stack does not hear Green Power devices: the window says that a proxy
+/// is needed, and whether the hub knows one.
+#[test]
+fn a_coordinator_that_hears_no_gpd_says_what_is_needed() {
+    let warning = |b: &mut Bench, direct| {
+        b.hub.cfg.gp_direct = direct;
+        b.hub.gp_commissioning_status(T0)["warning"].clone()
+    };
+    let mut b = bench(false);
+    assert_eq!(warning(&mut b, None), json!(null));
+    assert_eq!(warning(&mut b, Some(true)), json!(null));
+    let one = warning(&mut b, Some(false));
+    assert!(
+        one.as_str().unwrap().ends_with("(1 known in this network)"),
+        "{one}"
+    );
+    b.hub
+        .remove_device("zb:6d6b00000000c0b0", true, T0)
+        .unwrap();
+    let none = warning(&mut b, Some(false));
+    assert!(
+        none.as_str().unwrap().contains("no router of this network"),
+        "{none}"
+    );
+}
+
+/// A router's Green Power proxy gets the pairings of the hub's sink when
+/// the hub learns of its endpoint, and again when it comes back.
+#[test]
+fn a_router_with_a_proxy_is_told_the_pairings() {
+    let mut b = bench(false);
+    let nwk = b.hub.device("zb:6d6b00000000c0b0").unwrap().nwk().unwrap();
+    assert_eq!(b.hub.transport.new_proxies, [nwk], "the interview");
+    b.hub.gp_target_announced("zb:6d6b00000000c0b0", T0);
+    assert_eq!(b.hub.transport.new_proxies, [nwk, nwk]);
+    b.hub.gp_target_announced(&b.sw.device_id(), T0);
+    assert_eq!(b.hub.transport.new_proxies.len(), 2, "no proxy");
+}
+
+/// `gp/config` is what the sink works with: once the user set it, stored and
+/// written in every session, again until it is confirmed; always written
+/// before a window opens.
+#[test]
+fn the_sink_settings_are_written_in_every_session() {
+    let written = |b: &mut Bench| {
+        b.hub.gp_session();
+        b.hub.gp_resume(T0);
+        let sent = b.hub.transport.take();
+        sent.iter()
+            .filter_map(|s| match s {
+                Sent::Gp(
+                    GpRequest::SinkConfig {
+                        communication_mode,
+                        security_level,
+                        ..
+                    },
+                    _,
+                ) => Some((*communication_mode, *security_level)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut b = bench(false);
+    assert!(written(&mut b).is_empty(), "no sink");
+    b.hub.cfg.gp_direct = Some(true);
+    assert!(written(&mut b).is_empty(), "the sink's own default");
+    assert_eq!(b.hub.gp_config()["applied"], true);
+    b.hub.cfg.gp_own_sink = true;
+    assert_eq!(b.hub.gp_config()["communication_mode"], 2);
+    let key = crate::gp::stored::GP_CONFIG_KEY;
+    let stored = |b: &Bench| b.hub.gp_export().into_iter().find(|(k, _)| k == key);
+    assert!(stored(&b).is_none(), "the default");
+    b.hub.gp_set_config(Some(2), None).unwrap();
+    assert_eq!(
+        b.hub.gp_set_config(None, Some(1)).unwrap_err().code,
+        "unsupported"
+    );
+    let (_, v) = stored(&b).unwrap();
+    let mut b = bench(false);
+    b.hub.cfg.gp_direct = Some(true);
+    b.hub.gp_import(key, &v).unwrap();
+    assert_eq!(written(&mut b), [(2, 2)]);
+    assert_eq!(b.hub.gp_config()["source"], "api");
+    assert!(b.hub.gp_import(key, b"{}").is_err());
+    b.hub.gp_forget();
+    assert_eq!(written(&mut b), [(1, 0)], "the default over the old ones");
+    assert!(written(&mut b).is_empty());
+
+    // Refused: written again, and no window opens before it is confirmed.
+    let gp = |b: &mut Bench| -> Vec<&str> {
+        let sent = b.hub.transport.take();
+        let what = |s: &Sent| match s {
+            Sent::Gp(GpRequest::SinkConfig { .. }, _) => Some("config"),
+            Sent::Gp(GpRequest::SinkCommissioning { .. }, _) => Some("window"),
+            _ => None,
+        };
+        sent.iter().filter_map(what).collect()
+    };
+    b.hub.gp_set_config(Some(1), None).unwrap();
+    b.hub.gp_session();
+    b.hub.transport.fail = Some(hub_coord::CoordError::Busy);
+    b.hub.gp_resume(T0);
+    assert!(b.hub.gp_commissioning_open(60, true, false, T0).is_err());
+    assert!(!b.hub.gp.window.open && b.hub.gp_config()["applied"] == false);
+    b.hub.transport.fail = None;
+    b.hub.tick(T0 + 4_000);
+    assert!(gp(&mut b).is_empty());
+    b.hub.tick(T0 + 11_000);
+    assert_eq!(gp(&mut b), ["config"]);
+    assert_eq!(b.hub.gp_config()["applied"], true);
+    b.hub
+        .gp_commissioning_open(60, true, true, T0 + 12_000)
+        .unwrap();
+    assert_eq!(gp(&mut b), ["window"]);
+    // New settings wait for the end of the window: it keeps the way it ends.
+    b.hub.gp_set_config(Some(2), None).unwrap();
+    b.hub.gp_apply_config(T0 + 13_000);
+    b.hub.tick(T0 + 20_000);
+    assert!(gp(&mut b).is_empty());
+    b.hub.tick(T0 + 73_000);
+    b.hub.tick(T0 + 80_000);
+    assert_eq!(gp(&mut b), ["config"]);
 }

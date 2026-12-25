@@ -37,14 +37,14 @@
 //! They are written, and the sweep deletes stored ones the engine lacks,
 //! only once they were loaded and while they are this hub's.
 
-use hub_devices::device::Millis;
+use hub_devices::device::{DeviceKind, Millis};
 #[cfg(not(feature = "green-power"))]
 use hub_devices::gp::bindings::GpBindingRecord;
-use hub_devices::gp::stored::{GP_BIND_KEY, GP_MARK_KEY};
+use hub_devices::gp::stored::{GP_BIND_KEY, GP_CONFIG_KEY, GP_MARK_KEY};
 use hub_devices::hub::zgroups::{BIND_KEY, GROUP_KEY};
 use hub_devices::hub::{Hub as Engine, HubEvent, device_of_uid};
 use hub_devices::model::LayerSource;
-use hub_devices::persist::DeviceSnapshot;
+use hub_devices::persist::{DeviceSnapshot, GpPairing};
 use hub_devices::record;
 use hub_devices::reporting::DEFAULTS_KEY;
 use hub_devices::transport::ZigbeeTransport;
@@ -160,7 +160,7 @@ pub fn stored_gp(kv: &dyn KvStore) -> String {
 
 /// A record of the Green Power bindings.
 fn is_gp(key: &str) -> bool {
-    key == GP_MARK_KEY || key.starts_with(GP_BIND_KEY)
+    key == GP_MARK_KEY || key == GP_CONFIG_KEY || key.starts_with(GP_BIND_KEY)
 }
 
 /// Registry bookkeeping.
@@ -209,9 +209,18 @@ pub struct Registry {
     /// Devices whose record the store refused (`storage full`): logged
     /// once, written again at every flush and sweep until it is taken.
     unsaved: VecSet<String>,
+    /// Devices the radio's own Green Power sink has paired: what their
+    /// record holds of the hub's own is out of date.
+    repaired: VecSet<String>,
     /// Devices that became unsaved (`true`) or saved again since the last
     /// [`Registry::take_unsaved`].
     unsaved_news: Vec<(String, bool)>,
+}
+
+/// The pairing in the hub's own Green Power sink that the stored record
+/// `key` holds.
+fn stored_pairing(s: &dyn kv::Kv, key: &str) -> Option<GpPairing> {
+    decode(&s.get(key)?).ok()?.gp?.pairing
 }
 
 impl Registry {
@@ -290,7 +299,7 @@ impl Registry {
                     self.keep_unreadable(key, "could not be read");
                     continue;
                 };
-                let snapshot = match decode(&bytes) {
+                let mut snapshot = match decode(&bytes) {
                     Ok(snapshot) => snapshot,
                     Err(e) => {
                         self.keep_unreadable(key, &e);
@@ -304,8 +313,29 @@ impl Registry {
                     self.dirty.insert(snapshot.id.clone());
                     self.dirty_since.get_or_insert(now);
                 }
+                let pairing = snapshot.gp.as_mut().and_then(|g| g.pairing.take());
+                #[cfg(feature = "green-power")]
+                let gpd = match snapshot.kind {
+                    DeviceKind::Gp { gpd_id } => Some(gpd_id),
+                    _ => None,
+                };
                 match engine.restore_device(snapshot, Some(&ZdefSchemaDecoder), now) {
-                    Ok(()) => n += 1,
+                    Ok(()) => {
+                        n += 1;
+                        let stored = pairing.is_some();
+                        if pairing.is_some_and(|p| !engine.transport.gp_restore(&p.0)) {
+                            warn!("registry: {key}: its Green Power pairing cannot be used");
+                        }
+                        // Paired in the other kind of sink: this radio has
+                        // its own, or the hub has.
+                        #[cfg(feature = "green-power")]
+                        if let Some(g) = gpd {
+                            let again = engine.transport.gp_pairing(&g).map_or(stored, |p| p.is_none());
+                            engine.set_warning(&key[DEV.len()..], hub_devices::gp::GP_COMMISSION_AGAIN, again);
+                        }
+                        #[cfg(not(feature = "green-power"))]
+                        let _ = stored;
+                    }
                     Err(e) => {
                         warn!("registry: {key}: {e}; kept");
                         self.unloaded.insert(key);
@@ -332,8 +362,11 @@ impl Registry {
                 // The sweep deletes them ([`hub_devices::gp::stored`]).
                 warn!("registry: an older hub ran on these records: its {} Green Power bindings are not restored, create them again", gp.len());
             }
+            if GP {
+                zg.extend(s.keys(GP_CONFIG_KEY));
+            }
             for key in zg {
-                if is_gp(&key) {
+                if key == GP_MARK_KEY || key.starts_with(GP_BIND_KEY) {
                     engine.gp_reserve(&key, &s.get(GP_MARK_KEY).unwrap_or_default());
                     if key == GP_MARK_KEY {
                         continue;
@@ -343,7 +376,8 @@ impl Registry {
                     self.keep_unreadable(key, "could not be read");
                     continue;
                 };
-                let r = if key.starts_with(GP_BIND_KEY) { engine.gp_import(&v) } else { engine.zg_import(&key, &v) };
+                let gp = key.starts_with(GP_BIND_KEY) || key == GP_CONFIG_KEY;
+                let r = if gp { engine.gp_import(&key, &v) } else { engine.zg_import(&key, &v) };
                 if let Err(e) = r {
                     self.keep_unreadable(key, &e);
                 }
@@ -412,7 +446,12 @@ impl Registry {
                     self.dirty_since.get_or_insert(now);
                     continue;
                 }
-                HubEvent::Gp { kind, .. } if kind == "gp/binding" => {
+                HubEvent::Gp { kind, body } if kind == "gp/commissioned" => {
+                    let Some(id) = body["device"]["id"].as_str() else { continue };
+                    self.repaired.insert(id.to_string());
+                    id.to_string()
+                }
+                HubEvent::Gp { kind, .. } if kind == "gp/binding" || kind == "gp/config" => {
                     self.zg_dirty = true;
                     self.dirty_since.get_or_insert(now);
                     continue;
@@ -421,6 +460,11 @@ impl Registry {
                 HubEvent::DeviceRemoved(id, _) if id.starts_with("grp:") => continue,
                 HubEvent::DeviceRemoved(id, _) => {
                     self.touched(id, true, now);
+                    if id.starts_with("gp:") {
+                        // With its bindings.
+                        self.zg_dirty = true;
+                        self.hurried = true;
+                    }
                     continue;
                 }
                 _ => continue,
@@ -485,11 +529,53 @@ impl Registry {
     }
 
     fn store<T: ZigbeeTransport>(&mut self, kv: &dyn KvStore, engine: &mut Engine<T>, id: &str) -> bool {
-        let Some(bytes) = engine.snapshot_device(id).map(|s| encode(&s)) else { return false };
-        let stored = kv::with(kv, |s| self.put(s, &format!("{DEV}{id}"), &bytes));
+        let Some(mut snapshot) = engine.snapshot_device(id) else { return false };
+        let key = format!("{DEV}{id}");
+        let stored = kv::with(kv, |s| {
+            if let (DeviceKind::Gp { gpd_id }, Some(gp)) = (&snapshot.kind, &mut snapshot.gp) {
+                gp.pairing = match engine.transport.gp_pairing(gpd_id) {
+                    Some(p) => p.map(GpPairing),
+                    // This radio has the sink: the pairing of the hub's own
+                    // stays for one that has none, until the radio pairs the
+                    // device itself.
+                    None if self.repaired.contains(id) => None,
+                    None => stored_pairing(&*s, &key),
+                };
+            }
+            self.put(s, &key, &encode(&snapshot))
+        });
+        if stored {
+            self.repaired.remove(id);
+        }
         #[cfg(feature = "cold-data")]
         if stored {
             engine.record_stored(id);
+        }
+        stored
+    }
+
+    /// The pairing of `gpd` in the hub's own sink, written into the record of
+    /// its device (which it makes for a `new` one, of this GPD device ID). Whether the store took it.
+    #[cfg(feature = "host-gp")]
+    #[inline(never)]
+    pub fn store_pairing(&mut self, kv: &dyn KvStore, gpd: &hub_coord::gp::GpdId, pairing: &[u8], new: Option<u8>) -> bool {
+        let id = gpd.device_id();
+        let key = format!("{DEV}{id}");
+        if new.is_some() {
+            self.release(&id);
+        }
+        let stored = kv::with(kv, |s| {
+            let known = s.get(&key).and_then(|b| decode(&b).ok());
+            let mut snapshot = known.unwrap_or_else(|| hub_devices::gp::stored::gp_snapshot(*gpd, new.unwrap_or(0xFF)));
+            snapshot.gp.get_or_insert_with(hub_devices::persist::GpSnap::default).pairing = Some(GpPairing(pairing.to_vec()));
+            self.put(s, &key, &encode(&snapshot))
+        });
+        if new.is_some() && !stored {
+            // It did not happen: nothing is to be written again.
+            self.failed.remove(&key);
+            if self.unsaved.remove(&id) {
+                self.unsaved_news.retain(|(x, _)| *x != id);
+            }
         }
         stored
     }
@@ -571,6 +657,11 @@ impl Registry {
         for k in keys {
             self.forget_departed(kv, &k[DEV.len()..]);
         }
+    }
+
+    /// Something must be stored before anybody is told of it.
+    pub fn hurried(&self) -> bool {
+        self.hurried
     }
 
     /// Writes what changed: coalesced event-driven writes, and a sweep of
@@ -893,7 +984,7 @@ impl Registry {
                 self.errors += 1;
                 self.failed.insert(k.to_string());
                 match device {
-                    Some(id) if e.kind() == std::io::ErrorKind::StorageFull => {
+                    Some(id) if e.kind() == std::io::ErrorKind::StorageFull || id.starts_with("gp:") => {
                         if self.unsaved.insert(id.to_string()) {
                             warn!("registry: {k}: {e}; the device is not saved");
                             self.unsaved_news.push((id.to_string(), true));

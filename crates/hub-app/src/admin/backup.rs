@@ -306,6 +306,7 @@ pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, 
         // Device-support 14.9, 13.8.
         groups: &host.groups,
         gp_bindings: &host.gp_bindings,
+        gp_devices: &host.gp_devices,
         unreadable: &host.unreadable,
         tx_power_set: net.tx_power_setting(),
     };

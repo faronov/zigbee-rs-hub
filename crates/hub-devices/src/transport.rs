@@ -40,6 +40,7 @@ impl From<Terminal> for Outcome {
 }
 
 /// What the engine needs from the coordinator backend.
+/// The engine's coordinator.
 pub trait ZigbeeTransport {
     /// Queues a request: its ID at once, its outcome later through
     /// [`crate::hub::Hub::on_outcome`]; `Err`: refused at once, nothing
@@ -72,6 +73,33 @@ pub trait ZigbeeTransport {
     fn in_flight(&self, id: RequestId) -> bool {
         let _ = id;
         false
+    }
+
+    /// The hub's own Green Power sink's pairing with `gpd`, as its device
+    /// record stores it ([`crate::persist::GpPairing`]); `None`: the NCP has
+    /// the sink (what a record holds stays).
+    fn gp_pairing(&self, gpd: &hub_coord::gp::GpdId) -> Option<Option<Vec<u8>>> {
+        let _ = gpd;
+        None
+    }
+
+    /// The pairing a device record holds, at its load. `false`: the hub's
+    /// own sink cannot use it.
+    fn gp_restore(&mut self, pairing: &[u8]) -> bool {
+        let _ = pairing;
+        true
+    }
+
+    /// The device `gpd` is gone from the hub: so is its pairing in the hub's
+    /// own sink, without a word on the network.
+    fn gp_forget(&mut self, gpd: &hub_coord::gp::GpdId) {
+        let _ = gpd;
+    }
+
+    /// The router `nwk` has a Green Power proxy that may know none of the
+    /// paired devices: the hub's own sink sends it its pairings.
+    fn gp_new_proxy(&mut self, nwk: u16) {
+        let _ = nwk;
     }
 
     /// Network and NCP facts for `network/info` (a JSON object; `None`:
@@ -108,6 +136,8 @@ pub enum Sent {
 /// completes on its own: the requests wait in [`Self::open`].
 #[derive(Debug, Default)]
 pub struct MockTransport {
+    /// Routers named by [`ZigbeeTransport::gp_new_proxy`].
+    pub new_proxies: Vec<u16>,
     /// Everything sent, in order.
     pub sent: Vec<Sent>,
     /// Next ZCL TSN returned for remote GP requests.
@@ -183,6 +213,7 @@ impl ZigbeeTransport for MockTransport {
                 endpoint, group, ..
             } => Sent::GroupRemove(*endpoint, *group),
             Request::RemoveDevice { ieee, .. } => Sent::Remove(*ieee),
+            Request::Gpdf(_) => unreachable!("the hub's sink sends GPDFs, not the engine"),
             Request::PermitJoin {
                 duration_s, target, ..
             } => Sent::PermitJoin(*duration_s, *target),
@@ -211,6 +242,10 @@ impl ZigbeeTransport for MockTransport {
     /// [`Self::open`].
     fn in_flight(&self, id: RequestId) -> bool {
         self.open.iter().any(|(i, _)| *i == id)
+    }
+
+    fn gp_new_proxy(&mut self, nwk: u16) {
+        self.new_proxies.push(nwk);
     }
 
     fn network_info(&mut self) -> Option<serde_json::Value> {

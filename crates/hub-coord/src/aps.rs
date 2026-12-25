@@ -63,6 +63,13 @@ impl Heard {
         }
     }
 
+    /// `ms` milliseconds ago, in session `session`: from a reader that does
+    /// not know it. The worker takes what the reader passes on in order, the
+    /// end of a session included.
+    pub fn ago(ms: u32, session: u32) -> Self {
+        Self::now(session).earlier(Duration::from_millis(ms.into()))
+    }
+
     /// How long ago.
     pub fn age(self) -> Duration {
         Duration::from_millis(clock().get().wrapping_sub(self.at.get()).into())
@@ -89,6 +96,19 @@ impl Heard {
     }
 }
 
+impl TxOptions {
+    /// Whether the request may go out in session `session`
+    /// ([`Self::heard`]).
+    pub fn due(&self, session: u32) -> bool {
+        self.heard
+            .is_none_or(|at| at.session == session && at.age() <= PRESS_MAX_AGE)
+    }
+}
+
+/// The Green Power profile and cluster.
+pub const GP_PROFILE: u16 = 0xA1E0;
+/// The Green Power cluster.
+pub const GP_CLUSTER: u16 = 0x0021;
 /// A press older than this does nothing any more.
 pub const PRESS_MAX_AGE: Duration = Duration::from_secs(3);
 

@@ -19,9 +19,12 @@ default = ["coord"]
 # NetworkAdmin over the host. Without it the crate is the std-only ASH +
 # EZSP core.
 coord = ["dep:hub-coord", "dep:hub-vecmap", "dep:log"]
+# The Green Power frames (`ezsp::gp`) for a sink on the hub (hub-app
+# `host-gp`). Without it GPDFs the radio hears are only counted.
+green-power = []
 # In-process simulated EmberZNet NCP speaking ASH + EZSP over an in-memory
 # byte pipe with fault injection (tests, later `hubctl --sim`).
-sim = []
+sim = ["green-power"]
 
 [dev-dependencies]
 # The coordinator contract suite (`coord/tests/conformance.rs`).
