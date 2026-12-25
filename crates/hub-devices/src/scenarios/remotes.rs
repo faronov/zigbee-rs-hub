@@ -179,6 +179,38 @@ fn newer_ikea_firmware_binds_to_the_hub() {
     assert!(!sim.log.iter().any(|s| matches!(s, Sent::Group(..))));
 }
 
+/// The hub's answer (ZCL payload) to `dev` reading its Basic ZCLVersion
+/// and ApplicationVersion.
+fn version_answer(dev: SimDevice) -> Vec<u8> {
+    let ieee = dev.ieee;
+    let (mut hub, mut sim) = joined(dev);
+    hub.transport.take();
+    let read = vec![0x00, 0x45, 0x00, 0x00, 0x00, 0x01, 0x00];
+    let read = sim.dev(ieee).ind(1, 0x0104, 0x0000, read);
+    hub.on_aps_indication(read, T0 + 60_000);
+    let sent = hub.transport.aps();
+    let answer = sent.iter().find(|a| a.payload[1..3] == [0x45, 0x01]);
+    answer.expect("an answer").payload.clone()
+}
+
+/// The E1524/E1810 reads ApplicationVersion 99 from the hub, as from
+/// Zigbee2MQTT. Any other device is told that the hub has none.
+#[test]
+fn only_the_e1524_reads_an_application_version() {
+    let zcl_version = [0x18, 0x45, 0x01, 0x00, 0x00, 0x00, 0x20, 8];
+    assert_eq!(
+        version_answer(e1524("2.3.080")),
+        [&zcl_version[..], &[0x01, 0x00, 0x00, 0x20, 99]].concat()
+    );
+    let styrbar = e1524("2.4.5").basic("IKEA of Sweden", "Remote Control N2", 0x03);
+    for other in [styrbar, snzb01()] {
+        assert_eq!(
+            version_answer(other),
+            [&zcl_version[..], &[0x01, 0x00, 0x86]].concat()
+        );
+    }
+}
+
 /// An old remote imported from Zigbee2MQTT (same coordinator IEEE: its
 /// configure is taken as done) is bound to group 901 already: the hub
 /// endpoint joins 0x0000 and 901 at the import, so its first groupcast is

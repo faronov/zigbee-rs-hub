@@ -728,12 +728,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         now: Millis,
     ) {
         let standard_server = h.mfr.is_none() && h.direction == Direction::ClientToServer;
+        let model = self.devices.get(id).and_then(|d| d.ident().model_id());
+        let app_version = super::ikea::app_version_for(model);
         let recs: Vec<_> = attrs
             .iter()
             .map(|&attr| {
                 let value = match (standard_server, ind.cluster, attr) {
                     (true, cl::TIME, _) => return time_attr(&self.cfg.clock, now, attr),
                     (true, cl::BASIC, 0) => Some(TypedValue::uint(ZclType::U8, 8)),
+                    (true, cl::BASIC, 1) => {
+                        app_version.map(|v| TypedValue::uint(ZclType::U8, v.into()))
+                    }
                     // PowerSource varies by host and board: Unknown.
                     (true, cl::BASIC, 7) => Some(TypedValue::uint(ZclType::ENUM8, 0)),
                     _ => None,
