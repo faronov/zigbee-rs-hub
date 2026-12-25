@@ -221,6 +221,8 @@ struct GroupEntities {
     state: EntityState,
     /// Hash of the last published state message.
     last: u64,
+    /// Whether the group was available in it.
+    available: bool,
 }
 
 /// Groups, scenes and bindings of the hub.
@@ -961,21 +963,30 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(g) = self.zg.get_mut(id) else {
             return;
         };
-        let old = g.ents.take();
+        let mut old = g.ents.take();
         if uids.is_empty() {
             self.zg_entities_removed(id, old);
             return;
         }
         let changed = old.as_ref().is_none_or(|o| o.sig != sig);
-        let (old_uids, last) = old
-            .as_ref()
-            .map_or((Vec::new(), 0), |o| (o.uids.clone(), o.last));
+        let (old_uids, state, last, available) = old
+            .as_mut()
+            .map(|o| {
+                (
+                    o.uids.clone(),
+                    std::mem::take(&mut o.state),
+                    o.last,
+                    o.available,
+                )
+            })
+            .unwrap_or_default();
         g.ents = Some(GroupEntities {
             sig,
             main: main.map(|(p, r, _)| (p, r)),
             uids: uids.clone(),
-            state: EntityState::default(),
+            state,
             last,
+            available,
         });
         if old.is_none() {
             self.emit(HubEvent::DeviceAdded(dev));
@@ -1077,7 +1088,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(ge) = self.zg.get_mut(id).and_then(|g| g.ents.as_mut()) else {
             return;
         };
+        // Each tick asks for every group, and a member's report for each it is
+        // in: no message is made to see that nothing changed.
+        let same = ge.last != 0
+            && ge.available == available
+            && ge.state.value() == st.value()
+            && ge.state.parts() == st.parts();
         ge.state = st;
+        ge.available = available;
+        if only_changed && same {
+            return;
+        }
         let now = Box::new(GroupState {
             group: id,
             platform,

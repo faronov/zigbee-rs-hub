@@ -258,3 +258,26 @@ fn a_list_holds_one_entity_of_a_group_at_a_time() {
     // The keys of 33, 30 B each, are there from the start.
     assert!(peaks[1] < peaks[0] + 4096, "{peaks:?}");
 }
+
+/// The hub looks at every group each second and with every report of a
+/// member: for one that did not change it makes no message.
+#[test]
+fn a_group_that_did_not_change_costs_little() {
+    let (mut hub, mut sim) = network(1, None);
+    let t = T0 + 60_000;
+    for g in 1..=16 {
+        group(&mut hub, g, [0], t);
+    }
+    let on = TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(true)));
+    let report = sim.dev(ieee(0)).report(1, 6, None, &[(0, on)]);
+    hub.on_aps_indication(report.clone(), t);
+    settle(&mut hub, &mut sim, t, 4);
+    assert!(hub.zg_states().iter().all(|s| s["state"] == "on"));
+    hub.drain_events();
+    let (_, tick) = super::heap::peak_of(|| hub.tick(t + 5000));
+    let (_, again) = super::heap::peak_of(|| hub.on_aps_indication(report, t + 5000));
+    println!("{tick} B at most for a tick, {again} B for a report");
+    let told = hub.drain_events();
+    assert!(!told.iter().any(|e| matches!(e, HubEvent::GroupState(_))));
+    assert!(tick < 1024, "{tick}");
+}
