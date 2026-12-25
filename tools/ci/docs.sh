@@ -48,6 +48,7 @@ step_python_tools() {
     tools/test_ci_retry_registry.py
     tools/test_firmware_artifact_diff.py
     tools/test_hub_build.py
+    tools/test_iram_heap.py
     tools/test_make_otadata.py
     tools/test_manifest_golden.py
     tools/test_precheck.py

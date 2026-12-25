@@ -30,11 +30,22 @@
 //! ESP-IDF then has no `__atomic_*` functions to call) and counts the Rust
 //! heap ([`rust_heap`]): its only RAM is shared with Wi-Fi, lwIP and the
 //! drivers.
+//!
+//! Such an image may have the classic ESP32's IRAM as a second heap
+//! ([`crate::iram`], docs/iram-heap.md): blocks are placed by
+//! `hub_core::iram_heap`. There S32C1I and the FPU's loads and stores do
+//! not work and fail silently, so it is built without both.
 
 #[cfg(all(target_feature = "s32c1i", esp_idf_spiram))]
 compile_error!(
     "Rust atomics would use S32C1I, which is not atomic on PSRAM: build the firmware from its directory \
      (firmware/hub, firmware/donglem: their .cargo/config.toml sets -C target-feature=-s32c1i)"
+);
+
+#[cfg(all(any(target_feature = "s32c1i", target_feature = "fp"), esp_idf_esp32_iram_as_8bit_accessible_memory))]
+compile_error!(
+    "Rust data in IRAM would be corrupted silently by S32C1I and the FPU's loads and stores: build the firmware \
+     from its directory (firmware/gw03: its .cargo/config.toml sets -C target-feature=-s32c1i,-fp)"
 );
 
 use core::alloc::{GlobalAlloc, Layout};
@@ -136,10 +147,55 @@ unsafe fn caps_alloc(layout: Layout, caps: u32) -> *mut u8 {
     }
 }
 
+/// A no-PSRAM image's block.
+#[cfg(all(not(esp_idf_spiram), not(esp_idf_esp32_iram_as_8bit_accessible_memory)))]
+unsafe fn internal_alloc(layout: Layout) -> *mut u8 {
+    unsafe { caps_alloc(layout, sys::MALLOC_CAP_DEFAULT) }
+}
+
+#[cfg(all(not(esp_idf_spiram), not(esp_idf_esp32_iram_as_8bit_accessible_memory)))]
+unsafe fn internal_realloc(ptr: *mut u8, _: Layout, new_size: usize) -> *mut u8 {
+    unsafe { sys::heap_caps_realloc(ptr.cast(), new_size, sys::MALLOC_CAP_DEFAULT).cast() }
+}
+
+/// With the IRAM heap: the heap the block prefers, else the other one.
+#[cfg(all(not(esp_idf_spiram), esp_idf_esp32_iram_as_8bit_accessible_memory))]
+unsafe fn internal_alloc(layout: Layout) -> *mut u8 {
+    use crate::iram;
+    use hub_core::iram_heap::place;
+    let take = |pool| core::ptr::NonNull::new(unsafe { caps_alloc(layout, iram::caps(pool)) });
+    place(layout.align(), layout.size(), take).map_or(core::ptr::null_mut(), |(p, pool)| placed(p, pool, layout.align(), layout.size()))
+}
+
+/// The block, counted when it prefers IRAM and is in DRAM.
+#[cfg(all(not(esp_idf_spiram), esp_idf_esp32_iram_as_8bit_accessible_memory))]
+fn placed(p: core::ptr::NonNull<u8>, pool: hub_core::iram_heap::Pool, align: usize, size: usize) -> *mut u8 {
+    use hub_core::iram_heap::Pool;
+    if pool == Pool::Dram && Pool::preferred(align, size) == Pool::Iram {
+        crate::iram::missed(size);
+    }
+    p.as_ptr()
+}
+
+#[cfg(all(not(esp_idf_spiram), esp_idf_esp32_iram_as_8bit_accessible_memory))]
+unsafe fn internal_realloc(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+    use crate::iram;
+    use core::ptr::NonNull;
+    let here = iram::pool(ptr);
+    let stay = || NonNull::new(unsafe { sys::heap_caps_realloc(ptr.cast(), new_size, iram::caps(here)) }.cast::<u8>());
+    let take = |pool| unsafe {
+        let p = NonNull::new(caps_alloc(Layout::from_size_align_unchecked(new_size, layout.align()), iram::caps(pool)))?;
+        core::ptr::copy_nonoverlapping(ptr, p.as_ptr(), layout.size().min(new_size));
+        sys::heap_caps_free(ptr.cast::<c_void>());
+        Some(p)
+    };
+    hub_core::iram_heap::resize(here, layout.align(), new_size, stay, take).map_or(core::ptr::null_mut(), |(p, pool)| placed(p, pool, layout.align(), new_size))
+}
+
 unsafe impl GlobalAlloc for PreferPsram {
     #[cfg(not(esp_idf_spiram))]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        counted(unsafe { caps_alloc(layout, sys::MALLOC_CAP_DEFAULT) }, layout.size(), 0)
+        counted(unsafe { internal_alloc(layout) }, layout.size(), 0)
     }
 
     #[cfg(not(esp_idf_spiram))]
@@ -153,7 +209,7 @@ unsafe impl GlobalAlloc for PreferPsram {
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         unsafe {
             if layout.align() <= MIN_ALIGN {
-                return counted(sys::heap_caps_realloc(ptr.cast(), new_size, sys::MALLOC_CAP_DEFAULT).cast(), new_size, layout.size());
+                return counted(internal_realloc(ptr, layout, new_size), new_size, layout.size());
             }
             let p = self.alloc(Layout::from_size_align_unchecked(new_size, layout.align()));
             if !p.is_null() {

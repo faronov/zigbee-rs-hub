@@ -922,6 +922,19 @@ def check_lite_sdkconfig(text: str) -> None:
                  "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set"):
         if want not in lines:
             raise ReleaseError(f"the lite build's sdkconfig lacks {want}")
+    # The IRAM heap (firmware/gateway/sdkconfig.iram-heap): one core, and no RTC memory among the DRAM.
+    if "CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY=y" in lines:
+        for want in ("CONFIG_FREERTOS_UNICORE=y", "# CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set"):
+            if want not in lines:
+                raise ReleaseError(f"an IRAM heap's sdkconfig lacks {want}")
+
+
+def has_iram_heap(sdkconfig: str, firmware: str) -> bool:
+    """Whether an ESP-IDF build has the IRAM heap exactly if `firmware` has it (docs/iram-heap.md). A target
+    directory that is kept also holds builds of older settings, whose bootloader runs two cores."""
+    images = json.loads(IMAGES_JSON.read_text())["images"]
+    own = {"firmware/gateway/sdkconfig.iram-heap" in i.get("sdkconfig", []) for i in images if i["firmware"] == firmware}
+    return own == {"CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY=y" in sdkconfig.splitlines()}
 
 
 def lite_bootloader(target: str | None = None) -> Path:
@@ -931,7 +944,8 @@ def lite_bootloader(target: str | None = None) -> Path:
     for out in glob.glob(str(ROOT / target / f"{LITE[0]['rust_target']}/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
         boot = Path(out, "build/bootloader/bootloader.bin")
-        if boot.is_file() and sdkconfig.is_file() and f'CONFIG_APP_PROJECT_VER="{LITE[0]["firmware"]}-' in sdkconfig.read_text():
+        if boot.is_file() and sdkconfig.is_file() and f'CONFIG_APP_PROJECT_VER="{LITE[0]["firmware"]}-' in sdkconfig.read_text() \
+                and has_iram_heap(sdkconfig.read_text(), LITE[0]["firmware"]):
             check_lite_sdkconfig(sdkconfig.read_text())
             found.append(boot)
     if not found:
@@ -1430,7 +1444,8 @@ def gw03_bootloader(target: str | None = None) -> Path:
     for out in glob.glob(str(ROOT / target / f"{GW03['rust_target']}/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
         boot = Path(out, "build/bootloader/bootloader.bin")
-        if boot.is_file() and sdkconfig.is_file() and f'CONFIG_APP_PROJECT_VER="{GW03["firmware"]}-' in sdkconfig.read_text():
+        if boot.is_file() and sdkconfig.is_file() and f'CONFIG_APP_PROJECT_VER="{GW03["firmware"]}-' in sdkconfig.read_text() \
+                and has_iram_heap(sdkconfig.read_text(), GW03["firmware"]):
             check_lite_sdkconfig(sdkconfig.read_text())
             return boot
     raise ReleaseError(f"no zrh-gw03 ESP-IDF bootloader in {target}/ (build firmware/gw03 first, see hub-release.yml)")

@@ -19,15 +19,16 @@ esp-idf-svc = "=0.54.2"
 hub-core = { workspace = true }
 # The lite edition's EZSP image: the EZSP backend alone (no ZRHP host core,
 # no MG24 tools, no `files` region), `Resources::LITE_EZSP`.
-zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-ezsp"] }
+zrh-gateway = { path = "../gateway", default-features = false, features = ["iram-heap", "lite-ezsp"] }
 
 [build-dependencies]
 embuild = "0.33"
 
 [package.metadata.esp-idf-sys]
 # zrh-lite's settings (the gateway's, the no-PSRAM profile's, the lite
-# edition's), then this image's name.
-esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/gw03/sdkconfig.defaults", "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"]
+# edition's), then this image's name and the IRAM heap.
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/gw03/sdkconfig.defaults", "firmware/gateway/sdkconfig.iram-heap", "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"]
 
 [[package.metadata.esp-idf-sys.extra_components]]
-component_dirs = ["mbedtls_lite"]
+# iram_heap: atomics, memcmp and memmove for the IRAM heap (docs/iram-heap.md).
+component_dirs = ["mbedtls_lite", "../components/iram_heap"]

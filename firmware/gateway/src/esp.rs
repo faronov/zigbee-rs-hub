@@ -261,6 +261,11 @@ pub fn memory_report() -> String {
     if let Some((live, peak, blocks)) = zrh_espapp::alloc::rust_heap() {
         s += &format!(", Rust heap {} KiB in {blocks} blocks (peak {} KiB)", live / 1024, peak / 1024);
     }
+    #[cfg(esp_idf_esp32_iram_as_8bit_accessible_memory)]
+    {
+        let i = zrh_espapp::iram::stats();
+        s += &format!(", IRAM heap free {} / {} KiB (min {} KiB, largest block {} KiB)", i.free / 1024, i.total / 1024, i.min_free / 1024, i.largest_block / 1024);
+    }
     s
 }
 
@@ -284,6 +289,14 @@ pub fn mem_text() -> String {
     );
     if let Some((live, peak, blocks)) = zrh_espapp::alloc::rust_heap() {
         s += &format!("Rust heap: {live} B in {blocks} blocks, peak {peak} B\r\n");
+    }
+    #[cfg(esp_idf_esp32_iram_as_8bit_accessible_memory)]
+    {
+        let i = zrh_espapp::iram::stats();
+        s += &format!(
+            "IRAM heap (Rust data): free {} of {} B, min {} B, largest {} B; {} blocks ({} B) went to DRAM instead\r\n",
+            i.free, i.total, i.min_free, i.largest_block, i.to_dram.0, i.to_dram.1
+        );
     }
     s
 }

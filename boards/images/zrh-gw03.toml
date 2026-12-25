@@ -30,6 +30,7 @@ sdkconfig = [
   "firmware/gateway/sdkconfig.no-psram",
   "firmware/lite/sdkconfig.defaults",
   "firmware/gw03/sdkconfig.defaults",
+  "firmware/gateway/sdkconfig.iram-heap",
 ]
 csv = "firmware/lite/partitions-safeboot.csv"
 app_partition = "app"

@@ -1,0 +1,24 @@
+# The IRAM heap (docs/iram-heap.md): a classic ESP32's IRAM as a second heap
+# for Rust data, in an image without PSRAM. An image opts in with this file
+# in its sdkconfig list (Cargo.toml and boards/images), the component
+# firmware/components/iram_heap in its Cargo.toml, `-s32c1i,-fp` in its
+# .cargo/config.toml and tools/check-iram-heap.py in its CI job; without the
+# flags it does not compile (firmware/espapp/src/alloc.rs).
+#
+# One core: ESP-IDF's emulation of byte accesses in IRAM needs it, and the
+# second core's cache (32 KiB of IRAM) becomes heap too.
+CONFIG_FREERTOS_UNICORE=y
+CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY=y
+# One core would also make 8 KiB of RTC memory heap that counts as DRAM but
+# takes no DMA: the admission checks would count it, and a stack there would
+# be cut short in a crash report (tools/release-images.py checks it is off).
+CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n
+
+# Code out of IRAM: Wi-Fi's fast paths and the ring buffers run from flash
+# (as firmware/hub). FreeRTOS and the heap stay in IRAM (15 KB): in flash
+# they made large API replies half as slow again.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=n
+CONFIG_ESP_WIFI_EXTRA_IRAM_OPT=n
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y

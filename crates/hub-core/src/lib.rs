@@ -55,6 +55,7 @@ pub mod espimage;
 pub mod esprom;
 pub mod gecko;
 pub mod improv;
+pub mod iram_heap;
 pub mod layout;
 pub mod lines;
 pub mod link;

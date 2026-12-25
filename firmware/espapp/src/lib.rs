@@ -13,6 +13,7 @@
 //! | [`errname`] | `esp_err_to_name` wrapped: a code ESP-IDF has no name for (every code without its name table, the 4 MB images) as hex |
 //! | [`flash`] | a window of a data partition as `hub_store::Flash` (journal, OTA image store, `files` region) |
 //! | [`nofloat`] | C's printf and scanf without floating point (16 KB of newlib nothing uses) |
+//! | `iram` | (`CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY`) the classic ESP32's IRAM as a second heap for Rust data (docs/iram-heap.md) |
 //! | [`resources`] | the buffer limits of this boot (`hub_core::resources`) |
 //! | `catalog` | (feature `app`) a window of a data partition, mapped, as the catalog's `DataFlash` |
 //! | `http` | (feature `app`) the HTTP server: web UI, web tools, `/api` |
@@ -35,6 +36,8 @@ pub mod cpanic;
 pub mod cpu;
 pub mod errname;
 pub mod flash;
+#[cfg(esp_idf_esp32_iram_as_8bit_accessible_memory)]
+pub mod iram;
 #[cfg(feature = "app")]
 pub mod http;
 #[cfg(feature = "app")]

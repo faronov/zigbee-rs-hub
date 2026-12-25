@@ -2,6 +2,7 @@
 //! check's positive control (each must be found). Mangled functions and one
 //! by its line table; word and sub-word widths, read-modify-write loops
 //! (no fetch_max: with S32C1I the Xtensa LLVM backend cannot assemble it).
+//! And FPU loads and stores, for tools/check-iram-heap.py's control.
 #![no_std]
 
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, Ordering};
@@ -34,4 +35,11 @@ pub fn swap(a: &AtomicBool, v: bool) -> bool {
 #[inline(never)]
 pub fn update(a: &AtomicU32) -> u32 {
     a.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |x| Some(x.wrapping_mul(3) ^ 5)).unwrap_or(0)
+}
+
+#[inline(never)]
+pub fn scale(v: &mut [f32; 4], k: &f32) {
+    for x in v {
+        *x = *x * *k + 1.0;
+    }
 }

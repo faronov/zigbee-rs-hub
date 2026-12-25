@@ -3,15 +3,33 @@
 # ci.yml runs each step (tools/ci/gw03.sh <step>), and so does the local pre-push check (docs/ci.md).
 . "$(dirname "$0")/lib.sh"
 
-# No PSRAM: every atomic is in internal RAM, where S32C1I is atomic (as zrh-lite).
+# Rust's heap is partly in IRAM (firmware/gateway/sdkconfig.iram-heap, docs/iram-heap.md), where S32C1I and
+# the FPU's loads and stores corrupt data instead of trapping: the target has both, the image's flags remove
+# both. Whether they are gone from the image: iram_heap below.
 step_s32c1i_flag() {
-  if grep -q 'target-feature=-s32c1i' firmware/gw03/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
+  default=$(rustc +"$ESP_TOOLCHAIN" --print cfg --target xtensa-esp32-espidf)
+  flagged=$(rustc +"$ESP_TOOLCHAIN" --print cfg --target xtensa-esp32-espidf -C target-feature=-s32c1i,-fp 2>/dev/null)
+  for f in s32c1i fp; do
+    grep -qx "target_feature=\"$f\"" <<<"$default"
+    if grep -qx "target_feature=\"$f\"" <<<"$flagged"; then echo "-$f did not remove the feature"; exit 1; fi
+  done
+  grep -q '"target-feature=-s32c1i,-fp"' firmware/gw03/.cargo/config.toml
+}
+
+# Nothing in the linked image corrupts data in IRAM (docs/iram-heap.md), and the scan for it works:
+# it finds S32C1I and the FPU in each function of the control, Rust built without the flags. And the
+# one Rust function that runs with the flash caches off is in IRAM and calls and loads nothing.
+iram_heap() {
+  od="$(find .embuild/espressif/tools -name xtensa-esp32-elf-objdump -type f | head -1)"
+  tools/check-iram-heap.py "$od" target/xtensa-esp32-espidf/release/zrh-gw03
+  cargo +"$ESP_TOOLCHAIN" rustc -q --release -Zbuild-std=core --target xtensa-esp32-none-elf --manifest-path tools/s32c1i-control/Cargo.toml --target-dir target/s32c1i-control -- --emit=obj -Zfunction-sections=no
+  tools/check-iram-heap.py --control "$od" target/s32c1i-control/xtensa-esp32-none-elf/release/deps/s32c1i_control-*.o
+  tools/check-iram-fn.py "$od" target/xtensa-esp32-espidf/release/zrh-gw03 'zrh_gateway::lines::write_with_flash_idle'
 }
 
 step_build() {
-  cd firmware/gw03
-  ../../tools/ci-retry-download.sh cargo build --release
-  ../../tools/save-sdkconfig.sh target zrh-gw03 zrh-gw03
+  (cd firmware/gw03 && ../../tools/ci-retry-download.sh cargo build --release && ../../tools/save-sdkconfig.sh target zrh-gw03 zrh-gw03)
+  iram_heap
 }
 
 # firmware/safeboot for xtensa-esp32-espidf with the feature board-gw03: its LAN8720's address and power

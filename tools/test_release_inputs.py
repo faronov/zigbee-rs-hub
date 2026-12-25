@@ -75,7 +75,7 @@ class Handover(unittest.TestCase):
                 self.write(out / "build/bootloader/bootloader.bin", f"boot {g}")
             for pattern in ri.GROUPS[g].get("idf_tools", []):
                 self.write(tree / pattern.replace("*", "v5"), "tool")
-            self.write(tree / ri.CHECKED, json.dumps({e: ri.sha256(tree / e) for e in ri.elfs(g) if e in self.psram}))
+            self.write(tree / ri.CHECKED, json.dumps({e: ri.sha256(tree / e) for e in ri.elfs(g) if e in self.psram or e in ri.iram_elfs()}))
             self.digests[g] = ri.pack(g, COMMIT, self.artifacts / (ri.ARTIFACT + g), tree)
 
     @staticmethod
@@ -152,6 +152,14 @@ class Handover(unittest.TestCase):
     def test_an_elf_without_the_s32c1i_check_fails(self):
         self.reindex("pr2", lambda d: d.update(s32c1i={}))
         self.fails("target-pr2/.*: no S32C1I check")
+
+    def test_an_elf_with_the_iram_heap_without_its_scan_fails(self):
+        self.assertIn("target-gw03/xtensa-esp32-espidf/release/zrh-gw03", ri.iram_elfs())
+        self.reindex("gw03", lambda d: d.update(s32c1i={}))
+        self.fails("release/zrh-gw03: no scan for what corrupts data in IRAM")
+        # Nor does the scan of another ELF count.
+        self.reindex("gw03", lambda d: d.update(s32c1i={e: "0" * 64 for e in ri.elfs("gw03")}))
+        self.fails("release/zrh-gw03: no scan for what corrupts data in IRAM")
 
 
 @unittest.skipUnless(shutil.which("sha256sum"), "sha256sum (coreutils)")

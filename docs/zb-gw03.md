@@ -435,6 +435,13 @@ updater's own install and without panic locations, below):
 | IRAM (`.iram0.text`) | 95 339 B | 95 339 B |
 | Its updater (`zrh-safeboot`, `board-gw03`) | 876 368 B of 896 KiB | |
 
+Since the release after 0.7.5 `zrh-gw03` runs on one core and keeps its
+devices, entities and definitions in the ESP32's IRAM as far as they fit,
+which leaves the DRAM for the network and the clients: 78 to 101 KB more
+stay free at the lowest point, and answers take 1.05 to 1.4 times as long
+([iram-heap.md](iram-heap.md)). The IRAM figure in the table is from
+before.
+
 CI fails the build when less than 128 KiB of the app slot is left. To keep
 that with the updater's own install ([safeboot.md](safeboot.md#updating-the-updater),
 about 35 KB here), `zrh-gw03` is built without panic locations

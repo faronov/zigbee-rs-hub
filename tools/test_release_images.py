@@ -284,6 +284,37 @@ class LiteImageTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(release_images.ReleaseError):
                 release_images.check_lite_sdkconfig(bad)
 
+    def test_sdkconfig_of_an_iram_heap_has_one_core_and_no_rtc_heap(self):
+        good = ('CONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE="4MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n'
+                "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set\nCONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY=y\nCONFIG_FREERTOS_UNICORE=y\n"
+                "# CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set\n")
+        release_images.check_lite_sdkconfig(good)
+        # ESP-IDF's default with one core: 8 KiB of RTC memory counted as DRAM.
+        for bad in (good.replace("# CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set", "CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=y"),
+                    good.replace("CONFIG_FREERTOS_UNICORE=y", "# CONFIG_FREERTOS_UNICORE is not set")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(release_images.ReleaseError, "IRAM heap"):
+                release_images.check_lite_sdkconfig(bad)
+
+    def test_the_bootloader_is_the_images_own_builds(self):
+        """A target directory that is kept has the ESP-IDF builds of both settings, with other bootloaders."""
+        common = ('CONFIG_MBEDTLS_TLS_DISABLED=y\nCONFIG_ESPTOOLPY_FLASHSIZE="4MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n'
+                  "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set\n")
+        heap = ("CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY=y\nCONFIG_FREERTOS_UNICORE=y\n"
+                "# CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set\n")
+        (release_images.ROOT / "target").mkdir(exist_ok=True)
+        images = json.loads(release_images.IMAGES_JSON.read_text())["images"]
+        for find, firmware in ((release_images.lite_bootloader, release_images.LITE[0]["firmware"]), (release_images.gw03_bootloader, "zrh-gw03")):
+            has = any("firmware/gateway/sdkconfig.iram-heap" in i["sdkconfig"] for i in images if i["firmware"] == firmware)
+            for order in ("ab", "ba"):
+                with self.subTest(firmware=firmware, order=order), tempfile.TemporaryDirectory(dir=release_images.ROOT / "target") as d:
+                    for name, with_heap in zip(order, (True, False)):
+                        out = Path(d, f"xtensa-esp32-espidf/release/build/esp-idf-sys-{name}/out")
+                        (out / "build/bootloader").mkdir(parents=True)
+                        (out / "sdkconfig").write_text(f'CONFIG_APP_PROJECT_VER="{firmware}-0.0.0"\n' + common + (heap if with_heap else ""))
+                        (out / "build/bootloader/bootloader.bin").write_bytes(b"one core" if with_heap else b"two cores")
+                    target = Path(d).relative_to(release_images.ROOT)
+                    self.assertEqual(find(str(target)).read_bytes(), b"one core" if has else b"two cores")
+
     def test_entries_list_the_shared_parts_and_install_with_an_erase(self):
         parts = release_images.partitions(release_images.ROOT / release_images.LITE_CSV)
         app_off, slot = parts[release_images.LITE_APP_PARTITION]

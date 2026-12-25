@@ -336,27 +336,39 @@ pub fn set_flow(on: bool) {
 /// short ASH frame (ACK, EZSP response) until the timeout, up to 1 s per
 /// command. So: one byte with the timeout, then what the ring holds,
 /// without waiting (as `firmware/bridge`).
+///
+/// ESP-IDF writes to the caller's stack only, never to `buf`: a buffer
+/// inside a larger Rust value (the EZSP worker's) can be in the IRAM heap
+/// (docs/iram-heap.md).
 pub fn read(buf: &mut [u8], ms: u32) -> io::Result<usize> {
     let p = port().ok_or_else(not_installed)?;
     if buf.is_empty() {
         return Ok(0);
     }
     let ticks = ms.saturating_mul(sys::configTICK_RATE_HZ) / 1000;
-    let n = unsafe { sys::uart_read_bytes(p, buf.as_mut_ptr().cast(), 1, ticks.max(u32::from(ms > 0))) };
+    // Small: the ZRHP reader's 3 KiB stack is nearly used up here (tools/check-gateway-stacks.sh).
+    let mut piece = [0u8; 32];
+    let n = unsafe { sys::uart_read_bytes(p, piece.as_mut_ptr().cast(), 1, ticks.max(u32::from(ms > 0))) };
     if n < 0 {
         return Err(io::Error::other("uart_read_bytes failed"));
     }
     if n == 0 {
         return Ok(0);
     }
+    buf[0] = piece[0];
     let mut avail: usize = 0;
     unsafe { sys::uart_get_buffered_data_len(p, &mut avail) };
-    let more = avail.min(buf.len() - 1);
-    if more == 0 {
-        return Ok(1);
+    let (mut len, end) = (1, buf.len().min(1 + avail));
+    while len < end {
+        let want = (end - len).min(piece.len());
+        let m = unsafe { sys::uart_read_bytes(p, piece.as_mut_ptr().cast(), want as u32, 0) }.max(0) as usize;
+        buf[len..len + m].copy_from_slice(&piece[..m]);
+        len += m;
+        if m < want {
+            break;
+        }
     }
-    let m = unsafe { sys::uart_read_bytes(p, buf[1..].as_mut_ptr().cast(), more as u32, 0) };
-    Ok(1 + m.max(0) as usize)
+    Ok(len)
 }
 
 /// Write every byte (blocks while the TX ring is full).
