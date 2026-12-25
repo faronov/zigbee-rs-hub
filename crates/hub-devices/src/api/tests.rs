@@ -297,6 +297,46 @@ fn a_device_removed_while_its_snapshot_is_sent_leaves_valid_json() {
     assert_eq!(devices[0]["id"], ids[0].as_str());
 }
 
+/// So are groups and bindings: each once, as it is when its turn comes.
+#[test]
+fn a_held_session_is_told_a_group_once() {
+    let (mut hub, mut api, _) = subscribed();
+    let s = *api.sessions.keys().next().unwrap();
+    let m = r#"{"id":70,"type":"subscribe","topics":["groups"]}"#;
+    api.handle_text(&mut hub, s, m, T0);
+    for g in [1, 2] {
+        hub.group_create("Room", Some(g), false, T0).unwrap();
+    }
+    hub.drain_events();
+    api.hold(s);
+    let d = hub.devices().next().unwrap().id.clone();
+    for name in ["Hall", "Attic"] {
+        hub.group_update(1, Some(name), None, T0).unwrap();
+        hub.emit(HubEvent::BindingsUpdated(d.clone()));
+        hub.emit(HubEvent::GroupUpdated(2));
+    }
+    hub.group_delete(2, true, T0).unwrap();
+    let events = hub.drain_events();
+    let group_events = |f: Vec<String>| -> Vec<J> {
+        let all = f.iter().map(|f| f.parse::<J>().unwrap());
+        all.filter(|f| f["id"] == 70)
+            .map(|f| f["event"].clone())
+            .collect()
+    };
+    let told = api.pump_events(&mut hub, events);
+    let told = group_events(told.into_iter().map(|(_, f)| f).collect());
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["topic"], "group_removed");
+    let mut owed = Vec::new();
+    while let Some(frames) = api.owed(&mut hub, s) {
+        owed.extend(frames);
+    }
+    let owed = group_events(owed);
+    let topics: Vec<_> = owed.iter().map(|e| e["topic"].as_str().unwrap()).collect();
+    assert_eq!(topics, ["group_updated", "bindings_updated"]);
+    assert_eq!(owed[0]["group"]["name"], "Attic");
+}
+
 /// A session that is held is told each changed state and record once, as
 /// they are when its turn comes, and nothing of what is gone; everything else
 /// goes to it as it comes, and all events to the others.
