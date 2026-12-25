@@ -282,6 +282,10 @@ fn adopt_keeps_the_devices_imported_meanwhile_and_their_last_values() {
     assert!(after.contains_key(&st), "{after:?}");
     let values = |b: &[u8]| crate::laststate::decode(b).unwrap()["e"].clone();
     assert_eq!(values(&after[&st]), values(&stored_st));
+    // Not heard yet: its silence counts from the adoption.
+    let seen = |b: &[u8]| crate::laststate::decode(b).unwrap()["seen"].as_u64();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    assert!(seen(&after[&st]).unwrap() + 600_000 > now, "{:?} {:?}", seen(&after[&st]), seen(&stored_st));
     app.shutdown();
     r.ncp.shutdown();
     r.sim.stop();

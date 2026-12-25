@@ -106,7 +106,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         }
         if let Some(t) = self.availability_timeout_s(d) {
-            if silence >= t * 1000 {
+            if silence.max(self.silent_before(d)) >= t * 1000 {
                 self.timed_out(id, "timeout", left, now);
             }
         }

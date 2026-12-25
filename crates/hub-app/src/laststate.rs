@@ -29,7 +29,7 @@ pub const KEY: &str = "st/";
 /// A device whose states changed is written at most this often.
 pub const SAVE_MS: Millis = 15 * 60_000;
 /// A device with only diagnostic news (`last_seen`, LQI, RSSI).
-pub const SLOW_MS: Millis = 6 * 3_600_000;
+pub const SLOW_MS: Millis = hub_devices::last_values::STALE_MS;
 
 /// Stored bytes → last values: compact, or the JSON of a release before
 /// 0.5.0.
@@ -99,6 +99,14 @@ impl LastValues {
         } else {
             self.removed.remove(id);
             self.slow.insert(id.to_string());
+        }
+    }
+
+    /// The silence of devices `ids` counts anew: written with the next save,
+    /// or a restart before that would count from what is stored.
+    pub fn counted_anew(&mut self, ids: Vec<String>) {
+        for id in ids {
+            self.dirty.insert(id);
         }
     }
 

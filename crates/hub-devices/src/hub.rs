@@ -735,6 +735,8 @@ pub struct Hub<T: ZigbeeTransport> {
     /// run: their diagnostics' `interview_quirk` (a few devices: not a
     /// field of every [`Device`]).
     pub(crate) interview_quirks: Vec<String>,
+    /// When the devices' last values were put back.
+    pub(crate) kept_from: crate::device::Stamp,
     /// The coordinator's group table refused the hub endpoint a group
     /// (`TableFull`): configure's group joins wait until the hub endpoint
     /// leaves a group or a new NCP session starts.
@@ -936,6 +938,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             kept: None,
             made: Vec::new(),
             interview_quirks: Vec::new(),
+            kept_from: crate::device::Stamp::NONE,
             group_table_full: false,
             netlog: std::collections::VecDeque::new(),
             notes: crate::vecmap::VecMap::new(),

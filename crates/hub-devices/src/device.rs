@@ -1218,8 +1218,11 @@ pub struct Device {
     pub resolution: std::sync::Arc<Resolution>,
     /// Entities (live and orphaned).
     pub entities: Vec<Entity>,
-    /// Last frame, ms.
+    /// Last frame, ms; of a restored device not heard yet, its restore: its
+    /// timers run from there. The API shows [`Self::seen_ms`].
     pub last_seen: Stamp,
+    /// The last frame before the restart as it was kept, in Unix ms.
+    pub(crate) seen_kept: Stamp,
     /// When `last_seen` was last published (at most once a minute).
     pub last_seen_published: Stamp,
     /// LQI.
@@ -1476,6 +1479,7 @@ impl Device {
             resolution: Resolution::none(),
             entities: Vec::new(),
             last_seen: Stamp::at(now),
+            seen_kept: Stamp::NONE,
             last_seen_published: Stamp::NONE,
             lqi: None,
             rssi: None,
@@ -1810,7 +1814,7 @@ impl Device {
             "via": "hub",
             "power": self.power(),
             "available": self.available,
-            "last_seen": self.last_seen.get().map(ts),
+            "last_seen": self.seen_ms().map(|ms| ms as f64 / 1000.0),
             "lqi": self.lqi,
             "rssi": self.rssi,
             "warnings": self.cold.warnings,

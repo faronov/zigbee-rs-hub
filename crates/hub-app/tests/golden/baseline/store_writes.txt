@@ -71,6 +71,7 @@ kv_put gpb/00000001 263 B
 kv_put gpb/00000001 309 B
 kv_put hub/owner 150 B
 kv_put hub/restoring 118 B
+kv_put st/gp:00f40002 17 B
 kv_put st/zb:5a52530000000001 27 B
 network 2b1a04030201004b12000f00800000bcac9b8a7968584736251504f3e2d1c100007f0000
 @ shutdown

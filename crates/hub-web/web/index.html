@@ -454,7 +454,7 @@ function pjOpen(d){return opn("network/permit_join",{duration_s:d},false).then((
 $("#pj").onclick=()=>pjOpen(+$("#pjd").value);
 $("#pjc").onclick=()=>act("network/permit_join",{duration_s:0}).then(()=>{pjEnd=0;pjTick()}).catch(()=>{});
 $("#iqb").onclick=()=>ui("icode").then(()=>iqOpen()).catch(()=>{});
-function ago(t){if(!t)return"never";const s=Math.max(0,Date.now()/1000+skew-t);return s<60?Math.round(s)+" s ago":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago"}
+function ago(t){if(!t)return"never";const s=Math.max(0,Date.now()/1000+(t>1e9&&skew<-1e9?0:skew)-t);return s<60?Math.round(s)+" s ago":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago"}
 // The dashboard, or one device's page (#/device/<id>): its card in full.
 // Built before the old list goes: a device page keeps its reporting panel.
 function renderAll(){const p=pgId(),ids=p?devs[p]?[p]:[]:Object.keys(devs).filter(i=>devs[i].group==null).sort((a,b)=>(devs[a].name||a).localeCompare(devs[b].name||b));$("#dash").classList.toggle("hide",!!p);$("#nd").textContent="("+ids.length+")";
