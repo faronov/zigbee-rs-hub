@@ -9,7 +9,7 @@
 > команды и значения не переводятся.
 
 # Поддержка устройств: общий ZCL, декларативные описания, самоописание, Green Power
-<!-- source: #device-support-generic-zcl-declarative-definitions-self-description-green-power sha256:09eb2e5302da -->
+<!-- source: #device-support-generic-zcl-declarative-definitions-self-description-green-power sha256:9dbb67ff0934 -->
 
 Проектная спецификация от 2026-11-19 с решениями пользователя D1–D25 (D24
 и D25 добавлены позже). Все открытые вопросы черновиков решены. Большая
@@ -19,7 +19,7 @@
 (3–5, 10–13) — в `crates/hub-devices`
 ([README](../crates/hub-devices/README.ru.md)); каталог, хранение и
 WebSocket API (9, 14, 16) — в `crates/hub-app` и `crates/hub-web` (версия
-API 1.18; у каждого дополнения указана версия, которая его принесла). Не
+API 1.19; у каждого дополнения указана версия, которая его принесла). Не
 реализован только хук WASM (6.9, зарезервирован). Разделы 17 и 18
 сочетают измерения с планом тестирования.
 
@@ -1332,12 +1332,12 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe|cleanup`.
 <!-- source: #14-websocket-api-surface sha256:e24365d4dd2e -->
 
 Устройства, сущности, описания и (14.6) обслуживание сети и хаба.
-Текущая версия API — 1.18 (1.18 добавила `warning` в `gp/commissioning/status`, хранение настроек `gp/config`, проверки входа для окна Green Power и `length` у неполных кадров, 1.17 — `gp/targets/cleanup`, 1.16 — охранную панель, 1.14 добавила установку самой программы обновления на safeboot-раскладках: `firmware/updater/*`, `firmware/status` `updater`; 14.12).
+Текущая версия API — 1.19 (1.19 добавила `link_keys` в `network/info` и в ответ `network/restore`, событие и задание `link_keys` и `link_keys_max` в `network/import/preview`, 1.18 — `warning` в `gp/commissioning/status`, хранение настроек `gp/config`, проверки входа для окна Green Power и `length` у неполных кадров, 1.17 — `gp/targets/cleanup`, 1.16 — охранную панель, 1.14 добавила установку самой программы обновления на safeboot-раскладках: `firmware/updater/*`, `firmware/status` `updater`; 14.12).
 Машиночитаемая схема всех сообщений (JSON Schema, в CI сверяется с кодом
 и со схемой последнего релиза) и правила версий: [api.ru.md](api.ru.md).
 
 ### 14.1 Конверт
-<!-- source: #141-envelope sha256:28a63b605aab -->
+<!-- source: #141-envelope sha256:6bac123d04cc -->
 
 Текстовые кадры JSON по образцу WebSocket API Home Assistant: сначала
 `auth_required` от хаба (с `link`, если есть кнопка привязки), затем
@@ -1372,7 +1372,7 @@ ESP-хаб не шлёт ему каждый `entity_state`, `device_updated`,
 нет в очереди, всегда принимает кадр в пределах своего бюджета.
 
 ### 14.2 Устройства и сеть
-<!-- source: #142-devices-and-network sha256:fd4e818b072b -->
+<!-- source: #142-devices-and-network sha256:f6fcf8fb0b8d -->
 
 `hub/info`, `network/info`, `network/permit_join`, `network/events`,
 `devices/list`, `devices/get`, `devices/update`, `devices/remove`,
@@ -1381,6 +1381,12 @@ ESP-хаб не шлёт ему каждый `entity_state`, `device_updated`,
 
 API 1.17: в `network/info` (и `hub/system`) есть `restore_pending`, пока
 восстановление или импорт прерваны (раздел 14.6).
+
+API 1.19: в `network/info` есть `link_keys`, пока у радио нет части ключей
+связи из восстановленного бэкапа: `state` (`writing` — записываются,
+`waiting` — следующая попытка позже, `incomplete` — записывать больше
+нечего), `written`, `total`, `lost` (для скольких устройств на радио нет
+места) и `lost_devices` (первые 50, с `id` и `name`); подробнее в 14.6.
 
 API 1.15: в `network/info` есть `fault`, пока радио не запускает стек
 Zigbee (`code` `ncp_layout_mismatch`: прошивка собрана для флеша больше,
@@ -1467,6 +1473,26 @@ ZRHP сначала читает сеть NCP, а его драйвер срав
 или другое радио к этому моменту к ним не привязываются, а запрос
 отвечает `in_doubt` с `previous_backup`.
 
+Ключи связи, которые радио не взяло при восстановлении (`host_backed`,
+`ignored`; NCP zigbee-rs до 0.1.13 включительно берёт 64), не теряются (API
+1.19): хаб хранит их (`bkp/keys`), а в ответе есть `link_keys`, как в
+`network/info` (null — у радио все ключи). На NCP zigbee-rs остальные
+записывает фоновое задание `link_keys` командой `TBL_PUSH`: сначала роутеры
+и устройства, которые за это время объявились, по одному в секунду. Каждый
+ключ стоит NCP записи во флеш, во время которой он пропускает опросы; NCP,
+который сохраняет ключи одного запроса вместе, получает по восемь в секунду.
+Задание читает таблицу NCP до и после: после перезапуска хаба или радио оно
+продолжает с того, чего не хватает. До тех пор другие задания, которым
+нужно радио, `ncp/update/start` и `hub/radio/set` отвечают `busy` с числом
+записанных ключей; вход в сеть остаётся возможен, а `network/job/cancel`
+останавливает задание (через десять минут оно продолжится). Устройства,
+которым не хватило места в таблице NCP (256, на CC2652P7 — 128) или в
+таблице ключей EmberZNet и Z-Stack, считаются `lost`: они работают дальше с
+сетевым ключом, но их стоит подключить заново. В каждом бэкапе есть и
+сохранённые хабом ключи, с указанием их происхождения
+(`provisioned_link_keys`); ключ устройства, которое подключилось заново,
+ушло или удалено, хаб забывает.
+
 `form_pan_id` в `network/info` — `false`, когда PAN ID выбирает само радио
 (ZiGate): тогда `network/reset` и `network/form` отвергают `pan_id` до
 того, как что-либо сотрут; в остальных случаях поля нет.
@@ -1514,7 +1540,7 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 вкладки Green Power веб-интерфейса.
 
 ### 14.6 Обслуживание сети и хаба (API 1.2)
-<!-- source: #146-network-and-hub-maintenance-api-12 sha256:f5ed001dcb67 -->
+<!-- source: #146-network-and-hub-maintenance-api-12 sha256:234fae5aa64c -->
 
 Запросы к NCP выполняются как задания в двух очередях: **тяжёлые**
 (сканирования, карта, смена канала, бэкап, восстановление, сброс) и

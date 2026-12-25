@@ -3,7 +3,7 @@
 //! its `write_network_info` writes, in the same order.
 
 use hub_coord::{
-    BackupChild, BackupDevice, BackupItem, BackupLinkKey, RestoreOptions, RestoreReport,
+    BackupChild, BackupDevice, BackupItem, BackupLinkKey, LeftKey, RestoreOptions, RestoreReport,
     restore_note,
 };
 
@@ -538,7 +538,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         );
                         report.link_keys_on_ncp += 1;
                     }
-                    _ => report.notes.push((*index, restore_note::IGNORED)),
+                    _ => {
+                        report.notes.push((*index, restore_note::IGNORED));
+                        report.keys_left.push(LeftKey {
+                            ieee: d.ieee,
+                            link: l,
+                        });
+                    }
                 }
             }
             if d.is_child {

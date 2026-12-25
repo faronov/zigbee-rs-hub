@@ -452,6 +452,28 @@ pub mod restore_note {
     pub const COUNTERS_UNKNOWN: u8 = 10;
 }
 
+/// A device's link key the restore did not bring to the NCP
+/// ([`RestoreReport::keys_left`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeftKey {
+    /// IEEE (wire order).
+    pub ieee: [u8; 8],
+    /// Its key, as the backup has it.
+    pub link: BackupLinkKey,
+}
+
+/// The link keys the NCP holds ([`NetworkAdmin::link_keys`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkKeyTable {
+    /// Devices the table takes beyond those it has.
+    pub free: usize,
+    /// The devices with a key on the NCP (wire order).
+    pub known: Vec<[u8; 8]>,
+    /// The devices it has without a known key: a key for them needs no
+    /// further room.
+    pub unknown: Vec<[u8; 8]>,
+}
+
 /// Outcome of a restore.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RestoreReport {
@@ -468,6 +490,10 @@ pub struct RestoreReport {
     pub children: u16,
     /// `(item index, backend note)` per restored item with a note.
     pub notes: Vec<(u16, u8)>,
+    /// The link keys the NCP did not take, or may not have taken: the hub
+    /// keeps them, and writes them where the backend can
+    /// ([`NetworkAdmin::write_link_keys`]).
+    pub keys_left: Vec<LeftKey>,
     /// The radio as the restore left it ([`Made`]): its session, its
     /// coordinator and the restored network, as the backend knows them.
     /// `None` only from a backend that does not tell.
@@ -954,6 +980,34 @@ pub trait NetworkAdmin: Send + Sync {
             expect.check(Expected::of(&st))?;
         }
         self.backup_restore(blob, o)
+    }
+
+    /// The devices whose link key the NCP holds, in session `generation`
+    /// ([`form_in`](Self::form_in)).
+    fn link_keys(&self, generation: u32) -> Result<LinkKeyTable, CoordError> {
+        let _ = generation;
+        Err(CoordError::Unsupported)
+    }
+
+    /// How many link keys one [`write_link_keys`](Self::write_link_keys)
+    /// takes: 0 none (no such command), else as many as the NCP stores with
+    /// one flash write. It hears nothing while it writes: the caller pauses
+    /// between two calls.
+    fn link_key_batch(&self) -> usize {
+        0
+    }
+
+    /// Writes `keys` ([`link_key_batch`](Self::link_key_batch) at most) to
+    /// the running network's trust center, in session `generation`. A key
+    /// the NCP holds of such a device is replaced. The result of each: a
+    /// full table is [`Kind::TableFull`](crate::Kind::TableFull).
+    fn write_link_keys(
+        &self,
+        generation: u32,
+        keys: &[LeftKey],
+    ) -> Result<Vec<Result<(), CoordError>>, CoordError> {
+        let _ = (generation, keys);
+        Err(CoordError::Unsupported)
     }
 
     /// NCP firmware update, if the backend supports it.

@@ -8,7 +8,7 @@ use hub_coord::install_code::{self, MAX_PENDING, PendingCode};
 use hub_coord::{
     BackendKind, BackupSink, Beacon, ChannelChange, Child, Code, CoordError, CoordStatus,
     DiagCounter, Diagnostics, EnergyChannel, FormParams, FrameCounters, FwImage, FwPhase, FwSlot,
-    FwSource, FwTimings, NcpFirmware, NcpLog, NcpStatus, Neighbor, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder, RestoreOptions,
+    FwSource, FwTimings, LeftKey, LinkKeyTable, NcpFirmware, NcpLog, NcpStatus, Neighbor, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder, RestoreOptions,
     RestoreReport, Route, TablesRead,
 };
 use zigbee_zrhp::msg::data::{ApsDataRequest, ApsDst, EvtApsDataIndication};
@@ -33,13 +33,14 @@ pub struct ZrhpAdmin {
 }
 
 impl ZrhpAdmin {
+    /// The report, and the session generation the restore ended in.
     fn restore_session(
         &self,
         blob: RestoreBlob,
         o: RestoreOptions,
         session: Option<u32>,
         network: Option<u32>,
-    ) -> Result<RestoreReport, CoordError> {
+    ) -> Result<(RestoreReport, u32), CoordError> {
         let opts = crate::lifecycle::RestoreOptions {
             allow_ieee_change: o.allow_ieee_change,
             nwk_margin: o.nwk_margin,
@@ -51,15 +52,17 @@ impl ZrhpAdmin {
             .hub
             .backup_restore_in(&blob.0, opts, session, network)
             .map_err(coord_error)?;
-        Ok(RestoreReport {
+        let report = RestoreReport {
             nwk_fc_start: r.nwk_fc_start,
             aps_fc_start: r.aps_fc_start,
             link_keys_on_ncp: r.link_keys_on_ncp,
             link_keys_host_backed: r.link_keys_host_backed,
             children: r.children,
             notes: r.notes,
+            keys_left: r.keys_left,
             made: None,
-        })
+        };
+        Ok((report, r.session))
     }
 
     fn form_session(&self, p: FormParams, session: Option<u32>) -> Result<NetworkParams, CoordError> {
@@ -490,7 +493,7 @@ impl NetworkAdmin for ZrhpAdmin {
         blob: RestoreBlob,
         o: RestoreOptions,
     ) -> Result<RestoreReport, CoordError> {
-        self.restore_session(blob, o, None, None)
+        self.restore_session(blob, o, None, None).map(|(r, _)| r)
     }
 
     /// The NCP's network is read first and compared with `expect` (the
@@ -508,9 +511,40 @@ impl NetworkAdmin for ZrhpAdmin {
             return Err(hub_coord::network_changed());
         }
         expect.check(hub_coord::Expected::of(&status::status(&self.hub, &self.facts)))?;
-        let mut r = self.restore_session(blob, o, Some(generation), Some(expect.revision))?;
+        let (mut r, generation) = self.restore_session(blob, o, Some(generation), Some(expect.revision))?;
         r.made = Some(hub_coord::Made::of(generation, &status::status(&self.hub, &self.facts)));
         Ok(r)
+    }
+
+    fn link_keys(&self, generation: u32) -> Result<LinkKeyTable, CoordError> {
+        self.hub.link_keys_in(generation).map_err(coord_error)
+    }
+
+    fn link_key_batch(&self) -> usize {
+        self.hub.link_key_batch()
+    }
+
+    fn write_link_keys(
+        &self,
+        generation: u32,
+        keys: &[LeftKey],
+    ) -> Result<Vec<Result<(), CoordError>>, CoordError> {
+        let r = self
+            .hub
+            .write_link_keys_in(generation, keys)
+            .map_err(coord_error)?;
+        // Its flash failed: all of them again later. Those it has by then
+        // cost it nothing.
+        if r.contains(&Status::StorageError) {
+            return Err(coord_error(Error::Status(Status::StorageError)));
+        }
+        Ok(r.into_iter()
+            .map(|s| match s {
+                // The device got a newer key there since the backup.
+                Status::Success | Status::Conflict => Ok(()),
+                s => Err(coord_error(Error::Status(s))),
+            })
+            .collect())
     }
 
     /// `SEC_SET_INSTALL_KEY` (an NCP with capability bit 27,

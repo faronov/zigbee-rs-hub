@@ -27,7 +27,7 @@ use zigbee_zrhp::msg::network::{
 };
 use zigbee_zrhp::msg::security::{EvtFcCheckpoint, SecGetFrameCountersRsp, SecGetNetworkKeyRsp};
 use zigbee_zrhp::msg::system::{Capacity, EvtFatal, EvtNcpReady, SysGetInfoRsp, SysGetStatusRsp, SysNegotiateReq, SysNegotiateRsp, SysSetUart, capacity, caps};
-use zigbee_zrhp::msg::tables::{TableKey, TblInvalidate, TblRead, TblReadEntry, TblReadRsp, TblSyncRsp};
+use zigbee_zrhp::msg::tables::{PushResult, TableKey, TblInvalidate, TblPush, TblPushRsp, TblRead, TblReadEntry, TblReadRsp, TblStatsRsp, TblSyncRsp};
 use zigbee_zrhp::msg::{Batch, Kind, RawMessage, ids};
 use zigbee_zrhp::queue::EndpointQueues;
 use zigbee_zrhp::records::{ChildInfo, DeviceRecord, LinkBlock, Record, device_flags};
@@ -179,6 +179,13 @@ pub struct SimState {
     /// `stuck` after this many more requests (`None`: never): a cut in the
     /// middle of a job.
     pub stuck_after: Option<u32>,
+    /// The link resets after this command is done and before its answer goes
+    /// out, once: an NCP that did not serve its link while it worked. With
+    /// `true` its retry cache has the answer (not that of a restore's commit
+    /// up to 0.1.13).
+    pub lose_answer: Option<(u16, bool)>,
+    /// A restore leaves the frame counter limits as they are.
+    pub restore_keeps_counter: bool,
     /// Retry-cache hits served.
     pub retries_served: u32,
     /// Payloads of every `APS_DATA_REQUEST`.
@@ -219,6 +226,30 @@ pub struct SimState {
     pub remotes: Vec<SimRemote>,
     /// Device link keys exported with `DEVICE` records: `(ieee, key)`.
     pub link_keys: Vec<([u8; 8], [u8; 16])>,
+    /// Those of [`link_keys`](Self::link_keys) given by the host with
+    /// `TBL_PUSH`, whatever they were (NCP 0.1.13).
+    pub host_keys: Vec<[u8; 8]>,
+    /// Link keys a restore stages; the rest is "host-backed" and not in the
+    /// table (NCP 0.1.13: 64).
+    pub staged_keys: usize,
+    /// Capacity of the `DEVICE` table (256, 128 on the CC2652P7).
+    pub table_capacity: usize,
+    /// `TBL_PUSH` keeps a key's origin, stores those of a request with one
+    /// write and leaves known devices as they are (capability bit 28).
+    pub key_batches: bool,
+    /// Journal writes of `TBL_PUSH` that fail next (with
+    /// [`Self::key_batches`]).
+    pub failing_key_stores: u32,
+    /// This device gets another key (`EE`...) from the trust center right
+    /// before its key is pushed.
+    pub rekeyed: Option<[u8; 8]>,
+    /// Writes of the `DEVICE` table's journal by `TBL_PUSH`.
+    pub key_stores: u32,
+    /// Devices whose key `TBL_PUSH` never takes (answered as the NCP
+    /// answers any failure: no space).
+    pub refused_keys: Vec<[u8; 8]>,
+    /// `TBL_PUSH`es taken before the NCP refuses them.
+    pub pushes_left: Option<u32>,
     /// Running export `(txn, stream, offset)`.
     pub export: Option<(u16, Vec<u8>, usize)>,
     /// Running restore `(txn, nwk_margin, aps_margin, stream)`.
@@ -529,6 +560,8 @@ impl SimNcp {
             release_held: 0,
             stuck: false,
             stuck_after: None,
+            lose_answer: None,
+            restore_keeps_counter: false,
             retries_served: 0,
             aps: Vec::new(),
             log: Vec::new(),
@@ -547,6 +580,15 @@ impl SimNcp {
             counters: vec![(0x0101, 120), (0x0103, 2), (0x0111, 118), (0x0113, 1), (0x0701, 3), (0x0702, 0), (0x0703, 0)],
             remotes: Vec::new(),
             link_keys: Vec::new(),
+            host_keys: Vec::new(),
+            staged_keys: 64,
+            table_capacity: 256,
+            key_batches: false,
+            failing_key_stores: 0,
+            rekeyed: None,
+            key_stores: 0,
+            refused_keys: Vec::new(),
+            pushes_left: None,
             export: None,
             restore: None,
             restored: None,
@@ -1066,7 +1108,14 @@ impl SimNcp {
                                 }
                                 let (rsp, actions) = self.handle(&m);
                                 let ep = zigbee_zrhp::msg::home_endpoint(id).unwrap_or(Endpoint::System);
-                                let _ = q.queue(ep).raw(Kind::Response, id, tid, &rsp);
+                                if let Some((_, cached)) = self.with(|s| s.lose_answer.take_if(|c| c.0 == id)) {
+                                    link.reopen(now(), cookie, ResetReason::PeerTimeout);
+                                    if !cached {
+                                        continue;
+                                    }
+                                } else {
+                                    let _ = q.queue(ep).raw(Kind::Response, id, tid, &rsp);
+                                }
                                 cache.push_back((tid, id, rsp));
                                 if cache.len() > 64 {
                                     cache.pop_front();
@@ -1145,7 +1194,8 @@ impl SimNcp {
                         | if s.unsupported.contains(&ids::NWK_SET_TX_POWER) { 0 } else { caps::TX_POWER }
                         | if s.child_polls { caps::CHILD_POLL_EVENTS } else { 0 }
                         | if s.route_records { crate::driver::NCP_ROUTE_RECORD_EVENTS } else { 0 }
-                        | if s.install_codes { crate::install_key::INSTALL_KEYS } else { 0 },
+                        | if s.install_codes { crate::install_key::INSTALL_KEYS } else { 0 }
+                        | if s.key_batches { crate::linkkeys::LINK_KEY_BATCH } else { 0 },
                     capacities: List::new(&capacities),
                     fw: Bytes8(fw.as_bytes()),
                     build_id: [0x51; 8],
@@ -1316,6 +1366,8 @@ impl SimNcp {
                 s.drop_install_keys();
                 // The network's tables go with it.
                 s.table_devices.clear();
+                s.link_keys.clear();
+                s.host_keys.clear();
                 if let Some(c) = &mut s.children {
                     c.clear();
                 }
@@ -1411,17 +1463,27 @@ impl SimNcp {
             }
             ids::BKP_RESTORE_PUT => {
                 let txn = u16::from_le_bytes([m.payload[0], m.payload[1]]);
+                let staged = s.staged_keys;
                 match s.restore.as_mut().filter(|r| r.0 == txn) {
                     None => status(Status::NotFound),
                     Some(r) => {
                         let before = RawRecords::new(&r.3).count();
                         r.3.extend_from_slice(&m.payload[2..]);
+                        let mut keys = 0;
                         let notes: Vec<RestoreNote> = RawRecords::new(&r.3)
                             .flatten()
                             .enumerate()
-                            .skip(before)
-                            .filter(|(_, (t, _))| *t == zigbee_zrhp::records::record_type::GP_PROXY)
-                            .map(|(i, _)| RestoreNote { index: i as u16, note: 3 })
+                            .filter_map(|(i, (t, tlv))| {
+                                keys += usize::from(record_key(tlv).is_some());
+                                let note = if t == zigbee_zrhp::records::record_type::GP_PROXY {
+                                    3
+                                } else if record_key(tlv).is_some() && keys > staged {
+                                    1
+                                } else {
+                                    return None;
+                                };
+                                (i >= before).then_some(RestoreNote { index: i as u16, note })
+                            })
                             .collect();
                         let accepted = RawRecords::new(&r.3).count() as u16;
                         ok(encode!(BkpRestorePutRsp { accepted, notes: List::new(&notes) }))
@@ -1436,8 +1498,10 @@ impl SimNcp {
                         let mut nwk_fc = 0u32;
                         let mut aps_fc = 0u32;
                         let mut children = 0u16;
-                        let mut keys = 0u16;
+                        let (mut keys, mut host_backed) = (0u16, 0u16);
                         s.table_devices.clear();
+                        s.link_keys.clear();
+                        s.host_keys.clear();
                         // The restored rx-off children are the NCP's sleepy
                         // children: it serves their polls.
                         s.sleepy.clear();
@@ -1464,8 +1528,13 @@ impl SimNcp {
                                 Ok(Record::Device(d)) => {
                                     children += u16::from(d.child.is_some());
                                     if let Some(l) = d.link {
-                                        keys += 1;
                                         aps_fc = aps_fc.max(l.tx_counter);
+                                        if usize::from(keys) == s.staged_keys {
+                                            host_backed += 1;
+                                            continue;
+                                        }
+                                        keys += 1;
+                                        s.link_keys.push((d.ieee.0, l.key));
                                     }
                                     s.table_devices.push((d.ieee.0, d.nwk, d.child.as_ref().map(|c| c.capability)));
                                     if let Some(c) = d.child.as_ref().filter(|_| d.nwk != 0xFFFF) {
@@ -1480,8 +1549,10 @@ impl SimNcp {
                                 _ => {}
                             }
                         }
-                        s.nwk_limit = s.nwk_limit.max(nwk_fc.saturating_add(nwk_margin));
-                        s.aps_limit = s.aps_limit.max(aps_fc.saturating_add(aps_margin));
+                        if !s.restore_keeps_counter {
+                            s.nwk_limit = s.nwk_limit.max(nwk_fc.saturating_add(nwk_margin));
+                            s.aps_limit = s.aps_limit.max(aps_fc.saturating_add(aps_margin));
+                        }
                         s.network_state = 2;
                         s.restored = Some(stream);
                         s.drop_install_keys();
@@ -1489,7 +1560,7 @@ impl SimNcp {
                             nwk_fc_start: s.nwk_limit,
                             aps_fc_start: s.aps_limit,
                             link_keys_on_ncp: keys,
-                            link_keys_host_backed: 0,
+                            link_keys_host_backed: host_backed,
                             children,
                         }))
                     }
@@ -1612,6 +1683,66 @@ impl SimNcp {
                     .collect();
                 ok(encode!(SysGetConfigRsp { items: List::new(&items) }))
             }
+            ids::TBL_STATS => ok(encode!(TblStatsRsp {
+                capacity: s.table_capacity as u16,
+                used: s.table_devices.len() as u16,
+                dirty: 0,
+                pinned: 0,
+                hits: 0,
+                misses: 0,
+                evictions: 0,
+                lookup_timeouts: 0,
+            })),
+            // As the zigbee-rs NCP: the key of a device replaces the one the
+            // table has, and is the host's.
+            ids::TBL_PUSH if s.pushes_left == Some(0) => status(Status::Failure),
+            ids::TBL_PUSH => {
+                s.log.push((m.header.msg_id, m.payload.to_vec()));
+                s.pushes_left = s.pushes_left.map(|n| n - 1);
+                let r: TblPush = m.decode().unwrap();
+                let mut results = Vec::new();
+                let fails = s.key_batches && s.failing_key_stores > 0;
+                s.failing_key_stores -= u32::from(fails);
+                let stores = s.link_keys.len();
+                for record in r.records.iter() {
+                    let Record::Device(DeviceRecord { ieee, link: Some(l), .. }) = record else {
+                        results.push(PushResult { status: Status::InvalidParameter, rev: 0 });
+                        continue;
+                    };
+                    if s.rekeyed.take_if(|d| *d == ieee.0).is_some() {
+                        s.table_devices.push((ieee.0, 0x5678, None));
+                        s.link_keys.push((ieee.0, [0xEE; 16]));
+                    }
+                    let known = s.table_devices.iter().any(|d| d.0 == ieee.0);
+                    if s.key_batches
+                        && let Some(k) = s.link_keys.iter().find(|k| k.0 == ieee.0)
+                    {
+                        let same = k.1 == l.key;
+                        results.push(PushResult { status: if same { Status::Success } else { Status::Conflict }, rev: 0 });
+                        continue;
+                    }
+                    if s.refused_keys.contains(&ieee.0) || !known && s.table_devices.len() >= s.table_capacity {
+                        results.push(PushResult { status: Status::NoSpace, rev: 0 });
+                        continue;
+                    }
+                    if fails {
+                        results.push(PushResult { status: Status::StorageError, rev: 0 });
+                        continue;
+                    }
+                    if !known {
+                        s.table_devices.push((ieee.0, 0xFFFF, None));
+                    }
+                    s.link_keys.retain(|k| k.0 != ieee.0);
+                    s.link_keys.push((ieee.0, l.key));
+                    if !s.key_batches {
+                        s.host_keys.push(ieee.0);
+                        s.key_stores += 1;
+                    }
+                    results.push(PushResult { status: Status::Success, rev: 0 });
+                }
+                s.key_stores += u32::from(s.key_batches && s.link_keys.len() != stores);
+                ok(encode!(TblPushRsp { results: List::new(&results) }))
+            }
             // Pages of two, to exercise the cursors.
             ids::TBL_READ => {
                 let r: TblRead = m.decode().unwrap();
@@ -1621,16 +1752,21 @@ impl SimNcp {
                     .iter()
                     .skip(start)
                     .take(2)
-                    .map(|&(ieee, nwk, cap)| TblReadEntry {
-                        rev: 1,
-                        state: 0,
-                        record: Record::Device(DeviceRecord {
-                            ieee: Ieee(ieee),
-                            nwk,
-                            flags: device_flags::NWK_VALID | if cap.is_some() { device_flags::IS_CHILD } else { 0 },
-                            child: cap.map(|capability| ChildInfo { capability, timeout_exp: 8 }),
-                            link: None,
-                        }),
+                    .map(|&(ieee, nwk, cap)| {
+                        let link = link_block(&s, ieee);
+                        TblReadEntry {
+                            rev: 1,
+                            state: 0,
+                            record: Record::Device(DeviceRecord {
+                                ieee: Ieee(ieee),
+                                nwk,
+                                flags: if nwk == 0xFFFF { 0 } else { device_flags::NWK_VALID }
+                                    | if cap.is_some() { device_flags::IS_CHILD } else { 0 }
+                                    | if link.is_some() { device_flags::LINK } else { 0 },
+                                child: cap.map(|capability| ChildInfo { capability, timeout_exp: 8 }),
+                                link,
+                            }),
+                        }
                     })
                     .collect();
                 let end = start + entries.len();
@@ -1871,6 +2007,22 @@ impl crate::transport::PortTx for GatedTx {
     }
 }
 
+/// The link key of a `DEVICE` record.
+fn record_key(tlv: &[u8]) -> Option<LinkBlock> {
+    match zigbee_zrhp::codec::Reader::new(tlv).read::<Record>() {
+        Ok(Record::Device(d)) => d.link,
+        _ => None,
+    }
+}
+
+/// The link key the simulated trust center has of `ieee`.
+fn link_block(s: &SimState, ieee: [u8; 8]) -> Option<LinkBlock> {
+    let (_, key) = s.link_keys.iter().find(|(i, _)| *i == ieee)?;
+    let host = s.host_keys.contains(&ieee);
+    let (attrs, origin) = if host { (0, 3) } else { (2, 2) };
+    Some(LinkBlock { key: *key, key_seq: 0, attrs, origin, tx_counter: s.aps_limit, rx_floor: 0 })
+}
+
 /// The export stream of the simulated network (spec 9.5 order).
 fn export_stream(s: &SimState, keys: bool) -> Vec<u8> {
     let ieee = Ieee([0x5A, 0x51, 0, 0, 0, 0, 0x01, 0x02]);
@@ -1892,18 +2044,11 @@ fn export_stream(s: &SimState, keys: bool) -> Vec<u8> {
         records.push(Record::TcLinkKey(TcLinkKeyRecord { key: *b"ZigBeeAlliance09", tc_ieee: ieee, tx_counter: s.aps_limit, flags: 0 }));
     }
     for &(ieee, nwk, cap) in &s.table_devices {
-        let link = s.link_keys.iter().find(|(i, _)| *i == ieee).filter(|_| keys).map(|(_, key)| LinkBlock {
-            key: *key,
-            key_seq: 0,
-            attrs: 2,
-            origin: 2,
-            tx_counter: s.aps_limit,
-            rx_floor: 0,
-        });
+        let link = link_block(s, ieee).filter(|_| keys);
         records.push(Record::Device(DeviceRecord {
             ieee: Ieee(ieee),
             nwk,
-            flags: device_flags::NWK_VALID
+            flags: if nwk == 0xFFFF { 0 } else { device_flags::NWK_VALID }
                 | if cap.is_some() { device_flags::IS_CHILD | device_flags::CHILD_INFO } else { 0 }
                 | if link.is_some() { device_flags::LINK } else { 0 },
             child: cap.map(|capability| ChildInfo { capability, timeout_exp: 8 }),

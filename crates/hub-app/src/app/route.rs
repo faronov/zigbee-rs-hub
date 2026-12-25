@@ -388,6 +388,12 @@ impl Runner {
     /// other requests.
     fn hook_request(&mut self, head: &Head) -> Option<String> {
         let ty = head.ty.as_str();
+        // An update restarts the radio: not in the middle of the keys.
+        if matches!(ty, "ncp/update/start" | "ncp/update/online" | "ncp/backend/set")
+            && let Some(e) = crate::admin::linkkeys::busy(&self.admin.link_keys)
+        {
+            return Some(result(head.id, Err(e)));
+        }
         let Some(h) = self.hooks.iter_mut().find(|h| ty.starts_with(h.prefix())) else {
             return optional_missing(head);
         };

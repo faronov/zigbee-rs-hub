@@ -261,6 +261,7 @@ impl Runner {
         self.radio_tick();
         self.admin.clock_tick(&mut self.engine.cfg, now);
         self.admin.import_tick();
+        self.link_keys_tick(&st, ready && verified);
         // Background maintenance jobs report progress once a second.
         for ev in self.admin.progress_events() {
             self.engine.network_event(ev);

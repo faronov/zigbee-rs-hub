@@ -346,6 +346,8 @@ impl Stage {
             "aps_margin": aps_margin,
             "devices": r.devices.len(),
             "link_keys": self.link_keys,
+            // More than the radio takes: those devices lose theirs.
+            "link_keys_max": st.caps.as_ref().and_then(|c| c.tables.link_keys),
             "hashed_tclk": self.facts.hashed_tclk,
             "stack": self.facts.stacks,
             "created": self.facts.created,
@@ -854,6 +856,7 @@ impl Admin {
                 ),
             ));
         }
+        let link_keys = self.link_keys.clone();
         let hold = self.import_hold.clone();
         if hold.swap(true, Ordering::SeqCst) {
             return fail(ApiError::new("busy", "an import is being applied"));
@@ -951,7 +954,11 @@ impl Admin {
                     })
                 });
                 match replaced {
-                    Ok(r) => report = Some(r),
+                    Ok(r) => {
+                        super::linkkeys::begin(&link_keys, &*net, &*records, ext_pan_id, r.keys_left.clone(), &super::backup::known_routers(&host.known));
+                        out(JobOut::LinkKeys);
+                        report = Some(r);
+                    }
                     Err(e) => return failed_with_backup(id, e, previous.as_ref()),
                 }
                 if let Err(e) = super::restoring::finish(&*net, &*records, ext_pan_id) {
@@ -1011,6 +1018,7 @@ impl Admin {
                 n["aps_fc_start"] = r.aps_fc_start.into();
                 n["link_keys_on_ncp"] = r.link_keys_on_ncp.into();
                 n["link_keys_host_backed"] = r.link_keys_host_backed.into();
+                n["link_keys"] = link_keys.lock().unwrap().json().unwrap_or(J::Null);
                 n["children"] = r.children.into();
                 n["notes"] = r.notes.iter().map(|(i, n)| json!({"index": i, "note": super::note_name(*n)})).collect();
             }

@@ -148,10 +148,16 @@ Unique link keys per backend:
   hashed root, so every device's derived key is the same as before.
   Devices whose key did not fit keep working on network security; their
   APS-encrypted exchanges with the trust center (key updates, a trust
-  center rejoin) need a new pairing.
+  center rejoin) need a new pairing. The hub keeps their keys in its
+  backups: a restore onto a radio with more room brings them back.
 - **ZRHP** (zigbee-rs NCP): the keys go into the restore stream (`DEVICE`
-  link blocks): the NCP caches them or keeps them host-backed
-  (`link_keys_on_ncp`, `link_keys_host_backed`). The EZSP hashed root is
+  link blocks). An NCP up to 0.1.13 takes 64 with it
+  (`link_keys_on_ncp`, `link_keys_host_backed`); the hub writes the others
+  after the restore, one a second: about four minutes for 256 devices. The
+  network works meanwhile; backups, another restore, a channel change and a
+  radio update wait. The NCP holds the keys of 256 devices (128 on the
+  CC2652P7). The page names the devices beyond that, before the restore as
+  a number: pair them again. The EZSP hashed root is
   stored; deriving keys from it waits for gate H5 of the host protocol
   (ZRHP 9.6), so devices that hold hashed keys of an EmberZNet source
   lose APS-level security with the trust center until then.

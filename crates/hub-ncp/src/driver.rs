@@ -316,6 +316,8 @@ pub struct Outcome {
     pub reply: Message,
     /// The completion event ([`CallOpts::confirm`]).
     pub confirm: Option<Message>,
+    /// The session generation it was answered in ([`Client::generation`]).
+    pub session: u32,
 }
 
 /// Completion event of a two-phase command (spec 6.2): `event_id`
@@ -362,6 +364,12 @@ pub struct CallOpts {
     /// another one fails the call with [`Error::SessionChanged`] before it
     /// is sent.
     pub session: Option<u32>,
+    /// Once sent, not lost with its session when the next one is with the
+    /// same NCP instance: it is sent again there (`RETRY`), whatever
+    /// [`Self::session`] and [`Self::network`] say. For a command of a
+    /// transaction the NCP holds in RAM and runs once, which can stop it
+    /// longer than the link waits.
+    pub resync: bool,
     /// Send only while the network revision is this one
     /// ([`Client::network_revision`]), compared when the driver takes the
     /// call for the wire: another one fails it with
@@ -376,6 +384,7 @@ impl Default for CallOpts {
             during_resume: false,
             confirm: None,
             session: None,
+            resync: false,
             network: None,
         }
     }
@@ -1779,7 +1788,7 @@ impl<T: PortTx> Driver<T> {
         let doubtful: Vec<u16> = self
             .pending
             .iter()
-            .filter(|(_, p)| p.in_doubt)
+            .filter(|(_, p)| p.in_doubt || (p.retry && !same))
             .map(|(t, _)| *t)
             .collect();
         for tid in doubtful {
@@ -1877,6 +1886,7 @@ impl<T: PortTx> Driver<T> {
             reply.send(Ok(Outcome {
                 reply: m,
                 confirm: None,
+                session: self.shared.generation.load(Ordering::SeqCst),
             }));
         }
     }
@@ -1895,6 +1905,7 @@ impl<T: PortTx> Driver<T> {
                 reply.send(Ok(Outcome {
                     reply: msg,
                     confirm: Some(m.clone()),
+                    session: self.shared.generation.load(Ordering::SeqCst),
                 }));
             }
         }
@@ -2182,7 +2193,8 @@ impl<T: PortTx> Driver<T> {
                 self.held.push(tid);
                 continue;
             }
-            if p.opts.session.is_some_and(|g| self.shared.generation.load(Ordering::SeqCst) != g) {
+            let resend = p.opts.resync && p.retry;
+            if !resend && p.opts.session.is_some_and(|g| self.shared.generation.load(Ordering::SeqCst) != g) {
                 // Sent in an earlier session (held for its resend after a
                 // resync, or still in doubt): the NCP may have done it, so
                 // its outcome is unknown; only a request never sent was
@@ -2194,7 +2206,7 @@ impl<T: PortTx> Driver<T> {
             match encode_message(Kind::Request, p.retry, p.msg_id, tid, &p.payload) {
                 Ok(bytes) => {
                     let ep = p.endpoint;
-                    let network = p.opts.network;
+                    let network = p.opts.network.filter(|_| !resend);
                     self.out.push(
                         ep,
                         Outgoing {

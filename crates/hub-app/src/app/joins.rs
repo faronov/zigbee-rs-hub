@@ -71,6 +71,7 @@ impl Runner {
             self.removed.ask_again(ieee, now);
             let id = hub_devices::hub::zigbee_id(ieee);
             self.device_gone(&id, now);
+            self.admin.link_keys.lock().unwrap().gone(&*self.records, ieee);
             // It had left before, its new record not written yet.
             self.registry.forget_departed(&*self.records, &id);
             // Created again, it is no longer the import's.
@@ -105,6 +106,33 @@ impl Runner {
         if self.registry.release(&id) {
             info!("app: {id} paired again: its stored record, not loaded, is replaced");
         }
+    }
+
+    /// The keys a restore left go to the radio once it runs the hub's
+    /// network.
+    pub(super) fn link_keys_tick(&mut self, st: &hub_coord::CoordStatus, usable: bool) {
+        let own = usable && st.network_state == NetState::Up && self.records.registry() == hub_coord::RegistryState::Owned;
+        let network = st.network.as_ref().filter(|_| own).map(|n| n.ext_pan_id);
+        let out = self.job_out();
+        self.admin.link_keys_tick(&self.net, &self.records, network, out);
+    }
+
+    /// Writing them began or ended: told to every client, the devices
+    /// whose key the radio has no room for with their names.
+    pub(super) fn link_keys_changed(&mut self) {
+        let mut keys = self.admin.link_keys.lock().unwrap();
+        let names = keys
+            .lost()
+            .into_iter()
+            .filter_map(|i| {
+                let d = self.engine.device(&hub_devices::hub::zigbee_id(u64::from_le_bytes(i)))?;
+                Some((i, d.user_name.clone().or_else(|| d.model())?))
+            })
+            .collect();
+        keys.name(names);
+        let now = keys.json();
+        drop(keys);
+        self.engine.network_event(hub_devices::json!({"topic": "link_keys", "link_keys": now}));
     }
 
     /// A removed device heard again (`via` a rejoin, an announcement, a

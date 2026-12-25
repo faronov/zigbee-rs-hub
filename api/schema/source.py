@@ -84,6 +84,17 @@ DEVICE_ID = desc(S, "Device ID: `zb:<IEEE, 16 hex digits>`, `gp:<GPD source ID, 
 UID = desc(S, "Entity uid: `<device ID>:<endpoint>:<key>`")
 TS = desc(N, "Unix time, seconds (fractional)")
 
+LINK_KEYS = obj(
+    {
+        "state": desc(enum("writing", "waiting", "incomplete"), "`writing`: the job runs; `waiting`: tried again later; `incomplete`: nothing more to write"),
+        "written": desc(U, "Keys on the radio"),
+        "total": desc(U, "Keys the restore left"),
+        "lost": desc(U, "Devices whose key the radio has no room for: pair them again"),
+        "lost_devices": desc(arr(obj({"id": DEVICE_ID, "name": S}, ("id",))), "The first 50 of them"),
+    },
+    ("state", "written", "total", "lost", "lost_devices"),
+)
+
 # Shared definitions (`$defs`), referenced as ref(name); `topic` (the
 # subscription topics) is generated from the inventory.
 DEFS: dict[str, Any] = {
@@ -275,6 +286,10 @@ DEFS: dict[str, Any] = {
                     obj({"kind": enum("restore", "import", "unknown"), "ext_pan_id": S, "attempts": U, "since": U}, ("kind", "ext_pan_id", "attempts", "since")),
                     "API 1.17: a restore or an import changed the radio and did not end well: the radio's network may be incomplete; "
                     "a retry restores the radio again, its frame counters above the interrupted attempt's. Absent otherwise",
+                ),
+                "link_keys": desc(
+                    LINK_KEYS,
+                    "API 1.19: link keys of a restored backup the radio does not have (yet); absent when it has them all",
                 ),
                 "fault": desc(
                     obj(
@@ -1130,6 +1145,11 @@ EVENTS: dict[str, dict[str, Any]] = {
     "permit_join": {"on": "network", "schema": obj({"remaining_s": U}, ("remaining_s",)), "summary": "Joining opened or closed"},
     "network_state": {"on": "network", "schema": obj({"state": S}, ("state",)), "summary": "The network went up or down"},
     "hub_updated": {"on": "network", "schema": O, "summary": "`hub/info` fields that changed (API 1.4)"},
+    "link_keys": {
+        "on": "network",
+        "schema": obj({"link_keys": opt(LINK_KEYS)}, ("link_keys",)),
+        "summary": "Writing the link keys a restore left began or ended (API 1.19); null: the radio has every key",
+    },
     "job_progress": {"on": "network", "schema": obj({"job": U, "kind": S, "progress": N}, ("job", "kind")), "summary": "A job's progress"},
     "job_done": {"on": "network", "schema": obj({"job": U, "kind": S}, ("job", "kind")), "summary": "A job ended"},
     "job_failed": {"on": "network", "schema": obj({"job": U, "kind": S, "error": ref("error")}, ("job", "kind")), "summary": "A job failed"},

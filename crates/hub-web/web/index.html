@@ -411,6 +411,7 @@ function onEvent(e){
  case"health":uiDo("health",()=>hhEv(e));break;
  case"store_refused":toast(((devs[e.device]||{}).name||e.device)+": storage full, the device is not saved");break;
  case"store":stBan(e);if(e.state=="full")toast("Storage full: new devices and settings are not saved");break;
+ case"link_keys":net.link_keys=e.link_keys;renderNet();break;
  case"network_state":case"network_updated":call("network/info").then(setNet).catch(()=>{});break;
  case"job_progress":if(KINDS.includes(e.kind)){if(JOB[e.kind]!=e.job){JOB[e.kind]=e.job;jobUi()}jobProg(e)}break;
  case"job_done":case"job_failed":jobEnd(e);break;
@@ -432,10 +433,13 @@ function setNet(n){net=n||{};if(net.time)skew=net.time-Date.now()/1000;if(net.pe
 const ncpFw=c=>c.fw&&c.fw+((p=>p?" · "+p:"")(c.protocol&&{zrhp:"ZRHP "+c.protocol,ezsp:"EZSP "+parseInt(c.protocol)}[c.backend]));
 // No Zigbee stack on the radio (network/info fault, API 1.15), or no network yet.
 $("#nnb").onclick=e=>confirm("Create a Zigbee network?")&&busy(e.target,act("network/form",esBest?{channel:esBest}:{}).then(()=>call("network/info").then(setNet))).catch(()=>{});
+// Restored link keys the radio lacks (network/info link_keys); before a restore, more than it holds.
+const lkTxt=k=>k&&[k.state!="incomplete"&&k.written+" of "+k.total+" written, the others follow",k.lost&&"no room on the radio for "+k.lost+" devices, pair them again: "+k.lost_devices.map(d=>(devs[d.id]||d).name||d.id).join(", ")+(k.lost>50?", …":"")].filter(Boolean).join("; "),
+ lkOver=(n,m)=>n>m?" The radio holds the link keys of "+m+" devices, not of "+n+": the others must be paired again.":"";
 function renderNet(){
  const n=net,c=n.ncp||{},f=n.fault,nn=!f&&n.ownership=="no_network"&&n.session=="ready";
  $("#nnw").classList.toggle("hide",!f&&!nn);$("#nnt").textContent=f?f.message+" ("+f.hint+")":"No Zigbee network yet";$("#nnb").classList.toggle("hide",!nn);
- kv($("#net"),[["State",n.state+(n.ownership&&n.ownership!="owned"?" ("+n.ownership+")":"")],["PAN ID",n.pan_id!=null&&hex(n.pan_id,4)],["Coordinator",hub.coordinator_ieee],["Channel",n.channel],["Extended PAN ID",n.ext_pan_id],
+ kv($("#net"),[["State",n.state+(n.ownership&&n.ownership!="owned"?" ("+n.ownership+")":"")],["PAN ID",n.pan_id!=null&&hex(n.pan_id,4)],["Coordinator",hub.coordinator_ieee],["Channel",n.channel],["Extended PAN ID",n.ext_pan_id],["Link keys",lkTxt(n.link_keys)],
   ["NCP firmware",ncpFw(c)],["NCP IEEE",c.ieee],["NCP board",c.board],["NCP link",c.baud&&c.baud+" baud"+(c.flow_control?", RTS/CTS":"")],
   ["Hub API",hub.api_version&&hub.api_version+" · "+Object.keys(devs).length+" devices, "+Object.values(ents).filter(x=>!x.orphaned).length+" entities"]]);
 }
@@ -858,10 +862,10 @@ async function upload(b,q){
  let r=await call("network/restore",{backup:b,...q,more:m.length>0});while(m.length)r=await call("network/restore",{...m.shift(),more:m.length>0});return r}
 $("#rsf").onchange=async e=>{
  const f=e.target.files[0];e.target.value="";if(!f)return;const t=await f.text();let b;try{b=JSON.parse(t)}catch{return toast("Not a JSON file")}
- if(!confirm("Restore network PAN "+b.pan_id+", channel "+b.channel+" with "+(b.devices||[]).length+" devices onto this hub's radio? Never run the old coordinator at the same time."+gpNot(b)))return;
+ if(!confirm("Restore network PAN "+b.pan_id+", channel "+b.channel+" with "+(b.devices||[]).length+" devices onto this hub's radio? Never run the old coordinator at the same time."+lkOver((b.devices||[]).filter(d=>d.link_key).length,(net.capacity||{}).link_keys)+gpNot(b)))return;
  $("#bks").textContent="restoring…";
  try{const u=q=>upload(b,q).catch(err=>{const m=err.message,k=["force","confirm","confirm_ieee_write_once"].find(k=>!q[k]&&m.includes("set "+k+" "));if(k&&confirm(m+"\n\nGo on?"))return u({...q,[k]:!0});throw err});let r=await u({});
-  if(r){kept(r.previous_backup);$("#bks").textContent="Restored PAN "+hex(r.pan_id,4)+" on channel "+r.channel+": "+r.devices+" devices, "+r.children+" children, "+r.link_keys_on_ncp+" link keys"}}
+  if(r){kept(r.previous_backup);$("#bks").textContent="Restored PAN "+hex(r.pan_id,4)+" on channel "+r.channel+": "+r.devices+" devices, "+r.children+" children, "+r.link_keys_on_ncp+" link keys"+(r.link_keys?"; "+lkTxt(r.link_keys):"")}}
  catch(err){$("#bks").textContent="";toast("restore: "+err.message)}};
 $("#nrb").onclick=e=>{
  if($("#nconf").value!="RESET")return toast("Type RESET to confirm");

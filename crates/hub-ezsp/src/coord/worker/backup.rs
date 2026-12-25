@@ -5,7 +5,7 @@
 //! that carry one are never formatted into an error or a log line.
 
 use hub_coord::{
-    BackupChild, BackupDevice, BackupItem, BackupLinkKey, RestoreOptions, RestoreReport,
+    BackupChild, BackupDevice, BackupItem, BackupLinkKey, LeftKey, RestoreOptions, RestoreReport,
     restore_note,
 };
 
@@ -944,6 +944,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             if slot >= size {
                 report.notes.push((*i, restore_note::IGNORED));
+                report.keys_left.push(LeftKey {
+                    ieee: d.ieee,
+                    link: l,
+                });
                 continue;
             }
             match self.import_link_key(slot as u8, Eui64(d.ieee), l.key) {
@@ -955,6 +959,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 Err(e) => {
                     warn!("ezsp: link key of {} not restored: {e}", ieee_hex(&d.ieee));
                     report.notes.push((*i, restore_note::IGNORED));
+                    report.keys_left.push(LeftKey {
+                        ieee: d.ieee,
+                        link: l,
+                    });
                 }
             }
         }

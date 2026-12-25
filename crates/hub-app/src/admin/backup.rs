@@ -279,6 +279,10 @@ pub(crate) fn known_routers(known: &[Known]) -> hub_vecmap::VecSet<[u8; 8]> {
 pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, host: &HostRecords, source: &str, now_s: f64, id: u64) -> Result<Backup, ApiError> {
     let mut export = ocb::Export::default();
     net.backup_export(keys, &mut export).map_err(|e| ncp_error("backup export", e))?;
+    // What the radio did not take of the restored keys is in the backup too.
+    if keys && let Some(left) = linkkeys::read(kv) {
+        export.add_link_keys(left.ext_pan_id, &left.keys);
+    }
     let status = net.status();
     let ext_pan_id = status.as_ref().and_then(|s| s.network.as_ref()).map_or([0; 8], |n| n.ext_pan_id);
     let ncp = status.and_then(|s| s.ncp);
@@ -503,6 +507,7 @@ impl Admin {
         let boot_id = self.boot_id();
         let admitted = network_token(boot_id, st, Some(epoch), ctx.records.held_identity().as_deref());
         let host = (ctx.host)();
+        let link_keys = self.link_keys.clone();
         let source = self.source.clone();
         let now_s = ctx.now_s;
         // After an interrupted restore the counters start above those it
@@ -568,6 +573,8 @@ impl Admin {
                 Ok(r) => r,
                 Err(e) => return failed_with_backup(id, e, previous.as_ref()),
             };
+            linkkeys::begin(&link_keys, &*net, &*records, ext_pan_id, report.keys_left.clone(), &known_routers(&host.known));
+            out(JobOut::LinkKeys);
             // Verified by the backend and the hub's: no longer in progress.
             if let Err(e) = restoring::finish(&*net, &*records, ext_pan_id) {
                 return failed_with_backup(id, e, previous.as_ref());
@@ -609,6 +616,8 @@ impl Admin {
             w.key("coordinator_ieee").str(&be_hex(&restore.coordinator_ieee)).key("devices").num(restore.devices.len());
             w.key("nwk_fc_start").num(report.nwk_fc_start).key("aps_fc_start").num(report.aps_fc_start);
             w.key("link_keys_on_ncp").num(report.link_keys_on_ncp).key("link_keys_host_backed").num(report.link_keys_host_backed);
+            // Those the radio did not take: written after this answer.
+            w.key("link_keys").raw(&link_keys.lock().unwrap().json().unwrap_or(J::Null).to_string());
             w.key("children").num(report.children).key("notes").arr();
             for (i, n) in &report.notes {
                 w.obj().key("index").num(i).key("note").str(note(*n)).end_obj();

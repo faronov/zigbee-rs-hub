@@ -31,7 +31,7 @@
 
 use std::fmt::Write as _;
 
-use hub_coord::{BackupChild, BackupDevice, BackupItem, BackupLinkKey, BackupSink, CoordError, NetworkIdentity, RestoreEncoder};
+use hub_coord::{BackupChild, BackupDevice, BackupItem, BackupLinkKey, BackupSink, CoordError, LeftKey, NetworkIdentity, RestoreEncoder};
 use hub_devices::record::wire::{R, W};
 use hub_vecmap::VecSet;
 use serde_json::Value as J;
@@ -508,6 +508,30 @@ pub struct Export {
     seed: Option<BackupItem>,
     zstack_seed: Option<BackupItem>,
     devices: Vec<BackupDevice>,
+}
+
+impl Export {
+    /// The link keys a restore left ([`crate::admin::linkkeys`]) of the
+    /// exported network: those the NCP lacks are added, and one it has is
+    /// what the restored backup said it is (a zigbee-rs NCP up to 0.1.13
+    /// takes every key written to it as the host's). A device's newer key
+    /// stays.
+    pub fn add_link_keys(&mut self, ext_pan_id: [u8; 8], keys: &[LeftKey]) {
+        if !matches!(&self.network, Some(BackupItem::Network { ext_pan_id: e, .. }) if *e == ext_pan_id) {
+            return;
+        }
+        for k in keys {
+            match self.devices.iter_mut().find(|d| d.ieee == k.ieee) {
+                Some(BackupDevice { link: Some(l), .. }) => {
+                    if l.key == k.link.key {
+                        (l.origin, l.attrs) = (k.link.origin, k.link.attrs);
+                    }
+                }
+                Some(d) => d.link = Some(k.link),
+                None => self.devices.push(BackupDevice { ieee: k.ieee, nwk: None, is_child: false, child: None, link: Some(k.link) }),
+            }
+        }
+    }
 }
 
 impl BackupSink for Export {

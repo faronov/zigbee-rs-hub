@@ -59,6 +59,7 @@ mod import;
 pub use import::ESTIMATED;
 
 mod backup;
+pub mod linkkeys;
 mod ncp;
 pub(crate) mod restoring;
 mod nethealth;
@@ -183,6 +184,9 @@ pub enum JobOut {
     /// (`groups`, `gp_bindings` in `metadata.internal.zigbee_rs`) replace
     /// the hub's; the app answers whether they are stored.
     Groups { groups: Option<Vec<J>>, gp_bindings: Option<Vec<GpBindingRecord>>, done: std::sync::mpsc::Sender<bool> },
+    /// The link keys a restore left ([`linkkeys`]): writing them began or
+    /// ended.
+    LinkKeys,
     /// An import's devices and groups for the engine (`network/import`);
     /// the app answers on the batch's channel once they are stored.
     Import(Box<crate::migrate::Batch>),
@@ -269,6 +273,8 @@ pub struct Admin {
     /// Random per start of the application (`hub/system` `boot_id`): a
     /// client sees the hub restarted when it changes.
     boot_id: u32,
+    /// The link keys a restore left ([`linkkeys`]).
+    pub link_keys: linkkeys::Shared,
     /// The backend the app runs on.
     pub backend: Option<BackendKind>,
     /// The passive network map: the app thread feeds it, a map scan reads
@@ -439,6 +445,7 @@ impl Admin {
             developer: Arc::default(),
             import_stage: None,
             import_hold: Arc::default(),
+            link_keys: linkkeys::Shared::default(),
             backend: None,
             paths: Arc::new(Mutex::new(Paths::new(hub_core::resources::Resources::for_psram(1).passive_paths))),
             paths_reply_bytes: hub_core::resources::Resources::for_psram(1).paths_reply_bytes(),
@@ -535,7 +542,10 @@ impl Admin {
             #[cfg(feature = "remote-radio")]
             "hub/radio" => Ok(self.radio_info()),
             #[cfg(feature = "remote-radio")]
-            "hub/radio/set" => return self.radio_set(ctx, sid, id, v),
+            "hub/radio/set" => match linkkeys::busy(&self.link_keys) {
+                Some(e) => Err(e),
+                None => return self.radio_set(ctx, sid, id, v),
+            },
             #[cfg(not(feature = "remote-radio"))]
             "hub/radio" | "hub/radio/set" => Err(ApiError::new(
                 "unsupported",

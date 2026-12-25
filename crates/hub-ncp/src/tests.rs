@@ -264,6 +264,74 @@ fn restart_fails_in_doubt_requests_with_link_reset() {
     sim.stop();
 }
 
+/// Sent again after a resync and still not answered when the NCP restarts:
+/// it may have been done, so it is not sent a third time.
+#[test]
+fn a_resent_request_fails_with_link_reset_when_the_ncp_restarts() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    sim.with(|s| s.stall = Some(ids::SYS_ECHO));
+    let ticket = hub.client().start(ids::SYS_ECHO, b"lost".to_vec(), CallOpts::default()).unwrap();
+    let sent = |n: usize| {
+        let t = Instant::now();
+        while sim.state().requests.iter().filter(|(id, _)| *id == ids::SYS_ECHO).count() < n {
+            assert!(t.elapsed() < T);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    sent(1);
+    hub.client().reopen();
+    sent(2);
+    sim.with(|s| s.stall = None);
+    sim.reboot();
+    assert_eq!(ticket.wait().unwrap_err(), Error::LinkReset);
+    hub.shutdown();
+    sim.stop();
+}
+
+/// The NCP commits, but its link resets before the answer goes out: the
+/// restore bound to the session goes on in the next one of the same NCP,
+/// with the kept answer or with what the hub reads from the NCP. Without the
+/// restore's frame counter there the outcome stays unknown.
+#[test]
+fn a_restore_survives_a_link_reset_during_its_commit() {
+    let (hub, sim) = formed(17);
+    sim.with(|s| {
+        s.table_devices = vec![([0xA1; 8], 0x1111, Some(0x80)), ([0xB2; 8], 0x2222, None)];
+        s.link_keys = vec![([0xA1; 8], [0x42; 16]), ([0xB2; 8], [0x43; 16])];
+    });
+    let net = hub.store_state().network.unwrap();
+    let stream = hub.backup_export(true).unwrap();
+    hub.shutdown();
+    sim.stop();
+    for (cached, counter) in [(true, true), (false, true), (false, false)] {
+        let (hub, sim) = formed(20);
+        let (session, revision) = (hub.client().generation(), hub.network_revision());
+        sim.with(|s| {
+            s.lose_answer = Some((ids::BKP_RESTORE_COMMIT, cached));
+            s.staged_keys = 1;
+            s.restore_keeps_counter = !counter;
+        });
+        let r = hub.backup_restore_in(&stream, crate::lifecycle::RestoreOptions::default(), Some(session), Some(revision));
+        let st = sim.state();
+        let commits: Vec<bool> = st.requests.iter().filter(|(id, _)| *id == ids::BKP_RESTORE_COMMIT).map(|(_, retry)| *retry).collect();
+        assert_eq!((commits, st.retries_served), (vec![false, true], u32::from(cached)));
+        if counter {
+            let r = r.unwrap();
+            assert_ne!(r.session, session);
+            assert_eq!(r.session, hub.client().generation());
+            assert_eq!((r.children, r.link_keys_on_ncp, r.link_keys_host_backed, r.keys_left.len()), (1, 1, 1, 1), "cached {cached}");
+            assert!(r.nwk_fc_start > 10_000);
+            assert_eq!(hub.store_state().network.unwrap().pan_id, net.pan_id);
+            assert_eq!((hub.status().ownership, hub.status().last_error), (Ownership::Owned, None));
+        } else {
+            assert_eq!(r.unwrap_err(), Error::LinkReset);
+        }
+        hub.shutdown();
+        sim.stop();
+    }
+}
+
 #[test]
 fn aps_data_waits_for_the_confirm() {
     let (hub, sim) = start(Store::volatile());

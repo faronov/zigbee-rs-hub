@@ -116,8 +116,9 @@ pub const DEV_TOTAL_BUDGET: usize = 75 * 1024;
 /// [`TOTAL_BUDGET`] of the variants with the problem reports (feature
 /// `report`: the full images, 8 MB and up): the largest variant, 74 631 B,
 /// went to 77 466 B with their module `rep`, +2 835 B; 4 KiB more keeps
-/// about 1.4 KiB of headroom.
-pub const REPORT_TOTAL_BUDGET: usize = 77 * 1024;
+/// about 1.4 KiB of headroom (raised from 77 KiB, where the largest variant
+/// had under 400 B left, for the link keys a restore left: 78 892 B).
+pub const REPORT_TOTAL_BUDGET: usize = 78 * 1024;
 
 /// [`DEV_TOTAL_BUDGET`] with the problem reports: the largest devtools
 /// variant, 74 533 B, went to 77 381 B with their module.

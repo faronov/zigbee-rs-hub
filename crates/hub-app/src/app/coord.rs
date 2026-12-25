@@ -32,6 +32,9 @@ impl Runner {
                     return;
                 }
                 let announced = crate::paths::announced(&i);
+                if let Some(ieee) = announced {
+                    self.admin.link_keys.lock().unwrap().heard(ieee);
+                }
                 if let Some(ieee) = announced.filter(|_| self.joining_open(now)) {
                     self.paired_again(ieee);
                     self.mfr_joined(ieee, true, now);
@@ -59,6 +62,16 @@ impl Runner {
                 }
                 if paired {
                     self.paired_again(ieee);
+                }
+                // An association negotiates a new key; a rejoin keeps the
+                // one it had, also while joining is open.
+                {
+                    let mut keys = self.admin.link_keys.lock().unwrap();
+                    if matches!(kind, JoinKind::Association | JoinKind::Direct) {
+                        keys.gone(&*self.records, ieee);
+                    } else {
+                        keys.heard(ieee);
+                    }
                 }
                 // First: the device may read the coordinator's node
                 // descriptor at once.
@@ -100,12 +113,18 @@ impl Runner {
                 }
                 if !aged_out && self.left_for_good(ieee, nwk, rejoin, now) {
                     self.device_gone(&hub_devices::hub::zigbee_id(ieee), now);
+                    self.admin.link_keys.lock().unwrap().gone(&*self.records, ieee);
                     self.ncp_imported.remove(&ieee);
                 } else {
                     self.engine.on_leave(ieee, nwk, rejoin, removed, aged_out, now);
                 }
             }
-            CoordEvent::ChildPoll { ieee, nwk, frame_pending } => self.engine.on_child_poll(ieee, nwk, frame_pending, now),
+            CoordEvent::ChildPoll { ieee, nwk, frame_pending } => {
+                if let Some(ieee) = ieee {
+                    self.admin.link_keys.lock().unwrap().heard(ieee);
+                }
+                self.engine.on_child_poll(ieee, nwk, frame_pending, now);
+            }
             CoordEvent::RouteRecord { src, relays } => {
                 let route = {
                     let mut p = self.admin.paths.lock().unwrap();

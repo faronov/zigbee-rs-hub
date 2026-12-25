@@ -105,6 +105,8 @@ mod tests_gp;
 #[cfg(all(test, feature = "zrhp"))]
 mod tests_groups;
 #[cfg(all(test, feature = "zrhp"))]
+mod tests_link_keys;
+#[cfg(all(test, feature = "zrhp"))]
 mod tests_owner;
 #[cfg(all(test, feature = "zrhp"))]
 mod tests_route;

@@ -4,6 +4,7 @@
   "children": 0,
   "coordinator_ieee": "020100000000515a",
   "devices": 1,
+  "link_keys": null,
   "link_keys_host_backed": 0,
   "link_keys_on_ncp": 1,
   "notes": [],

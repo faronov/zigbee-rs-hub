@@ -2800,6 +2800,44 @@ fn an_ncp_that_appends_bytes_to_incoming_messages_still_interviews() {
 /// The factory IEEE of the dongle a network moves to.
 const NEW_DONGLE: u64 = 0x000B_57FF_FE65_4321;
 
+/// EZSP: link keys without a slot in the NCP's key table are named after the
+/// restore, stay in the hub's next backups, also after its restart, and are
+/// forgotten with the network.
+#[test]
+fn ezsp_keys_without_a_slot_stay_in_the_backups() {
+    let rig = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let mut backup = ok(&call(&rig.app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
+    rig.finish();
+    let device = |i: u8| {
+        json!({"ieee_address": format!("5a525300000001{i:02x}"), "nwk_address": format!("20{i:02x}"), "is_child": false,
+            "link_key": {"key": format!("{i:02x}").repeat(16), "tx_counter": 0, "rx_counter": 0}})
+    };
+    backup["devices"] = (1..=5).map(device).collect();
+
+    let mut dst = ezsp_sim(false, 0xDD);
+    dst.key_table_size = 3;
+    let rig = Rig::ezsp(dst, Store::volatile());
+    let (sid, rx) = session(&rig.app);
+    let r = ok(&call(&rig.app, sid, &rx, 1, json!({"type": "network/restore", "backup": backup}))).clone();
+    let lost = json!({"state": "incomplete", "written": 0, "total": 2, "lost": 2,
+        "lost_devices": [{"id": "zb:5a52530000000104"}, {"id": "zb:5a52530000000105"}]});
+    assert_eq!((&r["link_keys_on_ncp"], &r["link_keys"]), (&json!(3), &lost), "{r}");
+    wait("in network/info", || info(&rig.app, sid, &rx)["link_keys"] == lost);
+    let again = ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/backup"}))).clone();
+    let key = |i: u8| {
+        let ieee = format!("5a525300000001{i:02x}");
+        again["devices"].as_array().unwrap().iter().find(|d| d["ieee_address"] == ieee.as_str()).map(|d| d["link_key"]["key"].clone())
+    };
+    for i in 1..=5 {
+        assert_eq!(key(i), Some(json!(format!("{i:02x}").repeat(16))), "{again}");
+    }
+    ok(&call(&rig.app, sid, &rx, 3, json!({"type": "network/reset", "confirm": "RESET"})));
+    wait("forgotten with the network", || info(&rig.app, sid, &rx)["link_keys"].is_null());
+    rig.finish();
+}
+
 /// EZSP: a backup of the hub's network (bellows' and Z2M's form) restores
 /// onto a new dongle. The coordinator IEEE goes to the new NCP's one-time
 /// token only with `confirm_ieee_write_once`; refused, nothing changes.

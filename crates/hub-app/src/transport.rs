@@ -129,6 +129,8 @@ pub struct CoordTransport {
     pub records: Option<Arc<dyn Records>>,
     /// The app's `boot_id` ([`crate::admin::network_token`]).
     pub boot_id: u32,
+    /// The link keys a restore left (`network/info.link_keys`).
+    pub link_keys: crate::admin::linkkeys::Shared,
     /// The remote radio's link (`network/info.radio`).
     #[cfg(feature = "remote-radio")]
     pub remote: Option<hub_link::TcpLink>,
@@ -159,6 +161,7 @@ impl CoordTransport {
             counters: ApsCounters::default(),
             records: None,
             boot_id: 0,
+            link_keys: Default::default(),
             #[cfg(feature = "remote-radio")]
             remote: None,
             waiting: Vec::new(),
@@ -421,6 +424,10 @@ impl ZigbeeTransport for CoordTransport {
         if let Some(m) = self.records.as_ref().and_then(|r| crate::admin::restoring::get(&**r)) {
             o["restore_pending"] = m.json();
         }
+        // Restored link keys the radio does not have (yet).
+        if let Some(k) = self.link_keys.lock().unwrap().json() {
+            o["link_keys"] = k;
+        }
         #[cfg(feature = "remote-radio")]
         if let Some(l) = &self.remote {
             o["radio"] = crate::radio::status_json(&l.status());
@@ -616,8 +623,8 @@ mod tests {
     /// counters it moves (design §4).
     #[test]
     fn aps_outcomes_count_as_pinned() {
-        let ok = |confirm| Ok(Answer { reply: reply(Status::Success), confirm });
-        let refused = |s| Ok(Answer { reply: reply(s), confirm: None });
+        let ok = |confirm| Ok(Answer { reply: reply(Status::Success), confirm, session: 1 });
+        let refused = |s| Ok(Answer { reply: reply(s), confirm: None, session: 1 });
         let c = |accepted, busy, failed, delivered, not_delivered, unconfirmed| ApsCounters {
             accepted,
             busy,

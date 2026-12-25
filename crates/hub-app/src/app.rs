@@ -932,6 +932,7 @@ impl Runner {
         let mut transport = CoordTransport::new(coord, net.clone());
         transport.records = Some(records.clone());
         transport.boot_id = admin.boot_id();
+        transport.link_keys = admin.link_keys.clone();
         let mut engine = Engine::new(transport, hub_cfg, catalog);
         #[cfg(feature = "cold-data")]
         if cfg.cold_cache.is_some() {
@@ -1227,6 +1228,7 @@ impl Runner {
                 }
                 JobOut::Replacing => self.replaced_imports = self.unstored_imports(),
                 JobOut::Import(b) => self.apply_import(*b, now),
+                JobOut::LinkKeys => self.link_keys_changed(),
             },
             #[cfg(feature = "mem-bench")]
             Input::Bench(op, tx) => {

@@ -44,6 +44,14 @@ impl Admin {
     fn launch(&mut self, kind: &'static str, background: bool, passes: u32, estimate: Duration, out: Out, sid: SessionId, id: u64, body: jobs::BgBody) -> Vec<String> {
         // Reads and settings do not wait for a scan.
         let lane = if !background && matches!(kind, "diagnostics" | "TX power" | "install code" | "health") { Lane::Light } else { Lane::Heavy };
+        // The keys a restore left go first: no backup, second restore or
+        // channel change in the middle of them.
+        if lane == Lane::Heavy
+            && kind != linkkeys::KIND
+            && let Some(e) = linkkeys::busy(&self.link_keys)
+        {
+            return vec![frame(id, Err(e))];
+        }
         let (job, cancel) = match self.board.lock().unwrap().start(lane, kind, background, passes, estimate) {
             Ok(j) => j,
             Err(e) => return vec![frame(id, Err(e))],

@@ -24,7 +24,8 @@ pub const OWNER_KEY: &str = "hub/owner";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     /// The network of the ownership tag: `dev/`, `st/`, `grp/`, `bnd/`,
-    /// `gpb/` (Green Power bindings), `auto/` (rules name device IDs), `ota/d/`, `bkp/last`, `removed`
+    /// `gpb/` (Green Power bindings), `auto/` (rules name device IDs), `ota/d/`, `bkp/last`,
+    /// `bkp/keys` (link keys a restore left), `removed`
     /// (devices the operator removed).
     Network,
     /// The hub, whatever the network: everything else (`udef/`, `usrc/`,
@@ -37,9 +38,9 @@ pub enum Scope {
     Backend,
 }
 
-/// Network-scoped prefixes (a trailing `/`) and keys (`bkp/last/`: the
-/// parts of a large last backup, [`put_large`]).
-const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "gpb/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "removed"];
+/// Network-scoped prefixes (a trailing `/`) and keys (`bkp/last/`,
+/// `bkp/keys/`: the parts of a large value, [`put_large`]).
+const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "gpb/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "bkp/keys", "bkp/keys/", "removed"];
 const BACKEND: &[&str] = &["cfg/tx_power", "zrhp/", "ezsp/", "znp/"];
 
 fn listed(key: &str, list: &[&str]) -> bool {

@@ -1580,7 +1580,7 @@ impl crate::Platform for TestPlatform {
     }
 }
 
-fn admin_app(r: &Rig, platform: Option<Arc<TestPlatform>>) -> App {
+pub(crate) fn admin_app(r: &Rig, platform: Option<Arc<TestPlatform>>) -> App {
     let mut c = cfg();
     c.platform = platform.map(|p| p as Arc<dyn crate::Platform>);
     let app = App::start(r.ncp.clone(), c);
