@@ -135,7 +135,13 @@ flow = "none"
 2. `HUB_SET_MODE` (`0x0D31`): ZCL and ZDO passthrough on. The firmware then
    answers no ZCL itself (no Default Responses, no OTA server, no
    deduplication of raw frames) and passes ZDO frames to the hub. Every
-   reset clears the modes; every session sets them again.
+   reset clears the modes; every session sets them again. When the hub
+   stops (SIGTERM included) or lets the radio go, it turns them off
+   (`HUB_SET_MODE` 0, waiting at most 0.5 s), so that another ZiGate host
+   started next (zigpy-zigate, ZHA's, does not reset the radio) gets the
+   stock interface; an image with capability bit 13 also turns them off
+   at a stock host's first command (`mode::STOCK_HOST_ONLY`, which the hub
+   never sends).
 3. `HUB_NET_STATE` (`0x0D33`): the stored network (waited for while it
    starts), its PAN ID, extended PAN ID, channel, key sequence and live
    NWK frame counter. An image with capability bit 12 reports a network it

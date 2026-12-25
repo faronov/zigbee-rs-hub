@@ -118,6 +118,12 @@ pub mod mode {
     pub const PASSTHROUGH_ZCL: u8 = 0x01;
     pub const PASSTHROUGH_ZDO: u8 = 0x02;
     pub const ALL: u8 = PASSTHROUGH_ZCL | PASSTHROUGH_ZDO;
+
+    /// Commands only a stock ZiGate host sends (raw mode, the state and
+    /// device-list queries, the time, security and device type settings,
+    /// the stock data request): the Hub NCP image turns its modes off at
+    /// one of them (capability bit 13), so the hub must never send them.
+    pub const STOCK_HOST_ONLY: [u16; 7] = [0x0002, 0x0009, 0x0015, 0x0016, 0x0022, 0x0023, 0x0530];
 }
 
 /// `HUB_APS_SEND` destination modes.
