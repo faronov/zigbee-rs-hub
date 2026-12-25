@@ -6,3 +6,5 @@
   device; the others follow as these are answered, removals first. A member
   stays `pending` until its turn comes. A group with many scenes takes less
   memory in the lists.
+- A hub with many groups answers sooner after a start: it no longer makes a
+  message for each group every second only to see whether it changed.

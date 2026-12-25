@@ -70,6 +70,15 @@ device added while joining is open with less free closes joining (event
 `join_closed`, topic `network`). Devices restored at boot or imported
 are bounded by the device limit only.
 
+Groups, scenes and bindings have no limit of their own. Measured on a
+classic ESP32 with the image of `zrh-lite` (Rust data partly in IRAM,
+[iram-heap.md](iram-heap.md)), a simulated radio with 24 devices, 12 lamps
+in 32 groups each (384 members) and two clients that ask for every list
+without a pause: about 45 KB more in use than without groups, at least
+47 KB of DRAM free in 7 runs. That 384 members are the most a hub of this
+size meets is an assumption (24 lamps in 16 groups each), not a limit that
+is checked.
+
 The NCP health watchdog (device-support 14.6) runs as with PSRAM, with
 the same thresholds and its backoff kept in the store. Its state is
 under 1 KB (on a 32-bit build 264 B for the decision, 80 B for the EZSP
