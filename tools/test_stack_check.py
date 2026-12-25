@@ -2,6 +2,8 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import struct
+import tempfile
 import unittest
 
 
@@ -231,6 +233,63 @@ class StackCheckTests(unittest.TestCase):
 """.splitlines()
         g = sc.Graph.parse(dis)
         self.assertEqual({g.name[t] for t in g.callees[0x400D0000]}, {"netconn_recv"})
+
+    # As generic_entities in a zrh-lite: a8 = the upper half of the f64 5.0, into the frame; end_request is at that
+    # address. Then an address into the frame.
+    NUMBER = """
+40130000 <hub_devices::generic::generic_entities>:
+40130000:	004136        	entry	a1, 64
+40130003:	889a81        	l32r	a8, 40120000 <_stext> (40140000 <hub_devices::hub::control::Hub<T>::end_request>)
+40130006:	a96182        	s32i	a8, a1, 0x2a4
+40130009:	889a81        	l32r	a8, 40120004 <_stext+0x4> (40150000 <hub_devices::generic::limit>)
+4013000c:	a96182        	s32i	a8, a1, 0x2a8
+
+40140000 <hub_devices::hub::control::Hub<T>::end_request>:
+40140000:	004136        	entry	a1, 240
+
+40150000 <hub_devices::generic::limit>:
+40150000:	004136        	entry	a1, 32
+""".splitlines()
+
+    def test_a_number_that_equals_a_functions_address_is_no_call(self):
+        caller = 0x40130000
+        callees = lambda relocated: {g.name[t] for g in [sc.Graph.parse(self.NUMBER, None, relocated)] for t in g.callees[caller] | g.loads[caller]}
+        self.assertEqual(callees({0x40120004}), {"hub_devices::generic::limit"})
+        # Not known which is which: both count.
+        self.assertEqual(callees(None), {"hub_devices::generic::limit", "hub_devices::hub::control::Hub<T>::end_request"})
+
+    def test_a_called_word_without_a_relocation_is_an_error(self):
+        called = self.NUMBER[:4] + ["40130006:\t0008e0        \tcallx8\ta8"] + self.NUMBER[5:]
+        with self.assertRaisesRegex(sc.NoRelocation, "generic_entities calls what this loads, but the ELF has no relocation at 0x40120000"):
+            sc.Graph.parse(called, None, {0x40120004})
+        g = sc.Graph.parse(called, None, {0x40120000, 0x40120004})
+        self.assertIn(0x40140000, g.callees[0x40130000])
+
+    @staticmethod
+    def elf(*relas):
+        """An ELF file of a loaded section (1), another one (2) and `relas`: (section it is for, [(place, type)])."""
+        body, headers = b"", [(0,) * 10, (0, 1, 6, 0x40120000, 0, 0, 0, 0, 4, 0), (0, 1, 0, 0, 0, 0, 0, 0, 1, 0)]
+        for section, places in relas:
+            data = b"".join(struct.pack("<IIi", place, 7 << 8 | what, 0) for place, what in places)
+            headers.append((0, 4, 0, 0, 52 + len(body), len(data), 0, section, 4, 12))
+            body += data
+        head = b"\x7fELF\1\1\1".ljust(16, b"\0") + struct.pack("<HHIIIIIHHHHHH", 2, 94, 1, 0, 0, 52 + len(body), 0, 52, 32, 0, 40, len(headers), 0)
+        return head + body + b"".join(struct.pack("<10I", *h) for h in headers)
+
+    def test_the_addresses_are_the_linkers_relocations_of_loaded_sections(self):
+        # Type 1: the word is a symbol's address; the others are parts of instructions, or were relaxed away (0).
+        # The debug information's are no words of the image.
+        elf = self.elf((1, [(0x40120004, 1), (0x40120008, 20), (0x4012000C, 0)]), (2, [(0x40120010, 1)]))
+        self.assertEqual(sc.relocations(elf), {0x40120004})
+
+    def test_an_elf_without_relocations_is_refused(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as d:
+            path = Path(d, "plain.elf")
+            path.write_bytes(self.elf())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(sc.main(["no-objdump", str(path), "--task", "main=8192:main_task"]), 2)
+            self.assertIn("link it with --emit-relocs", out.getvalue())
 
     def test_code_after_alignment_fill_is_decoded_again_from_its_branch_target(self):
         # As httpd_sess_process in a gateway image: the fill after `retw.n`
