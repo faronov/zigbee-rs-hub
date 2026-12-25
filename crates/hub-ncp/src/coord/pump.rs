@@ -436,6 +436,8 @@ impl ZrhpCoordinator {
             Request::DeviceInventory => Cmd::Inventory,
             Request::ManufacturerCode { code } => Cmd::ManufacturerCode(code),
             Request::Aps(_) => unreachable!(),
+            // The NCP answers GPDs itself.
+            Request::Gpdf(_) => return Err(CoordError::Unsupported),
         })
     }
 

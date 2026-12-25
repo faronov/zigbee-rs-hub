@@ -75,12 +75,14 @@ use zigbee_zrhp::types::Ieee;
 /// amortized over the 30 devices included). Lower them with a change that
 /// saves memory; a change that needs more raises them in its own commit,
 /// with its reason.
+///
+/// Started +80, +70 and +50 B (in this order): the state of the Green Power settings.
 // Sorted, one entry per line: additions from parallel pull requests merge
 // without conflicts (CONTRIBUTING.md, "Registries and lists").
 const BASELINE: &[(&str, isize, isize)] = &[
-    ("ezsp", 17_898, 2_711),
-    ("znp", 16_876, 2_717),
-    ("zrhp", 25_158, 2_711),
+    ("ezsp", 17_980, 2_711),
+    ("znp", 16_950, 2_717),
+    ("zrhp", 25_210, 2_711),
 ];
 
 /// Above the baseline by more than 1 % and `slack` fails (threads and

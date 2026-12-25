@@ -236,6 +236,9 @@ pub struct HostRecords {
     pub groups: String,
     /// Green Power bindings, likewise.
     pub gp_bindings: String,
+    /// IDs of the paired Green Power devices: their pairings are not in the
+    /// backup.
+    pub gp_devices: Vec<String>,
     /// Keys of stored groups and bindings that could not be read: they are
     /// not in the backup.
     pub unreadable: Vec<String>,
@@ -484,9 +487,8 @@ impl Admin {
                 (c.backup.export, "backup"),
                 (c.backup.restore, "restore"),
                 (c.backend == BackendKind::Zrhp, "ncp_log"),
-                // Green Power: the zigbee-rs NCP's sink only (EZSP and ZNP
-                // refuse `gp/*`).
-                (c.backend == BackendKind::Zrhp, "green_power"),
+                // The NCP's sink (zigbee-rs), or the hub's own (`host-gp`).
+                (c.green_power(), "green_power"),
                 (c.install_codes.keys, "install_codes"),
                 (c.install_codes.only_policy, "install_code_only"),
                 (c.manufacturer_code, "manufacturer_code"),

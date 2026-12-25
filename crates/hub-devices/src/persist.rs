@@ -105,12 +105,28 @@ pub struct ReportSnap {
 }
 
 /// GP specifics.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GpSnap {
     /// Sink record.
     pub sink: Option<GpSinkRecord>,
     /// Security level of the last frame.
     pub security_level: u8,
+    /// The pairing in the hub's own sink. The registry adds it when it
+    /// writes the record and takes it out when it reads one: the engine,
+    /// exports and the API never have it.
+    #[serde(skip)]
+    pub pairing: Option<GpPairing>,
+}
+
+/// A pairing of the hub's own Green Power sink as stored (`hub_gp`). It
+/// holds the device's key.
+#[derive(Clone, PartialEq)]
+pub struct GpPairing(pub Vec<u8>);
+
+impl std::fmt::Debug for GpPairing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GpPairing({} bytes)", self.0.len())
+    }
 }
 
 /// Self-description fragment.
@@ -356,6 +372,7 @@ impl DeviceSnapshot {
             gp: d.gp.as_ref().map(|g| GpSnap {
                 sink: g.sink.clone(),
                 security_level: g.security_level,
+                pairing: None,
             }),
             schema,
             entities: d

@@ -20,7 +20,6 @@ use crate::{JournalStats, Store};
 /// Key of the ownership tag: which backend and network the network-scoped
 /// records belong to.
 pub const OWNER_KEY: &str = "hub/owner";
-
 /// What a record belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
@@ -79,8 +78,13 @@ pub enum Gate {
 /// (a store keeps only short ones in RAM): read one at a time, and compare
 /// with [`Kv::holds`].
 pub trait Kv {
-    /// The value of `key`.
+    /// The value of `key`; `None` too when it cannot be read.
     fn get(&self, key: &str) -> Option<Vec<u8>>;
+    /// The value of `key`, or that it cannot be read. For whoever writes
+    /// something else if there is none.
+    fn read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        Ok(self.get(key))
+    }
     /// Keys starting with `prefix`, ascending.
     fn keys(&self, prefix: &str) -> Vec<String>;
     /// Whether `key` holds `value` (a store answers without reading it).
@@ -132,6 +136,9 @@ impl<'a> Guarded<'a> {
 impl Kv for Guarded<'_> {
     fn get(&self, key: &str) -> Option<Vec<u8>> {
         if self.hidden(key) { None } else { self.kv.get(key) }
+    }
+    fn read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        if self.hidden(key) { Ok(None) } else { self.kv.read(key) }
     }
     fn keys(&self, prefix: &str) -> Vec<String> {
         let mut keys = self.kv.keys(prefix);
@@ -334,6 +341,9 @@ pub fn delete_large(s: &mut dyn Kv, key: &str) -> io::Result<()> {
 impl Kv for Store {
     fn get(&self, key: &str) -> Option<Vec<u8>> {
         self.kv_get(key)
+    }
+    fn read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        self.kv_read(key)
     }
     fn keys(&self, prefix: &str) -> Vec<String> {
         self.kv_keys(prefix)

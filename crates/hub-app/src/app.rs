@@ -62,6 +62,8 @@ mod mfrcode_app;
 mod ownership;
 
 mod coord;
+#[cfg(feature = "host-gp")]
+pub(crate) mod gp;
 mod joins;
 mod leave;
 mod route;
@@ -510,6 +512,12 @@ fn app_thread(parts: AppThread, rx: Receiver<Input>, stop: Arc<AtomicBool>) {
     let remote = parts.remote;
     {
         let mut r = Runner::new(records, coord, net, events, cfg, status, jobs, catalog, web, developer);
+        // Before the records: it takes the pairings they hold.
+        #[cfg(feature = "host-gp")]
+        if kind != hub_coord::BackendKind::Zrhp {
+            let group = r.engine.cfg.gp_group;
+            r.engine.transport.gp = Some(gp::GpHost::new(group));
+        }
         r.restore();
         r.inbound = inbound;
         r.admin.backend = Some(kind);
@@ -553,7 +561,14 @@ impl App {
                 let _ = bell.send(Input::Coord);
             }),
         ));
-        let endpoints = BackendConfig { endpoints: vec![endpoint_config(&cfg.endpoint)] };
+        #[cfg_attr(not(feature = "host-gp"), allow(unused_mut))]
+        let mut endpoints = BackendConfig { endpoints: vec![endpoint_config(&cfg.endpoint)] };
+        // These NCPs have no Green Power sink: the hub runs it. EmberZNet
+        // hands over the GPDFs its radio hears, Z-Stack does not.
+        #[cfg(feature = "host-gp")]
+        if backend.kind != hub_coord::BackendKind::Zrhp {
+            endpoints.endpoints.push(hub_gp::endpoint(backend.kind == hub_coord::BackendKind::Ezsp));
+        }
         let (coord, net) = (backend.coordinator)(endpoints, events.clone());
         let admin = net.clone();
         let records = backend.kv;
@@ -1061,6 +1076,10 @@ impl Runner {
             if let Some(due) = self.ota.next_due() {
                 wait = wait.min(Duration::from_millis(due.saturating_sub(self.now())));
             }
+            #[cfg(feature = "host-gp")]
+            if let Some(ms) = self.engine.transport.gp.as_ref().and_then(|g| g.due_in()) {
+                wait = wait.min(Duration::from_millis(ms));
+            }
             // A snapshot waits for its sink to send the previous pieces.
             if !self.outboxes.is_empty() {
                 wait = wait.min(Duration::from_millis(10));
@@ -1104,6 +1123,8 @@ impl Runner {
         self.registry.flush(&*self.records, &mut self.engine, now, true);
         self.last.flush(&*self.records, &self.engine, now, true);
         self.removed.flush(&*self.records, now);
+        #[cfg(feature = "host-gp")]
+        self.gp_settle();
     }
 
     /// The tick when it is due, then what follows every input.
@@ -1126,6 +1147,8 @@ impl Runner {
     /// [`settle`], then the automation runs waiting for what it decided.
     fn settled(&mut self) {
         let now = self.now();
+        #[cfg(feature = "host-gp")]
+        self.gp_host(now);
         settle(&mut self.engine, now);
         self.resume_requests();
     }
@@ -1362,6 +1385,9 @@ impl Runner {
                 }
             }
             self.registry.note(&events, now);
+            if self.registry.hurried() {
+                self.registry.flush(&*self.records, &mut self.engine, now, false);
+            }
             self.note_added(&events);
             self.mfr_events(&events, now);
             closed = closed || self.guard_joining(&events, now);

@@ -93,8 +93,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return Ok(status("cancelled"));
         }
         if let DeviceKind::Gp { gpd_id } = d.kind {
-            let removed = control::GpRemoved::Device(id.to_string());
-            return self.gp_remove(gpd_id, true, removed, now);
+            return self.gp_remove(gpd_id, true, id.to_string(), now);
         }
         if force {
             self.force_remove(id, now);

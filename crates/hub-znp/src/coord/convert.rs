@@ -146,7 +146,7 @@ pub fn energy_to_rssi(e: u8) -> i8 {
 /// MT; the group table's size is the build's (`APS_MAX_GROUPS`, not
 /// readable), so the hub's group memberships are limited by what the NCP
 /// refuses (`APS_TABLE_FULL`).
-pub fn capabilities(max_in_flight: u16, max_asdu: u16) -> Capabilities {
+pub fn capabilities(max_in_flight: u16, max_asdu: u16, host_sink: bool) -> Capabilities {
     Capabilities {
         backend: BackendKind::Znp,
         ownership: OwnershipModel::NcpNv,
@@ -155,7 +155,13 @@ pub fn capabilities(max_in_flight: u16, max_asdu: u16) -> Capabilities {
         fragmentation: false,
         group_membership: true,
         tables: Tables::default(),
-        gp: GpSupport::default(),
+        // Z-Stack hands over no GPDF its radio hears and sends none
+        // (measured on 20250321): GPDs need a router with a GP proxy.
+        gp: GpSupport {
+            sink: host_sink,
+            host_sink,
+            ..GpSupport::default()
+        },
         coex: false,
         radio: RadioOps {
             energy_scan: true,

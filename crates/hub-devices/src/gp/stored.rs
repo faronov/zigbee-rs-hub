@@ -15,9 +15,10 @@
 
 use serde_json::Value as J;
 
+use super::GpSinkSettings;
 use super::bindings::*;
 use super::types::GpdId;
-pub use super::{GP_BIND_KEY, GP_MARK_KEY};
+pub use super::{GP_BIND_KEY, GP_CONFIG_KEY, GP_MARK_KEY};
 use crate::device::Millis;
 use crate::hub::Hub;
 use crate::json;
@@ -160,10 +161,11 @@ pub fn check_bindings(piece: &J, list: &mut Vec<GpBindingRecord>) -> Result<(), 
 }
 
 impl<T: ZigbeeTransport> Hub<T> {
-    /// Records to store: the mark, then `gpb/<8 hex>` → binding JSON.
-    /// None before the first binding. Each is made when it is asked for.
+    /// Records to store: the mark, then `gpb/<8 hex>` → binding JSON
+    /// and [`GP_CONFIG_KEY`]. None before the first binding or settings (the
+    /// mark says that both are valid). Each is made when it is asked for.
     pub fn gp_export(&self) -> impl Iterator<Item = (String, Vec<u8>)> + '_ {
-        let mark = (self.gp.next_id > 0).then(|| {
+        let mark = (self.gp.next_id > 0 || self.gp.sink.from_api).then(|| {
             let v = json!({"last_id": self.gp.next_id}).to_string();
             (GP_MARK_KEY.to_string(), v.into_bytes())
         });
@@ -171,7 +173,12 @@ impl<T: ZigbeeTransport> Hub<T> {
             let key = format!("{GP_BIND_KEY}{:08x}", b.id);
             (key, b.stored().to_string().into_bytes())
         });
-        mark.into_iter().chain(records)
+        let s = &self.gp.sink;
+        let config = s.from_api.then(|| {
+            let v = json!({"security_level": s.security_level, "communication_mode": s.communication_mode});
+            (GP_CONFIG_KEY.to_string(), v.to_string().into_bytes())
+        });
+        mark.into_iter().chain(records).chain(config)
     }
 
     /// The stored mark, then each stored binding's key, whether the record
@@ -186,10 +193,24 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.gp.next_id = self.gp.next_id.max(id.unwrap_or(0));
     }
 
-    /// Restores one stored binding (after the devices).
+    /// Restores one record of [`Self::gp_export`] (after the devices).
     #[inline(never)]
-    pub fn gp_import(&mut self, bytes: &[u8]) -> Result<(), String> {
+    pub fn gp_import(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
         let v: J = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        if key == GP_CONFIG_KEY {
+            let get = |k: &str| v[k].as_u64().filter(|n| *n <= 3).map(|n| n as u8);
+            let (Some(security_level), Some(communication_mode)) =
+                (get("security_level"), get("communication_mode"))
+            else {
+                return Err("not the Green Power settings".into());
+            };
+            self.gp.sink = GpSinkSettings {
+                security_level,
+                communication_mode,
+                from_api: true,
+            };
+            return Ok(());
+        }
         let b = GpBindingRecord::restored(&v, false)?;
         self.gp.next_id = self.gp.next_id.max(b.id);
         self.gp.bindings.retain(|x| x.id != b.id);
@@ -200,10 +221,12 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// The network's records are cleared: no bindings, their IDs start
-    /// again.
+    /// again, and the default settings.
     pub fn gp_forget(&mut self) {
         self.gp_replace_bindings(Vec::new());
         self.gp.next_id = 0;
+        self.gp.sink = GpSinkSettings::default();
+        self.transport.gp_clear();
     }
 
     /// Replaces all bindings (a restored backup's). Nothing is sent before
@@ -233,6 +256,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// The network is up: the targets of bindings under way are asked.
     pub fn gp_resume(&mut self, now: Millis) {
         self.gp.ready = true;
+        self.gp_apply_config(now);
         self.verify_bindings(None, now);
     }
 }

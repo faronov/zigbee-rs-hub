@@ -18,6 +18,8 @@ hub-ota = { workspace = true, optional = true }
 # Coordinator backends (features `zrhp`, `ezsp`; at least one for a hub).
 hub-ncp = { workspace = true, optional = true }
 hub-ezsp = { workspace = true, optional = true }
+hub-gp = { workspace = true, optional = true }
+zigbee-gp = { workspace = true, optional = true }
 hub-znp = { workspace = true, optional = true }
 hub-zigate = { workspace = true, optional = true }
 # A remote radio's TCP link (feature `remote-radio`), with the backends'
@@ -58,6 +60,10 @@ znp = ["dep:hub-znp", "hub-link?/znp"]
 # The ZiGate backend (`hub-zigate`, a JN5169 with the Hub NCP ABI image):
 # `Backend::zigate`. The Linux daemon only, never an ESP image.
 zigate = ["dep:hub-zigate", "hub-coord/zigate", "hub-link?/zigate"]
+# The Green Power sink on the hub (`hub-gp`, `src/app/gp.rs`) for the
+# backends whose NCP has none (EZSP, ZNP). Without it their images answer
+# `gp/*` with `unsupported`, as before.
+host-gp = ["green-power", "dep:hub-gp", "dep:zigbee-gp", "hub-ezsp?/green-power"]
 # A remote radio over TCP (`hub-link`, `docs/remote-radio.md`): the radio
 # setting, `hub/radio`, `Backend::remote`; radios of the backends built in
 # (ZRHP, EZSP, ZNP). About 45 KB of an image; off in the SLZB-06 image.

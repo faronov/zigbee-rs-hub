@@ -651,6 +651,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.interview_step(id, next, now);
             }
             (InterviewStep::SimpleDesc(i), ZdoMessage::SimpleDesc { desc, .. }) => {
+                let proxy = desc
+                    .as_ref()
+                    .is_some_and(|sd| sd.endpoint == crate::gp::GP_ENDPOINT);
                 if let Some(sd) = desc {
                     let e = EndpointFp {
                         ep: sd.endpoint,
@@ -684,6 +687,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                     return;
                 };
                 let next = next_asked(d, InterviewStep::SimpleDesc(i + 1));
+                if proxy {
+                    self.gp_proxy_seen(id);
+                }
                 self.interview_step(id, next, now);
             }
             (step, _) => {

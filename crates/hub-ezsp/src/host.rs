@@ -178,7 +178,8 @@ pub struct NcpInfo {
 /// Items of the event queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostEvent {
-    Callback(Callback),
+    /// And when it came ([`EzspHost::since`]).
+    Callback(Callback, u32),
     /// The NCP reported the overflow flag (UG100 successor §2 "NCP Status").
     NcpOverflow,
     /// This many callbacks were dropped because the queue was full.
@@ -508,6 +509,11 @@ impl<T: Transport, C: Clock> EzspHost<T, C> {
         self.clock.now_ms()
     }
 
+    /// Milliseconds since `at` (wraps after 49 days).
+    pub fn since(&self, at: u32) -> u32 {
+        (self.clock.now_ms() as u32).wrapping_sub(at)
+    }
+
     pub fn ash(&self) -> &Ash {
         &self.ash
     }
@@ -814,7 +820,7 @@ impl<T: Transport, C: Clock> EzspHost<T, C> {
                 if trailing > 0 {
                     self.stats.callbacks_trailing += 1;
                 }
-                self.deliver(HostEvent::Callback(callback));
+                self.deliver(HostEvent::Callback(callback, self.clock.now_ms() as u32));
                 None
             }
             Inbound::BadCallback { .. } => {

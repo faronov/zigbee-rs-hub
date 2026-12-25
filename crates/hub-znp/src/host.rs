@@ -267,7 +267,8 @@ pub struct ZnpHost<T: Transport, C: Clock> {
     cfg: HostConfig,
     deframer: Deframer,
     frames: Vec<Frame>,
-    callbacks: VecDeque<Callback>,
+    /// And when they came, by the host's clock.
+    callbacks: VecDeque<(Callback, u32)>,
     counters: HostCounters,
     rx: Vec<u8>,
     /// Bytes of the last read.
@@ -299,6 +300,11 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
         self.clock.now_ms()
     }
 
+    /// Milliseconds since `at` (wraps after 49 days).
+    pub fn since(&self, at: u32) -> u32 {
+        (self.clock.now_ms() as u32).wrapping_sub(at)
+    }
+
     pub fn config(&self) -> &HostConfig {
         &self.cfg
     }
@@ -320,6 +326,11 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
 
     /// The next queued AREQ.
     pub fn poll(&mut self) -> Option<Callback> {
+        self.poll_heard().map(|(c, _)| c)
+    }
+
+    /// The next queued AREQ, and when it was received ([`Self::since`]).
+    pub fn poll_heard(&mut self) -> Option<(Callback, u32)> {
         self.callbacks.pop_front()
     }
 
@@ -380,7 +391,7 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
                     self.callbacks.pop_front();
                     self.counters.dropped_callbacks += 1;
                 }
-                self.callbacks.push_back(cb);
+                self.callbacks.push_back((cb, self.clock.now_ms() as u32));
             }
             Err(_) => self.counters.bad_callbacks += 1,
         }
@@ -537,8 +548,8 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
     ) -> Result<Option<Callback>, HostError> {
         let deadline = self.now_ms() + timeout.as_millis() as u64;
         loop {
-            if let Some(i) = self.callbacks.iter().position(&mut pred) {
-                return Ok(self.callbacks.remove(i));
+            if let Some(i) = self.callbacks.iter().position(|(c, _)| pred(c)) {
+                return Ok(self.callbacks.remove(i).map(|(c, _)| c));
             }
             let now = self.now_ms();
             if now >= deadline {
@@ -616,7 +627,7 @@ impl<T: Transport, C: Clock> ZnpHost<T, C> {
         };
         // A boot indication of the reset above is not a reset later.
         self.callbacks
-            .retain(|c| !matches!(c, Callback::ResetInd { .. }));
+            .retain(|(c, _)| !matches!(c, Callback::ResetInd { .. }));
         Ok(NcpHello {
             capabilities,
             version,

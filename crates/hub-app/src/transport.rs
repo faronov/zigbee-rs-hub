@@ -136,6 +136,9 @@ pub struct CoordTransport {
     waiting: Vec<RequestId>,
     /// Ended by [`Self::expire_waiting`]: the backend's outcome is dropped.
     ended: Vec<RequestId>,
+    /// The hub's own Green Power sink ([`crate::app::gp`]).
+    #[cfg(feature = "host-gp")]
+    pub gp: Option<crate::app::gp::GpHost>,
 }
 
 impl CoordTransport {
@@ -160,6 +163,8 @@ impl CoordTransport {
             remote: None,
             waiting: Vec::new(),
             ended: Vec::new(),
+            #[cfg(feature = "host-gp")]
+            gp: None,
         }
     }
 
@@ -237,6 +242,10 @@ impl CoordTransport {
         if self.own.contains(&id) {
             if done {
                 take(&mut self.own, id);
+            }
+            #[cfg(feature = "host-gp")]
+            if self.gp.as_mut().is_some_and(|gp| gp.outcome(id, &o)) {
+                return None;
             }
             return Some(o);
         }
@@ -326,6 +335,13 @@ impl ZigbeeTransport for CoordTransport {
             req => req,
         };
         let wait = self.held()?;
+        #[cfg(feature = "host-gp")]
+        if let (Request::Gp(r), Some(gp)) = (&req, &mut self.gp) {
+            let id = gp.submit(r.clone());
+            self.controls.push(id);
+            self.submitted += 1;
+            return Ok(id);
+        }
         let aps = matches!(req, Request::Aps(_));
         let unicast = match &req {
             Request::Aps(a) if a.options.ack && !matches!(a.dst, ApsDst::Group(_)) => Some(a.dst),
@@ -345,6 +361,42 @@ impl ZigbeeTransport for CoordTransport {
             self.submitted += 1;
         }
         Ok(id)
+    }
+
+    #[cfg(feature = "host-gp")]
+    fn gp_pairing(&self, gpd: &hub_coord::gp::GpdId) -> Option<Option<Vec<u8>>> {
+        self.gp.as_ref().map(|g| g.pairing(gpd))
+    }
+
+    #[cfg(feature = "host-gp")]
+    fn gp_record(&self, gpd: &hub_coord::gp::GpdId) -> Option<hub_coord::gp::GpSinkRecord> {
+        self.gp.as_ref()?.record(gpd)
+    }
+
+    #[cfg(feature = "host-gp")]
+    fn gp_clear(&mut self) {
+        if let Some(g) = &mut self.gp {
+            g.clear();
+        }
+    }
+
+    #[cfg(feature = "host-gp")]
+    fn gp_restore(&mut self, pairing: &[u8]) -> bool {
+        self.gp.as_mut().is_none_or(|g| g.restore(pairing))
+    }
+
+    #[cfg(feature = "host-gp")]
+    fn gp_forget(&mut self, gpd: &hub_coord::gp::GpdId) {
+        if let Some(g) = &mut self.gp {
+            g.forget(gpd);
+        }
+    }
+
+    #[cfg(feature = "host-gp")]
+    fn gp_new_proxy(&mut self, nwk: u16) {
+        if let Some(g) = &mut self.gp {
+            g.new_proxy(nwk);
+        }
     }
 
     fn network_info(&mut self) -> Option<serde_json::Value> {
@@ -469,7 +521,7 @@ pub fn network_info(st: &CoordStatus, tx_power_requested: Option<i8>, registry: 
         let t = &c.tables;
         let mut cap = json!({"in_flight": c.max_in_flight, "asdu": c.max_asdu});
         for (k, v) in [
-            ("hub_groups", t.multicast),
+            ("hub_groups", c.hub_groups()),
             ("address_table", t.address_map),
             ("children", t.children),
             ("neighbors", t.neighbors),

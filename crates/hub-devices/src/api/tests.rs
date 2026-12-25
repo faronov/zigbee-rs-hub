@@ -505,7 +505,7 @@ fn auth_subscribe_snapshot_deltas_and_commands() {
     assert_eq!(bad[0]["type"], "auth_invalid");
     let ok = parse(&api.handle_text(&mut hub, s, r#"{"type": "auth", "token": "secret"}"#, T0));
     assert_eq!(ok[0]["type"], "auth_ok");
-    assert_eq!(ok[0]["api_version"], "1.17");
+    assert_eq!(ok[0]["api_version"], "1.18");
     assert_eq!(ok[0]["zdef_versions"], json!([1]));
     assert!(ok[0]["features"].as_array().unwrap().contains(&json!("gp")));
 
@@ -1199,7 +1199,7 @@ fn gp_api_commissioning_status_and_config() {
     let r = call(&mut api, &mut hub, s, 5, json!({"type": "gp/config/get"}));
     assert_eq!(
         r["result"],
-        json!({"security_level": 0, "communication_mode": 1, "group": 0x0B84, "source": "default", "warning": null})
+        json!({"security_level": 0, "communication_mode": 1, "group": 0x0B84, "source": "default", "applied": true, "warning": null})
     );
     hub.transport.take();
     let r = call(
@@ -1214,6 +1214,10 @@ fn gp_api_commissioning_status_and_config() {
         (&json!(1), &json!("api"))
     );
     assert!(r["result"]["warning"].is_string());
+    // The application stores them first, and an open window keeps its own.
+    hub.cfg.gp_direct = Some(true);
+    hub.gp_commissioning_close(now + 119_000).unwrap();
+    hub.gp_apply_config(now + 120_000);
     assert!(hub.transport.take().iter().any(|x| matches!(
         x,
         crate::transport::Sent::Gp(
@@ -1468,22 +1472,6 @@ fn control_request_results_follow_their_outcome() {
     assert_eq!(out[0]["id"], 3);
     assert_eq!(out[0]["result"]["name"], "Kitchen");
     assert_eq!(out[0]["result"]["hub_error"], "busy");
-    // GP sink settings change only when the NCP took them.
-    let (_, out) = ask(
-        &mut api,
-        &mut hub,
-        r#"{"id":4,"type":"gp/config","security_level":2}"#,
-        refused(),
-    );
-    assert_eq!(out[0]["error"]["code"], "busy");
-    assert_eq!(hub.gp_config()["security_level"], 0);
-    let (_, out) = ask(
-        &mut api,
-        &mut hub,
-        r#"{"id":5,"type":"gp/config","security_level":2}"#,
-        done(),
-    );
-    assert_eq!(out[0]["result"]["security_level"], 2);
     // A GPD's record goes once its Sink Table entry is gone.
     let gpd = crate::gp::types::GpdId::SrcId(0x00F4_0003);
     let record = crate::gp::types::GpSinkRecord {

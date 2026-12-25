@@ -1,5 +1,6 @@
 //! Requests to the coordinator and their outcomes (design §2.2).
 
+use crate::gp::GpdfSend;
 use crate::{ApsRequest, CoordError, GpRequest};
 
 /// Identifies one submitted request; allocated by the backend.
@@ -15,6 +16,10 @@ pub enum Request {
     Aps(ApsRequest),
     /// Green Power sink or remote provisioning request.
     Gp(GpRequest),
+    /// A GPDF of the hub's own sink to send in a GPD's receive window
+    /// ([`GpSupport::bidirectional`](crate::GpSupport::bidirectional), else
+    /// refused as unsupported). It replaces the one queued before.
+    Gpdf(GpdfSend),
     /// Group membership of one hub endpoint.
     Group {
         /// Hub endpoint.

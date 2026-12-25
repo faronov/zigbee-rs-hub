@@ -1,0 +1,15 @@
+[package]
+name = "hub-gp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The Green Power sink on the hub, for coordinators whose NCP has none (EZSP, ZNP): zigbee-gp's sink behind the hub-coord boundary"
+publish = false
+
+[dependencies]
+hub-coord = { workspace = true }
+log = "0.4"
+zigbee-gp = { workspace = true, features = ["sink", "app-description", "channel-request", "key-provisioning", "pairing-search"] }
+zigbee-crypto = { workspace = true }

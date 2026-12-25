@@ -17,6 +17,7 @@ use hub_coord::{
 
 mod backup;
 mod conformance;
+mod green_power;
 
 use super::*;
 use crate::ash::ResetCode;
@@ -106,12 +107,20 @@ impl Rig {
     }
 
     fn with(cfg: SimConfig, opts: EzspOptions, faults: Faults, slots: usize) -> Rig {
+        Rig::with_endpoints(cfg, opts, faults, slots, vec![hub_endpoint()])
+    }
+
+    fn with_endpoints(
+        cfg: SimConfig,
+        opts: EzspOptions,
+        faults: Faults,
+        slots: usize,
+        endpoints: Vec<EndpointConfig>,
+    ) -> Rig {
         let (sim, transport, clock) = Sim::new(cfg, faults);
         sim.set_pace(Some(PACE));
         let q = Arc::new(EventQueue::new(slots, Box::new(|| {})));
-        let backend = BackendConfig {
-            endpoints: vec![hub_endpoint()],
-        };
+        let backend = BackendConfig { endpoints };
         let (coord, admin) =
             EzspCoordinator::start(transport, clock, opts, backend, q.clone()).unwrap();
         Rig {
@@ -1499,39 +1508,6 @@ fn requests_beyond_the_command_cap_are_refused() {
     );
     assert_eq!(rig.coord().queued(), (COMMAND_CAP, COMMAND_CAP));
     rig.coord.take().unwrap().shutdown();
-}
-
-#[test]
-fn gp_requests_are_refused_and_firmware_update_is_not_offered_yet() {
-    let mut rig = Rig::new(sim(13));
-    rig.next_up();
-    let gp = Request::Gp(hub_coord::GpRequest::SinkConfig {
-        mode: 1,
-        communication_mode: 2,
-        group: 0x0B84,
-        exit_mode: 2,
-        window_s: 180,
-        security_level: 0,
-        groupcast_radius: 0,
-    });
-    let e = rig.coord().submit(gp, None).unwrap_err();
-    assert_eq!(*e.meaning(), CoordError::Unsupported);
-    assert!(rig.admin.firmware().is_none());
-    // A GP frame from the NCP goes to the GP path (counted, no event).
-    rig.inject(|_| Callback::Unknown {
-        frame_id: id::GPEP_INCOMING_MESSAGE_HANDLER,
-        params: vec![0; 24],
-    });
-    let id = rig.submit(unicast(0x1234));
-    rig.outcome(id);
-    let d = rig.admin.diagnostics(0xFF, false);
-    let gp = d
-        .host_link
-        .iter()
-        .find(|c| c.name == Some("gp_frames_ignored"));
-    assert_eq!(gp.map(|c| c.value), Some(1));
-    assert!(!rig.log.iter().any(|e| matches!(e, CoordEvent::Gp(..))));
-    rig.finish();
 }
 
 // ------------------------------------------------------------ session loss

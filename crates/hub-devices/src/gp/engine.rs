@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use hub_coord::{Heard, PRESS_MAX_AGE};
+use hub_coord::{CoordError, Heard, PRESS_MAX_AGE};
 
 use crate::json;
 use serde_json::Value as J;
@@ -12,7 +12,7 @@ use super::types::{GpEvent, GpFrame, GpRequest, GpSinkRecord, GpdId, frame_resul
 use crate::device::{Device, DeviceKind, GpState, Millis, ts};
 use crate::expr::Value;
 use crate::fingerprint::{EndpointFp, GpFingerprint};
-use crate::hub::control::{AnswerTo, GpRemoved, Then};
+use crate::hub::control::{AnswerTo, Then};
 use crate::hub::{ApiError, DKey, DevEnv, Hub, HubEvent, eval_trigger, set_value};
 use crate::model::{Binding, DeviceField, TriggerSource};
 use crate::transport::{Request, ZigbeeTransport};
@@ -39,9 +39,22 @@ pub fn sink_drop_reason(r: u8) -> &'static str {
         13 => "QueueFull",
         14 => "InvolveTc",
         15 => "DescriptionTimeout",
+        // The hub's own sink (`hub_gp::NOT_STORED`, `LOW_MEMORY`).
+        0x80 => "NotStored",
+        0x81 => "LowMemory",
         _ => "Unknown",
     }
 }
+
+/// Device warning, set as its record is loaded: the device was paired in the
+/// other kind of sink (the radio's own or the hub's). It has to be
+/// commissioned again.
+pub const GP_COMMISSION_AGAIN: &str = "gp_commission_again";
+
+/// The settings go to the sink again after this long, then twice as long…
+const CONFIG_RETRY_MS: Millis = 5_000;
+/// … up to this.
+const CONFIG_RETRY_MAX_MS: Millis = 300_000;
 
 /// GPDs in bidirectional commissioning kept for `gp/commissioning/status`.
 pub const MAX_PENDING: usize = 8;
@@ -104,15 +117,16 @@ impl Default for GpWindow {
     }
 }
 
-/// Sink configuration last written with `GP_SINK_CONFIG` (`gp/config`), else
-/// the one the NCP starts with: the hub writes none by itself.
+/// The sink's configuration (`gp/config`). One set through the API is written
+/// to it in every session: a radio with its own sink keeps it in RAM and
+/// starts with the default. The default is written before a window opens only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GpSinkSettings {
     /// `gpsSecurityLevel`.
     pub security_level: u8,
     /// Communication mode.
     pub communication_mode: u8,
-    /// Written through the API since the hub started (else the default).
+    /// Written through the API and stored (else the default).
     pub from_api: bool,
 }
 
@@ -174,8 +188,29 @@ pub struct GpHubState {
     pub pending: VecDeque<GpPending>,
     /// Recent failures, oldest first (≤ [`MAX_FAILED`]).
     pub failed: VecDeque<GpFailure>,
-    /// Sink configuration.
+    /// The sink settings asked for.
     pub sink: GpSinkSettings,
+    /// Those the sink has confirmed in this session.
+    pub applied: Option<GpSinkSettings>,
+    /// The sink was given others than its defaults: it may still have them.
+    pub changed: bool,
+    /// A write of settings is under way: one at a time.
+    pub writing: bool,
+    /// The window that opens once the sink has the settings asked for.
+    pub(crate) opening: Option<Box<Opening>>,
+    /// When they are written again.
+    pub retry: Option<Millis>,
+    /// How long after the last refusal that is.
+    pub retry_wait: Millis,
+}
+
+/// A commissioning window asked for.
+#[derive(Debug)]
+pub(crate) struct Opening {
+    pub duration_s: u16,
+    pub involve_proxies: bool,
+    pub exit_on_first_pairing: bool,
+    pub answer: Option<AnswerTo>,
 }
 
 impl GpHubState {
@@ -226,6 +261,33 @@ fn fp_from_payload(
     g
 }
 
+fn identify(d: &mut Device, g: GpFingerprint, device_id: u8) {
+    let mut k = d.k_mut();
+    k.fp.gp = Some(Box::new(g));
+    k.fp.endpoints = vec![EndpointFp {
+        ep: GP_ENDPOINT,
+        profile: PROFILE_GP,
+        device_id: u16::from(device_id),
+        in_clusters: Vec::new(),
+        out_clusters: Vec::new(),
+    }];
+    drop(k);
+    d.interview = crate::device::InterviewStep::Done;
+}
+
+fn gp_state(record: GpSinkRecord) -> Box<GpState> {
+    Box::new(GpState {
+        frame_counter: record.frame_counter,
+        security_level: record.security_level,
+        sink: Some(GpSinkRecord {
+            key: None,
+            ..record
+        }),
+        contacts: 0,
+        recent: Default::default(),
+    })
+}
+
 impl<T: ZigbeeTransport> Hub<T> {
     /// A GP event the coordinator received at `heard`. A frame that waited
     /// for longer than [`PRESS_MAX_AGE`] is dropped (`false`), unless it is
@@ -238,6 +300,85 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.on_gp_event(ev, now);
         self.gp.heard = None;
         true
+    }
+
+    /// The first record of a GPD that was just paired, before the engine
+    /// knows it: with all that its commissioning told. `payload`: of its
+    /// Commissioning command, unless the engine heard that before.
+    #[inline(never)]
+    pub fn gp_first_record(
+        &self,
+        record: &GpSinkRecord,
+        payload: Option<&[u8]>,
+    ) -> crate::persist::DeviceSnapshot {
+        let gpd_id = record.gpd_id;
+        let heard = self.gp.payloads.get(&gpd_id).map(|(_, p)| &p[..]);
+        let mut d = Device::new(gpd_id.device_id(), DeviceKind::Gp { gpd_id }, 0);
+        let g = fp_from_payload(
+            gpd_id,
+            record.device_id,
+            payload.or(heard),
+            record.security_level,
+        );
+        identify(&mut d, g, record.device_id);
+        d.gp = Some(gp_state(record.clone()));
+        let k = d.k();
+        crate::persist::DeviceSnapshot::with(&d, &k)
+    }
+
+    /// The pairing of a GPD whose record was loaded: its level and counter
+    /// are those of the pairing, whatever the rest of the record said.
+    pub fn gp_loaded(&mut self, record: GpSinkRecord, now: Millis) {
+        let id = record.gpd_id.device_id();
+        let Some(d) = self.devices.get_mut(&id) else {
+            return;
+        };
+        d.gp = Some(gp_state(record));
+        self.gp_update_warnings(&id);
+        self.gp_device_fields(&id, now);
+    }
+
+    /// Whether the commissioning window is open.
+    pub fn gp_window_open(&self) -> bool {
+        self.gp.window.open
+    }
+
+    /// These bindings are deleted from the store: so they are here.
+    pub fn gp_drop_bindings(&mut self, ids: &[u32]) {
+        for id in ids {
+            self.binding_drop(*id);
+        }
+    }
+
+    /// A session with the radio begins: it has none of the settings yet, and
+    /// a sink of its own has closed its window.
+    pub fn gp_session(&mut self) {
+        self.gp.applied = None;
+        self.gp.retry = None;
+        if self.gp.window.open && !self.cfg.gp_own_sink {
+            self.gp.window = GpWindow {
+                exit_reason: 1,
+                open: false,
+                deadline: None,
+                ..self.gp.window
+            };
+        }
+    }
+
+    /// The device joined, came back or told its endpoints: if it has a Green
+    /// Power endpoint, its proxy gets the pairings of the hub's own sink. A
+    /// new router knows none, and a network that was formed again has only
+    /// new ones.
+    pub(crate) fn gp_proxy_seen(&mut self, device: &str) {
+        let Some(d) = self.devices.get(device) else {
+            return;
+        };
+        if d.gp.is_none()
+            && d.ident().ep(GP_ENDPOINT).is_some()
+            && let Some(nwk) = d.nwk()
+        {
+            self.transport.gp_new_proxy(nwk);
+        }
     }
 
     /// GP events from the NCP.
@@ -289,7 +430,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             GpEvent::Decommissioned { gpd_id } => {
                 let id = gpd_id.device_id();
                 if self.devices.contains_key(&id) {
-                    let _ = self.remove_gp_device_local(&id);
+                    self.forget_device(&id);
                 }
             }
             GpEvent::RemoteStatus {
@@ -378,32 +519,16 @@ impl<T: ZigbeeTransport> Hub<T> {
         let d = self.devices.get_or_insert_with(id.clone(), || {
             Device::new(id.clone(), DeviceKind::Gp { gpd_id }, now)
         });
-        let mut k = d.k_mut();
-        k.fp.gp = Some(Box::new(g));
-        k.fp.endpoints = vec![EndpointFp {
-            ep: GP_ENDPOINT,
-            profile: PROFILE_GP,
-            device_id: u16::from(device_id),
-            in_clusters: Vec::new(),
-            out_clusters: Vec::new(),
-        }];
-        drop(k);
-        d.interview = crate::device::InterviewStep::Done;
+        identify(d, g, device_id);
         d.last_seen = crate::device::Stamp::at(now);
-        d.gp = Some(Box::new(GpState {
-            frame_counter: record.frame_counter,
-            security_level: level,
-            sink: Some(GpSinkRecord {
-                key: None,
-                ..record
-            }),
-            contacts: 0,
-            recent: Default::default(),
-        }));
+        d.gp = Some(gp_state(record));
         if fresh {
             self.emit(HubEvent::DeviceAdded(id.clone()));
         }
         self.resolve_device(&id, now);
+        if let Some(c) = self.devices.get_mut(&id).and_then(|d| d.cold.if_set()) {
+            c.warnings.retain(|w| w != GP_COMMISSION_AGAIN);
+        }
         self.gp_update_warnings(&id);
         self.gp_device_fields(&id, now);
         let rec = self.devices[&id].record();
@@ -725,43 +850,32 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.gp_last_frame = None;
     }
 
-    fn remove_gp_device_local(&mut self, id: &str) -> Result<(), ApiError> {
-        let d = self
-            .devices
-            .remove(id)
-            .ok_or_else(|| ApiError::new("not_found", id.to_string()))?;
-        for e in &d.entities {
-            self.emit(HubEvent::EntityRemoved(e.uid(&d.id)));
+    /// The device of `gpd_id` was removed: so are its bindings, and its
+    /// pairing in the hub's own sink.
+    pub(crate) fn gp_gone(&mut self, gpd_id: GpdId) {
+        let bindings = self.gp.bindings.iter();
+        let ids: Vec<u32> = bindings.filter(|b| b.gpd == gpd_id).map(|b| b.id).collect();
+        for b in ids {
+            self.binding_drop(b);
         }
-        self.emit(HubEvent::DeviceRemoved(id.to_string(), None));
-        Ok(())
+        self.transport.gp_forget(&gpd_id);
     }
 
-    /// Removes a GPD: its on-device bindings first, then the Sink Table
-    /// entry, then (once the NCP took that) its record as `removed` says.
+    /// Removes a GPD: its Sink Table entry, then (once the sink took that)
+    /// device `id` with everything of it ([`Self::forget_device`]).
     pub(crate) fn gp_remove(
         &mut self,
         gpd_id: GpdId,
         send_remove: bool,
-        removed: GpRemoved,
+        id: String,
         now: Millis,
     ) -> Result<J, ApiError> {
         let ticket = self.answer_ticket();
-        let ids: Vec<u32> = self
-            .gp
-            .bindings
-            .iter()
-            .filter(|b| b.gpd == gpd_id)
-            .map(|b| b.id)
-            .collect();
-        for b in ids {
-            let _ = self.delete_binding(b, now);
-        }
         let req = GpRequest::SinkRemove {
             gpd_id,
             flags: u8::from(send_remove),
         };
-        self.control(Request::Gp(req), Then::GpRemove(removed), Some(ticket), now);
+        self.control(Request::Gp(req), Then::GpRemove(id), Some(ticket), now);
         self.answer(ticket)
     }
 
@@ -791,7 +905,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.answer(ticket).map(drop)
     }
 
-    /// `GP_SINK_COMMISSIONING` open; `answer` follows from it.
+    /// Opens the window; `answer` follows from it. Not before the sink has
+    /// the settings asked for: they decide what may pair.
     pub(crate) fn gp_open(
         &mut self,
         duration_s: u16,
@@ -800,6 +915,32 @@ impl<T: ZigbeeTransport> Hub<T> {
         answer: Option<AnswerTo>,
         now: Millis,
     ) {
+        // The last one asked for counts.
+        self.gp_not_opened("another window was asked for");
+        self.gp.opening = Some(Box::new(Opening {
+            duration_s,
+            involve_proxies,
+            exit_on_first_pairing,
+            answer,
+        }));
+        self.gp_sync(now);
+    }
+
+    /// The window asked for does not open.
+    fn gp_not_opened(&mut self, why: &str) {
+        if let Some(a) = self.gp.opening.take().and_then(|o| o.answer) {
+            self.answered(a, Err(ApiError::new("busy", why)));
+        }
+    }
+
+    /// `GP_SINK_COMMISSIONING` open.
+    fn gp_open_now(&mut self, o: Opening, now: Millis) {
+        let Opening {
+            duration_s,
+            involve_proxies,
+            exit_on_first_pairing,
+            answer,
+        } = o;
         let flags = u8::from(involve_proxies) | (u8::from(exit_on_first_pairing) << 1);
         let req = GpRequest::SinkCommissioning {
             action: 1,
@@ -844,6 +985,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// `GP_SINK_COMMISSIONING` close; `answer` follows from it.
     pub(crate) fn gp_close(&mut self, answer: Option<AnswerTo>, now: Millis) {
+        self.gp_not_opened("the window was closed");
         let req = GpRequest::SinkCommissioning {
             action: 0,
             flags: 0,
@@ -867,14 +1009,39 @@ impl<T: ZigbeeTransport> Hub<T> {
             (true, Some(d)) => json!(d.saturating_sub(now).div_ceil(1000)),
             (true, None) => J::Null,
         };
-        json!({
+        let mut o = json!({
             "open": w.open,
             "state": if w.open { "open" } else { "closed" },
             "remaining_s": remaining,
             "involve_proxies": w.involve_proxies,
             "exit_on_first_pairing": w.exit_on_first_pairing,
             "exit_reason": exit_reason_name(w.exit_reason),
-        })
+        });
+        if let Some(why) = self.gp_range_warning() {
+            o["warning"] = why.into();
+        }
+        o
+    }
+
+    /// Why a commissioning may find no device: the coordinator does not
+    /// hear Green Power devices, so a router has to.
+    fn gp_range_warning(&self) -> Option<String> {
+        if self.cfg.gp_direct != Some(false) {
+            return None;
+        }
+        let known = self
+            .devices()
+            .filter(|d| d.gp.is_none() && d.ident().ep(GP_ENDPOINT).is_some())
+            .count();
+        let hint = if known == 0 {
+            "no router of this network is known to have one".to_string()
+        } else {
+            format!("{known} known in this network")
+        };
+        Some(format!(
+            "this coordinator does not hear Green Power devices itself: a router with a \
+             Green Power proxy has to be near the device ({hint})"
+        ))
     }
 
     fn gp_window_event(&mut self, now: Millis) {
@@ -911,6 +1078,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         if self.gp.window.open && self.gp.window.deadline.is_some_and(|d| now >= d) {
             self.gp_window_closed(3, now);
         }
+        if self.gp.retry.is_some_and(|at| now >= at) {
+            self.gp_apply_config(now);
+        }
         self.gp
             .pending
             .retain(|x| now.saturating_sub(x.last) <= PENDING_TTL_MS);
@@ -941,28 +1111,42 @@ impl<T: ZigbeeTransport> Hub<T> {
         r
     }
 
+    /// The sink's settings: those written through the API, else its kind's
+    /// defaults. A radio with its own sink stays in its mode, the derived
+    /// group of each GPD; the hub's own has one group for all, as each
+    /// takes an entry of the radio's small group table.
+    fn gp_settings(&self) -> GpSinkSettings {
+        let mut s = self.gp.sink;
+        if self.cfg.gp_own_sink {
+            s.communication_mode = 2;
+        }
+        s
+    }
+
     /// `gp/config/get` (and the result of `gp/config`).
     pub fn gp_config(&self) -> J {
-        let s = &self.gp.sink;
+        let s = self.gp_settings();
         json!({
             "security_level": s.security_level,
             "communication_mode": s.communication_mode,
             "group": self.cfg.gp_group,
             "source": if s.from_api { "api" } else { "default" },
+            "applied": !self.gp_config_due(),
             "warning": (s.security_level > 0).then_some("GPDs below this level (e.g. FlowerX GP) are rejected"),
         })
     }
 
-    /// `gp/config`: writes `GP_SINK_CONFIG`; an absent field keeps its
-    /// current value.
+    /// `gp/config`: the settings the sink is to have; an absent field keeps
+    /// its current value. The caller stores them and then has them written
+    /// ([`Self::gp_apply_config`]).
     pub fn gp_set_config(
         &mut self,
         security_level: Option<u8>,
         communication_mode: Option<u8>,
-        now: Millis,
     ) -> Result<J, ApiError> {
-        let level = security_level.unwrap_or(self.gp.sink.security_level);
-        let mode = communication_mode.unwrap_or(self.gp.sink.communication_mode);
+        let now_set = self.gp_settings();
+        let level = security_level.unwrap_or(now_set.security_level);
+        let mode = communication_mode.unwrap_or(now_set.communication_mode);
         if level > 3 {
             return Err(ApiError::new("invalid_value", "security_level must be 0–3"));
         }
@@ -972,33 +1156,105 @@ impl<T: ZigbeeTransport> Hub<T> {
                 "communication_mode must be 0–3",
             ));
         }
-        let req = GpRequest::SinkConfig {
-            mode: 1,
-            communication_mode: mode,
-            group: self.cfg.gp_group,
-            exit_mode: 0x02,
-            window_s: 180,
-            security_level: level,
-            groupcast_radius: 0,
-        };
-        let s = GpSinkSettings {
+        if self.cfg.gp_own_sink && mode != 2 {
+            return Err(ApiError::new(
+                "unsupported",
+                "with this radio the hub runs the Green Power sink: only mode 2 (one group for all devices)",
+            ));
+        }
+        self.gp_replace_settings(GpSinkSettings {
             security_level: level,
             communication_mode: mode,
             from_api: true,
-        };
-        let ticket = self.answer_ticket();
-        self.control(Request::Gp(req), Then::GpConfig(s), Some(ticket), now);
-        self.answer(ticket)
+        });
+        Ok(self.gp_config())
     }
 
-    /// The sink settings written: kept, announced; the `gp/config` result.
-    pub(crate) fn gp_sink_set(&mut self, s: GpSinkSettings) -> J {
-        self.gp.sink = s;
-        let body = self.gp_config();
-        self.emit(HubEvent::Gp {
-            kind: "gp/config".into(),
-            body: body.clone(),
-        });
-        body
+    /// The settings asked for ([`Self::gp_replace_settings`]).
+    pub fn gp_wanted(&self) -> GpSinkSettings {
+        self.gp.sink
+    }
+
+    /// Takes `s` for the settings asked for (`gp/config`, or those before
+    /// it when the new ones could not be stored).
+    pub fn gp_replace_settings(&mut self, s: GpSinkSettings) {
+        if std::mem::replace(&mut self.gp.sink, s) != s {
+            let body = self.gp_config();
+            self.emit(HubEvent::Gp {
+                kind: "gp/config".into(),
+                body,
+            });
+        }
+    }
+
+    /// The sink may have other settings than those asked for.
+    fn gp_config_due(&self) -> bool {
+        let s = self.gp_settings();
+        self.gp.applied != Some(s) && (s.from_api || self.gp.changed)
+    }
+
+    /// Writes the settings to the sink; again until it confirms them. Not
+    /// while its window is open: that keeps the way it ends.
+    pub fn gp_apply_config(&mut self, now: Millis) {
+        self.gp.retry = None;
+        if self.cfg.gp_direct.is_none() || !self.gp_config_due() {
+            return;
+        }
+        if self.gp.window.open {
+            self.gp.retry = Some(now + CONFIG_RETRY_MS);
+        } else {
+            self.gp_sync(now);
+        }
+    }
+
+    /// Brings the sink to the settings asked for, one write at a time, and
+    /// opens the window that waits once it has them.
+    fn gp_sync(&mut self, now: Millis) {
+        if self.gp.writing {
+            return;
+        }
+        let s = self.gp_settings();
+        if self.gp.applied == Some(s) {
+            if let Some(o) = self.gp.opening.take() {
+                self.gp_open_now(*o, now);
+            }
+            return;
+        }
+        if self.gp.opening.is_none() && !self.gp_config_due() {
+            return;
+        }
+        self.gp.writing = true;
+        let req = GpRequest::SinkConfig {
+            mode: 1,
+            communication_mode: s.communication_mode,
+            group: self.cfg.gp_group,
+            exit_mode: 0x02,
+            window_s: 180,
+            security_level: s.security_level,
+            groupcast_radius: 0,
+        };
+        self.control(Request::Gp(req), Then::GpConfig(s), None, now);
+    }
+
+    /// The sink has the settings `s`, or did not take them. Others may have
+    /// been asked for meanwhile: they are written then.
+    pub(crate) fn gp_config_written(
+        &mut self,
+        s: GpSinkSettings,
+        r: Result<(), CoordError>,
+        now: Millis,
+    ) {
+        self.gp.writing = false;
+        if let Err(e) = r {
+            let wait = self.gp.retry_wait.max(CONFIG_RETRY_MS);
+            self.gp.retry = Some(now + wait);
+            self.gp.retry_wait = (wait * 2).min(CONFIG_RETRY_MAX_MS);
+            return self.gp_not_opened(&e.to_string());
+        }
+        self.gp.applied = Some(s);
+        self.gp.changed = s.from_api;
+        self.gp.retry = None;
+        self.gp.retry_wait = 0;
+        self.gp_sync(now);
     }
 }

@@ -38,8 +38,18 @@ pub struct Tables {
 /// Green Power support.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GpSupport {
-    /// The NCP runs a GP sink.
+    /// There is a GP sink: the NCP's, or the hub's behind this backend
+    /// ([`host_sink`](Self::host_sink)).
     pub sink: bool,
+    /// The sink runs on the hub: the backend hands over the frames for the
+    /// GP endpoint and refuses [`Request::Gp`](crate::Request::Gp).
+    pub host_sink: bool,
+    /// GPDs in the coordinator's own radio range are heard. Without it a
+    /// router with a GP proxy near them is required.
+    pub direct: bool,
+    /// The coordinator can answer a GPD it hears: bidirectional
+    /// commissioning without another proxy.
+    pub bidirectional: bool,
     /// The NCP runs a GP proxy.
     pub proxy: bool,
     /// Sink table capacity.
@@ -141,4 +151,23 @@ pub struct Capabilities {
     /// EZSP `setManufacturerCode`, ZRHP `NWK_SET_MANUFACTURER_CODE` (an
     /// older zigbee-rs NCP refuses it as unsupported); not Z-Stack.
     pub manufacturer_code: bool,
+}
+
+impl Capabilities {
+    /// There is a Green Power sink: the radio's own (a zigbee-rs one always
+    /// has it, whether its firmware says so or not) or the hub's.
+    pub fn green_power(&self) -> bool {
+        self.gp.sink || self.backend == BackendKind::Zrhp
+    }
+
+    /// Groups the hub endpoint can be in: the radio's group table, less the
+    /// entry kept for the hub's own Green Power sink (whether a device uses
+    /// it yet or not).
+    pub fn hub_groups(&self) -> Option<u16> {
+        Some(
+            self.tables
+                .multicast?
+                .saturating_sub(self.gp.host_sink.into()),
+        )
+    }
 }

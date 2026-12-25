@@ -255,7 +255,7 @@ UART занят программой обновления NCP). Его keepalive
 объявляет NWK Leave: `announce` ни на что не влияет.
 
 ## Запросы
-<!-- source: #requests sha256:e6e949931700 -->
+<!-- source: #requests sha256:fe70ba7ea24d -->
 
 | Запрос | MT | Исход |
 |---|---|---|
@@ -268,7 +268,7 @@ UART занят программой обновления NCP). Его keepalive
 | install codes ([install-codes.md](install-codes.ru.md)) | `APP_CNF_BDB_ADD_INSTALLCODE` формат 2 (производный ключ) при добавлении кода, `ZDO_REMOVE_LINK_KEY` при удалении или истечении (но не после подключения устройства); только install codes: `APP_CNF_BDB_SET_JOINUSESINSTALLCODEKEY` на время окна | `install_codes`, `install_code_only` |
 | удаление устройства | адрес забывается; `ZDO_EXT_SEC_APS_REMOVE_REQ` через родителя, если родитель — роутер, `ZDO_REMOVE_LINK_KEY`; Mgmt_Leave_req движок отправляет сам | |
 | перечень устройств | менеджер адресов (расширенный NV `ADDRMGR`, одно чтение на запись: 285 записей в сборках Koenkk) | |
-| Green Power | отказ (`CoordError::Unsupported`) | |
+| Green Power | собственный sink хаба ([device-support.md §13.1](device-support.ru.md#131-разделение-работы-с-ncp)) через endpoint 242 (`AF_REGISTER`, `ZDO_EXT_ADD_GROUP`) | только туннелированные кадры: сборка 20250321 не сообщает ни об одном GPDF, который слышит сам координатор (0 из всех проверенных видов, при 30 из 30 контрольных кадров inter-PAN) |
 | код производителя координатора ([coordinator-boundary.md §2.8](coordinator-boundary.ru.md#28-код-производителя-координатора-при-подключении-устройств-lumi)) | отказ (`CoordError::Unsupported`): node descriptor Z-Stack вкомпилирован (`ZDConfig.c`), ни команда MT, ни элемент NV его не задают. Прошивка координатора Koenkk сама отвечает устройствам LUMI `0x115F` | `manufacturer_code` false |
 
 В полёте: не более 16 unicast ждут своего `AF_DATA_CONFIRM`
@@ -283,7 +283,7 @@ UART занят программой обновления NCP). Его keepalive
 завершает запрос как `Unknown` через `confirm_timeout` (60 с).
 
 ## Индикации
-<!-- source: #indications sha256:1a32d3fccc12 -->
+<!-- source: #indications sha256:45948f641e5e -->
 
 - `AF_INCOMING_MSG` / `AF_INCOMING_MSG_EXT` → `ApsIndication` (профиль
   зарегистрированной конечной точки, LQI; Z-Stack не сообщает RSSI:
@@ -331,7 +331,7 @@ UART занят программой обновления NCP). Его keepalive
   Record устройства) → `RouteRecord` (пассивная карта сети), учитывается.
 - `APP_CNF_BDB_COMMISSIONING_NOTIFICATION`, `ZDO_CONCENTRATOR_IND`:
   журналируются и учитываются. AREQ Green Power игнорируется и
-  учитывается.
+  учитывается; ни одного не было.
 
 ## Сетевые операции
 <!-- source: #network-operations sha256:b570b2dd80b2 -->
@@ -358,14 +358,14 @@ Z-Stack сообщает каждый ответ ZDO дважды: `ZDP_Incoming
 поэтому тесты встречают двойника так же, как стик.
 
 ## Возможности
-<!-- source: #capabilities sha256:069031244d7f -->
+<!-- source: #capabilities sha256:6dd0bc5e13dd -->
 
 | Возможность | ZNP |
 |---|---|
 | `max_in_flight`, `max_asdu` | 16, 82 |
 | фрагментация | нет |
 | членство в группах | да; размер таблицы неизвестен (`APS_MAX_GROUPS` не сообщается): `tables.multicast` отсутствует |
-| Green Power | нет (`gp` пуст) |
+| Green Power | sink хаба (`gp.host_sink`); `gp.direct` нет: нужен роутер с прокси |
 | код производителя | нет (`manufacturer_code` false) |
 | сосуществование (PTA) | нет |
 | радио | сканирование энергии, смена канала, мощность передатчика (диапазон неизвестен); без активного сканирования |
@@ -578,7 +578,7 @@ Koenkk называет для этого стика; CCFG сохраняет з
   (SLZB-06, UZG-01).
 
 ## Что не проверено, известные пробелы
-<!-- source: #not-verified-known-gaps sha256:84ec7856d647 -->
+<!-- source: #not-verified-known-gaps sha256:5ab889a744e5 -->
 
 - Какие ответы ZDO `MT_ZdoDirectCB` пересылает собственным AREQ на каждой
   сборке и задержка двойника под нагрузкой (взято из `zd_profile.c` TI и
@@ -593,7 +593,7 @@ Koenkk называет для этого стика; CCFG сохраняет з
 - Перевод энергии в дБм — оценка.
 - Поведение дельты счётчика кадров при восстановлении на реальных сборках
   Z-Stack, кроме этого стика (Z-Stack пишет счётчик в NV шагами).
-- Активное сканирование, Green Power и фрагментация — на будущее.
+- Активное сканирование и фрагментация — на будущее.
   Обновление прошивки радио (ROM-загрузчик TI через линию BSL платы) есть
   в прошивке lite-редакции, вне бэкенда; что и на какой плате
   запускалось, указано на страницах плат и в `docs/compatibility.md`.

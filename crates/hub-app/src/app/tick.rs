@@ -217,6 +217,8 @@ impl Runner {
             s.network_up = ready && st.network_state == NetState::Up;
             s.jobs = self.admin.jobs_running();
         }
+        #[cfg(feature = "host-gp")]
+        self.gp_network();
         self.store_tick();
         self.stack_tick();
         // The NCP health watchdog's resets go into the network log (its
@@ -235,7 +237,7 @@ impl Runner {
             self.ota.set_asdu(st.caps.as_ref().map(|c| u32::from(c.max_asdu)));
             self.set_maintenance(true, st.caps.as_deref());
             // The hub endpoint's groups: as many as the NCP's group table holds.
-            self.engine.cfg.hub_groups_max = st.caps.as_ref().and_then(|c| c.tables.multicast);
+            self.engine.cfg.hub_groups_max = st.caps.as_ref().and_then(|c| c.hub_groups());
         }
         // Group memberships of the hub endpoint, once per NCP session.
         if self.registered && ready && verified && self.groups_for != cookie {

@@ -124,6 +124,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     pub(super) fn send_aps(&mut self, id: RequestId, req: ApsRequest, timeout: Duration) {
+        if !req.options.due(self.epoch) {
+            warn!("znp: a press is dropped: it is old or of an earlier session");
+            return self.done(id, Terminal::Refused(CoordError::LinkDown));
+        }
         let zdo = req.src_ep == 0 || req.profile == 0;
         let (mode, addr, dst) = match req.dst {
             ApsDst::Nwk(n) if n >= 0xFFF8 => {

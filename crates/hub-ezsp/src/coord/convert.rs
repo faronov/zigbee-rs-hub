@@ -3,12 +3,16 @@
 //! [`ApsIndication`]s, the [`Capabilities`] of a session and the
 //! EmberZNet counter names.
 
+#[cfg(any(test, feature = "green-power"))]
+use hub_coord::gp::{DirectGpdf, GpdId};
 use hub_coord::{
     ApsIndication, BackendKind, BackupSupport, Capabilities, Code, CoordError, GpSupport,
     InstallCodeSupport, Kind, OwnershipModel, RadioOps, Tables, Terminal,
 };
 use hub_vecmap::VecMap;
 
+#[cfg(any(test, feature = "green-power"))]
+use crate::ezsp::gp::{GpAddress, GpepIncoming};
 use crate::ezsp::types::*;
 use crate::host::HostError;
 
@@ -233,9 +237,12 @@ pub(crate) const CAPS_CONFIG: &[ConfigId] = &[
 /// The [`Capabilities`] of a session from the configuration values the
 /// NCP reported (`config`) and its `maximumPayloadLength`. Backup and
 /// restore are offered (an NCP that does not export its key gives backups
-/// without keys); Green Power and NCP firmware update stay off until their
-/// follow-ups.
-pub fn capabilities(config: &VecMap<u8, u16>, max_payload: Option<u8>) -> Capabilities {
+/// without keys); NCP firmware update stays off until its follow-up.
+pub fn capabilities(
+    config: &VecMap<u8, u16>,
+    max_payload: Option<u8>,
+    gp: GpSupport,
+) -> Capabilities {
     let get = |id: ConfigId| config.get(&id.0).copied();
     Capabilities {
         backend: BackendKind::Ezsp,
@@ -258,7 +265,7 @@ pub fn capabilities(config: &VecMap<u8, u16>, max_payload: Option<u8>) -> Capabi
             bindings: get(ConfigId::BINDING_TABLE_SIZE),
             link_keys: get(ConfigId::KEY_TABLE_SIZE),
         },
-        gp: GpSupport::default(),
+        gp,
         coex: false,
         radio: RadioOps {
             energy_scan: true,
@@ -335,6 +342,46 @@ pub const COUNTERS: &[(&str, &str)] = &[
     ("address_conflict_sent", "nwk"),
     ("csl_rx_schedule_failed", "mac"),
 ];
+
+/// The GPD address of `dGpSend`.
+#[cfg(any(test, feature = "green-power"))]
+pub fn gp_address(id: &GpdId) -> GpAddress {
+    match *id {
+        GpdId::SrcId(s) => GpAddress::SrcId(s),
+        GpdId::Ieee { ieee, endpoint } => GpAddress::Ieee {
+            ieee: ieee.to_le_bytes(),
+            endpoint,
+        },
+    }
+}
+
+/// A GPDF the NCP's radio heard, for the hub's sink.
+#[cfg(any(test, feature = "green-power"))]
+pub fn direct_gpdf(f: GpepIncoming) -> DirectGpdf {
+    let opened = f.opened();
+    DirectGpdf {
+        gpd_id: match f.address {
+            GpAddress::SrcId(s) => GpdId::SrcId(s),
+            GpAddress::Ieee { ieee, endpoint } => GpdId::Ieee {
+                ieee: u64::from_le_bytes(ieee),
+                endpoint,
+            },
+        },
+        mac_seq: f.sequence,
+        security_level: f.security_level & 0x03,
+        individual_key: f.key_type != 0,
+        auto_commissioning: f.auto_commissioning,
+        rx_after_tx: f.rx_after_tx,
+        frame_counter: f.frame_counter,
+        command_id: f.command_id,
+        payload: f.payload,
+        mic: f.mic.to_le_bytes(),
+        opened,
+        link: f.link,
+        // The link quality class is all there is.
+        lqi: [0, 85, 170, 255][usize::from(f.link >> 6)],
+    }
+}
 
 #[cfg(test)]
 mod tests {

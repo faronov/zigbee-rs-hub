@@ -9,6 +9,7 @@ members = [
     "crates/hub-core",
     "crates/hub-devices",
     "crates/hub-ezsp",
+    "crates/hub-gp",
     "crates/hub-host",
     "crates/hub-link",
     "crates/hub-matter",
@@ -58,6 +59,7 @@ default-members = [
     "crates/hub-core",
     "crates/hub-devices",
     "crates/hub-ezsp",
+    "crates/hub-gp",
     "crates/hub-host",
     "crates/hub-link",
     "crates/hub-matter",
@@ -92,6 +94,7 @@ hub-store = { path = "crates/hub-store" }
 hub-coord = { path = "crates/hub-coord" }
 hub-ncp = { path = "crates/hub-ncp" }
 hub-ezsp = { path = "crates/hub-ezsp" }
+hub-gp = { path = "crates/hub-gp" }
 hub-znp = { path = "crates/hub-znp" }
 hub-zigate = { path = "crates/hub-zigate" }
 hub-link = { path = "crates/hub-link" }
@@ -104,8 +107,9 @@ hub-host = { path = "crates/hub-host" }
 # zigbee-rs crates, all at one master revision (c8bda31f, 2026-12-09: #76, link payload arenas):
 # ZRHP v1 protocol crate and the Green Power commissioning decoder and
 # default translation used by the device engine.
-zigbee-zrhp = { git = "https://github.com/faronov/zigbee-rs", rev = "c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302", default-features = false }
-zigbee-gp = { git = "https://github.com/faronov/zigbee-rs", rev = "c8bda31fa8fb2bf8d7ff69c5be5a1cb1bd067302", features = ["sink"] }
+zigbee-zrhp = { git = "https://github.com/faronov/zigbee-rs", rev = "fd407b83bc6cbff91b81104a1f2382d9a263bf00", default-features = false }
+zigbee-gp = { git = "https://github.com/faronov/zigbee-rs", rev = "fd407b83bc6cbff91b81104a1f2382d9a263bf00", features = ["sink"] }
+zigbee-crypto = { git = "https://github.com/faronov/zigbee-rs", rev = "fd407b83bc6cbff91b81104a1f2382d9a263bf00" }
 
 [profile.release]
 opt-level = "z"

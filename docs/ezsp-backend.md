@@ -421,7 +421,11 @@ sizes from the configuration values the NCP took, group membership,
 energy/active scan, channel change and TX power, diagnostics, backup (with
 keys) and restore, the coordinator's manufacturer code (`setManufacturerCode`,
 frame 0x0015, for LUMI joins: [coordinator-boundary.md §2.8](coordinator-boundary.md#28-coordinator-manufacturer-code-while-lumi-devices-join);
-the hub's normal code on EZSP is `0x1049`). No fragmentation, Green Power or coexistence yet. The
+the hub's normal code on EZSP is `0x1049`). Green Power runs in
+the hub's own sink ([device-support.md §13.1](device-support.md#131-division-of-work-with-the-ncp)):
+`gpepIncomingMessageHandler` (0x00C5) and `dGpSend` (0x00C6)
+and tunnelled frames, on every version. No fragmentation or
+coexistence yet. The
 backend reports no firmware update method (`fw_update: None`): the EFR32's
 firmware is written outside it, by the gateway firmware through the Gecko
 bootloader's XMODEM menu (`hub_core::gecko`, `firmware/gateway/src/ncp.rs`;
@@ -969,12 +973,8 @@ next wake-up, up to the engine's tries.
 
 1. Done here: network backup and restore (OCB), "Backup and restore"
    above; its hardware checks are part of 6.
-2. **Green Power via EZSP**, in product scope: GP endpoint 242,
-   `gpepIncomingMessageHandler` → `CoordEvent::Gp` (the callback already
-   reaches the worker's GP path), sink table (`gpSinkTable*`,
-   `gpSinkCommission`), proxy table, `dGpSend` / `dGpSentHandler` for GP
-   requests and remote provisioning (`Accepted.zcl_tsn` chosen by the
-   host).
+2. Done: Green Power, in the hub's own sink; the NCP's sink and proxy
+   tables are not used. Open: a hardware test.
 3. NCP firmware update: done outside the backend. The gateway firmware
    parks the backend, resets the EFR32 into its Gecko bootloader through
    the board's lines and sends the GBL over XMODEM-CRC (`hub_core::gecko`;

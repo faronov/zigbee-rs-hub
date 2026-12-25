@@ -945,7 +945,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
-    fn binding_drop(&mut self, id: u32) {
+    pub(super) fn binding_drop(&mut self, id: u32) {
         if let Some(i) = self.gp.bindings.iter().position(|b| b.id == id) {
             let b = self.gp.bindings.remove(i);
             self.binding_gone(&b);
@@ -1353,8 +1353,9 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// A target announced itself (Device_annce, rejoin) or was interviewed:
-    /// it is asked now.
+    /// it is asked now, and its proxy may have lost the pairings.
     pub(crate) fn gp_target_announced(&mut self, device: &str, now: Millis) {
+        self.gp_proxy_seen(device);
         for l in self.gp.links.iter_mut().filter(|l| l.device == device) {
             l.due = now;
         }

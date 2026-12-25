@@ -97,6 +97,12 @@ pub struct HubConfig {
     /// unless it announces itself first; `None`: it starts at the join
     /// (EZSP).
     pub authorize_wait_ms: Option<Millis>,
+    /// Whether the coordinator hears Green Power devices in its own range
+    /// (`false`: Z-Stack, and EmberZNet versions whose frames are not
+    /// known); `None`: no Green Power, or not known yet.
+    pub gp_direct: Option<bool>,
+    /// The Green Power sink is the hub's own, not the radio's.
+    pub gp_own_sink: bool,
     /// Frames kept per device for `devices/diagnostics` (each takes 12 B
     /// and its payload).
     pub diag_frames: usize,
@@ -149,6 +155,8 @@ impl Default for HubConfig {
             clock: Clock::default(),
             hub_groups_max: None,
             authorize_wait_ms: None,
+            gp_direct: None,
+            gp_own_sink: false,
             diag_frames: crate::device::DIAG_FRAMES,
             diag_frames_bytes: None,
             max_devices: None,
@@ -1284,6 +1292,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             for e in &d.entities {
                 self.emit(HubEvent::EntityRemoved(e.uid(&d.id)));
             }
+            if let DeviceKind::Gp { gpd_id } = d.kind {
+                self.gp_gone(gpd_id);
+            }
         }
         self.pending.retain(|_, p| p.device != id);
         self.interview_quirks.retain(|x| x != id);
@@ -1498,7 +1509,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             10 => ("gp_data", json!(more.gp_data)),
             11 => ("counters", json!(d.diag.counters)),
             12 => ("expression_errors", d.entities.iter().filter(|e| e.state.cold().errors > 0).map(|e| json!({"uid": e.uid(&d.id), "errors": e.state.cold().errors})).collect()),
-            13 => ("frames", d.diag.frames.iter().map(|(t, c, p)| json!({"time": ts(t), "cluster": format!("0x{c:04x}"), "hex": crate::expr::hex(p)})).collect()),
+            13 => ("frames", d.diag.frames.iter().map(|(t, c, p, len)| {
+                let mut f = json!({"time": ts(t), "cluster": format!("0x{c:04x}"), "hex": crate::expr::hex(p)});
+                if let Some(len) = len {
+                    f["length"] = len.into();
+                }
+                f
+            }).collect()),
             14 => ("schema_error", json!(d.cold.schema.error)),
             15 => ("interview_partial", d.interview_partial.into()),
             16 => ("interview_resumes", json!(d.cold.interview_resumes)),

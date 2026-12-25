@@ -10,7 +10,7 @@ the definition format (sections 3.2–3.3, 6–9, 12.1, 13.3, 14.4) in
 entity engine (3–5, 10–13) in `crates/hub-devices`
 ([README](../crates/hub-devices/README.md)); the catalog, storage and the
 WebSocket API (9, 14, 16) in `crates/hub-app` and `crates/hub-web` (API
-version 1.17; each addition names the version that brought it). Not
+version 1.18; each addition names the version that brought it). Not
 implemented: the WASM hook (6.9, reserved only). Sections 17 and 18 mix
 measurements with the test plan. Code fragments are illustrations, not
 APIs, except where they name those crates.
@@ -2716,9 +2716,9 @@ HA integration can surface as a repair issue.
 
 The hub:
 
-- configures the sink at every NCP start: `GP_SINK_CONFIG{mode 1
-  NCP_SINK, communication_mode 2 pre-commissioned groupcast, group 0x0B84,
-  exit_mode, window_s, security_level 0x00 (user setting), radius}`;
+- writes the sink's settings (`GP_SINK_CONFIG`) at every NCP start when the
+  user has changed them (`gp/config`, 13.7), and before a window opens; else
+  the NCP keeps its defaults (security level 0x00, mode 1);
 - keeps the **GP device registry** (identity, commissioning data, resolution,
   entities) in the host store, and mirrors the Sink Table: at every start it
   reads `GP_SINK_TABLE_READ` and reconciles (entries only on the NCP → device
@@ -2734,14 +2734,85 @@ commands, and every accepted command reaches the hub as `EVT_GP_FRAME` with
 GPD commands take effect through the hub's entities, events and **GP
 bindings** (D23, 13.8), which the hub executes.
 
-**Other radios.** EmberZNet (EZSP) and Z-Stack radios have no sink the hub
-uses. Their backends do not report the `green_power` capability and the web
-page has no Green Power tab. An image for such radios only (zrh-gw03,
-zrh-gw90, zrh-s3-mg21, zrh-mp10 and the other EZSP and Z-Stack images) is
-built without the feature `green-power`: `gp/*` requests answer
-`unsupported` and say that this hub cannot run bindings. It keeps the ones
-another image stored, puts them into its backups and takes them from a
-restored one. An image with the feature runs them again.
+**The hub's own sink (EZSP, Z-Stack).** These NCPs have no sink the hub
+could use, so the same zigbee-rs sink runs on the hub (`crates/hub-gp`,
+feature `host-gp`) behind the same requests and events. Everything above
+applies, with these differences:
+
+| | EZSP | Z-Stack |
+|---|---|---|
+| GPDs in the coordinator's own range | heard, and answered by its radio (`dGpSend`) | **not heard**: a router with a Green Power proxy has to be near them |
+| GPDs near a router with a proxy | yes | yes |
+| Bidirectional commissioning | the coordinator or a proxy answers | a proxy answers |
+| Versions | all the hub supports: EZSP 8 to 19 | measured on build 20250321 only |
+
+- `gp/commissioning/status` and the open event say in `warning` when a
+  proxy is needed, and whether the network has a router with one.
+- **The pairing is a part of the device's record** (`dev/gp:<id>`): the Sink
+  Table entry with the GPD's key and frame counter. Both are stored and
+  deleted in one write, whatever removes the device. The API, backups and
+  logs never show it. A hub up to 0.7.6 does not read such a record: it
+  lists it as unreadable and keeps it, and the device works again after the
+  update.
+- **Stored first.** A pairing or a removal is stored before the routers, the
+  API or a binding learn of it, and the settings before they are answered.
+  What the store does not take has not happened: `gp/failed` with the reason
+  `NotStored`, or an error to the request. A switch whose sign-off could not
+  be stored goes on working.
+- **A press acts first**, its counter is stored right after it. A store that
+  does not take it is tried again; meanwhile the device has the warning
+  `not_saved`. Only a power cut in that time matters: presses that somebody
+  recorded before could then be repeated once. Without a power cut the hub
+  knows the newest counter and never accepts a frame twice.
+- **Counters** are written exactly for presses, within a budget, and every 64
+  frames for reports; after a start the sink skips ahead by as much.
+- **Right after a start** a Z-Stack radio is busy for about 4 s: the hub reads
+  its device tables, and the frames wait. A press in that time comes late, or
+  is dropped when it waited longer than 3 s.
+- **The radio starts again.** A frame that was heard before it does nothing.
+  The proxies are told all pairings once in each session, by broadcasts from
+  10 s after its start: they may have missed one.
+- **Only while it is needed.** The sink takes memory (about 6 KB) and an entry
+  of the radio's group table (0x0B84) only while a GPD is paired or the
+  window is open. The entry is kept free for it: `groups/create` offers one
+  group less.
+- **One two-way GPD at a time.** The Commissioning Reply waits for the GPD's
+  next frame, at most 30 s from its first one; until then another GPD that
+  needs a reply waits. After that the commissioning is over, and the reply is
+  taken back. GPDs that send only are not held up.
+- **Too little memory.** A new GPD is refused (`gp/failed`, `LowMemory`) when
+  the hub has less free memory than joining needs. With a zigbee-rs radio the
+  hub cannot refuse a single GPD: the NCP pairs it. There it only does not
+  open the window, or closes it.
+- **Not offered by it:** mode 1 (a derived group for each GPD), bindings that
+  run on the light itself, a window opened by another device, and changes to
+  the Sink Table of a light. The hub reads that table before it runs a
+  binding to the light. If the light is paired with the switch itself, the
+  binding stays `pending` and says so in `error`: unpair the switch at the
+  light, then use `gp/bindings/verify`.
+- **Proxies that join later.** A router knows no GPD when it joins, and
+  after `network/reset` all of them are new. When the hub reads a router's
+  endpoint 242 or the router announces itself, the sink sends it a GP
+  Pairing for every paired GPD, one every 0.5 s, 10 s after it was seen.
+- **Another radio.** Between EZSP and Z-Stack radios the pairings stay. A
+  zigbee-rs NCP has a sink of its own: after a change to or from one, a GPD
+  that sink does not know has the warning `gp_commission_again` and does
+  nothing until it is commissioned again. The hub keeps its own pairing of a
+  GPD until a zigbee-rs NCP pairs that GPD itself.
+- **Backups** hold no pairings, with any radio. `network/backup` names the
+  devices in `metadata.internal.zigbee_rs.green_power_not_included`, and the
+  web page says it before a restore: on another hub or radio they have to be
+  paired again.
+- The NCP's own proxy and sink tables are never written.
+
+**Radios without a sink in the image.** An image that has neither the
+zigbee-rs backend nor the hub's own sink (zrh-gw03 and zrh-s3-mg21, whose
+flash is too small for it, and the other EZSP and Z-Stack images without
+`host-gp`) is built without the feature `green-power`: the `green_power`
+capability is not reported, the web page has no Green Power tab, `gp/*`
+requests answer `unsupported` and say that this hub cannot run bindings. It
+keeps the ones another image stored, puts them into its backups and takes
+them from a restored one. An image with the feature runs them again.
 
 ### 13.2 Identity and commissioning data
 
@@ -2927,7 +2998,7 @@ Manufacturer-specific frames (no example device uses them yet; illustrative):
 
 | API | ZRHP | Notes |
 |---|---|---|
-| `gp/commissioning/open {duration_s ≤ 600, involve_proxies: true, exit_on_first_pairing: false}` | `GP_SINK_COMMISSIONING{action 1, flags, window_s}` | a `duration_s` of 0 closes the window; `device_limit` when the hub has no room for another device; also offered from the "permit join" dialog, as zigpy does (`NWK_PERMIT_JOIN` + GP window) |
+| `gp/commissioning/open {duration_s ≤ 600, involve_proxies: true, exit_on_first_pairing: false}` | `GP_SINK_COMMISSIONING{action 1, flags, window_s}` | a `duration_s` of 0 closes the window; `device_limit` when the hub has no room for another device, `store_unavailable` (unless `confirm_unsaved` is true) and `low_memory` as for `network/permit_join`; the window also closes when joining would (event `join_closed`); also offered from the "permit join" dialog, as zigpy does (`NWK_PERMIT_JOIN` + GP window) |
 | `gp/commissioning/close` | `GP_SINK_COMMISSIONING{action 0}` | |
 | `gp/commissioning/status` (API 1.2) | hub state | `{open, state, remaining_s, involve_proxies, exit_on_first_pairing, exit_reason, pending: [{gpd, command_id, result, since, time}], failed: [{gpd, reason, reason_code, time}]}`; `remaining_s` is `null` for a window without a deadline, 0 when closed; `pending` holds at most 8 GPDs (dropped 60 s after their last commissioning frame, on `gp/commissioned` or `gp/failed`), `failed` the last 8 failures, newest first; times in s like `last_seen`; not persisted |
 | event `gp/commissioning` | `EVT_GP_COMMISSIONING`, and the hub's own open/close/expiry | `state` (`open`/`closed`), `remaining_s`, `exit_reason` (`none`, `explicit`, `first_pairing`, `timeout`); API 1.2 adds `open`, `involve_proxies`, `exit_on_first_pairing` (the body of `gp/commissioning/status` without the lists). The hub keeps its own deadline, as for permit join (14.2): an NCP image need not report the window, so the hub reports opening and closing through the API, its expiry and the exit after the first pairing itself |
@@ -2935,9 +3006,9 @@ Manufacturer-specific frames (no example device uses them yet; illustrative):
 | event `gp/commissioned` | `EVT_GP_COMMISSIONED` + the stored payload + the resolution | device appears with its entities |
 | event `gp/failed` | `EVT_GP_COMMISSIONING_FAILED{reason}` | `{gpd, reason, reason_code, time}`: reason text from `SinkDrop` (SecurityPolicy, TableFull, NoTempMaster, …); `reason_code` and `time` since 1.2 |
 | `gp/devices/list` | hub registry + `GP_SINK_TABLE_READ` | device records plus `security_level`, `frame_counter`, `sink` (the `R_GP_SINK` record without the key; the hub does not keep it, 13.8) and, since 1.2, `device_id` (GPD DeviceID) and `commands` (GPD commands from the commissioning payload and seen since, sorted); "on NCP but unknown to the hub" is not listed yet (14.5) |
-| `gp/devices/remove {device, send_remove: true}` | `GP_SINK_REMOVE{gpd_id, flags bit0}` | `send_remove` sends GP Pairing RemoveGPD to proxies |
+| `gp/devices/remove {device, send_remove: true}` | `GP_SINK_REMOVE{gpd_id, flags bit0}` | `send_remove` sends GP Pairing RemoveGPD to proxies. With a zigbee-rs radio the radio removes it first: if it refuses or does not answer, the device and its bindings stay. With the hub's sink the bindings are deleted from the store first, then its record; if one cannot be deleted, the request fails: the device stays paired and works, bindings already deleted are gone, and the request can be repeated |
 | `gp/config {security_level?, communication_mode?}` | `GP_SINK_CONFIG` | admin only; stays 0x00 (D14); a level > 0 would reject unsecured GPDs such as FlowerX GP. Since 1.2 an absent field keeps its current value (before: 0 and 2), values above 3 are `invalid_value`, and the result is the `gp/config/get` record |
-| `gp/config/get` (API 1.2) | hub state | `{security_level, communication_mode, group, source: "default"\|"api", warning}`: the configuration last written through the API since the hub started, else what the NCP starts with (0x00, mode 1: the derived group of each GPD); `group` is the one a write of mode 2 sends; `warning` is set for a level > 0 |
+| `gp/config/get` (API 1.2) | hub state | `{security_level, communication_mode, group, source: "default"\|"api", applied, warning}`: the configuration written through the API (stored since API 1.18, before the answer), else the defaults: level 0x00, and mode 1 (the derived group of each GPD) for a radio with its own sink, mode 2 (the group 0x0B84) for the sink on the hub: mode 1 takes one entry of the radio's small group table per GPD (EmberZNet: 16, with the hub's groups); a configuration set through the API is written to the sink in every session, again until the sink confirms it (`applied`: nothing waits for that), and never while the window is open; the defaults are written only over others and before a window opens, which it does once they are confirmed; `warning` is set for a level > 0 |
 | event `gp/config` (API 1.2) | `GP_SINK_CONFIG` written | the `gp/config/get` record |
 | `gp/bindings/list {gpd?, target?}` | hub registry | binding records with executor, state and the targets they wait for (13.8) |
 | `gp/bindings/create {gpd, trigger, target, action, executor?: auto\|hub}` | `GP_REMOTE_SINK_TABLE_REQUEST`, `GP_PAIRING_CONFIGURATION{remove pairing}` for targets with a sink | admin only; returns the binding: `active`, or `pending` until no target runs the switch itself (`gp/binding` events follow); `executor: device` is `unsupported` (13.8) |
@@ -3098,6 +3169,10 @@ is up.
 
 - `gp/bindings/create`, `update` and `delete` are answered after the change
   is stored. A binding that cannot be stored is not made (`failed`).
+- The bindings of a GPD are deleted before its device record, however it is
+  removed. A binding is never left without its GPD; a power cut in between
+  leaves a paired GPD without bindings. Only a restored backup has bindings
+  whose GPD is paired later: they wait for it.
 - IDs are not used twice: `bnd/gp` holds the last one given out, and the IDs
   of records that cannot be read stay taken. Clearing the network's records
   starts them again.
@@ -3290,7 +3365,10 @@ code feels familiar:
   `ncp_layout_mismatch` (`network/permit_join` with no network up,
   instead of `busy` with the NCP's raw status). 1.16 added the alarm panel
   (`alarm/*`, 5.4), 1.17 `gp/targets/cleanup` (13.8) and `device_removed`
-  `reason` (a device that left by itself is removed, 4.6).
+  `reason` (a device that left by itself is removed, 4.6), 1.18 the
+  `warning` of `gp/commissioning/status`, stored `gp/config` settings, the
+  guards of joining for the Green Power window (13.7) and `length` of frames
+  that are not shown in full (14.7).
 - Subscriptions first deliver a **snapshot** (all devices/entities/states with
   the current `seq`), then deltas with increasing `seq`, so a client never
   misses a change between "list" and "subscribe".
@@ -3916,7 +3994,10 @@ while a session is subscribed): `frame` {`device`, `dir` (`rx`/`tx`),
 `zcl` {`frame`, `command`, `manufacturer`, `tsn`, `to_client`}, `tuya`
 {`seq`, `dps: [{dp, type, value, data}]`} for EF00 data frames}. The
 snapshot of the topic is empty; `devices/diagnostics` keeps the last 50
-received frames. Retransmissions after a response timeout are not tapped.
+received frames. Retransmissions after a response timeout are not tapped. Of a cluster-specific
+Green Power command only the ZCL header is in `hex`, with the length of the
+whole payload in `length`, here and in the frame history of a device
+(`frames` of its diagnostics): it can carry a GPD's key.
 
 ### 14.8 Local automations (API 1.3)
 

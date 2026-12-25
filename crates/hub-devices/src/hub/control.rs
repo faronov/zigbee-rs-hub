@@ -97,8 +97,8 @@ pub(crate) enum Then {
     /// GP sink settings written.
     GpConfig(GpSinkSettings),
     #[cfg(feature = "green-power")]
-    /// A GPD's Sink Table entry removed, then its device.
-    GpRemove(GpRemoved),
+    /// A GPD's Sink Table entry removed, then this device.
+    GpRemove(String),
     #[cfg(feature = "green-power")]
     /// A remote GP request, until the NCP accepts it with its ZCL TSN.
     GpRemote(Box<RemoteWait>),
@@ -114,15 +114,6 @@ pub(crate) enum GroupTail {
     Update,
     /// `groups/delete`.
     Delete,
-}
-
-/// The device record dropped once its Sink Table entry is gone.
-pub(crate) enum GpRemoved {
-    /// `gp/devices/remove`.
-    #[cfg(feature = "green-power")]
-    Entry(String),
-    /// `devices/remove`.
-    Device(String),
 }
 
 /// The ZCL TSN of a remote GP answer.
@@ -295,6 +286,18 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.deferred.take()
     }
 
+    /// The answer `a` is `result`: before the events since it was taken.
+    #[cfg(feature = "green-power")]
+    pub(crate) fn answered(&mut self, a: AnswerTo, result: Result<J, ApiError>) {
+        let at = if a.drains == self.drains {
+            a.mark.min(self.events.len())
+        } else {
+            self.events.len()
+        };
+        let ticket = a.ticket;
+        self.events.insert(at, HubEvent::Answer { ticket, result });
+    }
+
     /// A control request's outcome: what follows it, at once or after the
     /// end being handled ([`Self::end_request`]).
     fn finish(&mut self, c: Control, r: Result<(), CoordError>, now: Millis) {
@@ -411,13 +414,13 @@ impl<T: ZigbeeTransport> Hub<T> {
                 J::Null
             })),
             #[cfg(feature = "green-power")]
-            Then::GpConfig(s) => Some(r.map_err(busy).map(|()| self.gp_sink_set(s))),
+            Then::GpConfig(s) => {
+                self.gp_config_written(s, r, now);
+                None
+            }
             #[cfg(feature = "green-power")]
-            Then::GpRemove(removed) => Some(r.map_err(busy).map(|()| {
-                match removed {
-                    GpRemoved::Entry(id) => self.remove_device_entry(&id),
-                    GpRemoved::Device(id) => self.forget_device(&id),
-                }
+            Then::GpRemove(id) => Some(r.map_err(busy).map(|()| {
+                self.forget_device(&id);
                 J::Null
             })),
             #[cfg(feature = "green-power")]

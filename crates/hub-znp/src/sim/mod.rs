@@ -524,6 +524,11 @@ impl SimZnp {
         self.now < self.permit_until
     }
 
+    /// A group an endpoint is in from an earlier run (it is kept in NV).
+    pub fn left_in_group(&mut self, ep: u8, group: u16) {
+        self.groups.push((ep, group));
+    }
+
     /// Groups of endpoint `ep`.
     pub fn groups(&self, ep: u8) -> Vec<u16> {
         self.groups

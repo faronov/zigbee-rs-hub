@@ -56,8 +56,10 @@ pub const SETUP_BUDGET: usize = 3584;
 /// 1.3 KiB; from 42 KiB to restore the headroom above; lowered from 46 KiB
 /// with Zopfli; from 44 KiB, where the largest variant, 44 826 B, went to
 /// 45 078 B with the NCP's update over its own link (`FW_*`), +252 B, to
-/// restore the headroom); it counts in the firmware image.
-pub const PAGE_BUDGET: usize = 46 * 1024;
+/// restore the headroom; from 46 KiB, where the largest variant, 47 029 B,
+/// went to 47 233 B with the Green Power warnings, +204 B); it counts in
+/// the firmware image.
+pub const PAGE_BUDGET: usize = 47 * 1024;
 
 /// Budgets of the compressed modules (in any variant): the device
 /// definitions (`defs`, in the Catalog tab), Catalog, the ZCL console, Updates, the migration wizard, the device
@@ -98,17 +100,18 @@ pub const MODULE_BUDGETS: &[(&str, usize)] = &[
 /// largest variant, 68 676 B, went to 69 973 B with the TI radio's
 /// streamed update in the gateway's, +1 297 B; from 72 KiB, where the
 /// largest variant, 73 548 B after the zigbee-rs radios' updates over their
-/// own link, went to 74 319 B with the join workarounds' card, +771 B).
+/// own link, went to 74 319 B with the join workarounds' card, +771 B;
+/// from 73 KiB, where 7 B were left, for the Green Power warnings).
 /// Variants without the problem reports (feature `report`: the lite
 /// edition, the 4 MB S3s, whose flash is tight) keep it; the others have
 /// [`REPORT_TOTAL_BUDGET`] ([`total_budget`]).
-pub const TOTAL_BUDGET: usize = 73 * 1024;
+pub const TOTAL_BUDGET: usize = 74 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
 /// room for its developer tools (raised from 64 and 68 KiB, lowered from
 /// 76 KiB, with [`TOTAL_BUDGET`]); without `report`, as that.
-pub const DEV_TOTAL_BUDGET: usize = 74 * 1024;
+pub const DEV_TOTAL_BUDGET: usize = 75 * 1024;
 
 /// [`TOTAL_BUDGET`] of the variants with the problem reports (feature
 /// `report`: the full images, 8 MB and up): the largest variant, 74 631 B,
@@ -408,7 +411,7 @@ mod tests {
     #[test]
     fn only_report_variants_have_the_larger_total_budget() {
         for f in Features::all() {
-            let over = if f.dev { 74 * 1024 } else { 73 * 1024 } + 1;
+            let over = if f.dev { 75 * 1024 } else { 74 * 1024 } + 1;
             let fails = std::panic::catch_unwind(|| assert_total(f, over)).is_err();
             assert_eq!(fails, !f.report, "{f:?}: {over} B");
             assert!(std::panic::catch_unwind(|| assert_total(f, over - 1)).is_ok(), "{f:?}");

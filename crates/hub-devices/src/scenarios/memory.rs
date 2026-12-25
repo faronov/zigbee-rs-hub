@@ -52,7 +52,7 @@ fn joined(cfg: HubConfig) -> (Hub<MockTransport>, Sim) {
 
 fn frames(hub: &Hub<MockTransport>, ieee: u64) -> Vec<(u64, u16)> {
     let d = hub.device(&crate::hub::zigbee_id(ieee)).unwrap();
-    d.diag.frames.iter().map(|(t, c, _)| (t, c)).collect()
+    d.diag.frames.iter().map(|(t, c, ..)| (t, c)).collect()
 }
 
 fn frame_bytes(hub: &Hub<MockTransport>) -> usize {
