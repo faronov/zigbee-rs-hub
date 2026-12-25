@@ -130,8 +130,13 @@ name: Hub release
 # nightly dry run opens the issue "main is failing: Hub release"
 # (tools/ci-main-report.sh). It runs every step up to the release notes with the
 # version from firmware/hub/Cargo.toml; dist/ and notes.md are the run's
-# artifact `hub-release` (a tagged run publishes that artifact in its
-# second job, the only one with write access).
+# artifact `hub-release`.
+#
+# Jobs: `meta` (the tag's checks), `images` (the builds, one job per group
+# of images, side by side), `build` (every group's files, checked against
+# the SHA-256 their build jobs recorded, into the release's images and
+# manifests; it does not start unless every group was built), then the
+# Linux binaries' set, the signature and the publication as below.
 #
 # Pinned: Xtensa Rust 1.97.0.0 (espup and ldproxy pinned in
 # .github/actions/xtensa-toolchain), ESP-IDF v5.5.6 (embuild), esptool,
@@ -214,24 +219,26 @@ jobs:
                   LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
               run: python3 tools/ci-changes.py release --event "$EVENT" --labels "$LABELS" | tee -a "$GITHUB_OUTPUT"
 
-    build:
-        name: Build${{ (github.event_name != 'push' || github.ref_type != 'tag') && ' (dry run)' || '' }}
+    # The tag's checks, the version and what the other jobs need to know: before anything is built.
+    meta:
+        name: Tag and version${{ (github.event_name != 'push' || github.ref_type != 'tag') && ' (dry run)' || '' }}
         needs: changes
         if: needs.changes.outputs.release == 'true'
         runs-on: ubuntu-latest
-        # checks and actions: the release gates read the commit's CI checks
-        # and the last nightly fuzz run's status (tools/release-gates.py).
         permissions:
             contents: read
-            checks: read
-            actions: read
         outputs:
             version: ${{ steps.meta.outputs.version }}
+            tag: ${{ steps.meta.outputs.tag }}
             dry_run: ${{ steps.meta.outputs.dry_run }}
             prerelease: ${{ steps.meta.outputs.prerelease }}
             channel: ${{ steps.meta.outputs.channel }}
             signed: ${{ steps.meta.outputs.signed }}
-            prev: ${{ steps.notes.outputs.prev }}
+            donglem: ${{ steps.meta.outputs.donglem }}
+            boards: ${{ steps.meta.outputs.boards }}
+            groups: ${{ steps.meta.outputs.groups }}
+            epoch: ${{ steps.meta.outputs.epoch }}
+            date: ${{ steps.meta.outputs.date }}
         steps:
             - uses: actions/checkout@v4
               with:
@@ -331,19 +338,12 @@ jobs:
                     echo "channel=$channel"
                     echo "signed=$signed"
                     echo "donglem=$donglem"
+                    echo "groups=$(python3 tools/release-inputs.py groups $([ "$donglem" = true ] || echo --no-donglem))"
                     echo "boards=$([ "$donglem" = true ] && echo all || echo tbr)"
                     echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)"
                     echo "epoch=$(git log -1 --format=%ct)"
                     echo "date=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd)"
                   } >>"$GITHUB_OUTPUT"
-            # Xtensa Rust, ESP-IDF (pinned v5.5.6) with its tools and crate
-            # sources, as saved by ci.yml on main; restored only, never saved
-            # from a tag. No target/ cache.
-            - uses: ./.github/actions/xtensa-toolchain
-              with:
-                  default: true
-                  version: ${{ env.XTENSA_RUST }}
-                  save: false
             # The release tables are boards/generated/images.json (tools/release-images.py): it must be the board
             # files' (tools/boardc, RFC 0001), as the profile constants must. A tag fails on a stale file; a dry run
             # warns (ci.yml's host job fails it).
@@ -355,6 +355,54 @@ jobs:
                     msg="boards/generated/images.json or the profile constants are stale: run cargo run -q --bin boardc -- gen"
                     if [ "$DRY_RUN" = true ]; then echo "::warning::$msg"; else echo "::error::$msg"; exit 1; fi
                   fi
+
+    # The images, one job per group (tools/release-group.sh: the builds, in the target dirs a single job
+    # used too), side by side on GitHub's runners. Each checks its ELFs (S32C1I), records the SHA-256 of
+    # every file the packaging takes (its log, and one digest over them as its output) and hands them on
+    # (tools/release-inputs.py). Every group is required: `build` does not start unless all succeeded.
+    images:
+        name: Images ${{ matrix.group }}${{ (github.event_name != 'push' || github.ref_type != 'tag') && ' (dry run)' || '' }}
+        needs: meta
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+        strategy:
+            # A dry run shows every group that fails, not only the first.
+            fail-fast: false
+            matrix:
+                group: ${{ fromJSON(needs.meta.outputs.groups) }}
+        # One output per group (a matrix job sets its own; tools/test_release_inputs.py compares the names).
+        outputs:
+            tbr-8mb: ${{ steps.pack.outputs.tbr-8mb }}
+            tbr-8mb-opi: ${{ steps.pack.outputs.tbr-8mb-opi }}
+            tbr-4mb: ${{ steps.pack.outputs.tbr-4mb }}
+            tbr-4mb-opi: ${{ steps.pack.outputs.tbr-4mb-opi }}
+            tbr-bridge: ${{ steps.pack.outputs.tbr-bridge }}
+            donglem: ${{ steps.pack.outputs.donglem }}
+            lite: ${{ steps.pack.outputs.lite }}
+            gw90: ${{ steps.pack.outputs.gw90 }}
+            gw03: ${{ steps.pack.outputs.gw03 }}
+            s3mg21: ${{ steps.pack.outputs.s3mg21 }}
+            s3mg21-usj: ${{ steps.pack.outputs.s3mg21-usj }}
+            mp10: ${{ steps.pack.outputs.mp10 }}
+            zbbp: ${{ steps.pack.outputs.zbbp }}
+            pr2: ${{ steps.pack.outputs.pr2 }}
+            pr2-matter: ${{ steps.pack.outputs.pr2-matter }}
+        env:
+            SOURCE_DATE_EPOCH: ${{ needs.meta.outputs.epoch }}
+        steps:
+            # With tags and history, as every release build so far: the commit in the crash reports is `git describe`'s.
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+            # Xtensa Rust, ESP-IDF (pinned v5.5.6) with its tools and crate
+            # sources, as saved by ci.yml on main; restored only, never saved
+            # from a tag. No target/ cache.
+            - uses: ./.github/actions/xtensa-toolchain
+              with:
+                  default: true
+                  version: ${{ env.XTENSA_RUST }}
+                  save: false
             - name: Restore ESP-IDF and its tools
               uses: ./.github/actions/esp-idf-cache
               with:
@@ -368,8 +416,6 @@ jobs:
                       ~/.cargo/git/db
                   key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
                   restore-keys: cargo-${{ runner.os }}-
-            # ESP-IDF's C sources through ccache, as in ci.yml: each target dir builds ESP-IDF again for
-            # the 4 MB images (firmware/hub/sdkconfig.4mb). The same objects, sooner.
             - name: ccache
               # ccache from the runner's archive; a runner image whose archive lacks it (seen on ubuntu 26.04 images) builds
               # without it: a pass-through ccache, so CMAKE_*_COMPILER_LAUNCHER keeps working (slower, same output).
@@ -379,182 +425,91 @@ jobs:
                   printf '#!/bin/sh\ncase "$1" in -*) echo "ccache: not installed (pass-through)"; exit 0;; esac\nexec "$@"\n' | sudo tee /usr/local/bin/ccache >/dev/null
                   sudo chmod +x /usr/local/bin/ccache
                 }
-            - name: Build tbr-bridge, tbr-hub and the updater (zrh-safeboot)
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-                  CMAKE_C_COMPILER_LAUNCHER: ccache
-                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
-              run: |
-                  set -euo pipefail
-                  # tools/ci-retry-download.sh: a build that failed on a download (not on the code) runs again.
-                  (cd firmware/bridge && ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  # Both sizes include MQTT (4 MB: mqtt-lite, no remote radio) and Zigbee device OTA; only
-                  # 8 MB enables advanced, the OTA image store and the 0.4.x JSON reader (json-migration);
-                  # the 8 MB developer edition (devtools) once tbr-hub has the
-                  # feature dev. Quad and octal PSRAM (N4R8/N8R8/N16R8): ESP-IDF fixes the mode at build
-                  # time; the 4 MB images without the core dump writer (firmware/hub/sdkconfig.4mb: their
-                  # table has no coredump partition). The updater last (target-safeboot/, one image for every S3 board).
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --locked
-            - name: Build zrh-donglem (SONOFF Dongle Max, classic ESP32)
-              if: steps.meta.outputs.donglem == 'true'
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-              run: |
-                  set -euo pipefail
-                  elf=xtensa-esp32-espidf/release/zrh-donglem
-                  if grep -Eq '^dev[[:space:]]*=' firmware/donglem/Cargo.toml; then
-                    # The developer edition first, kept in target-devtools/ (release-images.py reads it there).
-                    (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --locked --features dev)
-                    mkdir -p "target-devtools/$(dirname "$elf")"
-                    cp "target/$elf" "target-devtools/$elf"
-                  fi
-                  (cd firmware/donglem && ../../tools/ci-retry-download.sh cargo build --release --locked)
-            # The lite edition (HMG-01 Plus, untested on hardware): one image per radio firmware, in
-            # target-lite/ (target/ holds the Dongle Max's ESP-IDF build, another sdkconfig), and
-            # their updater for the classic ESP32 (target-safeboot/, besides the S3's).
-            - name: Build zrh-lite, zrh-lite-znp and their updater (lite edition, 4 MB classic ESP32 without PSRAM)
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-                  CARGO_TARGET_DIR: ${{ github.workspace }}/target-lite
-              run: |
-                  set -euo pipefail
-                  (cd firmware/lite && ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  (cd firmware/lite-znp && ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-lite --locked
-            # The AVATTO GW90-TI (field-tested): the lite edition's ZNP image on the 16 MB safeboot table, in
-            # target-gw90/ (another sdkconfig), and its updater (feature board-gw90), built in target-safeboot/ and
-            # stashed in target-safeboot-gw90/; the next step builds the lite updater again last.
-            - name: Build zrh-gw90 and its updater (AVATTO GW90-TI, 16 MB classic ESP32 without PSRAM)
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-              run: |
-                  set -euo pipefail
-                  (cd firmware/gw90 && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-gw90" ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw90 --locked
-            # The eWeLink ZB-GW03 (field-tested): the lite edition's EZSP image, in target-gw03/ (another
-            # sdkconfig), and its updater (feature board-gw03), built in target-safeboot/ and stashed in
-            # target-safeboot-gw03/; the next step builds the lite updater again last.
-            - name: Build zrh-gw03 and its updater (eWeLink ZB-GW03, 4 MB classic ESP32 without PSRAM)
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-              run: |
-                  set -euo pipefail
-                  (cd firmware/gw03 && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-gw03" ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-gw03 --locked
-            # The Egony S3-MG21 (untested on hardware): the gateway firmware with the EZSP backend for its ESP32-S3
-            # (quad PSRAM), in target-s3mg21/, and its updater (feature board-s3mg21, its console on UART0) in
-            # target-safeboot-s3mg21/: neither touches the Thread BR board's target dirs.
-            - name: Build zrh-s3-mg21 and its updater (Egony S3-MG21, ESP32-S3 4 MB + 2 MB quad PSRAM, EFR32MG21)
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-                  CMAKE_C_COMPILER_LAUNCHER: ccache
-                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
-              run: |
-                  set -euo pipefail
-                  (cd firmware/s3mg21 && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-s3mg21" ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-s3mg21 --locked
-            # zrh-s3-mg21-usj for the S3-MG21 on a V5LAN rev1.1S (no CH340C): the console on USB-Serial-JTAG, in
-            # target-s3mg21-usj/, and its updater (feature board-s3mg21-usj) in target-safeboot-s3mg21-usj/.
-            - name: Build zrh-s3-mg21-usj and its updater (Egony S3-MG21 on a V5LAN rev1.1S, the console on USB-Serial-JTAG)
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-                  CMAKE_C_COMPILER_LAUNCHER: ccache
-                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
-              run: |
-                  set -euo pipefail
-                  (cd firmware/s3mg21-usj && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-s3mg21-usj" ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-s3mg21-usj --locked
-            # The SONOFF Dongle-MP10 (untested on hardware): the gateway firmware with the ZNP backend for its
-            # ESP32-S3 (octal PSRAM, the CH390 SPI Ethernet), in target-mp10/, and its updater (feature
-            # board-mp10, the CH390 too) in target-safeboot-mp10/: neither touches the Thread BR board's target dirs.
-            - name: Build zrh-mp10 and its updater (SONOFF Dongle-MP10, ESP32-S3 16 MB + 8 MB octal PSRAM, CC2674P10)
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-                  CMAKE_C_COMPILER_LAUNCHER: ccache
-                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
-              run: |
-                  set -euo pipefail
-                  (cd firmware/mp10 && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-mp10" ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-mp10 --locked
-            # The SONOFF Zigbee Bridge Pro (field-tested): the lite edition's ZNP image with PSRAM
-            # support, in target-zbbp/ (another sdkconfig), and its updater (Wi-Fi only, feature
-            # board-zbbp), built in target-safeboot/ and stashed in target-safeboot-zbbp/; the lite
-            # updater is built again last, so target-safeboot/ holds its ELF (only zrh-safeboot itself
-            # is recompiled).
-            - name: Build zrh-zbbp and its updater (SONOFF Zigbee Bridge Pro, 4 MB classic ESP32 + 2 MB PSRAM)
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-              run: |
-                  set -euo pipefail
-                  (cd firmware/zbbp && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-zbbp" ../../tools/ci-retry-download.sh cargo build --release --locked)
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-zbbp --locked
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-lite --locked
-            # The SONOFF ZBBridge-PR2: tbr-hub with the feature board-pr2 (octal PSRAM, firmware/hub/sdkconfig.pr2:
-            # app version zrh-pr2-<version>, 16 MB, no core dump writer) in target-pr2/, and its updater (feature
-            # board-pr2) in target-safeboot-pr2/: neither touches the Thread BR board's target dirs.
-            - name: Build zrh-pr2 and its updater (SONOFF ZBBridge-PR2, ESP32-S3 16 MB + 8 MB octal PSRAM)
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-                  CMAKE_C_COMPILER_LAUNCHER: ccache
-                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
-              run: |
-                  set -euo pipefail
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout pr2 --locked
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout safeboot-pr2 --locked
-            # zrh-pr2-matter (experimental): zrh-pr2 with the feature matter-bridge (firmware/hub/sdkconfig.matter after
-            # sdkconfig.pr2: IPv6, app version zrh-pr2-matter-<version>) in target-pr2-matter/, on zrh-pr2's updater.
-            - name: Build zrh-pr2-matter (ZBBridge-PR2 with the Matter bridge, experimental)
-              env:
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
-                  CMAKE_C_COMPILER_LAUNCHER: ccache
-                  CMAKE_CXX_COMPILER_LAUNCHER: ccache
-              run: |
-                  set -euo pipefail
-                  tools/ci-retry-download.sh tools/build-hub-firmware.sh --layout pr2-matter --locked
+            - name: Build
+              run: tools/release-group.sh ${{ matrix.group }}
+            # Every hub ELF of the group whose Rust heap is in PSRAM, where S32C1I is not atomic between the cores
+            # (the 0.2.0 crashes), and ci.yml's positive control. `build` checks that no released ELF was left out.
             - name: No S32C1I compare-and-set in the released hub images' Rust code
+              run: python3 tools/release-inputs.py s32c1i ${{ matrix.group }}
+            - name: The files for the packaging, with their SHA-256
+              id: pack
+              run: python3 tools/release-inputs.py pack ${{ matrix.group }} --commit "$GITHUB_SHA" --out release-inputs | tee -a "$GITHUB_OUTPUT"
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: release-image-${{ matrix.group }}
+                  path: release-inputs/
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 7
+
+    # The packaging: every group's files, checked against what its build job recorded, into the release's
+    # images, manifests, gates and notes.
+    build:
+        name: Release images, gates and notes${{ (github.event_name != 'push' || github.ref_type != 'tag') && ' (dry run)' || '' }}
+        needs: [meta, images]
+        runs-on: ubuntu-latest
+        # checks and actions: the release gates read the commit's CI checks
+        # and the last nightly fuzz run's status (tools/release-gates.py).
+        permissions:
+            contents: read
+            checks: read
+            actions: read
+        outputs:
+            version: ${{ needs.meta.outputs.version }}
+            dry_run: ${{ needs.meta.outputs.dry_run }}
+            prerelease: ${{ needs.meta.outputs.prerelease }}
+            channel: ${{ needs.meta.outputs.channel }}
+            signed: ${{ needs.meta.outputs.signed }}
+            prev: ${{ steps.notes.outputs.prev }}
+            # The SHA-256 of dist/SHA256SUMS, checked in `assemble`.
+            sums: ${{ steps.sums.outputs.sums }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+            - name: Restore crate sources
+              uses: actions/cache/restore@v4
+              with:
+                  path: |
+                      ~/.cargo/registry/index
+                      ~/.cargo/registry/cache
+                      ~/.cargo/git/db
+                  key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+                  restore-keys: cargo-${{ runner.os }}-
+            # release-images.py reads the ZRHP version from the pinned zigbee-rs sources.
+            - name: Crate sources
+              run: tools/ci-retry-download.sh cargo fetch --locked
+            - uses: actions/download-artifact@v4
+              with:
+                  pattern: release-image-*
+                  path: release-inputs
+            # Fails unless every group is there, complete, of this commit and with the SHA-256 its build job recorded.
+            - name: Every group's files, as their build jobs recorded them
               env:
-                  BOARDS: ${{ steps.meta.outputs.boards }}
+                  DIGESTS: ${{ toJSON(needs.images.outputs) }}
+                  DONGLEM: ${{ needs.meta.outputs.donglem }}
               run: |
                   set -euo pipefail
-                  # Every tbr-hub and zrh-donglem ELF the release packages (release-images.py --list-elfs):
-                  # their Rust heap is in PSRAM, where S32C1I is not atomic between the cores (the 0.2.0
-                  # crashes). Fails closed: a missing ELF or objdump fails the run. Then, per chip, the
-                  # positive control of ci.yml: Rust atomics built with S32C1I must fail the check, each
-                  # of the control's six found.
-                  python3 tools/release-images.py --list-elfs --boards "$BOARDS" --zbbp --s3mg21 --mp10 --pr2 --pr2-matter >target/hub-elfs.txt
-                  cat target/hub-elfs.txt
-                  [ -s target/hub-elfs.txt ]
-                  find_od() { find .embuild/espressif/tools -name "xtensa-$1-elf-objdump" -type f | head -1; }
-                  chips=""
-                  while read -r chip elf; do
-                    od=$(find_od "$chip")
-                    [ -n "$od" ] || { echo "::error::no xtensa-$chip-elf-objdump"; exit 1; }
-                    [ -f "$elf" ] || { echo "::error::$elf missing"; exit 1; }
-                    echo "$elf:"
-                    tools/check-s32c1i.sh "$od" "$elf"
-                    case " $chips " in *" $chip "*) ;; *) chips="$chips $chip" ;; esac
-                  done <target/hub-elfs.txt
-                  for chip in $chips; do
-                    cargo +esp rustc -q --release -Zbuild-std=core --target "xtensa-$chip-none-elf" --manifest-path tools/s32c1i-control/Cargo.toml --target-dir target/s32c1i-control -- --emit=obj -Zfunction-sections=no
-                    out=$(tools/check-s32c1i.sh "$(find_od "$chip")" target/s32c1i-control/xtensa-"$chip"-none-elf/release/deps/s32c1i_control-*.o) && rc=0 || rc=$?
-                    echo "$out"
-                    test "$rc" -eq 1
-                    test "$(grep -c '^S32C1I compare-and-set in Rust' <<<"$out")" -eq 6
-                  done
+                  args=()
+                  [ "$DONGLEM" = true ] || args=(--no-donglem)
+                  python3 tools/release-inputs.py collect release-inputs --commit "$GITHUB_SHA" --digests "$DIGESTS" "${args[@]}"
+                  rm -r release-inputs
             - name: Release images
               env:
                   # The ELF archive's file times (reproducible).
-                  SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+                  SOURCE_DATE_EPOCH: ${{ needs.meta.outputs.epoch }}
               run: |
                   set -euo pipefail
                   pip install --quiet "esptool==${ESPTOOL_VERSION}"
                   command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
                   toolchain=$(jq -cn --arg rust "esp $XTENSA_RUST" --arg esptool "$ESPTOOL_VERSION" '{"xtensa-rust": $rust, esptool: $esptool, "esp-idf": "v5.5.6"}')
                   unsigned=()
-                  [ "${{ steps.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
-                  python3 tools/release-images.py --version "${{ steps.meta.outputs.version }}" --tag "${{ steps.meta.outputs.tag }}" \
-                    --commit "$GITHUB_SHA" --date "${{ steps.meta.outputs.date }}" --toolchain "$toolchain" \
-                    --boards "${{ steps.meta.outputs.boards }}" --lite --zbbp --gw90 --gw03 --s3mg21 --mp10 --pr2 --pr2-matter --elf-archive "${unsigned[@]}" --out dist
+                  [ "${{ needs.meta.outputs.signed }}" = true ] || unsigned=(--unsigned)
+                  python3 tools/release-images.py --version "${{ needs.meta.outputs.version }}" --tag "${{ needs.meta.outputs.tag }}" \
+                    --commit "$GITHUB_SHA" --date "${{ needs.meta.outputs.date }}" --toolchain "$toolchain" \
+                    --boards "${{ needs.meta.outputs.boards }}" --lite --zbbp --gw90 --gw03 --s3mg21 --mp10 --pr2 --pr2-matter --elf-archive "${unsigned[@]}" --out dist
+                  # The ZRHP version comes from the crate sources (above): without them it would only be left out.
+                  jq -e .zrhp.protocol dist/release-manifest-full.json
                   ls -l dist
             # What ran for this commit (the ZRHP version-skew check, the last
             # nightly fuzz status: clean, crashed or did not run), and the
@@ -577,8 +532,8 @@ jobs:
             - name: Release notes
               id: notes
               env:
-                  DRY_RUN: ${{ steps.meta.outputs.dry_run }}
-                  TAG: ${{ steps.meta.outputs.tag }}
+                  DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+                  TAG: ${{ needs.meta.outputs.tag }}
               run: |
                   set -euo pipefail
                   args=(--manifest dist/release-manifest.json)
@@ -589,6 +544,9 @@ jobs:
                   cat notes.md
                   prev=$(git tag --list 'hub-v*' --sort=-v:refname | grep -vx "$TAG" | head -1 || true)
                   echo "prev=$prev" >>"$GITHUB_OUTPUT"
+            - name: The SHA-256 of the files' list
+              id: sums
+              run: echo "sums=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
             - uses: actions/upload-artifact@v4
               with:
                   name: hub-release
@@ -605,6 +563,11 @@ jobs:
         strategy:
             matrix:
                 arch: [x86_64, aarch64, armv7]
+        # Each binary's SHA-256, checked in `assemble`.
+        outputs:
+            x86_64: ${{ steps.sum.outputs.x86_64 }}
+            aarch64: ${{ steps.sum.outputs.aarch64 }}
+            armv7: ${{ steps.sum.outputs.armv7 }}
         steps:
             - uses: actions/checkout@v4
             - uses: dtolnay/rust-toolchain@stable
@@ -615,6 +578,9 @@ jobs:
                   pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
                   tools/build-linux.sh ${{ matrix.arch }} linux/zigbee-rs-hub-${{ matrix.arch }}
                   file linux/zigbee-rs-hub-${{ matrix.arch }} | grep -q "statically linked\|static-pie linked"
+            - name: The binary's SHA-256
+              id: sum
+              run: echo "${{ matrix.arch }}=$(sha256sum linux/zigbee-rs-hub-${{ matrix.arch }} | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
             - uses: actions/upload-artifact@v4
               with:
                   name: linux-${{ matrix.arch }}
@@ -633,6 +599,9 @@ jobs:
             fail-fast: false
             matrix:
                 arch: [mips, mipsel]
+        outputs:
+            mips: ${{ steps.sum.outputs.mips }}
+            mipsel: ${{ steps.sum.outputs.mipsel }}
         steps:
             - uses: actions/checkout@v4
             - uses: dtolnay/rust-toolchain@stable
@@ -643,6 +612,9 @@ jobs:
                   pip install --quiet "ziglang==0.17.1" "cargo-zigbuild==0.24.1"
                   tools/build-linux.sh ${{ matrix.arch }} linux/zigbee-rs-hub-${{ matrix.arch }}
                   file linux/zigbee-rs-hub-${{ matrix.arch }} | grep -q "statically linked"
+            - name: The binary's SHA-256
+              id: sum
+              run: echo "${{ matrix.arch }}=$(sha256sum linux/zigbee-rs-hub-${{ matrix.arch }} | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
             - uses: actions/upload-artifact@v4
               with:
                   name: linux-${{ matrix.arch }}
@@ -720,6 +692,10 @@ jobs:
             - uses: actions/download-artifact@v4
               with:
                   name: hub-release-set
+            - name: The set `assemble` made, before the signature's files join it
+              env:
+                  SUMS: ${{ needs.assemble.outputs.sums }}
+              run: tools/check-release-set.sh dist
             - uses: actions/download-artifact@v4
               if: needs.build.outputs.channel != 'dev'
               with:
@@ -804,6 +780,10 @@ jobs:
         needs: [build, linux, linux-mips]
         if: ${{ !cancelled() && needs.build.result == 'success' && needs.linux.result == 'success' }}
         runs-on: ubuntu-latest
+        # The SHA-256 of the final dist/SHA256SUMS: `sign`, `docker-push` and `publish` compare the set they
+        # downloaded with it (tools/check-release-set.sh).
+        outputs:
+            sums: ${{ steps.sums.outputs.sums }}
         steps:
             - uses: actions/checkout@v4
             - uses: actions/download-artifact@v4
@@ -814,6 +794,23 @@ jobs:
                   pattern: linux-*
                   merge-multiple: true
                   path: linux
+            # Fails unless dist/ is what `build` packaged (its list, every file on it, no other file) and each Linux
+            # binary is the one its job built; the three the image needs must be there.
+            - name: The files, as their jobs recorded them
+              env:
+                  SUMS: ${{ needs.build.outputs.sums }}
+                  LINUX: ${{ toJSON(needs.linux.outputs) }}
+                  MIPS: ${{ toJSON(needs.linux-mips.outputs) }}
+              run: |
+                  set -euo pipefail
+                  tools/check-release-set.sh dist
+                  for arch in x86_64 aarch64 armv7; do test -f "linux/zigbee-rs-hub-$arch"; done
+                  for f in linux/*; do
+                    want=$(jq -rn --argjson a "$LINUX" --argjson b "$MIPS" --arg k "${f#linux/zigbee-rs-hub-}" '($a + $b)[$k] // empty')
+                    [ -n "$want" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ] \
+                      || { echo "::error::$f is not the binary its build job recorded"; exit 1; }
+                    echo "$want  $f"
+                  done
             # The compatibility passport (build job, made from the manifest) joins them: the signature covers it.
             - name: Linux binaries and the compatibility passport into the manifest and SHA256SUMS
               env:
@@ -825,6 +822,23 @@ jobs:
                   done
                   python3 tools/release-images.py --add-linux linux --version "$VERSION" --out dist
                   (cd dist && sha256sum -c SHA256SUMS)
+            - name: The SHA-256 of the release set's list
+              id: sums
+              run: echo "sums=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
+            # A dry run runs no `sign`, `docker-push` or `publish`: their check of the set, with the value they
+            # get, without one and with a wrong one.
+            - name: Rehearsal of the protected jobs' check of the set (dry run)
+              if: needs.build.outputs.dry_run == 'true'
+              env:
+                  SUMS: ${{ steps.sums.outputs.sums }}
+              run: |
+                  set -euo pipefail
+                  tools/check-release-set.sh dist
+                  for wrong in "" "$(printf 0%.0s {1..64})"; do
+                    if SUMS="$wrong" tools/check-release-set.sh dist; then
+                      echo "::error::tools/check-release-set.sh accepts '$wrong'"; exit 1
+                    fi
+                  done
             - name: Signing rehearsal (dry run, throwaway key)
               if: needs.build.outputs.dry_run == 'true'
               run: |
@@ -883,6 +897,10 @@ jobs:
             - uses: actions/download-artifact@v4
               with:
                   name: hub-release-set
+            - name: The set `assemble` made, before anything is signed
+              env:
+                  SUMS: ${{ needs.assemble.outputs.sums }}
+              run: tools/check-release-set.sh dist
             - name: The release set is this tag's, not yet signed
               run: |
                   set -euo pipefail
@@ -944,6 +962,10 @@ jobs:
             - uses: actions/download-artifact@v4
               with:
                   name: hub-release-set
+            - name: The set `assemble` made, before the signature's files join it
+              env:
+                  SUMS: ${{ needs.assemble.outputs.sums }}
+              run: tools/check-release-set.sh dist
             - uses: actions/download-artifact@v4
               if: needs.build.outputs.channel != 'dev'
               with:
@@ -1000,7 +1022,7 @@ jobs:
     # is failing: Hub release"; the next green one closes it (docs/ci.md).
     main-report:
         name: Report main's result (an issue while it fails)
-        needs: [changes, build, linux, docker, assemble]
+        needs: [changes, meta, images, build, linux, docker, assemble]
         if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
         runs-on: ubuntu-latest
         permissions:

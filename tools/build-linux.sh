@@ -24,6 +24,11 @@ case "$arch" in
   *) echo "unknown architecture $arch (x86_64 aarch64 armv7 mips mipsel)" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
+# rs-matter puts its build time into the image (Matter's "last known good" time, seconds since 2000): with
+# SOURCE_DATE_EPOCH, as in a release, that time, so that the same commit gives the same bytes.
+if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+  export RS_MATTER_BUILD_MATTER_SECS="${RS_MATTER_BUILD_MATTER_SECS:-$((SOURCE_DATE_EPOCH - 946684800))}"
+fi
 case "$arch" in
   mips*)
     rustup toolchain install "$nightly" --profile minimal --component rust-src >/dev/null

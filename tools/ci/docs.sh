@@ -52,6 +52,7 @@ step_python_tools() {
     tools/test_manifest_golden.py
     tools/test_precheck.py
     tools/test_release_images.py
+    tools/test_release_inputs.py
     tools/test_release_notes.py
     tools/test_sign_manifest.py
     tools/test_size_report.py

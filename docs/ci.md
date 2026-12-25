@@ -31,7 +31,7 @@ it as success).
 | CI | an ESP image's job | its own crate or script (`firmware/donglem/` builds only zrh-donglem, `tools/ci/pr2.sh` only zrh-pr2), a file its job names (its `sdkconfig`, its manifest golden, a tool it runs); shared code (the hub's crates, shared firmware crates, `Cargo.*`, a path no rule names) builds the representative images only: **tbr** (S3, ZRHP, PSRAM), **gw03** (lite, EZSP, the tightest flash: the size gate), **gw90** (lite, ZNP, 16 MB), **mp10** (ZNP on the S3 with CH390 Ethernet) |
 | CI | zrh-s31hub | its own paths (`firmware/s31hub/`, its script); the shared crates it links (`S31_INPUTS`) build it on `main` and with `full-ci` |
 | CI | linux-cross | aarch64 with the host Rust jobs; armv7, MIPS and MIPSel (QEMU) on `main`, nightly, `workflow_dispatch` and with `full-ci` |
-| Hub release | dry run | the release tooling proper: `hub-release.yml`, `tools/release-images.py`, `release-notes.py`, `release-gates.py`, `sign-manifest.py`, `manifest-golden.py`, `make-otadata.py`, `flasher_site.py`, the passport, `tools/golden/`, `keys/`, `boards/`, `firmware/linux/Dockerfile` — or the label **`release-dry-run`**. Not the images' inputs (versions, `sdkconfig.*`, `Cargo.lock`, partition tables, build scripts): the image jobs build those and run `release-images.py`'s dry run per board |
+| Hub release | dry run | the release tooling proper: `hub-release.yml`, `tools/release-group.sh`, `release-inputs.py`, `release-images.py`, `release-notes.py`, `release-gates.py`, `sign-manifest.py`, `manifest-golden.py`, `make-otadata.py`, `flasher_site.py`, the passport, `tools/golden/`, `keys/`, `boards/`, `firmware/linux/Dockerfile` — or the label **`release-dry-run`**. Not the images' inputs (versions, `sdkconfig.*`, `Cargo.lock`, partition tables, build scripts): the image jobs build those and run `release-images.py`'s dry run per board |
 | Fuzz | smoke | the targets whose code changed: the crates a target names and every crate those link, 20 s each |
 
 The rules **fail open**: a path no rule names runs every job. A rule only
@@ -155,6 +155,51 @@ been the one that broke it); the next green run closes it
 (`tools/ci-main-report.sh`). A cancelled run reports nothing and closes
 nothing. Fix `main` first: a pull request may have skipped the job or the
 image that fails.
+
+### The release's build jobs
+
+`hub-release.yml` builds the images side by side, one job per group of
+images (*Images …*), on GitHub's runners:
+
+1. *Tag and version* checks the tag, the versions and the board registry's
+   generated files, before anything is built.
+2. *Images GROUP* runs `tools/release-group.sh GROUP` in a fresh checkout,
+   checks its ELFs for S32C1I, and hands the files the packaging takes
+   (ELFs, bootloaders, sdkconfigs) to the next job with their SHA-256
+   (`tools/release-inputs.py pack`). The digest over that list is the job's
+   output, so it reaches the next job apart from the files.
+3. *Release images, gates and notes* starts only when every group was
+   built. `release-inputs.py collect` fails unless every group is there,
+   complete, of this commit and with the SHA-256 recorded where it was
+   built; then `tools/release-images.py` packages them, as before.
+4. *Release set* checks that these files and the Linux binaries are the ones
+   their jobs recorded, and puts them into one manifest. The SHA-256 of the
+   final `SHA256SUMS` is its output.
+5. *Sign*, the container image's push and *Publish* compare the set they
+   downloaded with that value (`tools/check-release-set.sh`) and stop when it
+   is missing or differs: *Sign* before the step that has the release key
+   ([release-signing.md](release-signing.md#the-protected-signing-step)), the
+   other two before the signature's files join the set. A dry run, which has
+   none of these jobs, tries the check with the right, an empty and a wrong
+   value.
+
+The split changes no file: built with 0.7.5's commit and times, the jobs
+gave the published release's 94 images, binaries and other build products
+byte for byte; one job had built them one after another. For that, rs-matter's build time
+(in zrh-pr2-matter and the Linux binaries) is the commit's time now
+(`SOURCE_DATE_EPOCH`), as every other time in the images already was.
+
+| | One job (0.7.5's release) | A job per group |
+|---|---:|---:|
+| Building and packaging the images | 76 min (108 in its dry run) | 14 min: checks 1, the slowest group 10, packaging 3 |
+| Runner time of the whole run | 101 min | 140 min |
+
+Fifteen image jobs and five Linux ones run at once, of the account's 20:
+when other runs hold runners, they wait for them.
+
+A new image goes into a group in `tools/release-inputs.py` (`GROUPS`), with
+its build in `tools/release-group.sh`; `tools/test_release_inputs.py`,
+always run, fails for an image of the registry that no group builds.
 
 ## Image sizes
 
