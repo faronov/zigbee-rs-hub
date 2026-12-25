@@ -2,7 +2,7 @@
 <!-- source: zigate-gateways-flash.md sha256:e3b0c44298fc -->
 
 # Тестовый комплект: хаб на шлюзах с JN5169 (прошивка без резервной копии)
-<!-- source: #test-kit-the-hub-on-jn5169-gateways-flash-without-a-backup sha256:5d8b67068f53 -->
+<!-- source: #test-kit-the-hub-on-jn5169-gateways-flash-without-a-backup sha256:9947c2ce1e5f -->
 
 Для тестировщиков с сетью Zigbee, которую **не жалко потерять**: хаб для
 Linux (один статический бинарник armv7 с бэкендом ZiGate), инструмент,
@@ -26,16 +26,25 @@ Xiaomi Gateway EU **DGNWG05LM** (`lumi.gateway.mieu01`) и Aqara Hub
 > изменившаяся тем временем, отклоняется). Если радио хранит сеть, но не
 > запускает её, страница попросит ввести `ERASE`.
 
-**Статус: хаб из релиза 0.7.5; ни на одном из шлюзов он не
-запускался.** Один модуль JN5169 без усилителя работал с образом
-`JN5169_M00_ETSI` и этим хабом (хаб на macOS): сессия, резервная копия с
-ключами, входы в сеть, опросы, сетевая розетка и спящие пульты, ночной
-прогон. Не проверено: шлюзы с OpenLumi, `jn516x-tool` на настоящем железе
+**Статус: хаб из релиза 0.7.6; ни на одном из шлюзов он не
+запускался.** Один модуль JN5169 без усилителя работал с более ранним
+образом `JN5169_M00_ETSI` и этим хабом (хаб на macOS): сессия, резервная
+копия с ключами, входы в сеть, опросы, сетевая розетка и спящие пульты,
+ночной прогон. В образах этого комплекта есть исправления для других
+хостов ZiGate и для сети другой прошивки в EEPROM. Образ
+`JN5169_M00_ETSI` из этого комплекта затем работал на том же модуле,
+записанный поверх его сохранённой сети: сеть сохранилась, пульты,
+Zigbee2MQTT и zigpy-zigate из ZHA на нём. Образ `ZHWG11LM_SKY66112` на
+железе не работал. Не проверено: шлюзы с OpenLumi, `jn516x-tool` на настоящем железе
 (он работал только с симулятором загрузчика), выходная мощность радио
 (пределы — из таблиц вариантов).
 
 ## Комплект
-<!-- source: #kit sha256:50694adfb24b -->
+<!-- source: #kit sha256:dfab56a5bade -->
+
+Скачайте `zigbee-rs-jn5169-gateways-flash-0.7.6-rc2.zip` из
+[предварительного выпуска Hub NCP 1.0 rc2](https://github.com/faronov/zigate-jn5169-firmware/releases/tag/hub-ncp-1.0-rc2)
+и распакуйте. В нём:
 
 | Файл | Что |
 |---|---|
@@ -139,19 +148,19 @@ grep -qx '# complete' /root/zrh-services && while read s r e; do [ "$s" = "#" ] 
 Он ничего не меняет. Сохраните вывод для отчёта.
 
 ## Прошивка: Xiaomi DGNWG05LM
-<!-- source: #flash-xiaomi-dgnwg05lm sha256:3a618a0bcb76 -->
+<!-- source: #flash-xiaomi-dgnwg05lm sha256:de990be9d438 -->
 
 ```sh
 cat /tmp/sysinfo/board_name      # должно быть xiaomi,dgnwg05lm: иначе остановитесь
-/tmp/jn516x-tool-linux-armv7 flash --no-backup --sha256 bef68eaec3e3de87d440a066d85400dd37c7514db28b05c7398e5feb6bb844f3 /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin
+/tmp/jn516x-tool-linux-armv7 flash --no-backup --sha256 a9082f2a5a4bde4c858173a0167a7a692817671c8ff1a3195b5440c3c9c7ce38 /tmp/jn5169-hub-ncp-DGNWG05LM-JN5169_M00_ETSI.bin
 ```
 
 ## Прошивка: Aqara ZHWG11LM
-<!-- source: #flash-aqara-zhwg11lm sha256:ff9c6c147dc7 -->
+<!-- source: #flash-aqara-zhwg11lm sha256:f20594c05699 -->
 
 ```sh
 cat /tmp/sysinfo/board_name      # должно быть aqara,zhwg11lm: иначе остановитесь
-/tmp/jn516x-tool-linux-armv7 flash --no-backup --sha256 ae8f2fe52de0fa44a33823d2b7c8da5383fadb1d68dc6aa2f84588a042ef8360 /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin
+/tmp/jn516x-tool-linux-armv7 flash --no-backup --sha256 cf58895662892e904f49ced00b5b41b396a81077f78dcfa5d610453a0b4aa145 /tmp/jn5169-hub-ncp-ZHWG11LM-ZHWG11LM_SKY66112.bin
 ```
 
 ## Что делает прошивка, успех и неудача
@@ -192,7 +201,7 @@ EEPROM, пишет образ, заголовок загрузки послед�
 пришлите его вывод.
 
 ## Проверка и запуск хаба
-<!-- source: #probe-then-run-the-hub sha256:80bb99bd0a33 -->
+<!-- source: #probe-then-run-the-hub sha256:da37cbf8fd09 -->
 
 1. **Проверьте** (только чтение):
 
@@ -273,7 +282,7 @@ grep -qx /etc/zigbee-rs-hub/ /etc/sysupgrade.conf || echo /etc/zigbee-rs-hub/ >>
    затем Settings › Devices & services › Add integration › zigbee-rs hub:
    адрес шлюза, порт `8080` и токен.
 
-**Обновления.** Хаб в этом комплекте — официальный бинарник релиза 0.7.5
+**Обновления.** Хаб в этом комплекте — официальный бинарник релиза 0.7.6
 для armv7; в нём есть бэкенд ZiGate, как и в следующих релизах.
 Самообновление (Settings › Firmware) по умолчанию выключено: чтобы
 включить его, добавьте в командную строку `--self-update true`. Хаб
