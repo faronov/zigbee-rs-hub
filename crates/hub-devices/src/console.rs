@@ -552,7 +552,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// A frame from `id`: completes the console request it answers.
     #[inline(never)]
-    pub(crate) fn console_answer(&mut self, id: &str, f: &ZclFrame) {
+    pub(crate) fn console_answer(&mut self, id: &str, cluster: u16, f: &ZclFrame) {
         let key = (false, f.header.tsn);
         let Some(p) = self.pending.get(&key) else {
             return;
@@ -568,7 +568,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             FrameType::Global => is_answer(f.header.cmd),
             FrameType::Cluster => cluster_answer,
         };
-        if p.device != id || !answers {
+        if !answers || !self.answers(p, id, cluster, f) {
             return;
         }
         self.pending.remove(&key);

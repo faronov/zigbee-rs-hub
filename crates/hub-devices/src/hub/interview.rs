@@ -584,7 +584,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         // descriptor while the hub, its TSNs restarted, asks the device's)
         // leaves the hub's request waiting.
         let k = (true, msg.tsn());
-        let answers = |p: &Pending| p.device == id && ind.cluster == p.req.cluster | 0x8000;
+        let rx = self.rx_n;
+        let answers =
+            |p: &Pending| p.device == id && ind.cluster == p.req.cluster | 0x8000 && p.rx != rx;
         if !self.pending.get(&k).is_some_and(answers) {
             return;
         }

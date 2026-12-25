@@ -1096,13 +1096,13 @@ impl<T: ZigbeeTransport> Hub<T> {
         id: &str,
         ep: u8,
         cluster: u16,
-        tsn: u8,
-        payload: &[u8],
+        f: &ZclFrame,
         now: Millis,
     ) {
-        let Some(p) = self.take_pending(id, tsn) else {
+        let Some(p) = self.take_pending(id, cluster, f) else {
             return;
         };
+        let payload = &f.payload;
         #[cfg(not(feature = "no-config-recheck"))]
         if p.purpose == Purpose::Recheck {
             self.recheck_reporting(id, payload, now);

@@ -70,6 +70,36 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
+    /// Device `id` was forgotten: who waits for the answer to one of its
+    /// requests (`dropped` with it) or for a Tuya DP of it gets an error.
+    #[inline(never)]
+    pub(super) fn requests_gone(&mut self, id: &str, dropped: Vec<Purpose>) {
+        let gone = || ApiError::new("not_found", "the device was removed");
+        for p in dropped {
+            let waits = match &p {
+                Purpose::Command(_) | Purpose::Reporting { .. } => true,
+                #[cfg(feature = "advanced")]
+                Purpose::Console { .. } => true,
+                _ => false,
+            };
+            if waits {
+                self.purpose_failed(id, &p, gone(), 0);
+            }
+        }
+        let mut tuya = Vec::new();
+        for (t, tk) in self.tickets.iter_mut() {
+            let n = tk.tuya_dps.len();
+            tk.tuya_dps.retain(|(d, _)| d != id);
+            if tk.tuya_dps.len() != n {
+                tk.remaining += 1;
+                tuya.push(*t);
+            }
+        }
+        for t in tuya {
+            self.ticket_part_done(t, Some(gone()), 0);
+        }
+    }
+
     pub(super) fn clear_pending_state(&mut self, tk: &Ticket) {
         let uids: crate::vecmap::VecSet<String> =
             tk.optimistic.iter().map(|o| o.0.clone()).collect();

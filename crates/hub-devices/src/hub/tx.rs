@@ -144,14 +144,21 @@ impl<T: ZigbeeTransport> Hub<T> {
         &mut self,
         dev_id: &str,
         mut req: ApsRequest,
-        purpose: Purpose,
+        mut purpose: Purpose,
         tsn: u8,
         zdo: bool,
         tries: u8,
         now: Millis,
     ) -> Result<RequestId, CoordError> {
         readdress(&mut req, self.devices.get(dev_id).and_then(Device::nwk));
-        let rid = match self.transport.submit(Request::Aps(req.clone())) {
+        // Every number in use is as a full queue.
+        let tracked = !matches!(purpose, Purpose::None | Purpose::App);
+        let sent = if tracked && self.pending.contains_key(&(zdo, tsn)) {
+            Err(CoordError::Busy)
+        } else {
+            self.transport.submit(Request::Aps(req.clone()))
+        };
+        let rid = match sent {
             Ok(rid) => rid,
             Err(e) => {
                 self.refused(control::Ended::Failed {
@@ -166,6 +173,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         #[cfg(feature = "advanced")]
         self.tap_tx(dev_id, &req, now);
         self.tuya_note_sent(dev_id, &req, now);
+        if let Purpose::Group(op) = &mut purpose {
+            self.zg_sent(dev_id, op);
+        }
         match purpose {
             Purpose::None => {}
             Purpose::App => self.app_sent.push(AppSent {
@@ -184,6 +194,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                         retries: tries,
                         req,
                         rid,
+                        rx: self.rx_n,
                     },
                 );
             }
@@ -294,6 +305,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         dev.wait.tidy();
         let groups = q.iter().any(|i| matches!(i.purpose, Purpose::Group(_)));
         for mut item in q {
+            // Not wanted any more (a backup without it was restored).
+            if !self.zg_wanted(dev_id, &item.purpose) {
+                continue;
+            }
             let zdo = item.req.profile == 0;
             // It waited: another request may use its number by now.
             if !matches!(item.purpose, Purpose::None | Purpose::App)
@@ -307,7 +322,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 set_tsn(&mut item.req, item.tsn);
             }
             let (app, cluster) = (matches!(item.purpose, Purpose::App), item.req.cluster);
-            if let Err(e) = self.transmit(
+            // Refused, a wish waits on with the tries it had: asked for anew
+            // it would never have had all.
+            let wish = matches!(&item.purpose, Purpose::Group(op) if op.is_wish());
+            let again = (wish && item.tries > 0).then(|| item.clone());
+            let Err(e) = self.transmit(
                 dev_id,
                 item.req,
                 item.purpose,
@@ -315,8 +334,13 @@ impl<T: ZigbeeTransport> Hub<T> {
                 zdo,
                 item.tries,
                 now,
-            ) && app
-            {
+            ) else {
+                continue;
+            };
+            if let (Some(q), Some(d)) = (again, self.devices.get_mut(dev_id)) {
+                d.wait.queue.push_back(q);
+            }
+            if app {
                 self.app_outcomes.push(AppOutcome {
                     device: dev_id.to_string(),
                     cluster,

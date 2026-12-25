@@ -1,11 +1,13 @@
 //! Requests that must not be lost on the way: a repeat the transport
-//! refuses, a sequence number used again.
+//! refuses, a sequence number used again, a frame that is no answer.
 
 use serde_json::json;
 
 use super::*;
+use crate::hub::Purpose;
 use crate::testutil::sim::{Sim, SimDevice};
 use crate::transport::{CoordError, Sent};
+use crate::zcl::{FrameType, TypedValue, ZclType, ZclValue};
 use crate::zdo::LogicalType;
 
 const LIGHT: u64 = 0x5A52_5300_0004_0001;
@@ -266,4 +268,305 @@ fn a_wish_is_asked_for_once() {
     hub.tick(t + 1000);
     let b = &hub.bindings_list(Some(&id(LIGHT)))[0];
     assert!(b["reading"] == false && b["error"].is_string(), "{b}");
+}
+
+/// The remote made the binding and its answer was lost; the repeat waits for
+/// it to wake again.
+fn bound_unheard(hub: &mut Hub<MockTransport>, sim: &mut Sim, t: u64) {
+    // What its interview left to do.
+    wake(hub, sim, t - 30_000);
+    sim.run(hub, t - 30_000);
+    hub.transport.take();
+    hub.binding_change(&bind(REMOTE), false, t).unwrap();
+    // Not announced: that has the hub check its configuration again.
+    let nwk = sim.dev(REMOTE).nwk;
+    hub.on_child_poll(Some(REMOTE), nwk, false, t);
+    assert_eq!(asked(hub), 1);
+    hub.transport.take();
+    sim.dev(REMOTE).bind_table.push(BOUND);
+    for n in 1..4 {
+        hub.tick(t + n * TIMEOUT);
+    }
+    assert_eq!(hub.device(&id(REMOTE)).unwrap().wait.queue.len(), 1);
+}
+
+fn no_bindings(hub: &Hub<MockTransport>) -> bool {
+    let b = &hub.bindings_list(Some(&id(REMOTE)))[0];
+    b["table"] == json!([]) && b["pending"] == json!([])
+}
+
+#[test]
+fn a_binding_deleted_twice_is_deleted() {
+    let (mut hub, mut sim) = network();
+    let t = T0 + 60_000;
+    bound_unheard(&mut hub, &mut sim, t);
+    let t = t + 60_000;
+    hub.binding_change(&bind(REMOTE), true, t).unwrap();
+    hub.binding_change(&bind(REMOTE), true, t).unwrap();
+    wake(&mut hub, &mut sim, t);
+    sim.run(&mut hub, t);
+    assert!(!bound(&mut sim, REMOTE) && no_bindings(&hub));
+}
+
+/// That it may have been sent is known after a restart, and after the
+/// coordinator refused its repeat.
+#[test]
+fn a_binding_that_may_be_there_is_deleted() {
+    for restart in [true, false] {
+        let (mut hub, mut sim) = network();
+        let t = T0 + 60_000;
+        bound_unheard(&mut hub, &mut sim, t);
+        let t = t + 60_000;
+        if restart {
+            let records: Vec<_> = hub.zg_export().collect();
+            let mut again = hub_with(&[]);
+            for i in [LIGHT, REMOTE] {
+                let d = hub.snapshot_device(&id(i)).unwrap();
+                again.restore_device(d, None, t).unwrap();
+            }
+            for (k, v) in &records {
+                again.zg_import(k, v).unwrap();
+            }
+            hub = again;
+        } else {
+            hub.transport.fail = Some(CoordError::Busy);
+            wake(&mut hub, &mut sim, t);
+            hub.transport.fail = None;
+        }
+        hub.binding_change(&bind(REMOTE), true, t + 30_000).unwrap();
+        wake(&mut hub, &mut sim, t + 30_000);
+        sim.run(&mut hub, t + 30_000);
+        assert!(!bound(&mut sim, REMOTE) && no_bindings(&hub), "{restart}");
+    }
+}
+
+/// The coordinator refuses a repeat now and then: the tries before count.
+#[test]
+fn a_refused_repeat_does_not_start_the_count_again() {
+    let (mut hub, mut sim) = network();
+    let mut t = T0 + 60_000;
+    hub.binding_change(&bind(REMOTE), false, t).unwrap();
+    let mut sent = 0;
+    for _ in 0..10 {
+        hub.transport.fail = Some(CoordError::Busy);
+        wake(&mut hub, &mut sim, t);
+        hub.transport.fail = None;
+        t += 60_000;
+        hub.tick(t);
+        wake(&mut hub, &mut sim, t);
+        sent += asked(&hub);
+        hub.transport.take();
+        for _ in 0..3 {
+            t += TIMEOUT;
+            hub.tick(t);
+        }
+        t += 60_000;
+    }
+    assert_eq!(sent, 3);
+    let b = &hub.bindings_list(Some(&id(REMOTE)))[0];
+    assert!(b["pending"][0]["error"].is_string(), "{b}");
+}
+
+/// A list of its groups the lamp sent before it left one says nothing about
+/// the wish to have it back.
+#[test]
+fn an_old_list_of_groups_confirms_no_newer_wish() {
+    let (mut hub, mut sim) = network();
+    let t = T0 + 60_000;
+    hub.group_create("Hall", Some(1), false, t).unwrap();
+    hub.group_add_member(1, &id(LIGHT), 1, t).unwrap();
+    sim.run(&mut hub, t);
+    assert_eq!(member(&hub, 0), "ok");
+    hub.zg_request("groups/membership", &json!({"device": id(LIGHT)}), t)
+        .unwrap();
+    hub.group_remove_member(1, &id(LIGHT), 1, false, t).unwrap();
+    hub.group_add_member(1, &id(LIGHT), 1, t).unwrap();
+    let mut answers = Vec::new();
+    for s in hub.transport.take() {
+        if let Sent::Aps(r) = s {
+            answers.extend(sim.dev(LIGHT).answer(&r));
+        }
+    }
+    assert_eq!(answers.len(), 2);
+    for a in answers {
+        hub.on_aps_indication(a, t);
+    }
+    hub.tick(t + 1000);
+    sim.run(&mut hub, t + 1000);
+    assert!(sim.dev(LIGHT).groups.contains(&(1, 1)));
+    assert_eq!(member(&hub, 0), "ok");
+}
+
+#[test]
+fn a_device_does_not_join_a_group_a_restore_took_away() {
+    let (mut hub, mut sim) = network();
+    let t = T0 + 60_000;
+    hub.group_create("Hall", Some(1), false, t).unwrap();
+    hub.group_add_member(1, &id(REMOTE), 1, t).unwrap();
+    hub.zg_replace_groups(&[], t);
+    wake(&mut hub, &mut sim, t);
+    assert_eq!(asked(&hub), 0);
+}
+
+/// Every sequence number waits for an answer: one more request is refused,
+/// none of the others loses its place; the last free one is found.
+#[test]
+fn a_request_without_a_free_number_replaces_none() {
+    let (mut hub, mut sim) = network();
+    let t = T0 + 60_000;
+    let read = |hub: &mut Hub<MockTransport>, p| {
+        hub.read_attrs(&id(LIGHT), 1, 6, None, &[0], p, t);
+    };
+    for _ in 0..255 {
+        read(&mut hub, Purpose::Refresh);
+    }
+    // The one that is left is also the last one given.
+    hub.next_zcl_tsn();
+    read(&mut hub, Purpose::Command(7));
+    assert_eq!((hub.pending.len(), hub.transport.take().len()), (256, 256));
+    hub.group_create("Hall", Some(1), false, t).unwrap();
+    hub.group_add_member(1, &id(LIGHT), 1, t).unwrap();
+    assert_eq!((hub.pending.len(), hub.transport.sent.len()), (256, 0));
+    let mut waiting = hub.pending.values();
+    assert!(waiting.any(|p| p.purpose == Purpose::Command(7)));
+    // It waits as with a full queue.
+    hub.pending.retain(|k, _| k.1 != 9);
+    hub.tick(t + 1000);
+    sim.run(&mut hub, t + 1000);
+    assert_eq!(member(&hub, 0), "ok");
+}
+
+/// Of the frames with the number of a request only its answer ends it.
+#[test]
+fn only_its_answer_ends_a_request() {
+    let (mut hub, mut sim) = network();
+    let t = T0 + 60_000;
+    hub.group_create("Hall", Some(1), false, t).unwrap();
+    let global = FrameType::Global;
+    let add = |hub: &mut Hub<MockTransport>, sim: &mut Sim| {
+        hub.group_add_member(1, &id(LIGHT), 1, t).unwrap();
+        assert_eq!(member(hub, 0), "pending");
+        let Some(Sent::Aps(r)) = hub.transport.take().pop() else {
+            panic!("not sent");
+        };
+        (sim.dev(LIGHT).clone(), r.payload[1])
+    };
+    let (light, n) = add(&mut hub, &mut sim);
+    // The answer to an OTA read, and to a read on the same cluster.
+    for cluster in [0x0019, 4] {
+        let read = light.zcl(1, cluster, global, None, n, 0x01, vec![2, 0, 0x86]);
+        hub.on_aps_indication(read, t);
+    }
+    // The refusal of an OTA answer that had the device's number.
+    hub.on_aps_indication(light.zcl(1, 0x0019, global, None, n, 0x0B, vec![2, 1]), t);
+    // A command of its own, as a remote sends it.
+    let mut own = light.zcl(1, 4, FrameType::Cluster, None, n, 0, vec![0, 1, 0]);
+    own.payload[0] &= !0x08;
+    hub.on_aps_indication(own, t);
+    assert_eq!((member(&hub, 0), hub.pending.len()), ("pending".into(), 1));
+    // Its own answer, from another endpoint.
+    let done = light.zcl(2, 4, FrameType::Cluster, None, n, 0, vec![0, 1, 0]);
+    hub.on_aps_indication(done, t);
+    assert_eq!((member(&hub, 0), hub.pending.len()), ("ok".into(), 0));
+
+    // A Default Response, also from another endpoint or with a wrong
+    // direction.
+    for (ep, there) in [(1, true), (2, true), (1, false)] {
+        hub.group_remove_member(1, &id(LIGHT), 1, true, t).unwrap();
+        let (light, n) = add(&mut hub, &mut sim);
+        let mut rsp = light.zcl(ep, 4, global, None, n, 0x0B, vec![0, 0x89]);
+        if !there {
+            rsp.payload[0] &= !0x08;
+        }
+        hub.on_aps_indication(rsp, t);
+        assert_eq!(member(&hub, 0), "failed");
+    }
+}
+
+/// The frame that wakes a device came before what is then sent to it.
+#[test]
+fn the_frame_that_wakes_a_device_is_no_answer() {
+    let (mut hub, mut sim) = network();
+    let t = T0 + 60_000;
+    hub.group_create("Hall", Some(1), false, t).unwrap();
+    hub.group_add_member(1, &id(REMOTE), 1, t).unwrap();
+    let n = hub.device(&id(REMOTE)).unwrap().wait.queue[0].tsn;
+    let remote = sim.dev(REMOTE).clone();
+    let old = remote.zcl(1, 4, FrameType::Cluster, None, n, 0, vec![0, 1, 0]);
+    hub.on_aps_indication(old, t);
+    assert_eq!((asked(&hub), member(&hub, 0)), (1, "pending".into()));
+    sim.run(&mut hub, t);
+    assert_eq!(member(&hub, 0), "ok");
+}
+
+/// Who waits for an answer of a device that is removed gets an error, also
+/// for what only waits for it to wake.
+#[test]
+fn a_removed_device_ends_its_requests() {
+    for i in [LIGHT, REMOTE] {
+        let (mut hub, mut sim) = network();
+        // Its first report shows that it has a switch.
+        let on = TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(true)));
+        let report = sim.dev(i).report(1, 6, None, &[(0, on)]);
+        hub.on_aps_indication(report, T0 + 20_000);
+        for s in 21..25 {
+            hub.tick(T0 + s * 1000);
+            sim.run(&mut hub, T0 + s * 1000);
+        }
+        let t = T0 + 60_000;
+        let uid = hub.device(&id(i)).unwrap().entities.iter();
+        let mut uid = uid.map(|e| e.uid(&id(i)));
+        let uid = uid.find(|u| u.ends_with(":switch") || u.ends_with(":light"));
+        let command = hub.entity_command(&uid.unwrap(), "turn_off", &json!({}), t);
+        let command = command.unwrap().ticket;
+        let tuya = hub.new_ticket();
+        hub.ticket_wait_tuya(tuya, &id(i), &[1, 2], t + 600_000);
+        hub.entity_reporting(None, Some(&id(i)), true, t).unwrap();
+        #[cfg(feature = "advanced")]
+        let console = {
+            let op = crate::console::ConsoleOp::Read(vec![0]);
+            let (device, ep, cluster, mfr) = (id(i), 1, 6, None);
+            let req = crate::console::ConsoleReq {
+                device,
+                ep,
+                cluster,
+                mfr,
+                op,
+            };
+            hub.console(req, t).unwrap().ticket
+        };
+        hub.drain_events();
+        hub.forget_device(&id(i));
+        let (mut ended, mut reporting) = (Vec::new(), 0);
+        for e in hub.drain_events() {
+            match e {
+                HubEvent::CommandResult { ticket, result } => {
+                    assert_eq!(result.unwrap_err().code, "not_found");
+                    ended.push(ticket);
+                }
+                HubEvent::Answer { result, .. } => {
+                    assert_eq!(result.unwrap_err().code, "not_found");
+                    reporting += 1;
+                }
+                HubEvent::EntityReporting(b) => {
+                    assert_eq!(b["status"], "failed");
+                    reporting += 1;
+                }
+                #[cfg(feature = "advanced")]
+                HubEvent::ConsoleResult { ticket, result } => {
+                    assert_eq!(
+                        (ticket, result.unwrap_err().code),
+                        (console, "not_found".into())
+                    );
+                    ended.push(0);
+                }
+                _ => {}
+            }
+        }
+        ended.sort_unstable();
+        let console = cfg!(feature = "advanced").then_some(0);
+        let expected: Vec<_> = console.into_iter().chain([command, tuya]).collect();
+        assert_eq!((ended, reporting), (expected, 1));
+        assert!(hub.pending.is_empty() && hub.tickets.is_empty());
+    }
 }
