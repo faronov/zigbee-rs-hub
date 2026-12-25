@@ -234,6 +234,50 @@ fn settings_lwt_reconnect_credentials_and_disable() {
     sim.stop();
 }
 
+/// The app drops a session that is too slow for a load, or for which too
+/// much is held: the bridge opens another one and goes on.
+#[test]
+fn a_session_the_app_dropped_is_opened_again() {
+    let broker = Broker::start("127.0.0.1:0", None).unwrap();
+    let (ncp, sim) = ncp();
+    let app = App::start(
+        ncp.clone(),
+        AppConfig {
+            api_token: "secret".into(),
+            ..AppConfig::default()
+        },
+    );
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let store = Arc::new(MemoryStore::default());
+    let cfg = MqttConfig {
+        enabled: true,
+        host: "127.0.0.1".into(),
+        port: broker.addr().port(),
+        ..MqttConfig::default()
+    };
+    store.save(&cfg.to_store()).unwrap();
+    let factory: TransportFactory =
+        Arc::new(|| Box::new(hub_mqtt::tcp::TcpTransport::new()) as Box<dyn Transport>);
+    let svc = MqttService::start(&app, store, factory, ServiceConfig::default());
+    until("connected", || svc.status().state == "connected");
+    let (sid, rx) = session(&app);
+    // The bridge's is the one before.
+    app.disconnect(sid - 1);
+    until("another session", || svc.status().api_resyncs == 1);
+    let open = json!({"type": "network/permit_join", "duration_s": 60});
+    assert_eq!(call(&app, sid, &rx, 1, open)["success"], true);
+    until("joining open on MQTT", || {
+        broker
+            .retained("zigbee2mqtt/bridge/info")
+            .and_then(|b| serde_json::from_slice::<J>(&b).ok())
+            .is_some_and(|i| i["permit_join"] == true)
+    });
+    svc.stop();
+    app.shutdown();
+    ncp.shutdown();
+    sim.stop();
+}
+
 #[test]
 fn low_memory_keeps_the_bridge_waiting() {
     let broker = Broker::start("127.0.0.1:0", None).unwrap();
