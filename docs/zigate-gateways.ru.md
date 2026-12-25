@@ -255,7 +255,7 @@ cat /tmp/sysinfo/board_name      # должно быть aqara,zhwg11lm: ина�
 другого программатора в этой процедуре нет.
 
 ## Проверка и запуск хаба
-<!-- source: #probe-then-run-the-hub sha256:d134a9510d92 -->
+<!-- source: #probe-then-run-the-hub sha256:e76512a3c787 -->
 
 1. **Проверьте** (только чтение):
 
@@ -316,6 +316,8 @@ start_service() {
 	procd_open_instance
 	procd_set_param command /usr/bin/zigbee-rs-hub --radio /dev/ttymxc1 --backend zigate --data-dir /etc/zigbee-rs-hub/data --matter false --listen 127.0.0.1
 	procd_set_param respawn 3600 5 0
+	# Time to save the data at a stop (procd's default is 5 s).
+	procd_set_param term_timeout 75
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance
