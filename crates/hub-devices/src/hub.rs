@@ -1167,13 +1167,23 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     pub(crate) fn next_zcl_tsn(&mut self) -> u8 {
-        self.zcl_tsn = self.zcl_tsn.wrapping_add(1);
+        self.zcl_tsn = self.free_tsn(false, self.zcl_tsn);
         self.zcl_tsn
     }
 
     pub(crate) fn next_zdo_tsn(&mut self) -> u8 {
-        self.zdo_tsn = self.zdo_tsn.wrapping_add(1);
+        self.zdo_tsn = self.free_tsn(true, self.zdo_tsn);
         self.zdo_tsn
+    }
+
+    /// The next one after `last` that no request waits for an answer with:
+    /// they wrap, and a request can wait for long.
+    fn free_tsn(&self, zdo: bool, last: u8) -> u8 {
+        let next = |n: u8| last.wrapping_add(n);
+        (1..=u8::MAX)
+            .map(next)
+            .find(|t| !self.pending.contains_key(&(zdo, *t)))
+            .unwrap_or(next(1))
     }
 
     /// Maps a NWK address to a Zigbee device (restore).

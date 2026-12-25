@@ -21,6 +21,7 @@ mod heap;
 mod ias;
 mod import;
 mod load;
+mod lost_requests;
 mod lumi;
 mod memory;
 mod merge;

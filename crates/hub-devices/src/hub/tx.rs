@@ -22,6 +22,19 @@ pub(super) fn max_tries(purpose: &Purpose, sleepy: bool) -> u8 {
     }
 }
 
+/// Gives an encoded ZDO or ZCL request another sequence number.
+fn set_tsn(req: &mut ApsRequest, tsn: u8) {
+    let at = match req.payload.first() {
+        _ if req.profile == 0 => 0,
+        // Frame control: manufacturer specific, its code comes before.
+        Some(fc) if fc & 0x04 != 0 => 3,
+        _ => 1,
+    };
+    if let Some(b) = req.payload.get_mut(at) {
+        *b = tsn;
+    }
+}
+
 /// A request to a device goes to its current address when it is sent
 /// again (a retry, a request parked for a sleeping device): after a
 /// rejoin under a new NWK address, also the address of interest of the
@@ -280,8 +293,19 @@ impl<T: ZigbeeTransport> Hub<T> {
             .unwrap_or_default();
         dev.wait.tidy();
         let groups = q.iter().any(|i| matches!(i.purpose, Purpose::Group(_)));
-        for item in q {
+        for mut item in q {
             let zdo = item.req.profile == 0;
+            // It waited: another request may use its number by now.
+            if !matches!(item.purpose, Purpose::None | Purpose::App)
+                && self.pending.contains_key(&(zdo, item.tsn))
+            {
+                item.tsn = if zdo {
+                    self.next_zdo_tsn()
+                } else {
+                    self.next_zcl_tsn()
+                };
+                set_tsn(&mut item.req, item.tsn);
+            }
             let (app, cluster) = (matches!(item.purpose, Purpose::App), item.req.cluster);
             if let Err(e) = self.transmit(
                 dev_id,
@@ -360,6 +384,34 @@ impl<T: ZigbeeTransport> Hub<T> {
         // A lumi device stuck in its interview (hub::lumi).
         if parked && matches!(p.purpose, Purpose::Interview(_)) {
             self.lumi_quirk(&dev, false, now);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_number_in_every_kind_of_frame() {
+        for mfr in [None, Some(0x115F)] {
+            let f = ZclFrame::command(FrameType::Global, 7, 0, mfr, vec![1, 2]);
+            let mut req = ApsRequest {
+                dst: ApsDst::Nwk(1),
+                dst_ep: 1,
+                src_ep: 1,
+                profile: 0x0104,
+                cluster: 6,
+                payload: f.encode(),
+                options: TxOptions::default(),
+            };
+            set_tsn(&mut req, 200);
+            let mut other = f;
+            other.header.tsn = 200;
+            assert_eq!(req.payload, other.encode());
+            (req.profile, req.payload) = (0, vec![7, 1, 2]);
+            set_tsn(&mut req, 200);
+            assert_eq!(req.payload, [200, 1, 2]);
         }
     }
 }

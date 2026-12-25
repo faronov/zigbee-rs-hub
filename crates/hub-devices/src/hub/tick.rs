@@ -126,14 +126,15 @@ impl<T: ZigbeeTransport> Hub<T> {
                     &mut p.req,
                     self.devices.get(&p.device).and_then(Device::nwk),
                 );
-                if let Ok(rid) = self.transport.submit(Request::Aps(p.req.clone())) {
-                    p.rid = rid;
-                    let (dev, interview) =
-                        (p.device.clone(), matches!(p.purpose, Purpose::Interview(_)));
-                    self.pending.insert(k, p);
-                    if interview {
-                        self.lumi_quirk(&dev, false, now);
-                    }
+                // Refused (a full queue, no radio): this try is over, its
+                // timeout decides again.
+                let sent = self.transport.submit(Request::Aps(p.req.clone()));
+                p.rid = *sent.as_ref().unwrap_or(&p.rid);
+                let (dev, interview) =
+                    (p.device.clone(), matches!(p.purpose, Purpose::Interview(_)));
+                self.pending.insert(k, p);
+                if interview && sent.is_ok() {
+                    self.lumi_quirk(&dev, false, now);
                 }
                 continue;
             }
