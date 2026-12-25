@@ -496,6 +496,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                         if h.direction == Direction::ServerToClient
                             && self.zg_zcl(id, ind.cluster, h.tsn, cmd, &frame.payload) =>
                     {
+                        self.zg_next(now);
                         needs_default_rsp = false;
                         true
                     }
@@ -844,7 +845,10 @@ impl<T: ZigbeeTransport> Hub<T> {
                 now,
             ),
             Purpose::Configure(key) => self.configure_done(id, &key, true, st.name().into(), now),
-            Purpose::Group(op) => self.zg_status(id, op, st),
+            Purpose::Group(op) => {
+                self.zg_status(id, op, st);
+                self.zg_next(now);
+            }
             r @ Purpose::Reporting { .. } => self.reporting_failed(id, &r, Ok(st), now),
             // A Default Response instead of the answer of an interview
             // read (UNSUP_GENERAL_COMMAND …): the step failed, the

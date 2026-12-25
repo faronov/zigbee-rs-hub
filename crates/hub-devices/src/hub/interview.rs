@@ -599,6 +599,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
         if let Purpose::Group(op) = p.purpose {
             self.zg_zdo(id, op, ind, now);
+            self.zg_next(now);
             return;
         }
         let Purpose::Interview(step) = p.purpose else {

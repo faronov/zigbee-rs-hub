@@ -16,6 +16,7 @@ mod console;
 mod gp;
 #[cfg(feature = "green-power")]
 mod gp_bindings;
+mod group_queue;
 mod groups;
 mod heap;
 mod ias;

@@ -92,6 +92,10 @@ pub struct HubConfig {
     /// (multicast) table, from the backend's capabilities (`None`: not
     /// known, no limit).
     pub hub_groups_max: Option<u16>,
+    /// Group, scene and binding requests sent to devices that are awake and
+    /// not answered yet, at most (`None`: all at once). Each takes about
+    /// 250 B until it is.
+    pub group_requests: Option<usize>,
     /// A new device's interview waits this long after its join for the
     /// trust center's `DeviceAuthorized` (the backend reports it: ZRHP),
     /// unless it announces itself first; `None`: it starts at the join
@@ -154,6 +158,7 @@ impl Default for HubConfig {
             gp_group: 0x0B84,
             clock: Clock::default(),
             hub_groups_max: None,
+            group_requests: None,
             authorize_wait_ms: None,
             gp_direct: None,
             gp_own_sink: false,

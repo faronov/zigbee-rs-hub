@@ -280,6 +280,9 @@ pub struct AppConfig {
     pub health_eval_s: u64,
     /// Devices the engine holds at most (`Resources::max_devices`).
     pub max_devices: Option<usize>,
+    /// Group, scene and binding requests sent at once
+    /// (`Resources::group_requests`).
+    pub group_requests: Option<usize>,
     /// Frames each device keeps for its diagnostics
     /// (`Resources::diag_frames`).
     pub diag_frames: usize,
@@ -336,6 +339,7 @@ impl Default for AppConfig {
             health_hours: hub_core::resources::Resources::for_psram(1).health_hours,
             health_eval_s: 60,
             max_devices: None,
+            group_requests: None,
             diag_frames: hub_devices::device::DIAG_FRAMES,
             diag_frames_bytes: None,
             #[cfg(feature = "cold-data")]
@@ -916,6 +920,7 @@ impl Runner {
         let hub_cfg = HubConfig {
             tz_offset_s: cfg.tz_offset_s,
             max_devices: cfg.max_devices,
+            group_requests: cfg.group_requests,
             diag_frames: cfg.diag_frames,
             diag_frames_bytes: cfg.diag_frames_bytes,
             #[cfg(feature = "cold-data")]
