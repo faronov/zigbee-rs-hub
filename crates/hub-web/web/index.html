@@ -1037,12 +1037,16 @@ async function sbRun(req,file){const say=t=>$("#gfp").textContent=t;await act("f
  while(s=await sbSt()){if(s.state=="failed")throw Error("updater: "+s.message);say("Updater: "+s.message+(s.total?", "+Math.round(s.done*100/s.total)+" %":""));await sleep(2e3)}
  say("Starting the hub…");for(t=Date.now();Date.now()-t<12e4;await sleep(3e3))if(await fetch("./",{cache:"no-store"}).then(r=>r.ok,()=>0)&&!await sbSt())return location.reload();throw Error("the hub is not back yet")}
 // Releases of both repositories from the GitHub Pages mirror (CORS open), read by this browser on "Check for update" only
-// (the 4 MB hub has no TLS): the page's one fetch outside the hub besides the catalog mirror.
+// (the 4 MB hub has no TLS), and GitHub's newest hub release (relLast): the page's fetches outside the hub besides the catalog mirror.
 const REL="https://faronov.github.io/zigbee-rs/flasher/",verOf=v=>(/\d+\.\d+\.\d+[^\s)]*/.exec(v||"")||[""])[0],
  newer=(a,b)=>{const n=v=>v.split("-")[0].split(".").map(Number),x=n(a),y=n(b);for(let i=0;i<3;i++)if(x[i]!=y[i])return x[i]>y[i];return!a.includes("-")&&b.includes("-")};
 let rel={};
 // n: the size of the board's updater file (role safeboot) instead of its app.
 function relFind(d,prod,board,n){const p=d.products.find(p=>p.product==prod);for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),f=b&&b.files.find(f=>n?f.role=="safeboot"&&f.size==n:f.role=="app");if(f)return{tag:r.tag,v:r.version,f,url:REL+(f.site||"releases/"+r.tag+"/"+f.name),release:f.statement&&{statement:f.statement,signature:f.statement_signature}}}}
+// The mirror has a release only once its site is built again, up to hours later. An updater needs just the tag: GitHub's
+// newest full release (`releases/latest`: no draft, no pre-release) when it is higher; without an answer, the mirror's.
+const relLast=(h,g)=>{const v=g&&!g.prerelease&&(/^hub-v(\d+\.\d+\.\d+)$/.exec(g.tag_name)||[])[1];return h&&v&&newer(v,h.v)?{tag:g.tag_name,v}:h},
+ ghLast=()=>gfw.method=="safeboot"&&Promise.race([fetch("https://api.github.com/repos/faronov/zigbee-rs-hub/releases/latest").then(r=>r.json()).catch(()=>0),sleep(5e3)]);
 // gstore:start
 // The MG24's zigbee-rs NCP or its NV clear (ncp/update/status release_images) among a zrhp-ncp release's gecko_images
 // the mirror has (site), with the file's signed statement.
@@ -1051,7 +1055,7 @@ function relGk(d,id){const p=d.products.find(p=>p.product=="zrhp-ncp");for(const
 // A board's in-band update file in releases.json: downloadable by this browser only where the mirror has it (site).
 function relFw(d,board){const p=d.products.find(p=>p.product=="zrhp-ncp");for(const r of p?p.releases:[]){const b=!r.prerelease&&r.boards.find(b=>b.id==board),w=b&&b.fw_update;if(w)return{tag:r.tag,v:r.version,f:w.file,url:w.site&&REL+w.site,release:w.statement&&{statement:w.statement,signature:w.statement_signature}}}}
 const relBytes=o=>fetch(o.url).then(r=>r.arrayBuffer()).then(b=>{if(b.byteLength!=o.f.size)throw Error(o.f.name+": "+b.byteLength+" B, the release says "+o.f.size);return new Uint8Array(b)});
-$("#gfc").onclick=e=>busy(e.target,fetch(REL+"releases.json",{cache:"no-store"}).then(r=>r.json()).then(d=>{const h=rel.hub=relFind(d,"zigbee-rs-hub",gfw.board),hv=verOf(gfw.version),hn=h&&newer(h.v,hv);
+$("#gfc").onclick=e=>busy(e.target,Promise.all([fetch(REL+"releases.json",{cache:"no-store"}).then(r=>r.json()),ghLast()]).then(([d,last])=>{const h=rel.hub=relLast(relFind(d,"zigbee-rs-hub",gfw.board),last),hv=verOf(gfw.version),hn=h&&newer(h.v,hv);
  $("#gfo").textContent=h?(hn?h.tag+" is out (running "+hv+")"+(gfw.method=="usb"?": install it with the web flasher":""):"up to date ("+h.tag+")"):"no release for "+gfw.board;$("#gfi").classList.toggle("hide",!hn||gfw.method=="usb");
  // The image for the radio's flash (ncp/update/status release_board; null: none known, release_board_why).
  const rb=rel.rb=gnc.release_board===undefined?"thread-br-h2-ncp":gnc.release_board,n=rel.ncp=rb&&/H2|C6/.test(gnChip())&&relFind(d,"zrhp-ncp",rb),nv=verOf(gnc.backend&&gnc.backend.found),nn=n&&nv&&newer(n.v,nv);rel.fw=n&&relFw(d,rb);rel.d=d;

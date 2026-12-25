@@ -5,12 +5,13 @@
 <!-- source: #updating-the-hub-its-radio-and-your-devices sha256:1f38c9fdc54f -->
 
 ## Обновление хаба и его радио
-<!-- source: #updating-the-hub-and-its-radio sha256:bb4262ebf3c7 -->
+<!-- source: #updating-the-hub-and-its-radio sha256:76e727ecad3f -->
 
 Настройки › **Firmware** и **Zigbee radio firmware** в веб-интерфейсе или
 любой клиент API (device-support 14.12): сущности обновления Home
 Assistant, `hubctl`, скрипт. *Check for update* читает релизы в браузере
-(зеркало на GitHub Pages); сам хаб ничего не скачивает.
+(зеркало на GitHub Pages и самый новый релиз хаба на GitHub: в зеркале он
+появляется позже); сам хаб ничего не скачивает.
 
 - **Хаб (S3): его updater** ([docs/safeboot.md](safeboot.ru.md)).
   Разметка safeboot держит небольшой updater в `factory` рядом с
