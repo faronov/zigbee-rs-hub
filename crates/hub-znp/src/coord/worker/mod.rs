@@ -1355,7 +1355,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             last_hop: (!m.was_broadcast && m.group == 0 && m.mac_src < 0xFFF8).then_some(m.mac_src),
             broadcast: m.was_broadcast && m.group == 0,
         };
-        self.out.emit(CoordEvent::received(ind, self.heard));
+        let ev = CoordEvent::received(ind, self.heard);
+        self.out.emit_heard(ev, self.heard);
     }
 
     /// A ZDO answer from `src` on `path` (`same`: it is the AREQ / raw

@@ -673,7 +673,21 @@ pub struct Trigger {
     pub tuya: Option<TuyaDp>,
     pub when: Option<Expr>,
     pub event: Expr,
+    /// `x-mute` ([`crate::keys::KEY_MUTE`]).
+    pub mute: Option<Mute>,
 }
+
+/// `x-mute: {events, ms}` of a trigger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mute {
+    pub events: Vec<String>,
+    pub ms: u16,
+}
+
+/// Longest time of a trigger's `x-mute`, ms.
+pub const MUTE_MAX_MS: u16 = 5000;
+/// Most events of a trigger's `x-mute`.
+pub const MUTE_MAX_EVENTS: usize = 8;
 
 /// A ZCL command reference (`{cluster, id, mfr?, ep?}`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -618,6 +618,10 @@ pub struct Hub<T: ZigbeeTransport> {
     /// is handled (a sleepy device's queue, flushed by its uplink) from
     /// the frame that released it.
     pub(crate) rx_n: u32,
+    /// How long the frame handed to [`Self::on_aps_indication`] waited
+    /// since the hub received it, ms (0: not at all). The application sets
+    /// it with each event; a trigger's `x-mute` counts from there.
+    pub rx_waited: Millis,
     /// Control requests in flight.
     pub(crate) controls: crate::vecmap::VecMap<RequestId, control::Control>,
     /// Answer tickets issued.
@@ -874,6 +878,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             pending: crate::vecmap::VecMap::new(),
             tickets: crate::vecmap::VecMap::new(),
             rx_n: 0,
+            rx_waited: 0,
             controls: crate::vecmap::VecMap::new(),
             answers: 0,
             drains: 0,

@@ -603,6 +603,21 @@ pub struct Trigger {
     pub attrs: Vec<(String, Expr)>,
 }
 
+/// `x-mute` of a trigger ([`zdef::keys::KEY_MUTE`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mute {
+    /// Index of the trigger in [`EntityDef::triggers`].
+    pub trigger: u16,
+    /// Events.
+    pub events: Vec<String>,
+    /// For how long, ms.
+    pub ms: u16,
+}
+
+/// What an entity's triggers mute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mutes(pub Vec<Mute>);
+
 /// Press payload.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PressPayload {
@@ -686,6 +701,8 @@ pub struct EntityDef {
     pub parts: Vec<(String, ValueDef)>,
     /// Event triggers.
     pub triggers: Vec<Trigger>,
+    /// What triggers mute (few entities have any).
+    pub mutes: Option<Box<Mutes>>,
     /// Event types.
     pub event_types: Vec<String>,
     /// Button action.
@@ -799,6 +816,7 @@ impl EntityDef {
             value: ValueDef::default(),
             parts: Vec::new(),
             triggers: Vec::new(),
+            mutes: None,
             event_types: Vec::new(),
             press: None,
             reset_after: None,

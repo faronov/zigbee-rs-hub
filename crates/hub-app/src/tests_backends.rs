@@ -3353,6 +3353,8 @@ fn ezsp_an_incomplete_backup_of_the_same_extended_pan_id_is_refused() {
 #[path = "tests_import.rs"]
 mod import;
 
+mod mute;
+
 /// The plug as the NCP keeps it after its removal: a router neighbor (it
 /// ignored its leave, or its entry has not aged out yet); ZRHP: also in the
 /// `DEVICE` table, until `TBL_INVALIDATE`.

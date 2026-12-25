@@ -395,6 +395,24 @@ impl V<'_> {
             if fragment && t.cmd.is_none() {
                 self.err(tp, "self-description fragments allow only cmd triggers");
             }
+            if let Some(mute) = &t.mute {
+                let mp = ErrPath {
+                    field: "x-mute",
+                    ..tp
+                };
+                if t.cmd.is_none() {
+                    self.err(mp, "only a cmd trigger mutes events");
+                }
+                if !(1..=MUTE_MAX_EVENTS).contains(&mute.events.len()) {
+                    self.err(mp, "1 to 8 events");
+                }
+                if !mute.events.iter().all(|e| m.event_types.contains(e)) {
+                    self.err(mp, "an event is not one of the entity's event_types");
+                }
+                if !(1..=MUTE_MAX_MS).contains(&mute.ms) {
+                    self.err(mp, "the time is 1 to 5000 ms");
+                }
+            }
             if let Some(x) = &t.when {
                 self.expr(
                     ErrPath {

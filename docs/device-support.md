@@ -1487,6 +1487,31 @@ Event entity (`philips-rwl022-dimmer.yaml`):
   counted. `when` (bool) filters before.
 - Built-in de-duplication: same source, ZCL sequence number and command
   within 2 s → one event.
+- `x-mute: {events, ms}` on a `cmd` trigger drops an event that no button
+  press caused and that follows another command. An IKEA STYRBAR opens every
+  arrow hold with such an `on`, about half a second after a Scenes command
+  0x09 with value 0:
+
+  ```yaml
+  - cmd: {cluster: 0x0005, id: 0x0009, mfr: 0x117C}
+    when: "u16le(payload, 0) == 0"
+    event: "null"        # fires nothing itself
+    x-mute: {events: ["on"], ms: 700}
+  ```
+
+  When the trigger's `cmd` and `when` match, the next event a command makes
+  on the entity is dropped if it is one of `events` and its frame was
+  received at most `ms` after the trigger's (however late the hub
+  handles them). That next event ends the mute, dropped or not, so at most one
+  is lost. No event is delayed. A dropped event reaches nobody: not the API,
+  automations, MQTT, Home Assistant or Matter, nor `last`; `devices/diagnostics`
+  counts it (`event_muted`). A light the remote is bound to directly still
+  gets the command.
+
+  `events` are among the entity's `event_types` (at most 8), `ms` is 1 to
+  5000; zdefc and the hub refuse anything else. The mute is kept in RAM,
+  one per entity. Hubs released before this key skip it: the
+  definition works there and the event fires.
 
 Button with a write (Efekta) or a command (zigbee-rs `reset_settings`):
 
@@ -1859,7 +1884,8 @@ shared string references), match clause `64 x-priority` (zhc's
 definition priority), `65 x-white-label` (`true`: the clause only lists
 white-label manufacturer names and scores as if it had none, 3.3) and
 `66 x-fingerprint` (`true`: a zhc fingerprint of a model ID alone, compared
-case-sensitively, 6.2). A
+case-sensitively, 6.2), event trigger `64 x-mute` (6.7; in CBOR an array of
+the time and the events' constant-pool indices). A
 white-label entry's `model_id`, `sw_build`, `logical_type`, `hw_version`
 and `endpoints` are keys 64–68 of its map (`endpoints` in a clause's form),
 in the extension range, so hubs before them skip them (they select the

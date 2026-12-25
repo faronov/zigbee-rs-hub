@@ -75,6 +75,16 @@ impl Heard {
         Duration::from_millis(clock().get().wrapping_sub(self.at.get()).into())
     }
 
+    /// The time in 16 bits, for [`Self::since_short`].
+    pub fn short(self) -> u16 {
+        self.at.get() as u16
+    }
+
+    /// The ms since [`Self::short`]; it wraps after 65 s.
+    pub fn since_short(at: u16) -> u16 {
+        (clock().get() as u16).wrapping_sub(at)
+    }
+
     /// The session generation it was received in.
     pub const fn session(self) -> u32 {
         self.session

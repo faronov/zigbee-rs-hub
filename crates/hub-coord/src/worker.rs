@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use crate::watchdog::WatchdogReport;
 use crate::{
-    CoordError, CoordEvent, CoordStatus, EventQueue, NetState, NetworkOwnership, RequestId,
+    CoordError, CoordEvent, CoordStatus, EventQueue, Heard, NetState, NetworkOwnership, RequestId,
     SessionState,
 };
 
@@ -361,7 +361,7 @@ pub fn control_admitted(session: SessionState, hold: bool) -> Result<(), CoordEr
 /// The events a worker holds while the application is behind, and the
 /// queue they go to.
 pub struct Outbox {
-    out: VecDeque<CoordEvent>,
+    out: VecDeque<(CoordEvent, Heard)>,
     events: Arc<EventQueue>,
 }
 
@@ -376,15 +376,20 @@ impl Outbox {
 
     /// Queues `ev`, then passes what it can to the application.
     pub fn emit(&mut self, ev: CoordEvent) {
-        self.out.push_back(ev);
+        self.emit_heard(ev, Heard::now(0));
+    }
+
+    /// [`Self::emit`] of an event received at `heard`.
+    pub fn emit_heard(&mut self, ev: CoordEvent, heard: Heard) {
+        self.out.push_back((ev, heard));
         self.flush();
     }
 
     /// Passes held events to the application; `false` while it is behind.
     pub fn flush(&mut self) -> bool {
-        while let Some(ev) = self.out.pop_front() {
-            if let Err(ev) = self.events.try_push(ev) {
-                self.out.push_front(ev);
+        while let Some((ev, heard)) = self.out.pop_front() {
+            if let Err(ev) = self.events.try_push_heard(ev, heard) {
+                self.out.push_front((ev, heard));
                 return false;
             }
         }

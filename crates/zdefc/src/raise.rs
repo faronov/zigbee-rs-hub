@@ -482,6 +482,11 @@ impl R<'_> {
                 if !t.attrs.is_empty() {
                     b.push(("attrs", self.named(&t.attrs)));
                 }
+                if let Some(m) = &t.mute {
+                    let events = seq(m.events.iter().map(|x| s(x)).collect());
+                    let ms = Node::int(m.ms.into());
+                    b.push(("x-mute", flow(map(vec![("events", events), ("ms", ms)]))));
+                }
                 ts.push(map(b));
             }
             f.push(("triggers", seq(ts)));

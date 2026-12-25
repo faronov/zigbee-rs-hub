@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
-use crate::CoordEvent;
+use crate::{CoordEvent, Heard};
 
 /// Slots of the application's event queue, and the most events it takes
 /// per doorbell.
@@ -33,6 +33,9 @@ pub struct EventQueue {
 
 struct State {
     events: VecDeque<CoordEvent>,
+    /// When each was received ([`Heard::short`]). Apart from the events:
+    /// 2 bytes a slot, not 8.
+    heard: VecDeque<u16>,
     closed: bool,
     high_water: usize,
 }
@@ -43,6 +46,7 @@ impl EventQueue {
         Self {
             state: Mutex::new(State {
                 events: VecDeque::with_capacity(capacity),
+                heard: VecDeque::with_capacity(capacity),
                 closed: false,
                 high_water: 0,
             }),
@@ -68,6 +72,8 @@ impl EventQueue {
     /// rings the doorbell unless it is still rung. `false`: the queue is
     /// closed (the event is dropped).
     pub fn push(&self, ev: CoordEvent) -> bool {
+        // Before the wait.
+        let heard = Heard::now(0);
         let mut s = self.state.lock().unwrap();
         while s.events.len() >= self.capacity && !s.closed {
             s = self.space.wait(s).unwrap();
@@ -76,6 +82,7 @@ impl EventQueue {
             return false;
         }
         s.events.push_back(ev);
+        s.heard.push_back(heard.short());
         s.high_water = s.high_water.max(s.events.len());
         drop(s);
         self.ring();
@@ -88,6 +95,12 @@ impl EventQueue {
     /// application is behind (EZSP: ASH needs ACKs, and the host's own
     /// not-ready flow control then holds the NCP's callbacks).
     pub fn try_push(&self, ev: CoordEvent) -> Result<(), CoordEvent> {
+        self.try_push_heard(ev, Heard::now(0))
+    }
+
+    /// [`Self::try_push`] of an event received at `heard`: a worker that
+    /// kept what it could not push says when it came.
+    pub fn try_push_heard(&self, ev: CoordEvent, heard: Heard) -> Result<(), CoordEvent> {
         let mut s = self.state.lock().unwrap();
         if s.closed {
             return Err(ev);
@@ -97,6 +110,7 @@ impl EventQueue {
             return Err(ev);
         }
         s.events.push_back(ev);
+        s.heard.push_back(heard.short());
         s.high_water = s.high_water.max(s.events.len());
         drop(s);
         self.ring();
@@ -112,23 +126,29 @@ impl EventQueue {
     /// Application side, on the doorbell: hands up to `max` events to `f`,
     /// in order, and rings again when more remain. Returns how many.
     pub fn drain(&self, max: usize, mut f: impl FnMut(CoordEvent)) -> usize {
+        self.drain_heard(max, |ev, _| f(ev))
+    }
+
+    /// [`Self::drain`], each event with the ms since it was received
+    /// ([`Heard::since_short`]).
+    pub fn drain_heard(&self, max: usize, mut f: impl FnMut(CoordEvent, u16)) -> usize {
         // Cleared first: an event pushed from now on rings again.
         self.rung.store(false, Ordering::SeqCst);
         let mut n = 0;
         while n < max {
             let ev = {
                 let mut s = self.state.lock().unwrap();
-                let ev = s.events.pop_front();
+                let ev = s.events.pop_front().zip(s.heard.pop_front());
                 if ev.is_some() {
                     self.space.notify_one();
                 }
                 ev
             };
-            let Some(ev) = ev else { return n };
+            let Some((ev, heard)) = ev else { return n };
             if self.refused.swap(false, Ordering::SeqCst) {
                 self.room_freed();
             }
-            f(ev);
+            f(ev, Heard::since_short(heard));
             n += 1;
         }
         if !self.state.lock().unwrap().events.is_empty() {
@@ -152,6 +172,7 @@ impl EventQueue {
         let mut s = self.state.lock().unwrap();
         s.closed = true;
         s.events.clear();
+        s.heard.clear();
         self.space.notify_all();
     }
 
@@ -247,6 +268,24 @@ mod tests {
         assert_eq!(got, [ev(0), ev(1), ev(2)]);
         q.close();
         assert_eq!(q.try_push(ev(3)), Err(ev(3)));
+    }
+
+    /// The age an event is handed over with counts from when it was
+    /// received: the time in the queue, and with a worker that held it
+    /// while the queue was full.
+    #[test]
+    fn an_event_keeps_when_it_was_received() {
+        let (q, _) = queue(1);
+        let mut out = crate::worker::Outbox::new(q.clone());
+        out.emit_heard(ev(0), Heard::now(0).earlier(Duration::from_secs(9)));
+        out.emit(ev(1));
+        std::thread::sleep(Duration::from_millis(30));
+        let mut ages = Vec::new();
+        while ages.len() < 2 {
+            q.drain_heard(EVENT_SLOTS, |_, ms| ages.push(ms));
+            out.flush();
+        }
+        assert!(ages[0] >= 9000 && (28..9000).contains(&ages[1]), "{ages:?}");
     }
 
     #[test]

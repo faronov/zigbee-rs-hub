@@ -364,6 +364,18 @@ fn entity(cx: &Cx, e: &z::Entity) -> Result<EntityDef, AdaptError> {
             attrs,
         });
     }
+    let mutes: Vec<Mute> = (0..)
+        .zip(&m.triggers)
+        .filter_map(|(trigger, t)| {
+            let m = t.mute.as_ref()?;
+            Some(Mute {
+                trigger,
+                events: m.events.clone(),
+                ms: m.ms,
+            })
+        })
+        .collect();
+    d.mutes = (!mutes.is_empty()).then(|| Box::new(Mutes(mutes)));
     d.event_types = m.event_types.clone();
     d.press = Option::map(
         match &m.press {

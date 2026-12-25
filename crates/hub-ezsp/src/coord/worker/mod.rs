@@ -1375,7 +1375,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if let Some(ieee) = ind.src_ieee {
                 self.learn(ieee, ind.src_nwk);
             }
-            self.out.emit(CoordEvent::received(ind, self.heard));
+            let ev = CoordEvent::received(ind, self.heard);
+            self.out.emit_heard(ev, self.heard);
         }
     }
 

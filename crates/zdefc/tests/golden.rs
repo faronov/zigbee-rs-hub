@@ -109,3 +109,54 @@ fn yaml_cbor_round_trip() {
         }
     }
 }
+
+/// An event entity whose first trigger has `x-mute: <mute>`.
+fn muting(source: &str, mute: &str) -> String {
+    format!(
+        "zdef: 1\nid: t/x\nrevision: 1\nvendor: V\nmodel: M\nmatch: [{{model: M}}]\n\
+         entities:\n  - key: action\n    platform: event\n    event_types: [\"off\", \"on\"]\n    \
+         triggers:\n      - {{{source}, event: 'null', x-mute: {mute}}}\n      \
+         - {{cmd: {{cluster: 6, id: 1}}, event: '\"on\"'}}\n"
+    )
+}
+
+/// `x-mute` needs no feature of the hub: one before it skips the key.
+#[test]
+fn x_mute_round_trips_and_needs_no_feature() {
+    let mute = "{events: [\"on\", \"off\"], ms: 700}";
+    let src = muting("cmd: {cluster: 5, id: 9}", mute);
+    let c = compile_str(&src, Format::Yaml, &Options::default()).unwrap();
+    let m = c.def.entities[0].more().triggers[0].mute.clone().unwrap();
+    assert_eq!((m.events.join(" "), m.ms), ("on off".into(), 700));
+    let without = compile_str(
+        &src.replace(&format!(", x-mute: {mute}"), ""),
+        Format::Yaml,
+        &Options::default(),
+    )
+    .unwrap();
+    assert_eq!(c.def.requires, without.def.requires);
+    assert_eq!(c.def.consts, without.def.consts);
+
+    let text = zdefc::decompile(&c.cbor, Format::Yaml).unwrap();
+    assert!(text.contains("x-mute"), "{text}");
+    let again = compile_str(&text, Format::Yaml, &Options::default()).unwrap();
+    assert_eq!(again.cbor, c.cbor, "{text}");
+}
+
+#[test]
+fn x_mute_is_refused_when_it_cannot_work() {
+    let cmd = "cmd: {cluster: 5, id: 9}";
+    for (source, mute) in [
+        (cmd, "{events: [toggle], ms: 700}"),
+        (cmd, "{events: [\"on\"], ms: 0}"),
+        (cmd, "{events: [\"on\"], ms: 5001}"),
+        (cmd, "{events: [\"on\"]}"),
+        (cmd, "{events: [], ms: 700}"),
+        (cmd, "{ms: 700}"),
+        ("tuya: [1, enum]", "{events: [\"on\"], ms: 700}"),
+    ] {
+        let r = compile_str(&muting(source, mute), Format::Yaml, &Options::default());
+        let e = zdefc::format_diags("x", &r.err().unwrap_or_else(|| panic!("{mute} compiles")));
+        assert!(e.contains("x-mute"), "{source} {mute}: {e}");
+    }
+}
