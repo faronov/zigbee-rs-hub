@@ -678,6 +678,41 @@ eq([pick(null,null),pick(true,false),pick(false,true),pick(false,false),gnPick([
         assert!(node(&js, ""), "merged images and the NCP firmware line");
     }
 
+    /// "Check for update" (run in Node when it is installed): GitHub's
+    /// newest release counts for a board with an updater, only when it is a
+    /// full hub release higher than the mirror's; without an answer the
+    /// mirror's stays.
+    #[test]
+    fn the_newest_hub_release_is_the_mirrors_or_githubs() {
+        let page = include_str!("../web/index.html");
+        let part = |from: &str, to: &str| {
+            let a = page.find(from).unwrap_or_else(|| panic!("{from}"));
+            &page[a..a + page[a..].find(to).unwrap_or_else(|| panic!("{to}"))]
+        };
+        let js = format!(
+            "{}\n{}\n{}",
+            part("const REL=", "\nlet rel="),
+            part("const relLast=", "\n// gstore:start"),
+            r#"
+const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw new Error(a+" != "+b)};
+const h={tag:"hub-v0.7.7",v:"0.7.7",url:"u"},g=(tag_name,prerelease=false)=>({tag_name,prerelease});
+eq(relLast(h,g("hub-v0.7.8")),{tag:"hub-v0.7.8",v:"0.7.8"});eq(relLast(h,g("hub-v0.10.0")).v,"0.10.0");
+for(const x of [g("hub-v0.7.7"),g("hub-v0.7.6"),g("hub-v0.7.8",true),g("hub-v0.8.0-rc.1"),g("ncp-v0.9.0"),{message:"API rate limit exceeded"},0,undefined,false])eq(relLast(h,x),h);
+// A board that no release of the mirror has: nothing is offered.
+eq(relLast(undefined,g("hub-v0.7.8")),undefined);
+let gfw={method:"safeboot"},net=0,answer;const sleep=()=>new Promise(r=>setTimeout(r,5));
+globalThis.fetch=()=>(net++,answer());
+(async()=>{
+ answer=async()=>({json:async()=>g("hub-v0.7.8")});eq((await ghLast()).tag_name,"hub-v0.7.8");
+ answer=async()=>{throw new TypeError("offline")};eq(relLast(h,await ghLast()),h);
+ answer=()=>new Promise(()=>{});eq(relLast(h,await ghLast()),h);
+ // The others take the file from the mirror: GitHub is not asked.
+ eq(net,3);gfw.method="self";eq(relLast(h,await ghLast()),h);eq(net,3);process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});
+"#
+        );
+        assert!(node(&js, ""), "the newest hub release");
+    }
+
     /// The whole H2 image set from the release mirror (run in Node when it
     /// is installed): app, bootloader and partition table each need their
     /// site file (and keep their signed statements); otadata, which the
@@ -2350,13 +2385,15 @@ const NONE={definitions:3,user_definitions:0,features:["tuya"],unavailable:why};
             // image folder. The fallback icon's SVG namespace is a name,
             // not a fetch, as is the release page a crash report's text
             // names.
-            // The releases mirror (Settings › Firmware, "Check for update":
-            // the browser reads it, the 4 MB hub has no TLS) is the one
-            // fetch outside the hub, on a click only.
+            // The releases mirror and GitHub's newest hub release (Settings
+            // › Firmware, "Check for update": the browser reads them, the
+            // 4 MB hub has no TLS) are the only fetches outside the hub, on
+            // a click only.
             let page = b
                 .page
                 .replacen("\"https://www.zigbee2mqtt.io/images/devices/\"", "", 1)
                 .replacen("REL=\"https://faronov.github.io/zigbee-rs/flasher/\"", "", 1)
+                .replacen("fetch(\"https://api.github.com/repos/faronov/zigbee-rs-hub/releases/latest\")", "", 1)
                 .replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
             // A problem report opens GitHub's new issue form (a link, on a
             // click) and replaces the page's own host name in its text.

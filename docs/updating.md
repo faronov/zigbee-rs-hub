@@ -7,7 +7,8 @@
 Settings › **Firmware** and **Zigbee radio firmware** in the web UI,
 or any API client (device-support 14.12): Home Assistant's update
 entities, `hubctl`, a script. *Check for update* reads the releases in the
-browser (the GitHub Pages mirror); the hub itself downloads nothing.
+browser (the GitHub Pages mirror, and GitHub's newest hub release, which the
+mirror gets later); the hub itself downloads nothing.
 
 - **The hub (S3): its updater** ([docs/safeboot.md](safeboot.md)).
   The safeboot layout keeps a small updater in `factory` next to the
