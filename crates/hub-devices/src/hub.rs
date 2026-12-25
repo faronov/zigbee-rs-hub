@@ -1320,7 +1320,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.emit(HubEvent::DeviceRemoved(id.to_string(), reason));
         // A load forgets many: the next tick drops what is left of them.
         if self.loading == 0 {
-            self.zg_forget(id);
+            self.zg_drop_gone();
         }
     }
 

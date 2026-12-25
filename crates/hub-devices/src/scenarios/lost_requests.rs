@@ -120,3 +120,150 @@ fn a_parked_request_does_not_take_the_place_of_another() {
         assert_eq!(b["pending"], json!([]), "{b}");
     }
 }
+
+fn bind(ieee: u64) -> serde_json::Value {
+    json!({"device": id(ieee), "endpoint": 1, "clusters": [6], "target": {"group": 1}})
+}
+
+/// What [`bind`] leaves in the device.
+const BOUND: (u8, u16, crate::zdo::BindDst) = (1, 6, crate::zdo::BindDst::Group(1));
+
+fn bound(sim: &mut Sim, ieee: u64) -> bool {
+    sim.dev(ieee).bind_table.contains(&BOUND)
+}
+
+/// Group and binding requests on their way.
+fn asked(hub: &Hub<MockTransport>) -> usize {
+    let sent = &hub.transport.sent;
+    sent.iter()
+        .filter(|s| match s {
+            Sent::Aps(r) if r.profile == 0 => matches!(r.cluster, 0x0021 | 0x0022),
+            Sent::Aps(r) => r.cluster == 4,
+            _ => false,
+        })
+        .count()
+}
+
+/// The last wish before a sleeping device wakes is the only one it hears of.
+#[test]
+fn a_sleeping_device_gets_the_last_wish_only() {
+    let (mut hub, mut sim) = network();
+    let mut t = T0 + 60_000;
+    hub.group_create("Hall", Some(1), false, t).unwrap();
+    let in_group = |sim: &mut Sim| sim.dev(REMOTE).groups.iter().any(|g| g.1 == 1);
+    // Added and removed again, five times over: it never joins.
+    for _ in 0..5 {
+        hub.group_add_member(1, &id(REMOTE), 1, t).unwrap();
+        hub.group_add_member(1, &id(REMOTE), 1, t).unwrap();
+        hub.group_remove_member(1, &id(REMOTE), 1, false, t)
+            .unwrap();
+        hub.binding_change(&bind(REMOTE), false, t).unwrap();
+        hub.binding_change(&bind(REMOTE), true, t).unwrap();
+    }
+    wake(&mut hub, &mut sim, t);
+    // Only that it is no member: it may be one from before.
+    assert_eq!(asked(&hub), 1);
+    sim.run(&mut hub, t);
+    assert!(!in_group(&mut sim) && !bound(&mut sim, REMOTE));
+    assert_eq!(hub.groups_list()[0]["members"], json!([]));
+
+    // Added; then removed and added again: it stays.
+    t += 60_000;
+    hub.group_add_member(1, &id(REMOTE), 1, t).unwrap();
+    hub.binding_change(&bind(REMOTE), false, t).unwrap();
+    wake(&mut hub, &mut sim, t);
+    sim.run(&mut hub, t);
+    assert!(in_group(&mut sim) && bound(&mut sim, REMOTE));
+    t += 60_000;
+    hub.group_remove_member(1, &id(REMOTE), 1, false, t)
+        .unwrap();
+    hub.group_add_member(1, &id(REMOTE), 1, t).unwrap();
+    hub.binding_change(&bind(REMOTE), true, t).unwrap();
+    hub.binding_change(&bind(REMOTE), false, t).unwrap();
+    let queue = &hub.device(&id(REMOTE)).unwrap().wait.queue;
+    assert!(queue.len() <= 1, "{queue:?}");
+    wake(&mut hub, &mut sim, t);
+    sim.run(&mut hub, t);
+    assert!(in_group(&mut sim) && bound(&mut sim, REMOTE));
+    assert_eq!(member(&hub, 0), "ok");
+    let b = &hub.bindings_list(Some(&id(REMOTE)))[0];
+    assert_eq!(
+        (b["table"].as_array().unwrap().len(), &b["pending"]),
+        (1, &json!([]))
+    );
+}
+
+/// A light did what it was asked, and its answer was lost. The opposite is
+/// wanted before the request is sent again: that never happens, and what is
+/// wanted is asked for once the request has ended.
+#[test]
+fn an_old_request_does_not_undo_a_newer_wish() {
+    let (mut hub, mut sim) = network();
+    let t = T0 + 60_000;
+    hub.group_create("Hall", Some(1), false, t).unwrap();
+    hub.group_add_member(1, &id(LIGHT), 1, t).unwrap();
+    hub.binding_change(&bind(LIGHT), false, t).unwrap();
+    assert_eq!(asked(&hub), 2);
+    hub.transport.take();
+    sim.dev(LIGHT).groups.insert((1, 1));
+    sim.dev(LIGHT).bind_table.push(BOUND);
+    hub.group_remove_member(1, &id(LIGHT), 1, false, t + 1000)
+        .unwrap();
+    hub.binding_change(&bind(LIGHT), true, t + 1000).unwrap();
+    for n in 0..6 {
+        hub.tick(t + n * TIMEOUT);
+        sim.run(&mut hub, t + n * TIMEOUT);
+    }
+    assert!(sim.dev(LIGHT).groups.is_empty() && !bound(&mut sim, LIGHT));
+    assert_eq!(hub.groups_list()[0]["members"], json!([]));
+    let b = &hub.bindings_list(Some(&id(LIGHT)))[0];
+    assert_eq!((&b["table"], &b["pending"]), (&json!([]), &json!([])));
+
+    // The other way round.
+    let t = t + 120_000;
+    hub.group_add_member(1, &id(LIGHT), 1, t).unwrap();
+    hub.binding_change(&bind(LIGHT), false, t).unwrap();
+    sim.run(&mut hub, t);
+    assert_eq!(member(&hub, 0), "ok");
+    hub.group_remove_member(1, &id(LIGHT), 1, false, t).unwrap();
+    hub.binding_change(&bind(LIGHT), true, t).unwrap();
+    assert_eq!(asked(&hub), 2);
+    hub.transport.take();
+    sim.dev(LIGHT).groups.clear();
+    sim.dev(LIGHT).bind_table.retain(|b| *b != BOUND);
+    hub.group_add_member(1, &id(LIGHT), 1, t + 1000).unwrap();
+    hub.binding_change(&bind(LIGHT), false, t + 1000).unwrap();
+    assert_eq!(asked(&hub), 0, "the first requests are out");
+    for n in 0..6 {
+        hub.tick(t + n * TIMEOUT);
+        sim.run(&mut hub, t + n * TIMEOUT);
+    }
+    assert!(sim.dev(LIGHT).groups.contains(&(1, 1)) && bound(&mut sim, LIGHT));
+    assert_eq!(member(&hub, 0), "ok");
+}
+
+/// The same wish again is no second request, awake or asleep; a binding
+/// table the radio had no room to ask for is no endless read.
+#[test]
+fn a_wish_is_asked_for_once() {
+    let (mut hub, _) = network();
+    let t = T0 + 60_000;
+    hub.group_create("Hall", Some(1), false, t).unwrap();
+    for i in [LIGHT, REMOTE] {
+        for _ in 0..5 {
+            hub.group_add_member(1, &id(i), 1, t).unwrap();
+            hub.binding_change(&bind(i), false, t).unwrap();
+            hub.bindings_read(&id(i), t).unwrap();
+        }
+    }
+    assert_eq!(asked(&hub), 2);
+    assert_eq!(hub.device(&id(REMOTE)).unwrap().wait.queue.len(), 3);
+
+    let t = t + 300_000;
+    let (mut hub, _) = network();
+    hub.transport.fail = Some(CoordError::Busy);
+    hub.bindings_read(&id(LIGHT), t).unwrap();
+    hub.tick(t + 1000);
+    let b = &hub.bindings_list(Some(&id(LIGHT)))[0];
+    assert!(b["reading"] == false && b["error"].is_string(), "{b}");
+}

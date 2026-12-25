@@ -49,6 +49,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(mut p) = self.pending.remove(&k) else {
             return;
         };
+        if !self.zg_wanted(&p.device, &p.purpose) {
+            return;
+        }
         let sleepy = self.devices.get(&p.device).is_some_and(Device::sleepy);
         if sleepy {
             self.park_or_fail(p, k.1, err, now);
@@ -114,6 +117,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             let Some(mut p) = self.pending.remove(&k) else {
                 continue;
             };
+            if !self.zg_wanted(&p.device, &p.purpose) {
+                continue;
+            }
             let timeout = ApiError::new("timeout", "no response from the device");
             if self.devices.get(&p.device).is_some_and(Device::sleepy) {
                 self.park_or_fail(p, k.1, timeout, now);
