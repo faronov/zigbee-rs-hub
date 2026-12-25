@@ -526,6 +526,9 @@ pub(crate) struct Pending {
     req: ApsRequest,
     /// The request in flight (a retry has its own).
     rid: RequestId,
+    /// [`Hub::rx_n`] when it was sent: the frame the hub got then came
+    /// before it and is no answer.
+    rx: u32,
 }
 
 /// Dispatch key (2, rule 2: table-driven frame dispatch).
@@ -1167,13 +1170,22 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     pub(crate) fn next_zcl_tsn(&mut self) -> u8 {
-        self.zcl_tsn = self.zcl_tsn.wrapping_add(1);
+        self.zcl_tsn = self.free_tsn(false, self.zcl_tsn);
         self.zcl_tsn
     }
 
     pub(crate) fn next_zdo_tsn(&mut self) -> u8 {
-        self.zdo_tsn = self.zdo_tsn.wrapping_add(1);
+        self.zdo_tsn = self.free_tsn(true, self.zdo_tsn);
         self.zdo_tsn
+    }
+
+    /// The next one after `last` that no request waits for an answer with:
+    /// they wrap, and a request can wait for long. With all in use it is
+    /// one of them, and [`Self::transmit`] refuses the request.
+    fn free_tsn(&self, zdo: bool, last: u8) -> u8 {
+        let mut all = (1..=u8::MAX).chain([0]).map(|n| last.wrapping_add(n));
+        all.find(|t| !self.pending.contains_key(&(zdo, *t)))
+            .unwrap_or(last)
     }
 
     /// Maps a NWK address to a Zigbee device (restore).
@@ -1293,15 +1305,26 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.touch(id);
         self.removal_gone(id);
         self.awaiting_auth.retain(|(x, _)| x != id);
-        if let Some(d) = self.devices.remove(id) {
+        let mut dropped = Vec::new();
+        if let Some(mut d) = self.devices.remove(id) {
             for e in &d.entities {
                 self.emit(HubEvent::EntityRemoved(e.uid(&d.id)));
+            }
+            if let Some(w) = d.wait.if_set() {
+                dropped.extend(w.queue.drain(..).map(|q| q.purpose));
             }
             if let DeviceKind::Gp { gpd_id } = d.kind {
                 self.gp_gone(gpd_id);
             }
         }
-        self.pending.retain(|_, p| p.device != id);
+        self.pending.retain(|_, p| {
+            let gone = p.device == id;
+            if gone {
+                dropped.push(std::mem::replace(&mut p.purpose, Purpose::None));
+            }
+            !gone
+        });
+        self.requests_gone(id, dropped);
         self.interview_quirks.retain(|x| x != id);
         self.notes.remove(id);
         self.gp_target_forgotten(id);
@@ -1310,7 +1333,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.emit(HubEvent::DeviceRemoved(id.to_string(), reason));
         // A load forgets many: the next tick drops what is left of them.
         if self.loading == 0 {
-            self.zg_forget(id);
+            self.zg_drop_gone();
         }
     }
 

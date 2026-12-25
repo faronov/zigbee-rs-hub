@@ -267,7 +267,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         #[cfg(feature = "advanced")]
-        self.console_answer(id, &frame);
+        self.console_answer(id, ind.cluster, &frame);
         // What fell due since the last tick goes before this frame.
         self.fire_due(id, now);
         let h = frame.header;
@@ -279,7 +279,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             (FrameType::Global, global::READ_ATTRIBUTES_RSP) => {
                 needs_default_rsp = false;
                 let recs = zf::parse_read_attributes_rsp(&frame.payload).unwrap_or_default();
-                let purpose = self.take_pending(id, h.tsn).map(|p| p.purpose);
+                let purpose = self
+                    .take_pending(id, ind.cluster, &frame)
+                    .map(|p| p.purpose);
                 let mut values = Vec::new();
                 let mut structural = false;
                 if let Some(d) = self.devices.get_mut(id) {
@@ -372,7 +374,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     .map(|r| r.0)
                     .find(|s| *s != Status::SUCCESS)
                     .unwrap_or(Status::SUCCESS);
-                self.complete_tsn(id, h.tsn, st, now);
+                self.complete_tsn(id, ind.cluster, &frame, st, now);
             }
             (FrameType::Global, global::CONFIGURE_REPORTING_RSP) => {
                 needs_default_rsp = false;
@@ -403,16 +405,16 @@ impl<T: ZigbeeTransport> Hub<T> {
                 if refused {
                     self.emit(HubEvent::DeviceUpdated(id.to_string()));
                 }
-                self.complete_tsn(id, h.tsn, Status::SUCCESS, now);
+                self.complete_tsn(id, ind.cluster, &frame, Status::SUCCESS, now);
             }
             (FrameType::Global, global::READ_REPORTING_CONFIG_RSP) => {
                 needs_default_rsp = false;
-                self.reporting_rsp(id, ep, ind.cluster, h.tsn, &frame.payload, now);
+                self.reporting_rsp(id, ep, ind.cluster, &frame, now);
             }
             (FrameType::Global, global::DEFAULT_RSP) => {
                 needs_default_rsp = false;
                 if let Ok((_, st)) = zf::parse_default_rsp(&frame.payload) {
-                    self.complete_tsn(id, h.tsn, st, now);
+                    self.complete_tsn(id, ind.cluster, &frame, st, now);
                 }
             }
             (FrameType::Global, global::READ_ATTRIBUTES) => {
@@ -445,7 +447,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             (FrameType::Cluster, cmd) => {
                 if h.direction == Direction::ServerToClient {
-                    self.cluster_response(id, ind.cluster, h.tsn, cmd, &frame.payload, now);
+                    self.cluster_response(id, ind.cluster, &frame, now);
                 }
                 let handled = match ind.cluster {
                     cl::TUYA => {
@@ -494,7 +496,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     }
                     cl::GROUPS | cl::SCENES
                         if h.direction == Direction::ServerToClient
-                            && self.zg_zcl(id, ind.cluster, h.tsn, cmd, &frame.payload) =>
+                            && self.zg_zcl(id, ind.cluster, &frame) =>
                     {
                         needs_default_rsp = false;
                         true
@@ -786,14 +788,49 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.send_zcl(id, ind.src_ep, ind.cluster, f, Purpose::None, now);
     }
 
-    pub(crate) fn take_pending(&mut self, id: &str, tsn: u8) -> Option<Pending> {
-        let p = self.pending.remove(&(false, tsn))?;
-        if p.device == id {
-            Some(p)
-        } else {
-            self.pending.insert((false, tsn), p);
-            None
+    /// Whether ZCL frame `f` of device `id` can be the answer to `p`, which
+    /// has its sequence number: a device counts its own frames with the same
+    /// numbers. It comes after the request, on its cluster, the other way,
+    /// and answers its command. Its endpoint is not asked for, some devices
+    /// answer from another one; and of a Default Response, the way or the
+    /// command it names is enough.
+    pub(crate) fn answers(&self, p: &Pending, id: &str, cluster: u16, f: &ZclFrame) -> bool {
+        if p.device != id || p.req.cluster != cluster || p.rx == self.rx_n {
+            return false;
         }
+        let Some(&fc) = p.req.payload.first() else {
+            return false;
+        };
+        // After the manufacturer code, if any, and the sequence number.
+        let Some(&cmd) = p.req.payload.get(if fc & 0x04 == 0 { 2 } else { 4 }) else {
+            return false;
+        };
+        let global = fc & 0x03 == 0;
+        let back = (fc & 0x08 == 0) == (f.header.direction == Direction::ServerToClient);
+        match (f.header.frame_type, f.header.cmd) {
+            (FrameType::Global, global::DEFAULT_RSP) => back || f.payload.first() == Some(&cmd),
+            (FrameType::Global, c) => {
+                let answer = match cmd {
+                    global::WRITE_ATTRIBUTES_UNDIVIDED => global::WRITE_ATTRIBUTES_RSP,
+                    global::WRITE_ATTRIBUTES => global::WRITE_ATTRIBUTES_RSP,
+                    // Read Attributes Structured.
+                    0x0E => global::READ_ATTRIBUTES_RSP,
+                    c => c.wrapping_add(1),
+                };
+                back && global && c == answer
+            }
+            (FrameType::Cluster, _) => back && !global,
+        }
+    }
+
+    /// The hub's request that ZCL frame `f` answers ([`Self::answers`]).
+    pub(crate) fn take_pending(&mut self, id: &str, cluster: u16, f: &ZclFrame) -> Option<Pending> {
+        let k = (false, f.header.tsn);
+        let p = self.pending.get(&k)?;
+        if !self.answers(p, id, cluster, f) {
+            return None;
+        }
+        self.pending.remove(&k)
     }
 
     /// A cluster-specific response to one of the hub's commands ends it as
@@ -803,34 +840,25 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// no Default Response. Any other frame of the device with a TSN that
     /// happens to match (a lock's Operation Event Notification) is not an
     /// answer.
-    fn cluster_response(
-        &mut self,
-        id: &str,
-        cluster: u16,
-        tsn: u8,
-        cmd: u8,
-        p: &[u8],
-        now: Millis,
-    ) {
+    fn cluster_response(&mut self, id: &str, cluster: u16, f: &ZclFrame, now: Millis) {
+        let (tsn, cmd) = (f.header.tsn, f.header.cmd);
         let known = matches!((cluster, cmd), (cl::DOOR_LOCK, 0x00..=0x03));
         let answers = known
             && self.pending.get(&(false, tsn)).is_some_and(|q| {
-                q.device == id
-                    && q.req.cluster == cluster
-                    && matches!(q.purpose, Purpose::Command(_))
-                    && ZclFrame::parse(&q.req.payload).is_ok_and(|f| {
-                        f.header.frame_type == FrameType::Cluster && f.header.cmd == cmd
-                    })
+                matches!(q.purpose, Purpose::Command(_))
+                    && self.answers(q, id, cluster, f)
+                    && ZclFrame::parse(&q.req.payload).is_ok_and(|q| q.header.cmd == cmd)
             });
         if !answers {
             return;
         }
-        let st = p.first().map_or(Status::SUCCESS, |s| Status(*s));
-        self.complete_tsn(id, tsn, st, now);
+        let st = f.payload.first();
+        let st = st.map_or(Status::SUCCESS, |s| Status(*s));
+        self.complete_tsn(id, cluster, f, st, now);
     }
 
-    fn complete_tsn(&mut self, id: &str, tsn: u8, st: Status, now: Millis) {
-        let Some(p) = self.take_pending(id, tsn) else {
+    fn complete_tsn(&mut self, id: &str, cluster: u16, f: &ZclFrame, st: Status, now: Millis) {
+        let Some(p) = self.take_pending(id, cluster, f) else {
             return;
         };
         match p.purpose {

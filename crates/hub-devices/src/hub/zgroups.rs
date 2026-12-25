@@ -133,6 +133,9 @@ pub struct BindOp {
     pub unbind: bool,
     /// Why it failed (then it is not resent).
     pub failed: Option<String>,
+    /// It, or the opposite before it, was sent and has not succeeded, or
+    /// may have been before a restart: the device can have done it.
+    sent: bool,
 }
 
 /// What the hub knows about a device's binding table.
@@ -164,7 +167,9 @@ pub enum ZgOp {
     /// View Group.
     ViewGroup(u16, u8),
     /// Get Group Membership (all groups).
-    Membership(u8),
+    /// Without what it says of these groups: a request that changes the
+    /// membership was on its way with it, that one's answer counts.
+    Membership(u8, Vec<u16>),
     /// Store Scene.
     StoreScene(u16, u8, u8),
     /// Remove Scene.
@@ -175,6 +180,30 @@ pub enum ZgOp {
     Bind(BindEntry, bool),
     /// Mgmt_Bind_req from this index.
     MgmtBind(u8),
+}
+
+impl ZgOp {
+    /// Whether a stored record wants it, until it is done.
+    pub(super) fn is_wish(&self) -> bool {
+        matches!(
+            self,
+            ZgOp::AddGroup(..) | ZgOp::RemoveGroup(..) | ZgOp::Bind(..)
+        )
+    }
+
+    /// Whether both are about the same membership, binding or table: of
+    /// two that are on their way nobody knows which takes effect last.
+    fn conflicts(&self, o: &ZgOp) -> bool {
+        use ZgOp::{AddGroup, Bind, MgmtBind, RemoveGroup};
+        match (self, o) {
+            (AddGroup(g, e) | RemoveGroup(g, e), AddGroup(h, f) | RemoveGroup(h, f)) => {
+                (g, e) == (h, f)
+            }
+            (Bind(a, _), Bind(b, _)) => a == b,
+            (MgmtBind(_), MgmtBind(_)) => true,
+            _ => self == o,
+        }
+    }
 }
 
 /// Runtime group entities. Their records are built when asked for (from
@@ -201,7 +230,6 @@ pub struct ZgState {
     pub groups: Vec<Group>,
     /// Binding records.
     pub bindings: Vec<DeviceBindings>,
-    inflight: Vec<(String, ZgOp)>,
     refresh_at: Vec<(Millis, String)>,
     dirty: bool,
 }
@@ -212,12 +240,6 @@ impl ZgState {
     }
     fn get_mut(&mut self, id: u16) -> Option<&mut Group> {
         self.groups.iter_mut().find(|g| g.id == id)
-    }
-    fn busy(&self, dev: &str, op: &ZgOp) -> bool {
-        self.inflight.iter().any(|(d, o)| d == dev && o == op)
-    }
-    fn done(&mut self, dev: &str, op: &ZgOp) {
-        self.inflight.retain(|(d, o)| !(d == dev && o == op));
     }
     fn binds(&mut self, dev: &str) -> &mut DeviceBindings {
         let i = match self.bindings.iter().position(|b| b.device == dev) {
@@ -1100,9 +1122,96 @@ impl<T: ZigbeeTransport> Hub<T> {
     // ------------------------------------------------------------------
     // Sending.
 
+    /// `op` goes out to `dev`: noted where it matters later.
+    pub(super) fn zg_sent(&mut self, dev: &str, op: &mut ZgOp) {
+        let sent = self.pending.values_mut().filter(|p| p.device == dev);
+        let sent = sent.filter_map(|p| match &mut p.purpose {
+            Purpose::Group(op) => Some(op),
+            _ => None,
+        });
+        match op {
+            ZgOp::Bind(e, _) => {
+                let b = self.zg.bindings.iter_mut().find(|b| b.device == dev);
+                for o in b.into_iter().flat_map(|b| &mut b.ops) {
+                    o.sent |= o.entry == *e;
+                }
+            }
+            ZgOp::AddGroup(g, ep) | ZgOp::RemoveGroup(g, ep) => {
+                for o in sent {
+                    if let ZgOp::Membership(e, but) = o
+                        && e == ep
+                    {
+                        but.push(*g);
+                    }
+                }
+            }
+            ZgOp::Membership(ep, but) => but.extend(sent.filter_map(|o| match o {
+                ZgOp::AddGroup(g, e) | ZgOp::RemoveGroup(g, e) if e == ep => Some(*g),
+                _ => None,
+            })),
+            _ => {}
+        }
+    }
+
+    /// This module's requests to `dev` that have not ended: sent, or
+    /// waiting for the device to wake.
+    fn zg_out<'a>(&'a self, dev: &'a str) -> impl Iterator<Item = &'a ZgOp> {
+        fn op(p: &Purpose) -> Option<&ZgOp> {
+            match p {
+                Purpose::Group(op) => Some(op),
+                _ => None,
+            }
+        }
+        let sent = self.pending.values().filter(move |p| p.device == dev);
+        let queued = self.devices.get(dev).into_iter();
+        let queued = queued.flat_map(|d| d.wait.queue.iter());
+        sent.filter_map(|p| op(&p.purpose))
+            .chain(queued.filter_map(|q| op(&q.purpose)))
+    }
+
+    /// Whether the groups and bindings still want what `purpose` is for: a
+    /// request they no longer want is not sent again.
+    pub(crate) fn zg_wanted(&self, dev: &str, purpose: &Purpose) -> bool {
+        let Purpose::Group(op) = purpose else {
+            return true;
+        };
+        let member = |g: u16, ep: u8, state: MemberState| {
+            self.zg.get(g).is_some_and(|g| {
+                let mut of = g.members.iter();
+                of.any(|m| m.device == dev && m.endpoint == ep && m.state == state)
+            })
+        };
+        match op {
+            ZgOp::AddGroup(g, ep) => member(*g, *ep, MemberState::Pending),
+            ZgOp::RemoveGroup(g, ep) => member(*g, *ep, MemberState::Removing),
+            ZgOp::Bind(e, unbind) => {
+                let mut ops = self.zg.bindings.iter().filter(|b| b.device == dev);
+                ops.any(|b| {
+                    let mut ops = b.ops.iter();
+                    ops.any(|o| o.entry == *e && o.unbind == *unbind && o.failed.is_none())
+                })
+            }
+            _ => true,
+        }
+    }
+
+    /// After a change: what waits for `dev` to wake and is not wanted any
+    /// more goes.
+    fn zg_unqueue(&mut self, dev: &str) {
+        let Some(d) = self.devices.get_mut(dev) else {
+            return;
+        };
+        let Some(w) = d.wait.if_set() else { return };
+        let mut queue = std::mem::take(&mut w.queue);
+        queue.retain(|q| self.zg_wanted(dev, &q.purpose));
+        if let Some(d) = self.devices.get_mut(dev) {
+            d.wait.queue = queue;
+            d.wait.tidy();
+        }
+    }
+
     /// Sends op `op` to `dev` (tracked; queued for a sleepy device).
     fn zg_send(&mut self, dev: &str, op: ZgOp, now: Millis) {
-        self.zg.inflight.push((dev.to_string(), op.clone()));
         let le = |g: &u16, x: &[u8]| [&g.to_le_bytes()[..], x].concat();
         let (ep, cluster, cmd, payload) = match &op {
             ZgOp::Bind(e, unbind) => {
@@ -1126,7 +1235,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             // Add Group with an empty name (names are the hub's).
             ZgOp::AddGroup(g, ep) => (*ep, cl::GROUPS, 0x00, le(g, &[0])),
             ZgOp::ViewGroup(g, ep) => (*ep, cl::GROUPS, 0x01, le(g, &[])),
-            ZgOp::Membership(ep) => (*ep, cl::GROUPS, 0x02, vec![0]),
+            ZgOp::Membership(ep, _) => (*ep, cl::GROUPS, 0x02, vec![0]),
             ZgOp::RemoveGroup(g, ep) => (*ep, cl::GROUPS, 0x03, le(g, &[])),
             ZgOp::ViewScene(g, s, ep) => (*ep, cl::SCENES, 0x01, le(g, &[*s])),
             ZgOp::RemoveScene(g, s, ep) => (*ep, cl::SCENES, 0x02, le(g, &[*s])),
@@ -1161,14 +1270,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             .map_err(|e| ApiError::new("busy", e.to_string()))
     }
 
-    /// Drops what waited for an answer of device `id`, forgotten, and the
-    /// members and records of devices that are gone.
-    pub(crate) fn zg_forget(&mut self, id: &str) {
-        self.zg.inflight.retain(|(d, _)| d != id);
-        self.zg_drop_gone();
-    }
-
-    fn zg_drop_gone(&mut self) {
+    /// Drops the members and records of devices that are gone.
+    pub(crate) fn zg_drop_gone(&mut self) {
         let mut changed = Vec::new();
         let devices = &self.devices;
         let z = &mut self.zg;
@@ -1190,7 +1293,9 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// (Re)sends what is not confirmed: memberships, removals, bindings;
-    /// drops members and records of devices that are gone.
+    /// drops members and records of devices that are gone. While a request
+    /// about the same is on its way, in whatever direction, the wish waits
+    /// for its end.
     fn zg_pump(&mut self, now: Millis) {
         self.zg_drop_gone();
         let mut todo = Vec::new();
@@ -1210,7 +1315,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
         }
         for (d, op) in todo {
-            if !self.zg.busy(&d, &op) {
+            if !self.zg_out(&d).any(|o| o.conflicts(&op)) {
                 self.zg_send(&d, op, now);
             }
         }
@@ -1229,17 +1334,11 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// A Groups or Scenes cluster response (server to client); `false`
     /// when it answers nothing of this module.
     #[inline(never)]
-    pub(crate) fn zg_zcl(
-        &mut self,
-        id: &str,
-        cluster: u16,
-        tsn: u8,
-        cmd: u8,
-        payload: &[u8],
-    ) -> bool {
-        let Some(p) = self.take_pending(id, tsn) else {
+    pub(crate) fn zg_zcl(&mut self, id: &str, cluster: u16, f: &ZclFrame) -> bool {
+        let Some(p) = self.take_pending(id, cluster, f) else {
             return false;
         };
+        let (tsn, cmd, payload) = (f.header.tsn, f.header.cmd, &f.payload);
         let Purpose::Group(op) = p.purpose.clone() else {
             self.pending.insert((false, tsn), p);
             return false;
@@ -1262,11 +1361,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                     json!({"device": id, "endpoint": ep, "group": g, "name": name}),
                 )
             }
-            (cl::GROUPS, 0x02, ZgOp::Membership(ep)) => {
+            (cl::GROUPS, 0x02, ZgOp::Membership(ep, but)) => {
                 // Capacity (0xFE: at least one more, 0xFF: unknown), count, list.
                 let n = r.u8().unwrap_or(0);
                 let groups: Vec<u16> = (0..n).map_while(|_| r.u16().ok()).collect();
-                self.zg_reconcile(id, *ep, &groups);
+                self.zg_reconcile(id, *ep, &groups, but);
                 (
                     "group_membership",
                     json!({"device": id, "endpoint": ep, "capacity": status, "groups": groups}),
@@ -1295,7 +1394,6 @@ impl<T: ZigbeeTransport> Hub<T> {
                 return false;
             }
         };
-        self.zg.done(id, &op);
         if kind != "group_membership" {
             body["status"] = zcl_result(&op, status)
                 .err()
@@ -1307,10 +1405,10 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     /// Get Group Membership answered: confirms pending members, notes
-    /// members the device no longer has.
-    fn zg_reconcile(&mut self, dev: &str, ep: u8, groups: &[u16]) {
+    /// members the device no longer has, except of the groups `but`.
+    fn zg_reconcile(&mut self, dev: &str, ep: u8, groups: &[u16], but: &[u16]) {
         let mut changed = Vec::new();
-        for g in &mut self.zg.groups {
+        for g in self.zg.groups.iter_mut().filter(|g| !but.contains(&g.id)) {
             for m in g
                 .members
                 .iter_mut()
@@ -1353,7 +1451,6 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     fn zg_mgmt_bind(&mut self, id: &str, op: ZgOp, p: &[u8], now: Millis) {
-        self.zg.done(id, &op);
         let ieee = self.devices.get(id).and_then(Device::ieee);
         let mut r = Reader::new(p.get(1..).unwrap_or_default());
         let status = r.u8().unwrap_or(0xFF);
@@ -1412,7 +1509,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             Err(e)
                 if matches!(
                     op,
-                    ZgOp::ViewGroup(..) | ZgOp::ViewScene(..) | ZgOp::Membership(_)
+                    ZgOp::ViewGroup(..) | ZgOp::ViewScene(..) | ZgOp::Membership(..)
                 ) =>
             {
                 self.zg_failed(id, op, ApiError::new("failed", e))
@@ -1423,17 +1520,16 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// A request of this module was not delivered or not answered.
     pub(crate) fn zg_failed(&mut self, id: &str, op: ZgOp, err: ApiError) {
-        self.zg.done(id, &op);
         match op {
             // Refused by the transport: the next pump tries again.
-            _ if err.code == "busy" => {}
+            _ if op.is_wish() && err.code == "busy" => {}
             ZgOp::MgmtBind(_) => {
                 let b = self.zg.binds(id);
                 b.reading = false;
                 b.read_error = Some(err.message);
                 self.bindings_event(id);
             }
-            ZgOp::ViewGroup(..) | ZgOp::ViewScene(..) | ZgOp::Membership(_) => {
+            ZgOp::ViewGroup(..) | ZgOp::ViewScene(..) | ZgOp::Membership(..) => {
                 self.zg_event("group_error", json!({"device": id, "error": err.message}))
             }
             op => self.zg_done(id, op, Err(err.message)),
@@ -1441,7 +1537,6 @@ impl<T: ZigbeeTransport> Hub<T> {
     }
 
     fn zg_done(&mut self, id: &str, op: ZgOp, r: Result<(), String>) {
-        self.zg.done(id, &op);
         match op {
             ZgOp::AddGroup(gid, ep) | ZgOp::RemoveGroup(gid, ep) => {
                 let adding = matches!(op, ZgOp::AddGroup(..));
@@ -1469,7 +1564,8 @@ impl<T: ZigbeeTransport> Hub<T> {
                         m.state = MemberState::Failed;
                         m.error = Some(e);
                     }
-                    // Superseded (removed while the add was in flight).
+                    // Superseded (removed while the add was in flight): the
+                    // next pump asks for what is wanted now.
                     _ => return,
                 }
                 self.zg_finish_delete(gid);
@@ -1490,22 +1586,23 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             ZgOp::Bind(entry, unbind) => {
                 let b = self.zg.binds(id);
-                let Some(i) = b
+                let i = b
                     .ops
                     .iter()
-                    .position(|o| o.entry == entry && o.unbind == unbind)
-                else {
-                    return;
-                };
-                match r {
-                    Ok(()) => {
-                        b.ops.remove(i);
+                    .position(|o| o.entry == entry && o.unbind == unbind);
+                match (r, i) {
+                    // Also when the opposite is wanted by now.
+                    (Ok(()), i) => {
+                        if let Some(i) = i {
+                            b.ops.remove(i);
+                        }
                         b.table.retain(|e| *e != entry);
                         if !unbind {
                             b.table.push(entry);
                         }
                     }
-                    Err(e) => b.ops[i].failed = Some(e),
+                    (Err(e), Some(i)) => b.ops[i].failed = Some(e),
+                    (Err(_), None) => return,
                 }
                 self.bindings_event(id);
             }
@@ -1813,11 +1910,15 @@ impl<T: ZigbeeTransport> Hub<T> {
         let g = self.zg.get_mut(id).ok_or_else(|| no_group(id))?;
         let hub = g.hub_member && !g.deleting;
         g.deleting = true;
+        let devices: Vec<String> = g.members.iter().map(|m| m.device.clone()).collect();
         g.members
             .retain(|m| !force && m.state != MemberState::Failed);
         for m in &mut g.members {
             m.state = MemberState::Removing;
             m.error = None;
+        }
+        for d in devices {
+            self.zg_unqueue(&d);
         }
         if hub {
             self.hub_membership(id, false, GroupTail::Delete, None, now);
@@ -1862,7 +1963,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 error: None,
             }),
         }
-        self.zg.done(device, &ZgOp::AddGroup(id, ep));
+        self.zg_unqueue(device);
         self.zg_pump(now);
         self.group_event(id);
         self.group_result(id)
@@ -1891,7 +1992,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             g.members[i].state = MemberState::Removing;
             g.members[i].error = None;
         }
-        self.zg.done(device, &ZgOp::RemoveGroup(id, ep));
+        self.zg_unqueue(device);
         self.zg_pump(now);
         self.group_event(id);
         self.zg_sync(id);
@@ -2103,28 +2204,31 @@ impl<T: ZigbeeTransport> Hub<T> {
                 return Err(bad(format!("endpoint {ep} has no cluster 0x{c:04X}")));
             }
         }
-        let b = self.zg.binds(&dev);
-        let mut new = Vec::new();
         for cluster in clusters {
             let entry = BindEntry { ep, cluster, dst };
-            // A newer request replaces an unconfirmed one for the entry.
-            let had = b.ops.len();
-            b.ops.retain(|o| o.entry != entry);
-            let cancelled = b.ops.len() != had;
+            let b = self.zg.binds(&dev);
+            let old = b.ops.iter().position(|o| o.entry == entry);
+            if let Some(i) = old.filter(|i| b.ops[*i].unbind == unbind) {
+                // The same again; one that failed gets another chance.
+                b.ops[i].failed = None;
+                continue;
+            }
+            // A newer request replaces the opposite one for the entry, and is
+            // not needed if that was never sent.
+            let old = old.map(|i| b.ops.remove(i));
+            let sent = old.as_ref().is_some_and(|o| o.sent);
             let known = b.table.contains(&entry);
-            if (!unbind && known) || (unbind && cancelled && !known) {
+            if !sent && ((!unbind && known) || (unbind && old.is_some() && !known)) {
                 continue;
             }
             b.ops.push(BindOp {
                 entry,
                 unbind,
                 failed: None,
+                sent,
             });
-            new.push(ZgOp::Bind(entry, unbind));
         }
-        for op in new {
-            self.zg.done(&dev, &op);
-        }
+        self.zg_unqueue(&dev);
         self.zg_pump(now);
         self.bindings_event(&dev);
         Ok(self.bindings_list(Some(&dev)).swap_remove(0))
@@ -2132,14 +2236,15 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// `bindings/read`: Mgmt_Bind_req pages.
     pub fn bindings_read(&mut self, dev: &str, now: Millis) -> Result<J, ApiError> {
-        let b = self.zg.binds(dev);
-        b.reading = true;
-        b.read_error = None;
-        b.pages.clear();
-        self.zg
-            .inflight
-            .retain(|(d, o)| !(d == dev && matches!(o, ZgOp::MgmtBind(_))));
-        self.zg_send(dev, ZgOp::MgmtBind(0), now);
+        // One at a time: its pages are asked for one after the other.
+        let read = ZgOp::MgmtBind(0);
+        if !self.zg_out(dev).any(|o| o.conflicts(&read)) {
+            let b = self.zg.binds(dev);
+            b.reading = true;
+            b.read_error = None;
+            b.pages.clear();
+            self.zg_send(dev, read, now);
+        }
         self.bindings_event(dev);
         Ok(self.bindings_list(Some(dev)).swap_remove(0))
     }
@@ -2266,7 +2371,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     return Err(ApiError::new("unsupported", "no Groups cluster"));
                 }
                 for e in &eps {
-                    self.zg_send(&dev, ZgOp::Membership(*e), now);
+                    self.zg_send(&dev, ZgOp::Membership(*e, Vec::new()), now);
                 }
                 json!({"endpoints": eps})
             }
@@ -2386,6 +2491,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     entry,
                     unbind: j["op"] == "unbind",
                     failed: ostr(&j["error"]),
+                    sent: true,
                 })
                 .collect();
             let (read_at, total) = (v["read_at"].as_f64(), v["total"].as_u64());

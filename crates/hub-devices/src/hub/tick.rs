@@ -49,6 +49,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(mut p) = self.pending.remove(&k) else {
             return;
         };
+        if !self.zg_wanted(&p.device, &p.purpose) {
+            return;
+        }
         let sleepy = self.devices.get(&p.device).is_some_and(Device::sleepy);
         if sleepy {
             self.park_or_fail(p, k.1, err, now);
@@ -114,6 +117,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             let Some(mut p) = self.pending.remove(&k) else {
                 continue;
             };
+            if !self.zg_wanted(&p.device, &p.purpose) {
+                continue;
+            }
             let timeout = ApiError::new("timeout", "no response from the device");
             if self.devices.get(&p.device).is_some_and(Device::sleepy) {
                 self.park_or_fail(p, k.1, timeout, now);
@@ -126,14 +132,15 @@ impl<T: ZigbeeTransport> Hub<T> {
                     &mut p.req,
                     self.devices.get(&p.device).and_then(Device::nwk),
                 );
-                if let Ok(rid) = self.transport.submit(Request::Aps(p.req.clone())) {
-                    p.rid = rid;
-                    let (dev, interview) =
-                        (p.device.clone(), matches!(p.purpose, Purpose::Interview(_)));
-                    self.pending.insert(k, p);
-                    if interview {
-                        self.lumi_quirk(&dev, false, now);
-                    }
+                // Refused (a full queue, no radio): this try is over, its
+                // timeout decides again.
+                let sent = self.transport.submit(Request::Aps(p.req.clone()));
+                p.rid = *sent.as_ref().unwrap_or(&p.rid);
+                let (dev, interview) =
+                    (p.device.clone(), matches!(p.purpose, Purpose::Interview(_)));
+                self.pending.insert(k, p);
+                if interview && sent.is_ok() {
+                    self.lumi_quirk(&dev, false, now);
                 }
                 continue;
             }
