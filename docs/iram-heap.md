@@ -80,6 +80,16 @@ restored devices do not exist, so the hub looks for them on the air:
 | 24, all of different models | 11.0, after a restart for lack of memory | **92.4**, 93.8 |
 | 33, all different | not tried | **46.5**, 46.7 |
 
+**`zrh-gw90`'s code** on the same board with the same radio, over TCP too.
+The image itself needs 16 MB of flash; both sides are its crate built for
+the 4 MB layout, without the full catalog's banks and the OTA image store:
+
+| Devices | 0.7.7's code | With the IRAM heap |
+|---|---:|---:|
+| 33, of six models | 51.2 to 55.9 | **88.4** to 94.9 |
+| 24, all of different models | 54.9, 57.1 | **93.9**, 94.3 |
+| 33, all different | 45.4, 46.6 | **90.8**, 91.1 |
+
 **On a real ZB-GW03** (a tester's, EmberZNet 9.0.2 at 115 200 Bd, Wi-Fi, a
 test image on the code before 0.7.5): 12.5 hours with two devices, no
 crash, no UART overrun or line error, 109 of 109 messages delivered, least
