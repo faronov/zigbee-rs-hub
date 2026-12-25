@@ -325,6 +325,10 @@ fn opt_ram(s: &Option<String>) -> usize {
 const GROUP_ENTITIES: usize =
     block(size_of::<StateMore>()) + items::<(Sym, Value)>(4) + 3 * block(28) + items::<String>(1);
 
+/// Requests that wait for one sleeping device, at most, with
+/// [`HubConfig::group_requests`](crate::hub::HubConfig::group_requests).
+const ASLEEP: usize = 4;
+
 /// One more member (its device's ID of 19 bytes).
 const MEMBER: usize = size_of::<Member>() + block(19);
 
@@ -1387,8 +1391,8 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// (Re)sends what is not confirmed: memberships, removals, scenes,
     /// bindings, first what was asked for first; drops members and records
     /// of devices that are gone. Devices that are awake get at most
-    /// [`HubConfig::group_requests`] at a time, the rest waits; what is for
-    /// a sleepy device waits in its queue and holds up nobody.
+    /// [`HubConfig::group_requests`] at a time, the rest waits; for a sleepy
+    /// one at most [`ASLEEP`] wait in its queue, and hold up nobody else.
     ///
     /// [`HubConfig::group_requests`]: crate::hub::HubConfig::group_requests
     fn zg_pump(&mut self, now: Millis) {
@@ -1399,13 +1403,21 @@ impl<T: ZigbeeTransport> Hub<T> {
             max.saturating_sub(sent.count())
         });
         let (mut awake, mut asleep) = (Vec::new(), Vec::new());
+        let limit = self.cfg.group_requests;
+        let waits = |d: &str| {
+            let for_it = self.zg.inflight.iter().filter(|(x, _)| x == d).count();
+            limit.is_some() && for_it >= ASLEEP
+        };
         for (dev, op, asked) in self.zg.open() {
             if self.zg.busy(dev, &op) {
                 continue;
             }
             let age = self.zg.asked.wrapping_sub(asked);
             let (todo, room) = if sleepy(dev) {
-                (&mut asleep, usize::MAX)
+                if waits(dev) {
+                    continue;
+                }
+                (&mut asleep, limit.unwrap_or(usize::MAX))
             } else {
                 (&mut awake, room)
             };
@@ -1415,8 +1427,14 @@ impl<T: ZigbeeTransport> Hub<T> {
                 todo.insert(at, (age, dev.to_string(), op));
             }
         }
-        for (_, d, op) in awake.into_iter().chain(asleep) {
+        for (_, d, op) in awake {
             self.zg_send(&d, op, now);
+        }
+        for (_, d, op) in asleep {
+            let for_it = self.zg.inflight.iter().filter(|(x, _)| *x == d).count();
+            if limit.is_none() || for_it < ASLEEP {
+                self.zg_send(&d, op, now);
+            }
         }
     }
 

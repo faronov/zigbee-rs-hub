@@ -93,8 +93,8 @@ pub struct HubConfig {
     /// known, no limit).
     pub hub_groups_max: Option<u16>,
     /// Group, scene and binding requests sent to devices that are awake and
-    /// not answered yet, at most (`None`: all at once). Each takes about
-    /// 250 B until it is.
+    /// not answered yet, at most (`None`: all at once); four more for each
+    /// one that sleeps. Each takes about 250 B until it is.
     pub group_requests: Option<usize>,
     /// Heap groups, their members, scenes and bindings may take together
     /// (`None`: no limit): more of them are refused. Stored ones are loaded

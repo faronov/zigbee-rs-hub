@@ -203,6 +203,19 @@ fn scenes_wait_too_and_a_sleeping_device_holds_up_nobody() {
     let results = scene["results"].as_object().unwrap();
     assert_eq!(results.len(), 23);
     assert!(results.values().all(|r| r == "ok"), "{scene}");
+
+    // Four wait in the remote's queue; the others follow once it is awake.
+    let queued = |hub: &Hub<MockTransport>| {
+        let list = hub.bindings_list(Some(&id(24)));
+        let queue = &hub.device(&id(24)).unwrap().wait.queue;
+        (list[0]["pending"].as_array().unwrap().len(), queue.len())
+    };
+    assert_eq!(queued(&hub), (12, 4));
+    let remote = sim.dev(ieee(24)).clone();
+    let annce = crate::zdo::device_annce(1, remote.nwk, ieee(24), 0x80);
+    hub.on_aps_indication(remote.ind(0, 0, 0x0013, annce), t + 62_000);
+    sim.run(&mut hub, t + 62_000);
+    assert_eq!(queued(&hub), (0, 0));
 }
 
 /// One report of a lamp changes every group it is in: the message of each
