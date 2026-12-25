@@ -41,7 +41,10 @@ ESP32 rev 1.0, Wi-Fi, 2 minutes each; the devices restored from flash):
 
 **With a live radio:** the same image built for the SONOFF Dongle Max with
 its PSRAM off (EmberZNet 9.1 at 115 200 Bd, Wi-Fi, 3 minutes each; the
-restored devices do not exist, so the hub looks for them on the air):
+restored devices do not exist, so the hub looks for them on the air). A
+Home Assistant connected as a third client about a minute after each start
+and took the last of the three HTTP sockets, on both sides alike: most page
+loads of these runs were refused:
 
 | Devices | 0.7.5 | With the IRAM heap |
 |---|---:|---:|
