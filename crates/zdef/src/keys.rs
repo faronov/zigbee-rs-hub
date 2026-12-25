@@ -125,6 +125,13 @@ pub const CLAUSE_EXT: &[(u16, &str)] = &[
     (66, "x-fingerprint"),
 ];
 
+/// Extension key of an event trigger, `x-mute: {events, ms}`: when the
+/// trigger matches, the next event a command makes on the entity is dropped
+/// if it is one of `events` and comes within `ms`. In CBOR an array of the
+/// time and the events' constant-pool indices. Hubs before it skip the key
+/// and drop nothing.
+pub const KEY_MUTE: u64 = 64;
+
 /// Keys of a white-label entry in the extension range, what selects it:
 /// `64 model_id` (Basic ModelIdentifiers), `65 sw_build` (Basic
 /// SWBuildIDs), `66 logical_type`, `67 hw_version` (Basic HWVersions) and

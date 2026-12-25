@@ -866,6 +866,24 @@ impl L {
         }
     }
 
+    /// A trigger's `x-mute: {events, ms}`.
+    fn mute(&mut self, n: &Node, path: &str) -> Option<Mute> {
+        let f = self.obj(n, path, &["events", "ms"])?;
+        let mut mute = Mute {
+            events: Vec::new(),
+            ms: 0,
+        };
+        for (k, _, v) in f {
+            let p = format!("{path}/{}", k.as_json());
+            if k.as_str() == Some("ms") {
+                mute.ms = self.int(v, &p, 1, zdef::MUTE_MAX_MS.into())? as u16;
+            } else {
+                mute.events = self.list(v, &p, |l, n, p| l.str_(n, p));
+            }
+        }
+        Some(mute)
+    }
+
     fn named_exprs(&mut self, n: &Node, path: &str) -> Vec<(String, String, Pos)> {
         let mut out = Vec::new();
         if let Value::Map(m) = &n.v {
@@ -1131,9 +1149,11 @@ impl L {
                     let items = self.seq(v, &p).to_vec();
                     for (i, t) in items.iter().enumerate() {
                         let tp = format!("{p}/{i}");
-                        let Some(tf) =
-                            self.obj(t, &tp, &["cmd", "gp_cmd", "tuya", "when", "event", "attrs"])
-                        else {
+                        let Some(tf) = self.obj(
+                            t,
+                            &tp,
+                            &["cmd", "gp_cmd", "tuya", "when", "event", "attrs", "x-mute"],
+                        ) else {
                             continue;
                         };
                         let mut tr = Trigger {
@@ -1143,6 +1163,7 @@ impl L {
                             tuya: None,
                             when: None,
                             event: Expr::default(),
+                            mute: None,
                         };
                         let mut ts = TSrc::default();
                         for (k2, _, v2) in tf {
@@ -1153,6 +1174,7 @@ impl L {
                                 "tuya" => tr.tuya = self.tuya_dp(v2, &p2),
                                 "when" => ts.when = self.expr_src(v2, &p2),
                                 "event" => ts.event = self.expr_src(v2, &p2),
+                                "x-mute" => tr.mute = self.mute(v2, &p2),
                                 _ => ts.attrs = self.named_exprs(v2, &p2),
                             }
                         }

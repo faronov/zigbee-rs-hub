@@ -1079,6 +1079,7 @@ impl D<'_, '_, '_> {
             tuya: None,
             when: None,
             event: Expr::default(),
+            mute: None,
         };
         let mut has_event = false;
         let mut k = self.keys()?;
@@ -1091,6 +1092,19 @@ impl D<'_, '_, '_> {
                 15 => {
                     t.event = self.expr()?;
                     has_event = true;
+                }
+                crate::keys::KEY_MUTE => {
+                    let at = self.at();
+                    let n = self.r.array()?;
+                    if !(2..=1 + MUTE_MAX_EVENTS).contains(&n) {
+                        return err(at, DecodeErrorKind::Invalid("x-mute"));
+                    }
+                    let ms = self.uint(MUTE_MAX_MS.into(), "x-mute")? as u16;
+                    let mut events = Vec::with_capacity(n - 1);
+                    for _ in 1..n {
+                        events.push(self.const_str()?);
+                    }
+                    t.mute = Some(Mute { events, ms });
                 }
                 147 => set(&mut t.tuya, self.tuya_dp()?),
                 _ => self.other(key, "trigger")?,
@@ -2248,6 +2262,14 @@ impl E<'_> {
                     mm.put(14).bytes(&v.0);
                 }
                 mm.put(15).bytes(&t.event.0);
+                if let Some(mute) = &t.mute {
+                    let w = mm.put(crate::keys::KEY_MUTE as u16);
+                    w.array(1 + mute.events.len());
+                    w.uint(mute.ms.into());
+                    for event in &mute.events {
+                        w.uint(self.const_index(event)?);
+                    }
+                }
                 if let Some(dp) = &t.tuya {
                     self.tuya_dp(mm.put(147), dp);
                 }

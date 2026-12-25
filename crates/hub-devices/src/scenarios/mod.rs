@@ -24,6 +24,7 @@ mod load;
 mod lumi;
 mod memory;
 mod merge;
+mod mute;
 mod ondemand;
 mod plain;
 mod props;

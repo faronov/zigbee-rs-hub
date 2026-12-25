@@ -62,7 +62,7 @@ pub use codec::{DecodeError, DecodeErrorKind, EncodeError, decode, decode_canoni
 pub use enums::{Feature, HubFeatures};
 pub use hash::ContentHash;
 pub use matching::{Fingerprint, GpFingerprint, Identity, Source};
-pub use model::{Definition, Entity, Expr};
+pub use model::{Definition, Entity, Expr, MUTE_MAX_MS};
 
 /// Decoding/encoding as traits (for generic hub code).
 pub trait CborDecode: Sized {

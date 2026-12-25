@@ -1104,7 +1104,8 @@ impl Runner {
                 // always were.
                 Ok(Input::Coord) => {
                     let events = self.events.clone();
-                    events.drain(EVENT_SLOTS, |ev| {
+                    events.drain_heard(EVENT_SLOTS, |ev, waited| {
+                        self.engine.rx_waited = waited.into();
                         self.coord_event(ev);
                         self.settled();
                         self.after(&mut next_tick);

@@ -67,6 +67,13 @@ pub(crate) fn set_value(d: &mut Device, i: usize, part: Option<&str>, v: Value, 
     }
 }
 
+/// Whether trigger `t` lets the frame through (`when`).
+fn passes(t: &Trigger, ctx: &ExprCtx<'_>) -> bool {
+    t.when
+        .as_ref()
+        .is_none_or(|w| w.eval(ctx).truthy() == Some(true))
+}
+
 /// Evaluates a trigger: `when`, `event`, `attrs`.
 pub(crate) fn eval_trigger(
     t: &Trigger,
@@ -81,10 +88,8 @@ pub(crate) fn eval_trigger(
         last,
         env,
     };
-    if let Some(w) = &t.when {
-        if w.eval(&ctx).truthy() != Some(true) {
-            return None;
-        }
+    if !passes(t, &ctx) {
+        return None;
     }
     let et = match &t.event {
         EventSel::Fixed(s) => s.clone(),
@@ -469,6 +474,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             r.cluster == cluster && r.ep.is_none_or(|e| e == ep) && r.cmd.is_none_or(|c| c == h.cmd)
         });
         let mut fired = Vec::new();
+        let mut mutes = Vec::new();
+        // When the frame was received, not when the hub got to it.
+        let heard = now.saturating_sub(self.rx_waited);
         {
             let env = DevEnv {
                 dev: d,
@@ -479,7 +487,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 if e.orphaned || (ignored && e.r.source == LayerSource::Generic) {
                     continue;
                 }
-                for t in &e.r.def.triggers {
+                for (k, t) in e.r.def.triggers.iter().enumerate() {
                     let mut x = Value::Null;
                     let timing = match t.source {
                         TriggerSource::Cmd {
@@ -511,6 +519,18 @@ impl<T: ZigbeeTransport> Hub<T> {
                         _ => continue,
                     };
                     let last = e.state.cold().last_event.as_deref();
+                    let mute = e.r.def.mutes.iter().flat_map(|m| &m.0);
+                    if let Some(m) = (0..).zip(mute).find(|(_, m)| usize::from(m.trigger) == k) {
+                        let ctx = ExprCtx {
+                            x: Value::Null,
+                            payload: Some(&frame.payload),
+                            last,
+                            env: &env,
+                        };
+                        if passes(t, &ctx) {
+                            mutes.push((i, m.0));
+                        }
+                    }
                     if let Some(ev) = eval_trigger(t, x, &frame.payload, last, &env) {
                         let mut attrs = ev.1;
                         attrs.insert("endpoint".into(), ep.into());
@@ -520,7 +540,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 }
             }
         }
-        if fired.is_empty() && !report {
+        if fired.is_empty() && mutes.is_empty() && !report {
             d.diag.count("unhandled_command");
         }
         // Timed events: a timer is the entity's `held` event.
@@ -554,10 +574,43 @@ impl<T: ZigbeeTransport> Hub<T> {
                     }
                 }
             };
-            if let Some(et) = et {
-                self.fire_event(id, i, et, attrs, now);
+            let Some(et) = et else { continue };
+            if self.muted(id, i, &et, heard) {
+                continue;
+            }
+            self.fire_event(id, i, et, attrs, now);
+        }
+        for (i, m) in mutes {
+            if let Some(d) = self.devices.get_mut(id) {
+                let c = d.entities[i].state.cold_mut();
+                (c.mute, c.muted_by) = (Stamp::at(heard), m);
             }
         }
+    }
+
+    /// Whether event `et` of entity `i`, of a frame received at `heard`, is
+    /// one a trigger muted (`x-mute`). The mute ends with it, whatever the
+    /// answer: it takes one event.
+    fn muted(&mut self, id: &str, i: usize, et: &str, heard: Millis) -> bool {
+        let Some(d) = self.devices.get_mut(id) else {
+            return false;
+        };
+        let e = &mut d.entities[i];
+        let Some(c) = e.state.cold_if_set() else {
+            return false;
+        };
+        let Some(since) = std::mem::take(&mut c.mute).get() else {
+            return false;
+        };
+        let k = usize::from(c.muted_by);
+        let mute = e.r.def.mutes.as_ref().and_then(|m| m.0.get(k));
+        let muted = mute.is_some_and(|m| {
+            heard.saturating_sub(since) <= m.ms.into() && m.events.iter().any(|e| e == et)
+        });
+        if muted {
+            d.diag.count("event_muted");
+        }
+        muted
     }
 
     /// Fires an event on entity `i` (4.7).

@@ -807,6 +807,12 @@ pub struct StateCold {
     pub held: Option<(Millis, Value)>,
     /// Previous event type.
     pub last_event: Option<String>,
+    /// A trigger muted the entity's next event (`x-mute`): when its frame
+    /// was received.
+    pub mute: Stamp,
+    /// That trigger's index in
+    /// [`EntityDef::mutes`](crate::model::EntityDef::mutes).
+    pub muted_by: u16,
     /// Expression errors and map misses.
     pub errors: u32,
 }
@@ -819,6 +825,7 @@ impl ColdData for StateCold {
             && self.reset_at.is_none()
             && self.held.is_none()
             && self.last_event.is_none()
+            && self.mute.is_none()
             && self.errors == 0
     }
 }

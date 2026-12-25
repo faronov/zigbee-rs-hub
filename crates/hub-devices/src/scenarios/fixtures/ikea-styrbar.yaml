@@ -1,0 +1,24 @@
+# IKEA STYRBAR as in faronov/zigbee-rs-definitions, only what the tests use.
+zdef: 1
+id: ikea/e2001-e2002-e2313
+revision: 1
+vendor: IKEA
+model: E2001/E2002/E2313
+match: [{model: Remote Control N2}]
+entities:
+  - key: action
+    platform: event
+    device_class: button
+    triggers:
+      - {cmd: {cluster: 0x0006, id: 0x0000}, event: '"off"'}
+      - {cmd: {cluster: 0x0006, id: 0x0001}, event: '"on"'}
+      - cmd: {cluster: 0x0005, id: 0x0008, mfr: 0x117C}
+        event: 'lookup(u16le(payload, 0), {3328: "arrow_right_hold", 3329: "arrow_left_hold"})'
+      # Opens an arrow hold; an `on` no button press caused follows.
+      - cmd: {cluster: 0x0005, id: 0x0009, mfr: 0x117C}
+        when: "u16le(payload, 0) == 0"
+        event: "null"
+        x-mute: {events: ["on"], ms: 700}
+      - cmd: {cluster: 0x0005, id: 0x0009, mfr: 0x117C}
+        event: 'lookup(last, {"arrow_left_hold": "arrow_left_release", "arrow_right_hold": "arrow_right_release"})'
+    event_types: ["off", "on", arrow_left_hold, arrow_right_hold, arrow_left_release, arrow_right_release]

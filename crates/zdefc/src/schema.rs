@@ -466,6 +466,16 @@ pub fn schema() -> Node {
                 ("when", r("expr")),
                 ("event", r("expr")),
                 ("attrs", r("named_exprs")),
+                (
+                    "x-mute",
+                    obj(
+                        vec![
+                            ("events", list_of(ty("string"))),
+                            ("ms", int_range(1, zdef::MUTE_MAX_MS.into())),
+                        ],
+                        &["events", "ms"],
+                    ),
+                ),
             ]),
         ),
         ("required", arr(vec![s("event")])),

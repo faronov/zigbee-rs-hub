@@ -622,7 +622,7 @@ pub(crate) struct Pump {
     /// [`ENDPOINT_RETRY`].
     endpoints_failed: Vec<EndpointRecord>,
     /// Events the application's full queue did not take yet, in order.
-    parked: VecDeque<CoordEvent>,
+    parked: VecDeque<(CoordEvent, Heard)>,
 }
 
 /// Like a channel receiver going: queued messages are dropped and later
@@ -798,15 +798,20 @@ impl Pump {
     /// Hands `ev` to the application, or parks it while its queue is full
     /// (behind any parked already); `false` once the queue is closed.
     fn emit(&mut self, ev: CoordEvent) -> bool {
+        self.emit_heard(ev, Heard::now(0))
+    }
+
+    /// [`Self::emit`] of an event received at `heard`.
+    fn emit_heard(&mut self, ev: CoordEvent, heard: Heard) -> bool {
         if !self.parked.is_empty() {
-            self.parked.push_back(ev);
+            self.parked.push_back((ev, heard));
             return true;
         }
-        match self.events.try_push(ev) {
+        match self.events.try_push_heard(ev, heard) {
             Ok(()) => true,
             Err(_) if self.events.is_closed() => false,
             Err(ev) => {
-                self.parked.push_back(ev);
+                self.parked.push_back((ev, heard));
                 true
             }
         }
@@ -815,12 +820,12 @@ impl Pump {
     /// The parked events, in order: `Some(true)` once all are out,
     /// `Some(false)` while the queue is still full, `None` once closed.
     fn flush_parked(&mut self) -> Option<bool> {
-        while let Some(ev) = self.parked.pop_front() {
-            if let Err(ev) = self.events.try_push(ev) {
+        while let Some((ev, heard)) = self.parked.pop_front() {
+            if let Err(ev) = self.events.try_push_heard(ev, heard) {
                 if self.events.is_closed() {
                     return None;
                 }
-                self.parked.push_front(ev);
+                self.parked.push_front((ev, heard));
                 return Some(false);
             }
         }
@@ -1137,7 +1142,7 @@ impl Pump {
             };
         }
         match convert::coord_event(m, at) {
-            Some(ev) => self.emit(ev),
+            Some(ev) => self.emit_heard(ev, at),
             None => true,
         }
     }
