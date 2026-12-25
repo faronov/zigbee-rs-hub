@@ -280,6 +280,8 @@ fn a_resync_holds_no_second_model() {
                 while let Some((piece, last)) = s.next_piece(&mut hub, 1_000_000, PIECE) {
                     assert!(!b.ready());
                     b.on_api_piece(&piece, first, last);
+                    // A command from MQTT finds every entity all the time.
+                    assert_eq!(count(&b), before);
                     first = false;
                 }
             }
@@ -296,6 +298,37 @@ fn a_resync_holds_no_second_model() {
     assert_eq!(count(&b), before);
     assert!(peak < model / 4 && peak < snapshot as isize / 4, "{peak}");
     assert!(largest <= 2 * PIECE, "{largest}");
+
+    // What the next one does not name is gone: an entity, all entities of a
+    // device, a device.
+    let mut text = String::new();
+    for f in api.handle_text_frames(&mut hub, sid, sub, 1_000_000, None) {
+        if let Frame::Snapshot(mut s) = f {
+            while let Some((piece, _)) = s.next_piece(&mut hub, 1_000_000, PIECE) {
+                text += &piece;
+            }
+        }
+    }
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let id = |v: &serde_json::Value, i: usize| v["event"]["devices"][i]["id"].clone();
+    let (none, gone) = (id(&v, 0), id(&v, 1));
+    let of = |uid: &serde_json::Value, d: &serde_json::Value| {
+        uid.as_str().unwrap().starts_with(d.as_str().unwrap())
+    };
+    let event = &mut v["event"];
+    event["devices"].as_array_mut().unwrap().remove(1);
+    let entities = event["entities"].as_array_mut().unwrap();
+    let last = entities.pop().unwrap()["uid"].clone();
+    entities.retain(|e| !of(&e["uid"], &none) && !of(&e["uid"], &gone));
+    let left = entities.len();
+    b.api_reset();
+    let list = |k: &str| v["event"][k].to_string();
+    let (d, e, st) = (list("devices"), list("entities"), list("states"));
+    b.on_api(&format!(
+        r#"{{"id":9,"type":"event","event":{{"topic":"snapshot","devices":{d},"entities":{e},"states":{st}}}}}"#
+    ));
+    assert_eq!(count(&b), (before.0 - 1, left));
+    assert!(b.ready() && !b.model().entities.contains_key(last.as_str().unwrap()));
 }
 
 /// The service asks the hub for pieces: starting it with two dozen devices

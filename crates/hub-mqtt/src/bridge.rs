@@ -125,6 +125,20 @@ struct Snapshot {
     split: Splitter,
     /// Devices of the session before that it has not named (yet).
     gone: Vec<String>,
+    /// Devices it named, without entities so far.
+    bare: Vec<String>,
+    /// The device whose entities it names now, and their UIDs.
+    now: (String, Vec<String>),
+}
+
+impl Snapshot {
+    /// The entities of a device are complete: those of the session before
+    /// that are not among them go. Until then they stay, a command may come.
+    fn complete(&mut self, m: &mut Model) {
+        let (dev, uids) = std::mem::take(&mut self.now);
+        self.bare.retain(|id| *id != dev);
+        m.keep_entities(&dev, &uids);
+    }
 }
 
 /// The bridge state.
@@ -378,12 +392,15 @@ impl Bridge {
             self.snapshot = Some(Snapshot {
                 split: Splitter::default(),
                 gone: self.m.devices.keys().cloned().collect(),
+                bare: Vec::new(),
+                now: Default::default(),
             });
         }
         let Some(mut s) = self.snapshot.take() else {
             return;
         };
-        s.split.feed(piece, |key, text| {
+        let mut split = std::mem::take(&mut s.split);
+        split.feed(piece, |key, text| {
             let Ok(v) = serde_json::from_slice::<J>(text) else {
                 return;
             };
@@ -391,13 +408,21 @@ impl Bridge {
                 "devices" => {
                     if let Some(d) = Device::from_record(&v) {
                         // Its entities follow.
-                        self.m.remove_device(&d.id);
                         s.gone.retain(|id| *id != d.id);
+                        s.bare.push(d.id.clone());
                         self.m.devices.insert(d.id.clone(), Box::new(d));
                     }
                 }
                 "entities" => {
-                    if let Some(e) = Entity::from_record(&v) {
+                    if let Some(mut e) = Entity::from_record(&v) {
+                        if s.now.0 != e.device() {
+                            s.complete(&mut self.m);
+                            s.now.0 = e.device().to_string();
+                        }
+                        s.now.1.push(e.uid.clone());
+                        // Until its state comes.
+                        let old = self.m.entities.get_mut(&e.uid);
+                        e.st = old.and_then(|o| o.st.take());
                         self.m.entities.insert(e.uid.clone(), Box::new(e));
                     }
                 }
@@ -412,9 +437,14 @@ impl Bridge {
                 _ => {}
             }
         });
+        s.split = split;
         if !last {
             self.snapshot = Some(s);
             return;
+        }
+        s.complete(&mut self.m);
+        for id in &s.bare {
+            self.m.keep_entities(id, &[]);
         }
         // Devices gone while the session was down.
         for id in s.gone {

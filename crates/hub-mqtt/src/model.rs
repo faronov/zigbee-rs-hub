@@ -287,6 +287,18 @@ impl Model {
             .filter(move |e| e.device() == dev)
     }
 
+    /// Removes the entities of `dev` other than `uids`.
+    pub fn keep_entities(&mut self, dev: &str, uids: &[String]) {
+        let gone: Vec<String> = self
+            .entities_of(dev)
+            .filter(|e| !uids.contains(&e.uid))
+            .map(|e| e.uid.clone())
+            .collect();
+        for u in gone {
+            self.entities.remove(&u);
+        }
+    }
+
     /// Removes a device and its entities and states.
     pub fn remove_device(&mut self, id: &str) -> Option<Box<Device>> {
         let uids: Vec<String> = self.entities_of(id).map(|e| e.uid.clone()).collect();
