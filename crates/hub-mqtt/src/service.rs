@@ -273,6 +273,10 @@ impl SessionSink for Sink {
     fn alive(&self) -> bool {
         !self.lost.load(Ordering::SeqCst)
     }
+    /// The app dropped the session: the bridge opens another.
+    fn close(&mut self) {
+        self.lost.store(true, Ordering::SeqCst);
+    }
 }
 
 struct Shared {
