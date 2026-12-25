@@ -80,5 +80,6 @@ UI and the HA integration see.
   enabled: the bridge thread (16 KB stack), esp-mqtt's task (5 KB stack)
   with 2 KB of buffers and up to 8 KB of QoS 1 outbox, the queue (≤ 12 KB
   without PSRAM), the device model (3.4 KB per device measured on a 64-bit
-  host, `crates/hub-mqtt/tests/heap.rs`; less on the S3) and, briefly, the
-  API snapshot the bridge parses one record at a time.
+  host, `crates/hub-mqtt/tests/heap.rs`; less on the S3) and, briefly, pieces
+  of the API snapshot (4 KB each without PSRAM, as a WebSocket client's), which
+  the bridge takes over one record at a time.

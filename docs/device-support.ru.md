@@ -1534,7 +1534,7 @@ delete|enable|run|traces`.
 `scenes/*`, `bindings/*`.
 
 ### 14.10 Мост MQTT (совместимый с Zigbee2MQTT; API 1.3)
-<!-- source: #1410-mqtt-bridge-zigbee2mqtt-compatible-api-13 sha256:203ef4f8f1d0 -->
+<!-- source: #1410-mqtt-bridge-zigbee2mqtt-compatible-api-13 sha256:7130b3d69f25 -->
 
 `crates/hub-mqtt` публикует устройства хаба с темами и полезной нагрузкой
 Zigbee2MQTT (Node-RED, ioBroker, openHAB, MQTT discovery HA); это

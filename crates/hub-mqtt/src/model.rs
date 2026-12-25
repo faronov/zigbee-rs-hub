@@ -2,7 +2,7 @@
 //! the WebSocket JSON API records (device-support 4.1, 4.2, 4.5): only the
 //! fields the Zigbee2MQTT mapping needs, so a large network costs little
 //! RAM. The subscription snapshot is split into its records without parsing
-//! it as one JSON tree ([`array_items`]).
+//! it as one JSON tree ([`Splitter`]).
 
 use hub_vecmap::VecMap;
 use serde_json::{Map, Value as J};
@@ -297,134 +297,88 @@ impl Model {
     }
 }
 
-/// The text of each element of the JSON array that is the value of `key` in
-/// the object `text` (at any depth, first occurrence), without building the
-/// whole tree. `None` if the key is absent.
-pub fn array_items<'a>(text: &'a str, key: &str) -> Option<Vec<&'a str>> {
-    let start = value_start(text, key)?;
-    let b = text.as_bytes();
-    if b.get(start) != Some(&b'[') {
-        return None;
-    }
-    let mut items = Vec::new();
-    let mut i = start + 1;
-    let mut depth = 0usize;
-    let mut item_start = None;
-    let mut in_str = false;
-    while i < b.len() {
-        let c = b[i];
-        if in_str {
-            match c {
-                b'\\' => i += 1,
-                b'"' => in_str = false,
-                _ => {}
+/// Splits the text of a snapshot event, given in pieces, into the elements
+/// of its lists and its other fields without building a tree: no more than
+/// one of them is held.
+#[derive(Debug, Default)]
+pub struct Splitter {
+    depth: usize,
+    in_str: bool,
+    escaped: bool,
+    /// The field whose value is being read.
+    key: Option<String>,
+    /// Its value is a list, given element by element.
+    list: bool,
+    /// The text of the key, element or value read so far.
+    text: Vec<u8>,
+}
+
+/// The fields of `{"type":"event",…,"event":{…}}` that are split.
+const FIELDS: usize = 2;
+
+impl Splitter {
+    /// Reads on; `each` gets the field's name and the text of one element
+    /// of its list, or of its value if that is no list.
+    pub fn feed(&mut self, piece: &str, mut each: impl FnMut(&str, &[u8])) {
+        for &c in piece.as_bytes() {
+            if self.in_str {
+                match c {
+                    _ if self.escaped => self.escaped = false,
+                    b'\\' => self.escaped = true,
+                    b'"' => self.in_str = false,
+                    _ => {}
+                }
+                self.keep(c);
+                continue;
             }
-        } else {
+            // Between the elements of the list, or the fields.
+            let between = self.depth == FIELDS + usize::from(self.list);
             match c {
                 b'"' => {
-                    in_str = true;
-                    item_start.get_or_insert(i);
+                    self.in_str = true;
+                    self.keep(c);
+                }
+                b' ' | b'\t' | b'\r' | b'\n' => {}
+                b':' if between && self.key.is_none() => {
+                    let key = self.text.strip_prefix(b"\"").unwrap_or_default();
+                    let key = key.strip_suffix(b"\"").unwrap_or_default();
+                    self.key = Some(String::from_utf8_lossy(key).into_owned());
+                    self.text.clear();
+                }
+                b'[' if between && !self.list && self.text.is_empty() => {
+                    self.list = true;
+                    self.depth += 1;
+                }
+                b',' | b']' | b'}' if between => {
+                    if let Some(key) = self.key.as_deref().filter(|_| !self.text.is_empty()) {
+                        each(key, &self.text);
+                    }
+                    self.text.clear();
+                    match c {
+                        b']' => self.list = false,
+                        _ if self.list => {}
+                        _ => self.key = None,
+                    }
+                    self.depth -= usize::from(c != b',');
                 }
                 b'{' | b'[' => {
-                    item_start.get_or_insert(i);
-                    depth += 1;
+                    self.keep(c);
+                    self.depth += 1;
                 }
-                b'}' | b']' if depth > 0 => depth -= 1,
-                b']' => {
-                    if let Some(s) = item_start {
-                        items.push(text[s..i].trim());
-                    }
-                    return Some(items);
-                }
-                b',' if depth == 0 => {
-                    if let Some(s) = item_start.take() {
-                        items.push(text[s..i].trim());
-                    }
-                }
-                b' ' | b'\n' | b'\r' | b'\t' => {}
-                _ => {
-                    item_start.get_or_insert(i);
-                }
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Index of the value of `"key":` in `text` (first occurrence outside
-/// strings).
-fn value_start(text: &str, key: &str) -> Option<usize> {
-    let pat = format!("\"{key}\"");
-    let b = text.as_bytes();
-    let mut i = 0;
-    let mut in_str = false;
-    while i < b.len() {
-        let c = b[i];
-        if in_str {
-            match c {
-                b'\\' => i += 1,
-                b'"' => in_str = false,
-                _ => {}
-            }
-            i += 1;
-            continue;
-        }
-        if c == b'"' {
-            if text[i..].starts_with(&pat) {
-                let mut j = i + pat.len();
-                while j < b.len() && b[j].is_ascii_whitespace() {
-                    j += 1;
-                }
-                if b.get(j) == Some(&b':') {
-                    j += 1;
-                    while j < b.len() && b[j].is_ascii_whitespace() {
-                        j += 1;
-                    }
-                    return Some(j);
-                }
-            }
-            in_str = true;
-        }
-        i += 1;
-    }
-    None
-}
-
-/// The text of the object value of `key` (first occurrence).
-pub fn object_text<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let start = value_start(text, key)?;
-    let b = text.as_bytes();
-    if b.get(start) != Some(&b'{') {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let mut i = start;
-    while i < b.len() {
-        let c = b[i];
-        if in_str {
-            match c {
-                b'\\' => i += 1,
-                b'"' => in_str = false,
-                _ => {}
-            }
-        } else {
-            match c {
-                b'"' => in_str = true,
-                b'{' | b'[' => depth += 1,
                 b'}' | b']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(&text[start..=i]);
-                    }
+                    self.depth = self.depth.saturating_sub(1);
+                    self.keep(c);
                 }
-                _ => {}
+                _ => self.keep(c),
             }
         }
-        i += 1;
     }
-    None
+
+    fn keep(&mut self, c: u8) {
+        if self.depth >= FIELDS {
+            self.text.push(c);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -432,28 +386,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn snapshot_split_without_a_tree() {
-        let t = r#"{"type":"event","id":2,"seq":5,"event":{"topic":"snapshot","devices":[{"id":"zb:1","name":"a]\"b"},{"id":"zb:2","x":[1,[2]]}],"entities":[],"states":[ {"uid":"u","state":1.5} , {"uid":"v","state":"x,y"} ],"network":{"channel":15,"ncp":{"fw":"1"}}}}"#;
-        let d = array_items(t, "devices").unwrap();
-        assert_eq!(d.len(), 2);
-        assert_eq!(serde_json::from_str::<J>(d[0]).unwrap()["name"], "a]\"b");
-        assert_eq!(serde_json::from_str::<J>(d[1]).unwrap()["x"][1][0], 2);
-        assert_eq!(array_items(t, "entities").unwrap().len(), 0);
-        let st = array_items(t, "states").unwrap();
-        assert_eq!(
-            st,
-            vec![r#"{"uid":"u","state":1.5}"#, r#"{"uid":"v","state":"x,y"}"#]
-        );
-        assert_eq!(array_items(t, "gp"), None);
-        assert_eq!(
-            serde_json::from_str::<J>(object_text(t, "network").unwrap()).unwrap()["ncp"]["fw"],
-            "1"
-        );
-        // A key inside a string is not a key.
-        assert_eq!(
-            array_items(r#"{"a":"\"devices\":[1]","devices":[2]}"#, "devices").unwrap(),
-            vec!["2"]
-        );
+    fn a_snapshot_is_split_wherever_it_is_cut() {
+        let t = r#"{"type":"event","id":2,"seq":5,"event":{"topic":"snapshot","devices":[{"id":"zb:1","name":"a]\"b\\"},{"id":"zb:2","x":[1,[2]],"devices":[3]}],"entities":[],"states":[ {"uid":"ü","state":1.5} , {"uid":"v","state":"x,y"} ],"permit":true,"network":{"channel":15,"ncp":{"fw":"1"}}}}"#;
+        let all = [
+            ("topic", r#""snapshot""#),
+            ("devices", r#"{"id":"zb:1","name":"a]\"b\\"}"#),
+            ("devices", r#"{"id":"zb:2","x":[1,[2]],"devices":[3]}"#),
+            ("states", r#"{"uid":"ü","state":1.5}"#),
+            ("states", r#"{"uid":"v","state":"x,y"}"#),
+            ("permit", "true"),
+            ("network", r#"{"channel":15,"ncp":{"fw":"1"}}"#),
+        ];
+        for at in (0..=t.len()).filter(|i| t.is_char_boundary(*i)) {
+            let mut got = Vec::new();
+            let mut sp = Splitter::default();
+            for piece in [&t[..at], &t[at..]] {
+                sp.feed(piece, |k, v| {
+                    got.push((k.to_string(), String::from_utf8(v.to_vec()).unwrap()));
+                });
+            }
+            let got: Vec<_> = got.iter().map(|(k, v)| (&**k, &**v)).collect();
+            assert_eq!(got, all, "cut at {at}");
+        }
     }
 
     #[test]

@@ -6,19 +6,21 @@
 //!   settings. A full channel drops the API session (its sink reports the
 //!   connection gone) and the bridge opens a new one, whose snapshot
 //!   replaces the model: memory stays bounded and nothing is half-applied.
+//!   The snapshot comes in pieces, as a WebSocket client's
+//!   ([`SessionSink::pieces`]), and is applied record by record.
 //! - The client is (re)connected with exponential backoff (1 s … 60 s) once
 //!   the first snapshot arrived, with the LWT `bridge/state` = `offline`.
 //! - `mqtt/config/get`, `mqtt/config/set` and `mqtt/status` are served on
 //!   the app thread by [`MqttHook`]; settings changes restart the thread.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::obj::Obj;
-use hub_app::{App, RequestHook, SessionSink};
+use hub_app::{App, Pieces, RequestHook, SessionSink};
 use hub_devices::hub::ApiError;
 use log::{info, warn};
 use serde_json::Value as J;
@@ -160,6 +162,8 @@ pub struct ServiceConfig {
     pub heap_free: Option<fn() -> usize>,
     /// See `heap_free`.
     pub min_free: usize,
+    /// How the bridge takes the hub's snapshot.
+    pub pieces: Pieces,
 }
 
 impl Default for ServiceConfig {
@@ -171,6 +175,11 @@ impl Default for ServiceConfig {
             stack_free: None,
             heap_free: None,
             min_free: 0,
+            pieces: Pieces {
+                size: 64 * 1024,
+                backlog: 64 * 1024,
+                held: 16 * 1024 * 1024,
+            },
         }
     }
 }
@@ -220,7 +229,8 @@ impl Status {
 }
 
 enum In {
-    Api(u32, String),
+    /// A piece of a message; whether it is the first, the last.
+    Api(u32, String, bool, bool),
     Mqtt(u32, Event),
     Stop,
 }
@@ -229,6 +239,9 @@ struct Sink {
     tx: SyncSender<In>,
     epoch: u32,
     lost: Arc<AtomicBool>,
+    pieces: Pieces,
+    /// Bytes queued and not taken by the bridge yet.
+    queued: Arc<AtomicUsize>,
 }
 
 impl SessionSink for Sink {
@@ -236,7 +249,19 @@ impl SessionSink for Sink {
         self.send_owned(text.to_string())
     }
     fn send_owned(&mut self, text: String) -> bool {
-        match self.tx.try_send(In::Api(self.epoch, text)) {
+        self.send_piece(text, true, true)
+    }
+    fn pieces(&self) -> Option<Pieces> {
+        Some(self.pieces)
+    }
+    fn backlog(&self) -> usize {
+        self.queued.load(Ordering::Relaxed)
+    }
+    fn send_piece(&mut self, text: String, first: bool, last: bool) -> bool {
+        let n = text.len();
+        // Before the bridge can take it and count it off.
+        self.queued.fetch_add(n, Ordering::Relaxed);
+        match self.tx.try_send(In::Api(self.epoch, text, first, last)) {
             Ok(()) => true,
             Err(TrySendError::Full(_)) => {
                 self.lost.store(true, Ordering::SeqCst);
@@ -429,6 +454,8 @@ struct Runner {
     api_gen: u32,
     sid: Option<u64>,
     lost: Arc<AtomicBool>,
+    /// [`Sink::queued`] of the session now.
+    api_queued: Arc<AtomicUsize>,
     /// When the app last had no room for a request: the bridge
     /// resynchronises a second later (not at once while the app is busy).
     refused_at: Option<Instant>,
@@ -459,6 +486,7 @@ fn run(sh: Arc<Shared>, cfg: MqttConfig, tx: SyncSender<In>, rx: Receiver<In>) {
         api_gen: 0,
         sid: None,
         lost: Arc::new(AtomicBool::new(false)),
+        api_queued: Arc::default(),
         refused_at: None,
         backoff: BACKOFF_MIN,
         next_attempt: Instant::now(),
@@ -529,18 +557,24 @@ impl Runner {
         }
         self.api_gen = self.api_gen.wrapping_add(1);
         self.lost = Arc::new(AtomicBool::new(false));
+        self.api_queued = Arc::default();
         self.bridge.api_reset();
         let sink = Sink {
             tx: self.tx.clone(),
             epoch: self.api_gen,
             lost: self.lost.clone(),
+            pieces: self.sh.svc.pieces,
+            queued: self.api_queued.clone(),
         };
         self.sid = self.sh.app.connect_trusted(Box::new(sink));
     }
 
     fn input(&mut self, i: In) {
         match i {
-            In::Api(g, text) if g == self.api_gen => self.bridge.on_api(&text),
+            In::Api(g, text, first, last) if g == self.api_gen => {
+                self.api_queued.fetch_sub(text.len(), Ordering::Relaxed);
+                self.bridge.on_api_piece(&text, first, last);
+            }
             In::Api(..) => {}
             In::Mqtt(g, ev) if g == self.mqtt_gen => match ev {
                 Event::Connected => {

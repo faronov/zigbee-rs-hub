@@ -18,7 +18,7 @@ use serde_json::{Map, Value as J};
 
 use crate::config::MqttConfig;
 use crate::discovery;
-use crate::model::{Device, Entity, Model, State, array_items, object_text};
+use crate::model::{Device, Entity, Model, Splitter, State};
 use crate::z2m::{self, Action, Kind, Layout, Names};
 
 /// One publication.
@@ -120,6 +120,13 @@ impl Default for Limits {
     }
 }
 
+/// A snapshot being read.
+struct Snapshot {
+    split: Splitter,
+    /// Devices of the session before that it has not named (yet).
+    gone: Vec<String>,
+}
+
 /// The bridge state.
 pub struct Bridge {
     cfg: MqttConfig,
@@ -131,6 +138,9 @@ pub struct Bridge {
     api_out: Vec<String>,
     pending: Vec<(u64, Pending)>,
     ready: bool,
+    snapshot: Option<Snapshot>,
+    /// A message in pieces that is no snapshot, so far.
+    partial: String,
     version: String,
     coordinator: Option<String>,
     network: Map<String, J>,
@@ -159,6 +169,11 @@ pub struct Bridge {
     pub stats: Stats,
 }
 
+/// Whether a message that begins with `text` is a subscription's snapshot.
+fn is_snapshot(text: &str) -> bool {
+    text.contains("\"event\":{\"topic\":\"snapshot\"")
+}
+
 /// `bridge/devices` is debounced by this much after a change.
 const DEVICES_DEBOUNCE_MS: u64 = 1000;
 
@@ -174,6 +189,8 @@ impl Bridge {
             api_out: Vec::new(),
             pending: Vec::new(),
             ready: false,
+            snapshot: None,
+            partial: String::new(),
             version: String::new(),
             coordinator: None,
             network: Map::new(),
@@ -295,15 +312,29 @@ impl Bridge {
     /// is rebuilt from the next snapshot.
     pub fn api_reset(&mut self) {
         self.ready = false;
+        self.snapshot = None;
+        self.partial = String::new();
         self.pending.clear();
         self.api_out.clear();
     }
 
+    /// One piece of a message from the hub API session; `first` opens it,
+    /// `last` ends it.
+    pub fn on_api_piece(&mut self, text: &str, first: bool, last: bool) {
+        if self.snapshot.is_some() || first && is_snapshot(text) {
+            return self.on_snapshot(text, first, last);
+        }
+        self.partial.push_str(text);
+        if last {
+            let whole = std::mem::take(&mut self.partial);
+            self.on_api(&whole);
+        }
+    }
+
     /// One frame from the hub API session.
     pub fn on_api(&mut self, text: &str) {
-        if text.contains("\"event\":{\"topic\":\"snapshot\"") {
-            self.on_snapshot(text);
-            return;
+        if is_snapshot(text) {
+            return self.on_snapshot(text, true, true);
         }
         let Ok(v) = serde_json::from_slice::<J>(text.as_bytes()) else {
             return;
@@ -339,53 +370,56 @@ impl Bridge {
         }
     }
 
-    fn on_snapshot(&mut self, text: &str) {
-        let mut m = Model::default();
-        for t in array_items(text, "devices").unwrap_or_default() {
-            if let Some(d) = serde_json::from_slice::<J>(t.as_bytes())
-                .ok()
-                .as_ref()
-                .and_then(Device::from_record)
-            {
-                m.devices.insert(d.id.clone(), Box::new(d));
-            }
+    /// A piece of the session's snapshot: its records replace the model's
+    /// one by one (nothing is published from the model until it is
+    /// complete), so neither the text nor a second model is held.
+    fn on_snapshot(&mut self, piece: &str, first: bool, last: bool) {
+        if first {
+            self.snapshot = Some(Snapshot {
+                split: Splitter::default(),
+                gone: self.m.devices.keys().cloned().collect(),
+            });
         }
-        for t in array_items(text, "entities").unwrap_or_default() {
-            if let Some(e) = serde_json::from_slice::<J>(t.as_bytes())
-                .ok()
-                .as_ref()
-                .and_then(Entity::from_record)
-            {
-                m.entities.insert(e.uid.clone(), Box::new(e));
+        let Some(mut s) = self.snapshot.take() else {
+            return;
+        };
+        s.split.feed(piece, |key, text| {
+            let Ok(v) = serde_json::from_slice::<J>(text) else {
+                return;
+            };
+            match key {
+                "devices" => {
+                    if let Some(d) = Device::from_record(&v) {
+                        // Its entities follow.
+                        self.m.remove_device(&d.id);
+                        s.gone.retain(|id| *id != d.id);
+                        self.m.devices.insert(d.id.clone(), Box::new(d));
+                    }
+                }
+                "entities" => {
+                    if let Some(e) = Entity::from_record(&v) {
+                        self.m.entities.insert(e.uid.clone(), Box::new(e));
+                    }
+                }
+                "states" => {
+                    if let Some((uid, st, _)) = State::from_msg(&v)
+                        && let Some(e) = self.m.entities.get_mut(&uid)
+                    {
+                        e.st = Some(st);
+                    }
+                }
+                "network" => self.set_network(&v),
+                _ => {}
             }
-        }
-        for t in array_items(text, "states").unwrap_or_default() {
-            if let Some((uid, st, _)) = serde_json::from_slice::<J>(t.as_bytes())
-                .ok()
-                .as_ref()
-                .and_then(State::from_msg)
-                && let Some(e) = m.entities.get_mut(&uid)
-            {
-                e.st = Some(st);
-            }
-        }
-        if let Some(n) = object_text(text, "network")
-            .and_then(|t| serde_json::from_slice::<J>(t.as_bytes()).ok())
-        {
-            self.set_network(&n);
+        });
+        if !last {
+            self.snapshot = Some(s);
+            return;
         }
         // Devices gone while the session was down.
-        let gone: Vec<String> = self
-            .m
-            .devices
-            .keys()
-            .filter(|id| !m.devices.contains_key(*id))
-            .cloned()
-            .collect();
-        for id in gone {
+        for id in s.gone {
             self.device_removed(&id);
         }
-        self.m = m;
         self.names.assign(&self.m.devices);
         self.ready = true;
         info!(

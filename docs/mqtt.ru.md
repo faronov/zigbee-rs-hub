@@ -2,7 +2,7 @@
 <!-- source: mqtt.md sha256:e3b0c44298fc -->
 
 # MQTT (совместимо с Zigbee2MQTT)
-<!-- source: #mqtt-zigbee2mqtt-compatible sha256:df5cbff18b93 -->
+<!-- source: #mqtt-zigbee2mqtt-compatible sha256:e7169dc0c712 -->
 
 Для Home Assistant MQTT не нужен:
 [интеграция Home Assistant](home-assistant.ru.md) работает с хабом напрямую.
@@ -84,5 +84,6 @@ openHAB, MQTT discovery Home Assistant, скрипты. `crates/hub-mqtt` —
   16 КБ), задача esp-mqtt (стек 5 КБ) с 2 КБ буферов и до 8 КБ outbox для
   QoS 1, очередь (≤ 12 КБ без PSRAM), модель устройств (3,4 КБ на
   устройство, измерено на 64-битном компьютере,
-  `crates/hub-mqtt/tests/heap.rs`; на S3 меньше) и ненадолго снимок API,
-  который мост разбирает по одной записи.
+  `crates/hub-mqtt/tests/heap.rs`; на S3 меньше) и ненадолго части снимка
+  API (без PSRAM по 4 KB, как у клиента WebSocket), которые мост переносит к себе
+  по одной записи.
