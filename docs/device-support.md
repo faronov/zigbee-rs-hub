@@ -209,7 +209,10 @@ ZRHP adapter). On EZSP the interview starts at the join, as before.
 | 8 | Final resolve, materialize entities (4), configure (5.3): binds, reporting, initial reads, IAS enrollment | resolved entity set, configure hash |
 
 In the opposite direction, a device can read the hub endpoint's Basic
-ZCLVersion (8), PowerSource (unknown) and Time attributes. The hub returns
+ZCLVersion (8), PowerSource (unknown) and Time attributes. The IKEA
+E1524/E1810 (`TRADFRI remote control`) also gets ApplicationVersion (99, as
+from Zigbee2MQTT: after a low version it is said to send arrow clicks instead
+of hold and release; not verified on a device). The hub returns
 `UNSUPPORTED_ATTRIBUTE` for each attribute it does not serve, including
 manufacturer-specific reads, rather than leaving the device waiting.
 
