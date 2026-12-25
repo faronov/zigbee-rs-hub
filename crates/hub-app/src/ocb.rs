@@ -76,6 +76,28 @@ pub struct Restore {
     pub routers: VecSet<[u8; 8]>,
     /// Device items held back until [`Restore::flush_devices`].
     pending: Option<Vec<BackupDevice>>,
+    /// `provisioned_link_keys` of a backup of this hub (wire order), see
+    /// [`key_origin`]; `None`: the file does not say.
+    provisioned: Option<VecSet<[u8; 8]>>,
+}
+
+/// [`BackupLinkKey::origin`]: the trust center negotiated the key.
+const GENERATED: u8 = 2;
+/// [`BackupLinkKey::origin`]: given to the trust center by its host.
+const PROVISIONED: u8 = 3;
+
+/// The origin a device's link key is restored with. It decides what a
+/// zigbee-rs trust center does when the device joins again factory-new: a
+/// negotiated key is gone on its side, so the network key goes out under
+/// the well-known key; a provisioned one (an install code's) stays the only
+/// key the device is admitted with. OCB has no field for it. A backup of
+/// this hub names the devices whose key is not known to be negotiated
+/// (`metadata.internal.zigbee_rs.provisioned_link_keys`). Without that list
+/// (hub 0.7.7 and earlier, Zigbee2MQTT, ZHA) every key counts as
+/// provisioned: a key taken for a negotiated one by mistake would release a
+/// device from its install code.
+fn key_origin(provisioned: Option<&VecSet<[u8; 8]>>, ieee: &[u8; 8]) -> u8 {
+    if provisioned.is_some_and(|p| !p.contains(ieee)) { GENERATED } else { PROVISIONED }
 }
 
 /// How [`to_restore`] places the backup's devices.
@@ -228,6 +250,16 @@ pub fn to_restore(o: &J, encoder: Box<dyn RestoreEncoder>, policy: DevicePolicy)
     let hub = meta.get("source").and_then(J::as_str).is_some_and(|s| s.starts_with("zigbee-rs-hub"));
     let dbm = |p: Option<&J>| p.and_then(J::as_i64).map(|p| p.clamp(-128, 127) as i8);
     let tx_power_set = dbm(path(internal, &["zigbee_rs", "tx_power"])).filter(|_| hub);
+    let provisioned = match path(internal, &["zigbee_rs", "provisioned_link_keys"]).and_then(J::as_array).filter(|_| hub) {
+        Some(list) => {
+            let mut set = VecSet::new();
+            for i in list {
+                set.insert(be_wire(i.as_str().unwrap_or_default(), "provisioned_link_keys")?);
+            }
+            Some(set)
+        }
+        None => None,
+    };
     let tx_power = if hub { tx_power_set } else { dbm(path(internal, &["tx_power"])) };
     let mask = o
         .get("channel_mask")
@@ -248,6 +280,7 @@ pub fn to_restore(o: &J, encoder: Box<dyn RestoreEncoder>, policy: DevicePolicy)
         devices: Vec::new(),
         routers: policy.routers,
         pending: policy.defer.then(Vec::new),
+        provisioned,
     };
     push(&mut *r.encoder, BackupItem::Node { ieee, ieee_override: true })?;
     push(
@@ -315,7 +348,7 @@ pub fn add_devices(r: &mut Restore, devices: &J) -> Result<(), String> {
                 key: key_bytes::<16>(text(l, "key")?, "link_key")?,
                 key_seq: 0,
                 attrs: 2,
-                origin: 3,
+                origin: key_origin(r.provisioned.as_ref(), &dev_ieee),
                 tx_counter: u32_of(l, "tx_counter")?,
                 rx_floor: u32_of(l, "rx_counter")?,
             }),
@@ -591,7 +624,14 @@ pub fn from_export(export: Export, info: &ExportInfo<'_>, out: &mut String) -> R
     if let Some(p) = info.tx_power_set {
         let _ = write!(out, ",\"tx_power\":{p}");
     }
-    *out += "},\"node\":{\"ieee\":\"";
+    // 0: the well-known key itself, which the NCP recognizes.
+    *out += ",\"provisioned_link_keys\":[";
+    let mut sep = "";
+    for d in devices.iter().filter(|d| d.link.is_some_and(|l| !matches!(l.origin, 0 | GENERATED | 4))) {
+        let _ = write!(out, "{sep}\"{}\"", be_hex(&d.ieee));
+        sep = ",";
+    }
+    *out += "]},\"node\":{\"ieee\":\"";
     *out += &coord;
     *out += "\",\"nwk\":\"0000\",\"type\":\"coordinator\"}";
     if let Some(BackupItem::TcLinkKey { key, tc_ieee, tx_counter, .. }) = &tclk {
@@ -1240,6 +1280,45 @@ mod tests {
             BackupDevice { ieee: router, nwk: Some(0x2B6E), is_child: false, child: None, link: Some(BackupLinkKey { origin: 3, ..link }) }
         );
         assert_eq!(devices[1].child, Some(BackupChild { capability: 0x80, timeout_exp: 8 }));
+    }
+
+    /// Issue #494: a key the trust center negotiated is restored as one, so
+    /// that a zigbee-rs NCP lets its device join again factory-new; any
+    /// other key, and every key of a file that does not say, stays bound.
+    #[test]
+    fn a_restored_link_key_keeps_its_standing() {
+        let mut items = ezsp_items();
+        items.retain(|i| !matches!(i, BackupItem::Device(_)));
+        // Global, install code, generated, host-provisioned, hashed.
+        for origin in 0..=4u8 {
+            let link = BackupLinkKey { key: [0x40 | origin; 16], key_seq: 0, attrs: 2, origin, tx_counter: 700, rx_floor: 60 };
+            items.push(BackupItem::Device(BackupDevice { ieee: [origin; 8], nwk: Some(0x1000), is_child: false, child: None, link: Some(link) }));
+        }
+        items.push(BackupItem::Device(BackupDevice { ieee: [9; 8], nwk: Some(0x1009), is_child: false, child: None, link: None }));
+        let (_, text) = export(&items, &ExportInfo { source: "zigbee-rs-hub 0.8.0".into(), ..ExportInfo::default() });
+        let origins = |v: &J| -> Vec<u8> {
+            let (_, back) = import(v).unwrap();
+            let links = back.iter().filter_map(|i| if let BackupItem::Device(d) = i { d.link } else { None });
+            links
+                .enumerate()
+                .map(|(i, l)| {
+                    assert_eq!((l.key, l.tx_counter, l.rx_floor), ([0x40 | i as u8; 16], 700, 60));
+                    l.origin
+                })
+                .collect()
+        };
+        let mut v: J = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["metadata"]["internal"]["zigbee_rs"]["provisioned_link_keys"], hub_devices::json!(["01".repeat(8), "03".repeat(8)]));
+        assert_eq!(origins(&v), [2, 3, 2, 3, 2]);
+        // The kept backup in the store says the same.
+        assert_eq!(unpack(&pack(&text)).as_deref(), Some(text.as_str()));
+        // Another tool's file with the hub's section: not its word.
+        v["metadata"]["source"] = "zigpy@1.0".into();
+        assert_eq!(origins(&v), [3; 5]);
+        // A backup of hub 0.7.7 and earlier.
+        v["metadata"]["source"] = "zigbee-rs-hub 0.7.7".into();
+        v["metadata"]["internal"]["zigbee_rs"].as_object_mut().unwrap().remove("provisioned_link_keys");
+        assert_eq!(origins(&v), [3; 5]);
     }
 
     #[test]

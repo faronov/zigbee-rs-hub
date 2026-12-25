@@ -50,12 +50,12 @@ kv_put gpb/00000001 262 B
 kv_put removed 9 B
 @ api: network/info, hub/info, hub/system, network/diagnostics
 @ backup: export
-kv_put bkp/last 1251 B
+kv_put bkp/last 1278 B
 @ reset: backup, leave, form, NCP device import
 kv_del removed
-kv_put bkp/last 1217 B
+kv_put bkp/last 1244 B
 kv_put bkp/replaced 16 B
-kv_put bkp/replaced/00124b0001020304 1217 B
+kv_put bkp/replaced/00124b0001020304 1244 B
 kv_put hub/owner 150 B
 kv_put hub/owner 151 B
 kv_put zrhp/net_confirmed 8 B

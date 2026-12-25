@@ -839,6 +839,21 @@ impl SimZnp {
         }
     }
 
+    /// The state of a device's hashed link key.
+    pub fn set_key_attributes(&mut self, ieee: [u8; 8], attributes: u8) {
+        for sub in 0..self.cfg.tclk_table {
+            let item = self.ex.get_mut(&(exnv::TCLK_TABLE, sub)).unwrap();
+            let e = TclkDevEntry::decode(item).unwrap();
+            if e.ieee == ieee {
+                let e = TclkDevEntry {
+                    key_attributes: attributes,
+                    ..e
+                };
+                *item = e.encode();
+            }
+        }
+    }
+
     /// Devices of the address manager.
     pub fn devices(&self) -> Vec<AddrMgrEntry> {
         (0..self.cfg.addr_mgr)

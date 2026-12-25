@@ -68,7 +68,8 @@
         "green_power_not_included": [
           "gp:00f40002"
         ],
-        "groups": []
+        "groups": [],
+        "provisioned_link_keys": []
       }
     },
     "source": "zigbee-rs-hub",

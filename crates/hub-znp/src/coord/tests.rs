@@ -1252,6 +1252,7 @@ fn backup_and_restore_onto_another_stick() {
     a.sim.ncp(|n| {
         n.add_device(child, 0x1A1A, true, Some(5));
         n.add_device(router, 0x2B2B, false, Some(9));
+        n.set_key_attributes(router, key_attr::PROVISIONAL);
     });
     let mut items = Items(Vec::new());
     a.admin.backup_export(true, &mut items).unwrap();
@@ -1284,6 +1285,16 @@ fn backup_and_restore_onto_another_stick() {
         security::hashed_key(&child, &seed, 5),
         "the hashed key"
     );
+    let origin = |ieee| {
+        devs.iter()
+            .find(|d| d.ieee == ieee)
+            .unwrap()
+            .link
+            .unwrap()
+            .origin
+    };
+    assert_eq!(origin(child), 4, "negotiated");
+    assert_eq!(origin(router), 3, "not verified: perhaps an install code's");
     // No keys without `keys`.
     let mut plain = Items(Vec::new());
     a.admin.backup_export(false, &mut plain).unwrap();
@@ -1407,31 +1418,33 @@ fn another_stacks_backup_keeps_its_keys_unhashed_where_no_seed_fits() {
     assert_eq!(report.link_keys_on_ncp, 2);
     r.sim.ncp(|n| {
         let seed: [u8; 16] = n.osal(nv::TCLK_SEED).unwrap()[..16].try_into().unwrap();
-        // One key gives the seed, the other goes to the unhashed table.
+        // No key gives the seed: hashed, it would count as negotiated.
         let hashed = [([1u8; 8], [0xAAu8; 16]), ([2u8; 8], [0xBB; 16])]
             .iter()
             .filter(|(i, k)| security::find_shift(i, k, &seed).is_some())
             .count();
-        assert_eq!(hashed, 1);
-        let unhashed = ApsKeyData::decode(n.ex_item(exnv::APS_KEY_DATA_TABLE, 0).unwrap()).unwrap();
-        assert!(unhashed.key == [0xAA; 16] || unhashed.key == [0xBB; 16]);
+        assert_eq!(hashed, 0);
+        for (slot, key) in [[0xAA; 16], [0xBB; 16]].into_iter().enumerate() {
+            let item = n.ex_item(exnv::APS_KEY_DATA_TABLE, slot as u16).unwrap();
+            assert_eq!(ApsKeyData::decode(item).unwrap().key, key);
+        }
         let table = decode_link_key_table(n.osal(nv::APS_LINK_KEY_TABLE).unwrap()).unwrap();
-        assert_eq!(table.len(), 1);
-        assert_eq!(table[0].auth_state, AUTHENTICATED_CBCK);
+        assert_eq!(table.len(), 2);
+        assert!(table.iter().all(|e| e.auth_state == AUTHENTICATED_CBCK));
     });
-    // The export reads both kinds back.
+    // The export reads them back, not as negotiated.
     let mut out = Items(Vec::new());
     r.admin.backup_export(true, &mut out).unwrap();
     let keys: Vec<_> = out
         .0
         .iter()
         .filter_map(|i| match i {
-            BackupItem::Device(d) => d.link.map(|l| (d.ieee, l.key)),
+            BackupItem::Device(d) => d.link.map(|l| (d.ieee, l.key, l.origin)),
             _ => None,
         })
         .collect();
-    assert!(keys.contains(&([1; 8], [0xAA; 16])));
-    assert!(keys.contains(&([2; 8], [0xBB; 16])));
+    assert!(keys.contains(&([1; 8], [0xAA; 16], 3)));
+    assert!(keys.contains(&([2; 8], [0xBB; 16], 3)));
     r.finish();
 }
 
