@@ -1702,6 +1702,32 @@ fn remotes_are_bound_so_that_their_presses_reach_the_hub() {
     }
 }
 
+/// `network/diagnostics` says `null` for what the radio does not tell: its
+/// uptime (only ZRHP does) and its free APS slots (Z-Stack).
+#[test]
+fn diagnostics_say_null_for_what_the_radio_does_not_tell() {
+    for &kind in ALL {
+        let rig = Rig::new(kind, true);
+        let (sid, rx) = session(&rig.app);
+        wait(&format!("{kind:?}: network up"), || rig.app.status().network_up);
+        let d = call(&rig.app, sid, &rx, 1, json!({"type": "network/diagnostics"}));
+        let ncp = ok(&d)["ncp"].as_object().unwrap();
+        let known = |k: &str| {
+            assert!(ncp.contains_key(k), "{kind:?}: {k} is missing");
+            ncp[k].is_u64()
+        };
+        let got = (known("uptime_s"), known("free_aps_slots"));
+        let want = match kind {
+            Kind::Zrhp => (true, true),
+            Kind::Ezsp => (false, true),
+            #[cfg(feature = "znp")]
+            Kind::Znp => (false, false),
+        };
+        assert_eq!(got, want, "{kind:?}: {ncp:?}");
+        rig.finish();
+    }
+}
+
 #[test]
 fn groups_and_permit_join() {
     for &kind in ALL {

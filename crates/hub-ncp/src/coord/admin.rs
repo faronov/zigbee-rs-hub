@@ -446,8 +446,8 @@ impl NetworkAdmin for ZrhpAdmin {
         Diagnostics {
             status: status.map(|s| NcpStatus {
                 network_state: s.network_state,
-                uptime_s: s.uptime_s,
-                free_aps_slots: s.free_aps_slots,
+                uptime_s: Some(s.uptime_s),
+                free_aps_slots: Some(s.free_aps_slots),
                 host_absent_queue: s.host_absent_queue,
                 dirty_writebacks: s.dirty_writebacks,
                 restore_in_progress: s.restore_in_progress != 0,

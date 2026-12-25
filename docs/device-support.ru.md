@@ -1483,7 +1483,7 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 вкладки Green Power веб-интерфейса.
 
 ### 14.6 Обслуживание сети и хаба (API 1.2)
-<!-- source: #146-network-and-hub-maintenance-api-12 sha256:cec9696e902a -->
+<!-- source: #146-network-and-hub-maintenance-api-12 sha256:a8a5298c17f3 -->
 
 Запросы к NCP выполняются как задания в двух очередях: **тяжёлые**
 (сканирования, карта, смена канала, бэкап, восстановление, сброс) и
@@ -1505,6 +1505,8 @@ API 1.12), `hub/reboot`, `hub/identify`, `hub/mode/set`, `hub/radio*`.
 Карта (`topology`) берёт не больше 16 связей и 16 маршрутов на известное
 устройство и ещё 256; пропущенные считаются в `notes`
 ([network-map.md](network-map.ru.md)).
+В `diagnostics` поля `uptime_s` и `free_aps_slots` — `null`, если радио их не
+сообщает: время работы знает только ZRHP, свободные слоты — ZRHP и EmberZNet.
 Подробные поля `hub/system` (память, хранилище, сбои) и правила
 подтверждений (`confirm`) — в английской версии.
 

@@ -466,8 +466,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Ok(ns) => {
                 d.status = Some(NcpStatus {
                     network_state: self.node_state_of(&ns),
-                    uptime_s: 0,
-                    free_aps_slots: 6u16.saturating_sub(u16::from(ns.apdu_use)),
+                    uptime_s: None,
+                    free_aps_slots: None,
                     host_absent_queue: 0,
                     dirty_writebacks: 0,
                     restore_in_progress: false,

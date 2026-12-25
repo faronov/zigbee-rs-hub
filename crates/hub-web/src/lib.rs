@@ -826,6 +826,35 @@ has(gfNote({method:"usb"},{}),"web flasher");
         assert!(node(&js, ""), "firmware note");
     }
 
+    /// The NCP diagnostics (`diag`, run in Node when it is installed): no
+    /// row for what the radio does not tell (`null`), a row for a real 0;
+    /// no age of a watchdog reset at an unknown time.
+    #[test]
+    fn the_diagnostics_show_no_unknown_uptime() {
+        let page = include_str!("../web/index.html");
+        let dur = page.lines().find(|l| l.starts_with("const dur=")).expect("dur");
+        let a = page.find("function diag(reset,b){").expect("diag()");
+        let diag = &page[a..a + page[a..].find("\n$(\"#dgb\")").expect("after diag()")];
+        let js = format!(
+            "{dur}\n{diag}\n{}",
+            r##"
+let rows,reply;const $=()=>({append(){}}),busy=(b,p)=>p,act=()=>Promise.resolve(reply);
+const el=(t,a,...c)=>t==="tr"?c:t==="table"?{append(r){rows[r[0]]=r[1]}}:c[0];
+const show=async(ncp,watchdog)=>{rows={};reply={ncp,watchdog,pta:{},counters:[],host_link:[],unsupported:[],errors:[]};diag();await new Promise(r=>setTimeout(r));return JSON.stringify([rows["NCP uptime"],rows["Free APS slots"]])};
+const eq=(a,b)=>{if(a!==b)throw Error(a+" != "+b)};
+(async()=>{
+ eq(await show({uptime_s:null,free_aps_slots:64}),'[null,"64"]');
+ eq(await show({uptime_s:null,free_aps_slots:null}),"[null,null]");
+ eq(await show({uptime_s:0,free_aps_slots:0}),JSON.stringify([dur(0),"0"]));
+ const reset=async s=>{await show({},{resets:2,last_reason:"not_ready",last_reset_s:s});return rows["NCP watchdog"]};
+ eq(await reset(null),"2 resets, last: not ready");
+ eq(await reset(7200),"2 resets, last: not ready (2.0 h ago)");
+})().catch(e=>{console.error(e.message);process.exit(1)});
+"##
+        );
+        assert!(node(&js, ""), "NCP diagnostics");
+    }
+
     /// The Hub card (`loadSys`, run in Node when it is installed) with what
     /// each radio's backend sends in `hub/system` `ncp`: resumes, restarts
     /// and the last error only from a ZRHP NCP. No row, on any platform,

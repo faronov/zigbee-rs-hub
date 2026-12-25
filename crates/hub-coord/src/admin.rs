@@ -162,10 +162,12 @@ pub struct DiagCounter {
 pub struct NcpStatus {
     /// Network state (0 none, 1 formed-down, 2 up).
     pub network_state: u8,
-    /// Uptime (s).
-    pub uptime_s: u32,
-    /// Free APS slots.
-    pub free_aps_slots: u16,
+    /// Uptime (s); only the ZRHP NCP reports it.
+    pub uptime_s: Option<u32>,
+    /// Free APS slots of the NCP: as it reports them (ZRHP), or its table's
+    /// size less the hub's own unicasts on it (EZSP). `None`: the NCP does
+    /// not say how many it has (Z-Stack, ZiGate).
+    pub free_aps_slots: Option<u16>,
     /// Host-absent queue depth.
     pub host_absent_queue: u16,
     /// Dirty writebacks.
