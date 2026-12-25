@@ -331,6 +331,11 @@ pub enum HubEvent {
     /// told, as a device's. One of 12 members took 8 KB as a tree, and a
     /// device that wakes up changes every group it is to join.
     GroupUpdated(u16),
+    /// The on/off entity of a group changed with a member: its state
+    /// message ([`GroupState::message`](zgroups::GroupState::message)) is
+    /// made when it is told. As a tree it takes 1.5 KB, and one report of a
+    /// lamp changes every group it is in.
+    GroupState(Box<zgroups::GroupState>),
     /// The ZDO bindings of this device changed (`bindings_updated`): as
     /// [`GroupUpdated`](Self::GroupUpdated).
     BindingsUpdated(String),

@@ -16,6 +16,7 @@ mod console;
 mod gp;
 #[cfg(feature = "green-power")]
 mod gp_bindings;
+mod group_events;
 mod groups;
 mod heap;
 mod ias;
@@ -96,6 +97,7 @@ pub fn states(events: &[HubEvent], uid: &str) -> Vec<J> {
         .iter()
         .filter_map(|e| match e {
             HubEvent::EntityState(s) if s["uid"] == uid => Some(s.clone()),
+            HubEvent::GroupState(g) if g.uid() == uid => Some(g.message()),
             _ => None,
         })
         .collect()

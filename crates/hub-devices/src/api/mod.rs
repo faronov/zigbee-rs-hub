@@ -751,9 +751,18 @@ impl ApiServer {
                 list.push_back(id.to_string());
             }
         }
+        let group;
         match ev {
-            HubEvent::EntityState(s) => {
-                let Some(uid) = s.get("uid").and_then(J::as_str) else {
+            HubEvent::EntityState(_) | HubEvent::GroupState(_) => {
+                let uid = match ev {
+                    HubEvent::EntityState(s) => s.get("uid").and_then(J::as_str),
+                    HubEvent::GroupState(g) => {
+                        group = g.uid();
+                        Some(group.as_str())
+                    }
+                    _ => None,
+                };
+                let Some(uid) = uid else {
                     return false;
                 };
                 for o in held
@@ -1543,7 +1552,7 @@ impl ApiServer {
     ) {
         {
             let topic = match &ev {
-                HubEvent::EntityState(_) => Some("entities"),
+                HubEvent::EntityState(_) | HubEvent::GroupState(_) => Some("entities"),
                 HubEvent::DeviceUpdated(_) => Some("devices"),
                 HubEvent::GroupUpdated(_) | HubEvent::BindingsUpdated(_) => Some("groups"),
                 HubEvent::GpBinding(_) => Some("gp"),
@@ -1598,14 +1607,8 @@ impl ApiServer {
                 HubEvent::EntityRemoved(uid) => {
                     ("entities", json!({"topic": "entity_removed", "uid": uid}))
                 }
-                HubEvent::EntityState(mut s) => {
-                    if let Some(o) = s.as_object_mut() {
-                        o.remove("pushed");
-                        o.remove("seen");
-                    }
-                    s["topic"] = "entity_state".into();
-                    ("entities", s)
-                }
+                HubEvent::EntityState(s) => ("entities", state_body(s)),
+                HubEvent::GroupState(g) => ("entities", state_body(g.message())),
                 HubEvent::EntityReporting(mut b) => {
                     b["topic"] = "entity_reporting".into();
                     ("entities", b)
@@ -1762,6 +1765,16 @@ impl To {
             To::One(x) => x == sid,
         }
     }
+}
+
+/// The body of an `entity_state` event.
+fn state_body(mut s: J) -> J {
+    if let Some(o) = s.as_object_mut() {
+        o.remove("pushed");
+        o.remove("seen");
+    }
+    s["topic"] = "entity_state".into();
+    s
 }
 
 /// Where [`ApiServer::pump_to`]'s frames go.
