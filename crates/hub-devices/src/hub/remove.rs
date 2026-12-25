@@ -12,7 +12,8 @@
 //! cannot be delivered, the device stays with `removal: "remove_failed"`
 //! and the reason, until it is removed with `force` (forgotten at once,
 //! the leave and the coordinator's removal sent without waiting), asked
-//! again, the removal is cancelled, or it leaves after all. The outcome is
+//! again, the removal is cancelled (also by pairing the device again), or
+//! it leaves after all. The outcome is
 //! the event `device_removal` (topic `devices`). The API answer waits for
 //! it only while the leave request is on its way, at most
 //! [`REMOVE_WAIT_MS`] (clients time out); then, and at once for a sleeping
@@ -285,7 +286,7 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// Ends the removal of `id` (`devices/remove` with `cancel`): whether
     /// there was one.
-    fn cancel_removal(&mut self, id: &str) -> bool {
+    pub(super) fn cancel_removal(&mut self, id: &str) -> bool {
         let Some(r) = self.removals.remove(id) else {
             return false;
         };

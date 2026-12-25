@@ -506,6 +506,48 @@ fn a_waiting_removal_of_a_sleepy_device_can_be_forced() {
     assert_eq!(sent_now(&mut api, &mut hub), (vec![], vec![]));
 }
 
+/// A sleepy device is reset and paired again while its removal still waits
+/// for it to wake up: the pairing ends the removal, the leave request that
+/// waited does not go to the device paired again. A rejoin is no pairing:
+/// the removal stays.
+#[test]
+fn a_new_pairing_ends_a_waiting_removal() {
+    for kind in [JoinKind::Association, JoinKind::SecuredRejoin] {
+        let paired = kind == JoinKind::Association;
+        let (mut hub, mut sim, mut api, s) = setup();
+        let t = T0 + 120_000;
+        let r = send(
+            &mut api,
+            &mut hub,
+            s,
+            json!({"id": 13, "type": "devices/remove", "device": IDR, "wait": false}),
+            t,
+        );
+        assert_eq!(r[0]["result"]["status"], "removing", "{r:?}");
+        sent_now(&mut api, &mut hub);
+        sim.run(&mut hub, t);
+        assert!(leaves(&sim).is_empty(), "queued while it sleeps");
+
+        hub.on_join(REMOTE, REMOTE_NWK, kind, t + 60_000);
+        sim.run(&mut hub, t + 60_000);
+        assert_eq!(leaves(&sim).is_empty(), paired, "{kind:?}");
+        assert_eq!(hub.device(IDR).is_some(), paired, "{kind:?}");
+        let status = if paired { "cancelled" } else { "removed" };
+        let (_, ev) = sent_now(&mut api, &mut hub);
+        assert!(
+            ev.contains(&json!({"topic": "device_removal", "device": IDR, "status": status})),
+            "{ev:?}"
+        );
+        if paired {
+            assert!(record(&hub, IDR).get("removal").is_none_or(J::is_null));
+            hub.tick(t + 7_200_000);
+            sim.run(&mut hub, t + 7_200_000);
+            assert!(leaves(&sim).is_empty());
+            assert!(!purged(&sim, REMOTE));
+        }
+    }
+}
+
 /// Forgotten with an Add Group waiting for it to wake up, by its own leave
 /// or by `devices/remove`, a device is in no group and has nothing in
 /// flight: made again, the same request reaches it. A group being deleted

@@ -194,7 +194,8 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// with the device's rejoin count), then [`Hub::on_device_joined`]; a
     /// new device's interview waits for its authorization
     /// ([`crate::hub::HubConfig::authorize_wait_ms`]) unless it rejoined
-    /// secured (it holds the network key).
+    /// secured (it holds the network key). A new pairing ends a removal that
+    /// still waits for the device: its leave request is not for this one.
     pub fn on_join(&mut self, ieee: u64, nwk: u16, kind: JoinKind, now: Millis) {
         let id = zigbee_id(ieee);
         let rejoin = matches!(kind, JoinKind::SecuredRejoin | JoinKind::TcRejoin);
@@ -219,6 +220,9 @@ impl<T: ZigbeeTransport> Hub<T> {
             reason: "",
             rejoin: None,
         });
+        if matches!(kind, JoinKind::Association | JoinKind::Direct) {
+            self.cancel_removal(&id);
+        }
         let wait = self
             .cfg
             .authorize_wait_ms
