@@ -2457,7 +2457,11 @@ fn admin_scans_tables_channel_change_zdo_and_diagnostics() {
             .iter()
             .any(|c| c.name == Some("nwk_frame_counter"))
     );
-    assert_eq!(d.status.unwrap().network_state, 2);
+    let s = d.status.unwrap();
+    assert_eq!(s.network_state, 2);
+    // EZSP has no uptime; the slots are the NCP's own table's.
+    let slots = rig.coord().status().caps.unwrap().max_in_flight;
+    assert_eq!((s.uptime_s, s.free_aps_slots), (None, Some(slots)));
     assert!(d.errors.is_empty(), "{:?}", d.errors);
     assert!(rig.commands().contains(&id::READ_AND_CLEAR_COUNTERS));
     rig.finish();

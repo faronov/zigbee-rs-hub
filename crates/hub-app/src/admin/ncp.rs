@@ -197,8 +197,15 @@ fn diagnostics(d: &Diagnostics, radio: Option<(J, Option<String>)>, id: u64) -> 
     w.obj().key("ncp");
     match &d.status {
         Some(s) => {
-            w.obj().key("network_state").num(s.network_state).key("uptime_s").num(s.uptime_s);
-            w.key("free_aps_slots").num(s.free_aps_slots).key("host_absent_queue").num(s.host_absent_queue);
+            w.obj().key("network_state").num(s.network_state);
+            for (k, v) in [("uptime_s", s.uptime_s), ("free_aps_slots", s.free_aps_slots.map(u32::from))] {
+                w.key(k);
+                match v {
+                    Some(v) => w.num(v),
+                    None => w.null(),
+                };
+            }
+            w.key("host_absent_queue").num(s.host_absent_queue);
             w.key("dirty_writebacks").num(s.dirty_writebacks).key("restore_in_progress").num(s.restore_in_progress);
             for (on, k) in [
                 (s.key_export_locked, "key_export_locked"),

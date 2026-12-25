@@ -1169,6 +1169,9 @@ fn admin_scan_channel_power_tables_and_zdo() {
     answer.join().unwrap();
     assert_eq!(rsp, [0x00, 0x05, 0x50, 1, 2, 3]);
     let d = r.admin.diagnostics(0, false);
+    // Z-Stack tells neither.
+    let s = d.status.unwrap();
+    assert_eq!((s.uptime_s, s.free_aps_slots), (None, None));
     assert!(d.errors.is_empty(), "{:?}", d.errors);
     assert!(
         d.counters

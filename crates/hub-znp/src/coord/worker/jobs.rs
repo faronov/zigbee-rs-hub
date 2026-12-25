@@ -954,15 +954,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.link_error(&e);
             }
         }
-        let used = self.slots_used();
         d.status = Some(NcpStatus {
             network_state: match self.net {
                 NetState::None => 0,
                 NetState::FormedDown => 1,
                 NetState::Up => 2,
             },
-            uptime_s: 0,
-            free_aps_slots: self.max_in_flight().saturating_sub(used) as u16,
+            uptime_s: None,
+            free_aps_slots: None,
             host_absent_queue: 0,
             dirty_writebacks: 0,
             restore_in_progress: false,

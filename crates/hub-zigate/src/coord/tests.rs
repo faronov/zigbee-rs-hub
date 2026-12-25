@@ -671,6 +671,12 @@ fn a_formation_without_its_report_is_seen_in_the_network_state() {
         l.contains(&CoordEvent::NetworkState(NetChange::Up))
     });
     assert_eq!(rig.coord().status().network_state, NetState::Up);
+    // The firmware tells neither its uptime nor its APDU pool's size.
+    let s = rig.admin.diagnostics(0, false).status.unwrap();
+    assert_eq!(
+        (s.network_state, s.uptime_s, s.free_aps_slots),
+        (2, None, None)
+    );
     rig.finish();
 }
 
