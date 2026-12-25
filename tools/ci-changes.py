@@ -158,7 +158,7 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     (("firmware/components/wifi_timer_guard/**", "tools/check-wifi-timer-guard.py"), frozenset(IMAGES)),
     # The ESP32's IRAM as a second heap and its scan: the images that have it.
     (("firmware/components/iram_heap/**", "firmware/gateway/sdkconfig.iram-heap", "tools/check-iram-heap.py", "tools/check-iram-heap-image.sh",
-      "tools/iram-heap-c.txt"), frozenset({"gw03", "gw90", "lite"})),
+      "tools/iram-heap-c.txt"), frozenset({"gw03", "gw90", "lite", "slzb06"})),
     # The CH390 driver: zrh-mp10's, and a dependency of every S3 updater (firmware/safeboot's S3 builds: the
     # Thread BR board's, the ZBBridge-PR2's, the S3-MG21's, the Dongle-MP10's).
     (("firmware/ch390/**", "firmware/components/**"), frozenset({"tbr", "pr2", "s3mg21", "mp10"})),

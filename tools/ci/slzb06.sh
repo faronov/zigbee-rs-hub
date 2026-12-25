@@ -4,15 +4,15 @@
 . "$(dirname "$0")/lib.sh"
 
 step_build() {
-  cd firmware/slzb06
-  ../../tools/ci-retry-download.sh cargo build --release
-  ../../tools/save-sdkconfig.sh target zrh-slzb06 zrh-slzb06
+  (cd firmware/slzb06 && ../../tools/ci-retry-download.sh cargo build --release && ../../tools/save-sdkconfig.sh target zrh-slzb06 zrh-slzb06)
+  ESP_TOOLCHAIN="$ESP_TOOLCHAIN" tools/check-iram-heap-image.sh slzb06
 }
 
 step_no_psram() {
   cfg="$(ls -t target/xtensa-esp32-espidf/release/build/esp-idf-sys-*/out/sdkconfig | head -1)"
   if grep -qx 'CONFIG_SPIRAM=y' "$cfg"; then echo "PSRAM support in the no-PSRAM image"; exit 1; fi
-  if grep -q 'target-feature=-s32c1i' firmware/slzb06/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
+  # One core, no RTC memory among the DRAM (docs/iram-heap.md).
+  python3 -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("r","tools/release-images.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.check_iram_heap_sdkconfig(set(open(sys.argv[1]).read().splitlines()))' "$cfg"
   # No built-in examples (hub-app examples): never loaded without PSRAM.
   if (cd firmware/slzb06 && cargo tree -e features -i hub-app) | grep -q 'hub-app feature "examples"'; then echo "examples in firmware/slzb06"; exit 1; fi
 }

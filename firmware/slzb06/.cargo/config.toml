@@ -3,15 +3,15 @@ target = "xtensa-esp32-espidf"
 
 [target.xtensa-esp32-espidf]
 linker = "ldproxy"
-# No `-s32c1i` (unlike firmware/donglem): without PSRAM every atomic is in
-# internal RAM, where the S32C1I compare-and-set is atomic between the
-# cores, and ESP-IDF built without PSRAM has no `__atomic_*` functions for
-# Rust to call instead (firmware/espapp/src/alloc.rs).
+# `-s32c1i,-fp`: part of the Rust heap is in IRAM (docs/iram-heap.md), where
+# S32C1I and the FPU's loads and stores corrupt data without a trace.
+# Atomics call firmware/components/iram_heap's functions, f32 arithmetic
+# libgcc's. alloc.rs refuses to compile without the flags; CI scans the ELF.
 # Legacy symbol mangling (`-Csymbol-mangling-version=legacy`, unstable:
 # `-Zunstable-options`): the Xtensa toolchain is a nightly build, whose
 # default is v0 mangling; the stack checks (tools/stack-check.py, stack-edges.txt)
 # and the size reports name functions as legacy demangling shows them.
-rustflags = ["--cfg", "espidf_time64", "-Zunstable-options", "-Csymbol-mangling-version=legacy"]
+rustflags = ["--cfg", "espidf_time64", "-C", "target-feature=-s32c1i,-fp", "-Cjump-tables=no", "-Zunstable-options", "-Csymbol-mangling-version=legacy"]
 
 [unstable]
 build-std = ["std", "panic_abort"]
