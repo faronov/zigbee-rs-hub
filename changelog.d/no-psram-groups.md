@@ -9,10 +9,10 @@
 ### Changes
 
 - Hubs without PSRAM: groups, scenes and bindings have a memory limit of
-  their own (8 KB, 5 KB on `zrh-lite`, `limits.groups_bytes` in
-  `hub/system`): six rooms of four lamps, a group of all 24, two scenes in
-  each and four remotes bound to rooms take about 7 KB. A new group, member,
-  scene or binding over it is refused with a message that says how many more
-  members fit. What is stored already is always loaded. A restore or an
-  import leaves out whole groups that have no room and names them
-  (`groups_left_out`).
+  their own (5 KB, 8 KB on `zrh-gw03`, `limits.groups_bytes` in
+  `hub/system`): six rooms of four lamps and a group of all 24 take just
+  under 5 KB, with two scenes in each and four remotes bound to rooms about
+  7 KB. A new group, member, scene or binding over it is refused with a
+  message that says how many more members fit. What is stored already is
+  always loaded. A restore or an import leaves out whole groups that have no
+  room and names them (`groups_left_out`).

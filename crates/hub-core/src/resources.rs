@@ -233,13 +233,12 @@ impl Resources {
         health_hours: 6,
         max_devices: Some(NO_PSRAM_MAX_DEVICES),
         group_requests: Some(8),
-        // Six rooms of four lamps, a group of all, two scenes in each and
-        // four remotes take 6.5 KB. Measured on the classic ESP32 on Wi-Fi
-        // with 24 devices and 11.6 KB of a test bridge (as if there were
-        // 31): with all of it used 31 KB are free, and two clients that
-        // ask for every list without a pause leave 8 to 11 KB of them at
-        // the least; one such run of five ran out.
-        groups_bytes: Some(8 * 1024),
+        // Six rooms of four lamps and a group of all take just under 5 KB.
+        // Measured on the classic ESP32 without the IRAM heap, on Wi-Fi with
+        // 11.6 KB of a test bridge, two clients asking for every list
+        // without a pause: with 8 KiB of them 24 devices (as if 31) ran out
+        // of memory in 2 of 3 runs, with 5 KiB in none of 6.
+        groups_bytes: Some(5 * 1024),
         diag_frames: 8,
         // Every device's 8 frames up to about 15 devices (frames of
         // ~26 B), fewer each beyond.
@@ -303,10 +302,6 @@ impl Resources {
         // network's).
         passive_paths: LITE_MAX_DEVICES + 8,
         health_devices: LITE_MAX_DEVICES + 8,
-        // The ZRHP host core leaves less than the other images: at 25
-        // devices, with the no-PSRAM profile's 8 KiB of them, two clients
-        // that ask for every list without a pause used up the rest.
-        groups_bytes: Some(5 * 1024),
         // Half the no-PSRAM profile's 6 h: 0.10 KB a device instead of
         // 0.15 (the weak-link reasons are judged over these hours).
         health_hours: 3,
@@ -344,7 +339,6 @@ impl Resources {
         max_devices: Some(LITE_ZNP_MAX_DEVICES),
         passive_paths: LITE_ZNP_MAX_DEVICES + 8,
         health_devices: LITE_ZNP_MAX_DEVICES + 8,
-        groups_bytes: Self::NO_PSRAM.groups_bytes,
         ..Self::LITE
     };
 
@@ -358,7 +352,10 @@ impl Resources {
         max_devices: Some(LITE_EZSP_MAX_DEVICES),
         passive_paths: LITE_EZSP_MAX_DEVICES + 8,
         health_devices: LITE_EZSP_MAX_DEVICES + 8,
-        groups_bytes: Self::NO_PSRAM.groups_bytes,
+        // Two scenes in each of those groups and four remotes more: its
+        // IRAM heap takes the groups and most of the devices
+        // (docs/iram-heap.md).
+        groups_bytes: Some(8 * 1024),
         ..Self::LITE
     };
 
@@ -628,20 +625,19 @@ mod tests {
         // The SLZB-06's full Wi-Fi stays Ethernet-only; the lite station is
         // the measured fallback.
         assert_eq!((base.wifi_fallback_min_free, lite.wifi_fallback_min_free), (None, Some(68 * 1024)));
-        // The ZNP image: only the device limit, the tables that follow it
-        // and the room for groups differ.
+        // The ZNP image: only the device limit and the tables that follow
+        // it differ.
         let znp = Resources::LITE_ZNP;
         let same = Resources {
             max_devices: lite.max_devices,
             passive_paths: lite.passive_paths,
             health_devices: lite.health_devices,
-            groups_bytes: lite.groups_bytes,
             ..znp
         };
         assert_eq!(same, lite);
-        assert!(znp.groups_bytes > lite.groups_bytes);
         assert!(znp.max_devices > lite.max_devices);
-        // The EZSP image: the same, with its own device limit.
+        // The EZSP image: the same, with its own device limit and room for
+        // groups.
         let ezsp = Resources::LITE_EZSP;
         let same = Resources {
             max_devices: lite.max_devices,

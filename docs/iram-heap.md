@@ -58,7 +58,11 @@ loads of these runs were refused:
 **The price** is one core and slower answers: with that radio 1.05 to 1.2
 times as long (16 devices: `hub/system` 60 → 69 ms, `devices/list` 212 →
 225 ms, `entities/list` 0.91 → 1.07 s); without a radio, on 0.7.4, it was
-1.2 to 1.4 times. The image does not grow.
+1.2 to 1.4 times. Under full load it is more: two clients that asked for
+every list (devices, entities, groups, bindings) without a pause got 50 to
+60 replies in 30 s, without the IRAM heap 80 to 90 (`zrh-gw03`'s image on
+the development board, a simulated radio, 24 devices, 6 runs each). The
+image does not grow.
 
 **`zrh-lite`** on the development board (Wi-Fi, two clients and page loads,
 a simulated ZRHP radio whose devices report twice a second, 83 seconds,

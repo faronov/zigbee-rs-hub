@@ -33,7 +33,7 @@ PSRAM that finds none still does not start the application.
 | Network map kept for every client | ≤ 96 KiB | none | the requester gets its map; `network/topology` with `refresh: false` answers `null` |
 | Passive network map (`passive_paths`) | 256 devices | 32 devices (the device limit and 8; the lite edition 33, ZNP and EZSP 41) | 40 B each, RAM only ([network-map.md](network-map.md)) |
 | Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 32 devices (as the map), 6 h (the lite edition: 3 h) | 440 / 152 B each (lite: 104 B), RAM only ([network-health.md](network-health.md)) |
-| Groups, scenes and bindings (`groups_bytes`) | no limit | 8 KiB in all (`zrh-lite`: 5 KiB) | about 52 B a group member, 350 B a group, 0.1 KB a scene, 16 B a binding ([below](#groups-scenes-and-bindings)) |
+| Groups, scenes and bindings (`groups_bytes`) | no limit | 5 KiB in all (`zrh-gw03`: 8 KiB) | about 52 B a group member, 350 B a group, 0.1 KB a scene, 16 B a binding ([below](#groups-scenes-and-bindings)) |
 | Group, scene and binding requests at a time (`group_requests`) | no limit | 8 | a request out takes ~250 B until it is answered |
 | HTTP sockets | 7, LRU purge | 3, no purge | one browser, one integration, one short request |
 | WebSocket queue per client / all | 128 / 384 KiB | 16 / 32 KiB | with less than 20 KiB of internal RAM free (`ws_min_free`) a client that is behind is closed before its budget is full; with less than 32 KiB (`load_min_free`) clients are not told more of an import or adoption, nothing is queued behind what a client has not taken, a snapshot waits (up to 8 s), and a device with new attributes is not resolved again; with less than 12 KiB, or no block for two of them, the next piece of a snapshot or list waits, and a client that has waited 8 s for one is closed; snapshots are sent to one client at a time |
@@ -74,11 +74,11 @@ are bounded by the device limit only.
 ### Groups, scenes and bindings
 
 A hub without PSRAM keeps groups with their members, scenes and bindings
-in 8 KiB of its memory, `zrh-lite` in 5 KiB (`hub/system`
-`limits.groups_bytes`). What is counted is what their heap takes on the
-ESP32: six rooms of four lamps, a group of all 24, two scenes in each and
-four remotes bound to rooms take about 7 KB; without scenes and remotes
-just under 5 KB. A new group, member, scene or binding over that is
+in 5 KiB of its memory, `zrh-gw03` with its IRAM heap in 8 KiB
+(`hub/system` `limits.groups_bytes`). What is counted is what their heap
+takes on the ESP32: six rooms of four lamps and a group of all 24 take
+just under 5 KB, with two scenes in each and four remotes bound to rooms
+about 7 KB. A new group, member, scene or binding over the limit is
 refused with `no_space`; the message says what is used and how many more
 members fit. What is stored already is always loaded, also over the limit.
 A backup's or an import's groups may take as much as the hub held before,
