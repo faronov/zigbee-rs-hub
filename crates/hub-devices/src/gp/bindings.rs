@@ -1457,7 +1457,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 payload: frame.encode(),
                 options: TxOptions {
                     ack: !group,
-                    heard: Some(self.gp.heard.unwrap_or_else(Heard::now)),
+                    heard: Some(self.gp.heard.unwrap_or(Heard::now(0))),
                     ..TxOptions::default()
                 },
             };

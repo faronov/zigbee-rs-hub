@@ -331,7 +331,7 @@ impl ZrhpCoordinator {
     pub fn start(hub: Hub, cfg: BackendConfig, events: Arc<EventQueue>) -> Self {
         let shared = Arc::new(Shared::default());
         let sub = shared.clone();
-        hub.subscribe_into(Box::new(move |m| sub.inbox.send(PumpMsg::Ncp(m.clone(), Heard::now()))));
+        hub.subscribe_into(Box::new(move |m, heard| sub.inbox.send(PumpMsg::Ncp(m.clone(), heard))));
         let pump = Pump {
             hub: hub.clone(),
             events: events.clone(),
@@ -339,7 +339,7 @@ impl ZrhpCoordinator {
             endpoints: cfg.endpoints.into_iter().map(endpoint_record).collect(),
             endpoint_retry: None,
             up: None,
-            up_at: None,
+            up_link: None,
             inflight: Vec::new(),
             held: Vec::new(),
             aps_slots: None,
@@ -602,8 +602,8 @@ pub(crate) struct Pump {
     endpoint_retry: Option<Instant>,
     /// Epoch of the session announced up.
     up: Option<u32>,
-    /// The link session it is (its generation), and since when.
-    up_at: Option<(u32, Heard)>,
+    /// The link session it is (its generation).
+    up_link: Option<u32>,
     inflight: Vec<Inflight>,
     /// APS requests waiting, in order, for a slot of the NCP.
     held: Vec<(RequestId, Cmd)>,
@@ -856,7 +856,7 @@ impl Pump {
         let session = current.filter(|_| c.state() == SessionState::Ready);
         let epoch = session.as_ref().map(|s| s.link.peer_cookie);
         if self.up.is_some() && self.up != epoch {
-            (self.up, self.up_at) = (None, None);
+            (self.up, self.up_link) = (None, None);
             if !self.emit(CoordEvent::Session(Box::new(SessionEvent::Down))) {
                 return false;
             }
@@ -866,16 +866,14 @@ impl Pump {
         };
         if self.up.is_some() {
             // The link was lost and is back before the pump saw it.
-            if self.up_at.is_none_or(|(l, _)| l != link) {
-                self.up_at = Some((link, Heard::now()));
-            }
+            self.up_link = Some(link);
             return true;
         }
         if !self.register() {
             return true;
         }
         self.up = Some(epoch);
-        self.up_at = Some((link, Heard::now()));
+        self.up_link = Some(link);
         let (info, caps) = self.shared.facts.of(&s);
         self.emit(CoordEvent::Session(Box::new(SessionEvent::Up {
             epoch,
@@ -1145,8 +1143,7 @@ impl Pump {
     /// The session a press received at `heard` may go out in: the present
     /// one, if the press came in it and is not old.
     fn press_session(&self, heard: Heard) -> Option<u32> {
-        let (session, since) = self.up_at?;
-        (heard.since(since) && heard.age() <= PRESS_MAX_AGE).then_some(session)
+        self.up_link.filter(|s| *s == heard.session() && heard.age() <= PRESS_MAX_AGE)
     }
 
     fn command(&mut self, id: RequestId, cmd: Cmd) -> bool {
@@ -1608,7 +1605,7 @@ mod tests {
         hub.form(FormRequest::default()).unwrap();
         // The lifecycle passes the indication on late, after the driver
         // has completed the request with the confirm that followed it.
-        hub.subscribe_into(Box::new(|m| {
+        hub.subscribe_into(Box::new(|m, _| {
             if m.msg_id == ids::EVT_APS_DATA_INDICATION {
                 thread::sleep(Duration::from_millis(300));
             }
@@ -2315,36 +2312,42 @@ mod tests {
             Request::Aps(r)
         };
         let (hub, sim, mut coord, q) = rig();
-        let before = Heard::now().earlier(Duration::from_millis(1));
         events_until(&q, |e| up(e).is_some());
-        let now = || Some(Heard::now());
+        let now = || Some(Heard::now(hub.client().generation()));
         let ends = |id| {
             let evs = events_until(&q, |e| done(e, id));
             outcomes(&evs).into_iter().find(|(i, _)| *i == id).unwrap().1
         };
         let id = coord.submit(press(now()), None).unwrap();
         assert_eq!(ends(id), Terminal::Delivered);
+        // However long the session lasts (the clock wraps after 49 days).
+        for _ in 0..3 {
+            Heard::advance_clock(Duration::from_secs(20 * 86_400));
+            let id = coord.submit(press(now()), None).unwrap();
+            assert_eq!(ends(id), Terminal::Delivered);
+        }
 
         // Of an earlier session, or too old.
+        let before = Heard::now(hub.client().generation() - 1);
         let id = coord.submit(press(Some(before)), None).unwrap();
         assert!(matches!(ends(id), Terminal::Refused(_)));
         let heard = now();
         thread::sleep(PRESS_MAX_AGE + Duration::from_millis(50));
         let id = coord.submit(press(heard), None).unwrap();
         assert!(matches!(ends(id), Terminal::Refused(_)));
-        assert_eq!(sent(&sim, ids::APS_DATA_REQUEST), 1);
+        assert_eq!(sent(&sim, ids::APS_DATA_REQUEST), 4);
 
         // The NCP is busy: not again.
         sim.with(|s| s.busy = 1);
         let id = coord.submit(press(now()), None).unwrap();
         assert!(matches!(ends(id), Terminal::Refused(_)));
-        assert_eq!(sent(&sim, ids::APS_DATA_REQUEST), 2);
+        assert_eq!(sent(&sim, ids::APS_DATA_REQUEST), 5);
 
         // On the wire when the link is lost, or asked for while it is: not
         // in the next session.
         sim.with(|s| s.stall = Some(ids::APS_DATA_REQUEST));
         let id = coord.submit(press(now()), None).unwrap();
-        while sent(&sim, ids::APS_DATA_REQUEST) < 3 {
+        while sent(&sim, ids::APS_DATA_REQUEST) < 6 {
             thread::sleep(Duration::from_millis(5));
         }
         sim.with(|s| s.stall = Some(ids::SYS_NEGOTIATE));
@@ -2357,7 +2360,7 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!(matches!(outcomes(&evs)[0].1, Terminal::Unknown(_)), "{evs:?}");
-        assert_eq!(sent(&sim, ids::APS_DATA_REQUEST), 3);
+        assert_eq!(sent(&sim, ids::APS_DATA_REQUEST), 6);
         drop(coord);
         hub.shutdown();
         sim.stop();

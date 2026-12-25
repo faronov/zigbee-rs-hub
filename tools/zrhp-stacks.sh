@@ -34,7 +34,7 @@
 #   2.0 KB with its error path).
 # - the pump's inbox (`hub_ncp::coord::pump::Inbox`), reached through
 #   trait objects and added as calls: its `send` from the lifecycle's
-#   event subscribers (`Hub::on_driver_event`), its `ring` (a wake of the
+#   event subscribers (`Hub::event`), its `ring` (a wake of the
 #   lifecycle: a channel send) from a control request's bell
 #   (`hub_ncp::driver::Reply::send`, on the driver's thread) and from the
 #   application queue's room bell (`hub_coord::queue::EventQueue::room_freed`,
@@ -74,7 +74,7 @@ zrhp_stack_args() {
     --edge "hub_ncp::driver::Driver<T>::apply_line=as hub_ncp::transport::PortTx>::"
     --edge "hub_ncp::driver::Driver<T>::read_port=as hub_ncp::transport::PortRx>::read"
     --edge "hub_ncp::driver::Reply::send=hub_ncp::coord::pump::Inbox::ring"
-    --edge "hub_ncp::lifecycle::Hub::on_driver_event=hub_ncp::coord::pump::Inbox::send"
+    --edge "hub_ncp::lifecycle::Hub::event=hub_ncp::coord::pump::Inbox::send"
     --edge "hub_coord::queue::EventQueue::room_freed=hub_ncp::coord::pump::Inbox::ring"
   )
   if grep -q ' zrh_gateway::uart::count_events$' <<<"$syms"; then

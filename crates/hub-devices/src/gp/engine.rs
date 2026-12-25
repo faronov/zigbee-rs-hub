@@ -18,6 +18,9 @@ use crate::model::{Binding, DeviceField, TriggerSource};
 use crate::transport::{Request, ZigbeeTransport};
 use crate::zcl::PROFILE_GP;
 
+/// Its table is full, or the hub.
+const SINK_DROP_TABLE_FULL: u8 = 11;
+
 /// `SinkDrop` reasons of `EVT_GP_COMMISSIONING_FAILED` (ZRHP 7.11).
 pub fn sink_drop_reason(r: u8) -> &'static str {
     match r {
@@ -268,7 +271,11 @@ impl<T: ZigbeeTransport> Hub<T> {
                 record,
             } => {
                 self.gp.pending.retain(|p| p.gpd != gpd_id);
-                self.gp_commissioned(gpd_id, device_id, flags, record, now);
+                if self.full() && !self.devices.contains_key(&gpd_id.device_id()) {
+                    self.gp_no_room(gpd_id, now);
+                } else {
+                    self.gp_commissioned(gpd_id, device_id, flags, record, now);
+                }
                 if self.gp.window.open && self.gp.window.exit_on_first_pairing {
                     // The sink leaves on the first pairing (an NCP need not
                     // report it).
@@ -277,18 +284,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             }
             GpEvent::CommissioningFailed { gpd_id, reason } => {
                 self.gp.pending.retain(|p| p.gpd != gpd_id);
-                if self.gp.failed.len() >= MAX_FAILED {
-                    self.gp.failed.pop_front();
-                }
-                self.gp.failed.push_back(GpFailure {
-                    gpd: gpd_id,
-                    reason,
-                    at: now,
-                });
-                self.emit(HubEvent::Gp {
-                    kind: "gp/failed".into(),
-                    body: json!({"gpd": gpd_id.device_id(), "reason": sink_drop_reason(reason), "reason_code": reason, "time": ts(now)}),
-                });
+                self.gp_failed(gpd_id, reason, now);
             }
             GpEvent::Decommissioned { gpd_id } => {
                 let id = gpd_id.device_id();
@@ -322,6 +318,30 @@ impl<T: ZigbeeTransport> Hub<T> {
             // The hub asks no target for it.
             GpEvent::RemoteTranslationTable { .. } => {}
         }
+    }
+
+    /// The sink paired a new device that the hub has no room for: it is
+    /// taken off the sink again, and said to have failed.
+    fn gp_no_room(&mut self, gpd_id: GpdId, now: Millis) {
+        self.full_refused += 1;
+        let req = GpRequest::SinkRemove { gpd_id, flags: 1 };
+        self.control(Request::Gp(req), Then::Nothing, None, now);
+        self.gp_failed(gpd_id, SINK_DROP_TABLE_FULL, now);
+    }
+
+    fn gp_failed(&mut self, gpd_id: GpdId, reason: u8, now: Millis) {
+        if self.gp.failed.len() >= MAX_FAILED {
+            self.gp.failed.pop_front();
+        }
+        self.gp.failed.push_back(GpFailure {
+            gpd: gpd_id,
+            reason,
+            at: now,
+        });
+        self.emit(HubEvent::Gp {
+            kind: "gp/failed".into(),
+            body: json!({"gpd": gpd_id.device_id(), "reason": sink_drop_reason(reason), "reason_code": reason, "time": ts(now)}),
+        });
     }
 
     fn gp_commissioned(
@@ -488,6 +508,10 @@ impl<T: ZigbeeTransport> Hub<T> {
                 groupcast_radius: 0,
             };
             self.gp_commissioned(f.gpd_id, f.device_id, 0, record, now);
+            if !self.devices.contains_key(&id) {
+                // No room for it: counted there.
+                return;
+            }
         }
         // Hub-side de-duplication (the NCP already filters proxies' copies).
         {
@@ -741,7 +765,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.answer(ticket)
     }
 
-    /// `gp/commissioning/open`.
+    /// `gp/commissioning/open`; a duration of 0 closes the window.
     pub fn gp_commissioning_open(
         &mut self,
         duration_s: u16,
@@ -752,6 +776,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         if duration_s > 600 {
             return Err(ApiError::new("invalid_value", "duration_s must be ≤ 600"));
         }
+        if duration_s == 0 {
+            return self.gp_commissioning_close(now);
+        }
+        self.has_room()?;
         let ticket = self.answer_ticket();
         self.gp_open(
             duration_s,
@@ -810,13 +838,18 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// `gp/commissioning/close`.
     pub fn gp_commissioning_close(&mut self, now: Millis) -> Result<(), ApiError> {
         let ticket = self.answer_ticket();
+        self.gp_close(Some(ticket), now);
+        self.answer(ticket).map(drop)
+    }
+
+    /// `GP_SINK_COMMISSIONING` close; `answer` follows from it.
+    pub(crate) fn gp_close(&mut self, answer: Option<AnswerTo>, now: Millis) {
         let req = GpRequest::SinkCommissioning {
             action: 0,
             flags: 0,
             window_s: 0,
         };
-        self.control(Request::Gp(req), Then::GpClose, Some(ticket), now);
-        self.answer(ticket).map(drop)
+        self.control(Request::Gp(req), Then::GpClose, answer, now);
     }
 
     pub(crate) fn gp_window_closed(&mut self, reason: u8, now: Millis) {

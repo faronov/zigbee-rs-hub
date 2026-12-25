@@ -9,6 +9,7 @@ use zigbee_gp::types::{KeyType, SecurityLevel};
 
 use super::*;
 use crate::gp::types::*;
+use crate::transport::Sent;
 use crate::zcl::{TypedValue, ZclType};
 
 pub(super) const ALL_GP: [&str; 5] = [
@@ -371,6 +372,47 @@ fn zigbee_rs_gp_sensor_and_switch() {
     assert_eq!(hub.availability_timeout_s(hub.device(&wid).unwrap()), None);
     hub.tick(T0 + 100 * 3_600_000);
     assert!(hub.device(&wid).unwrap().available);
+}
+
+/// At the device limit a new switch is refused and taken off the sink
+/// again, and the presses of one the radio still has do nothing.
+#[test]
+fn a_switch_beyond_the_device_limit_is_refused() {
+    let mut hub = hub_with(&ALL_GP);
+    let (known, new) = (GpdId::SrcId(0x00F4_0001), GpdId::SrcId(0x00F4_0002));
+    let p = || payload(0x02, Some(0x6D6B), Some(0xF400), &[0x22], &[], 3, None);
+    let press = |gpd, counter| frame(gpd, 0x02, 0x22, vec![], counter, 3, 1);
+    commission(&mut hub, known, 0x02, p(), 3, T0);
+    hub.cfg.max_devices = Some(hub.devices().count());
+    hub.transport.take();
+    hub.drain_events();
+
+    commission(&mut hub, new, 0x02, p(), 3, T0 + 1000);
+    assert!(hub.device(&new.device_id()).is_none());
+    assert!(
+        hub.transport.take().iter().any(|s| matches!(
+            s,
+            Sent::Gp(GpRequest::SinkRemove { gpd_id, flags: 1 }, _) if *gpd_id == new
+        )),
+        "the radio keeps no pairing the hub has no room for"
+    );
+    let failed = hub.drain_events().into_iter().find_map(|e| match e {
+        HubEvent::Gp { kind, body } if kind == "gp/failed" => Some(body),
+        _ => None,
+    });
+    assert_eq!(failed.unwrap()["reason"], "TableFull");
+
+    hub.on_gp_event(press(new, 5), T0 + 2000);
+    assert!(hub.device(&new.device_id()).is_none());
+    assert_eq!(hub.full_refused(), 2);
+    let e = hub.gp_commissioning_open(60, true, false, T0 + 3000);
+    assert_eq!(e.unwrap_err().code, "device_limit");
+
+    // The known one works, and may be paired again.
+    commission(&mut hub, known, 0x02, p(), 3, T0 + 4000);
+    hub.on_gp_event(press(known, 6), T0 + 5000);
+    let uid = format!("{}:242:action", known.device_id());
+    assert_eq!(fired(&hub.drain_events(), &uid).len(), 1);
 }
 
 #[test]

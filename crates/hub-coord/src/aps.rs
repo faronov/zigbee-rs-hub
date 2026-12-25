@@ -32,34 +32,60 @@ pub struct TxOptions {
     pub heard: Option<Heard>,
 }
 
-/// When something was received, in ms since the first use: four bytes in
-/// every queue slot, where an [`Instant`] takes sixteen. Good for times less
-/// than 24 days apart.
+/// When something was received and in which session with the radio. The time
+/// is in ms since the first use and wraps after 49 days: it tells an age of
+/// seconds, never which of two moments was first. The session does that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Heard(NonZeroU32);
+pub struct Heard {
+    at: NonZeroU32,
+    session: u32,
+}
+
+/// Added to the clock ([`Heard::advance_clock`]).
+#[cfg(any(test, feature = "testkit"))]
+static ADVANCED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Never 0 (the last bit is set), which `Option<Heard>` makes use of.
+fn clock() -> NonZeroU32 {
+    static T0: OnceLock<Instant> = OnceLock::new();
+    let ms = T0.get_or_init(Instant::now).elapsed().as_millis() as u32;
+    #[cfg(any(test, feature = "testkit"))]
+    let ms = ms.wrapping_add(ADVANCED.load(std::sync::atomic::Ordering::Relaxed));
+    NonZeroU32::MIN | ms
+}
 
 impl Heard {
-    /// Now.
-    pub fn now() -> Self {
-        static T0: OnceLock<Instant> = OnceLock::new();
-        let ms = T0.get_or_init(Instant::now).elapsed().as_millis() as u32;
-        Self(NonZeroU32::new(ms).unwrap_or(NonZeroU32::MIN))
+    /// Now, in the backend's session generation `session` (0: none).
+    pub fn now(session: u32) -> Self {
+        Self {
+            at: clock(),
+            session,
+        }
     }
 
     /// How long ago.
     pub fn age(self) -> Duration {
-        Duration::from_millis(Self::now().0.get().wrapping_sub(self.0.get()).into())
+        Duration::from_millis(clock().get().wrapping_sub(self.at.get()).into())
     }
 
-    /// Not before `other`.
-    pub fn since(self, other: Self) -> bool {
-        self.0.get().wrapping_sub(other.0.get()) < 1 << 31
+    /// The session generation it was received in.
+    pub const fn session(self) -> u32 {
+        self.session
     }
 
     /// The time `by` before this one.
     pub fn earlier(self, by: Duration) -> Self {
-        let ms = self.0.get().wrapping_sub(by.as_millis() as u32);
-        Self(NonZeroU32::new(ms).unwrap_or(NonZeroU32::MAX))
+        let ms = self.at.get().wrapping_sub(by.as_millis() as u32);
+        Self {
+            at: NonZeroU32::MIN | ms,
+            ..self
+        }
+    }
+
+    /// The clock of the whole process goes on by `by`.
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn advance_clock(by: Duration) {
+        ADVANCED.fetch_add(by.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

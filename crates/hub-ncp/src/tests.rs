@@ -1086,7 +1086,7 @@ fn the_minimal_link_runs_a_window_of_four() {
     assert_eq!(sim.state().link_tx_window, 4);
     let got = Arc::new(std::sync::Mutex::new(Vec::new()));
     let g = got.clone();
-    hub.subscribe_into(Box::new(move |m| {
+    hub.subscribe_into(Box::new(move |m, _| {
         if m.msg_id == ids::EVT_APS_DATA_INDICATION {
             g.lock().unwrap().push(m.payload.clone());
         }

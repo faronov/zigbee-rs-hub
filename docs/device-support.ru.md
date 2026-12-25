@@ -1104,10 +1104,11 @@ GPD не опрашиваются; доступность только пасс�
 у выключателей доступности нет.
 
 ### 13.7 Ввод в эксплуатацию (WebSocket)
-<!-- source: #137-commissioning-ux-websocket sha256:c25d059617b3 -->
+<!-- source: #137-commissioning-ux-websocket sha256:9bdbe0af0e57 -->
 
 `gp/commissioning/open` (до 600 с, с прокси, выход после первого
-сопряжения), `gp/commissioning/close`, `gp/commissioning/status`, события
+сопряжения; 0 с закрывает окно; `device_limit`, когда для ещё одного
+устройства нет места), `gp/commissioning/close`, `gp/commissioning/status`, события
 `gp/commissioning`, `gp/pending`, `gp/commissioned`, `gp/failed`;
 `gp/devices/list|remove`, `gp/config`. Ключ GPD API не возвращает, и хаб его
 не хранит (13.8). Пока настройки sink не записаны через API, `gp/config/get`
@@ -1257,7 +1258,7 @@ ESP-хаб не шлёт ему каждый `entity_state` и `device_updated`:
 нет в очереди, всегда принимает кадр в пределах своего бюджета.
 
 ### 14.2 Устройства и сеть
-<!-- source: #142-devices-and-network sha256:d01124040609 -->
+<!-- source: #142-devices-and-network sha256:a4f3540945b6 -->
 
 `hub/info`, `network/info`, `network/permit_join`, `network/events`,
 `devices/list`, `devices/get`, `devices/update`, `devices/remove`,
@@ -1266,6 +1267,9 @@ ESP-хаб не шлёт ему каждый `entity_state` и `device_updated`:
 
 API 1.17: в `network/info` (и `hub/system`) есть `restore_pending`, пока
 восстановление или импорт прерваны (раздел 14.6).
+
+`network/permit_join` с `include_gp` открывает и окно Green Power, а с
+`duration_s` 0 закрывает его.
 
 API 1.15: в `network/info` есть `fault`, пока радио не запускает стек
 Zigbee (`code` `ncp_layout_mismatch`: прошивка собрана для флеша больше,
