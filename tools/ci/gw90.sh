@@ -3,16 +3,15 @@
 # ci.yml runs each step (tools/ci/gw90.sh <step>), and so does the local pre-push check (docs/ci.md).
 . "$(dirname "$0")/lib.sh"
 
-# No PSRAM (its in-package PSRAM's chip select GPIO16 is the radio's reset): every atomic is in internal
-# RAM, where S32C1I is atomic, and ESP-IDF without PSRAM has no __atomic_* functions (as zrh-lite-znp).
+# Rust's heap is partly in IRAM (docs/iram-heap.md): the image builds with the flags for it. The rest is
+# checked after the build.
 step_s32c1i_flag() {
-  if grep -q 'target-feature=-s32c1i' firmware/gw90/.cargo/config.toml; then echo "-s32c1i needs PSRAM's __atomic_* functions"; exit 1; fi
+  grep -q '"target-feature=-s32c1i,-fp"' firmware/gw90/.cargo/config.toml
 }
 
 step_build() {
-  cd firmware/gw90
-  ../../tools/ci-retry-download.sh cargo build --release
-  ../../tools/save-sdkconfig.sh target zrh-gw90 zrh-gw90
+  (cd firmware/gw90 && ../../tools/ci-retry-download.sh cargo build --release && ../../tools/save-sdkconfig.sh target zrh-gw90 zrh-gw90)
+  ESP_TOOLCHAIN="$ESP_TOOLCHAIN" tools/check-iram-heap-image.sh gw90
 }
 
 # firmware/safeboot for xtensa-esp32-espidf with the feature board-gw90: LAN8720 with the GW90-TI's pins,

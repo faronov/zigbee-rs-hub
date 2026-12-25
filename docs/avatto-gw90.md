@@ -42,7 +42,8 @@ reset line, so the PSRAM cannot be used: the stock firmware leaves it off
 too. `zrh-gw90` is a no-PSRAM build (`firmware/gateway/sdkconfig.no-psram`:
 `CONFIG_SPIRAM` off, ESP-IDF never probes it) with the no-PSRAM profile's
 limits ([no-psram.md](no-psram.md)); GPIO17 is the Ethernet clock it
-drives. Rust atomics keep S32C1I (all RAM is internal).
+drives. Part of the Rust heap is in the ESP32's IRAM, and the hub runs on
+one core ([iram-heap.md](iram-heap.md)).
 
 ### The radio reset is the PSRAM's chip select
 
@@ -57,8 +58,8 @@ The hub does not: on an ESP32-D0WDR2-V3 (read from its eFuses) whose
 reset line is GPIO16 (`BoardProfile::psram_cs_line`), every falling edge
 of that line is written between two flash transfers, inside the guard
 ESP-IDF takes for its own flash operations (the default flash chip's
-`start`/`end` hooks: the flash operation lock, both CPUs' caches off, the
-other CPU stalled; a few microseconds, from IRAM:
+`start`/`end` hooks: the scheduler stopped, the interrupts outside IRAM and the
+cache off, on the one core the hub runs on; a few microseconds, from IRAM:
 `firmware/gateway/src/lines.rs` `write_with_flash_idle`, its code checked
 in CI by `tools/check-iram-fn.py`). The rising edge needs nothing. The
 boot report says so (`GPIO16: also the in-package PSRAM's chip select …`).

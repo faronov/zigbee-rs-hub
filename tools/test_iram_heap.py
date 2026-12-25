@@ -300,13 +300,13 @@ class OptionTests(unittest.TestCase):
                 "web row": '"iram-heap"' in text,
                 "flags": "target-feature=-s32c1i,-fp" in flags and "jump-tables=no" in flags,
                 "scan": job.is_file() and re.search(rf"tools/check-iram-heap-image.sh {crate.name}$", job.read_text(), re.M) is not None,
-                "sdkconfig check": job.is_file() and "check_lite_sdkconfig" in job.read_text() and "firmware/gateway/sdkconfig.iram-heap" in text,
+                "sdkconfig check": job.is_file() and re.search(r"check_(lite|gw90)_sdkconfig", job.read_text()) is not None and "firmware/gateway/sdkconfig.iram-heap" in text,
             }
             with self.subTest(image=crate.name):
                 self.assertEqual(len(set(parts.values())), 1, parts)
             if parts["sdkconfig"]:
                 with_heap.append(crate.name)
-        self.assertEqual(with_heap, ["gw03", "lite", "lite-znp", "tipoe"])
+        self.assertEqual(with_heap, ["gw03", "gw90", "lite", "lite-znp", "tipoe"])
 
 
 @unittest.skipUnless(shutil.which("cc"), "no C compiler")
