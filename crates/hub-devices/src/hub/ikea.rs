@@ -1,4 +1,6 @@
-//! IKEA remotes whose firmware binds to a group only.
+//! IKEA remotes: firmware that binds to a group only, and the
+//! ApplicationVersion the E1524/E1810 reads from the hub
+//! ([`app_version_for`]).
 //!
 //! zigbee-herdsman-converters' `ikeaConfigureRemote` (E1524/E1810, E1743,
 //! E1766, E1841): firmware before 2.3.075 accepts a binding to one group
@@ -51,6 +53,18 @@ pub fn group_only_of(model: Option<&str>, sw: Option<&str>) -> bool {
         || (a == Some(2) && b.is_some_and(|b| b > 3))
         || (a == Some(2) && b == Some(3) && c.is_some_and(|c| c >= 75));
     !newer
+}
+
+/// The Basic ApplicationVersion the hub answers a device of `model` with;
+/// `None`: the hub has none (UNSUPPORTED_ATTRIBUTE).
+///
+/// zigbee-herdsman-converters (`handleAppVersionReadRequest`,
+/// Koenkk/zigbee2mqtt#32109): the E1524/E1810 reads it from the device it
+/// is bound to when toggle is held, and after a low version sends repeated
+/// arrow clicks instead of arrow hold and release. zhc answers 99, to this
+/// model only. Not verified on a device.
+pub fn app_version_for(model: Option<&str>) -> Option<u8> {
+    (model == Some("TRADFRI remote control")).then_some(99)
 }
 
 #[cfg(test)]

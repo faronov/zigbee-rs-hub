@@ -130,7 +130,7 @@ CBOR отбрасывается; диспетчеризация кадров —
 <!-- source: #3-device-lifecycle-interview-match-entities sha256:f9a2f9b72c00 -->
 
 ### 3.1 Подключение и опрос (устройства Zigbee)
-<!-- source: #31-join-and-interview-zigbee-devices sha256:f7d826bdfa36 -->
+<!-- source: #31-join-and-interview-zigbee-devices sha256:c95e72f84d45 -->
 
 Запускается подключением, неизвестным Device_annce или запросом
 пользователя. На ZRHP новое устройство опрашивается после того, как Trust
@@ -144,7 +144,10 @@ Device_annce или через 5 с); на EZSP и ZNP — по их событ
 числом попыток.
 
 В обратном направлении устройство может прочитать у хаба ZCLVersion (8)
-и PowerSource (неизвестен) кластера Basic и атрибуты Time. Для каждого
+и PowerSource (неизвестен) кластера Basic и атрибуты Time. Пульт IKEA
+E1524/E1810 (`TRADFRI remote control`) получает ещё и ApplicationVersion
+(99, как от Zigbee2MQTT: по его данным, при низкой версии пульт шлёт нажатия
+стрелок вместо удержания и отпускания; на устройстве не проверено). Для каждого
 неподдерживаемого атрибута, в том числе фирменного, хаб возвращает
 `UNSUPPORTED_ATTRIBUTE`, не заставляя устройство ждать тайм-аута.
 
