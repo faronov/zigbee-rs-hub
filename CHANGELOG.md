@@ -10,6 +10,114 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.6 (2026-12-25)
+
+A maintenance release: Green Power switches bound to lights keep working on
+a hub that runs for weeks, the Linux hub always saves its data when it is
+stopped, and a failed update always ends by itself. An update keeps the
+network, the devices, the settings and the Green Power bindings made with
+0.7.5. The updater stays `zrh-safeboot` 0.2.3 and the API 1.17.
+
+### Highlights
+
+- **Green Power switches bound to lights no longer stop after about 25 days**
+  (0.7.5 with a zigbee-rs radio), and a full hub no longer restarts when a
+  switch it has no room for is pressed.
+- **The Linux hub saves its data at every stop**, also on a slow SD card: it
+  no longer misses the stop signal, and waits up to 60 s for the disk. **With
+  Docker or OpenWrt this needs a setting**, see *Before you update*.
+- **A failed update goes back to the last good release by itself**, also when
+  the new one has too little memory to notice that something is wrong.
+- **The radio is told before it is restarted for its own update**, so that no
+  Green Power press is ignored afterwards. This works when the radio firmware
+  that is replaced is 0.1.12 or later.
+
+### Before you update
+
+- **Linux hub in Docker or on OpenWrt: give it more time to stop.** The hub
+  may need up to 60 s to save its data, but Docker kills a container after
+  10 s and OpenWrt a service after 5 s. Without the setting it works as
+  before, and on a slow disk the last changes can be lost
+  ([docs/linux.md](docs/linux.md)):
+  - `docker run`: `--stop-timeout 75`;
+  - Docker Compose: `stop_grace_period: 75s`;
+  - OpenWrt: `procd_set_param term_timeout 75` in the init script.
+
+  systemd needs nothing (90 s), and the Home Assistant add-on 0.7.6 brings its
+  own setting.
+- **From 0.7.4 or older:** Green Power bindings have to be created again; read
+  *Before you update* under
+  [0.7.5](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#075-2026-12-24).
+- **zigbee-rs radios: update them to NCP 0.1.12** (Settings › Zigbee radio
+  firmware). With older ones, presses of a Green Power switch that only a
+  router hears do not arrive. A switch that was used a lot may miss up to 63
+  presses once after the update from 0.1.11 or older.
+
+### Upgrading from 0.7.x or 0.6.x
+
+- **ESP hubs with an updater**: Settings › Firmware › Check for update, then
+  Install, or Home Assistant's update entity. The Dongle Max updates itself,
+  the Linux hub by its package, image or add-on.
+- **The updater** is unchanged since 0.7.3 (0.2.3); this release works with
+  every older one.
+- **If this update itself fails** and the updater puts 0.7.5 or older back,
+  the crash report of 0.7.6 is lost: the release that is put back has to be
+  0.7.6 or later to show it.
+- **Home Assistant's integration** 0.15.0 and older ones work as before.
+
+### Fixes
+
+- **Green Power switches bound to lights keep working on a hub that runs for
+  weeks.** With a zigbee-rs radio, the hub refused every press for a bound
+  light or group once the link to the radio had been up for about 25 days,
+  until the radio or the hub was restarted. Present since 0.7.5.
+- **A hub at its device limit no longer crashes on a Green Power press.** When
+  a hub without PSRAM was full, a switch that the radio had paired made it
+  restart at each press. The hub now refuses the new pairing, takes it off the
+  radio again, and shows the failure in the Green Power tab. Present since
+  0.5.0.
+- **Closing the network closes the Green Power window too.** The API command
+  `network/permit_join` with a duration of 0 and `include_gp` opened that
+  window instead; so did `gp/commissioning/open` with a duration of 0. Older
+  releases do so, too.
+- **The Linux hub saves its data before it stops, also on a slow disk**: it
+  waited 5 s and then ended in the middle of saving. It waits up to 60 s now,
+  and the log says so when that is not enough. Docker and OpenWrt kill a
+  service earlier than that unless told otherwise: `docs/linux.md` has the
+  settings.
+- **The Linux hub no longer misses a stop**: with a radio on a serial port,
+  the thread that reads the port could take a SIGTERM, SIGINT or SIGHUP and
+  drop it. The hub then went on until its service manager killed it (systemd
+  after 90 s, Docker after 10 s), without saving what it had not written yet.
+- **Gateways that keep their maker's bootloader** (SONOFF Dongle Max): the
+  hub now clears the radio's UART completely before it uses it. SONOFF's
+  bootloader writes its log there; had a few characters been left, all the
+  hub sent would have reached the radio that many bytes late. Not seen in a
+  release: found with a test image on one processor core.
+- **An update on trial always ends** (images with the updater): an image
+  that had too little memory to start the thread that confirms it, or whose
+  confirmation failed, ran on unconfirmed for ever instead of going back to
+  the last good release. It now restarts at once, or after 10 minutes at the
+  latest ([updater](docs/safeboot.md)).
+- **The crash report of a failed update is kept:** when a new firmware
+  crashed during its trial and the updater put the last good release back,
+  its crash report was lost; that release now shows it, if it is 0.7.6 or
+  later ([crash reports](docs/crash-reports.md)).
+- **An update of the radio firmware no longer costs Green Power presses.**
+  The hub now tells a zigbee-rs radio before it restarts it for an update
+  (ESP32-H2, and the EFR32MG24 of the Dongle Max). Before, up to 63 presses
+  of a switch could do nothing afterwards, if it had been used a lot within
+  the last minute. This needs the radio firmware 0.1.12 or later as the one
+  being replaced. A radio that does not answer is still restarted the hard
+  way.
+- **Green Power tab:** the hub showed "mode 2: group" as the radio's default,
+  but the radio starts in mode 1 (groupcast). Changing only the security
+  level no longer changes the mode, too.
+- **ZiGate (experimental, Linux):** the hub turns the radio's passthrough mode
+  off when it stops or changes to another radio. A ZiGate host started after
+  it without a reset of the radio, such as ZHA, did not understand the radio
+  and stalled. Tested with the simulator only, not on a real module.
+
 ## 0.7.5 (2026-12-24)
 
 Hubs on an ESP32 without PSRAM hold out with many devices now: the eWeLink
