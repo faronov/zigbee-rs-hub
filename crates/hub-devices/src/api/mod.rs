@@ -256,15 +256,19 @@ struct Session {
     tickets: VecMap<u64, u64>,
     /// While it is slow ([`ApiServer::hold`]): what it is told once it has
     /// caught up.
-    owed: Option<Owed>,
+    owed: Option<Box<Owed>>,
 }
 
-/// The entities whose state changed and the devices whose record did, each
-/// once: the event is made when its turn comes, of how it is then.
+/// The entities whose state changed and the devices, groups and bindings
+/// whose record did, each once: the event is made when its turn comes, of
+/// how it is then.
 #[derive(Debug, Default)]
 struct Owed {
     states: VecDeque<String>,
     devices: VecDeque<String>,
+    groups: VecDeque<u16>,
+    /// Of these devices.
+    bindings: VecDeque<String>,
 }
 
 /// The sessions an event goes to.
@@ -690,8 +694,10 @@ impl ApiServer {
     }
 
     /// Session `s` does not take what it is sent as fast as it comes: from
-    /// now on it gets no `entity_state` and `device_updated` but those of
-    /// [`Self::owed`], at its own pace. A message for each would pile up;
+    /// now on it gets no `entity_state`, `device_updated`, `group_updated`
+    /// and `bindings_updated` but those of [`Self::owed`], at its own pace.
+    /// A message for each would pile up (a member that wakes changes every
+    /// group it is in);
     /// other events (a button press, a new device) still go to it.
     pub fn hold(&mut self, s: SessionId) {
         if let Some(sess) = self.sessions.get_mut(&s) {
@@ -715,15 +721,17 @@ impl ApiServer {
         let sess = self.sessions.get_mut(&s)?;
         let owed = sess.owed.as_mut()?;
         // A device's record before its entities' states.
-        let next = match owed.devices.pop_front() {
-            Some(id) => Some(HubEvent::DeviceUpdated(id)),
-            None => match owed.states.pop_front() {
-                Some(uid) => hub.state_now(&uid),
-                None => {
-                    sess.owed = None;
-                    return None;
-                }
-            },
+        let next = if let Some(id) = owed.devices.pop_front() {
+            Some(HubEvent::DeviceUpdated(id))
+        } else if let Some(uid) = owed.states.pop_front() {
+            hub.state_now(&uid)
+        } else if let Some(id) = owed.groups.pop_front() {
+            Some(HubEvent::GroupUpdated(id))
+        } else if let Some(device) = owed.bindings.pop_front() {
+            Some(HubEvent::BindingsUpdated(device))
+        } else {
+            sess.owed = None;
+            return None;
         };
         let mut frames = Vec::new();
         let mut out = Outlet {
@@ -751,9 +759,18 @@ impl ApiServer {
                 list.push_back(id.to_string());
             }
         }
+        let group;
         match ev {
-            HubEvent::EntityState(s) => {
-                let Some(uid) = s.get("uid").and_then(J::as_str) else {
+            HubEvent::EntityState(_) | HubEvent::GroupState(_) => {
+                let uid = match ev {
+                    HubEvent::EntityState(s) => s.get("uid").and_then(J::as_str),
+                    HubEvent::GroupState(g) => {
+                        group = g.uid();
+                        Some(group.as_str())
+                    }
+                    _ => None,
+                };
+                let Some(uid) = uid else {
                     return false;
                 };
                 for o in held
@@ -767,6 +784,20 @@ impl ApiServer {
             HubEvent::DeviceUpdated(id) => {
                 for o in held.filter(slow("devices")).filter_map(|s| s.owed.as_mut()) {
                     once(&mut o.devices, id);
+                }
+                true
+            }
+            HubEvent::GroupUpdated(id) => {
+                for o in held.filter(slow("groups")).filter_map(|s| s.owed.as_mut()) {
+                    if !o.groups.contains(id) {
+                        o.groups.push_back(*id);
+                    }
+                }
+                true
+            }
+            HubEvent::BindingsUpdated(id) => {
+                for o in held.filter(slow("groups")).filter_map(|s| s.owed.as_mut()) {
+                    once(&mut o.bindings, id);
                 }
                 true
             }
@@ -1543,7 +1574,7 @@ impl ApiServer {
     ) {
         {
             let topic = match &ev {
-                HubEvent::EntityState(_) => Some("entities"),
+                HubEvent::EntityState(_) | HubEvent::GroupState(_) => Some("entities"),
                 HubEvent::DeviceUpdated(_) => Some("devices"),
                 HubEvent::GroupUpdated(_) | HubEvent::BindingsUpdated(_) => Some("groups"),
                 HubEvent::GpBinding(_) => Some("gp"),
@@ -1598,14 +1629,8 @@ impl ApiServer {
                 HubEvent::EntityRemoved(uid) => {
                     ("entities", json!({"topic": "entity_removed", "uid": uid}))
                 }
-                HubEvent::EntityState(mut s) => {
-                    if let Some(o) = s.as_object_mut() {
-                        o.remove("pushed");
-                        o.remove("seen");
-                    }
-                    s["topic"] = "entity_state".into();
-                    ("entities", s)
-                }
+                HubEvent::EntityState(s) => ("entities", state_body(s)),
+                HubEvent::GroupState(g) => ("entities", state_body(g.message())),
                 HubEvent::EntityReporting(mut b) => {
                     b["topic"] = "entity_reporting".into();
                     ("entities", b)
@@ -1762,6 +1787,16 @@ impl To {
             To::One(x) => x == sid,
         }
     }
+}
+
+/// The body of an `entity_state` event.
+fn state_body(mut s: J) -> J {
+    if let Some(o) = s.as_object_mut() {
+        o.remove("pushed");
+        o.remove("seen");
+    }
+    s["topic"] = "entity_state".into();
+    s
 }
 
 /// Where [`ApiServer::pump_to`]'s frames go.

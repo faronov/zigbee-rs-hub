@@ -364,6 +364,7 @@ impl Automations {
             match ev {
                 HubEvent::EntityState(s) if s["seen"] == true => {}
                 HubEvent::EntityState(s) => self.on_state(s, w, clk),
+                HubEvent::GroupState(g) => self.on_state(&g.message(), w, clk),
                 HubEvent::EntityEvent { uid, event_type, attributes, seen: false, .. } => {
                     self.on_event(uid, event_type, attributes, w, clk)
                 }

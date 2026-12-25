@@ -3428,8 +3428,9 @@ code feels familiar:
     before. On a hub without PSRAM a snapshot also waits, for up to 8 s,
     while another client's is sent or memory is short. Give a snapshot 15 s.
     While a client takes less than comes (also behind its own snapshot), an
-    ESP hub does not send it every `entity_state` and `device_updated`: once
-    it has caught up it gets one for each entity and device that changed, as
+    ESP hub does not send it every `entity_state`, `device_updated`,
+    `group_updated` and `bindings_updated`: once it has caught up it gets one
+    for each entity, device, group and device's bindings that changed, as
     they are then. What happened in between is not told; `entity_event` and
     all other events are sent each.
   - A request is read only with room for it next to the client's requests

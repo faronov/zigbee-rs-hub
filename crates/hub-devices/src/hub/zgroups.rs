@@ -359,6 +359,36 @@ fn mkey(device: &str, ep: u8) -> String {
     format!("{device}/{ep}")
 }
 
+/// The state of a group's on/off entity when a member changed it.
+#[derive(Debug, Clone)]
+pub struct GroupState {
+    group: u16,
+    platform: Platform,
+    state: EntityState,
+    available: bool,
+}
+
+impl PartialEq for GroupState {
+    fn eq(&self, o: &Self) -> bool {
+        self.message() == o.message()
+    }
+}
+
+impl GroupState {
+    /// The entity's uid.
+    pub fn uid(&self) -> String {
+        let dev = group_device_id(self.group);
+        format!("{dev}:{GROUP_EP}:{}", self.platform.as_str())
+    }
+
+    /// Its state message, as [`HubEvent::EntityState`] has it.
+    pub fn message(&self) -> J {
+        let mut e = group_entity(EntityDef::new(self.platform.as_str(), self.platform));
+        e.state = self.state.clone();
+        e.state_msg(&group_device_id(self.group), self.available)
+    }
+}
+
 /// A group entity: its uid is `<group device id>:<GROUP_EP>:<def key>`.
 fn group_entity(def: EntityDef) -> Entity {
     Entity {
@@ -1071,9 +1101,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         ge.state = st;
-        let mut e = group_entity(EntityDef::new(platform.as_str(), platform));
-        e.state = ge.state.clone();
-        let msg = e.state_msg(&group_device_id(id), available);
+        let now = Box::new(GroupState {
+            group: id,
+            platform,
+            state: ge.state.clone(),
+            available,
+        });
+        let msg = now.message();
         let key = format!("{}{}{}", msg["state"], msg["attributes"], available);
         let hash = {
             use std::hash::{Hash, Hasher};
@@ -1085,7 +1119,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         }
         ge.last = hash;
-        self.emit(HubEvent::EntityState(msg));
+        drop(msg);
+        self.emit(HubEvent::GroupState(now));
     }
 
     /// A member entity's state was published: the groups it is in follow.
