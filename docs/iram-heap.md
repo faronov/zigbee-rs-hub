@@ -17,7 +17,8 @@ named; **estimated** and **planned** are said so.
 | Image | IRAM heap |
 |---|---|
 | `zrh-gw03` ([zb-gw03.md](zb-gw03.md)) | **yes**, the first one |
-| `zrh-gw90`, `zrh-lite`, `zrh-lite-znp`, `zrh-slzb06` | no; possible ([Another image](#another-image)), each after a measurement of its own |
+| `zrh-lite`, `zrh-lite-znp` ([lite-edition.md](lite-edition.md)) | **yes**; `zrh-tipoe` too, which is `zrh-lite-znp` on another board (not released) |
+| `zrh-gw90`, `zrh-slzb06` | no; possible ([Another image](#another-image)), each after a measurement of its own |
 | Images with PSRAM (`zrh-donglem`, `zrh-zbbp`, `zrh-teth`, the ESP32-S3 ones) | no: their Rust data is in PSRAM |
 
 ## What it gives and costs
@@ -58,6 +59,25 @@ loads of these runs were refused:
 times as long (16 devices: `hub/system` 60 → 69 ms, `devices/list` 212 →
 225 ms, `entities/list` 0.91 → 1.07 s); without a radio, on 0.7.4, it was
 1.2 to 1.4 times. The image does not grow.
+
+**`zrh-lite`** on the development board (Wi-Fi, two clients and page loads,
+a simulated ZRHP radio whose devices report twice a second, 83 seconds,
+four runs each):
+
+| Devices | 0.7.5 | With the IRAM heap |
+|---|---:|---:|
+| 24, of six models | 5.4 to 7.7; in one run the API client lost its connection | **101.8** to 103.4 |
+| 24, all of different models | does not start | **78.1** to 83.4 |
+
+**`zrh-lite-znp`** on the same board, with a live CC2652P (Z-Stack 3.x.0),
+connected over TCP instead of the board's UART, and page loads; the
+restored devices do not exist, so the hub looks for them on the air:
+
+| Devices | 0.7.5 | With the IRAM heap |
+|---|---:|---:|
+| 33, of six models | 20.2 to 24.2 | **116.3** to 119.8 |
+| 24, all of different models | 11.0, after a restart for lack of memory | **92.4**, 93.8 |
+| 33, all different | not tried | **46.5**, 46.7 |
 
 **On a real ZB-GW03** (a tester's, EmberZNet 9.0.2 at 115 200 Bd, Wi-Fi, a
 test image on the code before 0.7.5): 12.5 hours with two devices, no
@@ -127,7 +147,7 @@ It is enforced, not agreed on:
 1. **It does not compile** without the two flags: `alloc.rs` has a
    `compile_error!` for each.
 2. **CI and the release scan the linked image**
-   (`tools/check-iram-heap.py`, the `gw03` job and `hub-release.yml`). The
+   (`tools/check-iram-heap.py`, the `gw03` and `lite` jobs and `hub-release.yml`). The
    scan decodes the code itself, from every function, call, branch and
    jump table. Rust has no jump tables here (`-Cjump-tables=no`). Any other
    computed jump must be GCC's jump table to the letter, with a constant
@@ -183,7 +203,8 @@ Otherwise C code meets IRAM through a pointer from Rust:
 | `esp_http_server` | headers and bodies through the socket calls above; its own state is C's | works |
 | mbedTLS hardware AES, SHA, MPI | on the classic ESP32 the CPU feeds their registers, no DMA; the image has no TLS, Wi-Fi's keys are C's | never Rust's memory |
 | NVS | copies keys and values | works |
-| littlefs, MQTT, TLS | not in `zrh-gw03` | an image that opts in with them needs this table checked again |
+| Flash chips' own drivers, IPv4 fragments, static ARP entries (`zrh-lite`, `zrh-lite-znp`; `zrh-gw03` leaves them out) | the chip drivers get `esp_flash`'s bounced buffers, the others lwIP's own | never Rust's memory |
+| littlefs, MQTT, TLS | in none of these images (checked in the linked ones) | an image that opts in with them needs this table checked again |
 | Thread stacks | `pthread_create` asks for DRAM only | never IRAM |
 
 "Works" is at the byte price. A buffer of its own (`Vec<u8>`,
@@ -244,18 +265,17 @@ byte emulation only so, and its cache becomes heap.
 
 ## Another image
 
-For a classic ESP32 image without PSRAM (`zrh-gw90`, `zrh-lite`,
-`zrh-lite-znp`, `zrh-slzb06`):
+For a classic ESP32 image without PSRAM (`zrh-gw90`, `zrh-slzb06`):
 
 1. `firmware/gateway/sdkconfig.iram-heap` in its sdkconfig list, in its
    `Cargo.toml` and in `boards/images/<image>.toml`, then `boardc`.
 2. `../components/iram_heap` among its `extra_components`.
 3. `-C target-feature=-s32c1i,-fp` and `-Cjump-tables=no` in its
    `.cargo/config.toml`, and the `iram-heap` feature of `zrh-gateway`.
-4. `tools/check-iram-heap.py` in its CI script and in the release.
+4. `tools/check-iram-heap-image.sh` in its CI script and in the release.
 5. A measurement on hardware with its own radio. Its limits
    (`hub_core::resources`) stay as they are until then.
 
 Without step 2 or 3 the image does not link or compile; without step 4
 `tools/test_iram_heap.py` fails. Check the table above for what the image
-has and `zrh-gw03` has not (`files` on littlefs, MQTT, TLS).
+has and these have not (`files` on littlefs, MQTT, TLS).

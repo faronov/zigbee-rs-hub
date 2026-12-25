@@ -200,6 +200,7 @@
         "firmware/gateway/sdkconfig.defaults",
         "firmware/gateway/sdkconfig.no-psram",
         "firmware/lite/sdkconfig.defaults",
+        "firmware/gateway/sdkconfig.iram-heap",
         "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"
       ],
       "updater": {
@@ -270,6 +271,7 @@
         "firmware/gateway/sdkconfig.no-psram",
         "firmware/lite/sdkconfig.defaults",
         "firmware/lite-znp/sdkconfig.defaults",
+        "firmware/gateway/sdkconfig.iram-heap",
         "boards/generated/sdkconfig/esp32-4mb-dio-40m-no-psram.defaults"
       ],
       "updater": {

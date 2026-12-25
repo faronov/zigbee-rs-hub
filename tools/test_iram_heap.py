@@ -292,20 +292,21 @@ class OptionTests(unittest.TestCase):
                 continue
             text = cargo.read_text()
             flags = re.search(r"^rustflags = .*", config.read_text(), re.M)[0]
-            job = ROOT / f"tools/ci/{crate.name}.sh"
+            # One job builds the three lite images.
+            job = ROOT / f"tools/ci/{'lite' if crate.name in ('lite-znp', 'tipoe') else crate.name}.sh"
             parts = {
                 "sdkconfig": "firmware/gateway/sdkconfig.iram-heap" in text,
                 "component": "../components/iram_heap" in text,
                 "web row": '"iram-heap"' in text,
                 "flags": "target-feature=-s32c1i,-fp" in flags and "jump-tables=no" in flags,
-                "scan": job.is_file() and "tools/check-iram-heap.py" in job.read_text(),
+                "scan": job.is_file() and re.search(rf"tools/check-iram-heap-image.sh {crate.name}$", job.read_text(), re.M) is not None,
                 "sdkconfig check": job.is_file() and "check_lite_sdkconfig" in job.read_text() and "firmware/gateway/sdkconfig.iram-heap" in text,
             }
             with self.subTest(image=crate.name):
                 self.assertEqual(len(set(parts.values())), 1, parts)
             if parts["sdkconfig"]:
                 with_heap.append(crate.name)
-        self.assertEqual(with_heap, ["gw03"])
+        self.assertEqual(with_heap, ["gw03", "lite", "lite-znp", "tipoe"])
 
 
 @unittest.skipUnless(shutil.which("cc"), "no C compiler")
