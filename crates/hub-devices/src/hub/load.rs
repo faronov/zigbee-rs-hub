@@ -308,6 +308,9 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Event `e` while a load is pending: shown at once, and what is to be
     /// queued of it for the clients.
     pub(super) fn during_load(&mut self, mut e: HubEvent) -> Option<HubEvent> {
+        if let HubEvent::GroupState(g) = e {
+            e = HubEvent::EntityState(g.message());
+        }
         let withheld = self.withheld(&e);
         if self.loading > 0 {
             return (!withheld).then_some(e);
@@ -345,6 +348,9 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// `e` is shown with [`Self::live_events`], unless it was.
     pub(super) fn show(&mut self, e: &mut HubEvent) {
+        if let HubEvent::GroupState(g) = e {
+            *e = HubEvent::EntityState(g.message());
+        }
         match e {
             HubEvent::EntityState(s) if s["seen"].is_null() => {
                 self.live.push(HubEvent::EntityState(s.clone()));

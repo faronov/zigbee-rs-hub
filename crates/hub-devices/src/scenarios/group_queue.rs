@@ -6,6 +6,7 @@ use serde_json::json;
 use super::*;
 use crate::testutil::sim::{Sim, SimDevice};
 use crate::transport::{ApsDst, ApsRequest, Sent};
+use crate::zcl::types::{TypedValue, ZclType, ZclValue};
 use crate::zdo::LogicalType;
 
 const LIMIT: usize = 8;
@@ -202,4 +203,36 @@ fn scenes_wait_too_and_a_sleeping_device_holds_up_nobody() {
     let results = scene["results"].as_object().unwrap();
     assert_eq!(results.len(), 23);
     assert!(results.values().all(|r| r == "ok"), "{scene}");
+}
+
+/// One report of a lamp changes every group it is in: the message of each
+/// is made when it is told, not kept as a tree (1.5 KB) until then.
+#[test]
+fn a_lamp_of_many_groups_queues_small_events() {
+    let (mut hub, mut sim) = network(4, Some(LIMIT));
+    for g in 1..=16 {
+        group(&mut hub, g, 1..2, T0 + 20_000);
+    }
+    settle(&mut hub, &mut sim, T0 + 21_000, 40);
+    hub.drain_events();
+    let mut queued = 0;
+    for (n, on) in [true, false, true, false].into_iter().enumerate() {
+        let v = TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(on)));
+        let ind = sim.dev(ieee(1)).report(1, 6, None, &[(0, v)]);
+        let before = super::heap::live();
+        hub.on_aps_indication(ind, T0 + 70_000 + n as u64);
+        queued = super::heap::live() - before;
+        let events = hub.drain_events();
+        let mut told = 0;
+        for g in &hub.zg_states() {
+            let uid = g["uid"].as_str().unwrap();
+            let last = super::states(&events, uid).pop();
+            told += usize::from(last.is_some_and(|s| s["state"] == if on { "on" } else { "off" }));
+        }
+        // The first one shows that the lamp has a switch.
+        hub.tick(T0 + 71_000);
+        assert_eq!(told, if n == 0 { 0 } else { 16 }, "{on}");
+    }
+    println!("{queued} B queued for 16 groups");
+    assert!(queued < 12 * 1024, "{queued}");
 }

@@ -98,6 +98,7 @@ pub fn states(events: &[HubEvent], uid: &str) -> Vec<J> {
         .iter()
         .filter_map(|e| match e {
             HubEvent::EntityState(s) if s["uid"] == uid => Some(s.clone()),
+            HubEvent::GroupState(g) if g.uid() == uid => Some(g.message()),
             _ => None,
         })
         .collect()
