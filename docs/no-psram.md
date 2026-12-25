@@ -33,6 +33,7 @@ PSRAM that finds none still does not start the application.
 | Network map kept for every client | ≤ 96 KiB | none | the requester gets its map; `network/topology` with `refresh: false` answers `null` |
 | Passive network map (`passive_paths`) | 256 devices | 32 devices (the device limit and 8; the lite edition 33, ZNP and EZSP 41) | 40 B each, RAM only ([network-map.md](network-map.md)) |
 | Network health (`health_devices`, `health_hours`) | 256 devices, 24 h | 32 devices (as the map), 6 h (the lite edition: 3 h) | 440 / 152 B each (lite: 104 B), RAM only ([network-health.md](network-health.md)) |
+| Group and binding requests on their way (`group_requests`) | no limit | 8 in all, 4 for each sleeping device | ~250 B each until it is answered; the others stay `pending` in the group's record and follow, removals first |
 | HTTP sockets | 7, LRU purge | 3, no purge | one browser, one integration, one short request |
 | WebSocket queue per client / all | 128 / 384 KiB | 16 / 32 KiB | with less than 20 KiB of internal RAM free (`ws_min_free`) a client that is behind is closed before its budget is full; with less than 32 KiB (`load_min_free`) clients are not told more of an import or adoption, nothing is queued behind what a client has not taken, a snapshot waits (up to 8 s), and a device with new attributes is not resolved again; snapshots are sent to one client at a time |
 | Requests waiting per client / all (`ws_in_client_bytes`) | 64 / 160 KiB | 20 / 36 KiB | room is reserved before a frame is read: a client whose frame does not fit is closed (1013), [device-support.md](device-support.md) 14.1 "Flow control" |
@@ -68,6 +69,15 @@ PSRAM loads them). Below `join_min_free` it answers `low_memory`, and a
 device added while joining is open with less free closes joining (event
 `join_closed`, topic `network`). Devices restored at boot or imported
 are bounded by the device limit only.
+
+Groups, scenes and bindings have no limit of their own. Measured on a
+classic ESP32 with the image of `zrh-lite` (Rust data partly in IRAM,
+[iram-heap.md](iram-heap.md)), a simulated radio with 24 devices, 12 lamps
+in 32 groups each (384 members) and two clients that ask for every list
+without a pause: about 45 KB more in use than without groups, at least
+47 KB of DRAM free in 7 runs. That 384 members are the most a hub of this
+size meets is an assumption (24 lamps in 16 groups each), not a limit that
+is checked.
 
 The NCP health watchdog (device-support 14.6) runs as with PSRAM, with
 the same thresholds and its backoff kept in the store. Its state is

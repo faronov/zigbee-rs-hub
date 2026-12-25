@@ -76,6 +76,10 @@ pub struct Resources {
     /// every device lives in internal RAM (`docs/no-psram.md`, measured
     /// per device).
     pub max_devices: Option<usize>,
+    /// Requests about groups and bindings on their way to devices, at most
+    /// (`None`: all at once); the others wait. Each takes about 250 B until
+    /// it is answered or given up: 100 members added together took 25 KB.
+    pub group_requests: Option<usize>,
     /// Frames kept per device for `devices/diagnostics`.
     pub diag_frames: usize,
     /// Bytes of the recent log lines kept for `hub/logs` (internal heap
@@ -165,6 +169,7 @@ impl Resources {
         health_devices: 256,
         health_hours: 24,
         max_devices: None,
+        group_requests: None,
         diag_frames: 50,
         diag_frames_bytes: None,
         log_ring_bytes: 3 * 1024,
@@ -220,6 +225,7 @@ impl Resources {
         health_devices: NO_PSRAM_MAX_DEVICES + 8,
         health_hours: 6,
         max_devices: Some(NO_PSRAM_MAX_DEVICES),
+        group_requests: Some(8),
         diag_frames: 8,
         // Every device's 8 frames up to about 15 devices (frames of
         // ~26 B), fewer each beyond.

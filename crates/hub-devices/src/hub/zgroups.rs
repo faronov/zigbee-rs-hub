@@ -221,6 +221,8 @@ struct GroupEntities {
     state: EntityState,
     /// Hash of the last published state message.
     last: u64,
+    /// Whether the group was available in it.
+    available: bool,
 }
 
 /// Groups, scenes and bindings of the hub.
@@ -261,13 +263,9 @@ impl ZgState {
     }
 }
 
-/// What a group contributes to a list ([`Hub::zg_items`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ZgList {
-    Devices,
-    Entities,
-    States,
-}
+/// Requests on their way to one device that sleeps, at most, on a hub with
+/// [`HubConfig::group_requests`](crate::hub::HubConfig::group_requests).
+const ASLEEP: usize = 4;
 
 /// `grp:<4 hex>`.
 pub fn group_device_id(id: u16) -> String {
@@ -748,10 +746,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub(crate) fn zg_state_of(&self, uid: &str) -> Option<J> {
         let g = self.zg.get(group_of(uid)?)?;
         let dev = group_device_id(g.id);
-        let e = self
-            .zg_build(g, false)
-            .into_iter()
-            .find(|e| e.is(&dev, uid))?;
+        let e = self.zg_build(g, false, Some(uid)).pop()?;
         Some(e.state_msg(&dev, self.group_available(g)))
     }
 
@@ -819,27 +814,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.zg.groups.iter().map(|g| g.id).collect()
     }
 
-    /// What group `id` contributes to a list (`kind`): its device record,
-    /// entity records, state messages or group record; `None` once it is
-    /// gone.
-    pub(crate) fn zg_items(&self, kind: ZgList, id: u16) -> Option<Vec<J>> {
-        let g = self.zg.groups.iter().find(|g| g.id == id)?;
-        let dev = group_device_id(g.id);
-        Some(match kind {
-            ZgList::Devices => self.zg_device_record(&dev).into_iter().collect(),
-            ZgList::Entities => self
-                .zg_build(g, true)
-                .iter()
-                .map(|e| e.record(&dev))
-                .collect(),
-            ZgList::States => {
-                let av = self.group_available(g);
-                self.zg_build(g, false)
-                    .iter()
-                    .map(|e| e.state_msg(&dev, av))
-                    .collect()
-            }
-        })
+    /// The uids of group `id`'s entities, none once it is gone.
+    pub(crate) fn zg_uids(&self, id: u16) -> Vec<String> {
+        let ge = self.zg.get(id).and_then(|g| g.ents.as_ref());
+        ge.map_or_else(Vec::new, |ge| ge.uids.clone())
     }
 
     /// The devices with ZDO bindings, in list order (`bindings/list`).
@@ -858,9 +836,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         Some(self.bindings_view(b))
     }
 
-    /// Group `g`'s entities, built from the representative member's
-    /// definition (`full`; otherwise only what state messages need).
-    fn zg_build(&self, g: &Group, full: bool) -> Vec<Entity> {
+    /// Group `g`'s entities, or only `uid`, built from the representative
+    /// member's definition (`full`; otherwise only what state messages need).
+    fn zg_build(&self, g: &Group, full: bool, uid: Option<&str>) -> Vec<Entity> {
+        let dev = group_device_id(g.id);
+        let wanted = |e: &Entity| uid.is_none_or(|uid| e.is(&dev, uid));
         let Some(ge) = &g.ents else {
             return Vec::new();
         };
@@ -878,11 +858,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             e.state = ge.state.clone();
             out.push(e);
         }
-        for s in &g.scenes {
+        out.retain(wanted);
+        let scenes = g.scenes.iter().map(|s| {
             let mut def = EntityDef::new(format!("scene_{}", s.id), Platform::Scene);
             def.name = Some(s.name.clone());
-            out.push(group_entity(def));
-        }
+            group_entity(def)
+        });
+        out.extend(scenes.filter(wanted));
         out
     }
 
@@ -891,10 +873,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub fn zg_entity_record(&self, uid: &str) -> Option<J> {
         let g = self.zg.get(group_of(uid)?)?;
         let dev = group_device_id(g.id);
-        let e = self
-            .zg_build(g, true)
-            .into_iter()
-            .find(|e| e.is(&dev, uid))?;
+        let e = self.zg_build(g, true, Some(uid)).pop()?;
         Some(e.record(&dev))
     }
 
@@ -905,7 +884,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             let av = self.group_available(g);
             let dev = group_device_id(g.id);
             out.extend(
-                self.zg_build(g, false)
+                self.zg_build(g, false, None)
                     .iter()
                     .map(|e| e.state_msg(&dev, av)),
             );
@@ -984,21 +963,30 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(g) = self.zg.get_mut(id) else {
             return;
         };
-        let old = g.ents.take();
+        let mut old = g.ents.take();
         if uids.is_empty() {
             self.zg_entities_removed(id, old);
             return;
         }
         let changed = old.as_ref().is_none_or(|o| o.sig != sig);
-        let (old_uids, last) = old
-            .as_ref()
-            .map_or((Vec::new(), 0), |o| (o.uids.clone(), o.last));
+        let (old_uids, state, last, available) = old
+            .as_mut()
+            .map(|o| {
+                (
+                    o.uids.clone(),
+                    std::mem::take(&mut o.state),
+                    o.last,
+                    o.available,
+                )
+            })
+            .unwrap_or_default();
         g.ents = Some(GroupEntities {
             sig,
             main: main.map(|(p, r, _)| (p, r)),
             uids: uids.clone(),
-            state: EntityState::default(),
+            state,
             last,
+            available,
         });
         if old.is_none() {
             self.emit(HubEvent::DeviceAdded(dev));
@@ -1100,7 +1088,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(ge) = self.zg.get_mut(id).and_then(|g| g.ents.as_mut()) else {
             return;
         };
+        // Each tick asks for every group, and a member's report for each it is
+        // in: no message is made to see that nothing changed.
+        let same = ge.last != 0
+            && ge.available == available
+            && ge.state.value() == st.value()
+            && ge.state.parts() == st.parts();
         ge.state = st;
+        ge.available = available;
+        if only_changed && same {
+            return;
+        }
         let now = Box::new(GroupState {
             group: id,
             platform,
@@ -1327,32 +1325,69 @@ impl<T: ZigbeeTransport> Hub<T> {
         }
     }
 
+    /// What the devices still have to be asked for, sent or not: removals
+    /// first, a device's group table may be full.
+    fn zg_open(&self) -> impl Iterator<Item = (&str, ZgOp)> {
+        let members = |state: MemberState| {
+            self.zg.groups.iter().flat_map(move |g| {
+                let of = g.members.iter().filter(move |m| m.state == state);
+                of.map(move |m| (&*m.device, g.id, m.endpoint))
+            })
+        };
+        let binds = self.zg.bindings.iter().flat_map(|b| {
+            let ops = b.ops.iter().filter(|o| o.failed.is_none());
+            ops.map(|o| (&*b.device, ZgOp::Bind(o.entry, o.unbind)))
+        });
+        members(MemberState::Removing)
+            .map(|(d, g, ep)| (d, ZgOp::RemoveGroup(g, ep)))
+            .chain(members(MemberState::Pending).map(|(d, g, ep)| (d, ZgOp::AddGroup(g, ep))))
+            .chain(binds)
+    }
+
     /// (Re)sends what is not confirmed: memberships, removals, bindings;
     /// drops members and records of devices that are gone. While a request
     /// about the same is on its way, in whatever direction, the wish waits
-    /// for its end.
+    /// for its end. So does what is over the limits:
+    /// [`HubConfig::group_requests`] to the devices that are always awake
+    /// together, [`ASLEEP`] to each other one, whose requests hold up
+    /// nobody else.
+    ///
+    /// [`HubConfig::group_requests`]: crate::hub::HubConfig::group_requests
     fn zg_pump(&mut self, now: Millis) {
         self.zg_drop_gone();
-        let mut todo = Vec::new();
-        for g in &self.zg.groups {
-            for m in &g.members {
-                let op = match m.state {
-                    MemberState::Pending => ZgOp::AddGroup(g.id, m.endpoint),
-                    MemberState::Removing => ZgOp::RemoveGroup(g.id, m.endpoint),
-                    _ => continue,
-                };
-                todo.push((m.device.clone(), op));
+        let sleepy = |d: &str| self.devices.get(d).is_some_and(Device::sleepy);
+        let limit = self.cfg.group_requests;
+        let mut room = limit.map_or(usize::MAX, |max| {
+            let out = self.pending.values();
+            let out = out.filter(|p| matches!(p.purpose, Purpose::Group(_)) && !sleepy(&p.device));
+            max.saturating_sub(out.count())
+        });
+        let mut todo: Vec<(String, ZgOp)> = Vec::new();
+        for (d, op) in self.zg_open() {
+            let sleepy = sleepy(d);
+            if !sleepy && room == 0 || self.zg_out(d).any(|o| o.conflicts(&op)) {
+                continue;
             }
-        }
-        for b in &self.zg.bindings {
-            for o in b.ops.iter().filter(|o| o.failed.is_none()) {
-                todo.push((b.device.clone(), ZgOp::Bind(o.entry, o.unbind)));
+            if !sleepy {
+                room -= 1;
+            } else if limit.is_some() {
+                let new = todo.iter().filter(|(x, _)| x == d).count();
+                if self.zg_out(d).count() + new >= ASLEEP {
+                    continue;
+                }
             }
+            todo.push((d.to_string(), op));
         }
         for (d, op) in todo {
-            if !self.zg_out(&d).any(|o| o.conflicts(&op)) {
-                self.zg_send(&d, op, now);
-            }
+            self.zg_send(&d, op, now);
+        }
+    }
+
+    /// A request of this module was answered: the next one that waits goes
+    /// out ([`Self::zg_tick`] sends what a failure made room for).
+    pub(crate) fn zg_next(&mut self, now: Millis) {
+        if self.cfg.group_requests.is_some() {
+            self.zg_pump(now);
         }
     }
 
@@ -1499,7 +1534,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         );
         let b = self.zg.binds(id);
         if start == 0 {
-            b.pages.clear();
+            b.pages = Vec::new();
         }
         let mut got = 0u8;
         for _ in 0..count {
@@ -1561,6 +1596,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             ZgOp::MgmtBind(_) => {
                 let b = self.zg.binds(id);
                 b.reading = false;
+                b.pages = Vec::new();
                 b.read_error = Some(err.message);
                 self.bindings_event(id);
             }
@@ -2145,7 +2181,15 @@ impl<T: ZigbeeTransport> Hub<T> {
             .map(|(d, e)| (mkey(d, *e), "pending".to_string()))
             .collect();
         for (d, e) in members {
-            self.zg_send(&d, ZgOp::StoreScene(id, sid, e), now);
+            let op = ZgOp::StoreScene(id, sid, e);
+            // One that waits for the device to wake stores what is then.
+            let waits = self.devices.get(&d).is_some_and(|d| {
+                let mut queue = d.wait.queue.iter();
+                queue.any(|q| matches!(&q.purpose, Purpose::Group(o) if *o == op))
+            });
+            if !waits {
+                self.zg_send(&d, op, now);
+            }
         }
         self.group_event(id);
         self.zg_sync(id);
@@ -2303,9 +2347,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             status: "ok",
         };
         let ent = self
-            .zg_build(g, true)
-            .into_iter()
-            .find(|e| e.is(&group_device_id(g.id), uid))
+            .zg_build(g, true, Some(uid))
+            .pop()
             .ok_or_else(missing)?;
         if ent.r.def.platform == Platform::Scene {
             if command != "activate" {
