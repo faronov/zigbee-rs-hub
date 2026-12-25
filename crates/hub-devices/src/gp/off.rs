@@ -96,6 +96,16 @@ impl<T: ZigbeeTransport> Hub<T> {
     pub(crate) fn gp_gone(&mut self, _gpd: GpdId) {}
     /// No sink.
     pub fn gp_session(&mut self) {}
+    /// There are none.
+    pub fn gp_drop_bindings(&mut self, _ids: &[u32]) {}
+    /// There is no window.
+    pub fn gp_window_open(&self) -> bool {
+        false
+    }
+    /// There is no window.
+    pub fn gp_commissioning_close(&mut self, _now: Millis) -> Result<(), ApiError> {
+        Ok(())
+    }
     /// No settings.
     pub fn gp_apply_config(&mut self, _now: Millis) {}
     pub(crate) fn gp_window_tick(&mut self, _now: Millis) {}

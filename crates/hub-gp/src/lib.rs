@@ -18,8 +18,9 @@ mod convert;
 mod tests;
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
-use hub_coord::gp::{DirectGpdf, GpFrame, GpdfSend, GpRequest};
+use hub_coord::gp::{DirectGpdf, GpFrame, GpSinkRecord, GpdfSend, GpRequest};
 use hub_coord::{ApsDst, ApsIndication, ApsRequest, CoordError, EndpointConfig, GpEvent, TxOptions};
 use log::debug;
 use zigbee_crypto::SoftwareAesProvider;
@@ -27,11 +28,12 @@ use zigbee_gp::cluster::{
     CommissioningNotification, GppGpdLink, Notification, ProxyCommissioningMode, ProxyInfo, Response, client_cmd,
     exit_mode, server_cmd,
 };
+use zigbee_gp::config::SinkTableResponse;
 use zigbee_gp::frame::{GP_PROTOCOL_VERSION, parse};
 use zigbee_gp::proxy::{DestAddr, TxFrame};
 use zigbee_gp::sink::{
-    MAX_SINK_ENTRY_ENCODED_LEN, ServerCommand, Sink, SinkConfig, SinkCommissioningExit, SinkEntry, SinkEvent, SinkOutcome, SinkTx,
-    exit_mode_attr, zcl_status,
+    MAX_SINK_ENTRY_ENCODED_LEN, ServerCommand, Sink, SinkConfig, SinkCommissioningExit, SinkEntry, SinkEvent, SinkOutcome, SinkTableRequest,
+    SinkTx, exit_mode_attr, zcl_status,
 };
 use zigbee_gp::types::{GpdId, KeyType, SecurityLevel, cmd};
 use zigbee_gp::{GP_CLUSTER_ID, GP_ENDPOINT, GP_PROFILE_ID};
@@ -46,11 +48,13 @@ const OWN: u16 = 0x0000;
 const PROXIES: u16 = 0xFFFD;
 /// A Commissioning Reply waits this long for the GPD's next frame: a switch
 /// sends that at the user's next press.
-const REPLY_LIFETIME_MS: u16 = 30_000;
+const REPLY_LIFETIME_MS: u64 = 30_000;
 /// Before a new proxy is told the pairings: its joining goes first.
 const TELL_AFTER_MS: u64 = 10_000;
 /// Between two of them.
 const TELL_MS: u64 = 500;
+/// The same when all proxies are told: each is a broadcast.
+const TELL_ALL_MS: u64 = 3_000;
 
 /// How long the proxies' commissioning mode stays closed before it opens
 /// again ([`HostSink::refresh_proxies`]). Of the proxies tried, some missed 0.7 s.
@@ -61,6 +65,8 @@ const REOPEN_MS: u64 = 1_000;
 pub const NOT_STORED: u8 = 0x80;
 /// The same: the hub has no room for another device.
 pub const NO_ROOM: u8 = 11;
+/// The same: the hub has too little memory for another device.
+pub const LOW_MEMORY: u8 = 0x81;
 
 /// Version of a stored pairing ([`HostSink::load`]).
 const VERSION: u8 = 1;
@@ -72,6 +78,8 @@ const ZCL_MANUFACTURER: u8 = 0x04;
 const ZCL_TO_CLIENT: u8 = 0x08;
 const ZCL_NO_DEFAULT_RESPONSE: u8 = 0x10;
 const ZCL_DEFAULT_RESPONSE: u8 = 0x0B;
+/// `RemoteSinkTableRequest.index`: by GPD ID.
+const BY_GPD: u8 = 0xFF;
 
 /// The GP endpoint the backend registers for the sink. `direct`: the NCP
 /// hands over the GPDFs its radio hears (GP Target+, else GP Target).
@@ -96,6 +104,54 @@ pub fn is_gp(i: &ApsIndication) -> bool {
         && i.cluster == GP_CLUSTER_ID
         && i.src_ep == GP_ENDPOINT
         && i.payload.first().is_some_and(command)
+}
+
+/// The frame that asks the light (or its like) `r` names for its Sink
+/// Table, with the ZCL sequence number `tsn`.
+pub fn remote_request(r: &GpRequest, tsn: u8) -> Option<ApsRequest> {
+    let GpRequest::RemoteSinkTableRequest { dst, index, gpd_id } = r else { return None };
+    let ask = match *index {
+        BY_GPD => SinkTableRequest::ByGpdId(convert::sink_gpd_id(gpd_id)),
+        i => SinkTableRequest::ByIndex(i),
+    };
+    let mut b = [0; 16];
+    let n = ask.encode(&mut b).ok()?;
+    let mut zcl = vec![ZCL_CLUSTER_SPECIFIC | ZCL_NO_DEFAULT_RESPONSE, tsn, server_cmd::SINK_TABLE_REQUEST];
+    zcl.extend(&b[..n]);
+    Some(aps(ApsDst::Nwk(*dst), zcl))
+}
+
+/// What a frame for the GP endpoint that is not the sink's ([`is_gp`])
+/// answers to a [`remote_request`]. `Some(None)`: it is another sink's
+/// command to proxies, which may carry a GPD's key: nobody's here.
+pub fn remote_answer(i: &ApsIndication) -> Option<Option<GpEvent>> {
+    if i.profile != GP_PROFILE_ID || i.cluster != GP_CLUSTER_ID || i.src_ep != GP_ENDPOINT {
+        return None;
+    }
+    let [fc, tsn, command_id, payload @ ..] = &i.payload[..] else { return None };
+    let (src_nwk, zcl_tsn) = (i.src_nwk, *tsn);
+    match (fc & 0x03 == ZCL_CLUSTER_SPECIFIC, *command_id) {
+        (true, client_cmd::SINK_TABLE_RESPONSE) => Some(SinkTableResponse::decode(payload).ok().map(|r| {
+            let records: Vec<_> = r.entries().map_while(Result::ok).map(|e| convert::record(&e)).collect();
+            GpEvent::RemoteSinkTable {
+                src_nwk,
+                zcl_tsn,
+                status: r.status,
+                total: r.total,
+                start_index: r.start_index,
+                incomplete: records.len() < usize::from(r.count),
+                records,
+            }
+        })),
+        (true, _) => Some(None),
+        // Its Default Response: there is no such table.
+        (false, ZCL_DEFAULT_RESPONSE) if payload.first() == Some(&server_cmd::SINK_TABLE_REQUEST) => {
+            let zcl_status = payload.get(1).copied().unwrap_or(zcl_status::UNSUP_COMMAND);
+            let command_id = server_cmd::SINK_TABLE_REQUEST;
+            Some(Some(GpEvent::RemoteStatus { src_nwk, zcl_tsn, command_id, zcl_status }))
+        }
+        _ => None,
+    }
 }
 
 /// The network the sink works in.
@@ -128,11 +184,11 @@ pub enum Out {
 pub struct Change {
     /// The GPD.
     pub gpd_id: hub_coord::gp::GpdId,
-    /// Its device ID.
-    pub device_id: u8,
-    /// The pairing to store (it holds the GPD's key: not to be logged);
-    /// `None`: removed.
-    pub part: Option<Vec<u8>>,
+    /// The pairing to store (it holds the GPD's key: not to be logged), and
+    /// what the hub may know of it; `None`: removed.
+    pub part: Option<(Vec<u8>, GpSinkRecord)>,
+    /// The payload of the Commissioning command, if the input brought it.
+    pub payload: Option<Vec<u8>>,
 }
 
 /// Frames the sink took and why it dropped others.
@@ -253,10 +309,15 @@ impl HostSink {
     /// The pairing the last input made or removed: to be stored now.
     pub fn change(&self) -> Option<Change> {
         self.events.iter().find_map(|e| match e {
-            GpEvent::Commissioned { gpd_id, device_id, .. } => {
-                Some(Change { gpd_id: *gpd_id, device_id: *device_id, part: self.part(gpd_id) })
+            GpEvent::Commissioned { gpd_id, record, .. } => {
+                let payload = self.events.iter().find_map(|e| match e {
+                    GpEvent::Frame(f) if f.gpd_id == *gpd_id && f.command_id == cmd::COMMISSIONING => Some(f.payload.clone()),
+                    _ => None,
+                });
+                let part = self.part(gpd_id).map(|p| (p, record.clone()));
+                Some(Change { gpd_id: *gpd_id, part, payload })
             },
-            GpEvent::Decommissioned { gpd_id } => Some(Change { gpd_id: *gpd_id, device_id: 0xFF, part: None }),
+            GpEvent::Decommissioned { gpd_id } => Some(Change { gpd_id: *gpd_id, part: None, payload: None }),
             _ => None,
         })
     }
@@ -277,9 +338,9 @@ impl HostSink {
             at <= self.mark || !matches!(o, Out::Aps(a) if a.payload.get(2) == Some(&client_cmd::PAIRING))
         });
         self.events.retain(|e| matches!(e, GpEvent::Commissioning { .. }));
-        self.sink.remove_quietly(&gpd);
-        if let Some((_, Some(e))) = self.before.take().filter(|(g, _)| g.matches(&gpd)) {
-            let _ = self.sink.restore(e.with_counter_exact(true));
+        match self.before.take().filter(|(g, _)| g.matches(&gpd)) {
+            Some((_, Some(e))) => drop(self.sink.reinstate(e)),
+            _ => drop(self.sink.remove_quietly(&gpd)),
         }
         while self.sink.take_event().is_some() {}
         self.dirty |= self.sink.take_dirty();
@@ -326,16 +387,54 @@ impl HostSink {
         self.dirty |= self.sink.take_dirty();
     }
 
-    /// Nothing is paired and no window is open: the sink is not needed.
+    /// The network's records are gone: so is every pairing, a commissioning
+    /// under way and the window. The proxies are told to close theirs.
+    pub fn clear(&mut self, now_ms: u64) {
+        let gpd = self.waiting.as_ref().map(|w| w.gpd);
+        if let Some(gpd) = gpd {
+            self.cancel(gpd);
+        }
+        self.sink.exit_commissioning();
+        while let Some(tx) = self.net.and_then(|_| self.sink.poll(now_ms as u32)) {
+            self.transmit(tx, now_ms);
+        }
+        self.events.clear();
+        self.take_events();
+        self.sink.clear();
+        self.sink.take_dirty();
+        (self.before, self.dirty, self.proxies, self.reopen) = (None, false, None, None);
+        self.saved.clear();
+        self.telling.clear();
+    }
+
+    /// Nothing is paired, no window is open and nothing waits to be taken:
+    /// the sink is not needed.
     pub fn idle(&self) -> bool {
-        self.paired() == 0 && !self.sink.in_commissioning_mode() && self.waiting.is_none()
+        self.paired() == 0
+            && !self.sink.in_commissioning_mode()
+            && self.waiting.is_none()
+            && self.out.is_empty()
+            && self.events.is_empty()
+    }
+
+    /// Tells all proxies the pairings once, by broadcasts: they may have
+    /// missed one when the hub or its radio stopped right after a
+    /// commissioning.
+    pub fn tell_all(&mut self, now_ms: u64) {
+        self.tell_to(PROXIES, now_ms);
     }
 
     /// Tells the proxy of the router `nwk` the pairings, one GP Pairing
     /// every [`TELL_MS`] after a pause for its joining. Known pairings do
     /// not change there.
     pub fn new_proxy(&mut self, nwk: u16, now_ms: u64) {
-        if self.paired() == 0 || self.telling.contains(&nwk) || nwk == OWN || nwk >= 0xFFF8 {
+        if nwk != OWN && nwk < 0xFFF8 {
+            self.tell_to(nwk, now_ms);
+        }
+    }
+
+    fn tell_to(&mut self, nwk: u16, now_ms: u64) {
+        if self.paired() == 0 || self.telling.contains(&nwk) {
             return;
         }
         if self.telling.is_empty() {
@@ -350,7 +449,7 @@ impl HostSink {
         if now_ms < due || self.net.is_none() {
             return;
         }
-        self.tell = (at + 1, now_ms + TELL_MS);
+        self.tell = (at + 1, now_ms + if nwk == PROXIES { TELL_ALL_MS } else { TELL_MS });
         let Some(e) = self.sink.entries().get(at) else {
             self.telling.pop_front();
             self.tell.0 = 0;
@@ -376,6 +475,11 @@ impl HostSink {
     /// Whether the GPD is paired here.
     pub fn has(&self, gpd: &hub_coord::gp::GpdId) -> bool {
         self.entry(&convert::sink_gpd_id(gpd)).is_some()
+    }
+
+    /// What the hub may know of the pairing of `gpd`, with its live counter.
+    pub fn record(&self, gpd: &hub_coord::gp::GpdId) -> Option<GpSinkRecord> {
+        self.entry(&convert::sink_gpd_id(gpd)).map(convert::record)
     }
 
     /// Paired GPDs.
@@ -432,10 +536,10 @@ impl HostSink {
                 self.proxies = (flags & 0x01 != 0).then_some(until);
                 self.reopen = None;
             }
-            // Not paired here (a GPD of an earlier sink): nothing to undo.
+            // The owner has deleted its record: this cannot fail. It may be
+            // not paired here (a GPD of an earlier sink).
             GpRequest::SinkRemove { gpd_id, flags } => {
                 let gpd = convert::sink_gpd_id(gpd_id);
-                self.remember(gpd);
                 if flags & 0x01 != 0 {
                     self.sink.remove(&gpd);
                 } else {
@@ -461,12 +565,31 @@ impl HostSink {
             debug!("gp: {} waits: another device is being answered", convert::gpd_id(&gpd));
             return false;
         }
-        self.remember(gpd);
         true
     }
 
+    /// The one two-way commissioning at a time is that of `gpd` from the
+    /// moment the sink has taken it up: its reply may go out later (a proxy
+    /// is elected first).
+    fn reserve(&mut self, gpd: GpdId, rx_after_tx: bool, now_ms: u64) {
+        if rx_after_tx && self.waiting.is_none() && self.sink.is_pending(&gpd) {
+            self.waiting = Some(Waiting { gpd, until: now_ms + REPLY_LIFETIME_MS, radio: false, proxy: false });
+        }
+    }
+
+    /// Ends the commissioning of `gpd` under way, and takes back the reply
+    /// that waits for it. A pairing it has stays.
+    fn cancel(&mut self, gpd: GpdId) {
+        self.sink.cancel_commissioning(&gpd);
+        if self.waiting.take_if(|w| w.gpd == gpd).is_some_and(|w| w.radio) {
+            self.take_back(convert::gpd_id(&gpd));
+        }
+    }
+
+    /// The pairing of `gpd` before an input of it, whatever that is: a
+    /// removal is not always told by what can be read of the frame. In case
+    /// what it leads to cannot be stored.
     fn remember(&mut self, gpd: GpdId) {
-        // In case the new one cannot be stored.
         self.before = Some((gpd, self.entry(&gpd).cloned()));
         self.mark = self.out.len();
     }
@@ -495,13 +618,21 @@ impl HostSink {
     /// The sink's part of a client command; its ZCL status.
     #[inline(never)]
     fn server_command(&mut self, c: &ServerCommand<'_>, lqi: u8, now_ms: u64) -> u8 {
+        let mut two_way = None;
         match c.command_id {
-            server_cmd::NOTIFICATION | server_cmd::SINK_TABLE_REQUEST | server_cmd::PAIRING_SEARCH => {}
+            server_cmd::SINK_TABLE_REQUEST | server_cmd::PAIRING_SEARCH => {}
+            server_cmd::NOTIFICATION => {
+                if let Ok(n) = Notification::decode(c.payload) {
+                    self.remember(n.gpd_id);
+                }
+            }
             server_cmd::COMMISSIONING_NOTIFICATION => {
-                if let Ok(n) = CommissioningNotification::decode(c.payload)
-                    && !self.admit(n.gpd_id, n.rx_after_tx)
-                {
-                    return zcl_status::SUCCESS;
+                if let Ok(n) = CommissioningNotification::decode(c.payload) {
+                    if !self.admit(n.gpd_id, n.rx_after_tx) {
+                        return zcl_status::SUCCESS;
+                    }
+                    self.remember(n.gpd_id);
+                    two_way = n.rx_after_tx.then_some(n.gpd_id);
                 }
             }
             // Only the hub opens its window or changes a pairing.
@@ -515,6 +646,9 @@ impl HostSink {
                 return zcl_status::INVALID_FIELD;
             }
         };
+        if let Some(gpd) = two_way {
+            self.reserve(gpd, true, now_ms);
+        }
         let Some(outcome) = outcome else { return status };
         let proxy = |p: ProxyInfo| match p {
             ProxyInfo::Link { gpp_short, link } => (gpp_short, Some(link)),
@@ -573,6 +707,7 @@ impl HostSink {
         if commissioning && !self.admit(gpd_id, f.rx_after_tx) {
             return;
         }
+        self.remember(gpd_id);
         let meta = Meta {
             origin: 1,
             gpd_id,
@@ -602,6 +737,7 @@ impl HostSink {
             self.stats.malformed += 1;
             return;
         };
+        self.reserve(gpd_id, f.rx_after_tx, now_ms);
         let readable = commissioning && (!level.is_protected() || f.opened);
         self.report(&meta, outcome, readable.then_some(&f.payload));
         self.poll(now_ms);
@@ -804,16 +940,14 @@ impl HostSink {
     /// closed) or took too long leaves no reply behind. A Channel
     /// Configuration belongs to no device yet.
     fn end_waiting(&mut self, now_ms: u64) {
-        let over = |w: &mut Waiting| {
+        let over = |w: &&Waiting| {
             now_ms >= w.until || (w.gpd != GpdId::SrcId(0) && !self.sink.is_pending(&w.gpd))
         };
-        let ended = self.waiting.take_if(over);
-        if let Some(w) = &ended
-            && w.radio
-        {
-            self.take_back(convert::gpd_id(&w.gpd));
+        let ended = self.waiting.as_ref().filter(over).map(|w| (w.gpd, w.proxy));
+        if let Some((gpd, _)) = ended {
+            self.cancel(gpd);
         }
-        self.refresh_proxies(ended.is_some_and(|w| w.proxy), now_ms);
+        self.refresh_proxies(ended.is_some_and(|(_, proxy)| proxy), now_ms);
     }
 
     /// A proxy that answered a two-way GPD can keep the reply it did not get
@@ -883,7 +1017,7 @@ impl HostSink {
         let before = self.waiting.take().filter(|w| w.gpd.matches(&r.gpd_id));
         let mut w = before.unwrap_or(Waiting {
             gpd: r.gpd_id,
-            until: now_ms + u64::from(REPLY_LIFETIME_MS),
+            until: now_ms + REPLY_LIFETIME_MS,
             radio: false,
             proxy: false,
         });
@@ -896,7 +1030,9 @@ impl HostSink {
             return;
         }
         w.radio |= net.bidirectional && r.tx_channel() == net.channel;
-        self.waiting = (w.radio || w.proxy).then_some(w);
+        let until = w.until;
+        let kept = w.radio || w.proxy || self.sink.is_pending(&w.gpd);
+        self.waiting = kept.then_some(w);
         if !net.bidirectional {
             return;
         }
@@ -908,26 +1044,17 @@ impl HostSink {
             gpd_id,
             command_id: r.command_id,
             payload: r.payload.to_vec(),
-            lifetime_ms: REPLY_LIFETIME_MS,
+            until: Some(Instant::now() + Duration::from_millis(until.saturating_sub(now_ms))),
         }));
     }
 
     fn take_back(&mut self, gpd_id: hub_coord::gp::GpdId) {
         let command_id = cmd::COMMISSIONING_REPLY;
-        self.out.push_back(Out::Gpdf(GpdfSend { gpd_id, command_id, payload: Vec::new(), lifetime_ms: 0 }));
+        self.out.push_back(Out::Gpdf(GpdfSend { gpd_id, command_id, payload: Vec::new(), until: None }));
     }
 
     fn aps(&mut self, dst: ApsDst, payload: Vec<u8>) {
-        let ack = matches!(dst, ApsDst::Nwk(n) if n < 0xFFF8);
-        self.out.push_back(Out::Aps(ApsRequest {
-            dst,
-            dst_ep: GP_ENDPOINT,
-            src_ep: GP_ENDPOINT,
-            profile: GP_PROFILE_ID,
-            cluster: GP_CLUSTER_ID,
-            payload,
-            options: TxOptions { ack, ..TxOptions::default() },
-        }));
+        self.out.push_back(Out::Aps(aps(dst, payload)));
     }
 
     /// The next thing to do.
@@ -942,6 +1069,9 @@ impl HostSink {
 
     /// When [`Self::poll`] is due next (the clock of `now_ms`).
     pub fn next_due(&self, now_ms: u64) -> Option<u64> {
+        if !self.out.is_empty() || !self.events.is_empty() {
+            return Some(now_ms);
+        }
         self.net?;
         if self.sink.has_tx() {
             return Some(now_ms);
@@ -960,6 +1090,20 @@ impl HostSink {
     pub fn settle(&mut self) {
         self.sink.settle_all();
         self.dirty = true;
+    }
+}
+
+/// A frame from the GP endpoint to that of `dst`.
+fn aps(dst: ApsDst, payload: Vec<u8>) -> ApsRequest {
+    let ack = matches!(dst, ApsDst::Nwk(n) if n < 0xFFF8);
+    ApsRequest {
+        dst,
+        dst_ep: GP_ENDPOINT,
+        src_ep: GP_ENDPOINT,
+        profile: GP_PROFILE_ID,
+        cluster: GP_CLUSTER_ID,
+        payload,
+        options: TxOptions { ack, ..TxOptions::default() },
     }
 }
 

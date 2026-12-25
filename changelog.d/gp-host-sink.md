@@ -18,5 +18,11 @@
 - Green Power settings you change (`gp/config`) are kept over a restart and
   written to the radio in every session, again until it confirms them. Before, a
   restart of the radio brought its defaults back while the hub showed yours.
-- A removed Green Power device and its bindings are deleted from the hub's
-  store before the removal is confirmed.
+- With the sink on the hub, removing a Green Power device deletes its bindings,
+  then its record, before the removal is confirmed. If the store refuses, the
+  removal fails and can be repeated.
+- The Green Power window opens only when joining would: not with too little
+  memory, and with an unavailable store only after you confirm it. It closes
+  when memory runs low.
+- The frame history and the frame subscription show of raw Green Power
+  commands only which command it was and its length: they can carry a key.

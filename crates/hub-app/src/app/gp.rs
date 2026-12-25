@@ -16,20 +16,21 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use hub_coord::gp::{DirectGpdf, GpdId};
+use hub_coord::gp::{DirectGpdf, GpSinkRecord, GpdId};
 use hub_coord::{ApsIndication, CoordError, GpEvent, GpRequest, Heard, NetState, Reply, SessionState};
 use hub_devices::device::Millis;
-use hub_devices::transport::{Outcome, Request, RequestId, Terminal};
+use hub_devices::transport::{Outcome, Progress, Request, RequestId, Terminal};
 use hub_gp::{HostSink, Network, Out};
 use log::{debug, warn};
 
 use super::Runner;
+use super::joins::new_device_refused;
 
 /// Request IDs of the engine's `gp/*` requests; the backends count theirs
 /// from 1.
 const IDS: u32 = 0x8000_0000;
-/// The GP group is joined again this long after a refusal, then twice as
-/// long…
+/// The GP group is joined or left again this long after a refusal, then
+/// twice as long…
 const JOIN_RETRY_MS: u64 = 5_000;
 /// … up to this.
 const JOIN_RETRY_MAX_MS: u64 = 300_000;
@@ -38,8 +39,10 @@ const JOIN_RETRY_MAX_MS: u64 = 300_000;
 #[derive(Default)]
 struct Join {
     epoch: Option<u32>,
-    joined: bool,
-    asked: Option<RequestId>,
+    /// `None`: not known. A radio that keeps its groups may still be in
+    /// that of an earlier session.
+    joined: Option<bool>,
+    asked: Option<(RequestId, bool)>,
     /// Not before this.
     at: u64,
     wait: u64,
@@ -56,6 +59,8 @@ pub struct GpHost {
     ids: u32,
     /// The engine's requests, not carried out yet.
     queue: VecDeque<(RequestId, GpRequest)>,
+    /// The proxies have been told the pairings in this session.
+    told: bool,
     join: Join,
 }
 
@@ -80,6 +85,7 @@ impl GpHost {
             t0: Instant::now(),
             ids: 0,
             queue: VecDeque::new(),
+            told: false,
             join: Join::default(),
         }
     }
@@ -107,24 +113,31 @@ impl GpHost {
 
     /// `true`: `id` was the sink's request for its group.
     pub fn outcome(&mut self, id: RequestId, o: &Outcome) -> bool {
-        if self.join.asked != Some(id) {
-            return false;
-        }
+        let Some((_, add)) = self.join.asked.filter(|(x, _)| *x == id) else { return false };
         if let Outcome::Done(t) = o {
             self.join.asked = None;
-            self.joined(matches!(t, Terminal::Done(_) | Terminal::Delivered));
+            self.joined(add, matches!(t, Terminal::Done(_) | Terminal::Delivered));
         }
         true
     }
 
-    fn joined(&mut self, ok: bool) {
-        self.join.joined = ok;
-        if !ok {
-            let wait = self.join.wait.max(JOIN_RETRY_MS);
-            self.join.at = self.now() + wait;
-            self.join.wait = (wait * 2).min(JOIN_RETRY_MAX_MS);
-            warn!("gp: the radio is not in the Green Power group yet: again in {} s", wait / 1000);
+    fn joined(&mut self, add: bool, ok: bool) {
+        // Refused to leave a group it was not known to be in: it is not.
+        if ok || (!add && self.join.joined.is_none()) {
+            (self.join.joined, self.join.wait) = (Some(add), 0);
+            return;
         }
+        let wait = self.join.wait.max(JOIN_RETRY_MS);
+        self.join.at = self.now() + wait;
+        self.join.wait = (wait * 2).min(JOIN_RETRY_MAX_MS);
+        let what = if add { "is not in the Green Power group yet" } else { "is still in the Green Power group" };
+        warn!("gp: the radio {what}: again in {} s", wait / 1000);
+    }
+
+    /// When the group membership is to be put right.
+    fn join_due(&self) -> Option<u64> {
+        let right = self.join.joined == Some(self.sink.is_some());
+        (self.net.is_some() && self.join.asked.is_none() && !right).then_some(self.join.at)
     }
 
     /// The proxy of the router `nwk` learns the pairings.
@@ -138,9 +151,8 @@ impl GpHost {
     /// Milliseconds until there is something to do.
     pub fn due_in(&self) -> Option<u64> {
         let now = self.now();
-        let sink = self.sink.as_ref()?;
-        let join = (self.net.is_some() && !self.join.joined && self.join.asked.is_none()).then_some(self.join.at);
-        sink.next_due(now).into_iter().chain(join).min().map(|d| d.saturating_sub(now))
+        let sink = self.sink.as_ref().and_then(|s| s.next_due(now));
+        sink.into_iter().chain(self.join_due()).min().map(|d| d.saturating_sub(now))
     }
 
     /// The pairing of `gpd` as it is stored.
@@ -148,9 +160,23 @@ impl GpHost {
         self.sink.as_ref()?.part(gpd)
     }
 
+    /// What the hub may know of the pairing of `gpd`.
+    pub fn record(&self, gpd: &GpdId) -> Option<GpSinkRecord> {
+        self.sink.as_ref()?.record(gpd)
+    }
+
     /// A stored pairing. `false`: it cannot be used.
     pub fn restore(&mut self, pairing: &[u8]) -> bool {
+        self.told = false;
         self.sink().load(pairing)
+    }
+
+    /// The network's records are gone.
+    pub fn clear(&mut self) {
+        let now = self.now();
+        if let Some(s) = &mut self.sink {
+            s.clear(now);
+        }
     }
 
     /// The device `gpd` is gone from the hub.
@@ -180,6 +206,7 @@ impl Runner {
         };
         if gp.join.epoch != st.epoch {
             gp.join = Join { epoch: st.epoch, ..Join::default() };
+            gp.told = false;
         }
         let net = gp.net;
         if let Some(s) = &mut gp.sink {
@@ -191,12 +218,24 @@ impl Runner {
     /// frame is not the sink's.
     #[inline(never)]
     pub(super) fn gp_input(&mut self, input: &GpIn<'_>, heard: Heard, now: Millis) -> bool {
-        let Some(gp) = &mut self.engine.transport.gp else { return false };
+        if self.engine.transport.gp.is_none() {
+            return false;
+        }
         if let GpIn::Aps(i) = input
             && !hub_gp::is_gp(i)
         {
-            return false;
+            let Some(answer) = hub_gp::remote_answer(i) else { return false };
+            if let Some(e) = answer {
+                self.gp_event(e, heard, now);
+            }
+            return true;
         }
+        // Heard before the radio started again: nobody acts on it any more.
+        if !matches!(input, GpIn::Time) && self.engine.transport.status().epoch != Some(heard.session()) {
+            debug!("gp: a frame of an earlier session: dropped");
+            return true;
+        }
+        let Some(gp) = &mut self.engine.transport.gp else { return false };
         let at = gp.now();
         let Some(sink) = &mut gp.sink else { return true };
         match input {
@@ -211,8 +250,9 @@ impl Runner {
     /// What the sink's last input leads to: the pairing it made or removed
     /// is stored, then its frames go out and its events to the engine, then
     /// the frame counters are stored. `asked`: the engine asked for the
-    /// removal, and drops the device itself. `false`: the store did not take
-    /// the change, and nothing of it has happened.
+    /// removal, and drops the device itself; its record is gone already.
+    /// `false`: the store did not take the change, and nothing of it has
+    /// happened (but bindings that were deleted are).
     #[inline(never)]
     fn gp_effects(&mut self, asked: bool, heard: Heard, now: Millis) -> bool {
         let change = self.engine.transport.gp.as_ref().and_then(|g| g.sink.as_ref()?.change());
@@ -221,10 +261,12 @@ impl Runner {
         if let Some(c) = change {
             let id = c.gpd_id.device_id();
             let stored = match &c.part {
-                Some(_) if self.engine.full() && self.engine.device(&id).is_none() => Err(hub_gp::NO_ROOM),
-                Some(p) if self.registry.store_pairing(&*self.records, &c.gpd_id, p, Some(c.device_id)) => Ok(()),
-                None if self.gp_forget_record(&id) => Ok(()),
-                _ => Err(hub_gp::NOT_STORED),
+                Some((p, record)) => self.gp_store_new(&id, p, record, c.payload.as_deref()),
+                None if asked => Ok(()),
+                None => self.gp_forget_record(&id).map_err(|e| {
+                    warn!("gp: {id} is not removed: {e}");
+                    hub_gp::NOT_STORED
+                }),
             };
             ok = stored.is_ok();
             paired = c.part.filter(|_| ok).map(|_| id);
@@ -255,8 +297,32 @@ impl Runner {
         self.engine.transport.gp.as_mut()?.sink.as_mut()
     }
 
-    fn gp_forget_record(&mut self, id: &str) -> bool {
-        self.registry.forget(&*self.records, id).map_err(|e| warn!("gp: {id} is not removed: {e}")).is_ok()
+    /// A pairing the sink made: stored with all that is known of the
+    /// device, if the hub has room for it.
+    #[inline(never)]
+    fn gp_store_new(&mut self, id: &str, pairing: &[u8], record: &GpSinkRecord, payload: Option<&[u8]>) -> Result<(), u8> {
+        if self.engine.device(id).is_none() {
+            if self.engine.full() {
+                return Err(hub_gp::NO_ROOM);
+            }
+            // The window was opened past the store's guard: that was
+            // confirmed then.
+            if let Some(e) = new_device_refused(true, &*self.records, &self.cfg) {
+                warn!("gp: {id} is not paired: {}", e.message);
+                return Err(hub_gp::LOW_MEMORY);
+            }
+        }
+        let new = || self.engine.gp_first_record(record, payload);
+        let stored = self.registry.store_pairing(&*self.records, &record.gpd_id, pairing, Some(&new));
+        if stored { Ok(()) } else { Err(hub_gp::NOT_STORED) }
+    }
+
+    /// Deletes what is stored of a GPD: its bindings, then its record, so
+    /// that no binding is left without its device. The first that cannot be
+    /// deleted ends it: the device stays, without the bindings already gone.
+    fn gp_forget_record(&mut self, id: &str) -> Result<(), String> {
+        self.forget_gp_bindings(id)?;
+        self.registry.forget(&*self.records, id)
     }
 
     /// The engine's requests, the sink's timers and its group.
@@ -264,27 +330,50 @@ impl Runner {
     pub(super) fn gp_host(&mut self, now: Millis) {
         while let Some((id, r)) = self.engine.transport.gp.as_mut().and_then(|g| g.queue.pop_front()) {
             let t = match self.gp_request(&r, now) {
-                Ok(()) => Terminal::Done(Reply::None),
+                Ok(zcl_tsn) => {
+                    if zcl_tsn.is_some() {
+                        self.outcome(id, Progress::Accepted { zcl_tsn }.into(), now);
+                    }
+                    Terminal::Done(Reply::None)
+                }
                 Err(e) => Terminal::Refused(e),
             };
             self.outcome(id, Outcome::Done(t), now);
         }
         let Some(gp) = &mut self.engine.transport.gp else { return };
         let at = gp.now();
+        if gp.net.is_some() && !std::mem::replace(&mut gp.told, true)
+            && let Some(s) = &mut gp.sink
+        {
+            s.tell_all(at);
+        }
         if gp.sink.as_ref().and_then(|s| s.next_due(at)).is_some_and(|d| d <= at) {
             self.gp_input(&GpIn::Time, Heard::now(0), now);
         }
         self.gp_join();
     }
 
+    /// Carries out `r`; the ZCL sequence number of a frame that will be
+    /// answered.
     #[inline(never)]
-    fn gp_request(&mut self, r: &GpRequest, now: Millis) -> Result<(), CoordError> {
+    fn gp_request(&mut self, r: &GpRequest, now: Millis) -> Result<Option<u8>, CoordError> {
         let platform = self.admin.platform.clone();
         let random = |b: &mut [u8]| {
             if let Some(p) = &platform {
                 p.random(b);
             }
         };
+        let removed = match r {
+            GpRequest::SinkRemove { gpd_id, .. } => Some(gpd_id.device_id()),
+            _ => None,
+        };
+        // Its record first: the sink cannot fail then.
+        if let Some(id) = &removed {
+            self.gp_forget_record(id).map_err(|e| {
+                let text = format!("the hub could not delete it ({e}): it stays paired, bindings already deleted are gone. Remove it again");
+                CoordError::described(CoordError::Busy, text)
+            })?;
+        }
         let Some(gp) = &mut self.engine.transport.gp else { return Err(CoordError::Unsupported) };
         let at = gp.now();
         match r {
@@ -293,7 +382,20 @@ impl Runner {
                 if let Some(s) = &mut gp.sink {
                     s.set_security_level(*security_level);
                 }
-                return Ok(());
+                return Ok(None);
+            }
+            GpRequest::RemoteSinkTableRequest { .. } => {
+                gp.ids = (gp.ids + 1) % IDS;
+                let tsn = gp.ids as u8;
+                let ask = hub_gp::remote_request(r, tsn).ok_or(CoordError::Unsupported)?;
+                self.engine.transport.submit_own(Request::Aps(ask))?;
+                return Ok(Some(tsn));
+            }
+            r if r.is_remote() => {
+                return Err(CoordError::described(
+                    CoordError::Unsupported,
+                    "with this radio the hub cannot change the pairings of another device: unpair the switch there",
+                ));
             }
             GpRequest::SinkCommissioning { action, .. } if *action != 0 => gp.sink().request(r, &random, at)?,
             r => {
@@ -302,20 +404,8 @@ impl Runner {
                 }
             }
         }
-        let removed = match r {
-            GpRequest::SinkRemove { gpd_id, .. } => Some(gpd_id.device_id()),
-            _ => None,
-        };
-        let known = self.gp_sink().is_some_and(|s| s.change().is_some());
-        let mut ok = self.gp_effects(removed.is_some(), Heard::now(0), now);
-        // Not in the sink: its device goes all the same.
-        if let Some(id) = removed.filter(|_| !known) {
-            ok = self.gp_forget_record(&id);
-        }
-        if ok {
-            return Ok(());
-        }
-        Err(CoordError::described(CoordError::Busy, "the hub could not store it: nothing was changed"))
+        self.gp_effects(removed.is_some(), Heard::now(0), now);
+        Ok(None)
     }
 
     fn gp_send(&mut self) {
@@ -337,16 +427,14 @@ impl Runner {
             gp.sink = None;
         }
         let add = gp.sink.is_some();
-        if gp.net.is_none() || gp.join.asked.is_some() || gp.now() < gp.join.at || add == gp.join.joined {
+        if gp.join_due().is_none_or(|at| gp.now() < at) {
             return;
         }
         let req = Request::Group { endpoint: hub_gp::ENDPOINT, group: gp.group, add };
         let sent = self.engine.transport.submit_own(req);
         let Some(gp) = &mut self.engine.transport.gp else { return };
         match sent {
-            Ok(id) if add => gp.join.asked = Some(id),
-            Ok(_) => gp.join.joined = false,
-            Err(_) if add => gp.joined(false),
+            Ok(id) => gp.join.asked = Some((id, add)),
             Err(_) => gp.join.at = gp.now() + JOIN_RETRY_MS,
         }
     }

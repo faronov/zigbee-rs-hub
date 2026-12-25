@@ -182,10 +182,11 @@ pub struct GpdfSend {
     pub command_id: u8,
     /// Its payload.
     pub payload: Vec<u8>,
-    /// The GPD's window has to come within this time, ms (the sink takes
-    /// the GPDF back then: not every NCP does). 0: the one queued for this
-    /// GPD is dropped and nothing sent.
-    pub lifetime_ms: u16,
+    /// The GPD's window has to come before this (the sink takes the GPDF
+    /// back then: not every NCP does); one that reaches the NCP later is not
+    /// sent. `None`: the one queued for this GPD is dropped and nothing
+    /// sent.
+    pub until: Option<std::time::Instant>,
 }
 
 /// `EVT_GP_FRAME`.

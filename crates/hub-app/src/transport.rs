@@ -369,6 +369,18 @@ impl ZigbeeTransport for CoordTransport {
     }
 
     #[cfg(feature = "host-gp")]
+    fn gp_record(&self, gpd: &hub_coord::gp::GpdId) -> Option<hub_coord::gp::GpSinkRecord> {
+        self.gp.as_ref()?.record(gpd)
+    }
+
+    #[cfg(feature = "host-gp")]
+    fn gp_clear(&mut self) {
+        if let Some(g) = &mut self.gp {
+            g.clear();
+        }
+    }
+
+    #[cfg(feature = "host-gp")]
     fn gp_restore(&mut self, pairing: &[u8]) -> bool {
         self.gp.as_mut().is_none_or(|g| g.restore(pairing))
     }

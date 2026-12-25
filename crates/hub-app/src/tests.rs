@@ -1477,14 +1477,14 @@ fn connect_never_waits_for_the_app_thread() {
 // ── Maintenance API (admin) ─────────────────────────────────────────────
 
 #[derive(Default)]
-struct TestPlatform {
+pub(crate) struct TestPlatform {
     token: std::sync::Mutex<Option<String>>,
     wifi: std::sync::Mutex<Option<(String, String)>>,
     reboots: AtomicU32,
     ring: Option<crate::LogRing>,
     /// Free heap the platform reports (None: unknown): byte-accessible
     /// internal RAM (`Platform::heap`).
-    heap: std::sync::Mutex<Option<(usize, usize)>>,
+    pub(crate) heap: std::sync::Mutex<Option<(usize, usize)>>,
     /// All internal RAM, IRAM only 32-bit accesses reach included, as the
     /// Dongle Max's `hub/system` `heap` reports it (with `heap` as `dram`).
     heap_all: std::sync::Mutex<Option<(usize, usize)>>,
@@ -1982,6 +1982,11 @@ fn joining_needs_free_internal_heap_without_psram() {
     form(&app, sid, &rx, 15);
     let refused = call(&app, sid, &rx, 2, json!({"type": "network/permit_join", "duration_s": 60}));
     assert_eq!(err_code(&refused), "low_memory", "{refused}");
+    #[cfg(feature = "green-power")]
+    {
+        let refused = call(&app, sid, &rx, 5, json!({"type": "gp/commissioning/open", "duration_s": 60}));
+        assert_eq!(err_code(&refused), "low_memory", "{refused}");
+    }
     ok(&call(&app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 0})));
     *p.heap.lock().unwrap() = Some((90 * 1024, 32 * 1024));
     ok(&call(&app, sid, &rx, 4, json!({"type": "network/permit_join", "duration_s": 60})));
@@ -2038,6 +2043,14 @@ fn an_unavailable_store_is_reported_and_joining_needs_a_confirm() {
     assert_eq!(err_code(&refused), "store_unavailable", "{refused}");
     assert!(refused.to_string().contains(crate::app::CONFIRM_UNSAVED), "{refused}");
     ok(&call(&app, sid, &rx, 3, json!({"type": "network/permit_join", "duration_s": 0})));
+    // The Green Power window likewise.
+    #[cfg(feature = "green-power")]
+    {
+        let open = |confirm| call(&app, sid, &rx, 10, json!({"type": "gp/commissioning/open", "duration_s": 60, "confirm_unsaved": confirm}));
+        assert_eq!(err_code(&open(false)), "store_unavailable");
+        ok(&open(true));
+        ok(&call(&app, sid, &rx, 11, json!({"type": "gp/commissioning/close"})));
+    }
     // An automation's request action, as a session's.
     let open = |id: &str, confirm: bool| {
         let req = json!({"type": "network/permit_join", "duration_s": 60, "confirm_unsaved": confirm});

@@ -39,7 +39,7 @@ pub enum Scope {
 
 /// Network-scoped prefixes (a trailing `/`) and keys (`bkp/last/`: the
 /// parts of a large last backup, [`put_large`]).
-const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "gpb/", "gp/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "removed"];
+const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "gpb/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "removed"];
 const BACKEND: &[&str] = &["cfg/tx_power", "zrhp/", "ezsp/", "znp/"];
 
 fn listed(key: &str, list: &[&str]) -> bool {
@@ -78,8 +78,13 @@ pub enum Gate {
 /// (a store keeps only short ones in RAM): read one at a time, and compare
 /// with [`Kv::holds`].
 pub trait Kv {
-    /// The value of `key`.
+    /// The value of `key`; `None` too when it cannot be read.
     fn get(&self, key: &str) -> Option<Vec<u8>>;
+    /// The value of `key`, or that it cannot be read. For whoever writes
+    /// something else if there is none.
+    fn read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        Ok(self.get(key))
+    }
     /// Keys starting with `prefix`, ascending.
     fn keys(&self, prefix: &str) -> Vec<String>;
     /// Whether `key` holds `value` (a store answers without reading it).
@@ -131,6 +136,9 @@ impl<'a> Guarded<'a> {
 impl Kv for Guarded<'_> {
     fn get(&self, key: &str) -> Option<Vec<u8>> {
         if self.hidden(key) { None } else { self.kv.get(key) }
+    }
+    fn read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        if self.hidden(key) { Ok(None) } else { self.kv.read(key) }
     }
     fn keys(&self, prefix: &str) -> Vec<String> {
         let mut keys = self.kv.keys(prefix);
@@ -333,6 +341,9 @@ pub fn delete_large(s: &mut dyn Kv, key: &str) -> io::Result<()> {
 impl Kv for Store {
     fn get(&self, key: &str) -> Option<Vec<u8>> {
         self.kv_get(key)
+    }
+    fn read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        self.kv_read(key)
     }
     fn keys(&self, prefix: &str) -> Vec<String> {
         self.kv_keys(prefix)

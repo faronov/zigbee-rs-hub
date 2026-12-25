@@ -108,12 +108,13 @@ fn a_gpdf_the_radio_hears_reaches_the_hubs_sink() {
 fn a_gpdf_waits_in_the_ncp_for_the_receive_window() {
     let mut rig = rig(13);
     let queued = |rig: &Rig| rig.sim.ncp(|n| n.gp_queue().cloned());
-    let send = |command_id, lifetime_ms| {
+    let later = || Some(Instant::now() + Duration::from_secs(30));
+    let send = |command_id, until| {
         Request::Gpdf(GpdfSend {
             gpd_id: GPD,
             command_id,
             payload: vec![0x12],
-            lifetime_ms,
+            until,
         })
     };
     // The second replaces the first, also another GPD's; EmberZNet has room
@@ -122,12 +123,12 @@ fn a_gpdf_waits_in_the_ncp_for_the_receive_window() {
         gpd_id: hub_coord::gp::GpdId::SrcId(0x0061_7C5F),
         command_id: 0xF0,
         payload: vec![],
-        lifetime_ms: 30_000,
+        until: later(),
     });
     let id = rig.submit(other);
     assert_eq!(rig.outcome(id), Terminal::Done(Reply::None));
     for command_id in [0xF0, 0xF3] {
-        let id = rig.submit(send(command_id, 30_000));
+        let id = rig.submit(send(command_id, later()));
         assert_eq!(rig.outcome(id), Terminal::Done(Reply::None));
         let q = queued(&rig).unwrap();
         assert_eq!(
@@ -135,9 +136,10 @@ fn a_gpdf_waits_in_the_ncp_for_the_receive_window() {
             (GpAddress::SrcId(0x0061_7C5E), command_id)
         );
     }
-    // Taken back, and once more with nothing there.
-    for _ in 0..2 {
-        let id = rig.submit(send(0xF0, 0));
+    // One that comes too late replaces it by nothing; taken back, and once
+    // more with nothing there.
+    for until in [Some(Instant::now()), None, None] {
+        let id = rig.submit(send(0xF0, until));
         assert_eq!(rig.outcome(id), Terminal::Done(Reply::None));
         assert_eq!(queued(&rig), None);
     }

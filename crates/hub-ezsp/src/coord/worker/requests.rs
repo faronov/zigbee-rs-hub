@@ -475,18 +475,23 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             );
             return Ok(Terminal::Refused(e));
         }
+        let left = s.until.map(|t| {
+            t.saturating_duration_since(std::time::Instant::now())
+                .as_millis() as u16
+        });
         let mut send = GpSend {
             add: false,
             address: gp_address(&s.gpd_id),
             command_id: s.command_id,
             payload: s.payload,
             handle: 0,
-            lifetime_ms: s.lifetime_ms,
+            lifetime_ms: left.unwrap_or(0),
         };
         let other = self.gp_queued.take().filter(|a| *a != send.address);
         // Nothing queued: refused, which is as good.
         self.host.call(&Command::DGpSend(send.clone()))?;
-        if s.lifetime_ms == 0 {
+        // Taken back, or too late by now.
+        if send.lifetime_ms == 0 {
             self.gp_queued = other;
             return Ok(Terminal::Done(Reply::None));
         }

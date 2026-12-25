@@ -216,6 +216,48 @@ fn gp_bindings_survive_a_restart_and_a_restore() {
     r.sim.stop();
 }
 
+/// A zigbee-rs radio that refuses to remove the switch, or is not there:
+/// the switch and its binding stay, and work.
+#[test]
+fn a_removal_the_radio_does_not_take_keeps_the_bindings() {
+    let r = memory();
+    let h = Hub::formed(&r);
+    let made = h.create();
+    press(&r, 10);
+    let device = format!("gp:{GPD:08x}");
+    let removals = [json!({"type": "gp/devices/remove", "device": device}), json!({"type": "devices/remove", "device": device})];
+    let kept = |at: &str| {
+        assert!(stored(&r), "{at}");
+        assert_eq!(h.list(), json!([made]), "{at}");
+        assert_eq!(h.ok(json!({"type": "gp/devices/list"})).as_array().unwrap().len(), 1, "{at}");
+    };
+    r.sim.with(|s| s.refusals.push((ids::GP_SINK_REMOVE, zigbee_zrhp::types::Status::InvalidState)));
+    for (n, removal) in removals.iter().enumerate() {
+        h.refused(removal.clone());
+        kept("refused");
+        press(&r, 11 + n as u32);
+    }
+    // No answer: longer than a request of the tests waits.
+    r.sim.with(|s| (s.refusals.clear(), s.stuck = true));
+    let mut removal = removals[0].clone();
+    removal["id"] = json!(900);
+    h.app.text(h.sid, removal.to_string());
+    let answer = loop {
+        let f: J = serde_json::from_str(&h.rx.recv_timeout(6 * T).unwrap()).unwrap();
+        if f["id"] == 900 {
+            break f;
+        }
+    };
+    assert_eq!(answer["success"], false, "{answer}");
+    kept("no answer");
+    r.sim.with(|s| s.stuck = false);
+    wait("the switch removed", || h.call(removals[0].clone())["success"] == true);
+    wait("the binding gone with it", || h.list() == json!([]) && !stored(&r));
+    stop(&h.app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 /// The targets of waiting bindings are asked whatever brought the records:
 /// here an adoption, long after the session came up.
 #[test]

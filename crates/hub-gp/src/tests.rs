@@ -9,9 +9,10 @@ use zigbee_gp::cluster::{
 use zigbee_gp::commissioning::{CommissioningPayload, CommissioningReply, CommissioningSecurity};
 use zigbee_gp::frame::{FrameType, GpdfParams, parse, parse_mac};
 use zigbee_gp::security::build_gpdf;
+use zigbee_gp::sink::{MAX_SINK_ENTRY_ENCODED_LEN, SinkEntry};
 use zigbee_gp::types::{GpdId, KeyType, SecurityLevel, cmd};
 
-use crate::{Change, HostSink, NOT_STORED, Network, Out};
+use crate::{Change, HostSink, NOT_STORED, Network, Out, remote_answer, remote_request};
 
 const SRC: u32 = 0x0061_7C5E;
 const KEY: [u8; 16] = [0x6E; 16];
@@ -29,6 +30,10 @@ struct Bed {
     /// The store takes nothing.
     broken: bool,
     now: u64,
+    /// How well the proxies hear the GPD.
+    link: u8,
+    /// Every command comes in a GP Notification.
+    notified: bool,
 }
 
 /// A frame of the GPD: level (0 or 3), counter, rxAfterTx, command, payload.
@@ -46,7 +51,7 @@ impl Bed {
         s.set_network(Some(NET));
         assert!(kv.values().all(|p| s.load(p)));
         assert!(s.unsaved().is_empty(), "a start moves no counter");
-        Self { s, kv, broken: false, now: 1_000 }
+        Self { s, kv, broken: false, now: 1_000, link: 0xE0, notified: false }
     }
 
     /// The power fails: what is stored is there.
@@ -58,6 +63,13 @@ impl Bed {
     }
 
     fn request(&mut self, r: GpRequest) {
+        // The owner deletes the record first, and refuses if it cannot.
+        if let GpRequest::SinkRemove { gpd_id, .. } = &r {
+            if self.broken {
+                return;
+            }
+            self.kv.remove(&gpd_id.device_id());
+        }
         let r = self.s.request(&r, &|b: &mut [u8]| b.fill(0x42), self.now);
         assert_eq!(r, Ok(()));
         self.store();
@@ -68,7 +80,7 @@ impl Bed {
         if let Some(Change { gpd_id, part, .. }) = self.s.change() {
             if !self.broken {
                 match part {
-                    Some(p) => drop(self.kv.insert(gpd_id.device_id(), p)),
+                    Some((p, _)) => drop(self.kv.insert(gpd_id.device_id(), p)),
                     None => drop(self.kv.remove(&gpd_id.device_id())),
                 }
             }
@@ -129,10 +141,10 @@ impl Bed {
         let F(level, frame_counter, rx_after_tx, command_id, payload) = f;
         let security_level = SecurityLevel::from_bits(level);
         let key_type = if level == 0 { KeyType::NoKey } else { KeyType::IndividualKey };
-        let proxy_info = ProxyInfo::Link { gpp_short: proxy, link: GppGpdLink(0xE0) };
+        let proxy_info = ProxyInfo::Link { gpp_short: proxy, link: GppGpdLink(self.link) };
         let (gpd_id, payload) = (GpdId::SrcId(SRC), Some(payload));
         let mut b = [0; 128];
-        let (id, n) = if command_id >= 0xE0 {
+        let (id, n) = if command_id >= 0xE0 && !self.notified {
             let n = CommissioningNotification {
                 gpd_id,
                 rx_after_tx,
@@ -375,6 +387,7 @@ fn a_new_proxy_is_told_the_pairings() {
     while let Some(due) = b.s.next_due(b.now).filter(|_| told.len() < 9) {
         b.now = due;
         b.poll();
+        b.events();
         told.extend(b.out().into_iter().filter_map(|o| match o {
             Out::Aps(a) if a.payload[2] == client_cmd::PAIRING => {
                 Some((a.dst, Pairing::decode(&a.payload[3..]).unwrap()))
@@ -429,7 +442,9 @@ fn a_router_cannot_open_the_window() {
     let mut b = Bed::new();
     let zcl = vec![0x01, 9, server_cmd::SINK_COMMISSIONING_MODE, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
     b.s.indication(&ApsIndication { broadcast: false, ..gp_frame(PROXY, None, zcl) }, b.now);
-    assert!(b.events().is_empty() && b.s.idle());
+    assert!(b.events().is_empty());
+    b.out();
+    assert!(b.s.idle());
 }
 
 /// The GPD asks for a key: it gets one of its own, derived from the
@@ -522,7 +537,7 @@ fn a_gpd_in_range_is_answered_by_the_coordinator() {
         b.now += 100;
         b.poll();
         replies.extend(b.out().into_iter().filter_map(|o| match o {
-            Out::Gpdf(g) => Some((g.command_id, g.lifetime_ms != 0)),
+            Out::Gpdf(g) => Some((g.command_id, g.until.is_some())),
             _ => None,
         }));
         b.now += 400;
@@ -537,7 +552,7 @@ fn a_gpd_in_range_is_answered_by_the_coordinator() {
     never.now = never.s.next_due(never.now).unwrap();
     never.poll();
     let out = never.out();
-    assert!(matches!(&out[..], [Out::Gpdf(g)] if g.lifetime_ms == 0), "{out:?}");
+    assert!(matches!(&out[..], [Out::Gpdf(g)] if g.until.is_none()), "{out:?}");
     assert_eq!(b.direct(F(3, 11, false, cmd::SUCCESS, &[]), KEY, false).last().unwrap(), "commissioned level 3");
     // Nor one of a commissioning that was ended.
     let end = [
@@ -550,7 +565,7 @@ fn a_gpd_in_range_is_answered_by_the_coordinator() {
         b.direct(F(0, 1, true, 0xE0, &c), KEY, false);
         b.out();
         b.request(r);
-        assert!(b.out().iter().any(|o| matches!(o, Out::Gpdf(g) if g.lifetime_ms == 0)));
+        assert!(b.out().iter().any(|o| matches!(o, Out::Gpdf(g) if g.until.is_none())));
     }
 }
 
@@ -567,31 +582,33 @@ fn a_gpd_in_range_works_whether_the_ncp_opens_its_frames_or_not() {
     assert_eq!(b.direct(F(0, 20, false, TOGGLE, &[]), KEY, false), [PRESSED]);
 }
 
+/// Another GPD's Commissioning command through a proxy.
+fn other(b: &mut Bed, rx: bool) -> Vec<String> {
+    let n = CommissioningNotification {
+        gpd_id: GpdId::SrcId(SRC + 1),
+        rx_after_tx: rx,
+        security_level: SecurityLevel::None,
+        key_type: KeyType::NoKey,
+        security_failed: None,
+        bidirectional_cap: true,
+        frame_counter: 1,
+        command_id: 0xE0,
+        payload: Some(&commissioning(Some((KEY, 10)), rx)),
+        proxy_info: ProxyInfo::Link { gpp_short: PROXY, link: GppGpdLink(b.link) },
+    };
+    let mut buf = [0; 128];
+    let n = n.encode(&mut buf).unwrap();
+    let zcl = [&[0x11, 9, server_cmd::COMMISSIONING_NOTIFICATION][..], &buf[..n]].concat();
+    b.s.indication(&gp_frame(PROXY, None, zcl), b.now);
+    b.store();
+    b.events()
+}
+
 /// One device is answered at a time, for 30 s from its first frame: another
 /// waits, and one that never fetches its reply does not hold it up for good.
 #[test]
 fn one_device_is_answered_at_a_time() {
     let ask = commissioning(Some((KEY, 10)), true);
-    let other = |b: &mut Bed, rx| {
-        let n = CommissioningNotification {
-            gpd_id: GpdId::SrcId(SRC + 1),
-            rx_after_tx: rx,
-            security_level: SecurityLevel::None,
-            key_type: KeyType::NoKey,
-            security_failed: None,
-            bidirectional_cap: true,
-            frame_counter: 1,
-            command_id: 0xE0,
-            payload: Some(&commissioning(Some((KEY, 10)), rx)),
-            proxy_info: ProxyInfo::Link { gpp_short: PROXY, link: GppGpdLink(0xE0) },
-        };
-        let mut buf = [0; 128];
-        let n = n.encode(&mut buf).unwrap();
-        let zcl = [&[0x11, 9, server_cmd::COMMISSIONING_NOTIFICATION][..], &buf[..n]].concat();
-        b.s.indication(&gp_frame(PROXY, None, zcl), b.now);
-        b.store();
-        b.events()
-    };
     let mut b = Bed::new();
     b.open(0x01);
     // The switch keeps asking and never fetches the reply.
@@ -607,4 +624,171 @@ fn one_device_is_answered_at_a_time() {
     b.open(0x01);
     b.via(PROXY, F(0, 1, true, 0xE0, &ask));
     assert_eq!(other(&mut b, false).last().unwrap(), "commissioned level 3");
+}
+
+/// A switch signs off, the store refuses to delete it: whatever brought the
+/// command, the pairing is there again as it was. It works without a
+/// restart, no old counter does, and what is stored next is the pairing.
+#[test]
+fn a_refused_sign_off_leaves_the_pairing_as_it_was() {
+    const REPORT: u8 = 0xA0;
+    let report = [0x02, 0x04, 0x00, 0x00, 0x29, 0x10, 0x09];
+    let sent = |b: &mut Bed, how, counter, command: u8, payload: &[u8]| {
+        b.notified = how == 1;
+        let f = F(3, counter, false, command, payload);
+        let mut events = match how {
+            0 | 1 => b.via(PROXY, f),
+            // Its command is encrypted.
+            2 => b.direct(f, KEY, false),
+            _ => b.direct(f, KEY, true),
+        };
+        // The window ends meanwhile.
+        events.retain(|e| e != "closed 3");
+        events
+    };
+    for how in 0..4 {
+        let mut b = paired(Some((KEY, 10)));
+        // Reports: their counters are stored in strides.
+        for counter in 11..=40 {
+            b.now += 1_000;
+            assert_eq!(sent(&mut b, 2, counter, REPORT, &report).len(), 1, "{counter}");
+        }
+        let stored = b.kv.clone();
+        b.broken = true;
+        b.now += 1_000;
+        assert!(sent(&mut b, how, 41, cmd::DECOMMISSIONING, &[]).is_empty(), "{how}");
+        assert_eq!(b.s.paired(), 1);
+        for old in [11, 39, 40] {
+            b.now += 10_000;
+            assert!(sent(&mut b, how, old, TOGGLE, &[]).is_empty(), "{how}: {old}");
+        }
+        assert_eq!(sent(&mut b, how, 42, TOGGLE, &[]), [PRESSED], "{how}");
+        // What the registry's sweep writes now.
+        b.broken = false;
+        let part = b.s.part(&Id::SrcId(SRC)).unwrap();
+        assert_ne!(Some(&part), stored.values().next());
+        b.kv.insert("swept".into(), part);
+        let mut b = Bed::on(b.kv.split_off("swept"));
+        assert!(sent(&mut b, how, 42, TOGGLE, &[]).is_empty());
+        assert_eq!(b.s.paired(), 1);
+        assert_eq!(sent(&mut b, how, 43 + 64, TOGGLE, &[]), [PRESSED]);
+        assert_eq!(sent(&mut b, how, 44 + 64, cmd::DECOMMISSIONING, &[]).last().unwrap(), "decommissioned");
+        assert_eq!(b.s.paired(), 0);
+    }
+}
+
+/// The slot for the one two-way commissioning is taken before the proxy
+/// that answers is elected.
+#[test]
+fn another_device_waits_while_a_proxy_is_elected() {
+    let mut b = Bed::new();
+    b.open(0x01);
+    b.link = 0x05;
+    let ask = commissioning(Some((KEY, 10)), true);
+    b.via(PROXY, F(0, 1, true, 0xE0, &ask));
+    let replies = |b: &mut Bed| b.sent().iter().filter(|s| s.1 == client_cmd::RESPONSE).count();
+    assert_eq!(replies(&mut b), 0, "a better proxy may come");
+    assert!(other(&mut b, true).is_empty());
+    b.now += 200;
+    b.poll();
+    let sent = b.sent();
+    let r = sent.iter().filter(|s| s.1 == client_cmd::RESPONSE).map(|s| Response::decode(&s.2).unwrap().gpd_id);
+    assert_eq!(r.collect::<Vec<_>>(), [GpdId::SrcId(SRC)]);
+}
+
+/// After 30 s a two-way commissioning is over: the next frame does not
+/// complete it. A switch that was paired before works as before.
+#[test]
+fn a_two_way_commissioning_ends_after_30_s() {
+    let ask = commissioning(Some((KEY, 20)), false);
+    for before in [false, true] {
+        let mut b = if before { paired(Some((KEY, 10))) } else { Bed::new() };
+        if !before {
+            b.open(0x01);
+        }
+        assert_eq!(b.via(PROXY, F(0, 2, true, 0xE0, &ask)), ["frame e0 result 3"]);
+        b.now += 30_000;
+        let press = b.via(PROXY, F(3, 21, false, TOGGLE, &[]));
+        assert_eq!((press.is_empty(), b.s.paired()), (!before, usize::from(before)));
+        assert_eq!(press.first().is_some_and(|p| p == PRESSED), before);
+        b.direct(F(3, 22, false, cmd::SUCCESS, &[]), KEY, false);
+        assert_eq!(b.s.paired(), usize::from(before));
+        // And another one may start.
+        assert_eq!(other(&mut b, true), ["frame e0 result 3"]);
+    }
+}
+
+/// The network's records are deleted: nothing of a commissioning under way
+/// is left, on the radio and the proxies too.
+#[test]
+fn a_cleared_sink_forgets_the_commissioning_under_way() {
+    let mut b = paired(Some((KEY, 10)));
+    b.s.new_proxy(PROXY, b.now);
+    b.out();
+    let ask = commissioning(Some((KEY, 20)), false);
+    b.direct(F(0, 2, true, 0xE0, &ask), KEY, false);
+    b.now += 200;
+    b.poll();
+    assert!(b.out().iter().any(|o| matches!(o, Out::Gpdf(g) if g.until.is_some())));
+    b.events();
+    b.s.clear(b.now);
+    assert!(b.s.change().is_none() && b.s.unsaved().is_empty());
+    assert_eq!(b.events(), ["closed 1"]);
+    let out = b.out();
+    assert!(out.iter().any(|o| matches!(o, Out::Gpdf(g) if g.until.is_none())), "{out:?}");
+    let closes = |o: &Out| matches!(o, Out::Aps(a) if a.payload[2] == client_cmd::PROXY_COMMISSIONING_MODE && a.payload[3] & 1 == 0);
+    assert!(out.iter().any(closes), "{out:?}");
+    assert!(b.s.idle() && b.s.next_due(b.now).is_none());
+    assert!(b.direct(F(3, 21, false, cmd::SUCCESS, &[]), KEY, false).is_empty());
+    assert_eq!(b.s.paired(), 0);
+}
+
+/// After a start all proxies are told the pairings: once, by broadcast.
+#[test]
+fn all_proxies_are_told_the_pairings_after_a_start() {
+    let mut b = paired(Some((KEY, 10))).restart();
+    b.s.tell_all(b.now);
+    b.s.tell_all(b.now);
+    let mut told = Vec::new();
+    while let Some(due) = b.s.next_due(b.now).filter(|_| told.len() < 9) {
+        b.now = due;
+        b.poll();
+        told.extend(b.sent().into_iter().map(|(dst, command, _)| (dst, command)));
+    }
+    assert_eq!(told, [(ApsDst::Nwk(0xFFFD), client_cmd::PAIRING)]);
+}
+
+/// A light's Sink Table is read with a request of the hub's own. Its key
+/// stays out of the answer, and other sinks' commands to proxies, which
+/// carry keys too, go nowhere.
+#[test]
+fn a_lights_sink_table_is_read_without_its_keys() {
+    let index = |index| GpRequest::RemoteSinkTableRequest { dst: PROXY, index, gpd_id: Id::SrcId(SRC) };
+    let ask = remote_request(&index(0xFF), 7).unwrap();
+    let src = SRC.to_le_bytes();
+    assert_eq!((ask.dst, ask.dst_ep, ask.src_ep, ask.profile), (ApsDst::Nwk(PROXY), 242, 242, 0xA1E0));
+    assert_eq!(ask.payload, [&[0x11, 7, server_cmd::SINK_TABLE_REQUEST, 0x00][..], &src].concat());
+    assert_eq!(remote_request(&index(3), 8).unwrap().payload, [0x11, 8, server_cmd::SINK_TABLE_REQUEST, 0x08, 3]);
+
+    // The table of a sink that has the switch.
+    let mut e = SinkEntry::new(GpdId::SrcId(SRC));
+    (e.security_level, e.key_type, e.key) = (SecurityLevel::Encrypted, KeyType::IndividualKey, Some(KEY));
+    let mut entry = [0; MAX_SINK_ENTRY_ENCODED_LEN];
+    let n = e.encode(&mut entry).unwrap();
+    let answer = |payload: Vec<u8>| remote_answer(&gp_frame(PROXY, None, payload));
+    let table = |entries: &[u8]| [&[0x19, 7, client_cmd::SINK_TABLE_RESPONSE, 0, 1, 0xFF, 1][..], entries].concat();
+    let Some(Some(GpEvent::RemoteSinkTable { src_nwk, zcl_tsn, status, total, incomplete, records, .. })) = answer(table(&entry[..n]))
+    else {
+        panic!("no table")
+    };
+    assert_eq!((src_nwk, zcl_tsn, status, total, incomplete), (PROXY, 7, 0, 1, false));
+    assert_eq!((records.len(), records[0].gpd_id, records[0].key), (1, Id::SrcId(SRC), None));
+    // Cut short: it may hold what was asked for.
+    let cut = answer(table(&entry[..n - 1]));
+    assert!(matches!(cut, Some(Some(GpEvent::RemoteSinkTable { incomplete: true, .. }))), "{cut:?}");
+    let refused = answer(vec![0x18, 7, 0x0B, server_cmd::SINK_TABLE_REQUEST, 0x81]);
+    assert!(matches!(refused, Some(Some(GpEvent::RemoteStatus { zcl_tsn: 7, zcl_status: 0x81, .. }))), "{refused:?}");
+    assert_eq!(answer(vec![0x19, 7, client_cmd::PAIRING, 0]), Some(None));
+    // The answer to a read of its attributes is the engine's.
+    assert_eq!(answer(vec![0x18, 7, 0x01, 0x10, 0, 0, 0x20, 5]), None);
 }

@@ -1285,3 +1285,166 @@ fn the_sink_settings_are_written_in_every_session() {
     b.hub.tick(T0 + 80_000);
     assert_eq!(gp(&mut b), ["config"]);
 }
+
+/// One write of settings at a time. What was asked for meanwhile is written
+/// at its end, and a window waits until the sink has the settings asked for
+/// last.
+#[test]
+fn settings_changed_during_a_write_are_written_after_it() {
+    use crate::transport::{Reply, Request, Terminal};
+    let what = |r: &Request| match r {
+        Request::Gp(GpRequest::SinkConfig { security_level, .. }) => {
+            format!("level {security_level}")
+        }
+        Request::Gp(GpRequest::SinkCommissioning { action, .. }) => format!("window {action}"),
+        r => format!("{r:?}"),
+    };
+    let open =
+        |b: &Bench| -> Vec<String> { b.hub.transport.open.iter().map(|(_, r)| what(r)).collect() };
+    let end = |b: &mut Bench, t: Terminal| {
+        let (id, _) = b.hub.transport.open.remove(0);
+        b.hub.on_outcome(id, t.into(), T0);
+    };
+    let done = || Terminal::Done(Reply::None);
+    let set = |b: &mut Bench, level| {
+        b.hub.gp_set_config(Some(level), None).unwrap();
+        b.hub.gp_apply_config(T0);
+    };
+    let mut b = bench(false);
+    b.hub.cfg.gp_direct = Some(true);
+    b.hub.transport.manual = true;
+    set(&mut b, 1);
+    end(&mut b, done());
+    assert!(open(&b).is_empty() && b.hub.gp_config()["applied"] == true);
+    // 2, and back to 1 before the sink has it.
+    set(&mut b, 2);
+    set(&mut b, 1);
+    b.hub.gp_commissioning_open(60, true, false, T0).unwrap();
+    assert_eq!(open(&b), ["level 2"]);
+    end(&mut b, done());
+    assert_eq!(open(&b), ["level 1"], "no window with the wrong level");
+    assert_eq!(b.hub.gp_config()["applied"], false);
+    end(&mut b, done());
+    assert_eq!(open(&b), ["window 1"]);
+    end(&mut b, done());
+    assert!(b.hub.gp_window_open() && b.hub.gp_config()["applied"] == true);
+    b.hub.gp_commissioning_close(T0).unwrap();
+    end(&mut b, done());
+    // The sink refuses: the window is refused too, and the write tried again.
+    b.hub.drain_events();
+    set(&mut b, 3);
+    b.hub.gp_commissioning_open(60, true, false, T0).unwrap();
+    end(&mut b, Terminal::Refused(hub_coord::CoordError::Busy));
+    let refused = b
+        .hub
+        .drain_events()
+        .into_iter()
+        .any(|e| matches!(e, HubEvent::Answer { result: Err(_), .. }));
+    assert!(refused && open(&b).is_empty());
+    b.hub.tick(T0 + 10_000);
+    assert_eq!(open(&b), ["level 3"]);
+}
+
+/// Another sink's Green Power commands may carry a device's key: the frame
+/// history and its subscribers learn which command it was and its length.
+#[test]
+fn raw_green_power_commands_show_no_key() {
+    let mut b = bench(true);
+    #[cfg(feature = "advanced")]
+    {
+        b.hub.frame_tap = true;
+    }
+    b.hub.drain_events();
+    let key = [0x6E; 16];
+    let mut heard = |cluster, src_ep, profile, zcl: &[u8]| {
+        b.hub.on_aps_indication(
+            crate::transport::ApsIndication {
+                src_nwk: LIGHT_NWK,
+                src_ieee: None,
+                src_ep,
+                dst_ep: 242,
+                group: None,
+                profile,
+                cluster,
+                payload: [zcl, &key].concat(),
+                lqi: 100,
+                rssi: -50,
+                last_hop: None,
+                broadcast: false,
+            },
+            T0 + 5_000,
+        );
+        let events = b.hub.drain_events();
+        #[cfg(feature = "advanced")]
+        let texts = events.into_iter().filter_map(|e| match e {
+            HubEvent::Frame(f) => Some(f.to_string()),
+            _ => None,
+        });
+        #[cfg(not(feature = "advanced"))]
+        let texts = events.into_iter().filter_map(|_| None::<String>);
+        let texts: String = texts.collect();
+        let d = b.hub.device(LIGHT_ID).unwrap();
+        let (_, c, p, len) = d.diag.frames.iter().last().unwrap();
+        (texts, c, p.to_vec(), len)
+    };
+    for command in [0x01, 0x0A] {
+        let (told, cluster, kept, len) = heard(0x0021, 242, 0xA1E0, &[0x19, 7, command]);
+        assert!(!told.contains("6e6e"), "{told}");
+        assert_eq!(
+            (cluster, kept, len),
+            (0x0021, vec![0x19, 7, command], Some(19))
+        );
+        #[cfg(feature = "advanced")]
+        assert!(told.contains("\"length\":19"), "{told}");
+    }
+    // Any other frame is there as it came.
+    let (_, _, kept, len) = heard(0x0006, 11, 0x0104, &[0x19, 8, 0x01]);
+    assert_eq!((kept.len(), len), (19, None));
+}
+
+/// What is stored first of a switch is all that its commissioning told, and
+/// at a start the pairing says which level and counter it has.
+#[test]
+fn the_first_record_of_a_switch_is_complete() {
+    let gpd_id = GpdId::SrcId(0x0061_7C5E);
+    let p = payload(0x02, Some(0x6D6B), Some(0xF400), &[0x20], &[], 0, None);
+    let record = |security_level, frame_counter| GpSinkRecord {
+        gpd_id,
+        security_level,
+        frame_counter,
+        ..sink(gpd_id, 0x02, security_level, frame_counter)
+    };
+    let mut hub = hub_with(&ALL_GP);
+    let first = hub.gp_first_record(&record(3, 10), Some(&p));
+    let first = crate::record::decode(&crate::record::encode(&first)).unwrap();
+    hub.restore_device(first, None, T0).unwrap();
+    let id = gpd_id.device_id();
+    let warned = |hub: &Hub<crate::transport::MockTransport>| {
+        hub.device(&id).unwrap().record()["warnings"]
+            .to_string()
+            .contains("gp_unsecured")
+    };
+    let d = hub.device(&id).unwrap();
+    let g = d.gp.as_ref().unwrap();
+    assert_eq!((g.security_level, g.frame_counter), (3, 10));
+    assert_eq!(g.sink.as_ref().unwrap().device_id, 0x02);
+    let fp = d.ident().gp().cloned().unwrap();
+    assert_eq!(
+        (fp.manufacturer_id, fp.model_id, fp.commands.len()),
+        (Some(0x6D6B), Some(0xF400), 1)
+    );
+    // Its presses went on since.
+    hub.gp_loaded(record(3, 77), T0);
+    assert_eq!(
+        hub.device(&id).unwrap().gp.as_ref().unwrap().frame_counter,
+        77
+    );
+    assert!(!warned(&hub));
+    // Paired again without security, and the rest was not written.
+    hub.gp_loaded(record(0, 0), T0);
+    assert_eq!(
+        hub.device(&id).unwrap().gp.as_ref().unwrap().security_level,
+        0
+    );
+    assert!(warned(&hub));
+}

@@ -948,14 +948,16 @@ impl Diagnostics {
         }
     }
     /// Remembers a frame; the oldest go beyond `keep`.
-    pub fn frame(&mut self, now: Millis, cluster: u16, payload: &[u8], keep: usize) {
-        self.frames.push(now, cluster, payload, keep);
+    /// `shown`: how much of the payload is kept.
+    pub fn frame(&mut self, now: Millis, cluster: u16, payload: &[u8], shown: usize, keep: usize) {
+        self.frames.push(now, cluster, payload, shown, keep);
     }
 }
 
 /// A device's last frames, oldest first, as records in one buffer: payload
 /// length (u16), cluster (u16), time (u64), payload (little endian; the
-/// API shows the payload as hex, made when asked).
+/// API shows the payload as hex, made when asked). A length with
+/// [`WITHHELD`]: the payload's first bytes, then how long it was (u16).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FrameLog {
     buf: Vec<u8>,
@@ -963,36 +965,57 @@ pub struct FrameLog {
 }
 
 const FRAME_HEAD: usize = 12;
+const WITHHELD: u16 = 0x8000;
+
+/// The bytes after the head `h`, and whether part of the payload was
+/// withheld.
+fn frame_len(h: &[u8]) -> (usize, bool) {
+    let n = u16::from_le_bytes([h[0], h[1]]);
+    (usize::from(n & !WITHHELD), n & WITHHELD != 0)
+}
 
 impl FrameLog {
-    /// Adds a frame; the oldest go beyond `keep`.
-    pub fn push(&mut self, now: Millis, cluster: u16, payload: &[u8], keep: usize) {
-        let len = payload.len().min(usize::from(u16::MAX));
+    /// Adds a frame with `shown` bytes of its payload; the oldest go beyond
+    /// `keep`.
+    pub fn push(&mut self, now: Millis, cluster: u16, payload: &[u8], shown: usize, keep: usize) {
+        let max = usize::from(WITHHELD) - 3;
+        let whole = shown.min(max) >= payload.len();
+        let body = &payload[..payload.len().min(shown).min(max)];
+        let total = (payload.len() as u16).to_le_bytes();
+        let tail = if whole { &[][..] } else { &total[..] };
+        let len = body.len() + tail.len();
         while self.n >= keep.max(1) {
-            let first = FRAME_HEAD + usize::from(u16::from_le_bytes([self.buf[0], self.buf[1]]));
+            let first = FRAME_HEAD + frame_len(&self.buf).0;
             self.buf.drain(..first);
             self.n -= 1;
         }
         // Grows to what the frames need, no more.
         self.buf.reserve_exact(FRAME_HEAD + len);
-        self.buf.extend_from_slice(&(len as u16).to_le_bytes());
+        let mark = if whole { 0 } else { WITHHELD };
+        self.buf
+            .extend_from_slice(&(len as u16 | mark).to_le_bytes());
         self.buf.extend_from_slice(&cluster.to_le_bytes());
         self.buf.extend_from_slice(&now.to_le_bytes());
-        self.buf.extend_from_slice(&payload[..len]);
+        self.buf.extend_from_slice(body);
+        self.buf.extend_from_slice(tail);
         self.n += 1;
     }
 
-    /// `(time, cluster, payload)`, oldest first.
-    pub fn iter(&self) -> impl Iterator<Item = (Millis, u16, &[u8])> + '_ {
+    /// `(time, cluster, payload, its length if not all of it is there)`,
+    /// oldest first.
+    pub fn iter(&self) -> impl Iterator<Item = (Millis, u16, &[u8], Option<u16>)> + '_ {
         let mut at = 0;
         std::iter::from_fn(move || {
             let h = self.buf.get(at..at + FRAME_HEAD)?;
-            let len = usize::from(u16::from_le_bytes([h[0], h[1]]));
+            let (len, withheld) = frame_len(h);
             let cluster = u16::from_le_bytes([h[2], h[3]]);
             let time = u64::from_le_bytes(h[4..12].try_into().ok()?);
-            let payload = self.buf.get(at + FRAME_HEAD..at + FRAME_HEAD + len)?;
+            let body = self.buf.get(at + FRAME_HEAD..at + FRAME_HEAD + len)?;
             at += FRAME_HEAD + len;
-            Some((time, cluster, payload))
+            let Some((payload, total)) = body.split_last_chunk::<2>().filter(|_| withheld) else {
+                return Some((time, cluster, body, None));
+            };
+            Some((time, cluster, payload, Some(u16::from_le_bytes(*total))))
         })
     }
 
@@ -1014,7 +1037,7 @@ impl FrameLog {
     /// Drops the oldest frame (and the room beyond the frames left).
     pub fn pop_oldest(&mut self) {
         if let Some(h) = self.buf.get(..2) {
-            let first = FRAME_HEAD + usize::from(u16::from_le_bytes([h[0], h[1]]));
+            let first = FRAME_HEAD + frame_len(h).0;
             self.buf.drain(..first.min(self.buf.len()));
             self.n -= 1;
             self.buf.shrink_to_fit();
@@ -2525,11 +2548,12 @@ mod tests {
                 1000 + u64::from(i),
                 0x0400 + u16::from(i),
                 &vec![i; usize::from(i)],
+                usize::from(i),
                 3,
             );
         }
         let got: Vec<(Millis, u16, Vec<u8>)> =
-            f.iter().map(|(t, c, p)| (t, c, p.to_vec())).collect();
+            f.iter().map(|(t, c, p, _)| (t, c, p.to_vec())).collect();
         assert_eq!(
             got,
             [
@@ -2540,8 +2564,18 @@ mod tests {
         );
         assert_eq!(f.len(), 3);
         // A smaller limit drops the oldest.
-        f.push(2000, 6, &[], 1);
+        f.push(2000, 6, &[], 0, 1);
         assert_eq!(f.iter().map(|x| x.0).collect::<Vec<_>>(), [2000]);
+        // Of some only the first bytes are kept, and how long they were.
+        f.push(2001, 0x0021, &[9; 300], 3, 3);
+        f.push(2002, 6, &[1, 2], 2, 3);
+        let got: Vec<_> = f.iter().skip(1).collect();
+        let expected: [(_, _, &[u8], _); 2] =
+            [(2001, 0x0021, &[9; 3], Some(300)), (2002, 6, &[1, 2], None)];
+        assert_eq!(got, expected);
+        f.pop_oldest();
+        f.pop_oldest();
+        assert_eq!(f.iter().map(|x| x.0).collect::<Vec<_>>(), [2002]);
     }
 
     #[test]

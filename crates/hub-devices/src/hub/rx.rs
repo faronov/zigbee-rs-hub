@@ -64,6 +64,19 @@ pub fn time_attr(c: &Clock, now: Millis, attr: u16) -> zf::ReadRecord {
     }
 }
 
+/// How much of a frame's payload the frame history and its subscribers
+/// get: all of it, but of a Green Power command only which it is. It may
+/// carry a Green Power device's key.
+fn shown(i: &ApsIndication) -> usize {
+    let len = i.payload.len();
+    let gp = i.profile == crate::zcl::PROFILE_GP || i.cluster == cl::GREEN_POWER;
+    if gp && i.payload.first().is_some_and(|fc| fc & 0x03 == 0x01) {
+        len.min(3)
+    } else {
+        len
+    }
+}
+
 impl<T: ZigbeeTransport> Hub<T> {
     /// `EVT_APS_DATA_INDICATION`.
     pub fn on_aps_indication(&mut self, ind: ApsIndication, now: Millis) {
@@ -90,13 +103,14 @@ impl<T: ZigbeeTransport> Hub<T> {
         {
             self.renumber(&id, ind.src_nwk);
         }
+        let kept = shown(&ind);
         #[cfg(feature = "advanced")]
-        self.tap_rx(&id, &ind, now);
+        self.tap_rx(&id, &ind, kept, now);
         self.seen(&id, Some(ind.lqi), ind.rssi(), now);
         if let Some(d) = self.devices.get_mut(&id) {
             d.awake_until = now + AWAKE_AFTER_RX_MS;
             d.diag
-                .frame(now, ind.cluster, &ind.payload, self.cfg.diag_frames);
+                .frame(now, ind.cluster, &ind.payload, kept, self.cfg.diag_frames);
         }
         if let Some(budget) = self.cfg.diag_frames_bytes {
             self.frames_budget(budget);

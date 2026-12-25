@@ -338,18 +338,21 @@ fn frame_event(
 
 impl<T: ZigbeeTransport> Hub<T> {
     /// Frame tap: an incoming frame (when `frames` has subscribers).
-    pub(crate) fn tap_rx(&mut self, id: &str, ind: &ApsIndication, now: Millis) {
+    pub(crate) fn tap_rx(&mut self, id: &str, ind: &ApsIndication, kept: usize, now: Millis) {
         if self.frame_tap {
-            let e = frame_event(
+            let mut e = frame_event(
                 id,
                 true,
                 ind.src_ep,
                 ind.profile,
                 ind.cluster,
-                &ind.payload,
+                &ind.payload[..kept],
                 Some(ind.lqi),
                 now,
             );
+            if kept < ind.payload.len() {
+                e["length"] = ind.payload.len().into();
+            }
             self.emit(HubEvent::Frame(e));
         }
     }

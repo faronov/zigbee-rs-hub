@@ -17,7 +17,6 @@ use serde_json::Value as J;
 
 use super::GpSinkSettings;
 use super::bindings::*;
-pub use super::engine::gp_snapshot;
 use super::types::GpdId;
 pub use super::{GP_BIND_KEY, GP_CONFIG_KEY, GP_MARK_KEY};
 use crate::device::Millis;
@@ -163,9 +162,10 @@ pub fn check_bindings(piece: &J, list: &mut Vec<GpBindingRecord>) -> Result<(), 
 
 impl<T: ZigbeeTransport> Hub<T> {
     /// Records to store: the mark, then `gpb/<8 hex>` → binding JSON
-    /// and [`GP_CONFIG_KEY`]. None before the first binding. Each is made when it is asked for.
+    /// and [`GP_CONFIG_KEY`]. None before the first binding or settings (the
+    /// mark says that both are valid). Each is made when it is asked for.
     pub fn gp_export(&self) -> impl Iterator<Item = (String, Vec<u8>)> + '_ {
-        let mark = (self.gp.next_id > 0).then(|| {
+        let mark = (self.gp.next_id > 0 || self.gp.sink.from_api).then(|| {
             let v = json!({"last_id": self.gp.next_id}).to_string();
             (GP_MARK_KEY.to_string(), v.into_bytes())
         });
@@ -226,6 +226,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.gp_replace_bindings(Vec::new());
         self.gp.next_id = 0;
         self.gp.sink = GpSinkSettings::default();
+        self.transport.gp_clear();
     }
 
     /// Replaces all bindings (a restored backup's). Nothing is sent before

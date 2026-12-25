@@ -16,16 +16,21 @@ const JOIN_GRACE_MS: Millis = 10_000;
 /// host store could not be opened (what joins is lost at the next restart).
 pub const CONFIRM_UNSAVED: &str = "confirm_unsaved";
 
-/// Why a `network/permit_join` request `req` that opens joining is
-/// refused, from a session or an automation: the host store could not be
-/// opened (`store_unavailable`, unless [`CONFIRM_UNSAVED`]), or the internal
-/// heap is below [`AppConfig::join_min_free`] (`low_memory`); `None` lets
-/// it through (closing always goes).
+/// Why a request `req` that opens joining or the Green Power window is
+/// refused, from a session or an automation ([`new_device_refused`]);
+/// `None` lets it through (closing always goes).
 pub(super) fn join_refused(req: &serde_json::Value, records: &dyn Records, cfg: &AppConfig) -> Option<hub_devices::hub::ApiError> {
-    if req["type"] != "network/permit_join" || req["duration_s"].as_u64() == Some(0) {
+    if !matches!(req["type"].as_str(), Some("network/permit_join" | "gp/commissioning/open")) || req["duration_s"].as_u64() == Some(0) {
         return None;
     }
-    if let Some(why) = records.stats().unavailable.filter(|_| req[CONFIRM_UNSAVED] != true) {
+    new_device_refused(req[CONFIRM_UNSAVED] == true, records, cfg)
+}
+
+/// Why the hub takes no new device now: the host store could not be opened
+/// (`store_unavailable`, unless that is `confirmed`), or the internal heap
+/// is below [`AppConfig::join_min_free`] (`low_memory`).
+pub(super) fn new_device_refused(confirmed: bool, records: &dyn Records, cfg: &AppConfig) -> Option<hub_devices::hub::ApiError> {
+    if let Some(why) = records.stats().unavailable.filter(|_| !confirmed) {
         return Some(hub_devices::hub::ApiError::new(
             "store_unavailable",
             format!(
@@ -134,7 +139,8 @@ impl Runner {
     /// Joining is open and a device was added while the internal heap is
     /// below [`AppConfig::join_min_free`]: joining closes, as opening it
     /// would have been refused (`low_memory`), and the event `join_closed`
-    /// (topic `network`) says why. Opening checks the heap once; devices
+    /// (topic `network`) says why. The Green Power window closes with it.
+    /// Opening checks the heap once; devices
     /// that join during the window are checked here. Devices restored at
     /// boot or imported are bounded by the device limit only. Whether it
     /// closed joining.
@@ -142,7 +148,8 @@ impl Runner {
         let Some(min) = self.cfg.join_min_free else {
             return false;
         };
-        if self.engine.transport.permit_join_s() == 0
+        let (joining, gp) = (self.engine.transport.permit_join_s() != 0, self.engine.gp_window_open());
+        if !(joining || gp)
             || !events.iter().any(|e| matches!(e, hub_devices::hub::HubEvent::DeviceAdded(_)))
         {
             return false;
@@ -154,7 +161,12 @@ impl Runner {
             return false;
         }
         warn!("app: {free} B of internal RAM free, below {min} B: joining closed");
-        let _ = self.engine.permit_join(0, None, false, false, now);
+        if gp {
+            let _ = self.engine.gp_commissioning_close(now);
+        }
+        if joining {
+            let _ = self.engine.permit_join(0, None, false, false, now);
+        }
         let text = format!("{{\"topic\":\"join_closed\",\"reason\":\"low_memory\",\"free\":{free},\"min\":{min}}}");
         self.engine.app_event_text("network", text);
         true

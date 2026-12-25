@@ -94,9 +94,8 @@ pub(crate) enum Then {
     /// The GP commissioning window closed.
     GpClose,
     #[cfg(feature = "green-power")]
-    /// GP sink settings written; then the window opens (its duration, proxies
-    /// involved, exit on the first pairing).
-    GpConfig(GpSinkSettings, Option<(u16, bool, bool)>),
+    /// GP sink settings written.
+    GpConfig(GpSinkSettings),
     #[cfg(feature = "green-power")]
     /// A GPD's Sink Table entry removed, then this device.
     GpRemove(String),
@@ -287,6 +286,18 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.deferred.take()
     }
 
+    /// The answer `a` is `result`: before the events since it was taken.
+    #[cfg(feature = "green-power")]
+    pub(crate) fn answered(&mut self, a: AnswerTo, result: Result<J, ApiError>) {
+        let at = if a.drains == self.drains {
+            a.mark.min(self.events.len())
+        } else {
+            self.events.len()
+        };
+        let ticket = a.ticket;
+        self.events.insert(at, HubEvent::Answer { ticket, result });
+    }
+
     /// A control request's outcome: what follows it, at once or after the
     /// end being handled ([`Self::end_request`]).
     fn finish(&mut self, c: Control, r: Result<(), CoordError>, now: Millis) {
@@ -403,16 +414,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                 J::Null
             })),
             #[cfg(feature = "green-power")]
-            Then::GpConfig(s, open) => {
-                self.gp_config_written(s, r.is_ok(), now);
-                match (r, open) {
-                    (Err(e), _) => Some(Err(busy(e))),
-                    (Ok(()), None) => Some(Ok(J::Null)),
-                    (Ok(()), Some((duration_s, proxies, exit))) => {
-                        self.gp_open(duration_s, proxies, exit, answer, now);
-                        None
-                    }
-                }
+            Then::GpConfig(s) => {
+                self.gp_config_written(s, r, now);
+                None
             }
             #[cfg(feature = "green-power")]
             Then::GpRemove(id) => Some(r.map_err(busy).map(|()| {

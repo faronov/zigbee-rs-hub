@@ -200,6 +200,13 @@ fn pairs_and_survives(kind: Kind) {
     wait("the GP group joined", || groups(&rig).contains(&0x0B84));
     let (sid, rx) = session(&rig.app);
     wait("ready", || rig.app.status().network_up);
+    // The counter of the pairing, not that of the first record.
+    assert_eq!(devices(&rig.app, sid, &rx)[0]["frame_counter"], counter, "{kind:?}");
+    if kind == Kind::Ezsp {
+        // The proxies may have missed the pairing: they are told again.
+        thread::sleep(Duration::from_secs(8));
+        wait("the pairing told again", || sent(&rig).0 == [client_cmd::PAIRING]);
+    }
     press(&rig, counter, false);
     press(&rig, counter + 1, true);
     // Removed for good.
@@ -307,6 +314,8 @@ fn nothing_is_announced_before_it_is_stored() {
             // A clear that stops half way has forgotten the devices here.
             if !told && matches!(what, Do::Remove | Do::Leave) {
                 assert!(listed(&rig, sid, &rx).is_some(), "{at}: refused, and nothing changed");
+                press(&rig, sid, &rx, 10, false, &at);
+                press(&rig, sid, &rx, 13, true, &at);
             }
             rig.finish();
             flash.0.lock().unwrap().budget = None;
@@ -472,5 +481,286 @@ fn an_answer_from_the_green_power_endpoint_reaches_the_request() {
         }
     };
     assert_eq!(ok(&answer)["records"][0]["value"], 5, "{answer}");
+    rig.finish();
+}
+
+/// A light with a Green Power sink of its own.
+fn light_with_a_sink() -> SimDevice {
+    plug().endpoint(242, 0xA1E0, 0x0066, &[0x0021], &[0x0021])
+}
+
+/// The hub on an EZSP NCP and `platform`, whose free heap is guarded as on
+/// a board without PSRAM.
+fn start_on(platform: &Arc<crate::tests::TestPlatform>, flash: &SharedFlash) -> Rig {
+    let mut c = cfg();
+    c.platform = Some(platform.clone() as Arc<dyn crate::Platform>);
+    c.join_min_free = hub_core::resources::Resources::no_psram().join_min_free;
+    let sim = ezsp_sim(true, 0xDD);
+    let mut store = flash.store();
+    let n = &sim.network;
+    let id = NetworkIdentity {
+        ext_pan_id: n.extended_pan_id,
+        key_id: None,
+        pan_id: n.pan_id,
+        channel: n.radio_channel,
+        key_seq: 0,
+        coordinator_ieee: sim.effective_eui64().0,
+    };
+    crate::NcpNvRecords::own_simulated(&mut store, BackendKind::Ezsp, id).unwrap();
+    Rig::ezsp_start_cfg(sim, store, hub_ezsp::coord::EzspOptions::default(), c)
+}
+
+/// With too little memory no window opens, one that is open takes no new
+/// switch, and it closes as soon as a device leaves too little.
+#[test]
+fn a_new_switch_needs_free_heap() {
+    let p = Arc::new(crate::tests::TestPlatform::default());
+    let heap = |kib: usize| *p.heap.lock().unwrap() = Some((kib * 1024, 16 * 1024));
+    heap(90);
+    let flash = SharedFlash::new();
+    let rig = start_on(&p, &flash);
+    let (sid, rx) = session(&rig.app);
+    wait("ready", || rig.app.status().network_up);
+    let status = || ok(&call(&rig.app, sid, &rx, 7, json!({"type": "gp/commissioning/status"}))).clone();
+    ok(&call(&rig.app, sid, &rx, 3, json!({"type": "gp/commissioning/open", "duration_s": 60})));
+    heap(30);
+    heard(&rig, Some(&commissioning()), 1);
+    wait("refused", || status()["failed"][0]["reason"] == "LowMemory");
+    assert!(listed(&rig, sid, &rx).is_none() && !stored(&rig));
+    // The same while it is still enough: it is paired, and nothing leaves
+    // less than the guard then.
+    heap(90);
+    heard(&rig, Some(&commissioning()), 2);
+    wait("paired", || listed(&rig, sid, &rx).is_some());
+    assert_eq!(status()["state"], "open");
+    heap(30);
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the window closed", || status()["state"] == "closed");
+    let refused = call(&rig.app, sid, &rx, 3, json!({"type": "gp/commissioning/open", "duration_s": 60}));
+    assert_eq!(refused["error"]["code"], "low_memory");
+    rig.finish();
+}
+
+/// A press that waited for the application while the radio started again
+/// does nothing: no event, no binding, no counter.
+#[test]
+fn a_press_of_an_earlier_session_does_nothing() {
+    let p = Arc::new(crate::tests::TestPlatform::default());
+    *p.heap.lock().unwrap() = Some((90 * 1024, 16 * 1024));
+    let flash = SharedFlash::new();
+    let rig = start_on(&p, &flash);
+    let (sid, rx) = session(&rig.app);
+    wait("ready", || rig.app.status().network_up);
+    commission(&rig, sid, &rx, 1);
+    wait("paired", || listed(&rig, sid, &rx).is_some());
+    press(&rig, sid, &rx, 11, true, "before");
+    // The application stands still in the platform's answer.
+    let held = p.heap.lock().unwrap();
+    rig.app.text(sid, json!({"id": 50, "type": "gp/commissioning/open", "duration_s": 60}).to_string());
+    thread::sleep(Duration::from_millis(100));
+    heard(&rig, None, 12);
+    thread::sleep(Duration::from_millis(100));
+    let reset = std::time::Instant::now();
+    rig.link.reset_ncp();
+    // The radio is up again, with its groups, within the time a press is
+    // good for.
+    wait("the radio without its groups", || !groups(&rig).contains(&0x0B84));
+    wait("the radio up again", || groups(&rig).contains(&0x0B84));
+    thread::sleep(Duration::from_millis(300));
+    assert!(reset.elapsed() < Duration::from_millis(2_500), "{:?}", reset.elapsed());
+    drop(held);
+    wait("ready again", || rig.app.status().network_up);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(listed(&rig, sid, &rx).unwrap()["frame_counter"], 11);
+    press(&rig, sid, &rx, 13, true, "after");
+    rig.finish();
+}
+
+/// `network/registry/clear` ends the commissioning too: a switch that was
+/// about to pair is not on the hub afterwards.
+#[test]
+fn a_clear_closes_the_window() {
+    let flash = SharedFlash::new();
+    let rig = start(Kind::Ezsp, &flash);
+    let (sid, rx) = session(&rig.app);
+    wait("ready", || rig.app.status().network_up);
+    commission(&rig, sid, &rx, 1);
+    wait("paired", || listed(&rig, sid, &rx).is_some());
+    ok(&call(&rig.app, sid, &rx, 5, json!({"type": "network/registry/clear", "confirm": true})));
+    let status = || ok(&call(&rig.app, sid, &rx, 7, json!({"type": "gp/commissioning/status"}))).clone();
+    wait("the window closed", || status()["state"] == "closed");
+    heard(&rig, Some(&commissioning()), 2);
+    thread::sleep(Duration::from_millis(300));
+    assert!(listed(&rig, sid, &rx).is_none() && !stored(&rig));
+    rig.finish();
+}
+
+/// The stored bindings of the switch, by their number, and those the API
+/// lists.
+fn bindings(rig: &Rig, sid: u64, rx: &Receiver<String>) -> (Vec<u64>, Vec<u64>) {
+    let keys = kv::with(&*rig.kv, |s| s.keys("gpb/0"));
+    let stored = keys.iter().map(|k| u64::from_str_radix(&k[4..], 16).unwrap()).collect();
+    let l = call(&rig.app, sid, rx, 8, json!({"type": "gp/bindings/list"}));
+    let mut there: Vec<u64> = ok(&l).as_array().unwrap().iter().map(|b| b["id"].as_u64().unwrap()).collect();
+    there.sort_unstable();
+    (stored, there)
+}
+
+/// Removing a switch deletes its bindings, then its record. If the store
+/// stops at one of them, the removal is refused: the switch works, what the
+/// hub has of its bindings is what is stored, and the removal can be
+/// repeated. After a power cut no binding is there without its switch.
+#[test]
+fn a_removal_that_stops_half_way_can_be_repeated() {
+    let mut left = std::collections::BTreeSet::new();
+    for cut in (0..200).step_by(25) {
+        for cut_power in [false, true] {
+            let at = format!("cut after {cut} bytes, power {cut_power}");
+            let flash = SharedFlash::new();
+            let rig = start(Kind::Ezsp, &flash);
+            let (sid, rx) = session(&rig.app);
+            wait("ready", || rig.app.status().network_up);
+            commission(&rig, sid, &rx, 1);
+            wait("paired", || listed(&rig, sid, &rx).is_some());
+            press(&rig, sid, &rx, 11, true, &at);
+            for (id, group) in [(20, GROUP), (21, GROUP), (22, GROUP)] {
+                let create = json!({"type": "gp/bindings/create", "gpd": GPD, "trigger": {"command_id": 0x22},
+                    "target": {"group": group}, "action": {"cluster": 6, "command": 2, "payload": {"mode": "derived"}}});
+                ok(&call(&rig.app, sid, &rx, id, create));
+            }
+            thread::sleep(Duration::from_millis(50));
+            flash.0.lock().unwrap().budget = Some(cut);
+            let remove = || call(&rig.app, sid, &rx, 5, json!({"type": "gp/devices/remove", "device": GPD}));
+            let r = remove();
+            let done = r["success"] == true;
+            assert_eq!(listed(&rig, sid, &rx).is_none(), done, "{at}");
+            let (stored_now, there) = bindings(&rig, sid, &rx);
+            assert_eq!(stored_now, there, "{at}: the store and the hub");
+            assert!(!done || there.is_empty(), "{at}");
+            left.insert((done, there.len()));
+            if !done {
+                assert!(r.to_string().contains("Remove it again"), "{r}");
+            }
+            if cut_power {
+                rig.finish();
+                flash.0.lock().unwrap().budget = None;
+                let rig = start(Kind::Ezsp, &flash);
+                let (sid, rx) = session(&rig.app);
+                wait("ready again", || rig.app.status().network_up);
+                let (_, there) = bindings(&rig, sid, &rx);
+                assert!(there.is_empty() || listed(&rig, sid, &rx).is_some(), "{at}: bindings without a switch");
+                rig.finish();
+                continue;
+            }
+            flash.0.lock().unwrap().budget = None;
+            if !done {
+                let before = sent(&rig).1;
+                press(&rig, sid, &rx, 12, true, &at);
+                wait(&format!("{at}: the bindings left act"), || sent(&rig).1 == before + there.len());
+                ok(&remove());
+            }
+            assert!(listed(&rig, sid, &rx).is_none() && !stored(&rig), "{at}");
+            assert_eq!(bindings(&rig, sid, &rx), (vec![], vec![]), "{at}");
+            rig.finish();
+        }
+    }
+    assert!(left.contains(&(true, 0)) && left.iter().any(|(done, n)| !done && *n > 0 && *n < 3), "{left:?}");
+}
+
+/// A binding to a light with a sink of its own is run once the light has
+/// said that it does not have the switch: the hub reads its table. One that
+/// has it stays pending, and says what to do.
+#[test]
+fn a_lights_own_sink_is_asked_before_a_binding_runs() {
+    let flash = SharedFlash::new();
+    let mut rig = start(Kind::Ezsp, &flash);
+    rig.devices(vec![light_with_a_sink()], Arc::new(Mutex::new(Vec::new())));
+    let (sid, rx) = session(&rig.app);
+    wait("ready", || rig.app.status().network_up);
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the light", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+    commission(&rig, sid, &rx, 1);
+    wait("paired", || listed(&rig, sid, &rx).is_some());
+    let asked = || {
+        rig.ezsp.as_ref().unwrap().ncp(|n| {
+            let mut asked = Vec::new();
+            for m in n.sent() {
+                match &m.command {
+                    Command::SendUnicast { aps, message, .. } if aps.profile_id == 0xA1E0 && message[2] == server_cmd::SINK_TABLE_REQUEST => {
+                        asked.push(message[1]);
+                    }
+                    _ => {}
+                }
+            }
+            asked
+        })
+    };
+    let answer = |tsn, payload: &[u8]| {
+        rig.link.indicate(&ApsIndication {
+            src_nwk: PLUG_NWK,
+            src_ieee: None,
+            src_ep: 242,
+            dst_ep: 242,
+            group: None,
+            profile: 0xA1E0,
+            cluster: 0x0021,
+            payload: [&[0x19, tsn, client_cmd::SINK_TABLE_RESPONSE], payload].concat(),
+            lqi: 180,
+            rssi: -50,
+            last_hop: None,
+            broadcast: false,
+        });
+    };
+    let binding = || ok(&call(&rig.app, sid, &rx, 8, json!({"type": "gp/bindings/list"})))[0].clone();
+    let create = json!({"type": "gp/bindings/create", "gpd": GPD, "trigger": {"command_id": 0x22},
+        "target": {"device": "zb:5a52530000000001", "endpoint": 1}, "action": {"cluster": 6, "command": 2, "payload": {"mode": "derived"}}});
+    ok(&call(&rig.app, sid, &rx, 4, create));
+    wait("the light asked", || !asked().is_empty());
+    assert_eq!(binding()["state"], "pending");
+    // It has the switch.
+    let mut e = zigbee_gp::sink::SinkEntry::new(GpdId::SrcId(SRC));
+    e.device_id = 0x02;
+    let mut b = [0; 96];
+    let n = e.encode(&mut b).unwrap();
+    answer(asked()[0], &[&[0, 1, 0xFF, 1], &b[..n]].concat());
+    wait("why it waits", || binding().to_string().contains("unpair the switch there"));
+    assert_eq!(binding()["state"], "pending");
+    let id = binding()["id"].clone();
+    ok(&call(&rig.app, sid, &rx, 9, json!({"type": "gp/bindings/verify", "binding": id})));
+    wait("asked again", || asked().len() > 1);
+    answer(*asked().last().unwrap(), &[0x8B, 0, 0xFF, 0]);
+    wait("active", || binding()["state"] == "active");
+    rig.finish();
+}
+
+/// A backup names every Green Power device whose pairing it leaves out, a
+/// stored one that the hub could not load too.
+#[test]
+fn a_backup_names_switches_that_were_not_loaded() {
+    let flash = SharedFlash::new();
+    start(Kind::Ezsp, &flash).finish();
+    flash.store().kv_put(&format!("dev/{GPD}"), b"\xffnot a record").unwrap();
+    let rig = start(Kind::Ezsp, &flash);
+    let (sid, rx) = session(&rig.app);
+    wait("ready", || rig.app.status().network_up);
+    assert!(listed(&rig, sid, &rx).is_none());
+    let b = call(&rig.app, sid, &rx, 4, json!({"type": "network/backup"}));
+    let named = &ok(&b)["metadata"]["internal"]["zigbee_rs"]["green_power_not_included"];
+    assert_eq!(*named, json!([GPD]), "{b}");
+    rig.finish();
+}
+
+/// Z-Stack keeps a group over a restart: a hub that has no switch leaves
+/// the Green Power group of an earlier run.
+#[test]
+#[cfg(feature = "znp")]
+fn a_group_left_over_is_left_at_the_start() {
+    let rig = start(Kind::Znp, &SharedFlash::new());
+    wait("ready", || rig.app.status().network_up);
+    rig.znp.as_ref().unwrap().ncp(|n| n.left_in_group(242, 0x0B84));
+    assert!(groups(&rig).contains(&0x0B84));
+    rig.link.reset_ncp();
+    let left = || rig.znp.as_ref().unwrap().ncp(|n| n.running() && n.groups(242).is_empty());
+    wait("the group left", left);
     rig.finish();
 }

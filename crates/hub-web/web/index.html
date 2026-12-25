@@ -449,8 +449,9 @@ function pjTick(){
  $("#pjt").textContent=left?"open, "+left+" s left":"closed";$("#pjc").classList.toggle("hide",!left);
  if(left)pjTick.h=setTimeout(pjTick,1000);
 }
-function pjOpen(d,f){return call("network/permit_join",{duration_s:d,confirm_unsaved:f}).then(()=>{pjEnd=Date.now()+d*1000;pjTick()},e=>{if(!f&&/confirm_unsaved/.test(e.message)&&confirm(e.message+"\n\nOpen joining anyway?"))return pjOpen(d,true);toast("network/permit_join: "+e.message)})}
-$("#pj").onclick=()=>pjOpen(+$("#pjd").value,false);
+function opn(t,o,f){return call(t,{...o,confirm_unsaved:f}).catch(e=>{if(!f&&/confirm_unsaved/.test(e.message)&&confirm(e.message+"\n\nOpen it anyway?"))return opn(t,o,true);if(e)toast(t+": "+e.message);throw 0})}
+function pjOpen(d){return opn("network/permit_join",{duration_s:d},false).then(()=>{pjEnd=Date.now()+d*1000;pjTick()},()=>{})}
+$("#pj").onclick=()=>pjOpen(+$("#pjd").value);
 $("#pjc").onclick=()=>act("network/permit_join",{duration_s:0}).then(()=>{pjEnd=0;pjTick()}).catch(()=>{});
 $("#iqb").onclick=()=>ui("icode").then(()=>iqOpen()).catch(()=>{});
 function ago(t){if(!t)return"never";const s=Math.max(0,Date.now()/1000+skew-t);return s<60?Math.round(s)+" s ago":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago"}
@@ -1223,7 +1224,7 @@ function gpTick(){
  gpWn("#gpwn",gpW.warning);
  $("#gpc").classList.toggle("hide",!o);if(o&&l<1e9)gpTick.h=setTimeout(gpTick,1000);
 }
-$("#gpo").onclick=()=>act("gp/commissioning/open",{duration_s:+V("gpdu"),involve_proxies:$("#gpx").checked,exit_on_first_pairing:$("#gpf").checked}).then(gpLS,()=>{});
+$("#gpo").onclick=()=>opn("gp/commissioning/open",{duration_s:+V("gpdu"),involve_proxies:$("#gpx").checked,exit_on_first_pairing:$("#gpf").checked},false).then(gpLS,()=>{});
 $("#gpc").onclick=()=>act("gp/commissioning/close").then(gpLS,()=>{});
 function gpQ(){
  const q=$("#gpq");q.textContent="";

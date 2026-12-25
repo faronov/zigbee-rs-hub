@@ -83,6 +83,16 @@ pub trait ZigbeeTransport {
         None
     }
 
+    /// What the hub may know of that pairing (no key), with its counter now.
+    fn gp_record(&self, gpd: &hub_coord::gp::GpdId) -> Option<hub_coord::gp::GpSinkRecord> {
+        let _ = gpd;
+        None
+    }
+
+    /// The network's records are cleared: so are the pairings in the hub's
+    /// own sink, and a commissioning under way.
+    fn gp_clear(&mut self) {}
+
     /// The pairing a device record holds, at its load. `false`: the hub's
     /// own sink cannot use it.
     fn gp_restore(&mut self, pairing: &[u8]) -> bool {

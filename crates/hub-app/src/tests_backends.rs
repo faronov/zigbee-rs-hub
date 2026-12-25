@@ -585,17 +585,25 @@ impl Rig {
     }
 
     fn ezsp_start(sim_cfg: hub_ezsp::sim::SimConfig, store: Store, opts: hub_ezsp::coord::EzspOptions) -> Rig {
+        Rig::ezsp_start_cfg(sim_cfg, store, opts, cfg())
+    }
+
+    fn ezsp_start_cfg(sim_cfg: hub_ezsp::sim::SimConfig, store: Store, opts: hub_ezsp::coord::EzspOptions, cfg: crate::AppConfig) -> Rig {
         let (sim, transport, clock) = hub_ezsp::sim::Sim::new(sim_cfg, hub_ezsp::sim::Faults::none());
         sim.set_pace(Some(1));
         let backend = Backend::ezsp(transport, clock, opts, store);
-        let mut rig = Rig::start(backend, Arc::new(Ezsp { sim: sim.clone(), seen: Mutex::new(0) }), None);
+        let mut rig = Rig::start_cfg(backend, Arc::new(Ezsp { sim: sim.clone(), seen: Mutex::new(0) }), None, cfg);
         rig.ezsp = Some(sim);
         rig
     }
 
     fn start(backend: Backend, link: Arc<dyn SimLink>, zrhp: Option<hub_ncp::Hub>) -> Rig {
+        Rig::start_cfg(backend, link, zrhp, cfg())
+    }
+
+    fn start_cfg(backend: Backend, link: Arc<dyn SimLink>, zrhp: Option<hub_ncp::Hub>, cfg: crate::AppConfig) -> Rig {
         let kv: Arc<dyn KvStore> = backend.kv.clone();
-        let app = App::start_backend(backend, cfg(), None);
+        let app = App::start_backend(backend, cfg, None);
         assert!(app.wait(T, |s| s.endpoint_registered), "the first NCP session");
         Rig {
             app,

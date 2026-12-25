@@ -4,6 +4,8 @@
 //! behind a snapshot sent in pieces, and the link button's token request.
 
 use hub_devices::gp::stored::GP_BIND_KEY;
+#[cfg(feature = "green-power")]
+use hub_devices::gp::stored::GP_CONFIG_KEY;
 use hub_devices::hub::zgroups::GROUP_KEY;
 
 use super::*;
@@ -237,6 +239,19 @@ impl Runner {
         {
             return self.send_owned(sid, frame);
         }
+        // With Green Power in this image the device goes once the radio's or
+        // the hub's sink has taken the removal, and its bindings with it.
+        // Without it the engine removes the device at once and knows of no
+        // bindings: those stored for another image go here.
+        #[cfg(not(feature = "green-power"))]
+        if matches!(ty, "gp/devices/remove" | "devices/remove")
+            && let Some(id) = head.v["device"].as_str().filter(|id| id.starts_with("gp:") && self.engine.device(id).is_some())
+            && head.v["cancel"] != true
+            && let Err(e) = self.forget_gp_bindings(id)
+        {
+            let text = format!("not removed: its bindings cannot be deleted ({e}). Those already deleted are gone. Remove it again");
+            return self.send_owned(sid, result(head.id, Err(hub_devices::hub::ApiError::new("failed", text))));
+        }
         let changed = matches!(ty, "definitions/upload" | "definitions/delete");
         let ext: &mut dyn ApiExtension<CoordTransport> = match self.catalog.as_mut() {
             Some(c) => c,
@@ -293,6 +308,15 @@ impl Runner {
         *answer = result(id, Err(hub_devices::hub::ApiError::new("failed", why)));
     }
 
+    /// The bindings of a Green Power device that is to be removed: deleted
+    /// from the store first, and with it from the engine.
+    #[inline(never)]
+    pub(super) fn forget_gp_bindings(&mut self, id: &str) -> Result<(), String> {
+        let (gone, r) = self.registry.forget_bindings(&*self.records, id);
+        self.engine.gp_drop_bindings(&gone);
+        r
+    }
+
     /// The Green Power settings are stored before the request's answer goes
     /// out and the sink gets them; else they stay those `before`.
     #[cfg(feature = "green-power")]
@@ -327,7 +351,8 @@ impl Runner {
         let r = if v["force"] != true && !left {
             Err(hub_devices::hub::ApiError::new("not_found", format!("{device} is stored but not loaded ({why}); force deletes its stored record, and the device is asked to leave when it is heard")))
         } else {
-            self.registry.forget(&*self.records, device).map_err(|e| hub_devices::hub::ApiError::new("failed", e)).map(|()| {
+            let bindings = if device.starts_with("gp:") { self.forget_gp_bindings(device) } else { Ok(()) };
+            bindings.and_then(|()| self.registry.forget(&*self.records, device)).map_err(|e| hub_devices::hub::ApiError::new("failed", e)).map(|()| {
                 info!("app: the stored record of {device}, not loaded, deleted");
                 if let Some(ieee) = device.strip_prefix("zb:").and_then(|h| u64::from_str_radix(h, 16).ok()) {
                     self.removed.add(ieee);
@@ -415,10 +440,10 @@ impl Runner {
                 known: known(),
                 groups: list(GROUP_KEY, engine.zg_export()),
                 #[cfg(feature = "green-power")]
-                gp_bindings: list(GP_BIND_KEY, engine.gp_export()),
+                gp_bindings: list(GP_BIND_KEY, engine.gp_export().filter(|(k, _)| k != GP_CONFIG_KEY)),
                 #[cfg(not(feature = "green-power"))]
                 gp_bindings: crate::registry::stored_gp(&*self.records),
-                gp_devices: gp.map(|d| d.id.clone()).collect(),
+                gp_devices: gp.map(|d| d.id.as_str()).chain(registry.unloaded_gp()).map(str::to_string).collect(),
                 unreadable: registry.unreadable().filter(|(k, _)| ours(k)).map(|(k, _)| k.to_string()).collect(),
             }
         };
