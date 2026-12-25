@@ -68,6 +68,8 @@ CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
 # component; docs/crash-reports.md): no option. esp-idf-sys builds
 # ESP-IDF, and the component with it, again only when one of the image's
 # sdkconfig defaults files changes (or in a clean target).
+# So is the order in which a thread's values end (firmware/components/
+# thread_exit, a component too): without it each ended thread leaks.
 
 # Per-task CPU use for the `hub cpu` console command.
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y

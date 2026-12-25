@@ -86,6 +86,15 @@ pub fn stacks() -> String {
     s
 }
 
+/// Links no image without `firmware/components/thread_exit` (an ended thread
+/// would keep about 190 bytes again).
+#[used]
+static THREAD_EXIT: unsafe extern "C" fn(sys::TaskHandle_t) = __wrap_pthread_internal_local_storage_destructor_callback;
+
+unsafe extern "C" {
+    fn __wrap_pthread_internal_local_storage_destructor_callback(task: sys::TaskHandle_t);
+}
+
 /// `hub_coord::thread`'s namer: the threads the caller spawns next get
 /// `name` as their FreeRTOS task name (15 characters at most); the returned
 /// function restores the caller's pthread configuration.

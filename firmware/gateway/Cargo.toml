@@ -240,6 +240,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32)", "cfg(esp32s3)", "
 # wifi_timer_guard), built by every image crate that depends on this one
 # directly (esp-idf-sys reads the root crate's direct dependencies'
 # metadata): every gateway image. firmware/hub and firmware/s31hub get it
-# from firmware/espapp's.
+# from firmware/espapp's. With them the order in which a thread's values end
+# (firmware/components/thread_exit): without it every thread that ends keeps
+# about 190 bytes.
 [[package.metadata.esp-idf-sys.extra_components]]
-component_dirs = ["../components/wifi_timer_guard"]
+component_dirs = ["../components/wifi_timer_guard", "../components/thread_exit"]
