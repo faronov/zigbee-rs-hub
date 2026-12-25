@@ -364,7 +364,7 @@ install stores the credentials; the station then starts as above.
 | Devices (`max_devices`) | 24 | **25** (`zrh-lite`), **33** (`zrh-lite-znp`) | [Device caps](#device-caps) |
 | Devices' interview knowledge in RAM (`cold_cache`) | 4 | **2** | the others' is read from the device's stored record when needed ([no-psram.md](no-psram.md#cold-device-data)) |
 | Joining (`join_min_free`) | 56 KiB free | **48 KiB** free | the 24 KiB margin, a client connecting (20 KB) and one more device (~2.6 KB); checked when joining opens and at every device added while it is open (it then closes, event `join_closed`); on Wi-Fi it stops joining at about 16 devices (`zrh-lite`, estimated) |
-| Groups, scenes and bindings (`groups_bytes`) | 8 KiB | 8 KiB | [no-psram.md](no-psram.md#groups-scenes-and-bindings) |
+| Groups, scenes and bindings (`groups_bytes`) | 8 KiB | **5 KiB** (`zrh-lite`), 8 KiB (`zrh-lite-znp`, `zrh-gw03`) | [no-psram.md](no-psram.md#groups-scenes-and-bindings) |
 | WebSocket queue per client / all | 16 / 32 KiB | 12 / 24 KiB | one browser tab and Home Assistant |
 | Requests waiting per client / all | 20 / 36 KiB | 20 / 24 KiB | one 16 KiB frame and small requests |
 | Snapshot pieces | 4 KiB | 3 KiB | |

@@ -1324,6 +1324,59 @@ fn snapshots_wait_for_their_turn_and_for_memory() {
     r.sim.stop();
 }
 
+/// The next piece of a list is not made while almost nothing is free, or
+/// only small blocks. A client that waits for longer than `PIECE_WAIT` is
+/// closed.
+#[test]
+fn a_piece_waits_for_memory() {
+    let r = rig(Store::volatile());
+    let p = Arc::new(TestPlatform::default());
+    let app = App::start(
+        r.ncp.clone(),
+        AppConfig { platform: Some(p.clone()), load_min_free: Some(30_000), ..cfg() },
+    );
+    assert!(app.wait(T, |s| s.endpoint_registered && s.session_up));
+    let free = |n: usize| *p.heap.lock().unwrap() = Some((n, n));
+    free(50_000);
+    let (d_sid, d) = session(&app);
+    ok(&call(&app, d_sid, &d, 1, json!({"type": "groups/create", "name": "Attic"})));
+    let (tx, rx) = mpsc::channel();
+    let closed = Arc::new(AtomicBool::new(false));
+    let sink = PieceSink { tx, busy: Default::default(), held: 64 * 1024, closed: closed.clone() };
+    let sid = app.connect(Box::new(sink)).unwrap();
+    app.text(sid, json!({"type": "auth", "token": "secret"}).to_string());
+    let next = |ms: u64| rx.recv_timeout(Duration::from_millis(ms)).ok();
+    for what in ["auth_required", "auth_ok"] {
+        assert!(next(5000).unwrap().0.contains(what));
+    }
+    let ask = |id: u64| app.text(sid, json!({"id": id, "type": "groups/list"}).to_string());
+    // Low, but enough for a piece.
+    free(15_000);
+    ask(2);
+    while !next(500).unwrap().1.unwrap().1 {}
+    free(8_000);
+    ask(3);
+    assert!(next(400).is_none());
+    free(15_000);
+    while !next(500).unwrap().1.unwrap().1 {}
+    // Enough, but not in one piece.
+    *p.heap.lock().unwrap() = Some((20_000, 20));
+    ask(4);
+    assert!(next(700).is_none() && !closed.load(Ordering::SeqCst));
+    // Each piece has the whole time to wait.
+    free(15_000);
+    while !next(500).unwrap().1.unwrap().1 {}
+    free(8_000);
+    ask(5);
+    assert!(next(700).is_none() && !closed.load(Ordering::SeqCst));
+    assert!(next(3000).is_none() && closed.load(Ordering::SeqCst));
+    // The others go on.
+    ok(&call(&app, d_sid, &d, 2, json!({"type": "hub/info"})));
+    stop(&app);
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 /// A client that takes nothing for a while is not sent every report, which
 /// would close it: when it goes on, it is told how things are by then, once.
 /// Its requests are answered in turn. The others get every report.

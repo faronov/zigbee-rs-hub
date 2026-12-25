@@ -19,6 +19,8 @@ pub(super) struct Outbox {
     held: usize,
     /// The front snapshot's first piece has been sent.
     started: bool,
+    /// Its next piece waits for memory since then ([`PIECE_MIN_FREE`]).
+    short: Option<Instant>,
 }
 
 enum Queued {
@@ -82,9 +84,28 @@ const SNAPSHOT_WAIT: Duration = Duration::from_secs(8);
 #[cfg(test)]
 const SNAPSHOT_WAIT: Duration = Duration::from_secs(2);
 
+/// With less free, or no block for two pieces (the second for the rest of a
+/// long record), the next piece of a snapshot or a list is not made, where
+/// memory is tight ([`AppConfig::load_min_free`]): what the network stack
+/// holds of the pieces before comes back within a moment. A piece and what it
+/// is made of take up to ~6 KB, a request that comes meanwhile as much.
+const PIECE_MIN_FREE: usize = 12 * 1024;
+
+/// The longest it waits; then its client is closed, which frees what is held
+/// for it. The piece is never made without the room: the hub would restart.
+#[cfg(not(test))]
+const PIECE_WAIT: Duration = Duration::from_secs(8);
+#[cfg(test)]
+const PIECE_WAIT: Duration = Duration::from_secs(1);
+
+/// Less than `free` is free, or no block of `block` bytes.
+fn heap_below(cfg: &AppConfig, free: usize, block: usize) -> bool {
+    cfg.platform.as_ref().and_then(|p| p.heap()).is_some_and(|h| h.0 < free || h.1 < block)
+}
+
 /// Less than [`AppConfig::load_min_free`] is free.
 pub(super) fn low_memory(cfg: &AppConfig) -> bool {
-    cfg.load_min_free.is_some_and(|min| cfg.platform.as_ref().and_then(|p| p.heap()).is_some_and(|(free, _)| free < min))
+    cfg.load_min_free.is_some_and(|min| heap_below(cfg, min, 0))
 }
 
 /// Whether a sink has more unsent than it should before the next message is
@@ -747,6 +768,14 @@ impl Runner {
                         if is_slow(&**sink, low) {
                             break;
                         }
+                        if self.cfg.load_min_free.is_some() && heap_below(&self.cfg, PIECE_MIN_FREE, 2 * p.size) {
+                            if out.short.get_or_insert_with(Instant::now).elapsed() >= PIECE_WAIT {
+                                warn!("api: session {sid}: no memory for what it is sent for {} s, closing it", PIECE_WAIT.as_secs());
+                                ok = false;
+                            }
+                            break;
+                        }
+                        out.short = None;
                         let cost = *cost;
                         match stream.next_piece(&mut self.engine, &self.automations, &clk, p.size) {
                             Some((piece, last)) => {
