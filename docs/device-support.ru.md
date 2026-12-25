@@ -1511,7 +1511,7 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 вкладки Green Power веб-интерфейса.
 
 ### 14.6 Обслуживание сети и хаба (API 1.2)
-<!-- source: #146-network-and-hub-maintenance-api-12 sha256:414feb4e048f -->
+<!-- source: #146-network-and-hub-maintenance-api-12 sha256:f5ed001dcb67 -->
 
 Запросы к NCP выполняются как задания в двух очередях: **тяжёлые**
 (сканирования, карта, смена канала, бэкап, восстановление, сброс) и

@@ -70,6 +70,16 @@ never logged nor returned (`list` shows the device and the time left; the
 MQTT answer names the device). A network reset, a new formation or a
 restore drops them. A hub restart forgets them (they are kept in RAM).
 
+A backup says which devices hold a key the hub cannot tell from an install
+code's (`provisioned_link_keys` in `metadata.internal.zigbee_rs`). After a
+restore onto a zigbee-rs NCP a factory-reset device joins again with the
+well-known key only when its key was negotiated with the trust center. Any
+other is offered its old key first. That is right for a device that has only
+its install code's key; one without an install code fails this attempt. Wait
+half a minute and pair it again, or remove it from the hub first. Backups of
+hub 0.7.7 and earlier, Zigbee2MQTT and ZHA do not say it; there every key
+counts as an install code's.
+
 Joining is opened as always (`network/permit_join`). By default every
 device may join: the one with an install code with its key, the others
 with the well-known key. With `install_code_only` the trust center admits

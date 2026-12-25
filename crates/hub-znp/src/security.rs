@@ -36,14 +36,16 @@ pub fn find_shift(ieee: &[u8; 8], key: &[u8; 16], seed: &[u8; 16]) -> Option<u8>
 /// The seed under which the most of `keys` (IEEE, key) are hashed keys:
 /// `seed` itself when no candidate does better (zigpy-znp
 /// `find_optimal_tclk_seed`), so a backup of another stack keeps as many
-/// keys hashed as possible and the rest go to the unhashed key table.
+/// keys hashed as possible and the rest go to the unhashed key table. A
+/// candidate has to fit two keys at least: every key fits its own seed, and
+/// a hashed key counts as negotiated in the next backup.
 pub fn best_seed(keys: &[([u8; 8], [u8; 16])], seed: [u8; 16]) -> [u8; 16] {
     let count = |s: &[u8; 16]| {
         keys.iter()
             .filter(|(ieee, key)| find_shift(ieee, key, s).is_some())
             .count()
     };
-    let mut best = (count(&seed), seed);
+    let mut best = (count(&seed).max(1), seed);
     for (ieee, key) in keys {
         let candidate = seed_of(ieee, key, 0);
         let n = count(&candidate);
@@ -87,9 +89,7 @@ mod tests {
         ];
         assert_eq!(best_seed(&keys, [0; 16]), seed);
         assert_eq!(best_seed(&keys, seed), seed);
-        // One unrelated key: its own seed.
-        let one = [(c, [0x77; 16])];
-        let s = best_seed(&one, [0; 16]);
-        assert_eq!(find_shift(&c, &[0x77; 16], &s), Some(0));
+        // An unrelated key fits its own seed: no reason to take it.
+        assert_eq!(best_seed(&[(c, [0x77; 16])], [0; 16]), [0; 16]);
     }
 }

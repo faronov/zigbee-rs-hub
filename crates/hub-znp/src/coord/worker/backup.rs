@@ -12,7 +12,7 @@ use crate::coord::backup::{Plan, invalid};
 use crate::security;
 
 /// A device's link key as the NCP keeps it: IEEE, key, outgoing and
-/// incoming frame counters, origin (3 unhashed, 4 hashed).
+/// incoming frame counters, origin (4 hashed and verified, else 3).
 type LinkKey = ([u8; 8], [u8; 16], u32, u32, u8);
 
 /// What the restore checks once the restored network runs.
@@ -48,7 +48,14 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         return;
                     }
                     let key = security::hashed_key(&e.ieee, &seed, e.seed_shift);
-                    out.push((e.ieee, key, e.tx_counter, e.rx_counter, 4));
+                    // Negotiated only once verified: until then the shift is
+                    // an install code's index.
+                    let origin = if e.key_attributes == key_attr::VERIFIED {
+                        4
+                    } else {
+                        3
+                    };
+                    out.push((e.ieee, key, e.tx_counter, e.rx_counter, origin));
                 })?;
         }
         let table = match self.host.osal_read(nv::APS_LINK_KEY_TABLE)? {

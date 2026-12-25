@@ -456,8 +456,9 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 } else {
                     1
                 },
-                // A key the trust center holds for one device.
-                origin: 2,
+                // Negotiated, an install code's or imported: EmberZNet
+                // does not tell.
+                origin: 3,
                 tx_counter: metadata.outgoing_frame_counter,
                 rx_floor: metadata.incoming_frame_counter,
             };

@@ -2811,12 +2811,15 @@ fn ezsp_backup_restores_onto_a_new_dongle() {
     src.network_key = [0x6E; 16];
     src.nwk_frame_counter = 50_000;
     src.network.nwk_update_id = 2;
+    src.key_table_size = 4;
+    src.key_table = vec![Some((Eui64::from_u64(PLUG), [0x5A; 16], Default::default()))];
     let rig = Rig::ezsp(src, Store::volatile());
     let (sid, rx) = session(&rig.app);
     wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
     let b = call(&rig.app, sid, &rx, 1, json!({"type": "network/backup"}));
     let backup = ok(&b).clone();
     assert_eq!(backup["metadata"]["internal"]["ezspVersion"], 13, "{backup}");
+    assert_eq!(backup["metadata"]["internal"]["zigbee_rs"]["provisioned_link_keys"], json!([format!("{PLUG:016x}")]), "EmberZNet does not tell whose key it is");
     assert_eq!(backup["coordinator_ieee"], "000b57fffe123456");
     assert_eq!(backup["network_key"]["key"], "6e".repeat(16));
     assert_eq!(backup["network_key"]["frame_counter"], 50_000);

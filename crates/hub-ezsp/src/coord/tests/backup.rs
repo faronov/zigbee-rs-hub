@@ -221,8 +221,8 @@ fn a_backup_restores_onto_another_ncp_in_every_verified_version() {
         let keyed = devs.iter().find(|d| d.ieee == KEYED.to_le_bytes()).unwrap();
         let l = keyed.link.unwrap();
         assert_eq!(
-            (l.key, l.attrs, l.tx_counter, l.rx_floor),
-            (LINK, 2, 33, 44)
+            (l.key, l.attrs, l.origin, l.tx_counter, l.rx_floor),
+            (LINK, 2, 3, 33, 44)
         );
         assert!(!keyed.is_child);
         // Without keys: no key, no key table.
