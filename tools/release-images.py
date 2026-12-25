@@ -922,7 +922,11 @@ def check_lite_sdkconfig(text: str) -> None:
                  "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set"):
         if want not in lines:
             raise ReleaseError(f"the lite build's sdkconfig lacks {want}")
-    # The IRAM heap (firmware/gateway/sdkconfig.iram-heap): one core, and no RTC memory among the DRAM.
+    check_iram_heap_sdkconfig(lines)
+
+
+def check_iram_heap_sdkconfig(lines: set[str]) -> None:
+    """The IRAM heap (firmware/gateway/sdkconfig.iram-heap): one core, and no RTC memory among the DRAM."""
     if "CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY=y" in lines:
         for want in ("CONFIG_FREERTOS_UNICORE=y", "# CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set"):
             if want not in lines:
@@ -1291,6 +1295,7 @@ def check_gw90_sdkconfig(text: str) -> None:
                  "CONFIG_ESP_ERR_TO_NAME_LOOKUP=y"):
         if want not in lines:
             raise ReleaseError(f"the zrh-gw90 build's sdkconfig lacks {want}")
+    check_iram_heap_sdkconfig(lines)
 
 
 def gw90_bootloader(target: str | None = None) -> Path:
@@ -1299,7 +1304,8 @@ def gw90_bootloader(target: str | None = None) -> Path:
     for out in glob.glob(str(ROOT / target / f"{GW90['rust_target']}/release/build/esp-idf-sys-*/out")):
         sdkconfig = Path(out, "sdkconfig")
         boot = Path(out, "build/bootloader/bootloader.bin")
-        if boot.is_file() and sdkconfig.is_file() and f'CONFIG_APP_PROJECT_VER="{GW90["firmware"]}-' in sdkconfig.read_text():
+        if boot.is_file() and sdkconfig.is_file() and f'CONFIG_APP_PROJECT_VER="{GW90["firmware"]}-' in sdkconfig.read_text() \
+                and has_iram_heap(sdkconfig.read_text(), GW90["firmware"]):
             check_gw90_sdkconfig(sdkconfig.read_text())
             return boot
     raise ReleaseError(f"no zrh-gw90 ESP-IDF bootloader in {target}/ (build firmware/gw90 first, see hub-release.yml)")

@@ -34,6 +34,7 @@ sdkconfig = [
   "firmware/gateway/sdkconfig.no-psram",
   "firmware/lite/sdkconfig.defaults",
   "firmware/gw90/sdkconfig.defaults",
+  "firmware/gateway/sdkconfig.iram-heap",
 ]
 csv = "firmware/gw90/partitions.csv"
 app_partition = "app"

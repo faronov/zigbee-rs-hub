@@ -21,12 +21,17 @@ hub-core = { workspace = true }
 # Wi-Fi one at a time, updates through the updater, `Resources::LITE_ZNP`)
 # with what the 16 MB hubdata has room for: converter banks and web tools
 # (`catalog-full`) and the Zigbee OTA image store (`ota-store`).
-zrh-gateway = { path = "../gateway", default-features = false, features = ["lite-znp", "catalog-full", "ota-store", "host-gp"] }
+zrh-gateway = { path = "../gateway", default-features = false, features = ["iram-heap", "lite-znp", "catalog-full", "ota-store", "host-gp"] }
 
 [build-dependencies]
 embuild = "0.33"
 
 [package.metadata.esp-idf-sys]
 # zrh-lite-znp's settings (the gateway's, the no-PSRAM profile's, the lite
-# edition's), then this board's: 16 MB flash and the image's name.
-esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/gw90/sdkconfig.defaults", "boards/generated/sdkconfig/esp32-16mb-dio-40m-no-psram.defaults"]
+# edition's), then this board's: 16 MB flash and the image's name; the IRAM
+# heap.
+esp_idf_sdkconfig_defaults = ["firmware/gateway/sdkconfig.defaults", "firmware/gateway/sdkconfig.no-psram", "firmware/lite/sdkconfig.defaults", "firmware/gw90/sdkconfig.defaults", "firmware/gateway/sdkconfig.iram-heap", "boards/generated/sdkconfig/esp32-16mb-dio-40m-no-psram.defaults"]
+
+[[package.metadata.esp-idf-sys.extra_components]]
+# iram_heap: atomics, memcmp and memmove for the IRAM heap (docs/iram-heap.md).
+component_dirs = ["../components/iram_heap"]
