@@ -61,6 +61,7 @@ step_python_tools() {
     tools/test_thread_exit.py
     tools/test_wifi_timer_guard.py
     tools/test_xtensa_install.py
+    tools/test_zigbee_rs_pin.py
   )
   python3 -m unittest "${tests[@]}"
 }
