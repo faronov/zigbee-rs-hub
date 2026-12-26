@@ -358,20 +358,26 @@ pub enum Request {
 // unknown fields are ignored, `Option`s and `default`s may be missing or
 // null.
 
-type Fields = serde_json::Map<String, J>;
+pub(crate) type Fields = serde_json::Map<String, J>;
 
-fn take<T: serde::de::DeserializeOwned>(m: &mut Fields, k: &str) -> Result<T, String> {
+pub(crate) fn take<T: serde::de::DeserializeOwned>(m: &mut Fields, k: &str) -> Result<T, String> {
     let v = m.remove(k).ok_or_else(|| format!("missing field `{k}`"))?;
     serde_json::from_value(v).map_err(|e| format!("{k}: {e}"))
 }
 
-fn opt<T: serde::de::DeserializeOwned>(m: &mut Fields, k: &str) -> Result<Option<T>, String> {
+pub(crate) fn opt<T: serde::de::DeserializeOwned>(m: &mut Fields, k: &str) -> Result<Option<T>, String> {
     match m.remove(k) {
         None | Some(J::Null) => Ok(None),
         Some(v) => serde_json::from_value(v)
             .map(Some)
             .map_err(|e| format!("{k}: {e}")),
     }
+}
+
+/// Whether `k` is there and not null.
+#[cfg(feature = "green-power")]
+fn given(m: &Fields, k: &str) -> bool {
+    m.get(k).is_some_and(|v| !v.is_null())
 }
 
 fn or_default<T: serde::de::DeserializeOwned + Default>(
@@ -553,15 +559,13 @@ impl Request {
                 target: opt(m, "target")?,
             },
             #[cfg(feature = "green-power")]
-            "gp/bindings/create" => R::GpBindingsCreate(
-                serde_json::from_value(J::Object(std::mem::take(m))).map_err(|e| e.to_string())?,
-            ),
+            "gp/bindings/create" => R::GpBindingsCreate(CreateBinding::from_fields(m)?),
             #[cfg(feature = "green-power")]
             "gp/bindings/update" => R::GpBindingsUpdate {
                 binding_id: take(m, "binding")?,
                 executor: opt(m, "executor")?,
-                action: opt(m, "action")?,
-                trigger: opt(m, "trigger")?,
+                action: given(m, "action").then(|| BindAction::from_fields(m)).transpose()?,
+                trigger: given(m, "trigger").then(|| BindTrigger::from_fields(m)).transpose()?,
             },
             #[cfg(feature = "green-power")]
             "gp/bindings/delete" => R::GpBindingsDelete {
