@@ -25,7 +25,7 @@ use zigbee_zrhp::msg::network::{
     NwkLeaveReset, NwkSetTxPower, NwkSetTxPowerRsp, ScanResult,
 };
 use zigbee_zrhp::msg::security::SecGetFrameCountersRsp;
-use zigbee_zrhp::msg::system::{SysGetStatusRsp, caps};
+use zigbee_zrhp::msg::system::{SysGetStatusRsp, capacity, caps};
 use zigbee_zrhp::records::{DeviceRecord, EndRecord, RawRecords, Record, StreamCrc, record_type, verify_stream};
 use zigbee_zrhp::types::Status;
 
@@ -114,9 +114,8 @@ fn record_counters(stream: &[u8]) -> (u32, u32) {
     (nwk, aps)
 }
 
-/// `SYS_NEGOTIATE` capacity 23, ahead of the pinned `zigbee-zrhp`: the device
-/// link keys a restore takes. NCPs without it (0.1.13 and before) take 64.
-pub const MAX_RESTORE_LINK_KEYS: u8 = 23;
+/// The device link keys a restore takes on an NCP that does not say
+/// ([`capacity::MAX_RESTORE_LINK_KEYS`]; 0.1.13 and before).
 const RESTORE_LINK_KEYS: usize = 64;
 /// The restore note "host-backed" (spec 9.4): the NCP did not take the key.
 const HOST_BACKED: u8 = 1;
@@ -406,6 +405,17 @@ impl Hub {
     /// against its `END`. Needs the network up.
     pub fn backup_export(&self, keys: bool) -> Result<Vec<u8>, Error> {
         let _hold = self.watchdog_hold("backup");
+        let mut again = 3;
+        loop {
+            match self.export_once(keys) {
+                // A device joined or left meanwhile (NCP 0.1.15 and newer).
+                Err(Error::Status(Status::Conflict)) if again > 0 => again -= 1,
+                r => return r,
+            }
+        }
+    }
+
+    fn export_once(&self, keys: bool) -> Result<Vec<u8>, Error> {
         let c = &self.inner.client;
         let flags = 0x02 | u8::from(keys);
         let rsp = c.call(&BkpExportBegin { flags }, CallOpts::default())?;
@@ -665,7 +675,7 @@ impl Hub {
     pub fn restore_key_room(&self, stream: &[u8]) -> (usize, Option<usize>, bool) {
         let keys = device_keys(stream).len();
         let Some(s) = self.inner.client.session() else { return (keys, None, false) };
-        let limit = s.negotiated.capacity(MAX_RESTORE_LINK_KEYS);
+        let limit = s.negotiated.capacity(capacity::MAX_RESTORE_LINK_KEYS);
         (keys, Some(keys.min(limit.map_or(RESTORE_LINK_KEYS, |l| l as usize))), limit.is_none())
     }
 

@@ -54,7 +54,7 @@ use crate::transport::{Line, NcpControl, PortRx, PortTx};
 
 #[path = "netops.rs"]
 mod netops;
-pub use netops::{ChannelChange, EnergyChannel, MAX_RESTORE_LINK_KEYS, RestoreOptions, RestoreReport, TX_POWER_KEY, end_record};
+pub use netops::{ChannelChange, EnergyChannel, RestoreOptions, RestoreReport, TX_POWER_KEY, end_record};
 #[path = "ncplog.rs"]
 mod ncplog;
 #[path = "icodes.rs"]

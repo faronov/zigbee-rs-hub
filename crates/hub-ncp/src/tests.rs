@@ -166,6 +166,22 @@ fn a_reboot_that_keeps_the_cookie_restarts_the_network() {
     sim.stop();
 }
 
+/// A device that joins or leaves while the NCP is read ends the export with
+/// `CONFLICT`: it is started again three times, from the first record.
+#[test]
+fn an_export_the_ncp_ends_with_conflict_is_started_again() {
+    let (hub, sim) = formed(17);
+    sim.with(|s| s.table_devices = (1..=40u8).map(|i| ([i; 8], u16::from(i), None)).collect());
+    let whole = hub.backup_export(true).unwrap();
+    sim.with(|s| s.export_conflicts = 3);
+    assert_eq!(hub.backup_export(true).unwrap(), whole);
+    sim.with(|s| s.export_conflicts = 4);
+    assert_eq!(hub.backup_export(true).unwrap_err(), Error::Status(Status::Conflict));
+    assert_eq!(sim.state().export_conflicts, 0);
+    hub.shutdown();
+    sim.stop();
+}
+
 /// A resume that fails half way (the endpoint's replay times out after the
 /// same-cookie reboot's `NWK_INIT`) does not count as done: the next
 /// session of that NCP, a plain resync with the network up, resumes in
