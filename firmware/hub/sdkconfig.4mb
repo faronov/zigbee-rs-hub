@@ -14,3 +14,23 @@ CONFIG_FREERTOS_ISR_STACKSIZE=2096
 # hex (`0x105`, `-0x1`), by zrh-espapp's esp_err_to_name wrapper
 # (firmware/espapp/src/errname.rs); the 8 MB images keep the names.
 CONFIG_ESP_ERR_TO_NAME_LOOKUP=n
+
+# No TLS in these images (docs/safeboot.md): nothing checks a certificate or
+# opens a TLS session, so not what only TLS uses (about 9 KB of flash): the
+# curve P-384, SHA-384/512 and AES-GCM, and mbedTLS without ARIA
+# (firmware/gw03/mbedtls_lite, which acts on MBEDTLS_TLS_DISABLED). Wi-Fi
+# keeps what it needs: AES-CCMP, AES-CMAC (PMF), SHA-1 and SHA-256, and P-256
+# for WPA3 (ESP-IDF's SAE has group 19 alone); not the ciphers GCMP and GMAC,
+# which an access point offers besides CCMP and CMAC at most.
+# NOT for an image with TLS: GitHub's chains need P-384 and SHA-384
+# (crates/hub-update/certs); the updater and the 8 MB images keep them.
+CONFIG_MBEDTLS_TLS_DISABLED=y
+CONFIG_MBEDTLS_ECP_DP_SECP384R1_ENABLED=n
+CONFIG_MBEDTLS_SHA512_C=n
+CONFIG_MBEDTLS_GCM_C=n
+CONFIG_ESP_WIFI_GCMP_SUPPORT=n
+CONFIG_ESP_WIFI_GMAC_SUPPORT=n
+CONFIG_ESP_WIFI_MBEDTLS_TLS_CLIENT=n
+# The hub sends no IPv4 packet larger than the MTU (mDNS, SNTP and DNS are
+# smaller, the rest is TCP); fragments that arrive are still put together.
+CONFIG_LWIP_IP4_FRAG=n

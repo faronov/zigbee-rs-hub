@@ -50,7 +50,10 @@ What the 4 MB layout leaves out, to fit the updater:
 - **No TLS in the hub.** The image is built with `mqtt-lite` (MQTT
   without TLS): the web UI and Home Assistant look for releases (the
   Pages mirror's `releases.json`, GitHub's API), the updater does the
-  HTTPS download and the signature check.
+  HTTPS download and the signature check. After 0.7.7 the crypto only TLS
+  uses is left out too (P-384, SHA-384/512, AES-GCM, ARIA: about 9 KB);
+  WPA2 and WPA3 are as before. The updater and the 8 MB images keep it:
+  GitHub's certificates need P-384 and SHA-384.
 - **The catalog is on demand only.** No converter banks (the curated bank
   is 2 × 576 KiB on 8 MB): definitions are fetched one by one when a
   device needs one, through Home Assistant or the web UI (the hub asks:

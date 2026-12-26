@@ -102,6 +102,23 @@ step_app_images() {
   for d in target target-opi target-8mb target-8mb-opi; do
     "$nm" "$d/xtensa-esp32s3-espidf/release/tbr-hub" | grep -q ' T __wrap_esp_err_to_name$' || { echo "$d: esp_err_to_name not wrapped"; exit 1; }
   done
+  # Crypto only TLS uses: not in the 4 MB images (firmware/hub/sdkconfig.4mb), which keep WPA2's and WPA3's;
+  # in the 8 MB ones and the updater, whose servers' certificates need P-384 and SHA-384.
+  for d in target target-opi; do
+    syms=$("$nm" "$d/xtensa-esp32s3-espidf/release/tbr-hub")
+    for s in mbedtls_ssl_ mbedtls_x509_ ecp_mod_p384 mbedtls_sha512_ mbedtls_gcm_ esp_aes_gcm_ mbedtls_aria_ ip4_frag; do
+      if grep -q " [Tt] $s" <<<"$syms"; then echo "$d: $s in the 4 MB image"; exit 1; fi
+    done
+    for s in sae_derive_pwe_from_pt_ecc sae_process_commit wpa3_build_sae_msg ecp_mod_p256 ccmp_decrypt omac1_aes_128 mbedtls_sha1_starts mbedtls_sha256_starts; do
+      grep -q " [Tt] $s\$" <<<"$syms" || { echo "$d: no $s in the 4 MB image"; exit 1; }
+    done
+  done
+  for e in target-8mb/xtensa-esp32s3-espidf/release/tbr-hub target-8mb-opi/xtensa-esp32s3-espidf/release/tbr-hub target-safeboot/xtensa-esp32s3-espidf/release/zrh-safeboot; do
+    syms=$("$nm" "$e")
+    for s in mbedtls_ssl_handshake ecp_mod_p384 mbedtls_sha512_starts esp_aes_gcm_starts; do
+      grep -q " [Tt] $s\$" <<<"$syms" || { echo "$e: no $s"; exit 1; }
+    done
+  done
   on=$(fsize target/tbr-hub-4mb-rr.bin) off=$(fsize target/tbr-hub-4mb-app.bin) sb=$(fsize target/zrh-safeboot-4mb.bin)
   echo "tbr-hub 4 MB image: $off bytes of 3014656 ($((3014656 - off)) free), $on with the remote radio (+$((on - off)) bytes)"
   echo "zrh-safeboot: $sb bytes of 851968 ($((851968 - sb)) free)"
