@@ -243,6 +243,31 @@ pub struct Diagnostics {
     pub errors: Vec<String>,
 }
 
+/// A radio whose Zigbee stack kept failing (zigbee-rs NCPs, ZRHP
+/// `EVT_STACK_FAILING`, `EVT_FATAL` kind 2): `network/info` `stack`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StackReport {
+    /// It fails now.
+    pub failing: Option<StackFailing>,
+    /// How often the radio restarted itself for it since the hub's start.
+    pub restarts: u32,
+    /// Seconds since the last of these restarts.
+    pub last_restart_s: Option<u64>,
+    /// Seconds since the one before.
+    pub previous_restart_s: Option<u64>,
+}
+
+/// [`StackReport::failing`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackFailing {
+    /// For how many seconds.
+    pub for_s: u64,
+    /// Failed steps, when the radio said so.
+    pub failures: u32,
+    /// Seconds until the radio restarts itself.
+    pub restart_in_s: u64,
+}
+
 /// The `DEVICE` child info of a backup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackupChild {
@@ -874,6 +899,12 @@ pub trait NetworkAdmin: Send + Sync {
     /// The NCP health watchdog's report ([`crate::watchdog`]; no I/O):
     /// the application logs its resets. `None`: the backend runs none.
     fn watchdog(&self) -> Option<crate::watchdog::WatchdogReport> {
+        None
+    }
+
+    /// A stack that keeps failing and the radio's restarts for it (no I/O).
+    /// `None`: nothing of the kind since the hub's start.
+    fn stack_report(&self) -> Option<StackReport> {
         None
     }
 

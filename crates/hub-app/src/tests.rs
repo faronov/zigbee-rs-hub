@@ -803,6 +803,48 @@ fn a_layout_mismatch_radio_is_reported_and_refuses_with_its_fix() {
     r.sim.stop();
 }
 
+/// A radio whose stack keeps failing: `network/info` `stack` warns, then
+/// counts its restart, each told by an event; the diagnostics have it too.
+#[test]
+fn a_radio_whose_stack_keeps_failing_is_shown_and_its_restart_counted() {
+    let r = rig(Store::volatile());
+    r.ncp.form(hub_ncp::FormRequest::default()).unwrap();
+    let app = App::start(r.ncp.clone(), cfg());
+    assert!(app.wait(T, |s| s.endpoint_registered));
+    let (sid, rx) = session(&app);
+    assert!(info_until(&app, sid, &rx, |_| true).get("stack").is_none());
+    let (other, events) = session(&app);
+    ok(&call(&app, other, &events, 1, json!({"type": "subscribe", "topics": ["network"]})));
+    let told = || {
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < T {
+            let f: J = serde_json::from_str(&events.recv_timeout(T).unwrap()).unwrap();
+            if f["event"]["reason"] == "stack_health" {
+                return;
+            }
+        }
+        panic!("no event");
+    };
+    r.sim.stack_failing(1234, 50_000);
+    told();
+    let n = info_until(&app, sid, &rx, |n| n["stack"]["failing"].is_object());
+    let s = &n["stack"];
+    assert_eq!((&s["restarts"], &s["last_restart_s"], &s["failing"]["failures"]), (&json!(0), &J::Null, &json!(1234)), "{n}");
+    let text = s["failing"]["message"].as_str().unwrap();
+    assert!(text.starts_with("the radio's stack keeps failing for 1") && text.ends_with(" s, the network stays"), "{text}");
+    r.sim.stack_fatal(6000);
+    told();
+    r.sim.reboot();
+    let n = info_until(&app, sid, &rx, |n| n["stack"]["failing"].is_null() && n["state"] == "up");
+    assert_eq!((&n["stack"]["restarts"], &n["fault"]), (&json!(1), &J::Null), "{n}");
+    assert!(n["stack"]["last_restart_s"].is_u64() && n["stack"]["previous_restart_s"].is_null(), "{n}");
+    let d = call(&app, sid, &rx, 900, json!({"type": "network/diagnostics"}));
+    assert_eq!(ok(&d)["stack"]["restarts"], 1, "{d}");
+    app.shutdown();
+    r.ncp.shutdown();
+    r.sim.stop();
+}
+
 #[test]
 fn refused_control_requests_answer_as_before() {
     let r = rig(Store::volatile());

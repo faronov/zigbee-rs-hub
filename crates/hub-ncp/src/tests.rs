@@ -1104,6 +1104,37 @@ fn a_layout_mismatch_fatal_is_the_running_ncps_until_its_stack_runs() {
     sim.stop();
 }
 
+/// A stack that keeps failing: known until the NCP's next boot, or until it
+/// should have restarted long ago; its restart is counted, is no fatal that
+/// other firmware has to fix, and the network stays.
+#[test]
+fn a_failing_stack_is_reported_until_the_ncp_restarts_or_recovers() {
+    let (hub, sim) = formed(17);
+    assert_eq!(hub.stack_report(), None);
+    for n in 1..=2 {
+        sim.stack_failing(1234, 50_000);
+        until("failing", || hub.stack_report().is_some_and(|r| r.failing.is_some()));
+        let f = hub.stack_report().unwrap().failing.unwrap();
+        assert!(f.failures == 1234 && (10..20).contains(&f.for_s) && (40..=50).contains(&f.restart_in_s), "{f:?}");
+        sim.stack_fatal(6000);
+        until("counted", || hub.stack_report().is_some_and(|r| r.restarts == n));
+        assert_eq!((hub.fatal(), hub.status().last_error), (None, None));
+        reboot(&hub, &sim);
+        until("the next boot", || hub.stack_report().unwrap().failing.is_none() && hub.status().network_state == 2);
+        assert_eq!(hub.status().ownership, Ownership::Owned);
+    }
+    let r = hub.stack_report().unwrap();
+    assert!(r.last_restart_s <= r.previous_restart_s && r.previous_restart_s.is_some(), "{r:?}");
+    // It recovered: nothing tells, only the restart does not come.
+    sim.stack_failing(7, 0);
+    until("failing", || hub.stack_report().unwrap().failing.is_some());
+    std::thread::sleep(Duration::from_secs(5));
+    until("recovered", || hub.stack_report().unwrap().failing.is_none());
+    assert_eq!(hub.stack_report().unwrap().restarts, 2);
+    hub.shutdown();
+    sim.stop();
+}
+
 fn until(what: &str, f: impl Fn() -> bool) {
     let t = std::time::Instant::now();
     while !f() {

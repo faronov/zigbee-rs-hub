@@ -822,6 +822,9 @@ struct Runner {
     /// The NCP health watchdog's resets (in all runs) at the last look:
     /// the ones after the first look go into the network log.
     ncp_resets: Option<u32>,
+    /// Whether the radio's stack kept failing at the last look, and its
+    /// restarts for it.
+    stack_health: (bool, u32),
     /// How full the host store is (`backend::store_state`), as last told.
     store_state: Option<&'static str>,
     /// NCP cookie the hub endpoint's group memberships were replayed in.
@@ -1006,6 +1009,7 @@ impl Runner {
             jobs,
             maintenance_for: None,
             ncp_resets: None,
+            stack_health: (false, 0),
             store_state: None,
             groups_for: None,
             gp_for: None,

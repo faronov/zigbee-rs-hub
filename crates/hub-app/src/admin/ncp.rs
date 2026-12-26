@@ -2,6 +2,8 @@
 //! channel and TX power changes, NCP diagnostics and log, the network
 //! map's topology job and the backup export, on the job threads.
 
+use hub_coord::StackReport;
+
 use super::*;
 
 /// Centre frequency (MHz) of a 2.4 GHz Wi-Fi channel.
@@ -192,7 +194,7 @@ fn energy_result(
 /// The `network/diagnostics` result frame; `radio`: the remote radio's
 /// link (its status, and for `errors` a connection that is down or garbage
 /// on the stream).
-fn diagnostics(d: &Diagnostics, radio: Option<(J, Option<String>)>, id: u64) -> Result<String, ApiError> {
+fn diagnostics(d: &Diagnostics, stack: Option<StackReport>, radio: Option<(J, Option<String>)>, id: u64) -> Result<String, ApiError> {
     let mut w = Jw::result(id, 1350 + 75 * d.counters.len() + 50 * d.host_link.len())?;
     w.obj().key("ncp");
     match &d.status {
@@ -272,6 +274,9 @@ fn diagnostics(d: &Diagnostics, radio: Option<(J, Option<String>)>, id: u64) -> 
         w.key("timeouts").num(g.timeouts).key("probe_misses").num(g.probe_misses).key("probes").num(g.probes);
         opt(&mut w, "not_ready_s", g.not_ready_s);
         w.key("deferred").num(g.deferred).key("failed").num(g.failed).key("reset_line").num(g.reset_line).end_obj();
+    }
+    if let Some(s) = stack {
+        w.key("stack").raw(&crate::transport::stack_json(&s).to_string());
     }
     if let Some((r, _)) = &radio {
         w.key("radio").raw(&r.to_string());
@@ -448,7 +453,7 @@ impl Admin {
                     });
                     #[cfg(not(feature = "remote-radio"))]
                     let radio = None;
-                    diagnostics(&net.diagnostics(groups, q.reset), radio, id).map(Reply::Frame)
+                    diagnostics(&net.diagnostics(groups, q.reset), net.stack_report(), radio, id).map(Reply::Frame)
                 })
             }
             "network/backup" => {
