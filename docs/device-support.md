@@ -684,6 +684,9 @@ State message (WebSocket, 14.3):
   like unknown ones. A device is written at most every 15 min when its
   states changed, every 6 h when only diagnostic values did (`last_seen`,
   LQI, RSSI, diagnostic entities), and at once on a clean reboot or stop.
+  `last_seen` is the kept time until the device's next frame, in Unix time
+  also while the hub does not know the time yet. A kept time that turns out
+  to be in the future (the hub's clock was wrong) is not shown.
 - Commands are HA service names with HA's parameter names
   (`{"uid": …, "command": "set_temperature", "params": {"temperature":
   21.5}}`). The hub validates them against the capabilities, encodes them
@@ -702,6 +705,14 @@ State message (WebSocket, 14.3):
 | A Zigbee device that says itself that it leaves for good | Removed at once (below). |
 | A Zigbee device the coordinator reports as left, without knowing that it is for good | Unavailable at once, device record `unavailable_reason: "left"`, no checks; kept until its next frame or rejoin, or `devices/remove`; the web UI says "left the network" and offers **Force remove**. A leave with the rejoin flag keeps the device available (it comes back), and so does a ZRHP child timeout (reason 4: the NCP dropped a child that missed its End Device Timeout, or a router child it no longer hears directly, which routes through others): the rules above decide. A leave of a short address the device no longer has keeps it available too: it rejoined under a new one, and the report of the old one came after the rejoin's join event or announcement (its parent's Update-Device, its own broadcast). The network log (14.2) has them either way (`left`, `aged_out`). |
 | A Zigbee device the coordinator reports as joined (a join or rejoin it admitted) | Available at once, whatever made it unavailable. |
+
+**After a restart** the silence counts from the start: the hub may have
+been off, and a frame just before a power cut may not have been kept. A
+device with a timeout also becomes unavailable, within about a minute, when
+its kept `last_seen` is older than the newest one of all devices by the
+timeout and 6 h: it was silent for that long while the hub was on. The hub
+has to know the time for this. After a restore, an import or an adoption of
+records everything counts from there.
 
 While a device is unavailable its record says why (`unavailable_reason`,
 API 1.4 for all but `left`): `left`, `no_response` (a mains device failed

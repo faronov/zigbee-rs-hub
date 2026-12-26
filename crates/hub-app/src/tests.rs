@@ -3267,6 +3267,8 @@ fn last_values_are_kept_over_a_restart() {
     let (sid, rx) = session(&app);
     let dev = call(&app, sid, &rx, 1, json!({"type": "devices/get", "device": "zb:00158d0001a2b3c4"}));
     assert_eq!(dev["result"]["lqi"], 177, "{dev}");
+    // Not the time of the start (#497).
+    assert_eq!(dev["result"]["last_seen"], kept["seen"].as_i64().unwrap() as f64 / 1000.0, "{dev}");
     let sys = call(&app, sid, &rx, 2, json!({"type": "hub/system"}));
     assert!(sys["result"]["app"]["last_values"][1].is_u64(), "{sys}");
     app.shutdown();

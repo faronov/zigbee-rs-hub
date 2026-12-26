@@ -228,6 +228,7 @@ impl Runner {
             }
             a.removed = gone.len();
         }
+        self.count_silence_anew(now);
         a.groups = self.engine.zg_merge_groups(&b.groups, now);
         if b.replaces {
             // Before the forced flush below stores them: the replaced
@@ -259,6 +260,7 @@ impl Runner {
     ) -> bool {
         self.engine.begin_load();
         self.check_registry(now);
+        self.count_silence_anew(now);
         if let Some(l) = groups {
             self.engine.zg_replace_groups(l, now);
         }

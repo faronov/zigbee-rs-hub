@@ -16,7 +16,9 @@
 //! attribute values (they come back with the next report or refresh),
 //! LQI/RSSI, frame counters, the Tuya sequence, runtime queues, orphaned
 //! entities, diagnostics. A restored device starts available with
-//! `last_seen` = restore time; its availability timers run from there.
+//! its availability timers from the restore on; its last values
+//! ([`crate::last_values`]) then say when it was heard last, and how long
+//! it had been silent.
 
 use std::sync::Arc;
 

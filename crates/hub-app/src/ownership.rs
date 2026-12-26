@@ -41,7 +41,7 @@ impl Runner {
         let report = st.epoch.filter(|_| st.session == hub_coord::SessionState::Ready).map(|e| (&st.ownership, e));
         let r = if adopt {
             self.records.adopt(report).map_err(failed).map(|_| {
-                let n = self.load_network(now);
+                let n = self.load_late(now);
                 format!("\"restored\":{n}")
             })
         } else {
@@ -57,7 +57,7 @@ impl Runner {
                 self.import_gen = self.import_gen.wrapping_add(1);
                 // What was hidden from the start (last values, rules) is
                 // gone too: read now, empty.
-                self.load_network(now);
+                self.load_late(now);
                 Ok(format!("\"deleted\":{deleted},\"forgotten\":{forgotten}"))
             })
         };
@@ -108,8 +108,22 @@ impl Runner {
             && !matches!(state, RegistryState::Foreign { .. })
             && kv::with(&*self.records, |s| s.gate()) != Gate::Closed
         {
-            self.load_network(now);
+            self.load_late(now);
         }
+    }
+
+    /// [`Self::load_network`] after the start: the records were adopted or
+    /// restored, or their network formed again.
+    fn load_late(&mut self, now: Millis) -> usize {
+        let n = self.load_network(now);
+        self.count_silence_anew(now);
+        n
+    }
+
+    /// See [`hub_devices::hub::Hub::count_silence_anew`].
+    pub(super) fn count_silence_anew(&mut self, now: Millis) {
+        let ids = self.engine.count_silence_anew(now);
+        self.last.counted_anew(ids);
     }
 
     /// Whether every kind of network record was loaded.
