@@ -1173,7 +1173,7 @@ impl SimNcp {
                     capacities.push(Capacity { id: capacity::TX_POWER_MAX_DBM, value: i32::from(max) as u32 });
                 }
                 if let Some(n) = s.restore_link_keys {
-                    capacities.push(Capacity { id: crate::lifecycle::MAX_RESTORE_LINK_KEYS, value: n.into() });
+                    capacities.push(Capacity { id: capacity::MAX_RESTORE_LINK_KEYS, value: n.into() });
                 }
                 if s.install_codes {
                     capacities.push(Capacity { id: crate::install_key::INSTALL_KEY_TABLE, value: SIM_INSTALL_KEY_TABLE as u32 });
