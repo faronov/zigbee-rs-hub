@@ -18,12 +18,9 @@
 #   driver's `hub_ncp::driver::Inbox::ring`) added as a call.
 # - `zrhp-link` (`hub_ncp::driver::link_thread`): the driver and its link;
 #   the port's write and line settings added as calls, and the port's read
-#   (a port with a bell is read here). A link of another
-#   profile than the core's own (`built_link`: 1.3 KB of frame on the
-#   ESP32, the link built in its allocation) is built only for a remote
-#   radio (`hub-link`): left out of an image without one; an image with
-#   one is checked at the stack its driver gets, the larger of the
-#   profile's and `BUILT_LINK_STACK`.
+#   (a port with a bell is read here). An image with a remote radio
+#   (`hub-link`) is checked at the stack its driver gets, the larger of
+#   the profile's and `BUILT_LINK_STACK`.
 # - `hub-lifecycle` (`hub_ncp::lifecycle::Hub::run`): resumes, the NCP's
 #   events into the store, and the coordinator's pump between them (no
 #   thread of its own); 2 KiB more kept besides the default reserve for
@@ -83,8 +80,5 @@ zrhp_stack_args() {
   # The same bell when the slot's ring is not inlined into the task.
   if grep -q ' hub_ncp::transport::BellSlot::ring$' <<<"$syms"; then
     zrhp_args+=(--edge "hub_ncp::transport::BellSlot::ring=hub_ncp::driver::Inbox::ring")
-  fi
-  if ! grep -q 'hub_link::' <<<"$syms"; then
-    zrhp_args+=(--exclude hub_ncp::driver::built_link)
   fi
 }

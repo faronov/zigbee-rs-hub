@@ -427,7 +427,7 @@ Where the ZNP image's ~40 KB came from (the measurements above):
   on the ESP32, estimated) and the ZRHP image's one device (~4 KB): the
   like-for-like difference was about **33–35 KB**.
 - **Static RAM:** none. Both images have the same `.dram0.data` (17 348 B)
-  and `.dram0.bss` (16 520 B); the host core's link template is in flash.
+  and `.dram0.bss` (16 520 B).
 
 #### Where the ZRHP host core's heap goes
 
@@ -484,7 +484,8 @@ What this release changed in the host core:
   host, `zrh-lite` 3 176 B less heap, the 8-slot images 6 360 B; on the
   SONOFF Dongle Max's lite proxy image 3 KiB more free at idle (82 / 79
   KiB, minimum 65 / 61 KiB) and the Rust heap 40 instead of 43 KiB. The
-  image is 3 KB smaller (the link's template in flash).
+  image is 3 KB smaller (the link's template in flash; after 0.7.7 there
+  is none: the driver's thread builds the link in its allocation).
 - **The driver reads the UART itself** (the gateways): the UART driver's
   event task rings the link driver when bytes arrive, so no `zrhp-rx`
   thread (3 KiB of stack and its task block), no 1 KiB reader buffer and

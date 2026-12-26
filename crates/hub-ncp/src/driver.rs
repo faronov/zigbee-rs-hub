@@ -116,39 +116,15 @@ pub const HOST_LINK: LinkConfig = {
 /// (`auto_credit`).
 pub const LOG_CREDITS: u8 = 2;
 
-/// Compile-time image of a fresh [`HOST_LINK`] link (cookie 1; the driver
-/// gives it its real cookie with `reopen`).
-static TEMPLATE: HostLink = HostLink::new(HOST_LINK, 1);
-
-/// A heap-allocated link. `Link::new` builds the link by value (5.5 KB,
-/// 3.4 KB with `minimal-link`; it needs far more stack in unoptimised
-/// builds), so the default profile is copied from a static straight into
-/// the allocation instead. Any other profile is built out of line
-/// ([`built_link`]) so that no caller reserves its frame.
-pub fn boxed_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
-    if cfg != HOST_LINK {
-        return built_link(cfg, cookie);
-    }
-    let mut slot = Box::<HostLink>::new_uninit();
-    // SAFETY: `Link` is plain data (no heap, no `Drop`: the crate is
-    // `no_std` without `alloc`), so a bitwise copy of the never-used
-    // template is a valid fresh value, and the copy initialises the slot.
-    unsafe {
-        core::ptr::copy_nonoverlapping(&TEMPLATE, slot.as_mut_ptr(), 1);
-        slot.assume_init()
-    }
-}
-
-/// A link of another profile than the embedded host's (desktop tools, a
-/// remote radio's longer timeouts: `hub-link`): `Link::new`, kept out of
-/// the callers. Optimised, the link is built in its allocation: a frame of
-/// 1 344 B on the ESP32 (1 088 B with `minimal-link`; 16 608 B when the
-/// link held a 640-byte region per slot). The images without a remote
-/// radio never build one (`tools/check-gateway-stacks.sh` leaves it out
-/// of their `zrhp-link`).
+/// A heap-allocated link: `Link::new`, kept out of the callers so that none
+/// reserves its frame. Optimised, the link is built in its allocation: a
+/// frame of 1 344 B on the ESP32 (1 088 B with `minimal-link`; 16 608 B
+/// when the link held a 640-byte region per slot), at the start of the
+/// driver's thread and so not on its deepest path
+/// (`tools/check-gateway-stacks.sh`).
 #[cold]
 #[inline(never)]
-fn built_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
+pub fn boxed_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
     Box::new(HostLink::new(cfg, cookie))
 }
 
@@ -156,15 +132,15 @@ fn built_link(cfg: LinkConfig, cookie: u32) -> Box<HostLink> {
 /// hub has always run it. Measured on the classic ESP32 (`-Z
 /// emit-stack-sizes`, zrh-donglem): the thread's entry 720 B, `run`
 /// 1 328 B, `drain_link` 848 B (the link's handling inlined), besides the
-/// channel and logging frames; before [`built_link`] was out of line the
+/// channel and logging frames; before [`boxed_link`] was out of line the
 /// entry alone took 16 240 B. Callers keep this size (the NCP probe
 /// overflowed a 16 KiB stack).
 pub const DRIVER_STACK: usize = 32 * 1024;
 
 /// The least stack of a driver thread whose link is of another profile
-/// than [`HOST_LINK`] (a remote radio's, [`built_link`]). With the link's
-/// payload arenas its frame is 1 344 B on the ESP32 and the thread's
-/// deepest path does not pass through it (5 072 B, through a request's
+/// than [`HOST_LINK`] (a remote radio's). With the link's payload arenas
+/// [`boxed_link`]'s frame is 1 344 B on the ESP32 and the thread's deepest
+/// path does not pass through it (5 072 B, through a request's
 /// failure: `tools/check-gateway-stacks.sh` on zrh-slzb06 with
 /// `remote-radio`), so it is the no-PSRAM images' driver stack, 1 KiB kept
 /// besides (20 KiB before the arenas: a 16.6 KB frame).
