@@ -52,8 +52,8 @@ function mgShow(r,rows){const kv=$("#mgn"),n=r.network||{};kv.textContent="";
 $("#mgp").onclick=e=>busy(e.target,(async()=>{mgDoc=await mgRead([...$("#mgf").files]);$("#mgi").textContent=(mgDoc.devices||[]).length+" devices, "+(mgDoc.groups||[]).length+" groups";
  const[r,rows]=await mgSend("network/import/preview",{});mgRows=rows;mgShow(r,rows);$("#mga").classList.remove("hide")})()).catch(err=>toast(err.message));
 $("#mgx").onclick=e=>{if(!mgDoc||!confirm("Import "+(mgDoc.devices||[]).length+" devices and their network? The running network is backed up first."))return;
- const go=q=>mgSend("network/import",q).catch(err=>{const m=err.message,k=["force","confirm","confirm_ieee_write_once"].find(k=>!q[k]&&m.includes("set "+k+" "));if(k&&confirm(m+"\n\nGo on?"))return go({...q,[k]:!0});throw err});
+ const go=q=>mgSend("network/import",q).catch(err=>{const m=err.message,k=["force","confirm","confirm_ieee_write_once","confirm_fewer_keys"].find(k=>!q[k]&&m.includes("set "+k+" "));if(k&&confirm(m+"\n\nGo on?"))return go({...q,[k]:!0});throw err});
  $("#mgi").textContent="importing…";
  busy(e.target,go({reconfigure:$("#mgc").value,remove_missing:$("#mgr").checked}).then(([r])=>{kept(r.previous_backup);if(r.stored===!1)throw new Error("the devices were imported but not stored (the device registry is not writable): they are lost at the next restart; check the registry in Network and import again");const d=r.devices;
-  $("#mgi").textContent="Imported: "+d.new+" new, "+d.replace+" replaced, "+d.keep+" kept, "+d.skip+" skipped; "+r.groups+" groups"+". Devices are verified when they next talk.";$("#mga").classList.add("hide")})).catch(err=>{$("#mgi").textContent="";toast("import: "+err.message)})};
+  $("#mgi").textContent="Imported: "+d.new+" new, "+d.replace+" replaced, "+d.keep+" kept, "+d.skip+" skipped; "+r.groups+" groups"+". Devices are verified when they next talk"+(noKey(r.network.devices_without_key)||".");$("#mga").classList.add("hide")})).catch(err=>{$("#mgi").textContent="";toast("import: "+err.message)})};
 </script>

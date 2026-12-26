@@ -98,6 +98,8 @@ pub struct SimConfig {
     pub addr_mgr: u16,
     pub tclk_table: u16,
     pub aps_key_table: u16,
+    /// Entries of the APS link key table.
+    pub aps_link_table: u16,
     pub sec_material: u16,
     /// Delay of indications after the request that causes them (ms).
     pub latency_ms: u64,
@@ -135,6 +137,7 @@ impl Default for SimConfig {
             addr_mgr: 40,
             tclk_table: 40,
             aps_key_table: 8,
+            aps_link_table: 8,
             sec_material: 4,
             latency_ms: 20,
             devices: Vec::new(),
@@ -351,7 +354,7 @@ impl SimZnp {
         ];
         let link_table = encode_link_key_table(
             &[],
-            2 + ApsLinkKeyEntry::SIZE * usize::from(c.aps_key_table),
+            2 + ApsLinkKeyEntry::SIZE * usize::from(c.aps_link_table),
         );
         let items: [(u16, Vec<u8>); 18] = [
             (nv::EXTADDR, c.ieee.to_vec()),

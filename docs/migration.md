@@ -59,7 +59,8 @@ Contents: [What you need](#what-you-need) · [From Zigbee2MQTT](#from-zigbee2mqt
      backup.
    - **hubctl**: `hubctl import z2m /path/to/data --url ws://HUB/api --token T`
      previews; add `--apply --force` (and `--confirm`,
-     `--confirm-ieee-write-once` if the preview says so) to import.
+     `--confirm-ieee-write-once`, `--confirm-fewer-keys` if the preview says
+     so) to import.
      Without `--url` it writes the import document (`--out doc.json`).
 4. The devices are verified as they talk ([How it works](#how-it-works)).
 5. Names in Home Assistant: the hub's devices take Z2M's friendly names.
@@ -122,6 +123,38 @@ as a restore does); `network/adopt` (`confirm` `"ADOPT"`, the web UI's
 knows (its children and neighbors: without the source's names and device
 records); `network/reset` forms a new network over it instead.
 
+## Moving to another radio
+
+- **Make a fresh backup right before the move,** while the old radio still
+  runs. A backup has the frame counters of its time: the older it is, the more
+  old messages the new radio could accept once more. Before the hub flashes
+  other firmware onto its radio, it makes this backup itself. When you plug in
+  or connect another radio, it cannot: use *Settings › Network › Download
+  backup*.
+- **Not every radio keeps every link key.** A device whose key does not fit
+  keeps working with the network key. But it cannot come back through the
+  trust center after it lost the network, and gets no new key: then it has to
+  be paired again.
+
+  | Radio | Link keys |
+  |---|---|
+  | zigbee-rs NCP 0.1.14 and later | 256 devices, on the CC2652P7 128 |
+  | zigbee-rs NCP 0.1.13 and before | 64 devices |
+  | EmberZNet | its key table (12 in the SONOFF Dongle Max's image); keys made from the hashed root need no place |
+  | Z-Stack | its key tables; keys made from the seed have their own, larger one |
+
+  The hub says before the restore how many keys would be lost. Update the
+  radio first if it asks for it; otherwise go on with `confirm_fewer_keys` (the
+  web UI asks). Afterwards it names the devices without a key.
+- The hub's own last backup with these keys stays on the hub beside the newer
+  ones (`network/backup/last` with `fuller`; the web UI offers it with *Last
+  automatic backup*), until these have the keys too. A backup file you restore
+  or import is not stored on the hub: keep it until all devices are back.
+- After an update of the radio's firmware the hub puts the network back by
+  itself, but not when link keys would be lost or when it cannot find out how
+  many the radio keeps. The radio's update page then says so, and *Restore
+  network* goes on after you confirm it.
+
 ## What carries over
 
 | | Z2M | ZHA | Notes |
@@ -150,8 +183,9 @@ Unique link keys per backend:
   APS-encrypted exchanges with the trust center (key updates, a trust
   center rejoin) need a new pairing.
 - **ZRHP** (zigbee-rs NCP): the keys go into the restore stream (`DEVICE`
-  link blocks): the NCP caches them or keeps them host-backed
-  (`link_keys_on_ncp`, `link_keys_host_backed`). The EZSP hashed root is
+  link blocks) and to the NCP's trust center, as many as it takes
+  ([how many](#moving-to-another-radio); `link_keys_on_ncp`; it lacks the
+  others, `link_keys_host_backed`). The EZSP hashed root is
   stored; deriving keys from it waits for gate H5 of the host protocol
   (ZRHP 9.6), so devices that hold hashed keys of an EmberZNet source
   lose APS-level security with the trust center until then.
@@ -318,7 +352,7 @@ batches too (the hub takes 16 KiB frames).
 | Type | Parameters | Result |
 |---|---|---|
 | `network/import/preview` | as above; options as `network/import` (they decide `needs`) | per request: `devices` (rows of its entries: `ieee`, `id`, `name`, `manufacturer`, `model`, `status` `new`/`replace`/`keep`/`skip`, `reason` of a skip: `green_power`, `coordinator`, `no_nwk`, `duplicate`, `invalid`; `definition` {`source`, `id`} or null for generic, `entities`, `endpoints`, `interview` `imported`/`on_first_contact`), `staged_devices`; the first: `network` {`ext_pan_id`, `pan_id`, `channel`, `coordinator_ieee`, `nwk_frame_counter`, `tclk_frame_counter`, `nwk_margin`, `aps_margin`, `devices`, `link_keys`, `hashed_tclk`, `stack`, `created`, `made_by`, `action` (`restore`, or `same`: the hub runs it already), `running` {`ext_pan_id`, `up`}, `coordinator` (`same`, `differs`, `unknown`: against the radio's IEEE now), `backend`, `needs` (`force`, `confirm`)}. The last also: `summary` {`new`, `replace`, `keep`, `skip`}, `groups`, `not_imported` {`count`, `devices` (the hub's devices the document does not list, at most 100), `removed`}, `restore_check` (`ok`, `not_needed`, or {`code`, `message`} of the backend's refusal, e.g. "set confirm_ieee_write_once"). Nothing changes |
-| `network/import` | the document; `force` (the radio runs another network), `confirm` (EZSP: the records are another network's), `confirm_ieee_write_once`, `allow_ieee_change` (default true), `skip_backup`, `remove_missing` (forget the hub's devices the document does not list), `reconfigure` (`auto`, `always`, `never`) | rows as the preview for every request but the last; the last starts the job and answers `network` {`action` `restored`/`same`, `pan_id`, `channel`, `ext_pan_id`, `coordinator_ieee`, `devices`, and after a restore `nwk_fc_start`, `aps_fc_start`, `link_keys_on_ncp`, `link_keys_host_backed`, `children`, `notes` (as `network/restore`)}, `coordinator_changed`, `reconfigure`, `devices` {`new`, `replace`, `keep`, `skip`}, `failed`, `removed`, `groups`, `stored` (the registry written; `false` is reported as an error by the clients), `pending_verification`, `previous_network_backed_up`, `previous_backup` (the replaced network's automatic backup summarised, without keys, and the request that returns the kept file, as `network/reset`'s) |
+| `network/import` | the document; `force` (the radio runs another network), `confirm` (EZSP: the records are another network's), `confirm_ieee_write_once`, `confirm_fewer_keys` (the radio cannot keep every link key), `allow_ieee_change` (default true), `skip_backup`, `remove_missing` (forget the hub's devices the document does not list), `reconfigure` (`auto`, `always`, `never`) | rows as the preview for every request but the last; the last starts the job and answers `network` {`action` `restored`/`same`, `pan_id`, `channel`, `ext_pan_id`, `coordinator_ieee`, `devices`, and after a restore `nwk_fc_start`, `aps_fc_start`, `link_keys_on_ncp`, `link_keys_host_backed`, `devices_without_key`, `children`, `notes` (as `network/restore`)}, `coordinator_changed`, `reconfigure`, `devices` {`new`, `replace`, `keep`, `skip`}, `failed`, `removed`, `groups`, `stored` (the registry written; `false` is reported as an error by the clients), `pending_verification`, `previous_network_backed_up`, `previous_backup` (the replaced network's automatic backup summarised, without keys, and the request that returns the kept file, as `network/reset`'s) |
 
 Errors: `unauthorized` (no API token), `network_required`,
 `invalid_value` (not the format, a bad network part, "set force"),

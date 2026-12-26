@@ -249,6 +249,14 @@ impl std::fmt::Debug for Plan {
 }
 
 impl Plan {
+    /// The devices' link keys.
+    pub(crate) fn keys(&self) -> Vec<([u8; 8], [u8; 16])> {
+        self.devices
+            .iter()
+            .filter_map(|(_, d)| d.link.map(|l| (d.ieee, l.key)))
+            .collect()
+    }
+
     /// Decodes and checks a blob of [`BlobEncoder`]: the coordinator, the
     /// network (security level 5, channel 11–26) and its network key are
     /// required.

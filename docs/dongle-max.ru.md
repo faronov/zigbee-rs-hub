@@ -959,7 +959,7 @@ EmberZNet (`0x0817_6000..0x0817_E000`, 32 KiB), который их там не 
 на EmberZNet.
 
 ### API (`ncp/*`, maintenance-feature `ncp_update`)
-<!-- source: #api-ncp-maintenance-feature-ncp_update sha256:455b79cf8431 -->
+<!-- source: #api-ncp-maintenance-feature-ncp_update sha256:072240868486 -->
 
 | Запрос | Поля | Результат |
 |---|---|---|
@@ -969,7 +969,7 @@ EmberZNet (`0x0817_6000..0x0817_E000`, 32 KiB), который их там не 
 | `ncp/update/end` | | образ (как `image` выше) и `note` |
 | `ncp/update/abort` | | |
 | `ncp/update/start` | `confirm` (true), `foreign` (любой образ, кроме приложения NCP ZRHP), `force` (бэкап не требуется), `restore` (по умолчанию true; служебный образ никогда не восстанавливает) | `state: started`; следите за `ncp/update/status` |
-| `ncp/update/restore` | `confirm` (true) | `state: restoring`: сохранённая сеть на NCP сейчас (как после переключения); только при `restore_offered` (восстановление не удалось, не было запрошено или прошивка не завершилась; `invalid_state`, пока оно ожидается или ждёт образа приложения) |
+| `ncp/update/restore` | `confirm` (true), `confirm_fewer_keys` (API 1.19: хотя радио не может сохранить все ключи связи) | `state: restoring`: сохранённая сеть на NCP сейчас (как после переключения); только при `restore_offered` (восстановление не удалось, не было запрошено или прошивка не завершилась; `invalid_state`, пока оно ожидается или ждёт образа приложения) |
 | `ncp/update/reset` | `confirm` (true) | MG24 сбрасывается в приложение, хаб перезапускается |
 | `ncp/backend/set` | `backend`: `auto`, `ezsp`, `zrhp` | со следующей загрузки |
 

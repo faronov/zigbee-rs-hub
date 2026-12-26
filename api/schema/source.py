@@ -686,14 +686,27 @@ REQUESTS: dict[str, dict[str, Any]] = {
     ),
     "network/health/set": R("Network health settings", {"light_scan_h": U}),
     "network/backup": R("The network's backup (Open Coordinator Backup)", {"keys": ANY}, result=O),
-    "network/backup/last": R("The last automatic backup"),
+    "network/backup/last": R(
+        "The last automatic backup",
+        {"fuller": desc(B, "API 1.19: instead the older backup kept because it has link keys the last one lacks (null: none)")},
+    ),
     "network/backup/replaced": R("Backups of replaced networks", {"ext_pan_id": S}),
     "network/jobs": R("Running and finished jobs", complete=True, result=obj({"running": A, "results": A}, ("running", "results"))),
     "network/job/result": R("A finished job's result (by `job`, or the last of a `kind`)", {"job": U, "kind": S}),
     "network/job/cancel": R("Cancels a job", {"job": U}),
     "network/restore": R(
         "Restores a backup onto the NCP",
-        {"backup": O, "force": B, "skip_backup": B, "allow_ieee_change": B, "devices": ANY, "groups": ANY, "gp_bindings": ANY, "more": B},
+        {
+            "backup": O,
+            "force": B,
+            "skip_backup": B,
+            "allow_ieee_change": B,
+            "confirm_fewer_keys": desc(B, "API 1.19: go on although the radio cannot keep every link key of the backup"),
+            "devices": ANY,
+            "groups": ANY,
+            "gp_bindings": ANY,
+            "more": B,
+        },
         result=O,
     ),
     "network/import/preview": R(
@@ -702,7 +715,16 @@ REQUESTS: dict[str, dict[str, Any]] = {
     ),
     "network/import": R(
         "Imports devices from another coordinator's records",
-        {"document": ANY, "devices": ANY, "groups": ANY, "network_devices": ANY, "reconfigure": ANY, "more": B, "force": B},
+        {
+            "document": ANY,
+            "devices": ANY,
+            "groups": ANY,
+            "network_devices": ANY,
+            "reconfigure": ANY,
+            "more": B,
+            "force": B,
+            "confirm_fewer_keys": desc(B, "API 1.19: as in `network/restore`"),
+        },
     ),
     "network/reset": R(
         "Leaves the network and forms a new one (backs up the old one first)",
@@ -1055,7 +1077,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     ),
     "ncp/update/online": R("Downloads and flashes an NCP release", {"confirm": B, "tag": S, "method": S}),
     "ncp/update/reset": R("Resets the NCP after an update (a firmware's flasher)", provider="platform"),
-    "ncp/update/restore": R("Restores the network onto the flashed NCP (a firmware's flasher)", {"confirm": B}, provider="platform"),
+    "ncp/update/restore": R("Restores the network onto the flashed NCP (a firmware's flasher)", {"confirm": B, "confirm_fewer_keys": desc(B, "API 1.19: as in `network/restore`")}, provider="platform"),
     "ncp/backend/set": R("Switches the NCP backend (ZRHP, EZSP, ZNP)"),
     # Zigbee OTA server
     "ota/status": R("The OTA server: settings, store, streams", result=O),

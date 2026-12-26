@@ -14,7 +14,7 @@ use std::time::Duration;
 use hub_coord::install_code::PendingCode;
 use hub_coord::{
     BackupItem, BackupSink, Beacon, ChannelChange, CoordError, CoordStatus, Diagnostics,
-    EnergyChannel, FormParams, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder,
+    EnergyChannel, FormParams, KeyRoom, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder,
     RestoreOptions, RestoreReport, RestoreStarts, TablesRead,
 };
 
@@ -383,6 +383,26 @@ impl NetworkAdmin for EzspAdmin {
             Some(Answer::Check(r)) => r.map(Some),
             _ => stopped(),
         }
+    }
+
+    fn restore_key_room(&self, blob: &RestoreBlob) -> Result<Option<KeyRoom>, CoordError> {
+        let plan = Plan::decode(&blob.0)?;
+        let keys = plan
+            .devices
+            .iter()
+            .filter(|(_, d)| d.link.is_some() && d.ieee != plan.ieee)
+            .count();
+        // As the restore: no key goes into a table whose size is not known.
+        let size = self
+            .status()
+            .and_then(|s| s.caps?.tables.link_keys)
+            .unwrap_or(0)
+            .min(255);
+        Ok(Some(KeyRoom {
+            keys,
+            fit: Some(keys.min(size.into())),
+            update: false,
+        }))
     }
 
     fn backup_restore(

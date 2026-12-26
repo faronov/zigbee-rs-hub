@@ -948,3 +948,31 @@ fn the_aps_start_covers_every_link_key_and_the_minimum() {
     );
     b.finish();
 }
+
+/// The key table holds fewer keys than the backup: said before the restore,
+/// and the devices are named after it.
+#[test]
+fn a_small_key_table_names_the_devices_without_a_key() {
+    let mut a = Rig::new(source(13));
+    a.next_up();
+    let mut items = export(&mut a, true);
+    a.finish();
+    let keyed = devices(&items).into_iter().find(|d| d.link.is_some());
+    let keyed = keyed.unwrap();
+    let more = [[0xE1; 8], [0xE2; 8]];
+    items.extend(more.map(|ieee| BackupItem::Device(hub_coord::BackupDevice { ieee, ..keyed })));
+    let mut b = Rig::new(SimConfig {
+        key_table_size: 2,
+        ..target(13)
+    });
+    b.next_up();
+    let room = b.admin.restore_key_room(&blob(&items)).unwrap().unwrap();
+    assert_eq!((room.keys, room.fit, room.update), (3, Some(2), false));
+    let keep = RestoreOptions {
+        allow_ieee_change: false,
+        ..margins(10_000)
+    };
+    let r = b.admin.backup_restore(blob(&items), keep).unwrap();
+    assert_eq!((r.link_keys_on_ncp, r.without_key), (2, vec![more[1]]));
+    b.finish();
+}

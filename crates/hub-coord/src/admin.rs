@@ -452,6 +452,18 @@ pub mod restore_note {
     pub const COUNTERS_UNKNOWN: u8 = 10;
 }
 
+/// Room for the device link keys of a restore
+/// ([`NetworkAdmin::restore_key_room`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyRoom {
+    /// Devices of the restore with a link key.
+    pub keys: usize,
+    /// How many of these keys the NCP keeps; `None`: it does not say.
+    pub fit: Option<usize>,
+    /// A newer firmware of the NCP keeps more.
+    pub update: bool,
+}
+
 /// Outcome of a restore.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RestoreReport {
@@ -468,6 +480,10 @@ pub struct RestoreReport {
     pub children: u16,
     /// `(item index, backend note)` per restored item with a note.
     pub notes: Vec<(u16, u8)>,
+    /// Devices (wire order) whose link key the NCP did not take: they go on
+    /// with the network key, but the trust center has none for them (a trust
+    /// center rejoin, a key update) until they are paired again.
+    pub without_key: Vec<[u8; 8]>,
     /// The radio as the restore left it ([`Made`]): its session, its
     /// coordinator and the restored network, as the backend knows them.
     /// `None` only from a backend that does not tell.
@@ -924,6 +940,13 @@ pub trait NetworkAdmin: Send + Sync {
         o: RestoreOptions,
     ) -> Result<Option<RestoreStarts>, CoordError> {
         self.restore_check(blob, o).map(|()| None)
+    }
+
+    /// Whether the NCP keeps every device link key of `blob`; changes
+    /// nothing. `None`: a backend without a restore.
+    fn restore_key_room(&self, blob: &RestoreBlob) -> Result<Option<KeyRoom>, CoordError> {
+        let _ = blob;
+        Ok(None)
     }
 
     /// Restores a network into the NCP.

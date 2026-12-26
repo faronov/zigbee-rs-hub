@@ -76,6 +76,20 @@ pub fn ncp_lines() -> Vec<String> {
 /// Stride of the simulated frame-counter reservations.
 pub const STRIDE: u32 = 0x400;
 
+/// What a restore of the simulated NCP can leave out
+/// ([`SimState::restore_flaw`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreFlaw {
+    /// The last link key.
+    Key,
+    /// The NWK frame counter stays.
+    NwkCounter,
+    /// The APS frame counter stays.
+    ApsCounter,
+    /// The root of the hashed link keys.
+    Root,
+}
+
 /// Simulated NCP state, inspectable by tests.
 #[derive(Debug, Clone)]
 pub struct SimState {
@@ -179,6 +193,14 @@ pub struct SimState {
     /// `stuck` after this many more requests (`None`: never): a cut in the
     /// middle of a job.
     pub stuck_after: Option<u32>,
+    /// The link resets after a restore's commit, before its answer goes out,
+    /// once: an NCP that did not serve its link while it wrote. `true`: its
+    /// retry cache has the answer (from 0.1.14 on).
+    pub lose_commit_answer: Option<bool>,
+    /// What the next restore leaves out.
+    pub restore_flaw: Option<RestoreFlaw>,
+    /// EmberZNet's root of the hashed link keys, from a restore.
+    pub hashed_root: Option<[u8; 16]>,
     /// Retry-cache hits served.
     pub retries_served: u32,
     /// Payloads of every `APS_DATA_REQUEST`.
@@ -219,6 +241,9 @@ pub struct SimState {
     pub remotes: Vec<SimRemote>,
     /// Device link keys exported with `DEVICE` records: `(ieee, key)`.
     pub link_keys: Vec<([u8; 8], [u8; 16])>,
+    /// Link keys a restore takes, announced as capacity 23; `None`: 64 and
+    /// not announced (up to 0.1.13).
+    pub restore_link_keys: Option<u16>,
     /// Running export `(txn, stream, offset)`.
     pub export: Option<(u16, Vec<u8>, usize)>,
     /// Running restore `(txn, nwk_margin, aps_margin, stream)`.
@@ -529,6 +554,9 @@ impl SimNcp {
             release_held: 0,
             stuck: false,
             stuck_after: None,
+            lose_commit_answer: None,
+            restore_flaw: None,
+            hashed_root: None,
             retries_served: 0,
             aps: Vec::new(),
             log: Vec::new(),
@@ -547,6 +575,7 @@ impl SimNcp {
             counters: vec![(0x0101, 120), (0x0103, 2), (0x0111, 118), (0x0113, 1), (0x0701, 3), (0x0702, 0), (0x0703, 0)],
             remotes: Vec::new(),
             link_keys: Vec::new(),
+            restore_link_keys: None,
             export: None,
             restore: None,
             restored: None,
@@ -1066,7 +1095,17 @@ impl SimNcp {
                                 }
                                 let (rsp, actions) = self.handle(&m);
                                 let ep = zigbee_zrhp::msg::home_endpoint(id).unwrap_or(Endpoint::System);
-                                let _ = q.queue(ep).raw(Kind::Response, id, tid, &rsp);
+                                match self.with(|s| if id == ids::BKP_RESTORE_COMMIT { s.lose_commit_answer.take() } else { None }) {
+                                    None => {
+                                        let _ = q.queue(ep).raw(Kind::Response, id, tid, &rsp);
+                                    }
+                                    Some(cached) => {
+                                        link.reopen(now(), cookie, ResetReason::PeerTimeout);
+                                        if !cached {
+                                            continue;
+                                        }
+                                    }
+                                }
                                 cache.push_back((tid, id, rsp));
                                 if cache.len() > 64 {
                                     cache.pop_front();
@@ -1128,6 +1167,9 @@ impl SimNcp {
                 if let Some((min, max)) = s.tx_power_range {
                     capacities.push(Capacity { id: capacity::TX_POWER_MIN_DBM, value: i32::from(min) as u32 });
                     capacities.push(Capacity { id: capacity::TX_POWER_MAX_DBM, value: i32::from(max) as u32 });
+                }
+                if let Some(n) = s.restore_link_keys {
+                    capacities.push(Capacity { id: crate::lifecycle::MAX_RESTORE_LINK_KEYS, value: n.into() });
                 }
                 if s.install_codes {
                     capacities.push(Capacity { id: crate::install_key::INSTALL_KEY_TABLE, value: SIM_INSTALL_KEY_TABLE as u32 });
@@ -1316,6 +1358,7 @@ impl SimNcp {
                 s.drop_install_keys();
                 // The network's tables go with it.
                 s.table_devices.clear();
+                s.link_keys.clear();
                 if let Some(c) = &mut s.children {
                     c.clear();
                 }
@@ -1411,17 +1454,25 @@ impl SimNcp {
             }
             ids::BKP_RESTORE_PUT => {
                 let txn = u16::from_le_bytes([m.payload[0], m.payload[1]]);
+                let limit = usize::from(s.restore_link_keys.unwrap_or(64));
                 match s.restore.as_mut().filter(|r| r.0 == txn) {
                     None => status(Status::NotFound),
                     Some(r) => {
                         let before = RawRecords::new(&r.3).count();
                         r.3.extend_from_slice(&m.payload[2..]);
+                        let mut keys = 0;
                         let notes: Vec<RestoreNote> = RawRecords::new(&r.3)
                             .flatten()
                             .enumerate()
-                            .skip(before)
-                            .filter(|(_, (t, _))| *t == zigbee_zrhp::records::record_type::GP_PROXY)
-                            .map(|(i, _)| RestoreNote { index: i as u16, note: 3 })
+                            .filter_map(|(i, (t, tlv))| {
+                                keys += usize::from(has_link_key(tlv));
+                                let note = match t {
+                                    zigbee_zrhp::records::record_type::GP_PROXY => 3,
+                                    _ if has_link_key(tlv) && keys > limit => 1,
+                                    _ => return None,
+                                };
+                                (i >= before).then_some(RestoreNote { index: i as u16, note })
+                            })
                             .collect();
                         let accepted = RawRecords::new(&r.3).count() as u16;
                         ok(encode!(BkpRestorePutRsp { accepted, notes: List::new(&notes) }))
@@ -1436,8 +1487,12 @@ impl SimNcp {
                         let mut nwk_fc = 0u32;
                         let mut aps_fc = 0u32;
                         let mut children = 0u16;
-                        let mut keys = 0u16;
+                        let (mut keys, mut host_backed) = (0u16, 0u16);
+                        let limit = s.restore_link_keys.unwrap_or(64);
+                        let flaw = s.restore_flaw.take();
                         s.table_devices.clear();
+                        s.link_keys.clear();
+                        s.hashed_root = None;
                         // The restored rx-off children are the NCP's sleepy
                         // children: it serves their polls.
                         s.sleepy.clear();
@@ -1457,6 +1512,7 @@ impl SimNcp {
                                     nwk_fc = nwk_fc.max(k.tx_counter);
                                 }
                                 Ok(Record::TcLinkKey(k)) => aps_fc = aps_fc.max(k.tx_counter),
+                                Ok(Record::EzspHashedTclk(r)) if flaw != Some(RestoreFlaw::Root) => s.hashed_root = Some(r),
                                 Ok(Record::RsParams(p)) => {
                                     nwk_fc = nwk_fc.max(p.nwk_fc_limit);
                                     aps_fc = aps_fc.max(p.aps_fc_limit);
@@ -1464,8 +1520,13 @@ impl SimNcp {
                                 Ok(Record::Device(d)) => {
                                     children += u16::from(d.child.is_some());
                                     if let Some(l) = d.link {
-                                        keys += 1;
                                         aps_fc = aps_fc.max(l.tx_counter);
+                                        if keys == limit {
+                                            host_backed += 1;
+                                            continue;
+                                        }
+                                        keys += 1;
+                                        s.link_keys.push((d.ieee.0, l.key));
                                     }
                                     s.table_devices.push((d.ieee.0, d.nwk, d.child.as_ref().map(|c| c.capability)));
                                     if let Some(c) = d.child.as_ref().filter(|_| d.nwk != 0xFFFF) {
@@ -1480,8 +1541,15 @@ impl SimNcp {
                                 _ => {}
                             }
                         }
-                        s.nwk_limit = s.nwk_limit.max(nwk_fc.saturating_add(nwk_margin));
-                        s.aps_limit = s.aps_limit.max(aps_fc.saturating_add(aps_margin));
+                        if flaw == Some(RestoreFlaw::Key) {
+                            s.link_keys.pop();
+                        }
+                        if flaw != Some(RestoreFlaw::NwkCounter) {
+                            s.nwk_limit = s.nwk_limit.max(nwk_fc.saturating_add(nwk_margin));
+                        }
+                        if flaw != Some(RestoreFlaw::ApsCounter) {
+                            s.aps_limit = s.aps_limit.max(aps_fc.saturating_add(aps_margin));
+                        }
                         s.network_state = 2;
                         s.restored = Some(stream);
                         s.drop_install_keys();
@@ -1489,7 +1557,7 @@ impl SimNcp {
                             nwk_fc_start: s.nwk_limit,
                             aps_fc_start: s.aps_limit,
                             link_keys_on_ncp: keys,
-                            link_keys_host_backed: 0,
+                            link_keys_host_backed: host_backed,
                             children,
                         }))
                     }
@@ -1871,6 +1939,11 @@ impl crate::transport::PortTx for GatedTx {
     }
 }
 
+/// Whether a record is a device with a link key.
+fn has_link_key(tlv: &[u8]) -> bool {
+    matches!(zigbee_zrhp::codec::Reader::new(tlv).read::<Record>(), Ok(Record::Device(DeviceRecord { link: Some(_), .. })))
+}
+
 /// The export stream of the simulated network (spec 9.5 order).
 fn export_stream(s: &SimState, keys: bool) -> Vec<u8> {
     let ieee = Ieee([0x5A, 0x51, 0, 0, 0, 0, 0x01, 0x02]);
@@ -1890,6 +1963,7 @@ fn export_stream(s: &SimState, keys: bool) -> Vec<u8> {
     if keys {
         records.push(Record::NetworkKey(NetworkKeyRecord { key: s.key, seq: 0, tx_counter: s.nwk_limit, flags: 1 }));
         records.push(Record::TcLinkKey(TcLinkKeyRecord { key: *b"ZigBeeAlliance09", tc_ieee: ieee, tx_counter: s.aps_limit, flags: 0 }));
+        records.extend(s.hashed_root.map(Record::EzspHashedTclk));
     }
     for &(ieee, nwk, cap) in &s.table_devices {
         let link = s.link_keys.iter().find(|(i, _)| *i == ieee).filter(|_| keys).map(|(_, key)| LinkBlock {

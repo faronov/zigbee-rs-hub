@@ -39,7 +39,7 @@ pub enum Scope {
 
 /// Network-scoped prefixes (a trailing `/`) and keys (`bkp/last/`: the
 /// parts of a large last backup, [`put_large`]).
-const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "gpb/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "removed"];
+const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "gpb/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "bkp/fuller", "bkp/fuller/", "removed"];
 const BACKEND: &[&str] = &["cfg/tx_power", "zrhp/", "ezsp/", "znp/"];
 
 fn listed(key: &str, list: &[&str]) -> bool {
@@ -304,15 +304,24 @@ pub fn put_large(s: &mut dyn Kv, key: &str, value: &[u8]) -> io::Result<()> {
 
 /// The value of `key` stored by [`put_large`] (`None` also when a part is
 /// missing or does not match the index).
-#[inline(never)]
 pub fn get_large(s: &dyn Kv, key: &str) -> Option<Vec<u8>> {
-    let v = s.get(key)?;
-    let Some((generation, n, len, hash)) = parts_index(&v) else { return Some(v) };
+    read_large(s, key).unwrap_or_else(|e| {
+        log::warn!("host store: {key}: {e}");
+        None
+    })
+}
+
+/// [`get_large`], or that it cannot be read now ([`Kv::read`]).
+#[inline(never)]
+pub fn read_large(s: &dyn Kv, key: &str) -> io::Result<Option<Vec<u8>>> {
+    let Some(v) = s.read(key)? else { return Ok(None) };
+    let Some((generation, n, len, hash)) = parts_index(&v) else { return Ok(Some(v)) };
     let mut out = Vec::new();
     for i in 0..n {
-        out.extend_from_slice(&s.get(&part_key(key, generation, i))?);
+        let Some(part) = s.read(&part_key(key, generation, i))? else { return Ok(None) };
+        out.extend_from_slice(&part);
     }
-    (out.len() == len && fnv32(&out) == hash).then_some(out)
+    Ok((out.len() == len && fnv32(&out) == hash).then_some(out))
 }
 
 /// Deletes `key` and its parts ([`put_large`]).

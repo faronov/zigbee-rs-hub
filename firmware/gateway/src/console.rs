@@ -433,7 +433,7 @@ fn command(words: &[&str]) -> String {
         }
         ["ncp", "log", args @ ..] => hub::ncp_log(args),
         #[cfg(feature = "ezsp")]
-        ["ncp", "restore", "confirm"] => match ncp::restore_request() {
+        ["ncp", "restore", "confirm"] => match ncp::restore_request(false) {
             Ok(()) => "restoring the kept network (`ncp` shows the result)\r\n".into(),
             Err(e) => format!("refused ({}): {}\r\n", e.code, e.message),
         },

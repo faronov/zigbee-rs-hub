@@ -4,6 +4,10 @@
   "children": 0,
   "coordinator_ieee": "020100000000515a",
   "devices": 1,
+  "devices_without_key": {
+    "count": 0,
+    "devices": []
+  },
   "link_keys_host_backed": 0,
   "link_keys_on_ncp": 1,
   "notes": [],

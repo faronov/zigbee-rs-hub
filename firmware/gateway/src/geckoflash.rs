@@ -678,7 +678,7 @@ impl hub_app::RequestHook for GeckoHook {
             )),
             "ncp/update/restore" => {
                 confirmed("The network kept before the radio update goes onto the radio (only onto one without a network).")?;
-                crate::radio_update::restore_request(flashing()).map(|()| json!({"state": "restoring"}))
+                crate::radio_update::restore_request(flashing(), req["confirm_fewer_keys"] == true).map(|()| json!({"state": "restoring"}))
             }
             "ncp/update/reset" => {
                 confirmed("The radio is reset into its firmware and the hub restarts.")?;

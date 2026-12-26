@@ -8,7 +8,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use hub_app::backend::select::{self, AfterSwitch};
+use hub_app::backend::select;
 use hub_devices::hub::ApiError;
 use log::warn;
 use hub_devices::json;
@@ -91,11 +91,11 @@ pub fn after_start(loader: &str) {
         warn!("radio: the last update was interrupted");
     }
     if st["restore"] == "pending" {
-        spawn_restore();
+        spawn_restore(false);
     }
 }
 
-pub fn spawn_restore() -> bool {
+pub fn spawn_restore(fewer_keys: bool) -> bool {
     {
         let mut r = RESTORING.lock().unwrap();
         if *r {
@@ -103,8 +103,8 @@ pub fn spawn_restore() -> bool {
         }
         *r = true;
     }
-    let spawned = hub_coord::thread::spawn("radio-restore", 10 * 1024, || {
-        let r = restore_kept();
+    let spawned = hub_coord::thread::spawn("radio-restore", 10 * 1024, move || {
+        let r = select::restore_kept(crate::hub::APP.get().cloned(), &state(), "radio", fewer_keys);
         let mut st = state();
         match &r {
             Ok(m) => {
@@ -130,36 +130,8 @@ pub fn spawn_restore() -> bool {
     spawned.is_ok()
 }
 
-fn restore_kept() -> Result<String, String> {
-    let epid = state()["backup_epid"].as_str().ok_or("no network was kept before the update")?.to_string();
-    let app = crate::hub::APP.get().cloned().ok_or("the hub is not running")?;
-    if !app.wait(Duration::from_secs(120), |s| s.session_up) {
-        return Err("the radio's session did not come up within 2 minutes".into());
-    }
-    std::thread::sleep(Duration::from_secs(3));
-    let mut l = local()?;
-    let info = l.call("network/info", json!({}), Duration::from_secs(10))?;
-    let mut kept = l.call("network/backup/replaced", json!({"ext_pan_id": epid}), Duration::from_secs(30))?;
-    let backup = kept["backup"].take();
-    match select::after_switch(&info, &backup) {
-        AfterSwitch::Done => Ok("the radio runs the kept network already".into()),
-        AfterSwitch::Refuse(why) => Err(why),
-        AfterSwitch::Restore => {
-            warn!("radio: restoring network {epid} onto the new firmware");
-            let r = l.call("network/restore", json!({"backup": backup, "confirm": true}), Duration::from_secs(240))?;
-            Ok(format!(
-                "network {epid} restored onto the radio: PAN 0x{:04X}, channel {}, {} devices, NWK frame counter from {}",
-                r["pan_id"].as_u64().unwrap_or(0),
-                r["channel"],
-                r["devices"],
-                r["nwk_fc_start"]
-            ))
-        }
-    }
-}
-
 /// `ncp/update/restore` (`flashing`: the flasher's job runs).
-pub fn restore_request(flashing: bool) -> Result<(), ApiError> {
+pub fn restore_request(flashing: bool, fewer_keys: bool) -> Result<(), ApiError> {
     let st = state();
     if st["backup_epid"].as_str().is_none() {
         return Err(api("not_found", "no network was kept before a radio update"));
@@ -170,7 +142,7 @@ pub fn restore_request(flashing: bool) -> Result<(), ApiError> {
     if !select::restore_offered(&st) {
         return Err(api("invalid_state", format!("the kept network's restore is {}", st["restore"].as_str().unwrap_or("?"))));
     }
-    if spawn_restore() { Ok(()) } else { Err(api("busy", "a restore is running")) }
+    if spawn_restore(fewer_keys) { Ok(()) } else { Err(api("busy", "a restore is running")) }
 }
 
 /// `ncp/update/reset` (`flashing`: the flasher's job runs).

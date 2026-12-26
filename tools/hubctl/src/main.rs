@@ -212,7 +212,9 @@ also, without a hub:
                             preview, with --apply the import; options --force
                             (replace the running network), --confirm (re-tag
                             another network's records), --confirm-ieee-write-once
-                            (EZSP), --keep-ieee, --skip-backup, --remove-missing,
+                            (EZSP), --confirm-fewer-keys (the radio cannot
+                            keep every link key), --keep-ieee, --skip-backup,
+                            --remove-missing,
                             --reconfigure auto|always|never, --json
 ";
 

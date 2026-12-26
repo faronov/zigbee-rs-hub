@@ -1448,6 +1448,46 @@ fn another_stacks_backup_keeps_its_keys_unhashed_where_no_seed_fits() {
     r.finish();
 }
 
+/// A key counts as restored only with a slot for the device's address, the
+/// key and the entry that joins them; the devices without one are named, and
+/// their number is known before the restore.
+#[test]
+fn a_key_needs_a_slot_in_every_table() {
+    for (addr_mgr, aps_link_table, fit) in [(40, 8, 3), (2, 8, 2), (40, 1, 1)] {
+        let mut r = Rig::new(SimConfig {
+            formed: false,
+            addr_mgr,
+            aps_link_table,
+            ..SimConfig::default()
+        });
+        r.wait_up(1);
+        let mut items = foreign_network(5000);
+        // No seed gives two of them.
+        for (i, key) in [(1u8, 0xAA), (2, 0xBB), (3, 0xC7)] {
+            items.push(device([i; 8], 0x1111 * u16::from(i), [key; 16]));
+        }
+        let mut enc = r.admin.restore_encoder().unwrap();
+        items.iter().for_each(|i| enc.push(i).unwrap());
+        let room = r.admin.restore_key_room(&enc.finish()).unwrap().unwrap();
+        assert_eq!((room.keys, room.fit, room.update), (3, Some(fit), false));
+        let report = restore(&r, &items).unwrap();
+        let left: Vec<[u8; 8]> = (fit as u8 + 1..=3).map(|i| [i; 8]).collect();
+        assert_eq!(
+            (usize::from(report.link_keys_on_ncp), report.without_key),
+            (fit, left)
+        );
+        let mut out = Items(Vec::new());
+        r.admin.backup_export(true, &mut out).unwrap();
+        let keyed = |i: &&BackupItem| matches!(i, BackupItem::Device(d) if d.link.is_some());
+        assert_eq!(
+            out.0.iter().filter(keyed).count(),
+            fit,
+            "in the next backup"
+        );
+        r.finish();
+    }
+}
+
 #[test]
 fn a_restore_that_does_not_fit_is_refused_before_anything_changes() {
     let mut r = Rig::new(SimConfig::default());

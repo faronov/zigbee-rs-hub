@@ -340,7 +340,11 @@ pub fn to_restore(o: &J, encoder: Box<dyn RestoreEncoder>, policy: DevicePolicy)
 pub fn add_devices(r: &mut Restore, devices: &J) -> Result<(), String> {
     let list = devices.as_array().ok_or("devices: not a list")?;
     for d in list {
-        let dev_ieee: [u8; 8] = be_wire(text(d, "ieee_address")?, "ieee_address")?;
+        let address = text(d, "ieee_address")?;
+        let dev_ieee: [u8; 8] = be_wire(address, "ieee_address")?;
+        if r.devices.iter().any(|(i, _)| *i == dev_ieee) {
+            return Err(format!("the backup has device {address} twice"));
+        }
         let nwk = d.get("nwk_address").and_then(J::as_str).map(|a| be_wire::<2>(a, "nwk_address").map(u16::from_le_bytes)).transpose()?;
         let is_child = d.get("is_child").and_then(J::as_bool).unwrap_or(true);
         let link = match d.get("link_key").filter(|l| l.is_object()) {
@@ -817,8 +821,8 @@ fn parse_device(s: &str) -> Option<(PackedDevice, &str)> {
 /// as it is when that gains nothing.
 #[inline(never)]
 pub fn pack(file: &str) -> Vec<u8> {
-    let Some(i) = file.rfind(",\"devices\":[") else { return file.into() };
-    let (head, mut rest) = file.split_at(i + 12);
+    let Some(i) = file.rfind(DEVICES) else { return file.into() };
+    let (head, mut rest) = file.split_at(i + DEVICES.len());
     let mut w = W(Vec::with_capacity(file.len() / 4));
     w.u8(PACKED);
     w.bytes(head.as_bytes());
@@ -854,6 +858,21 @@ pub fn pack(file: &str) -> Vec<u8> {
 /// The flags byte after a packed backup's last device.
 const END: u8 = 0x80;
 
+/// The next device of a packed backup; `None` after the last.
+fn packed_device(r: &mut R<'_>) -> Option<PackedDevice> {
+    let flags = r.u8();
+    if flags == END || flags & !7 != 0 || r.left() == 0 {
+        if flags != END {
+            r.fail("device flags");
+        }
+        return None;
+    }
+    let ieee = r.array();
+    let nwk = (flags & 1 != 0).then(|| r.u16());
+    let link = (flags & 4 != 0).then(|| (r.array(), r.var32(), r.var32()));
+    Some(PackedDevice { ieee, nwk, child: flags & 2 != 0, link })
+}
+
 /// The file of a stored backup ([`pack`]); `None` when it is damaged.
 #[inline(never)]
 pub fn unpack(b: &[u8]) -> Option<String> {
@@ -862,27 +881,58 @@ pub fn unpack(b: &[u8]) -> Option<String> {
     let head = r.bytes();
     let mut out = r.utf8(head);
     let mut first = true;
-    loop {
-        let flags = r.u8();
-        if flags == END || flags & !7 != 0 || r.left() == 0 {
-            if flags != END {
-                r.fail("device flags");
-            }
-            break;
-        }
-        let ieee = r.array();
-        let nwk = (flags & 1 != 0).then(|| r.u16());
-        let link = (flags & 4 != 0).then(|| (r.array(), r.var32(), r.var32()));
+    while let Some(d) = packed_device(r) {
         if !first {
             out.push(',');
         }
         first = false;
-        render_device(&PackedDevice { ieee, nwk, child: flags & 2 != 0, link }, &mut out);
+        render_device(&d, &mut out);
     }
     let rest = r.take(r.left());
     out += &r.utf8(rest);
     r.finish().ok().map(|()| out)
 }
+
+/// The devices (wire order) a stored backup ([`pack`]) of the network
+/// `ext_pan_id` (big-endian hex) has a link key of; none for another
+/// network's. Read where it is: no copy of the file.
+pub fn keyed_devices(b: &[u8], ext_pan_id: &str) -> Vec<[u8; 8]> {
+    let mut out = Vec::new();
+    let mut keyed = |mut d: PackedDevice| {
+        if d.link.is_some() {
+            // As written in the file: big-endian.
+            d.ieee.reverse();
+            out.push(d.ieee);
+        }
+    };
+    let text = |b| core::str::from_utf8(b).unwrap_or("");
+    let (head, mut rest) = match b.split_first() {
+        Some((&PACKED, b)) => {
+            let r = &mut R::new(b);
+            let head = text(r.bytes());
+            while let Some(d) = packed_device(r) {
+                keyed(d);
+            }
+            (head, text(r.take(r.left())))
+        }
+        _ => {
+            let file = text(b);
+            file.split_at(file.rfind(DEVICES).map_or(file.len(), |i| i + DEVICES.len()))
+        }
+    };
+    // Those the packing left as text.
+    while let Some((d, r)) = parse_device(rest.trim_start_matches(',')) {
+        keyed(d);
+        rest = r;
+    }
+    if !head.contains(&format!("\"extended_pan_id\":\"{ext_pan_id}\"")) {
+        out.clear();
+    }
+    out
+}
+
+/// What a backup's device list starts with.
+const DEVICES: &str = ",\"devices\":[";
 
 /// RFC 3339 UTC time of a Unix timestamp (s); `None` before 2020 (the
 /// hub's clock is not set).
@@ -1160,6 +1210,13 @@ mod tests {
         assert_eq!(packed[0], PACKED);
         assert!(packed.len() * 3 < text.len(), "{} B of {} B", packed.len(), text.len());
         assert_eq!(unpack(&packed).as_deref(), Some(text.as_str()));
+        // The devices with a key, packed, as text, and part of each.
+        let net = "dddddddddddddddd";
+        let mixed = text.replacen("\"is_child\":false}", "\"is_child\":false }", 1);
+        for b in [packed.clone(), text.clone().into(), pack(&mixed)] {
+            assert_eq!(keyed_devices(&b, net), [r.devices[0].0]);
+            assert!(keyed_devices(&b, "eeeeeeeeeeeeeeee").is_empty());
+        }
         for other in [ZIGPY, "{}", r#"{"x":1,"devices":[{"ieee_address":"00"}]}"#, ""] {
             assert_eq!(pack(other), other.as_bytes(), "{other}");
         }
@@ -1351,6 +1408,16 @@ mod tests {
     /// also has as `tx_power` (a default of the hub's: an EmberZNet network
     /// it formed without a setting runs at 0 dBm). Other stacks' backups
     /// keep their configured power (bellows below, Z2M's ZRHP adapter here).
+    /// Restored twice, a device would take two places in the radio's tables.
+    #[test]
+    fn a_device_listed_twice_is_refused() {
+        let mut v: J = serde_json::from_str(Z2M).unwrap();
+        let device = hub_devices::json!({"ieee_address": "00158d0001a2b3c4", "nwk_address": "1234"});
+        v["devices"] = J::Array(vec![device.clone(), device]);
+        let e = import(&v).err().unwrap();
+        assert!(e.contains("00158d0001a2b3c4 twice"), "{e}");
+    }
+
     #[test]
     fn a_backup_of_the_hub_restores_only_the_operators_tx_power() {
         let network_tx_power = |items: &[BackupItem]| {

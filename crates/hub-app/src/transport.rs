@@ -616,8 +616,8 @@ mod tests {
     /// counters it moves (design §4).
     #[test]
     fn aps_outcomes_count_as_pinned() {
-        let ok = |confirm| Ok(Answer { reply: reply(Status::Success), confirm });
-        let refused = |s| Ok(Answer { reply: reply(s), confirm: None });
+        let ok = |confirm| Ok(Answer { reply: reply(Status::Success), confirm, session: 1 });
+        let refused = |s| Ok(Answer { reply: reply(s), confirm: None, session: 1 });
         let c = |accepted, busy, failed, delivered, not_delivered, unconfirmed| ApsCounters {
             accepted,
             busy,

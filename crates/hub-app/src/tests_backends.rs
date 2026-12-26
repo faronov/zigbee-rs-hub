@@ -505,7 +505,7 @@ fn znp_with_plug() -> hub_znp::sim::SimConfig {
 /// The EZSP simulator's network ([`hub_ezsp::sim::SimConfig`] defaults, or
 /// another EPID).
 fn ezsp_sim(formed: bool, epid: u8) -> hub_ezsp::sim::SimConfig {
-    let mut c = hub_ezsp::sim::SimConfig { ezsp_version: 13, network_formed: formed, ..Default::default() };
+    let mut c = hub_ezsp::sim::SimConfig { ezsp_version: 13, network_formed: formed, key_table_size: 4, ..Default::default() };
     c.network.extended_pan_id = [epid; 8];
     c
 }
@@ -4951,6 +4951,84 @@ fn call_long(app: &App, sid: u64, rx: &Receiver<String>, id: u64, mut body: J) -
             return f;
         }
     }
+}
+
+/// A radio that does not confirm the commit of a restore: the answer is that
+/// it is not known, never that nothing was changed, and it stays pending;
+/// the retry ends it.
+#[test]
+fn a_restore_the_radio_does_not_confirm_stays_pending() {
+    let rig = Rig::new(Kind::Zrhp, true);
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let mut backup = ok(&call(&rig.app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
+    backup["extended_pan_id"] = json!("ee".repeat(8));
+    let restore = json!({"type": "network/restore", "backup": backup, "force": true, "confirm": true});
+    let sim = rig.zsim.clone().unwrap();
+    sim.with(|s| s.refusals = vec![(zigbee_zrhp::msg::ids::BKP_RESTORE_COMMIT, zigbee_zrhp::types::Status::Busy)]);
+    let r = call(&rig.app, sid, &rx, 2, restore.clone());
+    let text = r["error"]["message"].as_str().unwrap_or_else(|| panic!("{r}"));
+    assert_eq!(r["error"]["code"], "in_doubt", "{r}");
+    assert!(text.contains("did not confirm") && !text.contains("nothing was changed"), "{text}");
+    assert_eq!(info(&rig.app, sid, &rx)["restore_pending"]["kind"], "restore");
+    sim.with(|s| s.refusals.clear());
+    ok(&call(&rig.app, sid, &rx, 3, restore));
+    assert!(info(&rig.app, sid, &rx).get("restore_pending").is_none());
+    rig.finish();
+}
+
+/// A restore staged in parts belongs to its session: another one is told to
+/// wait and does not add to it, and it goes with the session.
+#[test]
+fn a_staged_restore_belongs_to_its_session() {
+    let rig = Rig::new(Kind::Zrhp, true);
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let backup = ok(&call(&rig.app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
+    let (other, orx) = session(&rig.app);
+    let first = json!({"type": "network/restore", "backup": backup, "force": true, "confirm_fewer_keys": true, "more": true});
+    ok(&call(&rig.app, sid, &rx, 2, first.clone()));
+    let part = json!({"type": "network/restore", "devices": []});
+    for q in [&part, &first] {
+        assert_eq!(call(&rig.app, other, &orx, 3, q.clone())["error"]["code"], "busy");
+    }
+    rig.app.disconnect(sid);
+    let r = call(&rig.app, other, &orx, 4, part.clone());
+    assert!(r["error"]["message"].as_str().unwrap().contains("no restore staged"), "{r}");
+    ok(&call(&rig.app, other, &orx, 5, first));
+    // As an import's (3 s here).
+    thread::sleep(Duration::from_secs(5));
+    let r = call(&rig.app, other, &orx, 6, part);
+    assert!(r["error"]["message"].as_str().unwrap().contains("no restore staged"), "{r}");
+    rig.finish();
+}
+
+/// The network kept before a radio update goes back by itself only when every
+/// link key has room; else the message says how many have, and the operator's
+/// request goes on.
+#[test]
+fn the_restore_after_a_radio_update_asks_before_it_loses_keys() {
+    use crate::backend::select::restore_kept;
+    let flash = SharedFlash::new();
+    let key = |s: &mut hub_ncp::sim::SimState| {
+        s.table_devices = vec![(PLUG.to_le_bytes(), PLUG_NWK, None)];
+        s.link_keys = vec![(PLUG.to_le_bytes(), [0x42; 16])];
+    };
+    let rig = Rig::zrhp_with(flash.store(), true);
+    rig.zsim.as_ref().unwrap().with(key);
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let kept = ok(&call(&rig.app, sid, &rx, 1, json!({"type": "network/backup", "keep": true}))).clone();
+    rig.finish();
+    let rig = Rig::zrhp_prepared(flash.store(), false, |ncp| ncp.with(|s| s.restore_link_keys = Some(0)));
+    let state = json!({"backup_epid": kept["extended_pan_id"]});
+    let run = |fewer_keys| restore_kept(Some(rig.app.clone()), &state, "radio", fewer_keys);
+    let refused = run(false).unwrap_err();
+    assert!(refused.contains("only 0 of the backup's 1 devices") && refused.contains("set confirm_fewer_keys "), "{refused}");
+    assert_eq!(rig.zsim.as_ref().unwrap().state().network_state, 0, "nothing was changed");
+    assert!(run(true).unwrap().contains("restored onto the radio"));
+    assert_eq!(run(false).unwrap(), "the radio runs the kept network already");
+    rig.finish();
 }
 
 /// A restore cut at each step of its radio part (the radio's stack stuck,

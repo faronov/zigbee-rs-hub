@@ -2721,6 +2721,32 @@ fn restore_of_many_devices_in_batches() {
     app.shutdown();
 }
 
+/// NCP 0.1.13 and before take 64 keys and do not say so.
+#[test]
+fn an_older_radio_is_to_be_updated_before_a_large_restore() {
+    let r = rig(Store::volatile());
+    let app = admin_app(&r, None);
+    let (sid, rx) = session(&app);
+    let link = json!({"key": "42".repeat(16), "tx_counter": 1, "rx_counter": 1});
+    let mut devices: Vec<J> = (0..65u32).map(|i| json!({"ieee_address": format!("00158d00{i:08x}"), "is_child": false, "link_key": link})).collect();
+    let mut backup = json!({
+        "metadata": {"format": "zigpy/open-coordinator-backup", "version": 1},
+        "coordinator_ieee": "020100000000515a", "pan_id": "1234", "extended_pan_id": "00112233aabbccdd",
+        "channel": 20, "channel_mask": [20], "security_level": 5,
+        "network_key": {"key": "0102030405060708090a0b0c0d0e0f10", "sequence_number": 0, "frame_counter": 5000},
+        "devices": devices,
+    });
+    let f = call(&app, sid, &rx, 1, json!({"type": "network/restore", "backup": backup}));
+    let e = f["error"]["message"].as_str().unwrap_or_else(|| panic!("{f}"));
+    assert!(e.contains("only 64 of the backup's 65 devices") && e.contains("Update the radio first") && e.contains("0.1.14"), "{e}");
+    assert_eq!(r.sim.state().network_state, 0);
+    devices.pop();
+    backup["devices"] = J::Array(devices);
+    let f = call(&app, sid, &rx, 2, json!({"type": "network/restore", "backup": backup}));
+    assert_eq!((&ok(&f)["link_keys_on_ncp"], &ok(&f)["devices_without_key"]["count"]), (&json!(64), &json!(0)));
+    app.shutdown();
+}
+
 /// The energy scan requests the simulated NCP got (one a pass).
 fn energy_scans(r: &Rig) -> usize {
     r.sim.with(|s| s.requests.iter().filter(|(id, retry)| *id == ids::NWK_ENERGY_SCAN && !retry).count())

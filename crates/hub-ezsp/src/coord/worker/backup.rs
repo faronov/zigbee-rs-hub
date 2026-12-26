@@ -944,6 +944,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             }
             if slot >= size {
                 report.notes.push((*i, restore_note::IGNORED));
+                report.without_key.push(d.ieee);
                 continue;
             }
             match self.import_link_key(slot as u8, Eui64(d.ieee), l.key) {
@@ -955,6 +956,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 Err(e) => {
                     warn!("ezsp: link key of {} not restored: {e}", ieee_hex(&d.ieee));
                     report.notes.push((*i, restore_note::IGNORED));
+                    report.without_key.push(d.ieee);
                 }
             }
         }

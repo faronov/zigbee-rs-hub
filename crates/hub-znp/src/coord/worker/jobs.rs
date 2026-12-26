@@ -135,7 +135,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             Op::EnergyScan { .. } => Some("scan"),
             Op::ChangeChannel(_) => Some("channel change"),
             Op::Backup { .. } => Some("backup"),
-            Op::RestoreCheck(..) | Op::Restore(..) => Some("restore"),
+            Op::RestoreCheck(..) | Op::KeyRoom(_) | Op::Restore(..) => Some("restore"),
             _ => self.wd_hold,
         };
         let answer = match op {
@@ -231,6 +231,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 );
                 self.dispatch(true);
                 r
+            }
+            Op::KeyRoom(plan) => {
+                let r = self.key_room(&plan).map_err(|e| self.admin_error(e));
+                self.dispatch(true);
+                Answer::KeyRoom(r)
             }
             Op::Restore(plan, o, expect) => {
                 self.codes.clear();

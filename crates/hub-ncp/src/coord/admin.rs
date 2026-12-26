@@ -8,7 +8,7 @@ use hub_coord::install_code::{self, MAX_PENDING, PendingCode};
 use hub_coord::{
     BackendKind, BackupSink, Beacon, ChannelChange, Child, Code, CoordError, CoordStatus,
     DiagCounter, Diagnostics, EnergyChannel, FormParams, FrameCounters, FwImage, FwPhase, FwSlot,
-    FwSource, FwTimings, NcpFirmware, NcpLog, NcpStatus, Neighbor, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder, RestoreOptions,
+    FwSource, FwTimings, KeyRoom, NcpFirmware, NcpLog, NcpStatus, Neighbor, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder, RestoreOptions,
     RestoreReport, Route, TablesRead,
 };
 use zigbee_zrhp::msg::data::{ApsDataRequest, ApsDst, EvtApsDataIndication};
@@ -33,13 +33,14 @@ pub struct ZrhpAdmin {
 }
 
 impl ZrhpAdmin {
+    /// The report, and the session generation the restore ended in.
     fn restore_session(
         &self,
         blob: RestoreBlob,
         o: RestoreOptions,
         session: Option<u32>,
         network: Option<u32>,
-    ) -> Result<RestoreReport, CoordError> {
+    ) -> Result<(RestoreReport, u32), CoordError> {
         let opts = crate::lifecycle::RestoreOptions {
             allow_ieee_change: o.allow_ieee_change,
             nwk_margin: o.nwk_margin,
@@ -50,16 +51,24 @@ impl ZrhpAdmin {
         let r = self
             .hub
             .backup_restore_in(&blob.0, opts, session, network)
-            .map_err(coord_error)?;
-        Ok(RestoreReport {
+            .map_err(|e| match e {
+                Error::LinkReset | Error::RestoreUnknown(_) => {
+                    let hint = if self.hub.restore_key_room(&[]).2 { " (this radio firmware needs long to write many link keys: update it first)" } else { "" };
+                    CoordError::described(CoordError::DeliveryUnknown, format!("{e}: restore again{hint}"))
+                }
+                e => coord_error(e),
+            })?;
+        let report = RestoreReport {
             nwk_fc_start: r.nwk_fc_start,
             aps_fc_start: r.aps_fc_start,
             link_keys_on_ncp: r.link_keys_on_ncp,
             link_keys_host_backed: r.link_keys_host_backed,
             children: r.children,
             notes: r.notes,
+            without_key: r.without_key,
             made: None,
-        })
+        };
+        Ok((report, r.session))
     }
 
     fn form_session(&self, p: FormParams, session: Option<u32>) -> Result<NetworkParams, CoordError> {
@@ -490,7 +499,12 @@ impl NetworkAdmin for ZrhpAdmin {
         blob: RestoreBlob,
         o: RestoreOptions,
     ) -> Result<RestoreReport, CoordError> {
-        self.restore_session(blob, o, None, None)
+        self.restore_session(blob, o, None, None).map(|(r, _)| r)
+    }
+
+    fn restore_key_room(&self, blob: &RestoreBlob) -> Result<Option<KeyRoom>, CoordError> {
+        let (keys, fit, update) = self.hub.restore_key_room(&blob.0);
+        Ok(Some(KeyRoom { keys, fit, update }))
     }
 
     /// The NCP's network is read first and compared with `expect` (the
@@ -508,7 +522,7 @@ impl NetworkAdmin for ZrhpAdmin {
             return Err(hub_coord::network_changed());
         }
         expect.check(hub_coord::Expected::of(&status::status(&self.hub, &self.facts)))?;
-        let mut r = self.restore_session(blob, o, Some(generation), Some(expect.revision))?;
+        let (mut r, generation) = self.restore_session(blob, o, Some(generation), Some(expect.revision))?;
         r.made = Some(hub_coord::Made::of(generation, &status::status(&self.hub, &self.facts)));
         Ok(r)
     }

@@ -24,6 +24,7 @@ pub struct Options {
     pub force: bool,
     pub confirm: bool,
     pub confirm_ieee_write_once: bool,
+    pub confirm_fewer_keys: bool,
     /// `allow_ieee_change: false`.
     pub keep_ieee: bool,
     pub skip_backup: bool,
@@ -62,6 +63,7 @@ pub fn requests(doc: &J, ty: &str, o: &Options) -> Vec<J> {
         ("force", o.force),
         ("confirm", o.confirm),
         ("confirm_ieee_write_once", o.confirm_ieee_write_once),
+        ("confirm_fewer_keys", o.confirm_fewer_keys),
         ("skip_backup", o.skip_backup),
         ("remove_missing", o.remove_missing),
     ] {

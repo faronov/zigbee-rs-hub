@@ -61,7 +61,10 @@
 //! backend than before an NCP update: restore the network kept before it,
 //! or why not.
 
+use std::time::Duration;
+
 use hub_coord::BackendKind;
+use hub_devices::json;
 use serde_json::Value as J;
 
 /// The persisted choice.
@@ -822,7 +825,11 @@ pub fn after_switch(info: &J, backup: &J) -> AfterSwitch {
     }
     let running = info["ext_pan_id"].as_str().map(str::to_ascii_lowercase);
     if info["state"] != "none" {
-        return if running.as_deref() == Some(epid.as_str()) {
+        return if info["restore_pending"].is_object() {
+            AfterSwitch::Refuse(
+                "a restore onto the NCP did not end: its network may be incomplete. Restore the backup by hand (network/restore with force)".into(),
+            )
+        } else if running.as_deref() == Some(epid.as_str()) {
             AfterSwitch::Done
         } else {
             AfterSwitch::Refuse(format!(
@@ -842,6 +849,41 @@ pub fn after_switch(info: &J, backup: &J) -> AfterSwitch {
         ));
     }
     AfterSwitch::Restore
+}
+
+/// Puts the network kept before an update (`state` `backup_epid`) onto the
+/// hub's `radio` (what messages call it) once its session is up
+/// ([`after_switch`]). Without `fewer_keys` a radio that keeps only a part of
+/// the link keys is not changed: the error says how many it keeps.
+pub fn restore_kept(app: Option<crate::App>, state: &J, radio: &str, fewer_keys: bool) -> Result<String, String> {
+    let epid = state["backup_epid"].as_str().ok_or("no network was kept before the update")?;
+    let app = app.ok_or("the hub is not running")?;
+    if !app.wait(Duration::from_secs(120), |s| s.session_up) {
+        return Err(format!("the {radio}'s session did not come up within 2 minutes"));
+    }
+    // The records' decision (foreign, another backend's) comes with the
+    // first session.
+    std::thread::sleep(Duration::from_secs(3));
+    let mut l = crate::local::Local::open(&app)?;
+    let info = l.call("network/info", json!({}), Duration::from_secs(10))?;
+    let mut kept = l.call("network/backup/replaced", json!({"ext_pan_id": epid}), Duration::from_secs(30))?;
+    let backup = kept["backup"].take();
+    match after_switch(&info, &backup) {
+        AfterSwitch::Done => Ok(format!("the {radio} runs the kept network already")),
+        AfterSwitch::Refuse(why) => Err(why),
+        AfterSwitch::Restore => {
+            log::warn!("ncp: restoring network {epid} onto the {radio}");
+            let q = json!({"backup": backup, "confirm": true, "confirm_fewer_keys": fewer_keys});
+            let r = l.call("network/restore", q, Duration::from_secs(240))?;
+            Ok(format!(
+                "network {epid} restored onto the {radio}: PAN 0x{:04X}, channel {}, {} devices, NWK frame counter from {}",
+                r["pan_id"].as_u64().unwrap_or(0),
+                r["channel"],
+                r["devices"],
+                r["nwk_fc_start"]
+            ))
+        }
+    }
 }
 
 /// What an NCP flash does first about the network on the NCP
@@ -1361,6 +1403,10 @@ mod tests {
         assert_eq!(after_switch(&json!({"state": "none"}), &backup("b0e8e8fffe0a0b0c")), AfterSwitch::Restore);
         let same = json!({"state": "up", "ext_pan_id": "dddddddddddddddd"});
         assert_eq!(after_switch(&same, &backup("x")), AfterSwitch::Done);
+        // The same network, but its restore did not end.
+        let mut half = same.clone();
+        half["restore_pending"] = json!({"kind": "restore", "ext_pan_id": "dddddddddddddddd", "attempts": 1, "since": 0});
+        assert!(matches!(after_switch(&half, &backup("x")), AfterSwitch::Refuse(w) if w.contains("incomplete")));
         let other = json!({"state": "up", "ext_pan_id": "eeeeeeeeeeeeeeee"});
         assert!(matches!(after_switch(&other, &backup("x")), AfterSwitch::Refuse(w) if w.contains("another network")));
         assert!(matches!(after_switch(&empty, &json!({"extended_pan_id": "dd"})), AfterSwitch::Refuse(_)));
