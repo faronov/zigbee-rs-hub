@@ -29,8 +29,8 @@ use hub_devices::json;
 use serde_json::Value as J;
 
 use super::{
-    Admin, Ctx, JobOut, Reply, bad, be_hex, failed_with_backup, field, flag, frame, keep_or_last,
-    keys_may_leave, ncp_error, previous_backup, replace, restore_error, take_backup,
+    Admin, Ctx, JobOut, Reply, bad, be_hex, check_key_room, failed_with_backup, field, flag, frame, keep_or_last,
+    keys_may_leave, ncp_error, previous_backup, replace, restore_error, take_backup, without_key,
 };
 use crate::migrate::{self, Counts, Entry, NetworkFacts, Reconfigure};
 use crate::ocb;
@@ -184,6 +184,7 @@ struct Opts {
     confirm: bool,
     skip_backup: bool,
     ieee_write_once: bool,
+    fewer_keys: bool,
     allow_ieee_change: bool,
     remove_missing: bool,
     reconfigure: Reconfigure,
@@ -196,6 +197,7 @@ impl Opts {
             confirm: flag(v, "confirm", false)?,
             skip_backup: flag(v, "skip_backup", false)?,
             ieee_write_once: flag(v, "confirm_ieee_write_once", false)?,
+            fewer_keys: flag(v, "confirm_fewer_keys", false)?,
             allow_ieee_change: flag(v, "allow_ieee_change", true)?,
             remove_missing: flag(v, "remove_missing", false)?,
             reconfigure: Reconfigure::parse(v.get("reconfigure")).map_err(bad)?,
@@ -719,15 +721,14 @@ impl Admin {
             aps_margin,
             ..RestoreOptions::default()
         };
+        let fewer_keys = st.opts.fewer_keys;
         let encoder = st.restore.encoder;
         self.spawn("import preview", ctx.out.clone(), sid, id, move |_| {
             let blob = encoder.finish();
-            r["restore_check"] = match net.restore_check(&blob, opts) {
+            let checked = net.restore_check(&blob, opts).map_err(restore_error);
+            r["restore_check"] = match checked.and_then(|()| check_key_room(&*net, &blob, fewer_keys)) {
                 Ok(()) => json!("ok"),
-                Err(e) => {
-                    let e = restore_error(e);
-                    json!({"code": e.code, "message": e.message})
-                }
+                Err(e) => json!({"code": e.code, "message": e.message}),
             };
             Ok(Reply::Json(r))
         })
@@ -913,6 +914,7 @@ impl Admin {
                 };
                 // A refusal (e.g. an IEEE the NCP cannot take) changes nothing.
                 let starts = net.restore_check_starts(&blob, ropts).map_err(restore_error)?;
+                check_key_room(&*net, &blob, o.fewer_keys)?;
                 // One snapshot decides the backup and what the erase expects:
                 // the network the request was admitted on, still.
                 let snap = net.status();
@@ -1010,6 +1012,7 @@ impl Admin {
                 n["aps_fc_start"] = r.aps_fc_start.into();
                 n["link_keys_on_ncp"] = r.link_keys_on_ncp.into();
                 n["link_keys_host_backed"] = r.link_keys_host_backed.into();
+                n["devices_without_key"] = without_key(&r.without_key, &host.known);
                 n["children"] = r.children.into();
                 n["notes"] = r.notes.iter().map(|(i, n)| json!({"index": i, "note": super::note_name(*n)})).collect();
             }

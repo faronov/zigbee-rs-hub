@@ -38,6 +38,7 @@ pub(super) struct Staged {
     force: bool,
     confirm: bool,
     skip_backup: bool,
+    fewer_keys: bool,
 }
 
 /// What `network/reset`, `network/form` and `network/adopt` do.
@@ -328,9 +329,63 @@ pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, 
     if b.summary.complete {
         // A kept backup of another network (registry foreign) stays; one
         // the store cannot take (full) is still returned.
-        b.stored = kv::with(kv, |s| s.gate() == hub_store::Gate::Open && kv::put_large(s, LAST_BACKUP_KEY, &ocb::pack(b.file())).inspect_err(|e| warn!("admin: backup not stored: {e}")).is_ok());
+        b.stored = kv::with(kv, |s| {
+            s.gate() == hub_store::Gate::Open
+                && keep_last(s, &ocb::pack(b.file()), &be_hex(&ext_pan_id), &host.known).inspect_err(|e| warn!("admin: backup not stored: {e}")).is_ok()
+        });
     }
     Ok(b)
+}
+
+/// Keeps `new` as the last backup. The one before stays beside it
+/// ([`FULLER_BACKUP_KEY`]) while it has the link key of a device the hub
+/// knows and `new` lacks it (a restore onto a radio that took only a part of
+/// the keys): of two such the one with more.
+fn keep_last(s: &mut dyn kv::Kv, new: &[u8], ext_pan_id: &str, known: &[Known]) -> std::io::Result<()> {
+    let have = ocb::keyed_devices(new, ext_pan_id);
+    let more = |old: &[u8]| {
+        let keyed = ocb::keyed_devices(old, ext_pan_id);
+        keyed.iter().filter(|i| !have.contains(i) && known.iter().any(|k| k.ieee.to_le_bytes() == **i)).count()
+    };
+    let fuller = kv::get_large(s, FULLER_BACKUP_KEY).map(|b| more(&b));
+    let last = kv::get_large(s, LAST_BACKUP_KEY).filter(|b| more(b) > fuller.unwrap_or(0));
+    if let Some(last) = last {
+        kv::put_large(s, FULLER_BACKUP_KEY, &last)?;
+    } else if fuller == Some(0) {
+        kv::delete_large(s, FULLER_BACKUP_KEY)?;
+    }
+    kv::put_large(s, LAST_BACKUP_KEY, new)
+}
+
+/// Refuses a restore onto a radio that keeps only a part of its link keys,
+/// until the operator accepts it.
+pub(super) fn check_key_room(net: &dyn NetworkAdmin, blob: &RestoreBlob, accepted: bool) -> Result<(), ApiError> {
+    if accepted {
+        return Ok(());
+    }
+    let room = net.restore_key_room(blob).map_err(restore_error)?;
+    let Some(r) = room.filter(|r| r.fit < r.keys) else { return Ok(()) };
+    let update = if r.update {
+        "Update the radio first (web page: Zigbee radio firmware): from NCP 0.1.14 on it keeps up to 256, on a CC2652P7 128. "
+    } else {
+        ""
+    };
+    Err(bad(format!(
+        "this radio keeps the link keys of only {} of the backup's {} devices. The others would keep working, but may have to be paired again when they lose the network. \
+         {update}Nothing was changed; set confirm_fewer_keys to go on without them",
+        r.fit, r.keys
+    )))
+}
+
+/// `devices_without_key` of a restore's or an import's answer: the devices
+/// whose link key the radio did not take, the first hundred named.
+pub(super) fn without_key(ieees: &[[u8; 8]], known: &[Known]) -> J {
+    let device = |i: &[u8; 8]| {
+        let name = known.iter().find(|k| k.ieee.to_le_bytes() == *i).and_then(|k| k.name.as_deref());
+        json!({"id": format!("zb:{}", be_hex(i)), "name": name})
+    };
+    let devices: Vec<J> = ieees.iter().take(100).map(device).collect();
+    json!({"count": ieees.len(), "devices": devices})
 }
 
 /// The API name of a [`hub_coord::restore_note`].
@@ -413,9 +468,10 @@ impl Admin {
                 flag(v, "confirm", false),
                 flag(v, "skip_backup", false),
                 flag(v, "confirm_ieee_write_once", false),
+                flag(v, "confirm_fewer_keys", false),
             );
-            let (Ok(allow_ieee_change), Ok(force), Ok(confirm), Ok(skip_backup), Ok(ieee_write_once)) = opts else {
-                return fail(bad("allow_ieee_change, force, confirm, skip_backup, confirm_ieee_write_once: true or false"));
+            let (Ok(allow_ieee_change), Ok(force), Ok(confirm), Ok(skip_backup), Ok(ieee_write_once), Ok(fewer_keys)) = opts else {
+                return fail(bad("allow_ieee_change, force, confirm, skip_backup, confirm_ieee_write_once, confirm_fewer_keys: true or false"));
             };
             self.staged = None;
             let list = |k: &str| b.pointer("/metadata/internal/zigbee_rs")?.get(k);
@@ -433,7 +489,7 @@ impl Admin {
             // entry, whatever an older backup's `is_child` says.
             let policy = ocb::DevicePolicy { routers: known_routers(&(ctx.known)()), defer: false };
             match ocb::to_restore(b, encoder, policy) {
-                Ok(restore) => self.staged = Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }),
+                Ok(restore) => self.staged = Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup, fewer_keys }),
                 Err(e) => return fail(bad(e)),
             }
         } else if let Some(devices) = field(v, "devices") {
@@ -464,7 +520,7 @@ impl Admin {
         if more {
             return vec![frame(id, Ok(json!({"staged_devices": staged})))];
         }
-        let Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup }) = self.staged.take() else {
+        let Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup, fewer_keys }) = self.staged.take() else {
             return fail(bad("no restore staged"));
         };
         let records = ctx.records.clone();
@@ -522,6 +578,7 @@ impl Admin {
             let blob = encoder.finish();
             // A refusal (e.g. an IEEE the NCP cannot take) changes nothing.
             let starts = net.restore_check_starts(&blob, opts).map_err(restore_error)?;
+            check_key_room(&*net, &blob, fewer_keys)?;
             let mut previous = None;
             // One snapshot decides the backup and what the erase expects:
             // the network the request was admitted on, still.
@@ -604,12 +661,13 @@ impl Admin {
             // unless it is the backup's network, and as bkp/last unless the
             // records were another network's), as network/reset answers it.
             let prev = previous_backup(previous.as_ref())?;
-            let mut w = Jw::result(id, 400 + 40 * report.notes.len() + prev.len())?;
+            let left = without_key(&report.without_key, &host.known).to_string();
+            let mut w = Jw::result(id, 430 + 40 * report.notes.len() + left.len() + prev.len())?;
             w.obj().key("pan_id").num(restore.pan_id).key("channel").num(restore.channel);
             w.key("coordinator_ieee").str(&be_hex(&restore.coordinator_ieee)).key("devices").num(restore.devices.len());
             w.key("nwk_fc_start").num(report.nwk_fc_start).key("aps_fc_start").num(report.aps_fc_start);
             w.key("link_keys_on_ncp").num(report.link_keys_on_ncp).key("link_keys_host_backed").num(report.link_keys_host_backed);
-            w.key("children").num(report.children).key("notes").arr();
+            w.key("devices_without_key").raw(&left).key("children").num(report.children).key("notes").arr();
             for (i, n) in &report.notes {
                 w.obj().key("index").num(i).key("note").str(note(*n)).end_obj();
             }
@@ -878,4 +936,61 @@ pub(crate) fn network_changed() -> ApiError {
         "the radio's network is not the one you confirmed (it came up, went down or changed, or the radio or the hub restarted): \
          nothing was changed; look at network/info again and decide anew",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NET: &str = "00112233aabbccdd";
+
+    fn file(net: &str, keyed: &[u8]) -> Vec<u8> {
+        let devices: Vec<String> = (1..=4u8)
+            .map(|d| {
+                let link = if keyed.contains(&d) { format!(",\"link_key\":{{\"key\":\"{}\",\"tx_counter\":1,\"rx_counter\":2}}", "42".repeat(16)) } else { String::new() };
+                format!("{{\"ieee_address\":\"{}\",\"nwk_address\":null,\"is_child\":false{link}}}", format!("00158d00000000{d:02x}"))
+            })
+            .collect();
+        ocb::pack(&format!("{{\"extended_pan_id\":\"{net}\",\"devices\":[{}]}}", devices.join(",")))
+    }
+
+    fn known(ids: &[u8]) -> Vec<Known> {
+        let device = |d: &u8| Known {
+            ieee: 0x0015_8D00_0000_0000 + u64::from(*d),
+            nwk: None,
+            id: String::new(),
+            name: None,
+            router: false,
+            end_device: false,
+            rx_on: None,
+            entities: 0,
+        };
+        ids.iter().map(device).collect()
+    }
+
+    /// The newest backup is always kept, and one older beside it as long as
+    /// that has keys the newest lacks of devices the hub knows.
+    #[test]
+    fn a_fuller_backup_stays_beside_the_last_one() {
+        let mut s = hub_store::Store::volatile();
+        let mut keep = |new: &[u8], ids: &[u8]| {
+            keep_last(&mut s, new, NET, &known(ids)).unwrap();
+            assert_eq!(kv::get_large(&s, LAST_BACKUP_KEY).as_deref(), Some(new));
+            kv::get_large(&s, FULLER_BACKUP_KEY)
+        };
+        let all = [1, 2, 3, 4];
+        let full = file(NET, &all);
+        assert_eq!(keep(&full, &all), None);
+        assert_eq!(keep(&file(NET, &[1, 2]), &all), Some(full.clone()));
+        // A device paired again; one the hub no longer knows.
+        assert_eq!(keep(&file(NET, &[1, 2, 3]), &all), Some(full.clone()));
+        // Poorer again: the one with the most keys stays, not the newer one.
+        assert_eq!(keep(&file(NET, &[1]), &all), Some(full.clone()));
+        assert_eq!(keep(&file(NET, &[1, 2, 3]), &[1, 2, 3]), None);
+        assert_eq!(keep(&file(NET, &[3]), &[1, 2, 3]), Some(file(NET, &[1, 2, 3])));
+        assert_eq!(keep(&full, &all), None);
+        // Another network's keys are no use here.
+        assert_eq!(keep(&file("ffeeddccbbaa0099", &all), &all), Some(full.clone()));
+        assert_eq!(keep(&file(NET, &[1]), &all), Some(full));
+    }
 }

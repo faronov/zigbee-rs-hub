@@ -47,9 +47,10 @@ pub mod worker;
 pub use admin::{
     BackupChild, BackupDevice, BackupItem, BackupLinkKey, BackupSink, Beacon, ChannelChange, Child,
     DiagCounter, Diagnostics, EnergyChannel, Expected, FormParams, FrameCounters, FwImage, FwPhase,
-    FwSlot, FwSource, FwTimings, Made, NcpFirmware, NcpLog, NcpStatus, Neighbor, NetworkAdmin,
-    RestoreBlob, RestoreEncoder, RestoreOptions, RestoreReport, RestoreStarts, Route, TablesRead,
-    is_network_changed, is_session_changed, network_changed, restore_note, session_changed,
+    FwSlot, FwSource, FwTimings, KeyRoom, Made, NcpFirmware, NcpLog, NcpStatus, Neighbor,
+    NetworkAdmin, RestoreBlob, RestoreEncoder, RestoreOptions, RestoreReport, RestoreStarts, Route,
+    TablesRead, is_network_changed, is_session_changed, network_changed, restore_note,
+    session_changed,
 };
 pub use aps::{
     ApsDst, ApsIndication, ApsRequest, GP_CLUSTER, GP_PROFILE, Heard, PRESS_MAX_AGE, TxOptions,

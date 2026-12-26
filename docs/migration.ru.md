@@ -45,7 +45,7 @@ EZSP и ZNP) с файлами Zigbee2MQTT и ZHA. На оборудовании
   из Z2M; для ZHA — реестр устройств Home Assistant).
 
 ## Из Zigbee2MQTT
-<!-- source: #from-zigbee2mqtt sha256:5b920c93eb1f -->
+<!-- source: #from-zigbee2mqtt sha256:e804c092f6ff -->
 
 1. Остановите Zigbee2MQTT (`docker stop zigbee2mqtt`, кнопка Stop у
    дополнения): при остановке он записывает `coordinator_backup.json` и
@@ -64,8 +64,8 @@ EZSP и ZNP) с файлами Zigbee2MQTT и ZHA. На оборудовании
      сохраняет бэкап заменяемой сети.
    - **hubctl**: `hubctl import z2m /path/to/data --url ws://HUB/api --token T`
      показывает предпросмотр; добавьте `--apply --force` (и `--confirm`,
-     `--confirm-ieee-write-once`, если этого требует предпросмотр), чтобы
-     импортировать. Без `--url` он записывает документ импорта
+     `--confirm-ieee-write-once`, `--confirm-fewer-keys`, если этого требует
+     предпросмотр), чтобы импортировать. Без `--url` он записывает документ импорта
      (`--out doc.json`).
 4. Устройства проверяются по мере того, как они выходят на связь
    ([Как это работает](#как-это-работает)).
@@ -133,8 +133,37 @@ network* в веб-интерфейсе) поднимает её как есть
 устройств из источника); `network/reset` вместо этого создаёт поверх неё
 новую сеть.
 
+## Перенос на другое радио
+<!-- source: #moving-to-another-radio sha256:c1bd2986ede9 -->
+
+- **Сделайте свежую резервную копию прямо перед переносом,** пока старое радио
+  ещё работает. В копии записаны счётчики кадров на момент её создания: чем она
+  старше, тем больше старых сообщений новое радио может принять ещё раз. Перед
+  тем как прошить своё радио другой прошивкой, хаб делает такую копию сам. Если
+  вы подключаете другое радио, он этого сделать не может: нажмите **Settings ›
+  Network › Download backup**.
+- **Не каждое радио хранит все ключи связи.** Устройство, чей ключ не
+  поместился, продолжает работать с ключом сети. Но если оно потеряет сеть, то
+  не сможет вернуться через trust center и не получит новый ключ: тогда его
+  придётся подключить заново.
+
+  | Радио | Ключи связи |
+  |---|---|
+  | zigbee-rs NCP 0.1.14 и новее | 256 устройств, на CC2652P7 — 128 |
+  | zigbee-rs NCP 0.1.13 и старше | 64 устройства |
+  | EmberZNet | размер его таблицы ключей (12 в образе SONOFF Dongle Max); ключам, полученным из хешированного корня, место не нужно |
+  | Z-Stack | размеры его таблиц ключей; для ключей, полученных из seed, есть отдельная, большая таблица |
+
+  Перед восстановлением хаб говорит, сколько ключей будет потеряно. Если он
+  просит сначала обновить радио, обновите его; иначе продолжите с
+  `confirm_fewer_keys` (веб-интерфейс спросит). После восстановления он
+  называет устройства без ключа.
+- Копия со всеми ключами остаётся на хабе рядом с более новыми
+  (`network/backup/last` с `fuller`; веб-интерфейс предлагает её по кнопке
+  *Last automatic backup*), пока эти ключи не появятся и в них.
+
 ## Что переносится
-<!-- source: #what-carries-over sha256:06517999944d -->
+<!-- source: #what-carries-over sha256:2f6a1c34d3de -->
 
 | | Z2M | ZHA | Примечания |
 |---|---|---|---|
@@ -163,8 +192,9 @@ network* в веб-интерфейсе) поднимает её как есть
   trust center, зашифрованные на уровне APS (обновление ключа,
   переподключение через trust center), требуют повторного подключения.
 - **ZRHP** (NCP zigbee-rs): ключи идут в поток восстановления (блоки связей
-  `DEVICE`): NCP кеширует их или хранит на стороне хоста
-  (`link_keys_on_ncp`, `link_keys_host_backed`). Хешированный корень EZSP
+  `DEVICE`) и в trust center NCP — столько, сколько он принимает
+  ([сколько](#перенос-на-другое-радио); `link_keys_on_ncp`; остальных у него
+  нет, `link_keys_host_backed`). Хешированный корень EZSP
   сохраняется; вывод ключей из него ждёт этапа H5 хостового протокола
   (ZRHP 9.6), поэтому устройства с хешированными ключами из источника
   EmberZNet до тех пор теряют защиту уровня APS с trust center.
@@ -324,7 +354,7 @@ NCP: они сохраняются. Если хаб без PSRAM отвечае�
 | `groups[]` | `id` (1–0xFFF7), `name`, `members` [{`ieee`, `ep`}]; членство координатора — это членство endpoint хаба |
 
 ## API
-<!-- source: #api sha256:85fed921347b -->
+<!-- source: #api sha256:0bb585190f92 -->
 
 `docs/device-support.md` 14.6. Оба запроса требуют API-токена на хабе и
 принимают документ запросами по несколько килобайт: первый несёт `document`
@@ -341,7 +371,7 @@ NCP: они сохраняются. Если хаб без PSRAM отвечае�
 | Тип | Параметры | Результат |
 |---|---|---|
 | `network/import/preview` | как выше; параметры как у `network/import` (они определяют `needs`) | на каждый запрос: `devices` (строки его записей: `ieee`, `id`, `name`, `manufacturer`, `model`, `status` `new`/`replace`/`keep`/`skip`, `reason` пропуска: `green_power`, `coordinator`, `no_nwk`, `duplicate`, `invalid`; `definition` {`source`, `id`} или null для generic, `entities`, `endpoints`, `interview` `imported`/`on_first_contact`), `staged_devices`; на первый: `network` {`ext_pan_id`, `pan_id`, `channel`, `coordinator_ieee`, `nwk_frame_counter`, `tclk_frame_counter`, `nwk_margin`, `aps_margin`, `devices`, `link_keys`, `hashed_tclk`, `stack`, `created`, `made_by`, `action` (`restore` или `same`: хаб её уже ведёт), `running` {`ext_pan_id`, `up`}, `coordinator` (`same`, `differs`, `unknown`: относительно текущего IEEE радио), `backend`, `needs` (`force`, `confirm`)}. На последний также: `summary` {`new`, `replace`, `keep`, `skip`}, `groups`, `not_imported` {`count`, `devices` (устройства хаба, которых нет в документе, не больше 100), `removed`}, `restore_check` (`ok`, `not_needed` или {`code`, `message`} отказа бэкенда, например «set confirm_ieee_write_once»). Ничего не меняется |
-| `network/import` | документ; `force` (радио ведёт другую сеть), `confirm` (EZSP: записи принадлежат другой сети), `confirm_ieee_write_once`, `allow_ieee_change` (по умолчанию true), `skip_backup`, `remove_missing` (забыть устройства хаба, которых нет в документе), `reconfigure` (`auto`, `always`, `never`) | строки, как у предпросмотра, на каждый запрос, кроме последнего; последний запускает задание и отвечает `network` {`action` `restored`/`same`, `pan_id`, `channel`, `ext_pan_id`, `coordinator_ieee`, `devices`, а после восстановления `nwk_fc_start`, `aps_fc_start`, `link_keys_on_ncp`, `link_keys_host_backed`, `children`, `notes` (как у `network/restore`)}, `coordinator_changed`, `reconfigure`, `devices` {`new`, `replace`, `keep`, `skip`}, `failed`, `removed`, `groups`, `stored` (реестр записан; `false` клиенты показывают как ошибку), `pending_verification`, `previous_network_backed_up`, `previous_backup` (сводка автоматического бэкапа заменённой сети без ключей и запрос, возвращающий сохранённый файл, как у `network/reset`) |
+| `network/import` | документ; `force` (радио ведёт другую сеть), `confirm` (EZSP: записи принадлежат другой сети), `confirm_ieee_write_once`, `confirm_fewer_keys` (радио не может сохранить все ключи связи), `allow_ieee_change` (по умолчанию true), `skip_backup`, `remove_missing` (забыть устройства хаба, которых нет в документе), `reconfigure` (`auto`, `always`, `never`) | строки, как у предпросмотра, на каждый запрос, кроме последнего; последний запускает задание и отвечает `network` {`action` `restored`/`same`, `pan_id`, `channel`, `ext_pan_id`, `coordinator_ieee`, `devices`, а после восстановления `nwk_fc_start`, `aps_fc_start`, `link_keys_on_ncp`, `link_keys_host_backed`, `devices_without_key`, `children`, `notes` (как у `network/restore`)}, `coordinator_changed`, `reconfigure`, `devices` {`new`, `replace`, `keep`, `skip`}, `failed`, `removed`, `groups`, `stored` (реестр записан; `false` клиенты показывают как ошибку), `pending_verification`, `previous_network_backed_up`, `previous_backup` (сводка автоматического бэкапа заменённой сети без ключей и запрос, возвращающий сохранённый файл, как у `network/reset`) |
 
 Ошибки: `unauthorized` (нет API-токена), `network_required`,
 `invalid_value` (не тот формат, плохая сетевая часть, «set force»),

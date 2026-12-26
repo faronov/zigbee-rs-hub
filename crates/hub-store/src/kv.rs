@@ -39,7 +39,7 @@ pub enum Scope {
 
 /// Network-scoped prefixes (a trailing `/`) and keys (`bkp/last/`: the
 /// parts of a large last backup, [`put_large`]).
-const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "gpb/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "removed"];
+const NETWORK: &[&str] = &["dev/", "st/", "grp/", "bnd/", "gpb/", "auto/", "ota/d/", "bkp/last", "bkp/last/", "bkp/fuller", "bkp/fuller/", "removed"];
 const BACKEND: &[&str] = &["cfg/tx_power", "zrhp/", "ezsp/", "znp/"];
 
 fn listed(key: &str, list: &[&str]) -> bool {

@@ -81,6 +81,7 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
         force: flag("--force"),
         confirm: flag("--confirm"),
         confirm_ieee_write_once: flag("--confirm-ieee-write-once"),
+        confirm_fewer_keys: flag("--confirm-fewer-keys"),
         keep_ieee: flag("--keep-ieee"),
         skip_backup: flag("--skip-backup"),
         remove_missing: flag("--remove-missing"),

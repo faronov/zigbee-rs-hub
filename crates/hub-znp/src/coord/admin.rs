@@ -15,7 +15,7 @@ use std::time::Duration;
 use hub_coord::install_code::PendingCode;
 use hub_coord::{
     BackupItem, BackupSink, ChannelChange, CoordError, CoordStatus, Diagnostics, EnergyChannel,
-    FormParams, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder, RestoreOptions,
+    FormParams, KeyRoom, NetworkAdmin, NetworkParams, RestoreBlob, RestoreEncoder, RestoreOptions,
     RestoreReport, RestoreStarts, TablesRead,
 };
 
@@ -49,6 +49,7 @@ pub(crate) enum Op {
         keys: bool,
     },
     RestoreCheck(Box<Plan>, RestoreOptions),
+    KeyRoom(Box<Plan>),
     /// With the network the restore must find ([`hub_coord::Expected`]).
     Restore(Box<Plan>, RestoreOptions, Option<hub_coord::Expected>),
     InstallCodeAdd {
@@ -77,6 +78,7 @@ pub(crate) enum Answer {
     /// A leave: the radio as it left it ([`hub_coord::Made`]).
     Left(Result<hub_coord::Made, CoordError>),
     Check(Result<RestoreStarts, CoordError>),
+    KeyRoom(Result<Option<KeyRoom>, CoordError>),
     Removed(Result<bool, CoordError>),
     Codes(Vec<PendingCode>),
 }
@@ -129,6 +131,7 @@ impl Job {
             Op::Form(_) => Answer::Form(Err(e)),
             Op::LeaveReset(_) => Answer::Left(Err(e)),
             Op::RestoreCheck(..) => Answer::Check(Err(e)),
+            Op::KeyRoom(_) => Answer::KeyRoom(Err(e)),
             Op::InstallCodeAdd { .. } => Answer::Unit(Err(e)),
             Op::InstallCodeRemove(_) => Answer::Removed(Err(e)),
             Op::InstallCodes => Answer::Codes(Vec::new()),
@@ -352,6 +355,14 @@ impl NetworkAdmin for ZnpAdmin {
         let plan = Plan::decode(&blob.0)?;
         match self.run(Op::RestoreCheck(Box::new(plan), o)) {
             Some(Answer::Check(r)) => r.map(Some),
+            _ => stopped(),
+        }
+    }
+
+    fn restore_key_room(&self, blob: &RestoreBlob) -> Result<Option<KeyRoom>, CoordError> {
+        let plan = Plan::decode(&blob.0)?;
+        match self.run(Op::KeyRoom(Box::new(plan))) {
+            Some(Answer::KeyRoom(r)) => r,
             _ => stopped(),
         }
     }

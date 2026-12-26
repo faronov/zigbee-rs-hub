@@ -264,6 +264,108 @@ fn restart_fails_in_doubt_requests_with_link_reset() {
     sim.stop();
 }
 
+/// A request to be sent again after a resync, when the NCP restarts before
+/// that session is ready: the new instance never gets it, as the old one may
+/// have done it.
+#[test]
+fn a_request_is_not_sent_again_to_a_restarted_ncp() {
+    let (hub, sim) = start(Store::volatile());
+    assert!(hub.wait_ready(T));
+    let count = |id: u16| sim.state().requests.iter().filter(|(i, _)| *i == id).count();
+    let sent = |id: u16, n: usize| {
+        let t = Instant::now();
+        while count(id) < n {
+            assert!(t.elapsed() < T);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    sim.with(|s| s.stall = Some(ids::SYS_ECHO));
+    let opts = CallOpts { session: Some(hub.client().generation()), resync: true, ..CallOpts::default() };
+    let ticket = hub.client().start(ids::SYS_ECHO, b"lost".to_vec(), opts).unwrap();
+    sent(ids::SYS_ECHO, 1);
+    let negotiated = count(ids::SYS_NEGOTIATE);
+    sim.with(|s| s.stall = Some(ids::SYS_NEGOTIATE));
+    hub.client().reopen();
+    sent(ids::SYS_NEGOTIATE, negotiated + 1);
+    sim.reboot();
+    sim.with(|s| s.stall = None);
+    assert_eq!(ticket.wait().unwrap_err(), Error::LinkReset);
+    assert_eq!(count(ids::SYS_ECHO), 1);
+    hub.shutdown();
+    sim.stop();
+}
+
+/// The backup of a network with two devices with a link key.
+fn keyed_stream(channel: u8) -> Vec<u8> {
+    let (hub, sim) = formed(channel);
+    sim.with(|s| {
+        s.table_devices = vec![([0xA1; 8], 0x1111, Some(0x80)), ([0xB2; 8], 0x2222, None)];
+        s.link_keys = vec![([0xA1; 8], [0x42; 16]), ([0xB2; 8], [0x43; 16])];
+    });
+    let stream = hub.backup_export(true).unwrap();
+    hub.shutdown();
+    sim.stop();
+    stream
+}
+
+/// The NCP commits, but its link resets before the answer goes out: the
+/// restore goes on in the next session of the same NCP, with the answer the
+/// NCP kept, or (up to 0.1.13) when the NCP shows all of the restore: the
+/// network that was not there before, both counters and every key.
+#[test]
+fn a_restore_survives_a_link_reset_during_its_commit() {
+    use crate::sim::RestoreFlaw::*;
+    let stream = keyed_stream(17);
+    for (cached, flaw, there_before) in [
+        (true, None, false),
+        (true, None, true),
+        (false, None, false),
+        (false, None, true),
+        (false, Some(Key), false),
+        (false, Some(NwkCounter), false),
+        (false, Some(ApsCounter), false),
+    ] {
+        let (hub, sim) = formed(20);
+        let restore = |session, revision| hub.backup_restore_in(&stream, crate::lifecycle::RestoreOptions::default(), session, revision);
+        // Both test networks are formed with the same random numbers.
+        sim.with(|s| s.ext_pan_id = [0x99; 8]);
+        if there_before {
+            restore(None, None).unwrap();
+        }
+        let (session, revision) = (hub.client().generation(), hub.network_revision());
+        sim.with(|s| (s.lose_commit_answer, s.restore_flaw) = (Some(cached), flaw));
+        let r = restore(Some(session), Some(revision));
+        let label = format!("cached {cached}, {flaw:?}, there before {there_before}");
+        assert_eq!(sim.state().retries_served, u32::from(cached), "{label}");
+        if cached || flaw.is_none() && !there_before {
+            let r = r.expect(&label);
+            assert_ne!(r.session, session);
+            assert_eq!(r.session, hub.client().generation());
+            assert_eq!((r.children, r.link_keys_on_ncp, r.link_keys_host_backed), (1, 2, 0), "{label}");
+            assert!(r.nwk_fc_start > 10_000 && r.aps_fc_start > 10_000);
+            assert_eq!((hub.status().ownership, hub.status().last_error), (Ownership::Owned, None));
+        } else {
+            assert_eq!(r.unwrap_err(), Error::LinkReset, "{label}");
+        }
+        hub.shutdown();
+        sim.stop();
+    }
+}
+
+/// The devices whose key the NCP does not take are named, before and after.
+#[test]
+fn a_restore_names_the_devices_without_a_key() {
+    let stream = keyed_stream(17);
+    for (limit, room, left) in [(None, (2, 2, true), vec![]), (Some(1), (2, 1, false), vec![[0xB2; 8]])] {
+        let (hub, sim) = formed_on(|sim| sim.with(|s| s.restore_link_keys = limit));
+        assert_eq!(hub.restore_key_room(&stream), Some(room));
+        let r = hub.backup_restore(&stream, crate::lifecycle::RestoreOptions::default()).unwrap();
+        assert_eq!((r.without_key.clone(), usize::from(r.link_keys_host_backed)), (left.clone(), left.len()));
+        hub.shutdown();
+        sim.stop();
+    }
+}
+
 #[test]
 fn aps_data_waits_for_the_confirm() {
     let (hub, sim) = start(Store::volatile());

@@ -340,7 +340,11 @@ pub fn to_restore(o: &J, encoder: Box<dyn RestoreEncoder>, policy: DevicePolicy)
 pub fn add_devices(r: &mut Restore, devices: &J) -> Result<(), String> {
     let list = devices.as_array().ok_or("devices: not a list")?;
     for d in list {
-        let dev_ieee: [u8; 8] = be_wire(text(d, "ieee_address")?, "ieee_address")?;
+        let address = text(d, "ieee_address")?;
+        let dev_ieee: [u8; 8] = be_wire(address, "ieee_address")?;
+        if r.devices.iter().any(|(i, _)| *i == dev_ieee) {
+            return Err(format!("the backup has device {address} twice"));
+        }
         let nwk = d.get("nwk_address").and_then(J::as_str).map(|a| be_wire::<2>(a, "nwk_address").map(u16::from_le_bytes)).transpose()?;
         let is_child = d.get("is_child").and_then(J::as_bool).unwrap_or(true);
         let link = match d.get("link_key").filter(|l| l.is_object()) {
@@ -817,8 +821,8 @@ fn parse_device(s: &str) -> Option<(PackedDevice, &str)> {
 /// as it is when that gains nothing.
 #[inline(never)]
 pub fn pack(file: &str) -> Vec<u8> {
-    let Some(i) = file.rfind(",\"devices\":[") else { return file.into() };
-    let (head, mut rest) = file.split_at(i + 12);
+    let Some(i) = file.rfind(DEVICES) else { return file.into() };
+    let (head, mut rest) = file.split_at(i + DEVICES.len());
     let mut w = W(Vec::with_capacity(file.len() / 4));
     w.u8(PACKED);
     w.bytes(head.as_bytes());
@@ -883,6 +887,28 @@ pub fn unpack(b: &[u8]) -> Option<String> {
     out += &r.utf8(rest);
     r.finish().ok().map(|()| out)
 }
+
+/// The devices (wire order) a stored backup ([`pack`]) of the network
+/// `ext_pan_id` (big-endian hex) has a link key of; none for another
+/// network's or a damaged one.
+pub fn keyed_devices(b: &[u8], ext_pan_id: &str) -> Vec<[u8; 8]> {
+    let mut out = Vec::new();
+    let network = format!("\"extended_pan_id\":\"{ext_pan_id}\"");
+    let Some(file) = unpack(b).filter(|f| f.contains(&network)) else { return out };
+    let mut rest = file.rfind(DEVICES).map_or("", |i| &file[i + DEVICES.len()..]);
+    while let Some((mut d, r)) = parse_device(rest) {
+        if d.link.is_some() {
+            // As written in the file: big-endian.
+            d.ieee.reverse();
+            out.push(d.ieee);
+        }
+        rest = r.trim_start_matches(',');
+    }
+    out
+}
+
+/// What a backup's device list starts with.
+const DEVICES: &str = ",\"devices\":[";
 
 /// RFC 3339 UTC time of a Unix timestamp (s); `None` before 2020 (the
 /// hub's clock is not set).
@@ -1351,6 +1377,16 @@ mod tests {
     /// also has as `tx_power` (a default of the hub's: an EmberZNet network
     /// it formed without a setting runs at 0 dBm). Other stacks' backups
     /// keep their configured power (bellows below, Z2M's ZRHP adapter here).
+    /// Restored twice, a device would take two places in the radio's tables.
+    #[test]
+    fn a_device_listed_twice_is_refused() {
+        let mut v: J = serde_json::from_str(Z2M).unwrap();
+        let device = hub_devices::json!({"ieee_address": "00158d0001a2b3c4", "nwk_address": "1234"});
+        v["devices"] = J::Array(vec![device.clone(), device]);
+        let e = import(&v).err().unwrap();
+        assert!(e.contains("00158d0001a2b3c4 twice"), "{e}");
+    }
+
     #[test]
     fn a_backup_of_the_hub_restores_only_the_operators_tx_power() {
         let network_tx_power = |items: &[BackupItem]| {

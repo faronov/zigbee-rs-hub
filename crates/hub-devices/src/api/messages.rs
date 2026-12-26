@@ -10,7 +10,7 @@ use crate::gp::bindings::{BindAction, BindTrigger, CreateBinding, ExecutorChoice
 use crate::hub::ApiError;
 
 /// API version (`major.minor`; minors only add fields and types).
-pub const API_VERSION: &str = "1.18";
+pub const API_VERSION: &str = "1.19";
 
 /// Topics of `subscribe`.
 pub const TOPICS: &[&str] = &[

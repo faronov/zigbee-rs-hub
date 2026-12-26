@@ -77,26 +77,10 @@ fn zdo(answered: &Mutex<Vec<ApsRequest>>, cluster: u16) -> bool {
 /// The same coordinator IEEE (the same radio, or an IEEE the new one
 /// took): preview, refusals, the import, verification by the first
 /// answer, and a second run that changes nothing.
-/// The rig of `kind`; the EZSP NCP with room for link keys.
-fn rig(kind: Kind) -> Rig {
-    match kind {
-        Kind::Zrhp => Rig::new(kind, true),
-        Kind::Ezsp => Rig::ezsp(
-            hub_ezsp::sim::SimConfig {
-                key_table_size: 4,
-                ..ezsp_sim(true, 0xDD)
-            },
-            Store::volatile(),
-        ),
-        #[cfg(feature = "znp")]
-        Kind::Znp => Rig::new(kind, true),
-    }
-}
-
 #[test]
 fn an_import_restores_the_network_and_the_devices_without_pairing() {
     for &kind in ALL {
-        let mut rig = rig(kind);
+        let mut rig = Rig::new(kind, true);
         let answered = Arc::new(Mutex::new(Vec::new()));
         rig.devices(vec![plug()], answered.clone());
         let (sid, rx) = session(&rig.app);
@@ -886,7 +870,7 @@ impl crate::RequestHook for Stall {
 /// again over the restored network finishes it.
 #[test]
 fn an_apply_that_timed_out_after_the_restore_resumes() {
-    let mut rig = rig(Kind::Zrhp);
+    let mut rig = Rig::new(Kind::Zrhp, true);
     let answered = Arc::new(Mutex::new(Vec::new()));
     rig.devices(vec![plug()], answered);
     let (sid, rx) = session(&rig.app);
@@ -1115,7 +1099,7 @@ fn ncp_child(rig: &Rig, ieee: u64) -> Option<u8> {
 fn a_router_marked_as_a_child_is_not_restored_as_one() {
     const SENSOR: u64 = 0x5A52_5300_0000_0002;
     for kind in BOTH {
-        let mut rig = rig(kind);
+        let mut rig = Rig::new(kind, true);
         rig.devices(vec![plug()], Arc::new(Mutex::new(Vec::new())));
         let (sid, rx) = session(&rig.app);
         wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
@@ -1174,7 +1158,7 @@ fn an_imported_old_ikea_remote_is_heard_through_its_bind_group() {
         "power_source": 3, "sw_build_id": "2.3.014",
         "endpoints": [{"id": 1, "profile": 260, "device_id": 0x0820, "in": [0, 1, 3, 4096], "out": [3, 4, 5, 6, 8, 25]}]});
     for kind in BOTH {
-        let mut rig = rig(kind);
+        let mut rig = Rig::new(kind, true);
         rig.devices(vec![plug(), remote.clone()], Arc::new(Mutex::new(Vec::new())));
         let (sid, rx) = session(&rig.app);
         let (esid, erx) = session(&rig.app);
@@ -1458,7 +1442,7 @@ fn ezsp_an_import_after_an_interrupted_one_restores_the_radio_again() {
     let doc = document(sim_ieee(Kind::Ezsp));
     let req = json!({"type": "network/import", "document": doc, "force": true, "confirm": true, "skip_backup": true});
     let whole = {
-        let rig = rig(Kind::Ezsp);
+        let rig = Rig::new(Kind::Ezsp, true);
         let (sid, rx) = session(&rig.app);
         let before = rig.radio_commands();
         ok(&call_long(&rig.app, sid, &rx, 1, req.clone()));
@@ -1473,7 +1457,7 @@ fn ezsp_an_import_after_an_interrupted_one_restores_the_radio_again() {
         .rev()
         .step_by((whole as usize / 16).max(1))
     {
-        let rig = rig(Kind::Ezsp);
+        let rig = Rig::new(Kind::Ezsp, true);
         let (sid, rx) = session(&rig.app);
         rig.cut_after(k);
         if call_long(&rig.app, sid, &rx, 2, req.clone())["success"] == true {
@@ -1507,4 +1491,55 @@ fn ezsp_an_import_after_an_interrupted_one_restores_the_radio_again() {
         break;
     }
     assert!(seen, "no cut left the radio on the imported network");
+}
+
+/// A radio that cannot keep a link key: the preview says so, the import (and
+/// a restore) wait for `confirm_fewer_keys`, and the answer names the device.
+/// The backup that has the key stays beside newer ones without it.
+#[test]
+fn a_radio_without_room_for_a_key_has_to_be_accepted() {
+    let room = |n| move |ncp: &hub_ncp::sim::SimNcp| ncp.with(|s| s.restore_link_keys = Some(n));
+    let mut rig = Rig::zrhp_prepared(Store::volatile(), true, room(0));
+    rig.devices(vec![plug()], Arc::default());
+    let ncp = rig.zsim.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let ask = |id, req: J| call(&rig.app, sid, &rx, id, req);
+    let doc = document(sim_ieee(Kind::Zrhp));
+    let refused = |message: &J| {
+        let m = message.as_str().unwrap_or("not refused");
+        assert!(m.contains("only 0 of the backup's 1 devices") && m.contains("set confirm_fewer_keys ") && !m.contains("0.1.14"), "{m}");
+    };
+    let p = ask(1, json!({"type": "network/import/preview", "document": doc}));
+    refused(&ok(&p)["restore_check"]["message"]);
+    let before = ncp.state().ext_pan_id;
+    refused(&ask(2, json!({"type": "network/import", "document": doc, "force": true, "confirm": true}))["error"]["message"]);
+    assert_eq!(ncp.state().ext_pan_id, before, "nothing was changed");
+
+    let import = json!({"type": "network/import", "document": doc, "force": true, "confirm": true, "confirm_fewer_keys": true});
+    let r = ask(3, import);
+    let left = &ok(&r)["network"]["devices_without_key"];
+    let id = &left["devices"][0]["id"];
+    assert_eq!((left["count"].as_u64(), id.as_str()), (Some(1), Some(format!("zb:{PLUG:016x}").as_str())));
+    wait("the imported network owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
+
+    let last = |id, fuller: bool| ok(&ask(id, json!({"type": "network/backup/last", "fuller": fuller})))["backup"].clone();
+    let backup = |id| ok(&ask(id, json!({"type": "network/backup"}))).clone();
+    // Paired again, on a radio that has room now.
+    ncp.with(|s| {
+        s.table_devices = vec![(PLUG.to_le_bytes(), PLUG_NWK, None)];
+        s.link_keys = vec![(PLUG.to_le_bytes(), [0x42; 16])];
+    });
+    let with_key = backup(4);
+    assert_eq!(last(5, true), J::Null);
+    refused(&ask(6, json!({"type": "network/restore", "backup": with_key, "force": true}))["error"]["message"]);
+    let r = ask(7, json!({"type": "network/restore", "backup": with_key, "force": true, "confirm_fewer_keys": true}));
+    let left = &ok(&r)["devices_without_key"];
+    assert_eq!((left["count"].as_u64(), left["devices"][0]["name"].as_str()), (Some(1), Some("Desk plug")));
+    wait("the restored network owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
+    let without = backup(8);
+    assert_eq!(last(9, false), without);
+    let key = |b: &J| b["devices"][0]["link_key"]["key"].clone();
+    assert_eq!((key(&without), key(&last(10, true))), (J::Null, key(&with_key)));
+    rig.finish();
 }

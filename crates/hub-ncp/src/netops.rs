@@ -26,7 +26,7 @@ use zigbee_zrhp::msg::network::{
 };
 use zigbee_zrhp::msg::security::SecGetFrameCountersRsp;
 use zigbee_zrhp::msg::system::{SysGetStatusRsp, caps};
-use zigbee_zrhp::records::{EndRecord, RawRecords, Record, StreamCrc, record_type, verify_stream};
+use zigbee_zrhp::records::{DeviceRecord, EndRecord, RawRecords, Record, StreamCrc, record_type, verify_stream};
 use zigbee_zrhp::types::Status;
 
 use super::{Hub, Ownership};
@@ -114,6 +114,47 @@ fn record_counters(stream: &[u8]) -> (u32, u32) {
     (nwk, aps)
 }
 
+/// `SYS_NEGOTIATE` capacity 23, ahead of the pinned `zigbee-zrhp`: the device
+/// link keys a restore takes. NCPs without it (0.1.13 and before) take 64.
+pub const MAX_RESTORE_LINK_KEYS: u8 = 23;
+const RESTORE_LINK_KEYS: usize = 64;
+/// The restore note "host-backed" (spec 9.4): the NCP did not take the key.
+const HOST_BACKED: u8 = 1;
+
+/// A device record with a link key.
+struct DeviceKey {
+    /// Its place in the stream.
+    index: u16,
+    ieee: [u8; 8],
+    key: [u8; 16],
+}
+
+/// The device records of a stream with a link key. One copy of the record
+/// reader: it is large.
+#[inline(never)]
+fn device_keys(stream: &[u8]) -> Vec<DeviceKey> {
+    let mut out = Vec::new();
+    for (i, item) in RawRecords::new(stream).enumerate() {
+        let Ok((record_type::DEVICE, tlv)) = item else { continue };
+        if let Ok(Record::Device(DeviceRecord { ieee, link: Some(l), .. })) = Reader::new(tlv).read::<Record>() {
+            out.push(DeviceKey { index: i as u16, ieee: ieee.0, key: l.key });
+        }
+    }
+    out
+}
+
+/// What a restore asks for, to be found again when its answer was lost
+/// ([`Hub::restored_unseen`]).
+struct Asked<'a> {
+    stream: &'a [u8],
+    network: &'a zigbee_zrhp::records::NetworkRecord,
+    key: &'a zigbee_zrhp::records::NetworkKeyRecord,
+    nwk_start: u32,
+    aps_start: u32,
+    /// The devices whose key the NCP did not take.
+    without_key: &'a [[u8; 8]],
+}
+
 /// Outcome of [`Hub::backup_restore`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RestoreReport {
@@ -129,6 +170,11 @@ pub struct RestoreReport {
     pub children: u16,
     /// `(record index, note)` of `BKP_RESTORE_PUT` (spec 9.4 notes).
     pub notes: Vec<(u16, u8)>,
+    /// Devices whose link key the NCP did not take.
+    pub without_key: Vec<[u8; 8]>,
+    /// The session generation the restore ended in: the one it began in, or
+    /// a later one with the same NCP instance ([`CallOpts::resync`]).
+    pub session: u32,
 }
 
 fn status_of(e: &Error) -> Option<Status> {
@@ -400,7 +446,9 @@ impl Hub {
     /// [`Self::backup_restore`] only in session generation `session`
     /// ([`Self::leave_reset_in`]): another link session since is refused
     /// before anything is sent or stored, and each call of the restore is
-    /// released to the link only in that session. The commit goes out only
+    /// released to the link only in that session; only the answer to the commit
+    /// may come in the next one with the same NCP instance, which can write
+    /// for longer than the link waits. The commit goes out only
     /// while the network revision is `revision` ([`CallOpts::network`]): the
     /// network the restore was decided on, still, when the driver takes
     /// it for the wire.
@@ -429,6 +477,9 @@ impl Hub {
         let (Some(network), Some(key)) = (network, key) else {
             return Err(Error::Other("the backup has no network or no network key".into()));
         };
+        // Only a network that was not there before shows that a restore whose
+        // answer is lost was done.
+        let other_before = self.get_network_info(bound).is_ok_and(|n| n.state == 0 || n.ext_pan_id != network.ext_pan_id);
         let flags = u8::from(opts.allow_ieee_change) | 0x02;
         // The NCP starts at the highest counter of the records plus the
         // margin: raised so that it reaches the minimum starts.
@@ -471,18 +522,38 @@ impl Hub {
                 let put: BkpRestorePutRsp = rsp.body()?;
                 report.notes.extend(put.notes.iter().map(|n| (n.index, n.note)));
             }
-            let opts = CallOpts { session, network: revision, ..CallOpts::timeout(Duration::from_secs(60)) };
+            for d in device_keys(stream) {
+                if report.notes.contains(&(d.index, HOST_BACKED)) {
+                    report.without_key.push(d.ieee);
+                }
+            }
+            let opts = CallOpts { session, network: revision, resync: true, ..CallOpts::timeout(Duration::from_secs(60)) };
             // The NCP drops its install keys with the network it replaces.
             self.install_codes_clear();
-            let rsp = c.call(&BkpRestoreCommit { txn: b.txn }, opts);
+            let rsp = c.call_raw(BkpRestoreCommit::ID, &driver::encode_body(&BkpRestoreCommit { txn: b.txn })?, opts);
             // The NCP reports the restored network with no EVT_NETWORK_STATE.
             c.raise_network_revision();
+            // Asked again after a resync: the transaction is over, but the
+            // NCPs up to 0.1.13 do not keep the answer to a commit.
+            let now = c.generation();
+            if rsp.as_ref().err().and_then(status_of) == Some(Status::NotFound) && session.is_some_and(|g| now != g) {
+                let asked = Asked {
+                    stream,
+                    network: &network,
+                    key: &key,
+                    nwk_start: nwk_max.saturating_add(begin.nwk_margin),
+                    aps_start: aps_max.saturating_add(begin.aps_margin),
+                    without_key: &report.without_key,
+                };
+                let done = if other_before { self.restored_unseen(&asked) } else { None };
+                return done.filter(|_| c.generation() == now).map(|commit| (commit, now)).ok_or(Error::LinkReset);
+            }
             let rsp = rsp?;
-            let commit: BkpRestoreCommitRsp = rsp.body()?;
-            Ok::<_, Error>(commit)
+            let commit: BkpRestoreCommitRsp = rsp.reply.body()?;
+            Ok::<_, Error>((commit, rsp.session))
         })();
-        let commit = match staged {
-            Ok(commit) => commit,
+        let (commit, answered) = match staged {
+            Ok(done) => done,
             Err(e) => {
                 if status_of(&e) != Some(Status::NotFound) {
                     let _ = c.call(&BkpRestoreAbort { txn: b.txn }, CallOpts::default());
@@ -490,6 +561,9 @@ impl Hub {
                 return Err(e);
             }
         };
+        let session = session.map(|_| answered);
+        let bound = CallOpts { session, ..CallOpts::default() };
+        report.session = answered;
         report.nwk_fc_start = commit.nwk_fc_start;
         report.aps_fc_start = commit.aps_fc_start;
         report.link_keys_on_ncp = commit.link_keys_on_ncp;
@@ -541,6 +615,53 @@ impl Hub {
             nwk.pan_id, nwk.channel, nwk.state, report.children, report.link_keys_on_ncp
         );
         Ok(report)
+    }
+
+    /// The answer to a restore's commit that was lost, from what the NCP
+    /// exports: its network with this key, both frame counters at least where
+    /// the restore starts them, and every link key it took. `None`: any of it
+    /// is missing or not readable.
+    fn restored_unseen(&self, asked: &Asked<'_>) -> Option<BkpRestoreCommitRsp> {
+        let export = self.backup_export(true).ok()?;
+        let (mut same, mut nwk_fc, mut aps_fc, mut children) = (false, None, None, 0);
+        for (_, tlv) in RawRecords::new(&export).flatten() {
+            match Reader::new(tlv).read::<Record>().ok()? {
+                Record::Network(n) => same = (n.pan_id, n.ext_pan_id, n.channel) == (asked.network.pan_id, asked.network.ext_pan_id, asked.network.channel),
+                Record::NetworkKey(k) if (k.key, k.seq) == (asked.key.key, asked.key.seq) => nwk_fc = Some(k.tx_counter),
+                Record::TcLinkKey(k) => aps_fc = Some(k.tx_counter),
+                Record::Device(d) => children += u16::from(d.child.is_some()),
+                _ => {}
+            }
+        }
+        let nwk_fc_start = nwk_fc.filter(|c| same && *c >= asked.nwk_start)?;
+        let aps_fc_start = aps_fc.filter(|c| *c >= asked.aps_start)?;
+        let there = device_keys(&export);
+        let mut link_keys_on_ncp = 0;
+        for d in device_keys(asked.stream) {
+            if asked.without_key.contains(&d.ieee) {
+                continue;
+            }
+            if !there.iter().any(|t| (t.ieee, t.key) == (d.ieee, d.key)) {
+                return None;
+            }
+            link_keys_on_ncp += 1;
+        }
+        info!("hub: the restore's answer was lost with the link; the NCP runs the restored network");
+        Some(BkpRestoreCommitRsp {
+            nwk_fc_start,
+            aps_fc_start,
+            link_keys_on_ncp,
+            link_keys_host_backed: asked.without_key.len() as u16,
+            children,
+        })
+    }
+
+    /// The device link keys of a restore's `stream`, how many of them the
+    /// NCP takes, and whether a newer NCP takes more.
+    pub fn restore_key_room(&self, stream: &[u8]) -> Option<(usize, usize, bool)> {
+        let limit = self.inner.client.session()?.negotiated.capacity(MAX_RESTORE_LINK_KEYS);
+        let keys = device_keys(stream).len();
+        Some((keys, keys.min(limit.map_or(RESTORE_LINK_KEYS, |l| l as usize)), limit.is_none()))
     }
 
     /// `NWK_LEAVE_RESET` (keeping the IEEE override and the host

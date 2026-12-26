@@ -505,7 +505,7 @@ fn znp_with_plug() -> hub_znp::sim::SimConfig {
 /// The EZSP simulator's network ([`hub_ezsp::sim::SimConfig`] defaults, or
 /// another EPID).
 fn ezsp_sim(formed: bool, epid: u8) -> hub_ezsp::sim::SimConfig {
-    let mut c = hub_ezsp::sim::SimConfig { ezsp_version: 13, network_formed: formed, ..Default::default() };
+    let mut c = hub_ezsp::sim::SimConfig { ezsp_version: 13, network_formed: formed, key_table_size: 4, ..Default::default() };
     c.network.extended_pan_id = [epid; 8];
     c
 }

@@ -3,7 +3,7 @@
 //! its `write_network_info` writes, in the same order.
 
 use hub_coord::{
-    BackupChild, BackupDevice, BackupItem, BackupLinkKey, RestoreOptions, RestoreReport,
+    BackupChild, BackupDevice, BackupItem, BackupLinkKey, KeyRoom, RestoreOptions, RestoreReport,
     restore_note,
 };
 
@@ -23,6 +23,55 @@ pub(crate) struct Restored {
 
 /// The ceiling below which a restored counter plus its margin must stay.
 const COUNTER_CEILING: u64 = 1 << 32;
+
+/// The sizes of the NCP's device tables ([`Worker::slots`]).
+struct Slots {
+    addresses: usize,
+    hashed: usize,
+    /// Keys no seed gives: one entry in the key data and in the link table.
+    unhashed: usize,
+    /// Bytes of the APS link key table.
+    links_len: usize,
+}
+
+/// Where a restored device and its link key go.
+enum Place {
+    /// No address slot: neither the device nor its key.
+    None,
+    /// The address only: it has no key, or there is no slot for it.
+    Address,
+    /// The key as a hashed one, with this seed shift.
+    Hashed(u8),
+    Unhashed,
+}
+
+/// The place of each device, in the order of `devices`.
+fn places<'a>(
+    devices: &'a [(u16, BackupDevice)],
+    seed: &'a [u8; 16],
+    slots: &'a Slots,
+) -> impl Iterator<Item = Place> + 'a {
+    let (mut hashed, mut unhashed) = (0, 0);
+    devices.iter().enumerate().map(move |(n, (_, d))| {
+        if n >= slots.addresses {
+            return Place::None;
+        }
+        let Some(l) = d.link else {
+            return Place::Address;
+        };
+        match security::find_shift(&d.ieee, &l.key, seed) {
+            Some(shift) if hashed < slots.hashed => {
+                hashed += 1;
+                Place::Hashed(shift)
+            }
+            None if unhashed < slots.unhashed => {
+                unhashed += 1;
+                Place::Unhashed
+            }
+            _ => Place::Address,
+        }
+    })
+}
 
 impl<T: Transport, C: Clock> Worker<T, C> {
     /// The devices' link keys: hashed TCLK entries under `seed`, unhashed
@@ -396,11 +445,6 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             seq: plan.key_seq,
             key: plan.network_key,
         };
-        let keys: Vec<([u8; 8], [u8; 16])> = plan
-            .devices
-            .iter()
-            .filter_map(|(_, d)| d.link.map(|l| (d.ieee, l.key)))
-            .collect();
         let seed = match plan.seed {
             Some(s) => s,
             None => {
@@ -408,7 +452,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 self.random16()?
             }
         };
-        let seed = security::best_seed(&keys, seed);
+        let seed = security::best_seed(&plan.keys(), seed);
         let mut items: Vec<(u16, Vec<u8>)> = vec![
             (nv::NIB, nib.0.clone()),
             (nv::APS_USE_EXT_PANID, plan.ext_pan_id.to_vec()),
@@ -471,6 +515,46 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         Ok(())
     }
 
+    /// The sizes of the tables a device's address and link key go into.
+    fn slots(&mut self) -> Result<Slots, HostError> {
+        let mut size = |table| {
+            self.host
+                .nv_scan_table(table, TABLE_MAX, |_, _| {})
+                .map(usize::from)
+        };
+        let (addresses, hashed) = (size(exnv::ADDRMGR)?, size(exnv::TCLK_TABLE)?);
+        let keys = size(exnv::APS_KEY_DATA_TABLE)?;
+        let links_len = self
+            .host
+            .osal_read(nv::APS_LINK_KEY_TABLE)?
+            .map_or(0, |t| t.len());
+        Ok(Slots {
+            addresses,
+            hashed,
+            unhashed: keys.min(links_len.saturating_sub(2) / ApsLinkKeyEntry::SIZE),
+            links_len,
+        })
+    }
+
+    /// The device link keys of `plan` and how many of them the NCP keeps.
+    /// `None` on a stick that has no tables yet (it never had a network).
+    pub(super) fn key_room(&mut self, plan: &Plan) -> Result<Option<KeyRoom>, HostError> {
+        let slots = self.slots()?;
+        if slots.addresses == 0 || slots.hashed == 0 || slots.links_len == 0 {
+            return Ok(None);
+        }
+        let seed = security::best_seed(&plan.keys(), plan.seed.unwrap_or_default());
+        let placed = places(&plan.devices, &seed, &slots);
+        let fit = placed
+            .filter(|p| matches!(p, Place::Hashed(_) | Place::Unhashed))
+            .count();
+        Ok(Some(KeyRoom {
+            keys: plan.keys().len(),
+            fit,
+            update: false,
+        }))
+    }
+
     /// The address manager, the hashed TCLK table, the unhashed keys
     /// (APS key data and link key tables), as zigpy-znp's `write_devices`.
     fn write_devices(
@@ -484,17 +568,22 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let mut hashed = Vec::new();
         let mut unhashed = Vec::new();
         let mut links = Vec::new();
-        let key_slots = usize::from(self.host.nv_scan_table(
-            exnv::APS_KEY_DATA_TABLE,
-            TABLE_MAX,
-            |_, _| {},
-        )?);
-        let tclk_slots = usize::from(self.host.nv_scan_table(
-            exnv::TCLK_TABLE,
-            TABLE_MAX,
-            |_, _| {},
-        )?);
-        for (index, d) in &plan.devices {
+        let slots = self.slots()?;
+        for ((index, d), place) in plan
+            .devices
+            .iter()
+            .zip(places(&plan.devices, &seed, &slots))
+        {
+            let unstored = matches!(place, Place::None);
+            if d.link.is_some() && matches!(place, Place::None | Place::Address) {
+                report.without_key.push(d.ieee);
+                report.notes.push((*index, restore_note::IGNORED));
+            } else if unstored {
+                report.notes.push((*index, restore_note::IGNORED));
+            }
+            if unstored {
+                continue;
+            }
             let mut user = addr_mgr_user::DEFAULT;
             if d.is_child {
                 user |= addr_mgr_user::ASSOC;
@@ -505,8 +594,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     .tx_counter
                     .saturating_add(o.aps_margin)
                     .max(o.min_starts.aps);
-                match security::find_shift(&d.ieee, &l.key, &seed) {
-                    Some(shift) if hashed.len() < tclk_slots => {
+                match place {
+                    Place::Hashed(shift) => {
                         user |= addr_mgr_user::SECURITY;
                         hashed.push(
                             TclkDevEntry {
@@ -521,7 +610,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         );
                         report.link_keys_on_ncp += 1;
                     }
-                    None if unhashed.len() < key_slots => {
+                    Place::Unhashed => {
                         user |= addr_mgr_user::SECURITY;
                         links.push(ApsLinkKeyEntry {
                             addr_index: at,
@@ -538,7 +627,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         );
                         report.link_keys_on_ncp += 1;
                     }
-                    _ => report.notes.push((*index, restore_note::IGNORED)),
+                    Place::Address | Place::None => {}
                 }
             }
             if d.is_child {
@@ -553,26 +642,19 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 .encode(),
             );
         }
-        let written = self.host.nv_write_table(
+        self.host.nv_write_table(
             exnv::ADDRMGR,
             &addr,
             &AddrMgrEntry::empty().encode(),
             TABLE_MAX,
         )?;
-        for (index, _) in plan.devices.iter().skip(written) {
-            report.notes.push((*index, restore_note::IGNORED));
-        }
-        let old = self
-            .host
-            .osal_read(nv::APS_LINK_KEY_TABLE)?
-            .unwrap_or_default();
-        let table = encode_link_key_table(&links, old.len());
-        if table.len() > old.len() && !links.is_empty() {
-            warn!("znp: the link key table holds fewer entries than the backup's unhashed keys");
-        }
-        if !old.is_empty() {
-            self.host
-                .osal_write(nv::APS_LINK_KEY_TABLE, &table[..old.len().max(2)], false)?;
+        if slots.links_len != 0 {
+            let table = encode_link_key_table(&links, slots.links_len);
+            self.host.osal_write(
+                nv::APS_LINK_KEY_TABLE,
+                &table[..slots.links_len.max(2)],
+                false,
+            )?;
         }
         self.host.nv_write_table(
             exnv::TCLK_TABLE,

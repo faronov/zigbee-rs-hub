@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use hub_coord::{
     BackendKind, Beacon, Capabilities, CoordError, CoordStatus, Diagnostics, EnergyChannel, Expected, FormParams, Kind, Made, NetState, NetworkAdmin,
-    NetworkOwnership, OwnershipModel, RegistryState, RestoreOptions, SessionState,
+    NetworkOwnership, OwnershipModel, RegistryState, RestoreBlob, RestoreOptions, SessionState,
 };
 use hub_devices::api::{ApiServer, SessionId};
 use hub_devices::gp::bindings::GpBindingRecord;
@@ -69,8 +69,8 @@ mod worker;
 pub(crate) use backup::known_routers;
 pub use ncp::{recommend, wifi_overlap};
 use backup::{
-    BackupReq, Replace, Staged, failed_with_backup, keep_or_last, keep_replaced, kept_backup, keys_may_leave, note_name,
-    previous_backup, replace, replaced_backup, restore_error, take_backup,
+    BackupReq, Replace, Staged, check_key_room, failed_with_backup, keep_or_last, keep_replaced, kept_backup, keys_may_leave, note_name,
+    previous_backup, replace, replaced_backup, restore_error, take_backup, without_key,
 };
 #[cfg(feature = "health-extras")]
 use ncp::current_channel;
@@ -149,6 +149,9 @@ pub const INTERNAL_SESSION: SessionId = 1 << 41;
 /// (`hub_store::kv::put_large`: the journal's reserve, twice its largest
 /// value, does not grow with the network).
 pub const LAST_BACKUP_KEY: &str = "bkp/last";
+/// An older backup of the same network with link keys of devices the hub has
+/// and [`LAST_BACKUP_KEY`] lacks: kept beside it until the last one has them.
+pub const FULLER_BACKUP_KEY: &str = "bkp/fuller";
 /// Host store keys of the automatic backups of the networks a
 /// `network/reset` or `network/restore` replaced: `bkp/replaced/<extended
 /// PAN ID, big-endian hex>` (OCB text), the last [`REPLACED_KEPT`]
@@ -541,7 +544,12 @@ impl Admin {
                 "unsupported",
                 "this firmware image has no remote radio (feature remote-radio): the hub runs on its own radio only",
             )),
-            "network/backup/last" => return vec![kept_backup(&**ctx.records, ctx.api, id, LAST_BACKUP_KEY)],
+            "network/backup/last" => {
+                return vec![match flag(v, "fuller", false) {
+                    Ok(f) => kept_backup(&**ctx.records, ctx.api, id, if f { FULLER_BACKUP_KEY } else { LAST_BACKUP_KEY }),
+                    Err(e) => frame(id, Err(e)),
+                }];
+            }
             "network/backup/replaced" => return vec![replaced_backup(&**ctx.records, ctx.api, id, v)],
             "network/topology" => match TopologyReq::from(v) {
                 Ok(q) if !q.refresh => {
