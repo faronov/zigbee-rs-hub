@@ -65,7 +65,7 @@ pub struct Batch {
     /// network's NCP-imported devices go ([`JobOut::Replacing`](crate::admin::JobOut::Replacing)).
     pub replaces: bool,
     /// The app's answer.
-    pub done: std::sync::mpsc::Sender<Applied>,
+    pub done: hub_coord::mpsc::Sender<Applied>,
 }
 
 /// What the app did with a [`Batch`].

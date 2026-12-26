@@ -21,7 +21,7 @@
 //! NCP events update the store (checkpoints, device registry, table epoch)
 //! and are forwarded to subscribers.
 
-use std::sync::mpsc::{self, Receiver};
+use hub_coord::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};

@@ -29,13 +29,14 @@ hub-vecmap = { workspace = true }
 # the maximum further with one (firmware/hub `log-warn`); two of the same
 # kind do not build.
 log = { version = "0.4", features = ["max_level_info"] }
+# The hub's channels (`mpsc`) and threads.
+hub-coord = { workspace = true }
 hub-app = { workspace = true, optional = true }
 # `safeboot`: the hub's side of the updater's handoff (`hub_update::handoff`),
 # its API errors, threads named on the RTOS; `catalog-fetch`: the `Fetch`
 # trait and the pinned TLS roots.
 hub-update = { workspace = true, optional = true }
 hub-devices = { workspace = true, optional = true }
-hub-coord = { workspace = true, optional = true }
 # The app slots (`ota`), shared with the updater; its HTTPS client for the
 # catalog's own download (`catalog-fetch`).
 zrh-espupdate = { workspace = true, optional = true }
@@ -55,7 +56,6 @@ app = [
     "dep:base64",
     "dep:embedded-svc",
     "dep:hub-app",
-    "dep:hub-coord",
     "dep:hub-devices",
     "dep:hub-update",
     "dep:hub-web",

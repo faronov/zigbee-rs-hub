@@ -30,9 +30,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use hub_coord::mpsc::{self, Receiver, Sender};
 use hub_devices::device::Millis;
 use hub_devices::hub::Hub;
 use hub_devices::transport::ZigbeeTransport;
@@ -353,7 +353,7 @@ fn pause(cancel: &AtomicBool) {
 /// The download thread of a run: one command at a time, until the app
 /// drops its end.
 fn work(f: &dyn Fetch, cmds: Receiver<Cmd>, out: Sender<Msg>, cancel: &AtomicBool, written: &AtomicU32) {
-    for cmd in cmds {
+    while let Ok(cmd) = cmds.recv() {
         let m = match cmd {
             Cmd::Get { what, urls, max, sha } => Msg::Got(what, get(f, &urls, max, sha, cancel)),
             Cmd::Stream { urls, size, mut sink, flash } => {

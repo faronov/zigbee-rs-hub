@@ -35,7 +35,7 @@
 
 use std::ffi::CString;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use base64::Engine;
@@ -337,7 +337,7 @@ fn reselect_running() {
 }
 
 /// The armed restart of [`hand_over`]: its thread waits for the go-ahead.
-struct RestartThread(mpsc::Sender<bool>);
+struct RestartThread(hub_coord::mpsc::Sender<bool>);
 
 impl handoff::Armed for RestartThread {
     fn go(self) {
@@ -351,7 +351,7 @@ impl handoff::Armed for RestartThread {
 /// A thread (its 8 KiB stack taken now) that restarts through `hub/reboot`
 /// `ms` after the go-ahead; it ends when cancelled.
 fn arm_restart(ms: u64) -> Result<RestartThread, String> {
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = hub_coord::mpsc::channel();
     spawn("fw-reboot", 8192, Box::new(move || {
         if rx.recv() == Ok(true) {
             std::thread::sleep(Duration::from_millis(ms));

@@ -586,7 +586,7 @@ impl Admin {
                 Ok(())
             } else {
                 super::import::wait_writable(&*records, "the Green Power bindings and groups of the backup were not restored; restore again").and_then(|()| {
-                    let (done, rx) = std::sync::mpsc::channel();
+                    let (done, rx) = hub_coord::mpsc::channel();
                     out(JobOut::Groups { groups, gp_bindings, done });
                     match rx.recv_timeout(super::import::APPLY_WAIT) {
                         Ok(true) => Ok(()),

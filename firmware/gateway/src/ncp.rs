@@ -407,7 +407,7 @@ const DETECT_STACK: usize = 16 * 1024;
 /// thread of its own, joined).
 pub fn boot_detect(board: &BoardProfile) -> Detection {
     let b = *board;
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let (tx, rx) = hub_coord::mpsc::sync_channel(1);
     let run = hub_coord::thread::spawn("ncp-detect", DETECT_STACK, move || {
         let _ = tx.send(detect_now(&b));
     });

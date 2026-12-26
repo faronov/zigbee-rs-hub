@@ -160,10 +160,10 @@ pub fn like_caller<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// `hub bench`: thread hand-over latency of std channels (round trips
+/// `hub bench`: thread hand-over latency of the hub's channels (round trips
 /// between two threads), plain and with the timeouts the ZRHP driver uses.
 pub fn bench() -> String {
-    use std::sync::mpsc::channel;
+    use hub_coord::mpsc::channel;
     use std::time::Instant;
     let mut s = String::new();
     for (label, timeout) in [
@@ -180,7 +180,7 @@ pub fn bench() -> String {
                         None => b_rx.recv().ok(),
                         Some(t) => match b_rx.recv_timeout(t) {
                             Ok(v) => Some(v),
-                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                            Err(hub_coord::mpsc::RecvTimeoutError::Timeout) => continue,
                             Err(_) => None,
                         },
                     };
