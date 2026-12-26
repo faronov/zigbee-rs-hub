@@ -540,19 +540,19 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// `None` on a stick that has no tables yet (it never had a network).
     pub(super) fn key_room(&mut self, plan: &Plan) -> Result<Option<KeyRoom>, HostError> {
         let slots = self.slots()?;
+        let mut room = KeyRoom {
+            keys: plan.keys().len(),
+            fit: None,
+            update: false,
+        };
         if slots.addresses == 0 || slots.hashed == 0 || slots.links_len == 0 {
-            return Ok(None);
+            return Ok(Some(room));
         }
         let seed = security::best_seed(&plan.keys(), plan.seed.unwrap_or_default());
         let placed = places(&plan.devices, &seed, &slots);
-        let fit = placed
-            .filter(|p| matches!(p, Place::Hashed(_) | Place::Unhashed))
-            .count();
-        Ok(Some(KeyRoom {
-            keys: plan.keys().len(),
-            fit,
-            update: false,
-        }))
+        let fit = placed.filter(|p| matches!(p, Place::Hashed(_) | Place::Unhashed));
+        room.fit = Some(fit.count());
+        Ok(Some(room))
     }
 
     /// The address manager, the hashed TCLK table, the unhashed keys

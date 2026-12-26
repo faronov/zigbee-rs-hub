@@ -2,7 +2,10 @@
 //! replaced ones, exported with keys only where allowed; restore, reset
 //! and form, which replace the NCP's network.
 
+use std::time::Instant;
+
 use hub_devices::gp::stored::check_bindings;
+use hub_devices::record;
 
 use super::*;
 
@@ -30,6 +33,9 @@ pub(super) struct BackupReq {
 /// A restore being staged: the network's records and the device batches
 /// received so far, with the first request's options.
 pub(super) struct Staged {
+    /// Whose it is, and its last request.
+    pub(super) sid: SessionId,
+    pub(super) at: Instant,
     restore: ocb::Restore,
     groups: Option<Vec<J>>,
     gp_bindings: Option<Vec<GpBindingRecord>>,
@@ -340,31 +346,57 @@ pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, 
 /// Keeps `new` as the last backup. The one before stays beside it
 /// ([`FULLER_BACKUP_KEY`]) while it has the link key of a device the hub
 /// knows and `new` lacks it (a restore onto a radio that took only a part of
-/// the keys): of two such the one with more.
+/// the keys): of two such the one with more. It goes only once `new` is
+/// stored; one that cannot be read now leaves both as they are.
 fn keep_last(s: &mut dyn kv::Kv, new: &[u8], ext_pan_id: &str, known: &[Known]) -> std::io::Result<()> {
     let have = ocb::keyed_devices(new, ext_pan_id);
-    let more = |old: &[u8]| {
-        let keyed = ocb::keyed_devices(old, ext_pan_id);
-        keyed.iter().filter(|i| !have.contains(i) && known.iter().any(|k| k.ieee.to_le_bytes() == **i)).count()
+    // Also a device whose record the hub had no memory for at start.
+    let recorded = |s: &dyn kv::Kv, i: &[u8; 8]| match s.read(&format!("{}zb:{}", crate::registry::DEV, be_hex(i))) {
+        Ok(r) => r.is_some_and(|b| record::departed(&b).is_none()),
+        Err(_) => true,
     };
-    let fuller = kv::get_large(s, FULLER_BACKUP_KEY).map(|b| more(&b));
-    let last = kv::get_large(s, LAST_BACKUP_KEY).filter(|b| more(b) > fuller.unwrap_or(0));
-    if let Some(last) = last {
+    let more = |s: &dyn kv::Kv, old: &[u8]| {
+        let keyed = ocb::keyed_devices(old, ext_pan_id);
+        keyed.iter().filter(|i| !have.contains(i) && (known.iter().any(|k| k.ieee.to_le_bytes() == **i) || recorded(s, i))).count()
+    };
+    let fuller = read_kept(s, FULLER_BACKUP_KEY)?.map(|b| more(s, &b));
+    if let Some(last) = read_kept(s, LAST_BACKUP_KEY)?.filter(|b| more(s, b) > fuller.unwrap_or(0)) {
         kv::put_large(s, FULLER_BACKUP_KEY, &last)?;
-    } else if fuller == Some(0) {
-        kv::delete_large(s, FULLER_BACKUP_KEY)?;
+        return kv::put_large(s, LAST_BACKUP_KEY, new);
     }
-    kv::put_large(s, LAST_BACKUP_KEY, new)
+    kv::put_large(s, LAST_BACKUP_KEY, new)?;
+    if fuller == Some(0)
+        && let Err(e) = kv::delete_large(s, FULLER_BACKUP_KEY)
+    {
+        warn!("admin: an older backup not deleted: {e}");
+    }
+    Ok(())
+}
+
+/// A kept backup; none too when it is damaged (reads so twice): it is lost.
+fn read_kept(s: &dyn kv::Kv, key: &str) -> std::io::Result<Option<Vec<u8>>> {
+    let damaged = |e: &std::io::Error| e.kind() == std::io::ErrorKind::InvalidData;
+    match kv::read_large(s, key) {
+        Err(e) if damaged(&e) => kv::read_large(s, key).or_else(|e| if damaged(&e) { Ok(None) } else { Err(e) }),
+        r => r,
+    }
 }
 
 /// Refuses a restore onto a radio that keeps only a part of its link keys,
-/// until the operator accepts it.
+/// or does not say how many, until the operator accepts it.
 pub(super) fn check_key_room(net: &dyn NetworkAdmin, blob: &RestoreBlob, accepted: bool) -> Result<(), ApiError> {
     if accepted {
         return Ok(());
     }
     let room = net.restore_key_room(blob).map_err(restore_error)?;
-    let Some(r) = room.filter(|r| r.fit < r.keys) else { return Ok(()) };
+    let Some(r) = room.filter(|r| r.keys > r.fit.unwrap_or(0)) else { return Ok(()) };
+    let Some(fit) = r.fit else {
+        return Err(bad(format!(
+            "the hub cannot find out how many link keys this radio keeps, and the backup has those of {} devices. Devices whose key does not fit would keep working, \
+             but may have to be paired again when they lose the network. Nothing was changed; set confirm_fewer_keys to go on",
+            r.keys
+        )));
+    };
     let update = if r.update {
         "Update the radio first (web page: Zigbee radio firmware): from NCP 0.1.14 on it keeps up to 256, on a CC2652P7 128. "
     } else {
@@ -373,19 +405,21 @@ pub(super) fn check_key_room(net: &dyn NetworkAdmin, blob: &RestoreBlob, accepte
     Err(bad(format!(
         "this radio keeps the link keys of only {} of the backup's {} devices. The others would keep working, but may have to be paired again when they lose the network. \
          {update}Nothing was changed; set confirm_fewer_keys to go on without them",
-        r.fit, r.keys
+        fit, r.keys
     )))
 }
 
 /// `devices_without_key` of a restore's or an import's answer: the devices
-/// whose link key the radio did not take, the first hundred named.
-pub(super) fn without_key(ieees: &[[u8; 8]], known: &[Known]) -> J {
-    let device = |i: &[u8; 8]| {
-        let name = known.iter().find(|k| k.ieee.to_le_bytes() == *i).and_then(|k| k.name.as_deref());
-        json!({"id": format!("zb:{}", be_hex(i)), "name": name})
-    };
-    let devices: Vec<J> = ieees.iter().take(100).map(device).collect();
-    json!({"count": ieees.len(), "devices": devices})
+/// whose link key the radio did not take, the first hundred named: as
+/// `imported` names them, else as the hub knows them.
+pub(super) fn without_key(w: &mut Jw, ieees: &[[u8; 8]], imported: &[([u8; 8], String)], known: &[Known]) {
+    w.key("devices_without_key").obj().key("count").num(ieees.len()).key("devices").arr();
+    for i in ieees.iter().take(100) {
+        let new = imported.iter().find(|(d, _)| d == i).map(|(_, n)| n.as_str());
+        let name = new.or_else(|| known.iter().find(|k| k.ieee.to_le_bytes() == *i)?.name.as_deref());
+        w.obj().key("id").str(&format!("zb:{}", be_hex(i))).opt_str("name", name).end_obj();
+    }
+    w.end_arr().end_obj();
 }
 
 /// The API name of a [`hub_coord::restore_note`].
@@ -461,6 +495,9 @@ impl Admin {
             Ok(m) => m,
             Err(e) => return fail(e),
         };
+        if let Some(e) = super::import::elsewhere(self.staged.as_ref().map(|s| s.sid), sid, "a restore") {
+            return fail(e);
+        }
         if let Some(b) = field(v, "backup") {
             let opts = (
                 flag(v, "allow_ieee_change", true),
@@ -489,7 +526,7 @@ impl Admin {
             // entry, whatever an older backup's `is_child` says.
             let policy = ocb::DevicePolicy { routers: known_routers(&(ctx.known)()), defer: false };
             match ocb::to_restore(b, encoder, policy) {
-                Ok(restore) => self.staged = Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup, fewer_keys }),
+                Ok(restore) => self.staged = Some(Staged { sid, at: Instant::now(), restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup, fewer_keys }),
                 Err(e) => return fail(bad(e)),
             }
         } else if let Some(devices) = field(v, "devices") {
@@ -512,7 +549,10 @@ impl Admin {
         } else {
             return fail(bad("backup (OCB object) or devices, groups or gp_bindings (batches after the backup)"));
         }
-        let staged = self.staged.as_ref().map_or(0, |s| s.restore.devices.len());
+        let staged = self.staged.as_mut().map_or(0, |s| {
+            s.at = Instant::now();
+            s.restore.devices.len()
+        });
         if staged > MAX_RESTORE_DEVICES {
             self.staged = None;
             return fail(bad(format!("more than {MAX_RESTORE_DEVICES} devices")));
@@ -520,7 +560,7 @@ impl Admin {
         if more {
             return vec![frame(id, Ok(json!({"staged_devices": staged})))];
         }
-        let Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup, fewer_keys }) = self.staged.take() else {
+        let Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup, fewer_keys, .. }) = self.staged.take() else {
             return fail(bad("no restore staged"));
         };
         let records = ctx.records.clone();
@@ -661,13 +701,14 @@ impl Admin {
             // unless it is the backup's network, and as bkp/last unless the
             // records were another network's), as network/reset answers it.
             let prev = previous_backup(previous.as_ref())?;
-            let left = without_key(&report.without_key, &host.known).to_string();
-            let mut w = Jw::result(id, 430 + 40 * report.notes.len() + left.len() + prev.len())?;
+            let left = 80 * report.without_key.len().min(100);
+            let mut w = Jw::result(id, 430 + 40 * report.notes.len() + left + prev.len())?;
             w.obj().key("pan_id").num(restore.pan_id).key("channel").num(restore.channel);
             w.key("coordinator_ieee").str(&be_hex(&restore.coordinator_ieee)).key("devices").num(restore.devices.len());
             w.key("nwk_fc_start").num(report.nwk_fc_start).key("aps_fc_start").num(report.aps_fc_start);
             w.key("link_keys_on_ncp").num(report.link_keys_on_ncp).key("link_keys_host_backed").num(report.link_keys_host_backed);
-            w.key("devices_without_key").raw(&left).key("children").num(report.children).key("notes").arr();
+            without_key(&mut w, &report.without_key, &[], &host.known);
+            w.key("children").num(report.children).key("notes").arr();
             for (i, n) in &report.notes {
                 w.obj().key("index").num(i).key("note").str(note(*n)).end_obj();
             }
@@ -992,5 +1033,110 @@ mod tests {
         // Another network's keys are no use here.
         assert_eq!(keep(&file("ffeeddccbbaa0099", &all), &all), Some(full.clone()));
         assert_eq!(keep(&file(NET, &[1]), &all), Some(full));
+    }
+
+    /// A radio that does not say how many keys it keeps is asked about too,
+    /// when there are any.
+    #[test]
+    fn an_unknown_room_for_link_keys_is_asked_about() {
+        struct Radio(usize);
+        impl NetworkAdmin for Radio {
+            fn restore_key_room(&self, _: &RestoreBlob) -> Result<Option<hub_coord::KeyRoom>, CoordError> {
+                Ok(Some(hub_coord::KeyRoom { keys: self.0, fit: None, update: false }))
+            }
+        }
+        let blob = RestoreBlob(Vec::new());
+        let e = check_key_room(&Radio(3), &blob, false).unwrap_err().message;
+        assert!(e.contains("cannot find out") && e.contains("those of 3 devices") && e.contains("set confirm_fewer_keys "), "{e}");
+        assert!(check_key_room(&Radio(3), &blob, true).is_ok() && check_key_room(&Radio(0), &blob, false).is_ok());
+    }
+
+    /// A store that cannot read or write the values under one prefix.
+    struct Faulty {
+        kv: hub_store::Store,
+        read: Option<(&'static str, std::io::ErrorKind)>,
+        write: &'static str,
+    }
+
+    impl kv::Kv for Faulty {
+        fn get(&self, key: &str) -> Option<Vec<u8>> {
+            self.read(key).ok().flatten()
+        }
+        fn read(&self, key: &str) -> std::io::Result<Option<Vec<u8>>> {
+            match self.read {
+                Some((k, e)) if key.starts_with(k) => Err(e.into()),
+                _ => self.kv.kv_read(key),
+            }
+        }
+        fn keys(&self, prefix: &str) -> Vec<String> {
+            self.kv.kv_keys(prefix)
+        }
+        fn put(&mut self, key: &str, value: &[u8]) -> std::io::Result<()> {
+            if !self.write.is_empty() && key.starts_with(self.write) {
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            self.kv.kv_put(key, value)
+        }
+        fn delete(&mut self, key: &str) -> std::io::Result<()> {
+            self.kv.kv_delete(key)
+        }
+    }
+
+    /// A store with the last backup of `last` and the fuller one of `fuller`.
+    fn faulty(last: &[u8], fuller: &[u8]) -> Faulty {
+        let mut s = Faulty { kv: hub_store::Store::volatile(), read: None, write: "" };
+        kv::put_large(&mut s, LAST_BACKUP_KEY, &file(NET, last)).unwrap();
+        kv::put_large(&mut s, FULLER_BACKUP_KEY, &file(NET, fuller)).unwrap();
+        s
+    }
+
+    fn kept(s: &Faulty) -> [Option<Vec<u8>>; 2] {
+        [LAST_BACKUP_KEY, FULLER_BACKUP_KEY].map(|k| kv::get_large(&s.kv, k))
+    }
+
+    /// The fuller backup goes only once the new one is stored.
+    #[test]
+    fn a_backup_that_cannot_be_stored_costs_no_older_one() {
+        let mut s = faulty(&[1], &[1, 2]);
+        s.write = LAST_BACKUP_KEY;
+        keep_last(&mut s, &file(NET, &[1, 2, 3]), NET, &known(&[1, 2, 3])).unwrap_err();
+        assert_eq!(kept(&s), [Some(file(NET, &[1])), Some(file(NET, &[1, 2]))]);
+        s.write = "";
+        keep_last(&mut s, &file(NET, &[1, 2, 3]), NET, &known(&[1, 2, 3])).unwrap();
+        assert_eq!(kept(&s), [Some(file(NET, &[1, 2, 3])), None]);
+    }
+
+    /// A kept backup that cannot be read now is not taken for none; one that
+    /// is damaged is lost and does not stop the next.
+    #[test]
+    fn a_kept_backup_that_cannot_be_read_stays() {
+        use std::io::ErrorKind::{InvalidData, Other};
+        for key in [LAST_BACKUP_KEY, FULLER_BACKUP_KEY] {
+            let mut s = faulty(&[1, 2, 3], &[1, 2, 3, 4]);
+            let before = kept(&s);
+            s.read = Some((key, Other));
+            keep_last(&mut s, &file(NET, &[1]), NET, &known(&[1, 2, 3, 4])).unwrap_err();
+            assert_eq!(kept(&s), before, "{key}");
+            s.read = Some((key, InvalidData));
+            keep_last(&mut s, &file(NET, &[1]), NET, &known(&[1, 2, 3, 4])).unwrap();
+            assert_eq!(kept(&s)[0], Some(file(NET, &[1])), "{key}");
+        }
+    }
+
+    /// A device with a record that is not loaded (no memory for it) is known;
+    /// one that left is not.
+    #[test]
+    fn devices_the_hub_did_not_load_count_as_known() {
+        let mut s = faulty(&[1, 2], &[1]);
+        let id = "dev/zb:00158d0000000002";
+        s.kv.kv_put(id, b"a record").unwrap();
+        keep_last(&mut s, &file(NET, &[1]), NET, &known(&[1])).unwrap();
+        assert_eq!(kept(&s), [Some(file(NET, &[1])), Some(file(NET, &[1, 2]))]);
+        // `encode_departed` of a number, a network and nothing kept.
+        let left = [&[record::MAGIC, record::FORMAT, 0x80, 0x80, 0x80, 0x04][..], &[0; 12]].concat();
+        assert!(record::departed(&left).is_some());
+        s.kv.kv_put(id, &left).unwrap();
+        keep_last(&mut s, &file(NET, &[1]), NET, &known(&[1])).unwrap();
+        assert_eq!(kept(&s), [Some(file(NET, &[1])), None]);
     }
 }

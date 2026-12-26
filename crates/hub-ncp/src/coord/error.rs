@@ -74,7 +74,9 @@ pub fn coord_error(e: Error) -> CoordError {
             None => CoordError::Other(e.to_string().into()),
         },
         Error::Timeout => CoordError::Timeout,
-        Error::LinkReset => CoordError::described(CoordError::DeliveryUnknown, e.to_string()),
+        Error::LinkReset | Error::RestoreUnknown(_) => {
+            CoordError::described(CoordError::DeliveryUnknown, e.to_string())
+        }
         Error::Closed => CoordError::described(CoordError::LinkDown, e.to_string()),
         Error::SessionChanged => hub_coord::session_changed(),
         Error::NetworkChanged => hub_coord::network_changed(),
@@ -187,6 +189,7 @@ mod tests {
             .collect();
         all.extend([
             Error::LinkReset,
+            Error::RestoreUnknown("timeout".into()),
             Error::Rejected(3),
             Error::Timeout,
             Error::Codec,

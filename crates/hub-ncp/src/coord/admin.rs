@@ -52,11 +52,9 @@ impl ZrhpAdmin {
             .hub
             .backup_restore_in(&blob.0, opts, session, network)
             .map_err(|e| match e {
-                Error::LinkReset => {
-                    let old = matches!(self.hub.restore_key_room(&[]), Some((_, _, true)));
-                    let hint = if old { " (this radio firmware needs long to write many link keys: update it first)" } else { "" };
-                    let text = format!("the link to the radio was reset during the restore, and the radio does not show that it finished: restore again{hint}");
-                    CoordError::described(CoordError::DeliveryUnknown, text)
+                Error::LinkReset | Error::RestoreUnknown(_) => {
+                    let hint = if self.hub.restore_key_room(&[]).2 { " (this radio firmware needs long to write many link keys: update it first)" } else { "" };
+                    CoordError::described(CoordError::DeliveryUnknown, format!("{e}: restore again{hint}"))
                 }
                 e => coord_error(e),
             })?;
@@ -505,8 +503,8 @@ impl NetworkAdmin for ZrhpAdmin {
     }
 
     fn restore_key_room(&self, blob: &RestoreBlob) -> Result<Option<KeyRoom>, CoordError> {
-        let room = self.hub.restore_key_room(&blob.0);
-        Ok(room.map(|(keys, fit, update)| KeyRoom { keys, fit, update }))
+        let (keys, fit, update) = self.hub.restore_key_room(&blob.0);
+        Ok(Some(KeyRoom { keys, fit, update }))
     }
 
     /// The NCP's network is read first and compared with `expect` (the

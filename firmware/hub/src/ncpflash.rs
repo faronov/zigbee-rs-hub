@@ -65,7 +65,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use hub_app::backend::select::{self, AfterSwitch, BeforeFlash};
+use hub_app::backend::select::{self, BeforeFlash};
 use hub_app::espncp::{self, Kind, Part, Staging};
 use hub_app::ncpfw::{self, JobCell, Method, Opts};
 use hub_app::selfupdate::{LOCK, NCP_UPDATE};
@@ -803,11 +803,11 @@ pub fn after_start() {
         save_state(&st);
     }
     if st["restore"] == "pending" {
-        spawn_restore();
+        spawn_restore(false);
     }
 }
 
-fn spawn_restore() -> bool {
+fn spawn_restore(fewer_keys: bool) -> bool {
     {
         let mut r = RESTORING.lock().unwrap();
         if *r {
@@ -816,8 +816,8 @@ fn spawn_restore() -> bool {
         *r = true;
         esp::H2_HOLD.set_restore(true);
     }
-    let spawned = crate::update::spawn("ncp-restore", 12 * 1024, Box::new(|| {
-        let r = restore_kept();
+    let spawned = crate::update::spawn("ncp-restore", 12 * 1024, Box::new(move || {
+        let r = select::restore_kept(crate::APP.get().cloned(), &state(), "H2", fewer_keys);
         let mut st = state();
         match &r {
             Ok(m) => {
@@ -840,36 +840,6 @@ fn spawn_restore() -> bool {
         *RESTORING.lock().unwrap() = false;
     }
     spawned.is_ok()
-}
-
-fn restore_kept() -> Result<String, String> {
-    let st = state();
-    let epid = st["backup_epid"].as_str().ok_or("no network was kept before the update")?.to_string();
-    let app = crate::APP.get().cloned().ok_or("the hub is not running")?;
-    if !app.wait(Duration::from_secs(120), |s| s.session_up) {
-        return Err("the NCP's session did not come up within 2 minutes".into());
-    }
-    // The records' decision comes with the first session.
-    std::thread::sleep(Duration::from_secs(3));
-    let mut l = Local::open(&app)?;
-    let info = l.call("network/info", json!({}), Duration::from_secs(10))?;
-    let mut kept = l.call("network/backup/replaced", json!({"ext_pan_id": epid}), Duration::from_secs(30))?;
-    let backup = kept["backup"].take();
-    match select::after_switch(&info, &backup) {
-        AfterSwitch::Done => Ok("the NCP runs the kept network already (the H2 kept it in zbnv)".into()),
-        AfterSwitch::Refuse(why) => Err(why),
-        AfterSwitch::Restore => {
-            warn!("ncp: restoring network {epid} onto the H2");
-            let r = l.call("network/restore", json!({"backup": backup, "confirm": true}), Duration::from_secs(240))?;
-            Ok(format!(
-                "network {epid} restored onto the H2: PAN 0x{:04X}, channel {}, {} devices, NWK frame counter from {}",
-                r["pan_id"].as_u64().unwrap_or(0),
-                r["channel"],
-                r["devices"],
-                r["nwk_fc_start"]
-            ))
-        }
-    }
 }
 
 // ---- status, requests ----
@@ -917,7 +887,7 @@ fn zrhp_json() -> J {
 }
 
 /// The kept network back onto the NCP (on a thread).
-fn restore_request() -> Result<(), ApiError> {
+fn restore_request(fewer_keys: bool) -> Result<(), ApiError> {
     let st = state();
     if st["backup_epid"].as_str().is_none() {
         return Err(api("not_found", "no network was kept before an NCP update"));
@@ -934,7 +904,7 @@ fn restore_request() -> Result<(), ApiError> {
             },
         ));
     }
-    if !spawn_restore() {
+    if !spawn_restore(fewer_keys) {
         return Err(api("busy", "a restore is running"));
     }
     Ok(())
@@ -996,7 +966,7 @@ impl hub_app::RequestHook for NcpHook {
             }
             "ncp/update/restore" => {
                 confirmed(req, "The network kept before the NCP update goes onto the NCP (only onto one without a network).")?;
-                restore_request().map(|()| json!({"state": "restoring"}))
+                restore_request(req["confirm_fewer_keys"] == true).map(|()| json!({"state": "restoring"}))
             }
             "ncp/update/reset" => {
                 confirmed(req, "The H2 is reset into its application and the hub restarts.")?;

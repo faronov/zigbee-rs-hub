@@ -146,9 +146,14 @@ records); `network/reset` forms a new network over it instead.
   The hub says before the restore how many keys would be lost. Update the
   radio first if it asks for it; otherwise go on with `confirm_fewer_keys` (the
   web UI asks). Afterwards it names the devices without a key.
-- The backup with all the keys stays on the hub beside the newer ones
-  (`network/backup/last` with `fuller`; the web UI offers it with *Last
-  automatic backup*), until these have the keys too.
+- The hub's own last backup with these keys stays on the hub beside the newer
+  ones (`network/backup/last` with `fuller`; the web UI offers it with *Last
+  automatic backup*), until these have the keys too. A backup file you restore
+  or import is not stored on the hub: keep it until all devices are back.
+- After an update of the radio's firmware the hub puts the network back by
+  itself, but not when link keys would be lost or when it cannot find out how
+  many the radio keeps. The radio's update page then says so, and *Restore
+  network* goes on after you confirm it.
 
 ## What carries over
 

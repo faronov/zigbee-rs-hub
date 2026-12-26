@@ -1501,6 +1501,7 @@ fn a_radio_without_room_for_a_key_has_to_be_accepted() {
     let room = |n| move |ncp: &hub_ncp::sim::SimNcp| ncp.with(|s| s.restore_link_keys = Some(n));
     let mut rig = Rig::zrhp_prepared(Store::volatile(), true, room(0));
     rig.devices(vec![plug()], Arc::default());
+    let name = plug_entry()["name"].clone();
     let ncp = rig.zsim.clone().unwrap();
     let (sid, rx) = session(&rig.app);
     wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
@@ -1521,6 +1522,7 @@ fn a_radio_without_room_for_a_key_has_to_be_accepted() {
     let left = &ok(&r)["network"]["devices_without_key"];
     let id = &left["devices"][0]["id"];
     assert_eq!((left["count"].as_u64(), id.as_str()), (Some(1), Some(format!("zb:{PLUG:016x}").as_str())));
+    assert_eq!(left["devices"][0]["name"], name, "a device the hub did not know before");
     wait("the imported network owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
 
     let last = |id, fuller: bool| ok(&ask(id, json!({"type": "network/backup/last", "fuller": fuller})))["backup"].clone();

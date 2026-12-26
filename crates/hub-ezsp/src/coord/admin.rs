@@ -392,13 +392,15 @@ impl NetworkAdmin for EzspAdmin {
             .iter()
             .filter(|(_, d)| d.link.is_some() && d.ieee != plan.ieee)
             .count();
+        // As the restore: no key goes into a table whose size is not known.
         let size = self
             .status()
             .and_then(|s| s.caps?.tables.link_keys)
-            .map(usize::from);
-        Ok(size.map(|size| KeyRoom {
+            .unwrap_or(0)
+            .min(255);
+        Ok(Some(KeyRoom {
             keys,
-            fit: keys.min(size),
+            fit: Some(keys.min(size.into())),
             update: false,
         }))
     }

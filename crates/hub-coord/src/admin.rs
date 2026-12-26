@@ -458,8 +458,8 @@ pub mod restore_note {
 pub struct KeyRoom {
     /// Devices of the restore with a link key.
     pub keys: usize,
-    /// How many of these keys the NCP keeps.
-    pub fit: usize,
+    /// How many of these keys the NCP keeps; `None`: it does not say.
+    pub fit: Option<usize>,
     /// A newer firmware of the NCP keeps more.
     pub update: bool,
 }
@@ -943,7 +943,7 @@ pub trait NetworkAdmin: Send + Sync {
     }
 
     /// Whether the NCP keeps every device link key of `blob`; changes
-    /// nothing. `None`: not known before the restore.
+    /// nothing. `None`: a backend without a restore.
     fn restore_key_room(&self, blob: &RestoreBlob) -> Result<Option<KeyRoom>, CoordError> {
         let _ = blob;
         Ok(None)

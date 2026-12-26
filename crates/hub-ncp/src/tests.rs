@@ -295,12 +295,14 @@ fn a_request_is_not_sent_again_to_a_restarted_ncp() {
     sim.stop();
 }
 
-/// The backup of a network with two devices with a link key.
+/// The backup of a network with two devices with a link key and
+/// EmberZNet's root.
 fn keyed_stream(channel: u8) -> Vec<u8> {
     let (hub, sim) = formed(channel);
     sim.with(|s| {
         s.table_devices = vec![([0xA1; 8], 0x1111, Some(0x80)), ([0xB2; 8], 0x2222, None)];
         s.link_keys = vec![([0xA1; 8], [0x42; 16]), ([0xB2; 8], [0x43; 16])];
+        s.hashed_root = Some([0x44; 16]);
     });
     let stream = hub.backup_export(true).unwrap();
     hub.shutdown();
@@ -311,7 +313,7 @@ fn keyed_stream(channel: u8) -> Vec<u8> {
 /// The NCP commits, but its link resets before the answer goes out: the
 /// restore goes on in the next session of the same NCP, with the answer the
 /// NCP kept, or (up to 0.1.13) when the NCP shows all of the restore: the
-/// network that was not there before, both counters and every key.
+/// network that was not there before, both counters, every key and the root.
 #[test]
 fn a_restore_survives_a_link_reset_during_its_commit() {
     use crate::sim::RestoreFlaw::*;
@@ -324,6 +326,7 @@ fn a_restore_survives_a_link_reset_during_its_commit() {
         (false, Some(Key), false),
         (false, Some(NwkCounter), false),
         (false, Some(ApsCounter), false),
+        (false, Some(Root), false),
     ] {
         let (hub, sim) = formed(20);
         let restore = |session, revision| hub.backup_restore_in(&stream, crate::lifecycle::RestoreOptions::default(), session, revision);
@@ -345,8 +348,25 @@ fn a_restore_survives_a_link_reset_during_its_commit() {
             assert!(r.nwk_fc_start > 10_000 && r.aps_fc_start > 10_000);
             assert_eq!((hub.status().ownership, hub.status().last_error), (Ownership::Owned, None));
         } else {
-            assert_eq!(r.unwrap_err(), Error::LinkReset, "{label}");
+            assert!(matches!(r, Err(Error::RestoreUnknown(_))), "{label}: {r:?}");
         }
+        hub.shutdown();
+        sim.stop();
+    }
+}
+
+/// Once the commit was sent, an error is no ordinary failure, neither the
+/// NCP's answer to it nor one after it: the NCP may have done it.
+#[test]
+fn an_error_after_a_sent_commit_leaves_the_restore_unknown() {
+    let stream = keyed_stream(17);
+    for id in [ids::BKP_RESTORE_COMMIT, ids::NWK_GET_INFO] {
+        let (hub, sim) = formed(20);
+        sim.with(|s| s.refusals = vec![(id, Status::Busy)]);
+        let r = hub.backup_restore(&stream, crate::lifecycle::RestoreOptions::default());
+        assert!(matches!(&r, Err(Error::RestoreUnknown(why)) if why.contains("Busy")), "{id:04X}: {r:?}");
+        let e = crate::coord::coord_error(r.unwrap_err());
+        assert_eq!(e.meaning(), &hub_coord::CoordError::DeliveryUnknown);
         hub.shutdown();
         sim.stop();
     }
@@ -356,9 +376,9 @@ fn a_restore_survives_a_link_reset_during_its_commit() {
 #[test]
 fn a_restore_names_the_devices_without_a_key() {
     let stream = keyed_stream(17);
-    for (limit, room, left) in [(None, (2, 2, true), vec![]), (Some(1), (2, 1, false), vec![[0xB2; 8]])] {
+    for (limit, room, left) in [(None, (2, Some(2), true), vec![]), (Some(1), (2, Some(1), false), vec![[0xB2; 8]])] {
         let (hub, sim) = formed_on(|sim| sim.with(|s| s.restore_link_keys = limit));
-        assert_eq!(hub.restore_key_room(&stream), Some(room));
+        assert_eq!(hub.restore_key_room(&stream), room);
         let r = hub.backup_restore(&stream, crate::lifecycle::RestoreOptions::default()).unwrap();
         assert_eq!((r.without_key.clone(), usize::from(r.link_keys_host_backed)), (left.clone(), left.len()));
         hub.shutdown();

@@ -938,7 +938,7 @@ the MG24 runs EmberZNet again.
 | `ncp/update/end` | | the image (as `image` above) and a `note` |
 | `ncp/update/abort` | | |
 | `ncp/update/start` | `confirm` (true), `foreign` (any image but a ZRHP NCP application), `force` (no backup required), `restore` (default true; a maintenance image never restores) | `state: started`; follow `ncp/update/status` |
-| `ncp/update/restore` | `confirm` (true) | `state: restoring`: the kept network onto the NCP now (as after a switch); only when `restore_offered` (the restore failed, was not asked, or the flash did not finish; `invalid_state` while it is pending or held for an application image) |
+| `ncp/update/restore` | `confirm` (true), `confirm_fewer_keys` (API 1.19: although the radio cannot keep every link key) | `state: restoring`: the kept network onto the NCP now (as after a switch); only when `restore_offered` (the restore failed, was not asked, or the flash did not finish; `invalid_state` while it is pending or held for an application image) |
 | `ncp/update/reset` | `confirm` (true) | the MG24 reset into its application, the hub restarts |
 | `ncp/backend/set` | `backend`: `auto`, `ezsp`, `zrhp` | from the next boot |
 

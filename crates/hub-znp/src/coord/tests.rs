@@ -1469,7 +1469,7 @@ fn a_key_needs_a_slot_in_every_table() {
         let mut enc = r.admin.restore_encoder().unwrap();
         items.iter().for_each(|i| enc.push(i).unwrap());
         let room = r.admin.restore_key_room(&enc.finish()).unwrap().unwrap();
-        assert_eq!((room.keys, room.fit, room.update), (3, fit, false));
+        assert_eq!((room.keys, room.fit, room.update), (3, Some(fit), false));
         let report = restore(&r, &items).unwrap();
         let left: Vec<[u8; 8]> = (fit as u8 + 1..=3).map(|i| [i; 8]).collect();
         assert_eq!(

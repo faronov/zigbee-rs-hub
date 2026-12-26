@@ -7561,6 +7561,10 @@
      },
      "confirm": {
       "type": "boolean"
+     },
+     "confirm_fewer_keys": {
+      "type": "boolean",
+      "description": "API 1.19: as in `network/restore`"
      }
     },
     "required": [

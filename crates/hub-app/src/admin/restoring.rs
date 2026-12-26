@@ -135,7 +135,7 @@ pub(crate) fn finish(
     });
     if !runs {
         return Err(ApiError::new(
-            "failed",
+            "in_doubt",
             "the restore ended, but the radio does not run the restored network: the restore stays pending; restore again",
         ));
     }

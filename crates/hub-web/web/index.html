@@ -861,7 +861,7 @@ async function upload(b,q){
  let r=await call("network/restore",{backup:b,...q,more:m.length>0});while(m.length)r=await call("network/restore",{...m.shift(),more:m.length>0});return r}
 $("#rsf").onchange=async e=>{
  const f=e.target.files[0];e.target.value="";if(!f)return;const t=await f.text();let b;try{b=JSON.parse(t)}catch{return toast("Not a JSON file")}
- if(!confirm("Restore network PAN "+b.pan_id+", channel "+b.channel+" with "+(b.devices||[]).length+" devices onto this hub's radio? Never run the old coordinator at the same time."+(c=>c?" Backup of "+new Date(c).toLocaleString()+": if the network ran since, make a new one on the old radio first.":"")(((b.metadata||{}).internal||{}).creation_time)+gpNot(b)))return;
+ if(!confirm("Restore network PAN "+b.pan_id+", channel "+b.channel+" with "+(b.devices||[]).length+" devices onto this hub's radio? Never run the old coordinator at the same time."+(c=>c?" Backup of "+new Date(c).toLocaleString()+": if the network ran since, make a new one on the old radio first.":"")((i=>i.creation_time||i.date)((b.metadata||{}).internal||{}))+gpNot(b)))return;
  $("#bks").textContent="restoring…";
  try{const u=q=>upload(b,q).catch(err=>{const m=err.message,k=["force","confirm","confirm_ieee_write_once","confirm_fewer_keys"].find(k=>!q[k]&&m.includes("set "+k+" "));if(k&&confirm(m+"\n\nGo on?"))return u({...q,[k]:!0});throw err});let r=await u({});
   if(r){kept(r.previous_backup);$("#bks").textContent="Restored PAN "+hex(r.pan_id,4)+" on channel "+r.channel+": "+r.devices+" devices, "+r.children+" children, "+r.link_keys_on_ncp+" link keys"+noKey(r.devices_without_key)}}
@@ -1014,7 +1014,7 @@ gnUp(u,void 0,void 0,void 0,o.id).then(()=>act("ncp/update/start",{confirm:true,
 $("#gnn").onclick=e=>{const o=gnPick(gnc.online)[0],p=$("#gnp"),f=o.url.split("/").pop();if(confirm("Download "+o.label+" ("+f+") from "+new URL(o.url).host+" and write it onto the "+gnChip()+"?"+(o.fits==null?" It needs "+o.needs+": another bootloader refuses it.":"")+" The network is backed up first; the hub restarts on the new firmware. Keep this page open."))
  busy(e.target,(p.textContent="downloading",fetch(o.url)).then(r=>{if(!r.ok)throw Error(f+": HTTP "+r.status);return r.arrayBuffer()}).then(b=>{const u=new Uint8Array(b);if(u.length!=o.size)throw Error(f+": "+u.length+" B, pinned "+o.size);return gnOn(u,o)})
   .then(r=>{r&&toast(r.note);loadNcp()})).catch(x=>{p.textContent="";toast(x.message)})};
-$("#gnr").onclick=e=>{if(confirm("Put the network kept before the update onto the NCP?"))busy(e.target,act("ncp/update/restore",{confirm:true}).then(()=>setTimeout(loadNcp,3000))).catch(()=>{})};
+$("#gnr").onclick=e=>{const m=(gnc.update||{}).restore_message||"",k=m.includes("set confirm_fewer_keys ");if(confirm((k?m+"\n\n":"")+"Put the network kept before the update onto the NCP?"))busy(e.target,act("ncp/update/restore",{confirm:true,...k&&{confirm_fewer_keys:!0}}).then(()=>setTimeout(loadNcp,3000))).catch(()=>{})};
 // m: the updater's own install (firmware/updater/*, docs/safeboot.md): two passes (verify, write) under begin's id.
 async function gfUp(u,sha256,release,m){const p=$("#gfp"),q=m||"firmware/",{install}=await call(q+"begin",Object.assign(gfB(u.length),{sha256,release}));let r;
  do for(let at=0;at<u.length;at+=4096){await call(q+"chunk",{install,offset:at,data:b64(u.subarray(at,at+4096))});p.textContent=Math.round(Math.min(at+4096,u.length)*100/u.length)+" %"}while((r=await call(q+"end",{install})).pass);

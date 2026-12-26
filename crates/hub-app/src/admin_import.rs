@@ -32,6 +32,7 @@ use super::{
     Admin, Ctx, JobOut, Reply, bad, be_hex, check_key_room, failed_with_backup, field, flag, frame, keep_or_last,
     keys_may_leave, ncp_error, previous_backup, replace, restore_error, take_backup, without_key,
 };
+use crate::jw::Jw;
 use crate::migrate::{self, Counts, Entry, NetworkFacts, Reconfigure};
 use crate::ocb;
 
@@ -225,6 +226,13 @@ pub(super) struct Stage {
     counts: Counts,
     opts: Opts,
     at: Instant,
+}
+
+/// Another session's staging (`owner`) stays: refused to `sid`.
+pub(super) fn elsewhere(owner: Option<SessionId>, sid: SessionId, what: &str) -> Option<ApiError> {
+    owner.filter(|o| *o != sid)?;
+    let text = format!("another session is staging {what} (it ends with its last request, when that session closes, or after 10 minutes)");
+    Some(ApiError::new("busy", text))
 }
 
 /// Clears [`Admin::import_hold`] when the apply ends, however it ends.
@@ -507,7 +515,8 @@ impl Admin {
         p.data_heap_free().or_else(|| p.heap().map(|h| h.0))
     }
 
-    /// Once a second: a staging idle for [`STAGE_TTL`] is dropped.
+    /// Once a second: a staging (an import's, a restore's) idle for
+    /// [`STAGE_TTL`] is dropped.
     pub fn import_tick(&mut self) {
         if self
             .import_stage
@@ -517,12 +526,19 @@ impl Admin {
             info!("admin: an import staging expired");
             self.import_stage = None;
         }
+        if self.staged.as_ref().is_some_and(|s| s.at.elapsed() >= STAGE_TTL) {
+            info!("admin: a restore staging expired");
+            self.staged = None;
+        }
     }
 
     /// The session `sid` closed: its staging is dropped.
     pub fn session_closed(&mut self, sid: SessionId) {
         if self.import_stage.as_ref().is_some_and(|s| s.sid == sid) {
             self.import_stage = None;
+        }
+        if self.staged.as_ref().is_some_and(|s| s.sid == sid) {
+            self.staged = None;
         }
     }
 
@@ -547,11 +563,8 @@ impl Admin {
             Err(e) => return fail(e),
         };
         // One staging at a time: another session's stays.
-        if self.import_stage.as_ref().is_some_and(|s| s.sid != sid) {
-            return fail(ApiError::new(
-                "busy",
-                "another session is staging an import (it ends with its last request, when that session closes, or after 10 minutes)",
-            ));
+        if let Some(e) = elsewhere(self.import_stage.as_ref().map(|s| s.sid), sid, "an import") {
+            return fail(e);
         }
         let mut first = v.get_mut("document").map(J::take).filter(|d| !d.is_null());
         if let Some(doc) = &mut first {
@@ -970,6 +983,10 @@ impl Admin {
             let kept = report.as_ref().is_some_and(|r| r.notes.iter().any(|(_, n)| *n == restore_note::IEEE_KEPT));
             let changed = kept || ieee_now != Some(coordinator_ieee);
             let mode = o.reconfigure.mode(changed);
+            // Named as in the document: the hub may not know them before.
+            let left = report.as_ref().map_or(&[][..], |r| &r.without_key);
+            let named = |i: &[u8; 8]| Some((*i, devices.iter().find(|d| d.ieee.to_le_bytes() == *i)?.name.clone()?));
+            let named: Vec<_> = left.iter().take(100).filter_map(named).collect();
             let (tx, rx) = hub_coord::mpsc::channel();
             out(JobOut::Import(Box::new(migrate::Batch { devices, groups, mode, remove_missing: o.remove_missing, replaces: !same, done: tx })));
             let Ok(applied) = rx.recv_timeout(APPLY_WAIT) else {
@@ -1012,17 +1029,26 @@ impl Admin {
                 n["aps_fc_start"] = r.aps_fc_start.into();
                 n["link_keys_on_ncp"] = r.link_keys_on_ncp.into();
                 n["link_keys_host_backed"] = r.link_keys_host_backed.into();
-                n["devices_without_key"] = without_key(&r.without_key, &host.known);
                 n["children"] = r.children.into();
                 n["notes"] = r.notes.iter().map(|(i, n)| json!({"index": i, "note": super::note_name(*n)})).collect();
             }
             info!("admin: import done: {}", result["devices"]);
-            let body = result.to_string();
             drop(previous);
-            Ok(Reply::Frame(format!(
-                "{{\"id\":{id},\"type\":\"result\",\"success\":true,\"result\":{},\"previous_backup\":{prev}}}}}",
-                &body[..body.len() - 1]
-            )))
+            let network = result["network"].take().to_string();
+            let mut w = Jw::result(id, 700 + network.len() + prev.len() + 80 * named.len())?;
+            w.obj().key("network");
+            if report.is_some() {
+                w.obj().raw(&network[1..network.len() - 1]);
+                without_key(&mut w, left, &named, &host.known);
+                w.end_obj();
+            } else {
+                w.raw(&network);
+            }
+            for (k, v) in result.as_object().into_iter().flatten().filter(|(k, _)| *k != "network") {
+                w.key(k).raw(&v.to_string());
+            }
+            w.key("previous_backup").raw(&prev).end_obj();
+            Ok(Reply::Frame(w.finish()?))
         });
         // Frames now: the job did not start (busy, low memory); the hold
         // was this call's.

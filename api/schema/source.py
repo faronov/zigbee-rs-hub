@@ -1077,7 +1077,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
     ),
     "ncp/update/online": R("Downloads and flashes an NCP release", {"confirm": B, "tag": S, "method": S}),
     "ncp/update/reset": R("Resets the NCP after an update (a firmware's flasher)", provider="platform"),
-    "ncp/update/restore": R("Restores the network onto the flashed NCP (a firmware's flasher)", {"confirm": B}, provider="platform"),
+    "ncp/update/restore": R("Restores the network onto the flashed NCP (a firmware's flasher)", {"confirm": B, "confirm_fewer_keys": desc(B, "API 1.19: as in `network/restore`")}, provider="platform"),
     "ncp/backend/set": R("Switches the NCP backend (ZRHP, EZSP, ZNP)"),
     # Zigbee OTA server
     "ota/status": R("The OTA server: settings, store, streams", result=O),

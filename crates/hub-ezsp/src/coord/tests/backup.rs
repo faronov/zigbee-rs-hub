@@ -967,7 +967,7 @@ fn a_small_key_table_names_the_devices_without_a_key() {
     });
     b.next_up();
     let room = b.admin.restore_key_room(&blob(&items)).unwrap().unwrap();
-    assert_eq!((room.keys, room.fit, room.update), (3, 2, false));
+    assert_eq!((room.keys, room.fit, room.update), (3, Some(2), false));
     let keep = RestoreOptions {
         allow_ieee_change: false,
         ..margins(10_000)

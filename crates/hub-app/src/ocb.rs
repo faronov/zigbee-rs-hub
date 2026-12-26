@@ -858,6 +858,21 @@ pub fn pack(file: &str) -> Vec<u8> {
 /// The flags byte after a packed backup's last device.
 const END: u8 = 0x80;
 
+/// The next device of a packed backup; `None` after the last.
+fn packed_device(r: &mut R<'_>) -> Option<PackedDevice> {
+    let flags = r.u8();
+    if flags == END || flags & !7 != 0 || r.left() == 0 {
+        if flags != END {
+            r.fail("device flags");
+        }
+        return None;
+    }
+    let ieee = r.array();
+    let nwk = (flags & 1 != 0).then(|| r.u16());
+    let link = (flags & 4 != 0).then(|| (r.array(), r.var32(), r.var32()));
+    Some(PackedDevice { ieee, nwk, child: flags & 2 != 0, link })
+}
+
 /// The file of a stored backup ([`pack`]); `None` when it is damaged.
 #[inline(never)]
 pub fn unpack(b: &[u8]) -> Option<String> {
@@ -866,22 +881,12 @@ pub fn unpack(b: &[u8]) -> Option<String> {
     let head = r.bytes();
     let mut out = r.utf8(head);
     let mut first = true;
-    loop {
-        let flags = r.u8();
-        if flags == END || flags & !7 != 0 || r.left() == 0 {
-            if flags != END {
-                r.fail("device flags");
-            }
-            break;
-        }
-        let ieee = r.array();
-        let nwk = (flags & 1 != 0).then(|| r.u16());
-        let link = (flags & 4 != 0).then(|| (r.array(), r.var32(), r.var32()));
+    while let Some(d) = packed_device(r) {
         if !first {
             out.push(',');
         }
         first = false;
-        render_device(&PackedDevice { ieee, nwk, child: flags & 2 != 0, link }, &mut out);
+        render_device(&d, &mut out);
     }
     let rest = r.take(r.left());
     out += &r.utf8(rest);
@@ -890,19 +895,38 @@ pub fn unpack(b: &[u8]) -> Option<String> {
 
 /// The devices (wire order) a stored backup ([`pack`]) of the network
 /// `ext_pan_id` (big-endian hex) has a link key of; none for another
-/// network's or a damaged one.
+/// network's. Read where it is: no copy of the file.
 pub fn keyed_devices(b: &[u8], ext_pan_id: &str) -> Vec<[u8; 8]> {
     let mut out = Vec::new();
-    let network = format!("\"extended_pan_id\":\"{ext_pan_id}\"");
-    let Some(file) = unpack(b).filter(|f| f.contains(&network)) else { return out };
-    let mut rest = file.rfind(DEVICES).map_or("", |i| &file[i + DEVICES.len()..]);
-    while let Some((mut d, r)) = parse_device(rest) {
+    let mut keyed = |mut d: PackedDevice| {
         if d.link.is_some() {
             // As written in the file: big-endian.
             d.ieee.reverse();
             out.push(d.ieee);
         }
-        rest = r.trim_start_matches(',');
+    };
+    let text = |b| core::str::from_utf8(b).unwrap_or("");
+    let (head, mut rest) = match b.split_first() {
+        Some((&PACKED, b)) => {
+            let r = &mut R::new(b);
+            let head = text(r.bytes());
+            while let Some(d) = packed_device(r) {
+                keyed(d);
+            }
+            (head, text(r.take(r.left())))
+        }
+        _ => {
+            let file = text(b);
+            file.split_at(file.rfind(DEVICES).map_or(file.len(), |i| i + DEVICES.len()))
+        }
+    };
+    // Those the packing left as text.
+    while let Some((d, r)) = parse_device(rest.trim_start_matches(',')) {
+        keyed(d);
+        rest = r;
+    }
+    if !head.contains(&format!("\"extended_pan_id\":\"{ext_pan_id}\"")) {
+        out.clear();
     }
     out
 }
@@ -1186,6 +1210,13 @@ mod tests {
         assert_eq!(packed[0], PACKED);
         assert!(packed.len() * 3 < text.len(), "{} B of {} B", packed.len(), text.len());
         assert_eq!(unpack(&packed).as_deref(), Some(text.as_str()));
+        // The devices with a key, packed, as text, and part of each.
+        let net = "dddddddddddddddd";
+        let mixed = text.replacen("\"is_child\":false}", "\"is_child\":false }", 1);
+        for b in [packed.clone(), text.clone().into(), pack(&mixed)] {
+            assert_eq!(keyed_devices(&b, net), [r.devices[0].0]);
+            assert!(keyed_devices(&b, "eeeeeeeeeeeeeeee").is_empty());
+        }
         for other in [ZIGPY, "{}", r#"{"x":1,"devices":[{"ieee_address":"00"}]}"#, ""] {
             assert_eq!(pack(other), other.as_bytes(), "{other}");
         }

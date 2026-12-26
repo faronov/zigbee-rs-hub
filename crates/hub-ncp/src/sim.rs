@@ -86,6 +86,8 @@ pub enum RestoreFlaw {
     NwkCounter,
     /// The APS frame counter stays.
     ApsCounter,
+    /// The root of the hashed link keys.
+    Root,
 }
 
 /// Simulated NCP state, inspectable by tests.
@@ -197,6 +199,8 @@ pub struct SimState {
     pub lose_commit_answer: Option<bool>,
     /// What the next restore leaves out.
     pub restore_flaw: Option<RestoreFlaw>,
+    /// EmberZNet's root of the hashed link keys, from a restore.
+    pub hashed_root: Option<[u8; 16]>,
     /// Retry-cache hits served.
     pub retries_served: u32,
     /// Payloads of every `APS_DATA_REQUEST`.
@@ -552,6 +556,7 @@ impl SimNcp {
             stuck_after: None,
             lose_commit_answer: None,
             restore_flaw: None,
+            hashed_root: None,
             retries_served: 0,
             aps: Vec::new(),
             log: Vec::new(),
@@ -1487,6 +1492,7 @@ impl SimNcp {
                         let flaw = s.restore_flaw.take();
                         s.table_devices.clear();
                         s.link_keys.clear();
+                        s.hashed_root = None;
                         // The restored rx-off children are the NCP's sleepy
                         // children: it serves their polls.
                         s.sleepy.clear();
@@ -1506,6 +1512,7 @@ impl SimNcp {
                                     nwk_fc = nwk_fc.max(k.tx_counter);
                                 }
                                 Ok(Record::TcLinkKey(k)) => aps_fc = aps_fc.max(k.tx_counter),
+                                Ok(Record::EzspHashedTclk(r)) if flaw != Some(RestoreFlaw::Root) => s.hashed_root = Some(r),
                                 Ok(Record::RsParams(p)) => {
                                     nwk_fc = nwk_fc.max(p.nwk_fc_limit);
                                     aps_fc = aps_fc.max(p.aps_fc_limit);
@@ -1956,6 +1963,7 @@ fn export_stream(s: &SimState, keys: bool) -> Vec<u8> {
     if keys {
         records.push(Record::NetworkKey(NetworkKeyRecord { key: s.key, seq: 0, tx_counter: s.nwk_limit, flags: 1 }));
         records.push(Record::TcLinkKey(TcLinkKeyRecord { key: *b"ZigBeeAlliance09", tc_ieee: ieee, tx_counter: s.aps_limit, flags: 0 }));
+        records.extend(s.hashed_root.map(Record::EzspHashedTclk));
     }
     for &(ieee, nwk, cap) in &s.table_devices {
         let link = s.link_keys.iter().find(|(i, _)| *i == ieee).filter(|_| keys).map(|(_, key)| LinkBlock {

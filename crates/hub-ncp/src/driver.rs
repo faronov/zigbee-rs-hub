@@ -230,6 +230,9 @@ pub enum Error {
     /// The call was bound to a network revision ([`CallOpts::network`])
     /// that is not the current one when it was to go out: nothing was sent.
     NetworkChanged,
+    /// A restore's commit was sent, and nothing shows that the NCP finished
+    /// it (why): it may have done it, in full or in part.
+    RestoreUnknown(String),
     /// Anything else.
     Other(String),
 }
@@ -248,6 +251,7 @@ impl fmt::Display for Error {
             Self::Closed => f.write_str("driver stopped"),
             Self::SessionChanged => f.write_str("the NCP session changed since the request was checked: nothing was sent"),
             Self::NetworkChanged => f.write_str("the NCP's network changed since the request was checked: nothing was sent"),
+            Self::RestoreUnknown(why) => write!(f, "the radio did not confirm the restore ({why}), and what it shows does not prove that it is done"),
             Self::Other(s) => f.write_str(s),
         }
     }
