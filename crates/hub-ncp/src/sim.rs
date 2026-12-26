@@ -26,7 +26,7 @@ use zigbee_zrhp::msg::network::{
     NwkEnergyScan, NwkForm, NwkGetInfoRsp, NwkInit, NwkInitRsp, NwkPermitJoin, NwkSetTxPower, NwkSetTxPowerRsp, ScanResult,
 };
 use zigbee_zrhp::msg::security::{EvtFcCheckpoint, SecGetFrameCountersRsp, SecGetNetworkKeyRsp};
-use zigbee_zrhp::msg::system::{Capacity, EvtFatal, EvtNcpReady, SysGetInfoRsp, SysGetStatusRsp, SysNegotiateReq, SysNegotiateRsp, SysSetUart, capacity, caps};
+use zigbee_zrhp::msg::system::{Capacity, EvtFatal, EvtNcpReady, EvtStackFailing, SysGetInfoRsp, SysGetStatusRsp, SysNegotiateReq, SysNegotiateRsp, SysSetUart, capacity, caps};
 use zigbee_zrhp::msg::tables::{TableKey, TblInvalidate, TblRead, TblReadEntry, TblReadRsp, TblSyncRsp};
 use zigbee_zrhp::msg::{Batch, Kind, RawMessage, ids};
 use zigbee_zrhp::queue::EndpointQueues;
@@ -640,6 +640,19 @@ impl SimNcp {
     /// unconfirmed trial image rolls back).
     pub fn reboot(&self) {
         self.reboot.store(true, Ordering::SeqCst);
+    }
+
+    /// Its stack has failed for 10 s: `EVT_STACK_FAILING`, `restart_ms`
+    /// until it restarts itself.
+    pub fn stack_failing(&self, failures: u32, restart_ms: u32) {
+        let e = EvtStackFailing { since_ms: 10_000, failures, restart_ms };
+        self.inject_event(ids::EVT_STACK_FAILING, crate::driver::encode_body(&e).unwrap());
+    }
+
+    /// The `EVT_FATAL` before that restart ([`reboot`](Self::reboot)).
+    pub fn stack_fatal(&self, failures: u32) {
+        let e = EvtFatal { kind: crate::lifecycle::FATAL_STACK_FAILING, code: failures, text: Bytes8(b"the stack keeps failing") };
+        self.inject_event(ids::EVT_FATAL, crate::driver::encode_body(&e).unwrap());
     }
 
     /// Sends the `EVT_APS_DATA_CONFIRM`s held back

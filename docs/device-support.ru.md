@@ -1383,12 +1383,24 @@ ESP-хаб не шлёт ему каждый `entity_state`, `device_updated`,
 нет в очереди, всегда принимает кадр в пределах своего бюджета.
 
 ### 14.2 Устройства и сеть
-<!-- source: #142-devices-and-network sha256:fd4e818b072b -->
+<!-- source: #142-devices-and-network sha256:d886632138d9 -->
 
 `hub/info`, `network/info`, `network/permit_join`, `network/events`,
 `devices/list`, `devices/get`, `devices/update`, `devices/remove`,
 `devices/reinterview`, `devices/reconfigure`, `devices/diagnostics`,
 `devices/pin_definition`.
+
+API 1.19: в `network/info` (и `network/diagnostics`) есть `stack`, если стек
+Zigbee на радио долго не работал (zigbee-rs NCP новее 0.1.14: через 10 с
+радио предупреждает, через 60 с перезапускается само, сеть сохраняется).
+`restarts` — сколько раз радио перезапустилось из-за этого с запуска хаба;
+`last_restart_s` и `previous_restart_s` — сколько секунд прошло с последнего
+и предпоследнего раза (или null). Пока стек не работает, есть `failing`
+{`for_s`, `failures`, `restart_in_s`, `message`}; оно пропадает при следующем
+запуске радио или когда обещанный перезапуск опоздал на 5 с: стек
+восстановился сам либо перезапуск отложен из-за обновления прошивки радио или
+восстановления сети. Об изменениях сообщает событие `network_updated` с
+`reason` `stack_health`.
 
 API 1.17: в `network/info` (и `hub/system`) есть `restore_pending`, пока
 восстановление или импорт прерваны (раздел 14.6).
@@ -1525,7 +1537,7 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 вкладки Green Power веб-интерфейса.
 
 ### 14.6 Обслуживание сети и хаба (API 1.2)
-<!-- source: #146-network-and-hub-maintenance-api-12 sha256:6302738433de -->
+<!-- source: #146-network-and-hub-maintenance-api-12 sha256:75eb211240e8 -->
 
 Запросы к NCP выполняются как задания в двух очередях: **тяжёлые**
 (сканирования, карта, смена канала, бэкап, восстановление, сброс) и

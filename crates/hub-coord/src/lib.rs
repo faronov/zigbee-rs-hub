@@ -49,7 +49,7 @@ pub use admin::{
     DiagCounter, Diagnostics, EnergyChannel, Expected, FormParams, FrameCounters, FwImage, FwPhase,
     FwSlot, FwSource, FwTimings, KeyRoom, Made, NcpFirmware, NcpLog, NcpStatus, Neighbor,
     NetworkAdmin, RestoreBlob, RestoreEncoder, RestoreOptions, RestoreReport, RestoreStarts, Route,
-    TablesRead, is_network_changed, is_session_changed, network_changed, restore_note,
+    StackFailing, StackReport, TablesRead, is_network_changed, is_session_changed, network_changed, restore_note,
     session_changed,
 };
 pub use aps::{

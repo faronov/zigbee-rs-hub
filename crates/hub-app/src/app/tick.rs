@@ -230,6 +230,12 @@ impl Runner {
             self.engine.on_ncp_reset(self.engine.cfg.coordinator_ieee, reason, now);
             self.admin.health.lock().unwrap().ncp_reset();
         }
+        // A radio whose stack keeps failing, recovered or restarted for it:
+        // clients read `network/info` again.
+        let stack = self.net.stack_report().map_or((false, 0), |s| (s.failing.is_some(), s.restarts));
+        if std::mem::replace(&mut self.stack_health, stack) != stack {
+            self.engine.network_event(hub_devices::json!({"topic": "network_updated", "reason": "stack_health"}));
+        }
         let cookie = st.epoch;
         if ready && self.maintenance_for != cookie {
             self.maintenance_for = cookie;

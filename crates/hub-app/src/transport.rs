@@ -27,7 +27,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use hub_coord::{ApsDst, BackendKind, CoordStatus, Coordinator, NetState, NetworkAdmin, RegistryState};
+use hub_coord::{ApsDst, BackendKind, CoordStatus, Coordinator, NetState, NetworkAdmin, RegistryState, StackReport};
 #[cfg(feature = "zrhp")]
 use hub_coord::NcpFault;
 use hub_devices::hub::ApiError;
@@ -421,6 +421,9 @@ impl ZigbeeTransport for CoordTransport {
         if let Some(m) = self.records.as_ref().and_then(|r| crate::admin::restoring::get(&**r)) {
             o["restore_pending"] = m.json();
         }
+        if let Some(s) = self.admin.stack_report() {
+            o["stack"] = stack_json(&s);
+        }
         #[cfg(feature = "remote-radio")]
         if let Some(l) = &self.remote {
             o["radio"] = crate::radio::status_json(&l.status());
@@ -535,6 +538,17 @@ pub fn network_info(st: &CoordStatus, tx_power_requested: Option<i8>, registry: 
             }
         }
         o["capacity"] = cap;
+    }
+    o
+}
+
+/// `stack` of `network/info` and `network/diagnostics` (API 1.19).
+#[inline(never)]
+pub fn stack_json(s: &StackReport) -> serde_json::Value {
+    let mut o = hub_devices::json!({"restarts": s.restarts, "last_restart_s": s.last_restart_s, "previous_restart_s": s.previous_restart_s});
+    if let Some(f) = &s.failing {
+        let message = format!("the radio's stack keeps failing for {} s; it restarts itself in {} s, the network stays", f.for_s, f.restart_in_s);
+        o["failing"] = hub_devices::json!({"for_s": f.for_s, "failures": f.failures, "restart_in_s": f.restart_in_s, "message": message});
     }
     o
 }

@@ -284,6 +284,20 @@ DEFS: dict[str, Any] = {
                     "API 1.15: the radio runs no Zigbee stack (a firmware built for a larger flash than the radio's); "
                     "absent otherwise. Requests that need the network answer an error with this code",
                 ),
+                "stack": desc(
+                    obj(
+                        {
+                            "restarts": U,
+                            "last_restart_s": opt(U),
+                            "previous_restart_s": opt(U),
+                            "failing": obj({"for_s": U, "failures": U, "restart_in_s": U, "message": S}, ("for_s", "failures", "restart_in_s", "message")),
+                        },
+                        ("restarts", "last_restart_s", "previous_restart_s"),
+                    ),
+                    "API 1.19: the radio's Zigbee stack kept failing (zigbee-rs NCPs after 0.1.14): how often the radio restarted itself "
+                    "for it since the hub's start, the seconds since the last two of these restarts, and `failing` while it fails now. "
+                    "Absent when neither happened",
+                ),
                 "time": N,
                 "time_utc": ANY,
                 "time_synced": B,

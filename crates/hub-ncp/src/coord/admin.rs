@@ -133,6 +133,7 @@ const COUNTER_NAMES: &[(u16, &str)] = &[
     (0x0206, "mac_data_requests"),
     (0x0207, "frame_pending_acks"),
     (0x0208, "mac_ack_stall_recoveries"),
+    (0x0209, "mac_rx_dropped"),
     (0x0220, "coex_denied"),
     (0x0221, "coex_ack_rx_denied"),
     (0x0222, "coex_ack_tx_denied"),
@@ -290,6 +291,10 @@ impl NetworkAdmin for ZrhpAdmin {
 
     fn watchdog(&self) -> Option<hub_coord::watchdog::WatchdogReport> {
         self.hub.watchdog_report()
+    }
+
+    fn stack_report(&self) -> Option<hub_coord::StackReport> {
+        self.hub.stack_report()
     }
 
     fn tx_power_setting(&self) -> Option<i8> {

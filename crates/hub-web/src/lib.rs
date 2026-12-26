@@ -876,9 +876,9 @@ has(gfNote({method:"usb"},{}),"web flasher");
         let js = format!(
             "{dur}\n{diag}\n{}",
             r##"
-let rows,reply;const $=()=>({append(){}}),busy=(b,p)=>p,act=()=>Promise.resolve(reply);
+let rows,reply,stack;const $=()=>({append(){}}),busy=(b,p)=>p,act=()=>Promise.resolve(reply);
 const el=(t,a,...c)=>t==="tr"?c:t==="table"?{append(r){rows[r[0]]=r[1]}}:c[0];
-const show=async(ncp,watchdog)=>{rows={};reply={ncp,watchdog,pta:{},counters:[],host_link:[],unsupported:[],errors:[]};diag();await new Promise(r=>setTimeout(r));return JSON.stringify([rows["NCP uptime"],rows["Free APS slots"]])};
+const show=async(ncp,watchdog)=>{rows={};reply={ncp,watchdog,stack,pta:{},counters:[],host_link:[],unsupported:[],errors:[]};diag();await new Promise(r=>setTimeout(r));return JSON.stringify([rows["NCP uptime"],rows["Free APS slots"]])};
 const eq=(a,b)=>{if(a!==b)throw Error(a+" != "+b)};
 (async()=>{
  eq(await show({uptime_s:null,free_aps_slots:64}),'[null,"64"]');
@@ -887,6 +887,10 @@ const eq=(a,b)=>{if(a!==b)throw Error(a+" != "+b)};
  const reset=async s=>{await show({},{resets:2,last_reason:"not_ready",last_reset_s:s});return rows["NCP watchdog"]};
  eq(await reset(null),"2 resets, last: not ready");
  eq(await reset(7200),"2 resets, last: not ready (2.0 h ago)");
+ eq(rows["Radio stack"],undefined);
+ const radio=async s=>{stack=s;await show({});return rows["Radio stack"]};
+ eq(await radio({restarts:0,last_restart_s:null,failing:{message:"it fails"}}),"0 restarts as it kept failing; it fails");
+ eq(await radio({restarts:2,last_restart_s:7200}),"2 restarts as it kept failing, last 2.0 h ago");
 })().catch(e=>{console.error(e.message);process.exit(1)});
 "##
         );

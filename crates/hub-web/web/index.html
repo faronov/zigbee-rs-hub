@@ -427,16 +427,16 @@ function onEvent(e){
 }
 // Counters (Network card, Settings › Hub) follow joins, removals and re-resolution.
 function cnt(){renderNet();clearTimeout(cnt.h);cnt.h=setTimeout(()=>{if($("#ssys").offsetParent)loadSys()},500)}
-function setNet(n){net=n||{};if(net.time)skew=net.time-Date.now()/1000;if(net.permit_join_s)pjEnd=Date.now()+net.permit_join_s*1000;renderNet();renderSNet();pjTick()}
+function setNet(n){net=n||{};if(net.time)skew=net.time-Date.now()/1000;if(net.permit_join_s)pjEnd=Date.now()+net.permit_join_s*1000;const k=net.stack;if(k)k.at=Date.now()-k.last_restart_s*1000;renderNet();renderSNet();pjTick()}
 // The NCP's firmware and its protocol, named by its backend (Z-Stack's MT version is in its firmware text).
 const ncpFw=c=>c.fw&&c.fw+((p=>p?" · "+p:"")(c.protocol&&{zrhp:"ZRHP "+c.protocol,ezsp:"EZSP "+parseInt(c.protocol)}[c.backend]));
-// No Zigbee stack on the radio (network/info fault, API 1.15), or no network yet.
+// No Zigbee stack on the radio (network/info fault, API 1.15), one that keeps failing (stack, 1.19), or no network yet.
 $("#nnb").onclick=e=>confirm("Create a Zigbee network?")&&busy(e.target,act("network/form",esBest?{channel:esBest}:{}).then(()=>call("network/info").then(setNet))).catch(()=>{});
 function renderNet(){
- const n=net,c=n.ncp||{},f=n.fault,nn=!f&&n.ownership=="no_network"&&n.session=="ready";
- $("#nnw").classList.toggle("hide",!f&&!nn);$("#nnt").textContent=f?f.message+" ("+f.hint+")":"No Zigbee network yet";$("#nnb").classList.toggle("hide",!nn);
+ const n=net,c=n.ncp||{},f=n.fault,k=n.stack||{},kf=k.failing,nn=!f&&n.ownership=="no_network"&&n.session=="ready";
+ $("#nnw").classList.toggle("hide",!f&&!nn&&!kf);$("#nnt").textContent=f?f.message+" ("+f.hint+")":kf?"Warning: "+kf.message:"No Zigbee network yet";$("#nnb").classList.toggle("hide",!nn);
  kv($("#net"),[["State",n.state+(n.ownership&&n.ownership!="owned"?" ("+n.ownership+")":"")],["PAN ID",n.pan_id!=null&&hex(n.pan_id,4)],["Coordinator",hub.coordinator_ieee],["Channel",n.channel],["Extended PAN ID",n.ext_pan_id],
-  ["NCP firmware",ncpFw(c)],["NCP IEEE",c.ieee],["NCP board",c.board],["NCP link",c.baud&&c.baud+" baud"+(c.flow_control?", RTS/CTS":"")],
+  ["NCP firmware",ncpFw(c)],["NCP IEEE",c.ieee],["NCP board",c.board],["NCP link",c.baud&&c.baud+" baud"+(c.flow_control?", RTS/CTS":"")],["Radio restarts",k.restarts&&k.restarts+" as its stack kept failing, last "+new Date(k.at).toLocaleString()],
   ["Hub API",hub.api_version&&hub.api_version+" · "+Object.keys(devs).length+" devices, "+Object.values(ents).filter(x=>!x.orphaned).length+" entities"]]);
 }
 // Joins, refusals, rejoins, announcements and leaves, newest first; a known
@@ -1126,6 +1126,7 @@ function diag(reset,b){busy(b,act("network/diagnostics",reset?{reset:true}:{}).t
  if(f.nwk!=null)row("Frame counters","NWK "+f.nwk+" / APS "+f.aps);
  if(d.tx_power_set!=null)row("TX power set",d.tx_power_set+" dBm");
  const w=d.watchdog;if(w)row("NCP watchdog",w.resets+" resets"+(w.last_reason?", last: "+w.last_reason.replace("_"," ")+(w.last_reset_s!=null?" ("+dur(w.last_reset_s)+" ago)":""):"")+(w.held?", held: "+w.held:""));
+ const k=d.stack;if(k)row("Radio stack",k.restarts+" restarts as it kept failing"+(k.restarts?", last "+dur(k.last_restart_s)+" ago":"")+(k.failing?"; "+k.failing.message:""));
  for(const c of d.counters)row(c.group+" · "+c.name,c.value);
  for(const c of d.host_link)row("host link · "+c.name,c.value);
  box.append(t);if(d.unsupported.length)box.append(el("p",{class:"mut"},"Not in this NCP firmware: "+d.unsupported.join(", ")));

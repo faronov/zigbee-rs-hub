@@ -26,7 +26,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hub_coord::{Heard, RegistryState};
+use hub_coord::{Heard, RegistryState, StackFailing, StackReport};
 use hub_coord::watchdog::{Health, Hold, Holds, Stuck, Verdict, Watchdog, WatchdogConfig, WatchdogMemory, WatchdogReport};
 use log::{error, info, warn};
 use zigbee_zrhp::codec::List;
@@ -38,7 +38,7 @@ use zigbee_zrhp::msg::network::{
     NwkAddEndpoint, NwkForm, NwkGetInfoRsp, NwkInit, NwkInitRsp, NwkPermitJoin,
 };
 use zigbee_zrhp::msg::security::{EvtFcCheckpoint, SecGetFrameCountersRsp, SecGetNetworkKey, SecGetNetworkKeyRsp};
-use zigbee_zrhp::msg::system::{EvtFatal, EvtIndicationsDropped, SysReset, capacity, caps};
+use zigbee_zrhp::msg::system::{EvtFatal, EvtIndicationsDropped, EvtStackFailing, SysReset, capacity, caps};
 use zigbee_zrhp::msg::tables::{TableKey, TblInvalidate, TblSync, TblSyncRsp};
 use zigbee_zrhp::records::record_type;
 use zigbee_zrhp::msg::{Kind, MessageDef};
@@ -270,6 +270,8 @@ pub struct HubStatus {
     pub last_error: Option<String>,
     /// The NCP's last `EVT_FATAL`: no Zigbee stack runs on it.
     pub fatal: Option<NcpFatal>,
+    /// Its stack that keeps failing, and its restarts for that.
+    pub stack: StackHealth,
     /// The store does not survive a reset.
     pub store_volatile: bool,
     /// Journal occupancy.
@@ -305,6 +307,42 @@ pub struct NcpFatal {
     pub code: u32,
     /// The NCP's text.
     pub text: String,
+}
+
+/// `EVT_FATAL.kind` of a zigbee-rs NCP (after 0.1.14) before it restarts itself:
+/// its stack has failed for 60 s, `code` times. After 10 s it sent
+/// `EVT_STACK_FAILING`; it does not tell that it recovered. The network stays.
+pub const FATAL_STACK_FAILING: u8 = 2;
+/// How much later than announced the restart may come before the stack counts
+/// as recovered.
+const STACK_RESTART_GRACE: Duration = Duration::from_secs(5);
+
+/// What the NCP told of its failing stack since the hub's start.
+#[derive(Debug, Clone, Default)]
+pub struct StackHealth {
+    /// Since when, how many steps failed, and when the NCP restarts itself.
+    failing: Option<(Instant, u32, Instant)>,
+    /// Its restarts, and the last two.
+    restarts: u32,
+    last: Option<Instant>,
+    previous: Option<Instant>,
+}
+
+impl StackHealth {
+    fn report(&self) -> Option<StackReport> {
+        let ago = |t: Option<Instant>| t.map(|t| t.elapsed().as_secs());
+        let failing = self.failing.filter(|f| f.2.elapsed() < STACK_RESTART_GRACE).map(|(since, failures, restart)| StackFailing {
+            for_s: since.elapsed().as_secs(),
+            failures,
+            restart_in_s: restart.saturating_duration_since(Instant::now()).as_secs(),
+        });
+        (failing.is_some() || self.restarts > 0).then(|| StackReport {
+            failing,
+            restarts: self.restarts,
+            last_restart_s: ago(self.last),
+            previous_restart_s: ago(self.previous),
+        })
+    }
 }
 
 /// `EVT_FATAL.kind` of a zigbee-rs NCP whose partition layout ends beyond
@@ -479,6 +517,7 @@ impl Hub {
             counters: None,
             last_error: None,
             fatal: None,
+            stack: StackHealth::default(),
             store_volatile: store.is_volatile(),
             journal: store.stats(),
         };
@@ -867,6 +906,11 @@ impl Hub {
         Some(r)
     }
 
+    /// The NCP's failing stack ([`HubStatus::stack`]); `None`: it never told.
+    pub fn stack_report(&self) -> Option<StackReport> {
+        self.inner.status.lock().unwrap().stack.report()
+    }
+
     /// Holds the NCP health watchdog for `why` while the guard lives.
     pub fn watchdog_hold(&self, why: &'static str) -> Hold<'_> {
         self.inner.holds.hold(why)
@@ -894,10 +938,13 @@ impl Hub {
         // session is up: one that came without a session is this boot's,
         // one of an earlier session's boot is over.
         let cookie = session.link.peer_cookie;
-        self.update(|s| match &mut s.fatal {
-            Some(f) if f.cookie == 0 => f.cookie = cookie,
-            Some(f) if f.cookie != cookie => s.fatal = None,
-            _ => {}
+        self.update(|s| {
+            s.stack.failing = None;
+            match &mut s.fatal {
+                Some(f) if f.cookie == 0 => f.cookie = cookie,
+                Some(f) if f.cookie != cookie => s.fatal = None,
+                _ => {}
+            }
         });
 
         // 1. UART flow-control mismatch (spec 11.5).
@@ -1466,8 +1513,31 @@ impl Hub {
                     self.commit(Change::Meta(meta));
                 }
             }
+            ids::EVT_STACK_FAILING => {
+                if let Ok(e) = m.decode::<EvtStackFailing>() {
+                    warn!(
+                        "hub: the radio's stack keeps failing for {} s ({} failed steps); it restarts itself in {} s, the network stays",
+                        e.since_ms / 1000,
+                        e.failures,
+                        e.restart_ms / 1000
+                    );
+                    let (now, ms) = (Instant::now(), |v: u32| Duration::from_millis(v.into()));
+                    let since = now.checked_sub(ms(e.since_ms)).unwrap_or(now);
+                    self.update(|s| s.stack.failing = Some((since, e.failures, now + ms(e.restart_ms))));
+                }
+            }
             ids::EVT_FATAL => {
-                if let Ok(e) = m.decode::<EvtFatal>() {
+                if let Ok(e) = m.decode::<EvtFatal>()
+                    && e.kind == FATAL_STACK_FAILING
+                {
+                    // It restarts: no fatal that other firmware has to fix.
+                    warn!("hub: the radio's stack kept failing ({} failed steps): it restarts itself, the network stays", e.code);
+                    self.update(|s| {
+                        let h = &mut s.stack;
+                        h.restarts += 1;
+                        h.previous = h.last.replace(Instant::now());
+                    });
+                } else if let Ok(e) = m.decode::<EvtFatal>() {
                     let text = String::from_utf8_lossy(e.text.0).into_owned();
                     self.note_error(format!("NCP fatal kind {} code 0x{:08X}: {text}", e.kind, e.code));
                     let cookie = self.inner.client.session().map_or(0, |s| s.link.peer_cookie);
