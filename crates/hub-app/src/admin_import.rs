@@ -14,7 +14,6 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use hub_coord::{
@@ -969,7 +968,7 @@ impl Admin {
             let kept = report.as_ref().is_some_and(|r| r.notes.iter().any(|(_, n)| *n == restore_note::IEEE_KEPT));
             let changed = kept || ieee_now != Some(coordinator_ieee);
             let mode = o.reconfigure.mode(changed);
-            let (tx, rx) = mpsc::channel();
+            let (tx, rx) = hub_coord::mpsc::channel();
             out(JobOut::Import(Box::new(migrate::Batch { devices, groups, mode, remove_missing: o.remove_missing, replaces: !same, done: tx })));
             let Ok(applied) = rx.recv_timeout(APPLY_WAIT) else {
                 let e = ApiError::new("timeout", if same {

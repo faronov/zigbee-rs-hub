@@ -22,11 +22,11 @@
 //! (`setup`).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use hub_coord::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use hub_coord::{
     BackendConfig, BackendKind, CoordEvent, JoinKind, EVENT_SLOTS, EndpointConfig, EventQueue, NcpInfo, NetChange, NetState, NetworkAdmin,
     RadioControl, Reply, Request, RequestId, SessionEvent, SessionState as CoordSession, Terminal,
@@ -212,9 +212,9 @@ pub const LINK_START: &str = "hub/link/start";
 /// Unreadable registry records `hub/system` lists (`registry_unreadable_keys`).
 pub const UNREADABLE_LISTED: usize = 16;
 
-impl SessionSink for Sender<String> {
+impl SessionSink for std::sync::mpsc::Sender<String> {
     fn send(&mut self, text: &str) -> bool {
-        Sender::send(self, text.to_string()).is_ok()
+        std::sync::mpsc::Sender::send(self, text.to_string()).is_ok()
     }
 }
 

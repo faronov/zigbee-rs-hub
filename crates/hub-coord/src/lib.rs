@@ -34,6 +34,7 @@ mod error;
 pub mod gp;
 mod identity;
 pub mod install_code;
+pub mod mpsc;
 mod owner;
 mod queue;
 mod request;

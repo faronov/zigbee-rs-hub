@@ -179,7 +179,7 @@ pub fn info(init: bool) -> String {
 
 /// `f` on a thread of its own (the host keeps a few KiB on the stack).
 fn on_thread(f: impl FnOnce() -> String + Send + 'static) -> String {
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let (tx, rx) = hub_coord::mpsc::sync_channel(1);
     let run = hub_coord::thread::spawn("ezsp-probe", 12 * 1024, move || {
         let _ = tx.send(f());
     });
