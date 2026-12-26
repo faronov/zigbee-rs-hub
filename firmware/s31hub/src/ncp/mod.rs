@@ -12,10 +12,11 @@
 //!   state for `hub/system` and the console, the hub's [`Control`].
 //!
 //! A reset (the hub's `NcpControl::reset`: its NCP watchdog, `ncp reset`;
-//! or `SYS_RESET`) restarts the NCP **in process**: the session ends, the
+//! `SYS_RESET`; or the NCP's own, when its stack has failed for a minute)
+//! restarts the NCP **in process**: the session ends, the
 //! composition is torn down (the radio with it) and composed again on the
 //! same thread in the same slots ([`stack::run`]). The chip restarts only
-//! when that fails ([`restart_chip`]). A firmware update of the NCP is
+//! when that fails, with a crash report ([`restart_chip`]). A firmware update of the NCP is
 //! unsupported: there is no NCP image, the NCP is updated with the hub
 //! image.
 
@@ -205,12 +206,15 @@ fn take_reset() -> Option<String> {
 
 /// The fallback when the NCP cannot restart in process: the chip restarts
 /// (the hub with it: its records are journaled; the network resumes from
-/// `zbnv` and `hubdata`).
+/// `zbnv` and `hubdata`). As an abort, not `esp_restart`: the next boot has a
+/// crash report that says why, so a hub that restarts again and again for it
+/// does not do so unseen. (A Rust panic needs more stack than [`guard`] has.)
 fn restart_chip(why: &str) -> ! {
     error!("ncp: {why}: restarting the chip");
+    let details = std::ffi::CString::new(format!("ncp: {why}")).unwrap_or_default();
     // The logs, and a SYS_RESET's response to the host, go out first.
     std::thread::sleep(Duration::from_millis(200));
-    unsafe { sys::esp_restart() }
+    unsafe { sys::esp_system_abort(details.as_ptr()) }
 }
 
 /// The hub's reset line for the in-process NCP.
