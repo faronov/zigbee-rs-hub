@@ -406,6 +406,17 @@ impl Hub {
     /// against its `END`. Needs the network up.
     pub fn backup_export(&self, keys: bool) -> Result<Vec<u8>, Error> {
         let _hold = self.watchdog_hold("backup");
+        let mut again = 3;
+        loop {
+            match self.export_once(keys) {
+                // A device joined or left meanwhile (NCP 0.1.15 and newer).
+                Err(Error::Status(Status::Conflict)) if again > 0 => again -= 1,
+                r => return r,
+            }
+        }
+    }
+
+    fn export_once(&self, keys: bool) -> Result<Vec<u8>, Error> {
         let c = &self.inner.client;
         let flags = 0x02 | u8::from(keys);
         let rsp = c.call(&BkpExportBegin { flags }, CallOpts::default())?;

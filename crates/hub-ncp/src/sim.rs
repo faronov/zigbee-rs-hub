@@ -246,6 +246,9 @@ pub struct SimState {
     pub restore_link_keys: Option<u16>,
     /// Running export `(txn, stream, offset)`.
     pub export: Option<(u16, Vec<u8>, usize)>,
+    /// The next this many exports end with `CONFLICT` at their second read:
+    /// a device joined meanwhile.
+    pub export_conflicts: u32,
     /// Running restore `(txn, nwk_margin, aps_margin, stream)`.
     pub restore: Option<(u16, u32, u32, Vec<u8>)>,
     /// The last committed restore stream.
@@ -577,6 +580,7 @@ impl SimNcp {
             link_keys: Vec::new(),
             restore_link_keys: None,
             export: None,
+            export_conflicts: 0,
             restore: None,
             restored: None,
             beacons: Vec::new(),
@@ -1422,7 +1426,13 @@ impl SimNcp {
             }
             ids::BKP_EXPORT_READ => {
                 let r: BkpExportRead = m.decode().unwrap();
+                let conflict = s.export_conflicts > 0 && s.export.as_ref().is_some_and(|e| e.2 > 0);
+                if conflict {
+                    s.export_conflicts -= 1;
+                    s.export = None;
+                }
                 match s.export.as_mut().filter(|e| e.0 == r.txn) {
+                    None if conflict => status(Status::Conflict),
                     None => status(Status::NotFound),
                     Some((_, stream, off)) => {
                         let mut end = *off;
