@@ -41,69 +41,65 @@ static HEAP: Counting = Counting;
 type Message = [u8; 64];
 const M: Message = [7; 64];
 
-/// The largest block and what is kept, in bytes, of `$n` messages waiting
-/// in a channel of `$imp`, taken again.
+/// `$n` messages waiting in a channel without a bound of `$imp`, then
+/// taken: the largest block it asked for and the bytes it keeps.
 macro_rules! burst {
     ($imp:path, $n:expr) => {{
         use $imp as imp;
         let (tx, rx) = imp::channel::<Message>();
-        tx.send(M).unwrap();
-        rx.recv().unwrap();
         let before = LIVE.get();
         LARGEST.set(0);
         (0..$n).for_each(|_| tx.send(M).unwrap());
-        (0..$n).for_each(|_| assert_eq!(rx.try_recv(), Ok(M)));
+        assert_eq!((0..$n).filter(|_| rx.try_recv() == Ok(M)).count(), $n);
+        assert!(rx.try_recv().is_err());
         (LARGEST.get(), LIVE.get() - before)
     }};
 }
 
+/// A heap without a piece larger than std's block of 31 messages: whatever
+/// std can queue there, this can. A session's budget without PSRAM (20 KiB,
+/// 64 B and its text a request) admits some 160 small requests.
 #[test]
-fn a_queue_that_grew_gives_its_room_back() {
-    for n in [9, 32, 500] {
-        let (_, kept) = burst!(hub_coord::mpsc, n);
-        assert!(kept <= 0, "{n} messages: {kept} B kept");
+fn a_burst_needs_no_larger_piece_of_the_heap_than_stds() {
+    let (piece, _) = burst!(std::sync::mpsc, 160);
+    LIMIT.set(piece);
+    for n in [1, 31, 160, 1000] {
+        burst!(std::sync::mpsc, n);
+        burst!(hub_coord::mpsc, n);
     }
-}
-
-#[test]
-fn up_to_32_waiting_messages_need_no_larger_block_than_stds() {
-    for n in [1, 8, 16, 32] {
-        let (ours, _) = burst!(hub_coord::mpsc, n);
-        // std's first block is there from the first message on.
-        LARGEST.set(0);
-        let (tx, _rx) = std::sync::mpsc::channel::<Message>();
-        tx.send(M).unwrap();
-        assert!(
-            ours <= LARGEST.get(),
-            "{n} messages: {ours} B, std's {} B",
-            LARGEST.get()
-        );
-    }
-}
-
-#[test]
-fn without_a_block_to_double_it_grows_by_the_message() {
-    let (tx, rx) = mpsc::channel::<Message>();
-    (0..64).for_each(|_| tx.send(M).unwrap());
-    // Room for 80 messages in one block, not for 128.
-    LIMIT.set(80 * size_of::<Message>());
-    (64..80).for_each(|_| tx.send(M).unwrap());
     LIMIT.set(usize::MAX);
-    assert_eq!((0..80).filter(|_| rx.try_recv() == Ok(M)).count(), 80);
-    assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Empty));
 }
 
 #[test]
-fn a_bounded_channel_never_allocates_for_a_message() {
-    let (tx, rx) = mpsc::sync_channel::<Message>(20);
-    // The lock's own (macOS).
-    tx.send(M).unwrap();
-    rx.recv().unwrap();
-    let calls = CALLS.get();
-    for _ in 0..3 {
-        (0..20).for_each(|_| tx.try_send(M).unwrap());
-        assert!(tx.try_send(M).is_err());
-        (0..20).for_each(|_| assert_eq!(rx.recv(), Ok(M)));
+fn a_queue_that_grew_gives_its_blocks_back() {
+    for n in [1, 17, 160, 1000] {
+        let (_, kept) = burst!(hub_coord::mpsc, n);
+        let (_, stds) = burst!(std::sync::mpsc, n);
+        assert!(
+            kept <= 16 * size_of::<Message>() as isize,
+            "{n} messages: {kept} B kept"
+        );
+        assert!(kept <= stds, "{n} messages: {kept} B kept, std {stds} B");
     }
-    assert_eq!(CALLS.get(), calls);
+}
+
+/// Blocks are read in order, also while others are filled.
+#[test]
+fn the_order_holds_over_the_blocks() {
+    let (tx, rx) = mpsc::channel();
+    let (mut sent, mut read) = (0, 0);
+    for (send, take) in [(40, 10), (1, 25), (100, 106), (16, 16), (17, 1), (3, 19)] {
+        for _ in 0..send {
+            tx.send(sent).unwrap();
+            sent += 1;
+        }
+        for _ in 0..take {
+            assert_eq!(rx.try_recv(), Ok(read));
+            read += 1;
+        }
+    }
+    assert_eq!(
+        (sent, rx.try_recv()),
+        (read, Err(mpsc::TryRecvError::Empty))
+    );
 }

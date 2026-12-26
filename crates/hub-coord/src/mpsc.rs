@@ -8,13 +8,15 @@
 //! what the hub does not use is left out: a bound of 0 (a rendezvous) and
 //! the iterators.
 //!
-//! - Memory: a bounded channel has the room of all its messages from the
-//!   start, as std's, and never allocates for one again. One without a
-//!   bound grows by doubling; when the heap has no block for that, by the
-//!   one message (std takes blocks of 31 messages: up to 32 waiting
-//!   messages need no larger block here). An allocation that fails even so
-//!   ends the program, as std's does. Once empty again it gives back what
-//!   is more than [`KEEP`] messages.
+//! - Memory: a channel makes its lock and its condition variables when it
+//!   is made (ESP-IDF allocates them at their first use), so that waiting
+//!   and polling allocate nothing. A bounded one has the room of all its
+//!   messages from the start too, as std's, and never allocates again. One
+//!   without a bound keeps its messages in blocks of up to [`BLOCK`] (std:
+//!   31) and an index of a few bytes a block: however many wait, it needs
+//!   no large piece of a fragmented heap. A block goes back once it is
+//!   read, the last one stays. An allocation that fails ends the program,
+//!   as std's does.
 //! - Nothing of a message runs under the lock (its `Drop`, its `Clone`):
 //!   it is only moved. So no panic poisons it, and a message may hold ends
 //!   of its own channel.
@@ -27,8 +29,8 @@ use std::time::{Duration, Instant};
 
 pub use std::sync::mpsc::{RecvError, RecvTimeoutError, SendError, TryRecvError, TrySendError};
 
-/// Messages an emptied queue keeps room for.
-const KEEP: usize = 8;
+/// Messages in a block of a channel without a bound.
+const BLOCK: usize = 16;
 
 /// The longest single wait; a longer one is several. ESP-IDF's
 /// `pthread_cond_timedwait` counts in 32-bit milliseconds: from 24.8 days
@@ -38,7 +40,10 @@ const KEEP: usize = 8;
 const LONGEST: Duration = Duration::from_secs(24 * 3600);
 
 struct State<T> {
-    queue: VecDeque<T>,
+    /// The messages, oldest first: the block being read ...
+    first: VecDeque<T>,
+    /// ... and those after it, none of them empty; none while `first` is.
+    later: VecDeque<VecDeque<T>>,
     senders: usize,
     receiver: bool,
     /// The receiver waits for a message.
@@ -49,10 +54,36 @@ struct State<T> {
 
 struct Chan<T> {
     state: Mutex<State<T>>,
-    /// Messages it holds at most.
-    cap: usize,
+    /// Messages it holds at most, if it has a bound: all in `first`.
+    bound: Option<usize>,
     filled: Condvar,
     freed: Condvar,
+}
+
+impl<T> State<T> {
+    fn push(&mut self, t: T, block: usize) {
+        let last = self.later.back_mut().unwrap_or(&mut self.first);
+        if last.len() < block {
+            last.push_back(t);
+        } else {
+            let mut b = VecDeque::with_capacity(block);
+            b.push_back(t);
+            self.later.push_back(b);
+        }
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        let t = self.first.pop_front()?;
+        if self.first.is_empty()
+            && let Some(b) = self.later.pop_front()
+        {
+            self.first = b;
+            if self.later.is_empty() {
+                self.later = VecDeque::new();
+            }
+        }
+        Some(t)
+    }
 }
 
 impl<T> Chan<T> {
@@ -64,7 +95,7 @@ impl<T> Chan<T> {
     /// Queues `t`; a full queue is waited for with `wait`.
     fn send(&self, t: T, wait: bool) -> Result<(), TrySendError<T>> {
         let mut s = self.lock();
-        while s.receiver && s.queue.len() >= self.cap {
+        while s.receiver && self.bound.is_some_and(|n| s.first.len() >= n) {
             if !wait {
                 return Err(TrySendError::Full(t));
             }
@@ -79,10 +110,7 @@ impl<T> Chan<T> {
         if !s.receiver {
             return Err(TrySendError::Disconnected(t));
         }
-        if s.queue.len() == s.queue.capacity() && s.queue.try_reserve(1).is_err() {
-            let _ = s.queue.try_reserve_exact(1);
-        }
-        s.queue.push_back(t);
+        s.push(t, self.bound.unwrap_or(BLOCK));
         let wake = s.waiting;
         drop(s);
         if wake {
@@ -92,14 +120,14 @@ impl<T> Chan<T> {
     }
 
     /// The next message, waited for until `end` (`None`: for as long as
-    /// there are senders).
+    /// there are senders). Out of line: its frame is not under what the
+    /// caller does with the message (the lifecycle's thread has few bytes
+    /// to spare).
+    #[inline(never)]
     fn recv(&self, end: Option<Instant>) -> Result<T, RecvTimeoutError> {
         let mut s = self.lock();
         loop {
-            if let Some(t) = s.queue.pop_front() {
-                if self.cap == usize::MAX && s.queue.is_empty() && s.queue.capacity() > KEEP {
-                    s.queue = VecDeque::new();
-                }
+            if let Some(t) = s.pop() {
                 let wake = s.blocked > 0;
                 drop(s);
                 if wake {
@@ -144,7 +172,7 @@ impl<T> Chan<T> {
     fn drop_receiver(&self) {
         let mut s = self.lock();
         s.receiver = false;
-        let left = std::mem::take(&mut s.queue);
+        let left = (std::mem::take(&mut s.first), std::mem::take(&mut s.later));
         let wake = s.blocked > 0;
         drop(s);
         if wake {
@@ -155,19 +183,27 @@ impl<T> Chan<T> {
     }
 }
 
-fn new<T>(cap: usize, queue: VecDeque<T>) -> Arc<Chan<T>> {
-    Arc::new(Chan {
+fn new<T>(bound: Option<usize>) -> Arc<Chan<T>> {
+    let c = Arc::new(Chan {
         state: Mutex::new(State {
-            queue,
+            first: VecDeque::with_capacity(bound.unwrap_or(0)),
+            later: VecDeque::new(),
             senders: 1,
             receiver: true,
             waiting: false,
             blocked: 0,
         }),
-        cap,
+        bound,
         filled: Condvar::new(),
         freed: Condvar::new(),
-    })
+    });
+    // Their first use, which allocates them on ESP-IDF.
+    drop(c.lock());
+    c.filled.notify_one();
+    if bound.is_some() {
+        c.freed.notify_one();
+    }
+    c
 }
 
 /// The sending side of [`channel`].
@@ -181,14 +217,14 @@ pub struct Receiver<T>(Arc<Chan<T>>, PhantomData<Cell<()>>);
 
 /// A channel without a bound: sending never waits.
 pub fn channel<T>() -> (Sender<T>, Receiver<T>) {
-    let c = new(usize::MAX, VecDeque::new());
+    let c = new(None);
     (Sender(c.clone()), Receiver(c, PhantomData))
 }
 
 /// A channel of `bound` messages (1 or more): sending waits for room.
 pub fn sync_channel<T>(bound: usize) -> (SyncSender<T>, Receiver<T>) {
     assert!(bound > 0, "no rendezvous channel");
-    let c = new(bound, VecDeque::with_capacity(bound));
+    let c = new(Some(bound));
     (SyncSender(c.clone()), Receiver(c, PhantomData))
 }
 
