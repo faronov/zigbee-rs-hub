@@ -417,10 +417,12 @@ For every candidate, record final app-image size, slot headroom, loaded
 ELF sections, static IRAM/DRAM, task-stack reservations and runtime
 heap/stack high-water separately. Keep identical paths, toolchains and
 unrelated features when comparing sizes. Do not count debug ELF data or
-NOLOAD flash address reservations as image bytes. SDK-level TLS removal is
-not pursued: esp-tls is required by esp-mqtt (and a future HTTPS client);
-the S3 images build mbedTLS as a TLS client only, without Wi-Fi
-Enterprise (7 KB).
+NOLOAD flash address reservations as image bytes. The S3 images build
+mbedTLS as a TLS client only, without Wi-Fi Enterprise (7 KB); the 4 MB
+ones, which have no TLS, without the crypto only TLS uses
+(`firmware/hub/sdkconfig.4mb`: P-384, SHA-384/512, AES-GCM, ARIA; about
+9 KB). An image with TLS cannot leave that out: github.com's chain ends in
+a P-384 root and is signed with SHA-384 (`crates/hub-update/certs`).
 
 ## 5. Delivery and qualification
 
