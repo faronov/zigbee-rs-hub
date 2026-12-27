@@ -166,7 +166,7 @@ impl Runner {
             warn!("host store unavailable ({e}): RAM only, what is paired now is lost at the next restart");
             ev["error"] = e.into();
         } else if let Some(e) = crate::backend::store_error(&j) {
-            warn!("host store {e}: records that would take the room kept for compacting are refused");
+            warn!("host store: {e}; records are refused");
             ev["error"] = e.into();
         } else if state != "ok" {
             warn!("host store {state}: {} of {} bytes ({} %)", j.used_bytes, j.capacity_bytes, j.fill_pct());

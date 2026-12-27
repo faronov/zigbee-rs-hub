@@ -3062,6 +3062,64 @@ fn ezsp_an_older_backup_of_the_running_network_keeps_its_newer_counters() {
     rig.finish();
 }
 
+/// `flash` as a hub before 0.5.0 left it once full: a snapshot that began
+/// in the last sector, no room anywhere.
+fn full_since_an_old_release(flash: &mut MemFlash) {
+    let size = flash.sector_size() as usize;
+    let record = |ty: u8, payload: &[u8]| {
+        let head = [&(payload.len() as u16).to_le_bytes()[..], &[ty]].concat();
+        let crc = hub_store::crc::crc32c(&[&head, payload].concat());
+        [&head[..], &[0], payload, &crc.to_le_bytes()].concat()
+    };
+    let header = |i: usize| flash.bytes()[i * size..][..8].try_into().unwrap();
+    let headers: Vec<[u8; 8]> = (0..flash.sectors() as usize).map(header).collect();
+    let used = |h: &[u8; 8]| h.starts_with(b"ZHJ1");
+    let mut seq = headers.iter().filter(|h| used(h)).map(|h| u32::from_le_bytes(h[4..].try_into().unwrap())).max().unwrap();
+    let last = headers.iter().rposition(|h| !used(h)).unwrap();
+    for i in (0..headers.len()).filter(|i| !used(&headers[*i])) {
+        seq += 1;
+        let mut b = [&b"ZHJ1"[..], &seq.to_le_bytes(), &[0xFF; 4]].concat();
+        b.extend(hub_store::crc::crc32c(&b).to_le_bytes());
+        if i == last {
+            b.extend(record(0x01, &7u32.to_le_bytes()));
+        }
+        let room = size - b.len() - 8;
+        b.extend(record(0x7E, &vec![0; room]));
+        flash.erase(i as u32).unwrap();
+        flash.write((i * size) as u32, &b).unwrap();
+    }
+}
+
+/// A store that takes no more writes says so with the way out; a backup
+/// can still be made, and a restore is refused before the radio is
+/// touched.
+#[test]
+fn a_store_without_room_since_an_old_release_says_so() {
+    let flash = SharedFlash::new();
+    let rig = Rig::ezsp(ezsp_sim(true, 0xDD), flash.store());
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    rig.finish();
+    full_since_an_old_release(&mut flash.0.lock().unwrap());
+
+    let rig = Rig::ezsp_fresh(ezsp_sim(true, 0xDD), flash.store());
+    let sim = rig.ezsp.clone().unwrap();
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let store = ok(&call(&rig.app, sid, &rx, 1, json!({"type": "hub/system"})))["store"].clone();
+    assert_eq!((&store["state"], &store["error"]), (&json!("error"), &json!(crate::backend::STORE_READ_ONLY)), "{store}");
+    let mut backup = ok(&call(&rig.app, sid, &rx, 2, json!({"type": "network/backup"}))).clone();
+    assert_eq!(backup["extended_pan_id"], "dddddddddddddddd", "{backup}");
+    backup["extended_pan_id"] = json!("eeeeeeeeeeeeeeee");
+    let restore = json!({"type": "network/restore", "backup": backup, "force": true, "confirm": true});
+    let r = call(&rig.app, sid, &rx, 3, restore);
+    assert_eq!(r["success"], false, "{r}");
+    assert!(r["error"]["message"].as_str().unwrap().contains("nothing was changed"), "{r}");
+    let (up, net) = sim.ncp(|n| (n.config().network_formed, n.config().network.extended_pan_id));
+    assert_eq!((up, net), (true, [0xDD; 8]));
+    rig.finish();
+}
+
 /// EZSP (`NcpNv`): a restore over a network the NCP stores needs `force`,
 /// over records of another network `confirm` (they are re-tagged);
 /// refused, neither the NCP nor the records change. Confirmed, the records

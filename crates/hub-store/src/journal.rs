@@ -89,7 +89,10 @@
 //! runs to the head are given back but its last, and the state is read
 //! again without them. When that one had filled the ring and its last
 //! sector (that release could not write any more), the frame-counter
-//! checkpoints are raised by [`FC_MARGIN`].
+//! checkpoints are raised by [`FC_MARGIN`]. Without room for the raised
+//! ones (that snapshot had one sector, and none can be freed) its beginning
+//! stays, so every open raises them again, and the journal takes no more
+//! writes ([`JournalStats::read_only`]).
 
 use std::cell::RefCell;
 use std::io;
@@ -185,6 +188,9 @@ pub struct JournalStats {
     /// written; the log has the error): none succeeded since. Values that
     /// would take the room kept for them are refused meanwhile.
     pub compaction_error: Option<&'static str>,
+    /// The raised frame counters of a snapshot an earlier release left in a
+    /// full journal found no room: it takes no more writes, for good.
+    pub read_only: bool,
     /// Bytes programmed since open (records, commit bytes, sector headers
     /// and their clearing).
     pub programmed_bytes: u64,
@@ -229,6 +235,8 @@ pub struct Journal<F: Flash> {
     /// The last compaction stopped at an error (not for want of room):
     /// where (`STUCK_*`) and the error; none succeeded since.
     stalled: Option<(&'static str, String)>,
+    /// [`JournalStats::read_only`].
+    read_only: bool,
     /// Where the compaction under way is (`STUCK_*`).
     stage: &'static str,
     /// Refusals for want of room since a put last tried a compaction again,
@@ -365,6 +373,7 @@ impl<F: Flash> Journal<F> {
             refused: 0,
             refused_max: 0,
             stalled: None,
+            read_only: false,
             stage: STUCK_WRITE,
             waited: 0,
             wait_every: 1,
@@ -550,8 +559,28 @@ impl<F: Flash> Journal<F> {
         // the next open finds it as it was). One that cannot be cleared
         // fails the open, the hub runs without its store: what it wrote
         // would be taken for that snapshot's records and given back.
-        for &at in begins {
+        // (Nor can a sector be opened after the last sequence there is, which
+        // only a damaged or foreign header has.)
+        let exhausted = self.next_seq().is_err();
+        let last = full && (exhausted || open == Some(self.head_seq));
+        for &at in &begins[..begins.len() - usize::from(last)] {
             self.program(at + 4, &[0; 8])?;
+        }
+        if last {
+            // No sector of its own to give back: room for the raised
+            // checkpoints first (sectors the ring can extend into, or the
+            // oldest ones), its beginning only then.
+            self.n = self.seqs.len() as u32;
+            while !exhausted && self.free_sectors() == 0 && matches!(self.reclaim(0), Ok(true)) {}
+            if exhausted || self.free_sectors() == 0 {
+                warn!("host store: no room for the raised frame counters: no more writes");
+                for f in self.state.fc.iter_mut().flatten() {
+                    f.limit = f.limit.saturating_add(FC_MARGIN);
+                }
+                self.read_only = true;
+                return Ok(());
+            }
+            self.program(begins[begins.len() - 1] + 4, &[0; 8])?;
         }
         let Some(from) = open else { return Ok(()) };
         // Its sectors but the last given back.
@@ -656,6 +685,13 @@ impl<F: Flash> Journal<F> {
         result.map(|()| at)
     }
 
+    fn writable(&self) -> io::Result<()> {
+        if self.read_only {
+            return Err(io::Error::new(io::ErrorKind::StorageFull, "the host store takes no more writes"));
+        }
+        Ok(())
+    }
+
     /// Durably append one change, then apply it.
     pub fn commit(&mut self, change: Change) -> io::Result<()> {
         self.commit_many(std::slice::from_ref(&change))
@@ -665,6 +701,7 @@ impl<F: Flash> Journal<F> {
     /// committed; compaction only runs after the last one (a multi-part
     /// key/value put is never split by it).
     pub fn commit_many(&mut self, changes: &[Change]) -> io::Result<()> {
+        self.writable()?;
         // No sector free and no room at the head (the reserve used up): a
         // sector compacted first, so a delete or a frame counter is not
         // refused for want of the room it would free.
@@ -730,6 +767,7 @@ impl<F: Flash> Journal<F> {
     /// store as a value rewritten in place is. Until they are deleted both
     /// take room: the records must then still fit outside the reserve.
     pub fn put_freeing(&mut self, key: &str, value: &[u8], always: bool, freed: u32) -> io::Result<()> {
+        self.writable()?;
         let new = self.value_bytes(key.len(), value.len() as u32);
         let old = match (self.state.kv.get(key).map(|e| e.len), freed) {
             (None, 0) => 0,
@@ -936,6 +974,7 @@ impl<F: Flash> Journal<F> {
 
     /// Compacts every live sector but the head's once (tests, tools).
     pub fn compact(&mut self) -> io::Result<()> {
+        self.writable()?;
         let head = self.head_seq;
         while self.live_from < head && self.reclaim(0)? {}
         Ok(())
@@ -1193,6 +1232,7 @@ impl<F: Flash> Journal<F> {
             quarantined: self.quarantined,
             compactions_deferred: self.deferred,
             compaction_error: self.stalled.as_ref().map(|(stage, _)| *stage),
+            read_only: self.read_only,
             programmed_bytes: self.programmed,
             copied_bytes: self.copied,
             erased_sectors: self.erased,
@@ -2272,6 +2312,127 @@ mod tests {
         f.budget = None;
         let j = Journal::open(f).unwrap();
         assert_eq!(j.kv_read("dev/a").unwrap(), Some(big(1, 2500)));
+    }
+
+    /// A 16-sector journal as a release before 0.5.0 left it: every sector
+    /// full, a snapshot begun in the last one that restates the first
+    /// `restated` values (nine to a sector), the head full too. `sectors`:
+    /// of the region. The last limit written: 500.
+    fn full_after_a_snapshot_of_one_sector(sectors: u32, restated: usize) -> MemFlash {
+        let mut j = Journal::open_with_base(MemFlash::new(sectors, 4096), 16).unwrap();
+        let value = |k: usize| HostState::kv_changes(&format!("dev/{k:03}"), &big(k as u8, 400)).remove(0);
+        let write = |j: &mut Journal<MemFlash>, c: &Change| {
+            let (t, payload) = c.encode();
+            j.write_record(t, &payload).unwrap();
+        };
+        (0..135).for_each(|k| write(&mut j, &value(k)));
+        assert_eq!(j.head_seq, 15);
+        j.next_sector().unwrap();
+        j.write_record(rec::SNAP_BEGIN, &7u32.to_le_bytes()).unwrap();
+        (0..restated).for_each(|k| write(&mut j, &value(k)));
+        while j.head.unwrap().1 + 20 <= 4096 {
+            write(&mut j, &fc(500));
+        }
+        assert_eq!((j.head_seq, j.live()), (16, 16));
+        j.into_flash()
+    }
+
+    fn values(j: &Journal<MemFlash>) -> usize {
+        (0..135).filter(|k| j.kv_read(&format!("dev/{k:03}")).unwrap() == Some(big(*k as u8, 400))).count()
+    }
+
+    /// No room for the raised limit: nothing is written, each open raises
+    /// it again, and the journal says that it takes no more writes.
+    #[test]
+    fn a_limit_raised_without_room_is_raised_at_every_open() {
+        let mut flash = full_after_a_snapshot_of_one_sector(16, 5);
+        for _ in 0..3 {
+            let mut j = Journal::open(flash).unwrap();
+            assert_eq!((j.state().fc[0].unwrap().limit, values(&j)), (500 + FC_MARGIN, 135));
+            assert_eq!(j.commit(fc(600)).unwrap_err().kind(), io::ErrorKind::StorageFull);
+            assert_eq!(j.put("a", b"b", true).unwrap_err().kind(), io::ErrorKind::StorageFull);
+            assert!(j.commit(Change::KvDel("dev/001".into())).is_err() && j.compact().is_err());
+            let st = j.stats();
+            assert!(st.read_only && (st.programmed_bytes, st.erased_sectors) == (0, 0), "{st:?}");
+            flash = j.into_flash();
+        }
+    }
+
+    /// What the fuzzer found (`fuzz/seeds/store_journal`, their flash
+    /// images), a snapshot begun in the last sector: four sectors with one
+    /// number; the last sector with the last number there is.
+    #[test]
+    fn a_limit_is_never_lower_at_the_next_open() {
+        let same_number = [
+            "5a484a3131ff5d09ffffffff60fa36e2140013000229ffffffffd16665652a6565658b8b8b8b8b091a3ee4af100013000202ffd56565658b8b8b8b8b8b8b8b09cfe2ba350800130002ffffff0001fffff02e2e3f01009000ff56b959fcffffff0100170081c16117a0ffffff04000100ffffffff28745791",
+            "5a484a31d6ffff81fffffffffe18dbd207000100ffffffffff0690ca1139",
+            "5a484a31d6ffff81fffffffffe18dbd204000100fbf90d000dfe66f504000100fbf90d532ad713b704000100fbff06902c9f8c1f",
+            "5a484a31d6ffff81fffffffffe18dbd206000100ffff1bffff297d1d80e6ffff05000100ffffffffff42fcc91cffffff01009000ff56b959fcffffff0100170081c16117a0ffffff07000100ffffff1bffff29de7eb3aaff05000100ffffffffff42fcc91cffffff01009000ff56b959fcffffff0100170081c16117a0ffffff04000100ffffff296b72256405000100ffffffffff42fcc91cffffff01009000ff56b959fcffffff0100170081c16117a0ffffff07000100ffffffffff0690ca1139",
+            "5a484a31d6ffff81fffffffffe18dbd204000100fbf90d000dfe66f504000100fbf90d532ad713b705000100fbf90dff29ca75705fffffff03000100ffff29d1473ad4ff0700ffffffffdfffffff8628bc6b4eff0d0013000229ff658b8b8b8b8b8b8b03095870f593ffffff0c00130002ffffffffffffffffffff865cd7464d0000ff002bf019cd",
+        ];
+        let last_number = [
+            "5a484a3131ff5d09ffffffff60fa36e20a0013000229ff4bffffffff069072a04e4a",
+            "5a484a31d6ffff81fffffffffe18dbd201000100f9b0cd5c0dffffff0200ff13ff4710df0792ffff01ffffffd16665652a6565658b8b8b8b",
+            "5a484a31ffffffffffffffffc9d0072201009000ff56b959fcffffff0100170081c16117a0ffffff02000100ffffc14c8f9effff01000d00ff3d8863f8ffffff0100170081c16117a0ffffff01000100901f852814",
+            "5a484a31d679ff81ffffffff4b8a535204000000ffffff29c71d345c05000100ffffffffff42fcc91cffffff01009000ff56b959fcffffff0100170081c16117a0ffffff07000100ffffffffff0690ca1139",
+            "5a484a31d6ffff81fffffffffe18dbd204000100fbf90d000dfe66f504000100fbf90d532ad713b705000100fbf90dff29ca75705fffffff03000100ffff29d1473ad4ff0700ffffffffdfffffff8628bc6b4eff0d0013000229ff658b8b8b8b8b8b8b03095870f593ffffff00001300e1976a63",
+        ];
+        for (sectors, limit) in [(same_number, 1_717_949_951), (last_number, u32::MAX)] {
+            let mut flash = MemFlash::new(5, 256);
+            for (i, hex) in sectors.iter().enumerate() {
+                let byte = |k| u8::from_str_radix(&hex[k..k + 2], 16).unwrap();
+                let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(byte).collect();
+                flash.write(i as u32 * 256, &bytes).unwrap();
+            }
+            let first = Journal::open(flash).unwrap();
+            let state = first.state().clone();
+            assert!(first.stats().read_only && state.fc.iter().flatten().any(|f| f.limit == limit), "{:?}", state.fc);
+            assert_eq!(Journal::open(first.into_flash()).unwrap().state(), &state);
+        }
+    }
+
+    /// Room found (the region is larger than that release's ring, or the
+    /// oldest sector holds nothing in force): raised once, for good, and the
+    /// journal goes on. A power cut on the way loses no record.
+    #[test]
+    fn a_limit_raised_with_room_is_stored() {
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone)]
+        struct Shared(Arc<Mutex<MemFlash>>);
+        impl Flash for Shared {
+            fn sector_size(&self) -> u32 {
+                self.0.lock().unwrap().sector_size()
+            }
+            fn sectors(&self) -> u32 {
+                self.0.lock().unwrap().sectors()
+            }
+            fn read(&mut self, offset: u32, buf: &mut [u8]) -> io::Result<()> {
+                self.0.lock().unwrap().read(offset, buf)
+            }
+            fn write(&mut self, offset: u32, data: &[u8]) -> io::Result<()> {
+                self.0.lock().unwrap().write(offset, data)
+            }
+            fn erase(&mut self, sector: u32) -> io::Result<()> {
+                self.0.lock().unwrap().erase(sector)
+            }
+        }
+        for (sectors, restated) in [(20, 5), (16, 9)] {
+            let flash = full_after_a_snapshot_of_one_sector(sectors, restated);
+            let open = |f: MemFlash| Journal::open_with_base(f, 16);
+            let mut j = open(open(flash.clone()).unwrap().into_flash()).unwrap();
+            assert_eq!((j.state().fc[0].unwrap().limit, values(&j)), (500 + FC_MARGIN, 135));
+            assert!(!j.stats().read_only);
+            j.commit(fc(500 + FC_MARGIN + 1)).unwrap();
+            for budget in 0..80 {
+                let shared = Shared(Arc::new(Mutex::new(flash.clone())));
+                shared.0.lock().unwrap().budget = Some(budget);
+                let _ = Journal::open_with_base(shared.clone(), 16);
+                let mut f = shared.0.lock().unwrap().clone();
+                f.budget = None;
+                let j = open(f).unwrap();
+                assert!(j.state().fc[0].unwrap().limit >= 500 && values(&j) == 135, "budget {budget}");
+            }
+        }
     }
 
     fn left_full_then(fill_last: bool) {
