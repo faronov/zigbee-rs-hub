@@ -291,7 +291,7 @@ struct Platform;
 
 impl crate::Platform for Platform {
     fn system(&self) -> J {
-        json!({"version": "baseline", "uptime_s": 12, "heap": {"free": 65000, "min_free": 57000, "largest_block": 31000}})
+        json!({"version": "baseline 0.0.1", "uptime_s": 12, "heap": {"free": 65000, "min_free": 57000, "largest_block": 31000}})
     }
     fn wifi_channel(&self) -> Option<u8> {
         Some(6)

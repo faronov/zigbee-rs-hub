@@ -39,6 +39,13 @@ fn zone_name(n: &str) -> bool {
     (1..=64).contains(&n.len()) && n.as_bytes()[0].is_ascii_alphabetic() && n.bytes().all(|c| c.is_ascii_alphanumeric() || b"/_+-".contains(&c))
 }
 
+/// `0.7.8` of a platform's version (`0.7.8`, `zrh-hub 0.7.8`,
+/// `tbr-hub-0.7.8`).
+fn plain_version(v: &str) -> Option<&str> {
+    let v = v.split_whitespace().last()?;
+    v.match_indices(|c: char| c.is_ascii_digit()).map(|(i, _)| i).find(|i| *i == 0 || v.as_bytes()[i - 1] == b'-').map(|i| &v[i..])
+}
+
 pub(super) fn wall_s() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -265,8 +272,15 @@ impl Admin {
     }
 
     /// The kept developer mode (`hub/info` `developer_mode`, with the
-    /// advanced console only) and the image's `edition`.
+    /// advanced console only) and the image's `edition` and `version`.
     pub fn load_developer(&mut self, kv: &dyn KvStore, api: &mut ApiServer) {
+        if let Some(p) = &self.platform {
+            p.system_parts(&mut |k, v| {
+                if let Some(v) = v.as_str().filter(|_| k == "version").and_then(plain_version) {
+                    api.set_info("version", v.into());
+                }
+            });
+        }
         api.set_info("edition", if cfg!(feature = "dev") { "devtools" } else { "standard" }.into());
         if cfg!(feature = "advanced") {
             let on = kv::get(kv, DEVELOPER_KEY).is_some();
@@ -359,5 +373,17 @@ impl Admin {
         }
         self.platform()?.set_mode(&q.mode).map_err(|e| ApiError::new("failed", e))?;
         Ok(json!({"mode": q.mode, "rebooting": true}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_version_without_the_firmware_name() {
+        let of = super::plain_version;
+        for v in ["0.7.8-rc1", "zigbee-rs-hub 0.7.8-rc1", "zrh-s31hub-0.7.8-rc1"] {
+            assert_eq!(of(v), Some("0.7.8-rc1"));
+        }
+        assert_eq!((of("zrh-s31hub"), of("")), (None, None));
     }
 }

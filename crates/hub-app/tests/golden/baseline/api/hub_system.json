@@ -110,5 +110,5 @@
   "time": "<volatile>",
   "time_synced": true,
   "uptime_s": 12,
-  "version": "baseline"
+  "version": "baseline 0.0.1"
 }

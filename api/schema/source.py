@@ -584,6 +584,7 @@ REQUESTS: dict[str, dict[str, Any]] = {
                 "name": S,
                 "api_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$"},
                 "advanced": B,
+                "version": desc(S, "API 1.20: the hub's firmware version, e.g. 0.7.8"),
                 "edition": desc(S, "standard, devtools"),
                 "developer_mode": B,
                 "features": arr(S),
