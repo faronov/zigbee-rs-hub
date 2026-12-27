@@ -319,7 +319,7 @@ function call(type,p={},q){return new Promise((ok,no)=>{if(!ws||ws.readyState!=1
 // The platform's data region not in use (`hub/system` `storage.warning`:
 // the board's table missing, as after only the app was installed).
 function rmBan(g){const w=g&&g.warning,b=$("#rmban");b.classList.toggle("hide",!w);if(w)b.textContent=w}
-function stBan(s){const u=s&&s.state=="unavailable",b=$("#stban");b.classList.toggle("hide",!u);if(u)b.textContent="Host store unavailable ("+s.error+"): the hub runs in RAM only, devices paired now are lost at the next restart"}
+function stBan(s){const u=s&&s.error,b=$("#stban");b.classList.toggle("hide",!u);if(u)b.textContent=s.state=="error"?"Host store: "+u:"Host store unavailable ("+u+"): the hub runs in RAM only, devices paired now are lost at the next restart"}
 // network/reset of a stored network that is not up: only after a
 // separate, typed confirmation, with the same network token. After a
 // refusal the network is shown anew (one no longer confirmed: decided anew).
@@ -916,7 +916,7 @@ function loadSys(){call("hub/system").then(s=>{const h=s.heap||{},w=s.wifi||{},a
   ["Board",s.board],["Ethernet",s.ethernet&&[s.ethernet.state,s.ethernet.ip].filter(Boolean).join(" · ")],
 // gateway:end
   ["Wi-Fi",[w.ssid,w.state,w.ip,w.rssi!=null&&w.rssi+" dBm",w.channel&&"channel "+w.channel].filter(Boolean).join(" · ")],["Reset reason",(s.crash&&s.crash.reset)||s.reset_reason],["Crashes",s.crash&&s.crash.records&&s.crash.records+" kept, "+s.crash.unacked+" new: Diagnostics › Crashes"],["NCP",n.fw&&n.fw+(n.resumes!=null?" · "+n.resumes+" resumes":"")+(n.restarts!=null?", "+n.restarts+" restarts":"")],["NCP error",n.last_error],
-  ["Store",s.store&&(s.store.error?"unavailable, RAM only: "+s.store.error:s.store.volatile?"RAM only"+(s.storage&&s.storage.ram_only?": "+s.storage.ram_only:""):"hubdata, generation "+s.store.journal_generation)],["App",a.devices+" devices, "+a.sessions+" sessions, APS "+(a.aps?(a.aps.delivered!=null?a.aps.delivered+" delivered / "+a.aps.not_delivered+" not delivered / "+(a.aps.busy+a.aps.failed)+" refused":a.aps.accepted+" ok / "+a.aps.failed+" failed"):"")]]);
+  ["Store",s.store&&(s.store.error?(s.store.state=="error"?"":"unavailable, RAM only: ")+s.store.error:s.store.volatile?"RAM only"+(s.storage&&s.storage.ram_only?": "+s.storage.ram_only:""):"hubdata, generation "+s.store.journal_generation)],["App",a.devices+" devices, "+a.sessions+" sessions, APS "+(a.aps?(a.aps.delivered!=null?a.aps.delivered+" delivered / "+a.aps.not_delivered+" not delivered / "+(a.aps.busy+a.aps.failed)+" refused":a.aps.accepted+" ok / "+a.aps.failed+" failed"):"")]]);
  if(w.ssid&&!$("#wss").value)$("#wss").value=w.ssid}).catch(()=>{})}
 // MQTT bridge settings: checkboxes and fields map 1:1 to mqtt/config.
 const mqF={mqh:"host",mqp:"port",mqu:"username",mqc:"client_id",mqb:"base_topic",mqk:"keepalive_s",mqx:"discovery_prefix",mqq:"qos"},mqB={mqe:"enabled",mqd:"discovery",mqr:"retain_state",mqa:"retain_availability"};

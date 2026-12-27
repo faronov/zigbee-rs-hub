@@ -56,8 +56,9 @@ cargo +nightly-2026-11-01 run --manifest-path fuzz/Cargo.toml --example seeds
 
 The targets with structured input (`arbitrary`: `ash_link`, `zrhp_link`,
 `zcl_engine`, `ota_file`, `zha_db`, `store_journal`, `ws_api`) have no
-seeds: their harnesses build valid state themselves (a connected link,
-interviewed devices, CRCs that match). `dict/` holds libFuzzer
+such seeds: their harnesses build valid state themselves (a connected link,
+interviewed devices, CRCs that match). `seeds/store_journal/` holds inputs
+the fuzzer found. `dict/` holds libFuzzer
 dictionaries (API types and fields, backup keys).
 
 ## Builds

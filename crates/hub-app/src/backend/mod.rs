@@ -255,10 +255,15 @@ pub fn store_facts(volatile: bool, j: &hub_store::JournalStats) -> serde_json::V
     v
 }
 
+/// [`JournalStats::read_only`](hub_store::JournalStats::read_only), and the way out.
+pub const STORE_READ_ONLY: &str = "it is full since a hub version before 0.5.0 and takes no more writes: changes are lost at \
+     the next restart. Download a backup now, then install the hub again with its flash erased and restore the backup";
+
 /// Why the store is `unavailable` or in `error`.
 pub fn store_error(j: &hub_store::JournalStats) -> Option<String> {
     j.unavailable
         .map(str::to_string)
+        .or_else(|| j.read_only.then(|| STORE_READ_ONLY.into()))
         .or_else(|| j.compaction_error.map(|e| format!("compaction stuck at a flash error: {e}")))
 }
 
@@ -268,12 +273,13 @@ pub fn store_error(j: &hub_store::JournalStats) -> Option<String> {
 /// state before (back to `ok` below 75 %, not flapping). `unavailable`:
 /// the store could not be opened (its records in RAM this boot). `error`
 /// (API 1.11): its compactions are stuck at a flash error, records that
-/// would take the room kept for them are refused (`storage full`).
+/// would take the room kept for them are refused (`storage full`), or it
+/// takes no more writes ([`STORE_READ_ONLY`]).
 pub fn store_state(j: &hub_store::JournalStats, was: Option<&'static str>) -> &'static str {
     if j.unavailable.is_some() {
         return "unavailable";
     }
-    if j.compaction_error.is_some() {
+    if j.compaction_error.is_some() || j.read_only {
         return "error";
     }
     if j.refusing {
