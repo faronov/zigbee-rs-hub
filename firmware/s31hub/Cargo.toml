@@ -42,15 +42,15 @@ hub-ezsp = { path = "../../crates/hub-ezsp" }
 # workspace's zigbee-rs crates, which the hub crates bring here too, so the
 # image has one copy of each. A move of that pin moves these and both
 # Cargo.lock files with it (tools/test_zigbee_rs_pin.py).
-esp-idf-radio = { git = "https://github.com/faronov/zigbee-rs", rev = "d9c49e93c817c859b7082d43f288e1db840bb733", features = ["time-driver"] }
-ncp-coordinator-app = { git = "https://github.com/faronov/zigbee-rs", rev = "d9c49e93c817c859b7082d43f288e1db840bb733" }
+esp-idf-radio = { git = "https://github.com/faronov/zigbee-rs", rev = "b0e019cb9ceea5a784fe47d33edd6241e921d8f9", features = ["time-driver"] }
+ncp-coordinator-app = { git = "https://github.com/faronov/zigbee-rs", rev = "b0e019cb9ceea5a784fe47d33edd6241e921d8f9" }
 # The coordinator app's APS-table lifecycle (`PersistentApsTables`), as the
 # ESP32 NCP image (TempMaster off: the ESP-IDF radio has no timed TX).
-router-app = { git = "https://github.com/faronov/zigbee-rs", rev = "d9c49e93c817c859b7082d43f288e1db840bb733", default-features = false, features = ["centralized-tclk", "global-aps-counter", "ncp-capacity", "green-power-sink", "idle-maintenance"] }
+router-app = { git = "https://github.com/faronov/zigbee-rs", rev = "b0e019cb9ceea5a784fe47d33edd6241e921d8f9", default-features = false, features = ["centralized-tclk", "global-aps-counter", "ncp-capacity", "green-power-sink", "idle-maintenance"] }
 # The NV journals (the features are ncp-coordinator-app's).
-zigbee-runtime = { git = "https://github.com/faronov/zigbee-rs", rev = "d9c49e93c817c859b7082d43f288e1db840bb733", default-features = false }
+zigbee-runtime = { git = "https://github.com/faronov/zigbee-rs", rev = "b0e019cb9ceea5a784fe47d33edd6241e921d8f9", default-features = false }
 # The coordinator's MAC role: PAN coordinator, the NCP capacity.
-zigbee-mac = { git = "https://github.com/faronov/zigbee-rs", rev = "d9c49e93c817c859b7082d43f288e1db840bb733", features = ["pan-coordinator", "ncp-capacity"] }
+zigbee-mac = { git = "https://github.com/faronov/zigbee-rs", rev = "b0e019cb9ceea5a784fe47d33edd6241e921d8f9", features = ["pan-coordinator", "ncp-capacity"] }
 embedded-storage = "0.3"
 # The NCP's idle wait (esp-idf-radio's `time-driver` is the image's only
 # embassy-time driver: esp-idf-svc's `embassy-time-driver` stays off).
