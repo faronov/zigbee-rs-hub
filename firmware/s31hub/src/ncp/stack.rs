@@ -7,7 +7,8 @@
 //! thread (core 1, [`super::start`]).
 //!
 //! Sessions ([`run`]): start the radio, compose, serve until a reset
-//! (`SYS_RESET`, or the hub's [`super::Control`]: a hook's `Break`), tear
+//! (`SYS_RESET`, the NCP's own after a minute of failed stack steps, which it
+//! tells the hub first, or the hub's [`super::Control`]: a hook's `Break`), tear
 //! everything down (port, app and stores, GP store, security journal,
 //! device with its MAC and radio, profile: `compose_scoped`), and compose
 //! again in the same PSRAM slots with a new radio and a new dispatcher
@@ -304,11 +305,11 @@ fn session(slots: &mut Slots, link: &mut PipeLink, number: u32) -> Result<String
     let ncp: &mut MaybeUninit<Ncp<LOG_RECORDS>> = slots.ncp;
     let composed = setup::compose_scoped(&mut slots.coordinator, &mut parts, &CONFIG, Clock::now_ms, async |port| {
         super::mark("composition: profile, device and MAC, journals opened, app, port");
-        let mut platform = InProcPlatform { factory_ieee: ieee, base: [0; 2] };
+        let mut platform = InProcPlatform { factory_ieee: ieee, base: [0; 3] };
         let identity = NcpIdentity {
             flash_size: flash_size(),
             // A later session: the host asked for it (SYS_RESET, the hub's
-            // reset).
+            // reset), or the NCP itself (it said so: `EVT_FATAL`).
             reset_reason: if number == 1 { reset_reason() } else { 7 },
             ..NcpIdentity::coordinator(super::FW_VERSION, super::CHIP, super::BOARD, super::PRODUCT)
         };
@@ -355,14 +356,15 @@ impl<L> NcpHooks<L> for Hooks {
         }
     }
 
-    /// `SYS_RESET` (its response is in the pipe): the session ends. Mode 1
+    /// `SYS_RESET` (its response is in the pipe), or the NCP's own restart
+    /// after its `EVT_FATAL` (mode 0): the session ends. Mode 1
     /// (the ROM loader) has no meaning in process: the same restart.
     async fn request(&mut self, _ncp: &mut L, request: PlatformRequest) -> ControlFlow<String> {
         let PlatformRequest::Reset { mode } = request;
         if mode != 0 {
             warn!("ncp: SYS_RESET mode {mode}: no ROM loader in process, a normal restart");
         }
-        ControlFlow::Break(format!("SYS_RESET mode {mode}"))
+        ControlFlow::Break(format!("SYS_RESET or a failing stack, mode {mode}"))
     }
 
     async fn idle(&mut self, max_us: u64) {
@@ -378,7 +380,7 @@ impl<L> NcpHooks<L> for Hooks {
 struct InProcPlatform {
     factory_ieee: [u8; 8],
     /// `DIAG_RESET_COUNTERS` baseline of the MAC counters.
-    base: [u32; 2],
+    base: [u32; 3],
 }
 
 /// The PHY library's TX power table on the ESP32-S31 (`bt_bb_get_tx_pwr_table`,
@@ -400,9 +402,9 @@ const fn tx_power_step(dbm: i8) -> i8 {
 }
 
 impl InProcPlatform {
-    fn mac_counters() -> [u32; 2] {
+    fn mac_counters() -> [u32; 3] {
         let s = esp_idf_radio::radio_stats();
-        [s.tx_started, s.tx_timeouts]
+        [s.tx_started, s.tx_timeouts, s.rx_ring_full]
     }
 }
 
@@ -431,8 +433,9 @@ impl NcpPlatform for InProcPlatform {
     }
 
     /// The MAC group (bit 1): `mac_tx` (0x0201, transmissions handed to
-    /// the driver) and `mac_tx_errors` (0x0204, no TX result within the
-    /// bound). esp-idf-radio's other counters do not match the spec's
+    /// the driver), `mac_tx_errors` (0x0204, no TX result within the
+    /// bound) and `mac_rx_dropped` (0x0209, the receive ring was full).
+    /// esp-idf-radio's other counters do not match the spec's
     /// definitions (its TX failures do not tell a missing ACK from a busy
     /// channel), so they are not reported here (the console's `radio` shows
     /// them).
@@ -441,6 +444,7 @@ impl NcpPlatform for InProcPlatform {
             let now = Self::mac_counters();
             sink(0x0201, now[0].wrapping_sub(self.base[0]));
             sink(0x0204, now[1].wrapping_sub(self.base[1]));
+            sink(0x0209, now[2].wrapping_sub(self.base[2]));
         }
     }
 
