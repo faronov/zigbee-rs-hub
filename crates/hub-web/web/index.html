@@ -85,11 +85,11 @@ progress{width:12em}
 <h2>API token</h2>
 <p class="mut">The hub's console prints it with <code>token</code>; a link ending in <code>#token=…</code> also works.</p>
 <form id="lf"><input id="tok" type="password" autocomplete="current-password" placeholder="token" required><button class="p">Connect</button></form>
-<div id="lk" class="hide"><p class="mut">No token at hand? The hub gives it to this page once you confirm at the hub.</p><button id="lkb">Get the token with the hub's button</button><p id="lkm"></p></div>
+<div id="lk" class="hide"><p class="mut">No token at hand? Confirm at the hub and this page gets it.</p><button id="lkb">Get the token with the hub's button</button><p id="lkm"></p></div>
 </div>
 <nav id="tabs"></nav><div id="mnx"></div>
 <main id="app" class="hide">
-<p id="full" class="card hide"><b class="warn">The hub keeps closing this page's connection.</b> Too many tabs or clients (Home Assistant included: the oldest is dropped for a new one), or a weak link. Close unneeded tabs; retrying every minute. <button id="rc">Reconnect</button></p>
+<p id="full" class="card hide"><b class="warn">The hub keeps closing this page's connection.</b> Too many tabs or clients (Home Assistant counts; the oldest is dropped) or a weak link. Close unneeded tabs; retrying every minute. <button id="rc">Reconnect</button></p>
 <!-- gateway:start -->
 <p id="gsban" class="card hide" style="color:var(--bad)"></p>
 <!-- gateway:end -->
@@ -114,7 +114,7 @@ progress{width:12em}
 </div>
 <div data-tab="groups" data-title="Groups" class="tab">
 <section class="card"><h2>Groups</h2><form id="gcf" class="row"><input id="gcn" placeholder="name" required><input id="gci" class="num" placeholder="ID: auto"><button class="p">Create</button></form>
-<p class="mut">Members join with ZCL Add Group; a group of lights or switches gets its own device and entity, one groupcast per command. Sleepy members are asked when they wake: press a button.</p></section>
+<p class="mut">Lights or switches get a device and entity for the group, one groupcast per command. Sleepy members join when they wake: press a button.</p></section>
 <section class="devs" id="grps"></section>
 </div>
 <div data-tab="gp" data-title="Green Power" data-feat="green_power" class="tab">
@@ -125,7 +125,7 @@ progress{width:12em}
 <div id="gpq"></div>
 </section>
 <section class="card"><h2>Devices <span id="gpn" class="mut"></span></h2><label class="mut"><input type="checkbox" id="gpr" checked> remove from proxies too</label><ul class="ents" id="gpl"></ul></section>
-<section class="card"><h2>Bindings</h2><p class="mut">Bound buttons still fire their events: HA automations on them run as well.</p><ul class="ents" id="gpb"></ul>
+<section class="card"><h2>Bindings</h2><p class="mut">Bound buttons still fire their events, for HA automations too.</p><ul class="ents" id="gpb"></ul>
 <form id="gbf">
 <div class="row acts"><b>When</b><select id="bg"></select><input id="bc" list="bcl" class="num" placeholder="cmd" required><datalist id="bcl"></datalist><input id="bm" class="num" placeholder="mask"><input id="bv" class="num" placeholder="value"></div>
 <div class="row acts"><b>Then</b><select id="bt"></select><select id="be"></select><input id="bgr" class="num hide" placeholder="group"><select id="ba"><option value="">preset…</option><option value="6,2,fixed">toggle</option><option value="6,1,fixed">on</option><option value="6,0,fixed">off</option><option value="8,6,derived">level step</option><option value="8,5,derived">level move</option><option value="8,7,fixed">level stop</option><option value="5,5,derived">scene</option></select>
@@ -146,19 +146,19 @@ progress{width:12em}
 <div data-tab="catalog" data-title="Catalog" data-mod="catalog" class="tab"></div>
 <div data-tab="map" data-title="Map" class="tab">
 <section class="card"><div class="row"><h2 style="flex:1;margin:0">Network map</h2><label class="mut"><input type="checkbox" id="mprt"> Actual routes</label><span id="mpt" class="mut"></span><button class="p" id="mpb">Scan</button></div>
-<p class="mut">Every router asked for its neighbours (Mgmt_Lqi) and routes. Lines: LQI as each side reports it (A/B), green ≥ 150, orange ≥ 80, red below; dashed: an end device and its parent. Actual routes (from traffic, no scan): wide bands, strong when learned in the last 15 min, dotted where hops are unknown. Tap a device for its links.</p>
+<p class="mut">Lines: LQI each side reports (A/B), green ≥ 150, orange ≥ 80, red below; dashed: end device and parent. Bands: actual routes (from traffic, no scan), strong if learned in the last 15 min, dotted where hops are unknown. Tap a device for its links.</p>
 <div id="mp"></div><div id="mpd"></div><div id="mpl"></div></section>
 </div>
 <div data-tab="health" data-title="Health" data-mod="health" class="tab"></div>
 <div data-tab="auto" data-title="Automations" class="tab">
 <section class="card"><h2>Automations</h2><p id="aut" class="mut"></p><ul class="ents" id="aul"></ul></section>
 <section class="card"><h2 id="auh">New automation</h2>
-<div class="row"><input id="anm" placeholder="name" size="24"><label>mode <select id="amd"><option>single</option><option>restart</option></select></label><span class="mut">single ignores triggers while a run is in progress (e.g. in a “wait”); restart cancels the run and starts over</span></div>
+<div class="row"><input id="anm" placeholder="name" size="24"><label>mode <select id="amd"><option>single</option><option>restart</option></select></label><span class="mut">during a run (e.g. in a “wait”): single ignores triggers, restart starts over</span></div>
 <div class="row acts"><b>When</b><button id="aTn">+ trigger</button></div><div id="aT" class="aur"></div>
 <div class="row acts"><b>If</b><button id="aCn">+ condition</button><span id="aCm" class="mut">always</span></div><div id="aC" class="aur"></div>
 <div class="row acts"><b>Then</b><button id="aAn">+ action</button></div><div id="aA" class="aur"></div>
 <p id="auw" class="warn hide"></p>
-<details id="ajd"><summary class="mut">JSON (the whole rule, as the form shows it; device-support 14.8)</summary><textarea id="auj" rows="14" spellcheck="false"></textarea></details>
+<details id="ajd"><summary class="mut">JSON (the whole rule; device-support 14.8)</summary><textarea id="auj" rows="14" spellcheck="false"></textarea></details>
 <div class="row acts"><button class="p" id="aus">Save</button><button id="aux">Test run</button><button id="aun">New</button><button class="d hide" id="aud">Delete</button><span id="aum" class="mut"></span></div></section>
 <section class="card"><h2>Run history</h2><ul class="ents" id="aur"></ul><pre id="aurd" class="hide"></pre></section>
 </div>
@@ -178,12 +178,12 @@ progress{width:12em}
 <div id="es"></div></section>
 <section class="card f-active_scan"><h2>Zigbee networks nearby</h2><div class="row acts"><button id="asb">Find Zigbee networks</button><span id="ast" class="mut"></span></div><div id="as"></div></section>
 <section class="card"><h2>Backup and restore</h2>
-<p class="mut">In the Open ZigBee Coordinator Backup format, which other Zigbee coordinator software restores too. The file holds the network key: keep it private.</p>
+<p class="mut">Open ZigBee Coordinator Backup format, other coordinator software restores it too. The file holds the network key: keep it private.</p>
 <div class="row acts f-backup"><button class="p" id="bkb">Download backup</button><button id="bkl">Last automatic backup</button></div>
 <div class="row acts f-restore"><label>Restore from a file <input id="rsf" type="file" accept=".json,application/json"></label></div><div id="bks" class="mut"></div></section>
 <section class="card f-restore"><h2>Migrate from Zigbee2MQTT or ZHA</h2><p class="mut">Moves their network and devices to this hub without pairing again; names and groups come along.</p><button id="mgo">Start</button><div data-mod="mig"></div></section>
 <section class="card"><h2>New network</h2>
-<p class="mut">Replaces the network: every device must pair again. The current one is backed up and its file offered first.</p>
+<p class="mut">Replaces the network: every device must pair again. The current one is backed up first, its file offered.</p>
 <div class="row"><label>Channel <select id="nch"><option value="">quietest</option></select></label><label>PAN ID <input id="npan" placeholder="random" size="6"></label><label>Ext. PAN ID <input id="nepid" placeholder="random" size="17"></label><label>TX power <input id="ntx" type="number" class="num" placeholder="keep"></label><label><input id="nlv" type="checkbox"> announce the leave on air</label></div>
 <div class="row acts"><input id="nconf" placeholder="type RESET" size="11"><button class="d" id="nrb">Back up and reset</button></div></section>
 <section class="card f-radio"><h2>Zigbee radio</h2><div data-mod="radio"></div></section>
@@ -227,11 +227,11 @@ progress{width:12em}
 <p class="mut">Developer edition (devtools): the developer tools are always on.</p>
 <!-- dev:end -->
 <div class="row acts"><button id="tkb" class="f-token_rotate">New API token</button><button id="rbb" class="f-reboot">Reboot</button><button id="mdb" class="f-mode">Bridge mode…</button></div></section>
-<section class="card"><h2>Reporting defaults</h2><p class="mut">Generic attributes: min max change (s, s, raw units) or off; empty = built-in. Definitions and per-device settings win; devices are reconfigured.</p><table id="rpd"></table><div class="row acts"><button class="p" id="rpb">Save</button></div></section>
+<section class="card"><h2>Reporting defaults</h2><p class="mut">Generic attributes: min max change (s, s, raw units) or off; empty = built-in. Definitions and device settings win; devices are reconfigured.</p><table id="rpd"></table><div class="row acts"><button class="p" id="rpb">Save</button></div></section>
 <section class="card f-mqtt" id="mqcard"><h2>MQTT</h2>
-<p class="mut">Devices on an MQTT broker with Zigbee2MQTT's topics and payloads (Node-RED, ioBroker, openHAB, Home Assistant MQTT). Plain MQTT over TCP, no TLS: use a broker on your LAN. Home Assistant: use either the hub's integration or MQTT discovery, not both.</p>
+<p class="mut">Zigbee2MQTT's topics and payloads on a broker (Node-RED, ioBroker, openHAB). No TLS: use a broker on your LAN. Home Assistant: the hub's integration or MQTT discovery, not both.</p>
 <dl class="kv" id="mqs"></dl>
-<p class="warn hide" id="mqah">The broker refuses anonymous clients. Home Assistant's Mosquitto add-on needs a user: create one (Settings → People → Users, or the add-on's logins) and enter it here.</p>
+<p class="warn hide" id="mqah">The broker refuses anonymous clients. Home Assistant's Mosquitto add-on: create a user (Settings → People → Users, or the add-on's logins) and enter it here.</p>
 <div class="row"><label><input type="checkbox" id="mqe"> Enabled</label><input id="mqh" placeholder="broker host" size="16"><input id="mqp" type="number" class="num" placeholder="1883"></div>
 <div class="row"><input id="mqu" placeholder="user (optional)" size="12"><input id="mqw" type="password" placeholder="password" size="12"><input id="mqc" placeholder="client ID (auto)" size="14"></div>
 <div class="row"><label>Base topic <input id="mqb" size="12"></label><label>Keepalive <input id="mqk" type="number" class="num"> s</label><label>QoS <select id="mqq"><option>0</option><option>1</option></select></label></div>
@@ -318,8 +318,8 @@ function status(s,c){$("#conn").textContent=s;$("#dot").className="dot "+c}
 function call(type,p={},q){return new Promise((ok,no)=>{if(!ws||ws.readyState!=1)return no(new Error("not connected"));const id=++rid;pend[id]={ok,no,q};ws.send(JSON.stringify(Object.assign({id,type},p)))})}
 // The platform's data region not in use (`hub/system` `storage.warning`:
 // the board's table missing, as after only the app was installed).
-function rmBan(g){const w=g&&g.warning,b=$("#rmban");b.classList.toggle("hide",!w);if(w)b.textContent=w}
-function stBan(s){const u=s&&s.error,b=$("#stban");b.classList.toggle("hide",!u);if(u)b.textContent=s.state=="error"?"Host store: "+u:"Host store unavailable ("+u+"): the hub runs in RAM only, devices paired now are lost at the next restart"}
+function rmBan(g,w=g&&g.warning,b=$("#rmban")){b.classList.toggle("hide",!w);b.textContent=w||""}
+function stBan(s){const u=s&&s.error;rmBan(0,u&&"Host store "+s.state+": "+u+(s.state=="error"?"":". RAM only: devices paired now are lost at the next restart"),$("#stban"))}
 // network/reset of a stored network that is not up: only after a
 // separate, typed confirmation, with the same network token. After a
 // refusal the network is shown anew (one no longer confirmed: decided anew).
@@ -788,12 +788,12 @@ function renderSNet(){
  if(n.tx_power!=null&&document.activeElement!=$("#txp"))$("#txp").value=n.tx_power;txHint();
 }
 $("#chb").onclick=e=>{const c=+$("#ch").value;if(c==net.channel)return toast("Already on channel "+c);
- if(!confirm("Move the network to channel "+c+"? Routers follow within about 10 s; sleepy devices find it when they next wake up (some only after a rejoin)."))return;
+ if(!confirm("Move the network to channel "+c+"? Routers follow in about 10 s, sleepy devices when they next wake (some only after a rejoin)."))return;
  busy(e.target,act("network/change_channel",{channel:c}).then(r=>toast("Network on channel "+r.channel))).catch(()=>{})};
 // TX power: antenna-referred; the NCP clamps and rounds down to its steps.
 const TXR={1:[-24,20,"ESP32-H2"],2:[-15,20,"ESP32-C6"]};
 function txHint(){const n=net,m=n.tx_power_max!=null,r=m?[n.tx_power_min,n.tx_power_max,"This NCP"]:TXR[(n.ncp||{}).chip],i=$("#txp");if(r){i.min=r[0];i.max=r[1]}
- $("#txh").textContent=(r?r[2]+": "+r[0]+"…+"+r[1]+(m?" dBm":" dBm in 3 dB steps")+", rounded down. ":"")+"Antenna-referred, re-applied after NCP restarts. Mind your country's limit (EU: about +10 dBm EIRP with a gain antenna); more power helps sending, not hearing."}
+ $("#txh").textContent=(r?r[2]+": "+r[0]+"…+"+r[1]+(m?" dBm":" dBm in 3 dB steps")+", rounded down. ":"")+"At the antenna, kept over NCP restarts. Mind your country's limit (EU: about +10 dBm EIRP with a gain antenna); more power helps sending, not hearing."}
 $("#txb").onclick=e=>{if(!$("#txp").value)return toast("Enter dBm");const d=+$("#txp").value;busy(e.target,act("network/set_tx_power",{dbm:d}).then(r=>{$("#txi").textContent="requested "+r.requested_dbm+" dBm → applied "+r.applied_dbm+" dBm";net.tx_power=r.applied_dbm;net.tx_power_requested=d;renderSNet()})).catch(()=>{})};
 // Energy scan: the hub averages the passes and keeps the peak; the
 // recommendation mirrors its scoring (4 × energy, +1000 under Wi-Fi, +120
@@ -916,7 +916,7 @@ function loadSys(){call("hub/system").then(s=>{const h=s.heap||{},w=s.wifi||{},a
   ["Board",s.board],["Ethernet",s.ethernet&&[s.ethernet.state,s.ethernet.ip].filter(Boolean).join(" · ")],
 // gateway:end
   ["Wi-Fi",[w.ssid,w.state,w.ip,w.rssi!=null&&w.rssi+" dBm",w.channel&&"channel "+w.channel].filter(Boolean).join(" · ")],["Reset reason",(s.crash&&s.crash.reset)||s.reset_reason],["Crashes",s.crash&&s.crash.records&&s.crash.records+" kept, "+s.crash.unacked+" new: Diagnostics › Crashes"],["NCP",n.fw&&n.fw+(n.resumes!=null?" · "+n.resumes+" resumes":"")+(n.restarts!=null?", "+n.restarts+" restarts":"")],["NCP error",n.last_error],
-  ["Store",s.store&&(s.store.error?(s.store.state=="error"?"":"unavailable, RAM only: ")+s.store.error:s.store.volatile?"RAM only"+(s.storage&&s.storage.ram_only?": "+s.storage.ram_only:""):"hubdata, generation "+s.store.journal_generation)],["App",a.devices+" devices, "+a.sessions+" sessions, APS "+(a.aps?(a.aps.delivered!=null?a.aps.delivered+" delivered / "+a.aps.not_delivered+" not delivered / "+(a.aps.busy+a.aps.failed)+" refused":a.aps.accepted+" ok / "+a.aps.failed+" failed"):"")]]);
+  ["Store",s.store&&(s.store.error?s.store.state+": "+s.store.error:s.store.volatile?"RAM only"+(s.storage&&s.storage.ram_only?": "+s.storage.ram_only:""):"hubdata, generation "+s.store.journal_generation)],["App",a.devices+" devices, "+a.sessions+" sessions, APS "+(a.aps?(a.aps.delivered!=null?a.aps.delivered+" delivered / "+a.aps.not_delivered+" not delivered / "+(a.aps.busy+a.aps.failed)+" refused":a.aps.accepted+" ok / "+a.aps.failed+" failed"):"")]]);
  if(w.ssid&&!$("#wss").value)$("#wss").value=w.ssid}).catch(()=>{})}
 // MQTT bridge settings: checkboxes and fields map 1:1 to mqtt/config.
 const mqF={mqh:"host",mqp:"port",mqu:"username",mqc:"client_id",mqb:"base_topic",mqk:"keepalive_s",mqx:"discovery_prefix",mqq:"qos"},mqB={mqe:"enabled",mqd:"discovery",mqr:"retain_state",mqa:"retain_availability"};
@@ -999,7 +999,7 @@ $("#gnu").onclick=e=>{const f=$("#gnf").files[0];
 if(f&&gnc.mode=="stream")return gnTi(e,f);
 // tiup:end
 if(f)busy(e.target,f.arrayBuffer().then(async b=>{const u=new Uint8Array(b);if(gnEnv(u))return gnUp(u,void 0,"fw_update");const m=unmerge(u);if(!m)return gnUp(u);
- if(!m.h2)throw Error("a whole-flash image of another layout (the H2 NCP keeps otadata at 0x9000 and its app in an ota_0 at 0x10000): nothing uploaded");
+ if(!m.h2)throw Error("a whole-flash image of another layout (not otadata at 0x9000, ota_0 at 0x10000): nothing uploaded");
  try{const r=await gnUp(m.app);if(m.bootloader)await gnUp(m.bootloader,void 0,"bootloader");await gnUp(m.table,void 0,"partition_table");r.note="whole-flash image: its app, bootloader and partition table uploaded";return r}
  catch(x){call("ncp/update/abort").then(loadNcp,()=>{});throw x}}).then(r=>toast(r.note))).catch(x=>{$("#gnp").textContent="";toast(x.message)})};
 $("#gnb").onclick=e=>{const i=gnc.image;if(!i)return toast("Upload an image first");const z=i.kind=="zrhp",l=gnZ();
@@ -1087,7 +1087,7 @@ $("#gnw").onclick=e=>{const o=rel.nv;if(o&&confirm("Back to SONOFF's EmberZNet, 
 // gstore:end
 $("#gni").onclick=e=>{
 // gstore:start
-const g=rel.gk;if(g&&!rel.ncp){if(confirm("Download zigbee-rs NCP "+g.tag+" and flash it onto the MG24? The network is backed up first and goes onto the new firmware; the hub restarts on it."))busy(e.target,gkFlash(g,false)).catch(x=>{$("#gnp").textContent="";toast(x.message)});return}
+const g=rel.gk;if(g&&!rel.ncp){if(confirm("Download zigbee-rs NCP "+g.tag+" and flash it onto the MG24? The network is backed up first and moves with it; the hub restarts on the new firmware."))busy(e.target,gkFlash(g,false)).catch(x=>{$("#gnp").textContent="";toast(x.message)});return}
 // gstore:end
 const n=rel.ncp,w=rel.fw,z=gnc.zrhp&&gnc.zrhp.supported,dl=z&&gnc.online,up=z&&!dl&&w&&w.url&&w.release;if(!n)return;
 // hub:start
@@ -1438,7 +1438,7 @@ function auLoad(x,chk){
  let f=0;auB={};for(const k in x)if(!/^(v|triggers|conditions|actions)$/.test(k))auB[k]=x[k];
  V("anm",x.name||"");V("amd",x.mode||"single");
  for(const[k,l]of[["T",x.triggers],["C",x.conditions],["A",x.actions]]){$("#a"+k).textContent="";for(let y of l||[]){if(x.v<2&&k=="T"&&y&&y.type=="state"&&y.op=="changed"&&y.value!=null){y=Object.assign({},y);delete y.value;f=1}auRow(k,y,chk)}}
- $("#auw").textContent=f?"Format 1 rule: its “changed” triggers ignore their value (they fire at every change, as before).":"";$("#auw").classList.toggle("hide",!f);
+ $("#auw").textContent=f?"Format 1 rule: “changed” triggers fire at every change, whatever their value.":"";$("#auw").classList.toggle("hide",!f);
  if([..."TCA"].some(k=>[...$("#a"+k).children].some(r=>r.j)))$("#ajd").open=true;
  auBuild();
 }
@@ -1456,7 +1456,7 @@ function auEdit(id){
 function auSy(f){const r=auId&&au.rules[auId];if(!r||r.enabled===auE0||!f&&document.activeElement==$("#auj")||V("auj")!=auT)return;if(auB.enabled===auE0)auB.enabled=r.enabled;auE0=r.enabled;auBuild()}
 const auSum=r=>(r.triggers||[]).map(t=>t.type=="state"?eName(t.uid)+" "+t.op+(t.value!=null?" "+t.value:""):t.type=="event"?eName(t.uid)+(t.event_type?" "+t.event_type:""):t.type=="time"?"at "+t.cron:t.type=="availability"?t.device+" "+(t.to||"availability"):t.type).join(", ")||"manual";
 function auRender(){
- const ul=$("#aul");ul.textContent="";$("#aut").textContent=hub.automations?(au.time_synced?"Local time "+au.local_time+". ":"The hub's clock is not set yet: schedules and time conditions wait for it. ")+"Rules run on the hub, without Home Assistant.":"This hub has no automations.";
+ const ul=$("#aul");ul.textContent="";$("#aut").textContent=hub.automations?(au.time_synced?"Local time "+au.local_time+". ":"The hub's clock is not set: schedules and time conditions wait. ")+"Rules run on the hub, without Home Assistant.":"This hub has no automations.";
  for(const r of Object.values(au.rules)){
   const tg=el("button",{class:"tg"+(r.enabled?" on":""),title:r.enabled?"enabled":"disabled",onclick:()=>act("automations/"+(r.enabled?"disable":"enable"),{automation:r.id}).catch(()=>{})});
   ul.append(el("li",{},tg,el("span",{class:"n"},el("b",{},r.name||r.id)," ",el("span",{class:"mut"},auSum(r)),r.suspended?el("div",{class:"warn"},r.suspended):null),

@@ -10,7 +10,7 @@ Tap a row for its hours.
 <!-- hx:start -->
 <section class="card" style="min-width:0;overflow-x:auto"><h2>Radio counters</h2><table id="hhk"></table><p class="mut" id="hhkn"></p></section>
 <section class="card"><div class="row"><h2 style="flex:1;margin:0">Channel energy</h2><button id="hhe" class="f-energy_scan">Scan channels</button><label class="mut f-energy_scan">light scan <select id="hhl"><option value="0">off</option><option value="1">hourly</option><option value="6">every 6 h</option><option value="12">every 12 h</option><option value="24">daily</option></select></label></div>
-<div id="hhg"></div><p class="mut">Lower is better. The light scan measures one channel at a time for 46 ms, only while nothing is being sent.</p></section>
+<div id="hhg"></div><p class="mut">Lower is better. Light scan: one channel at a time, 46 ms, only while nothing is sent.</p></section>
 <!-- hx:end -->
 <script>
 // ---- Network health (docs/network-health.md) ----
@@ -75,13 +75,13 @@ function hhOne(){const id=hhO;call("devices/health",{device:id}).then(d=>{const 
  hs.forEach((b,i)=>{if(!b||!b.lqi)return;const[mn,av,mx]=b.lqi;add("rect",{x:i*bw+1,y:y(mx),width:bw-2,height:Math.max(1,y(mn)-y(mx)),fill:hhC(av),opacity:.35});add("rect",{x:i*bw+1,y:y(av)-1,width:bw-2,height:2,fill:hhC(av)});
   if(b.routes||b.rejoins||b.failed)add("circle",{cx:i*bw+bw/2,cy:H+8,r:3,fill:"var(--bad)"}).append(Object.assign(document.createElementNS(ns,"title"),{textContent:[b.routes&&b.routes+" route changes",b.rejoins&&b.rejoins+" rejoins",b.failed&&b.failed+" not delivered"].filter(Boolean).join(", ")}))});
  const r=d.route,lr=d.last_rejoin,rs=hs.filter(b=>b&&b.rssi);
- x.append(s,el("p",{class:"mut"},"Hourly LQI (band: minimum–maximum, line: average) over "+n+" h, the newest on the right; dots: route changes, rejoins or failed requests that hour."),
+ x.append(s,el("p",{class:"mut"},"Hourly LQI (band: minimum–maximum, line: average) over "+n+" h, newest on the right; dots: route changes, rejoins, failed requests."),
   el("dl",{class:"kv"},...[["Route",r&&r.path.map(hhN).join(" → ")+(r.exact?"":" (routers between unknown)")],["RSSI",rs.length&&Math.min(...rs.map(b=>b.rssi[0]))+" … "+Math.max(...rs.map(b=>b.rssi[2]))+" dBm"],["Last rejoin",lr&&dur(lr.age_s)+" ago, "+lr.how+" ("+lr.cause.replace("_"," ")+")"],["This run",d.totals.route_changes+" route changes, "+d.totals.failed+" of "+d.totals.sent+" requests not delivered"]].filter(r=>r[1]).flatMap(([k,v])=>[el("dt",{},k),el("dd",{},v)])))}).catch(()=>{})}
 const hhL={mac_tx:"MAC sends",mac_tx_failures:"MAC send failures",mac_retries:"MAC retries",mac_rx_retransmissions:"repeated frames (lost ACKs)",cca_failures:"CCA failures",coex_denied:"Wi-Fi coexistence denials",rx:"frames received",nwk_decrypt_failures:"decrypt failures",replay_drops:"replays dropped",aps_tx:"APS sends",aps_tx_failed:"APS send failures",aps_retries:"APS retries",route_discoveries:"route discoveries",indications_dropped:"frames dropped (host)",hub_delivered:"hub requests delivered",hub_not_delivered:"hub requests not delivered"};
 function hhCnt(){const c=hhR.counters||{},t=$("#hhk"),it=c.items||[];t.textContent="";
  if(it.length)t.append(el("tr",{},el("th",{},""),el("th",{},"total"),el("th",{},"last "+dur(c.window_s||0))));
  for(const k of it)t.append(el("tr",{},el("td",{},hhL[k.key]||k.key),el("td",{},k.value),el("td",{},k.delta!=null?"+"+k.delta:"")));
- $("#hhkn").textContent=it.length?"Read "+ago(hhR.time-c.age_s)+"; totals since the NCP started, the change over the samples kept (hourly).":"Not read yet: Refresh reads them now."}
+ $("#hhkn").textContent=it.length?"Read "+ago(hhR.time-c.age_s)+"; totals since the NCP started, the change over the hourly samples.":"Not read yet: Refresh reads them now."}
 function hhEn(){const e=hhR.energy||{},S=e.scans||[],x=$("#hhg");x.textContent="";if(!S.length)return x.append(el("p",{class:"mut"},"No scan yet."));
  const last=S[S.length-1],svg=mkSvg(640,150+12*S.length),ns=svg.namespaceURI,add=(t,a,tx)=>{const z=document.createElementNS(ns,t);for(const k in a)z.setAttribute(k,a[k]);if(tx!=null)z.textContent=tx;svg.append(z);return z};
  last.channels.forEach((v,i)=>{const c=i+11,X=i*40+4,h=v==null?0:Math.max(2,v/255*110);if(v!=null)add("rect",{x:X,y:120-h,width:32,height:h,rx:3,fill:c==e.channel?"var(--acc)":"var(--mut)",opacity:c==e.channel?1:.6});

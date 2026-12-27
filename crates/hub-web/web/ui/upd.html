@@ -21,7 +21,7 @@ function upShow(r){const n=r.next,d=r.disk||{},s=r.self_update||{};upF=r.fixed||
  $("#upr").classList.toggle("hide",!r.restart_required);$("#upm").textContent=r.restart_required?"Takes effect at the next start":""}
 const upSet=(e,p)=>busy(e.target,act("updates/set",p).then(upShow)).catch(()=>{});
 $("#ups").onclick=e=>{const p={};if(!upF.includes("catalog"))p.catalog=$("#upc").value=="true";if(!upF.includes("ota"))p.ota=$("#upo").value;if(!upF.includes("ncp"))p.ncp=$("#upn").value;upSet(e,p)};
-$("#upf").onclick=e=>{if(confirm("Turn every automatic download off (catalog by hand, device images streamed, radio firmware by upload)?"))upSet(e,{preset:"small-flash"})};
+$("#upf").onclick=e=>{if(confirm("Turn automatic downloads off (catalog by hand, device images streamed, radio firmware by upload)?"))upSet(e,{preset:"small-flash"})};
 $("#upr").onclick=()=>{if(confirm("Restart the hub?"))act("hub/reboot").then(()=>toast("Restarting…")).catch(()=>{})};
 // The Firmware card: the running binary, the release the hub found, its download.
 function lxLoad(){return call("firmware/status").then(lxShow).catch(()=>{})}
