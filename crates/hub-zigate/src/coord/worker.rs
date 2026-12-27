@@ -207,20 +207,12 @@ impl ZigateCoordinator {
                     .as_ref()
                     .map_or(100, |c| usize::from(c.max_asdu.max(1)));
                 if req.payload.len() > max {
-                    return Err(CoordError::described(
-                        CoordError::Backend {
-                            code: Code {
-                                backend: hub_coord::BackendKind::Zigate,
-                                value: 0xA0,
-                                text: Some("APS: ASDU too long"),
-                            },
-                            kind: Kind::TooLarge,
-                        },
-                        format!(
-                            "APS payload of {} bytes exceeds the {max} the radio sends",
-                            req.payload.len()
-                        ),
-                    ));
+                    let code = Code {
+                        backend: hub_coord::BackendKind::Zigate,
+                        value: 0xA0,
+                        text: Some("APS: ASDU too long"),
+                    };
+                    return Err(CoordError::too_long(code, req.payload.len(), max));
                 }
                 let timeout = deadline.unwrap_or(self.confirm_timeout);
                 return Ok(Cmd::Aps { req, timeout });

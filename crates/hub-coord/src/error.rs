@@ -141,6 +141,23 @@ impl CoordError {
         }))
     }
 
+    /// An APS payload of `len` bytes: more than `max`, what fits into one
+    /// radio message (the hub sends no fragments). `code`: the backend's.
+    pub fn too_long(code: Code, len: usize, max: usize) -> Self {
+        let kind = Kind::TooLarge;
+        Self::described(
+            Self::Backend { code, kind },
+            format!("{len} bytes, the radio takes {max}"),
+        )
+    }
+
+    /// The request does not fit into one radio message
+    /// ([`Self::too_long`], or the NCP said so): it fails each time.
+    pub fn is_too_long(&self) -> bool {
+        let kind = Kind::TooLarge;
+        matches!(self.meaning(), Self::Backend { kind: k, .. } if *k == kind)
+    }
+
     /// The error to classify: [`Described`] errors without their wording.
     pub fn meaning(&self) -> &CoordError {
         match self {

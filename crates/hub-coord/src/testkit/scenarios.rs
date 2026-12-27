@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use super::log::{self, position, progress, terminal};
 use super::{
-    BusyRefusal, ChildPolls, DEVICE, Harness, HeldNetwork, NetworkSetup, Oversize, Rig, SLEEPY_NWK,
-    Setup, T, aps, to_sleepy, unicast,
+    BusyRefusal, ChildPolls, DEVICE, Harness, HeldNetwork, NetworkSetup, Rig, SLEEPY_NWK, Setup, T,
+    aps, to_sleepy, unicast,
 };
 use crate::{
     ApsDst, CoordError, CoordEvent, EVENT_SLOTS, NetChange, NetState, NetworkOwnership,
@@ -65,18 +65,14 @@ pub fn session_reports_epoch_status_and_capabilities<H: Harness>() {
     };
     big.payload = vec![0; usize::from(caps.max_asdu) + 1];
     let n0 = rig.h.aps_taken();
-    match p.oversize {
-        Oversize::AtSubmit => {
-            let r = rig.submit_with(Request::Aps(big), None);
-            assert!(r.is_err(), "{r:?}");
-            assert_eq!(rig.h.aps_taken(), n0);
-        }
-        Oversize::ByNcp => {
-            let id = rig.submit(Request::Aps(big));
-            let t = rig.outcome(id);
-            assert!(matches!(t, Terminal::Refused(_)), "{t:?}");
-        }
-    }
+    let e = rig.submit_with(Request::Aps(big), None).unwrap_err();
+    assert!(e.is_too_long(), "{e:?}");
+    let max = caps.max_asdu;
+    assert_eq!(
+        e.to_string(),
+        format!("{} bytes, the radio takes {max}", max + 1)
+    );
+    assert_eq!(rig.h.aps_taken(), n0);
     let Request::Aps(mut fits) = unicast(DEVICE) else {
         unreachable!()
     };

@@ -48,7 +48,7 @@
 | `vecmap`, `num` | словари и множества с малым объёмом кода (`hub-vecmap`); перевод десятичного текста в `f64` без парсера из core | — |
 
 ## Граница с бэкендом координатора (`hub-coord`; адаптер: `crates/hub-app`)
-<!-- source: #boundary-to-the-coordinator-backend-hub-coord-adapter-crateshub-app sha256:85ae8e72fd4e -->
+<!-- source: #boundary-to-the-coordinator-backend-hub-coord-adapter-crateshub-app sha256:54a43c9454f5 -->
 
 Движок никогда не блокируется. Исходящий трафик идёт через
 `ZigbeeTransport::submit(Request)`, который сразу возвращает `RequestId`
@@ -60,7 +60,9 @@
 - APS: отказ при submit завершает ожидающую команду с `busy`; исходы
   `NotDelivered` и `Refused` повторяются один раз, затем команда
   завершается с `not_delivered` (сопоставление по `RequestId`); прочие
-  исходы оставляют её ждать тайм-аута ответа.
+  исходы оставляют её ждать тайм-аута ответа. Запрос, который не помещается
+  в одно радиосообщение (`CoordError::is_too_long`), завершается с
+  `invalid_value` и никогда не повторяется.
 - Управляющие запросы (GP, членство в группах, удаление, разрешение
   подключения) несут то, что следует за их исходом. API-запрос, который они
   решают (`network/permit_join`, `groups/create` и `groups/update` для

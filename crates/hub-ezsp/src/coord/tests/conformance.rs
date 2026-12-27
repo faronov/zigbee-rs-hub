@@ -7,8 +7,8 @@ use std::thread;
 use std::time::Duration;
 
 use hub_coord::testkit::{
-    BusyRefusal, ChildPolls, Harness, HeldNetwork, NetworkSetup, Oversize, Profile, SLEEPY_IEEE,
-    SLEEPY_NWK, Setup,
+    BusyRefusal, ChildPolls, Harness, HeldNetwork, NetworkSetup, Profile, SLEEPY_IEEE, SLEEPY_NWK,
+    Setup,
 };
 use hub_coord::{
     BackendConfig, BackendKind, Coordinator, EVENT_SLOTS, EventQueue, OwnershipModel, Request,
@@ -37,7 +37,6 @@ impl Harness for Ezsp {
         child_polls: ChildPolls::Reported,
         traffic_gate: true,
         held_network: HeldNetwork::GateBeforeInit,
-        oversize: Oversize::AtSubmit,
     };
 
     fn start(setup: Setup) -> Self {

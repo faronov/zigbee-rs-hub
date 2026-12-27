@@ -570,3 +570,88 @@ fn a_removed_device_ends_its_requests() {
         assert!(hub.pending.is_empty() && hub.tickets.is_empty());
     }
 }
+
+/// A request too long for one radio message is sent once at most and its
+/// error names the reason and what to do, whether `submit` refuses it or
+/// the radio does; a sleeping device's is not kept for its next frame.
+/// Other refusals keep their reason and are repeated.
+#[cfg(feature = "advanced")]
+#[test]
+fn a_request_that_is_too_long_is_not_repeated() {
+    use crate::console::{ConsoleOp, ConsoleReq};
+    use crate::transport::Terminal;
+    let code = hub_coord::Code {
+        backend: hub_coord::BackendKind::Zrhp,
+        value: 9,
+        text: None,
+    };
+    let long = CoordError::too_long(code, 93, 82);
+    let read = |hub: &mut Hub<MockTransport>, ieee, now| {
+        let req = ConsoleReq {
+            device: id(ieee),
+            ep: 1,
+            cluster: 0,
+            mfr: None,
+            op: ConsoleOp::Read((0..45).collect()),
+        };
+        hub.console(req, now).unwrap().ticket
+    };
+    let error = |hub: &mut Hub<MockTransport>, ticket| {
+        let mut events = hub.drain_events().into_iter();
+        events.find_map(|e| match e {
+            HubEvent::ConsoleResult { ticket: t, result } if t == ticket => result.err(),
+            _ => None,
+        })
+    };
+    let (mut hub, mut sim) = network();
+    let t = T0 + 60_000;
+    let refused = |hub: &mut Hub<MockTransport>, e: &CoordError, now| {
+        assert_eq!(hub.transport.take().len(), 1);
+        let rid = hub.transport.last_id().unwrap();
+        hub.on_outcome(rid, Terminal::Refused(e.clone()).into(), now);
+    };
+    let text = "the request is too long for one radio message (93 bytes, the radio takes 82): ask for fewer attributes at once, or send less data";
+
+    // Refused by `submit`.
+    hub.transport.fail = Some(long.clone());
+    let ticket = read(&mut hub, LIGHT, t);
+    let e = error(&mut hub, ticket).expect("failed at once");
+    assert_eq!(
+        (e.code.as_str(), e.message.as_str()),
+        ("invalid_value", text)
+    );
+    hub.transport.fail = None;
+
+    // Refused by the radio.
+    let ticket = read(&mut hub, LIGHT, t);
+    refused(&mut hub, &long, t + 10);
+    let e = error(&mut hub, ticket).expect("failed at once");
+    assert_eq!(
+        (e.code.as_str(), e.message.as_str()),
+        ("invalid_value", text)
+    );
+    assert!(hub.transport.take().is_empty());
+
+    // The same for a device that sleeps again.
+    let ticket = read(&mut hub, REMOTE, t);
+    wake(&mut hub, &mut sim, t + 1000);
+    hub.transport
+        .sent
+        .retain(|s| matches!(s, Sent::Aps(r) if r.cluster == 0));
+    refused(&mut hub, &long, t + 1010);
+    let e = error(&mut hub, ticket).expect("failed at once");
+    assert_eq!(e.message, text);
+    assert!(hub.device(&id(REMOTE)).unwrap().wait.queue.is_empty());
+
+    // A full queue: once more, then its own reason.
+    let ticket = read(&mut hub, LIGHT, t + 2000);
+    refused(&mut hub, &CoordError::Busy, t + 2010);
+    assert!(error(&mut hub, ticket).is_none(), "sent again");
+    refused(&mut hub, &CoordError::Busy, t + 2020);
+    let e = error(&mut hub, ticket).unwrap();
+    assert_eq!(e.code, "not_delivered");
+    assert_eq!(
+        e.message,
+        "not sent: the radio's queue is full, try again in a moment"
+    );
+}

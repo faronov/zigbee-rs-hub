@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use hub_coord::testkit::{
-    BusyRefusal, ChildPolls, Harness, HeldNetwork, NetworkSetup, Oversize, Profile, SLEEPY_IEEE,
-    SLEEPY_NWK, Setup,
+    BusyRefusal, ChildPolls, Harness, HeldNetwork, NetworkSetup, Profile, SLEEPY_IEEE, SLEEPY_NWK,
+    Setup,
 };
 use hub_coord::{
     BackendConfig, BackendKind, Coordinator, EVENT_SLOTS, EventQueue, OwnershipModel, Request,
@@ -34,7 +34,6 @@ impl Harness for Znp {
         child_polls: ChildPolls::NotReported,
         traffic_gate: true,
         held_network: HeldNetwork::UpTrafficGated,
-        oversize: Oversize::AtSubmit,
     };
 
     fn start(setup: Setup) -> Self {

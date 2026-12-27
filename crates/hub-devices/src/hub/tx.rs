@@ -68,6 +68,25 @@ pub(super) fn not_delivered(e: &CoordError) -> ApiError {
     ApiError::new("not_delivered", message)
 }
 
+/// The error of a request the radio did not take: `code`, or
+/// `invalid_value` for one that is too long, which no repeat helps.
+pub(super) fn not_sent(code: &str, e: &CoordError) -> ApiError {
+    if e.is_too_long() {
+        return ApiError::new(
+            "invalid_value",
+            format!(
+                "the request is too long for one radio message ({e}): ask for fewer attributes at once, or send less data"
+            ),
+        );
+    }
+    let why = match (e, e.meaning()) {
+        (_, CoordError::Busy) => "the radio's queue is full, try again in a moment".into(),
+        (CoordError::LinkDown, _) => "the radio is not connected".into(),
+        _ => e.to_string(),
+    };
+    ApiError::new(code, format!("not sent: {why}"))
+}
+
 impl<T: ZigbeeTransport> Hub<T> {
     /// Builds a ZCL request from the hub to a device endpoint.
     pub(crate) fn zcl_request(
@@ -164,7 +183,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.refused(control::Ended::Failed {
                     device: dev_id.to_string(),
                     purpose,
-                    err: ApiError::new("busy", "transport refused the request"),
+                    err: not_sent("busy", &e),
                     now,
                 });
                 return Err(e);

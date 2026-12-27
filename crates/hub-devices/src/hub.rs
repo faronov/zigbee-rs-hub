@@ -73,7 +73,7 @@ pub use rx::time_attr;
 pub(crate) use schema::decode_schema;
 use schema::schema_endpoint;
 pub(crate) use tickets::{Ticket, tuya_awaited};
-use tx::{max_tries, not_delivered, readdress};
+use tx::{max_tries, not_delivered, not_sent, readdress};
 
 /// Hub configuration.
 #[derive(Debug, Clone)]

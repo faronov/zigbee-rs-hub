@@ -1300,7 +1300,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.transport
             .submit(Request::Aps(req))
             .map(drop)
-            .map_err(|e| ApiError::new("busy", e.to_string()))
+            .map_err(|e| not_sent("busy", &e))
     }
 
     /// Drops the members and records of devices that are gone.

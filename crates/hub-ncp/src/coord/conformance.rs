@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use hub_coord::testkit::{
-    BusyRefusal, ChildPolls, Harness, HeldNetwork, Oversize, Profile, SLEEPY_IEEE, SLEEPY_NWK,
+    BusyRefusal, ChildPolls, Harness, HeldNetwork, Profile, SLEEPY_IEEE, SLEEPY_NWK,
     Setup, T,
 };
 use hub_coord::{
@@ -39,7 +39,6 @@ impl Harness for Zrhp {
         child_polls: ChildPolls::Reported,
         traffic_gate: false,
         held_network: HeldNetwork::HostStore,
-        oversize: Oversize::ByNcp,
     };
 
     fn start(setup: Setup) -> Self {

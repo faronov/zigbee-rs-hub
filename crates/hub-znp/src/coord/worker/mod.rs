@@ -173,20 +173,12 @@ impl ZnpCoordinator {
             aps_admitted(state)?;
             let max = usize::from(self.max_asdu.max(1));
             if req.payload.len() > max {
-                return Err(CoordError::described(
-                    CoordError::Backend {
-                        code: Code {
-                            backend: hub_coord::BackendKind::Znp,
-                            value: u16::from(Status::MAC_FRAME_TOO_LONG.0),
-                            text: None,
-                        },
-                        kind: Kind::TooLarge,
-                    },
-                    format!(
-                        "APS payload of {} bytes exceeds the {max} the backend sends",
-                        req.payload.len()
-                    ),
-                ));
+                let code = Code {
+                    backend: hub_coord::BackendKind::Znp,
+                    value: u16::from(Status::MAC_FRAME_TOO_LONG.0),
+                    text: None,
+                };
+                return Err(CoordError::too_long(code, req.payload.len(), max));
             }
             let timeout = deadline.unwrap_or(self.confirm_timeout);
             return Ok(Cmd::Aps { req, timeout });
