@@ -9,7 +9,7 @@
 > команды и значения не переводятся.
 
 # Поддержка устройств: общий ZCL, декларативные описания, самоописание, Green Power
-<!-- source: #device-support-generic-zcl-declarative-definitions-self-description-green-power sha256:09eb2e5302da -->
+<!-- source: #device-support-generic-zcl-declarative-definitions-self-description-green-power sha256:1690f84fc3cc -->
 
 Проектная спецификация от 2026-11-19 с решениями пользователя D1–D25 (D24
 и D25 добавлены позже). Все открытые вопросы черновиков решены. Большая
@@ -19,7 +19,7 @@
 (3–5, 10–13) — в `crates/hub-devices`
 ([README](../crates/hub-devices/README.ru.md)); каталог, хранение и
 WebSocket API (9, 14, 16) — в `crates/hub-app` и `crates/hub-web` (версия
-API 1.19; у каждого дополнения указана версия, которая его принесла). Не
+API 1.20; у каждого дополнения указана версия, которая его принесла). Не
 реализован только хук WASM (6.9, зарезервирован). Разделы 17 и 18
 сочетают измерения с планом тестирования.
 
@@ -1343,7 +1343,7 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe|cleanup`.
 <!-- source: #14-websocket-api-surface sha256:e24365d4dd2e -->
 
 Устройства, сущности, описания и (14.6) обслуживание сети и хаба.
-Текущая версия API — 1.18 (1.18 добавила `warning` в `gp/commissioning/status`, хранение настроек `gp/config`, проверки входа для окна Green Power и `length` у неполных кадров, 1.17 — `gp/targets/cleanup`, 1.16 — охранную панель, 1.14 добавила установку самой программы обновления на safeboot-раскладках: `firmware/updater/*`, `firmware/status` `updater`; 14.12).
+Текущая версия API — 1.20 (1.20 добавила `version` в `hub/info` — версию прошивки хаба, 1.18 — `warning` в `gp/commissioning/status`, хранение настроек `gp/config`, проверки входа для окна Green Power и `length` у неполных кадров, 1.17 — `gp/targets/cleanup`, 1.16 — охранную панель, 1.14 добавила установку самой программы обновления на safeboot-раскладках: `firmware/updater/*`, `firmware/status` `updater`; 14.12).
 Машиночитаемая схема всех сообщений (JSON Schema, в CI сверяется с кодом
 и со схемой последнего релиза) и правила версий: [api.ru.md](api.ru.md).
 
@@ -1389,7 +1389,7 @@ ESP-хаб не шлёт ему каждый `entity_state`, `device_updated`,
 сообщение её называет («not sent: …»).
 
 ### 14.2 Устройства и сеть
-<!-- source: #142-devices-and-network sha256:d886632138d9 -->
+<!-- source: #142-devices-and-network sha256:277b01eb29a7 -->
 
 `hub/info`, `network/info`, `network/permit_join`, `network/events`,
 `devices/list`, `devices/get`, `devices/update`, `devices/remove`,
