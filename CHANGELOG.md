@@ -10,6 +10,235 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.8 (2026-12-27)
+
+Moving a network is safer: a restore says beforehand when devices would lose
+their keys, and a device that was reset pairs again at the first attempt.
+"Last seen" is right after a restart, requests to devices no longer get lost,
+and groups no longer use up the memory of hubs without PSRAM. An update keeps
+the network, the devices, the settings, the groups and the bindings. The updater
+stays `zrh-safeboot` 0.2.3; the API is 1.19.
+
+### Highlights
+
+- **Restore, import and a change of the radio ask before link keys are lost.**
+  A radio keeps the keys of a limited number of devices. The hub now says
+  before it changes anything how many devices are affected, and goes on only
+  when you accept it.
+- **After a restore a device pairs again at the first attempt**, with a backup
+  made by this version.
+- **"Last seen" is the time a device was heard last**, also after a restart of
+  the hub. A dead battery device no longer looks fresh after each restart.
+- **Requests, groups and bindings arrive.** A request that met a busy radio is
+  sent again, and an older one no longer undoes a newer one.
+- **Hubs without PSRAM: many groups, scenes and bindings no longer use up the
+  memory** ([#448](https://github.com/faronov/zigbee-rs-hub/issues/448)).
+- **More free memory on the AVATTO GW90-TI**, as the ZB-GW03 and the HMG-01
+  Plus got with 0.7.7.
+- **A zigbee-rs radio that is in trouble says so**: the network card warns when
+  its Zigbee stack keeps failing, and counts its restarts.
+
+### Before you update
+
+- **zigbee-rs radio: update it to NCP 0.1.15, too** (Settings › Zigbee radio
+  firmware). Its release notes name a security fix. With more than 64 devices do
+  it before you restore a backup or change the radio: up to 0.1.13 the radio
+  keeps only 64 link keys.
+- **Make a new backup after the update.** Only a backup made by this version
+  says which link keys were negotiated; that is what lets a device pair again
+  at the first attempt after a restore.
+- **A battery device can become unavailable about a minute after a start** when
+  it had been silent for longer than its limit (at least 25 h) and 6 h before.
+  That is meant: until now the start hid it. Its next frame brings it back.
+- **The AVATTO GW90-TI's hub now uses one of the ESP32's two cores**, for the
+  additional memory. It can answer somewhat slower, as the ZB-GW03 does.
+- **Home Assistant:** the integration 0.16.0 has the option to go on with a
+  restore or an import without every link key, and a repair issue for a radio
+  that keeps restarting. With 0.15.0 such a restore stops with the hub's
+  message; go on from the hub's own page.
+  An integration older than 0.12.1 does not offer this version at all, its
+  update check fails: update the integration first.
+- **From 0.7.6 or older:** read *Before you update* under
+  [0.7.7](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#077-2026-12-25),
+  too.
+
+### Upgrading from 0.7.x or 0.6.x
+
+- **ESP hubs with an updater**: Settings › Firmware › Check for update, then
+  Install, or Home Assistant's update entity. The Dongle Max updates itself,
+  the Linux hub by its package, image or add-on.
+- **The updater** is unchanged since 0.7.3 (0.2.3); this release works with
+  every older one.
+- **The way back to 0.7.7** keeps the network, the devices and the settings.
+
+### New
+
+- When the Zigbee stack of a zigbee-rs radio keeps failing, the network card
+  warns: for how long, and when the radio restarts itself. The network stays.
+  The card and the diagnostics count these restarts since the hub's start and
+  show the last one. For radios with NCP 0.1.15 or newer. API 1.19: `stack` in
+  `network/info`.
+- The diagnostics name one more counter of the radio, `mac_rx_dropped`: received
+  frames it dropped because its queue was full.
+- A restore, an import or a move to another radio says beforehand when the
+  radio cannot keep the link keys of all devices, and goes on only when you
+  accept it. It also asks when it cannot find out how many the radio keeps (a
+  Z-Stack stick that never had a network). A zigbee-rs radio up to NCP 0.1.13
+  keeps 64 keys: **update the radio to 0.1.15 before you restore a larger
+  network.** The answer names the devices without a key: they keep working, but
+  may have to be paired again when they lose the network.
+- The last backup with all link keys stays on the hub beside the newer ones
+  as long as these lack keys. *Last automatic backup* offers it too.
+- After an update of the radio's firmware the hub puts the network back by
+  itself only when no link key is lost. Else the radio's page says how many
+  fit, and *Restore network* goes on after you confirm it.
+- `hubctl import` has `--confirm-fewer-keys`. API 1.19.
+
+### Changes
+
+- **Smaller images for the ESP32-S3 Thread BR board, the ZBBridge-PR2 and the
+  Dongle Max**: 19 to 22 KB less than in 0.7.7, although this release does more.
+  The other images are about as large as before. The Thread BR images for 4 MB
+  flash leave out crypto that only TLS uses; WPA2 and WPA3 networks, updates and
+  the device catalog work as before.
+- **More free memory on the AVATTO GW90-TI** (`zrh-gw90`): as on `zrh-gw03`
+  and the lite edition, devices, entities and definitions are kept in the
+  ESP32's IRAM as far as they fit. In a test 33 devices of different models
+  left 91 KB of the ordinary memory free at the lowest point, 45 KB
+  without. The hub uses one core for it. The device limit stays 33. See
+  [iram-heap.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/iram-heap.md).
+
+### Fixes
+
+- With an EmberZNet or Z-Stack radio, a Green Power switch that lists more than
+  16 commands can be paired.
+- A backup from a zigbee-rs radio with NCP 0.1.15 or newer no longer fails when
+  a device joins or leaves while it is read: the hub reads it again, up to three
+  times.
+- The link to a zigbee-rs radio: when the message that lets the radio send more
+  is lost, the hub now sends it again while other traffic runs too. Before, the
+  radio could hold its events back until the line was quiet.
+- When the link to a zigbee-rs radio is reset while it writes a restored
+  network, the hub finds out that the restore was done instead of reporting
+  a failure. When the radio does not show it, the hub says that the result is
+  not known, never that nothing was changed, and keeps the restore as not
+  finished (`restore_pending`).
+- After a change of the radio a restore that did not finish no longer counts as
+  done only because the radio has the same network.
+- A restore sent in parts belongs to the connection that sends it and is
+  dropped when that closes or after 10 minutes, as an import.
+- A restore onto a Z-Stack radio counted link keys as restored whose device
+  or entry had no place in the radio's tables.
+- A backup that lists a device twice is refused.
+- After a restart of the hub "last seen" is the time a device was heard last
+  again, not the time of the start, also before the hub knows the time (#497).
+  A battery device that had been silent for more than a day before the
+  restart (the limit of the device and 6 h) becomes unavailable about a minute
+  after it, instead of 25 h later or, on a hub that restarts daily, never. Its
+  next frame brings it back. After a restore, an import or an adoption of
+  records it counts from there, as before.
+- After the update from an older version a device that has not been heard yet
+  may still show the time of an earlier start: the older version has stored
+  that. It only becomes unavailable later for it, never too early.
+- Hubs without PSRAM: a group with many members, or many groups at once, no
+  longer uses up the memory while it is made. At most 8 requests about groups
+  and bindings are on their way at a time, and at most 4 for each sleeping
+  device; the others follow as these are answered, removals first. A member
+  stays `pending` until its turn comes. A group with many scenes takes less
+  memory in the lists.
+- A hub with many groups answers sooner after a start: it no longer makes a
+  message for each group every second only to see whether it changed.
+- **"Check for update" on the hub's page finds a new hub release at once**, on
+  hubs with an updater. Until now it read only the list of the web flasher's
+  site, which got 0.7.7 42 minutes after its release. If GitHub does not
+  answer, the page uses that list as before.
+- Groups take less memory while they change. The report of a lamp takes
+  0.5 KB instead of 1.5 KB for each group it is in until it is told. A client
+  that is behind gets `group_updated` and `bindings_updated` once for each
+  group and device that changed, as they are then, like the states of
+  entities. On hubs without PSRAM a lamp in many groups could use up the
+  memory.
+- A request that got no answer is sent again also when the coordinator was
+  busy at that moment; before, it was given up without an error, and a group,
+  scene or binding stayed "pending" until the next restart.
+- A request that waited for a sleeping device could take the place of a
+  newer one to another device, whose answer was then lost. With no free
+  sequence number a request is now refused instead of replacing another.
+- A frame of a device that only happens to have the number of a request (its
+  own command, the answer to another request) no longer ends that request.
+- Groups and bindings: an older request no longer undoes a newer one. A lamp
+  removed from a group could be put back into it, and a binding deleted
+  before a sleeping remote woke was still made on the remote, also after a
+  restart of the hub. A sleeping device no longer joins a group that a
+  restored backup does not have.
+- A command, console or reporting request to a device that is removed before
+  it answers ends with the error `not_found`; before, the client got no
+  result.
+- MQTT: a command that arrives while the bridge takes over all devices from
+  the hub again (after an import, or when it fell behind) is no longer lost.
+- **A device paired again while its removal is still waiting stays paired.** The
+  removal of a sleepy device waits up to 24 hours for it to wake up. If the
+  device was reset and paired again in that time, it got the old request to leave
+  and was removed at once. Pairing it again now cancels the removal.
+- **A device pairs again at the first attempt after a network restore**
+  (#494). After a restore onto a zigbee-rs radio, a device that was reset to
+  factory settings and paired again without being removed first failed its first
+  attempt. The backup now says which keys were negotiated; only the others, such
+  as an install code's, keep binding the device to its old key. This needs a
+  backup made by this version. The first attempt can still fail with an older
+  backup, with one from Zigbee2MQTT or ZHA, and for the devices of a radio that
+  an older version restored. Then wait half a minute and try again, or remove
+  the device first
+  ([docs/install-codes.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/install-codes.md#how-it-works)).
+
+### Known limitations
+
+- **`zrh-gw90` with the additional memory has not run on a GW90-TI itself.** Its
+  code ran on a test board with the same radio chip; the board's own radio
+  connection, Ethernet and the full device catalog are not tested with it. If
+  the hub misbehaves after the update, go back to 0.7.7 (Settings › Firmware ›
+  Upload firmware file) and report it.
+- **The additional memory of `zrh-gw03`, `zrh-lite` and `zrh-lite-znp`** was
+  tested on a development board. A ZB-GW03 ran an earlier test build of it over
+  Wi-Fi for 12 hours with two devices. Ethernet under load is not tested on any
+  board without PSRAM.
+- **The 4 MB Thread BR image on a network that takes only WPA3** was tested with
+  the same configuration on another ESP32-S3 board, not on the 4 MB Thread BR
+  itself.
+- **The hub now checks more strictly which frame answers a command.** That was
+  tested with simulated devices and two smart plugs of other makers. If a
+  device does what it is told but the command ends with `timeout`, please
+  report it with its diagnostics.
+- **More than 64 devices and a zigbee-rs radio up to NCP 0.1.13:** a restore of
+  the network that the radio already runs can end with "restore again", also
+  when the radio took the 64 keys it has room for. Update the radio first, then
+  restore.
+- **Z-Stack radios do not keep where a link key came from.** After a later move
+  to a zigbee-rs radio a device that was reset may have to be removed from the
+  hub before it pairs again
+  ([#516](https://github.com/faronov/zigbee-rs-hub/issues/516)).
+- **After a power cut** the entities' `last_changed` and `last_reported` are
+  lost ([#509](https://github.com/faronov/zigbee-rs-hub/issues/509)).
+- **Green Power:** the pairings are in no backup
+  ([#477](https://github.com/faronov/zigbee-rs-hub/issues/477)), a change to or
+  from a zigbee-rs radio needs a new pairing
+  ([#478](https://github.com/faronov/zigbee-rs-hub/issues/478)), and a light
+  cannot run a binding without the hub
+  ([#479](https://github.com/faronov/zigbee-rs-hub/issues/479)).
+- **MQTT:** after a rename while the broker does not read, an old name's
+  availability topic can stay on the broker
+  ([#498](https://github.com/faronov/zigbee-rs-hub/issues/498)). The images
+  without PSRAM have no MQTT bridge; one of your own can run out of memory with
+  many devices ([#484](https://github.com/faronov/zigbee-rs-hub/issues/484)). A
+  command that arrives while the bridge cannot keep up is dropped without a word
+  ([#524](https://github.com/faronov/zigbee-rs-hub/issues/524)).
+- **An image with the same version name over itself** is reported as "no new
+  image installed", although it was installed
+  ([#511](https://github.com/faronov/zigbee-rs-hub/issues/511)).
+- **A zigbee-rs radio on an ESP32-H2 heard almost nothing for about two
+  minutes, once**, while it still sent. The cause is not known
+  ([zigbee-rs #156](https://github.com/faronov/zigbee-rs/issues/156)).
+
 ## 0.7.7 (2026-12-25)
 
 More room for hubs without PSRAM, and no more memory lost over the days:
