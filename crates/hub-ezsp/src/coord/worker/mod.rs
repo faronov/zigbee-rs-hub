@@ -252,20 +252,12 @@ impl EzspCoordinator {
             aps_admitted(state)?;
             let max = caps.map_or(255, |c| usize::from(c.max_asdu).max(1));
             if req.payload.len() > max {
-                return Err(CoordError::described(
-                    CoordError::Backend {
-                        code: Code {
-                            backend: hub_coord::BackendKind::Ezsp,
-                            value: u16::from(EmberStatus::MESSAGE_TOO_LONG.0),
-                            text: None,
-                        },
-                        kind: Kind::TooLarge,
-                    },
-                    format!(
-                        "APS payload of {} bytes exceeds the NCP's {max}",
-                        req.payload.len()
-                    ),
-                ));
+                let code = Code {
+                    backend: hub_coord::BackendKind::Ezsp,
+                    value: u16::from(EmberStatus::MESSAGE_TOO_LONG.0),
+                    text: None,
+                };
+                return Err(CoordError::too_long(code, req.payload.len(), max));
             }
             // A frame for a sleepy device (`extended_timeout`) waits in the
             // NCP for the child's poll, for each APS try: EmberZNet extends

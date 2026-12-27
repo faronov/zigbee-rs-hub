@@ -55,7 +55,9 @@ incoming is a method call with the current time.
 - APS: a refusal at submit fails the waiting command with `busy`;
   `NotDelivered` and `Refused` outcomes retry once, then fail it with
   `not_delivered` (matched by `RequestId`); other outcomes leave it to the
-  response timeout.
+  response timeout. A request too long for one radio message
+  (`CoordError::is_too_long`) fails with `invalid_value` and is never
+  repeated.
 - Control requests (GP, group membership, removal, permit join) carry what
   follows their outcome. An API request they decide (`network/permit_join`,
   `groups/create` and `groups/update` of the hub endpoint, `gp/config`,

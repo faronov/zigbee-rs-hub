@@ -3483,10 +3483,15 @@ code feels familiar:
   below), and on any error optionally `reason` (a word) and `hint` (what
   to do, for people); an NCP status in a message is in words with its
   number ("the radio refused: the network is not up (ZRHP status 0x05)").
+  A request to a device that does not fit into one radio message (82 bytes
+  of ZCL with most radios, `capacity.asdu` in `network/info`) fails with
+  `invalid_value`, its length and the limit; it is not sent. Ask for fewer
+  attributes at once, or send less data.
 - Delivery: every `APS_DATA_REQUEST` waits for its `EVT_APS_DATA_CONFIRM`
   (up to 60 s). A confirmed failure retries once at once (a sleepy device's
   request waits for its next frame), then fails the request with
-  `not_delivered` and the Zigbee status in the message, instead of the
+  `not_delivered` and the Zigbee status in the message (or, when the radio
+  refused to send it, why: "not sent: ..."), instead of the
   3 × 8 s response timeout. Statuses as in host protocol 7.3 (R22 Table
   2-27 plus NWK pass-through): 0xA7 "no APS ACK", 0xD0 "no route to the
   device", 0xD1 "route error", 0xA8/0xA9/0xAD/0xAE/0xA0 by name; zigbee-rs

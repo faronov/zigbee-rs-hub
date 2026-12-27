@@ -31,12 +31,13 @@ impl<T: ZigbeeTransport> Hub<T> {
             self.startup_query_done(id, matches!(t, Terminal::Delivered | Terminal::Sent));
             return;
         };
+        let mut hopeless = false;
         let err = match &t {
-            Terminal::NotDelivered(e) => not_delivered(e),
-            Terminal::Refused(_) => ApiError::new(
-                "not_delivered",
-                "the NCP refused the request (queue full or network down)",
-            ),
+            Terminal::NotDelivered(e) if !e.is_too_long() => not_delivered(e),
+            Terminal::NotDelivered(e) | Terminal::Refused(e) => {
+                hopeless = e.is_too_long();
+                not_sent("not_delivered", e)
+            }
             _ => {
                 // The answer is due from the delivery on (the NCP holds a
                 // sleepy device's frame until it polls).
@@ -53,11 +54,11 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         }
         let sleepy = self.devices.get(&p.device).is_some_and(Device::sleepy);
-        if sleepy {
+        if sleepy && !hopeless {
             self.park_or_fail(p, k.1, err, now);
             return;
         }
-        if p.retries == 0 && p.purpose != Purpose::Check {
+        if !hopeless && p.retries == 0 && p.purpose != Purpose::Check {
             p.retries = 1;
             p.sent_at = now;
             readdress(

@@ -56,7 +56,7 @@ use hub_coord::{
 };
 use log::{debug, info, warn};
 use zigbee_zrhp::msg::ids;
-use zigbee_zrhp::msg::system::capacity;
+use zigbee_zrhp::msg::system::{capacity, caps};
 use zigbee_zrhp::types::{Ieee, Status};
 
 use super::convert;
@@ -381,6 +381,18 @@ impl ZrhpCoordinator {
             // A press waits for no session.
             if r.options.heard.is_some() && state != SessionState::Ready {
                 return Err(CoordError::LinkDown);
+            }
+            // The NCP would refuse it (`TOO_LARGE`).
+            let s = self.hub.client().session();
+            let n = s.as_ref().map(|s| &s.negotiated).filter(|n| !n.has(caps::APS_FRAGMENTATION));
+            let max = n.and_then(|n| n.capacity(capacity::MAX_ASDU));
+            if let Some(max) = max.map(|m| m as usize).filter(|m| r.payload.len() > *m) {
+                let code = Code {
+                    backend: BackendKind::Zrhp,
+                    value: u16::from(Status::TooLarge.to_u8()),
+                    text: Some("NCP status TooLarge"),
+                };
+                return Err(CoordError::too_long(code, r.payload.len(), max));
             }
             let payload = convert::aps_request(r).map_err(engine_error)?;
             return Ok(Cmd::Aps {

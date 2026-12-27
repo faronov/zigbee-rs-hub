@@ -115,16 +115,6 @@ pub enum HeldNetwork {
     HostStore,
 }
 
-/// Where an APS payload larger than
-/// [`Capabilities::max_asdu`](crate::Capabilities::max_asdu) is refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Oversize {
-    /// `submit` refuses it (EZSP, ZNP).
-    AtSubmit,
-    /// The NCP refuses it: `Refused` (ZRHP checks no size in `submit`).
-    ByNcp,
-}
-
 /// What sets a backend apart, as the suite expects it. Every field is a
 /// documented difference of the contract, not a test that is skipped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,8 +137,6 @@ pub struct Profile {
     pub traffic_gate: bool,
     /// See [`HeldNetwork`].
     pub held_network: HeldNetwork,
-    /// See [`Oversize`].
-    pub oversize: Oversize,
 }
 
 /// A backend on its simulated NCP, as the suite drives it.
