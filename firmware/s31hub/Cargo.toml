@@ -88,6 +88,11 @@ bindings_header = "src/bindings.h"
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/usb_host_cdc_acm", version = "2.4.1" }
 
+# The modem reset at the start that ESP-IDF v6.1.1 leaves out on this chip
+# (firmware/components/modem_reset; its header says when it can go).
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["../components/modem_reset"]
+
 # The root workspace's profiles (a workspace of its own has its own).
 [profile.release]
 opt-level = "z"

@@ -39,6 +39,10 @@ step_app_image() {
 step_placement() {
   tools="$(dirname "$(find firmware/s31hub/.embuild/espressif/tools -name riscv32-esp-elf-nm -type f | head -1)")"
   tools/check-s31-placement.py "$tools" firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub | tee -a "$GITHUB_STEP_SUMMARY"
+  # The modem reset at the start (firmware/components/modem_reset): ESP-IDF's call goes through it.
+  "$tools/riscv32-esp-elf-objdump" -d --no-show-raw-insn firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub \
+    | grep -E "(jal|jalr|call|tail)[[:space:]].*<__wrap_esp_perip_clk_init>" >/dev/null \
+    || { echo "::error::nothing calls __wrap_esp_perip_clk_init: the modem is not reset at the start"; exit 1; }
   # The S31's own Wi-Fi: its driver's timers armed through the guard (firmware/components/wifi_timer_guard).
   tools/check-wifi-timer-guard.py "$tools/riscv32-esp-elf-objdump" firmware/s31hub/target/riscv32imafc-esp-espidf/release/zrh-s31hub
 }

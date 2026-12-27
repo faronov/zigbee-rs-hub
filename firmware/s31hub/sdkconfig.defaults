@@ -88,6 +88,8 @@ CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
 # sdkconfig defaults files changes (or in a clean target).
 # So is the order in which a thread's values end (firmware/components/
 # thread_exit, a component too): without it each ended thread leaks.
+# And the reset of the modem at every start (firmware/components/
+# modem_reset, a component of this image only).
 
 # mbedTLS allocates from PSRAM first (zrh_espapp::alloc::init).
 CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC=y
