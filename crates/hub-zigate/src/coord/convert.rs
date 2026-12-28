@@ -3,7 +3,7 @@
 
 use hub_coord::{
     BackendKind, BackupSupport, Capabilities, Code, CoordError, GpSupport, InstallCodeSupport,
-    Kind, OwnershipModel, RadioOps, Tables,
+    Kind, OwnershipModel, RadioOps, Tables, Terminal,
 };
 
 use crate::host::{HostError, status_text};
@@ -77,6 +77,23 @@ pub fn zps_error(s: u8) -> CoordError {
             code,
             kind: zps_kind(s),
         },
+    }
+}
+
+/// The terminal of an APS send answered with the failure `e`: refused, the
+/// radio did not send it. Not when the ZPS status is that of a
+/// transmission (no APS or MAC ACK, route error, expired): a missing ACK
+/// does not say that the device did not get the frame.
+pub(super) fn refused_terminal(e: CoordError) -> Terminal {
+    let sent = match &e {
+        CoordError::NoAck(_) => true,
+        CoordError::Backend { code, .. } => code.value == 0xD1,
+        _ => false,
+    };
+    if sent {
+        Terminal::NotDelivered(e)
+    } else {
+        Terminal::Refused(e)
     }
 }
 

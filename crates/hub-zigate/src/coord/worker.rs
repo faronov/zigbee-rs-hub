@@ -21,7 +21,7 @@ use log::{debug, info, warn};
 
 use super::admin::{Answer, Job, Slot};
 use super::convert::{
-    capabilities, host_error, hub_error, is_link_error, resource_busy, zps_error,
+    capabilities, host_error, hub_error, is_link_error, refused_terminal, resource_busy, zps_error,
 };
 use super::{LinkReport, ZigateOptions};
 use crate::frame::Frame;
@@ -2137,7 +2137,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     error: e,
                 });
             }
-            Ok(Err(e)) => self.done(id, Terminal::Refused(e)),
+            Ok(Err(e)) => self.done(id, refused_terminal(e)),
             Err(e) if is_link_error(&e) => {
                 self.link_error(&e);
                 self.park(id);

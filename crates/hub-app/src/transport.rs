@@ -647,6 +647,8 @@ mod tests {
             // a unicast without APS ACK), as EZSP and ZNP report theirs.
             (ok(confirm_flags(0, 0, 0)), "Sent", c(1, 0, 0, 0, 0, 0)),
             (ok(confirm(1, 0xD0)), "NotDelivered", c(1, 0, 0, 0, 1, 0)),
+            // Also when only the radio's ACKs were lost: no refusal.
+            (ok(confirm(1, 0xD1)), "NotDelivered", c(1, 0, 0, 0, 1, 0)),
             (ok(None), "Sent", c(1, 0, 0, 0, 0, 0)),
             (refused(Status::Busy), "Refused(Busy)", c(0, 1, 0, 0, 0, 0)),
             (refused(Status::InvalidParameter), "Refused", failed),

@@ -134,6 +134,21 @@ pub(crate) fn confirm_terminal(s: Status, unicast: bool, acked: bool) -> Termina
     }
 }
 
+/// The terminal of a data request answered with a failure: refused, the
+/// radio did not send it. Not when the status is that of a transmission: a
+/// missing ACK does not say that the device did not get the frame.
+pub(crate) fn refused_terminal(s: Status) -> Terminal {
+    match s {
+        Status::APS_NO_ACK
+        | Status::MAC_NO_ACK
+        | Status::NWK_NO_ACK
+        | Status::MAC_TRANSACTION_EXPIRED => {
+            Terminal::NotDelivered(CoordError::NoAck(code(s, s.name())))
+        }
+        s => Terminal::Refused(znp_error("AF_DATA_REQUEST_EXT", s)),
+    }
+}
+
 /// An approximate RSSI (dBm) of a Mgmt_NWK_Update_notify energy value
 /// (0–255): linear from −100 dBm (0) to −40 dBm (255), the inverse of
 /// `hub_ezsp::coord::energy_of_rssi`. Z-Stack reports the energy only;
@@ -250,6 +265,31 @@ mod tests {
             confirm_terminal(Status::BUFFER_FULL, true, true),
             Terminal::NotDelivered(CoordError::Busy)
         );
+    }
+
+    #[test]
+    fn a_missing_ack_is_no_refusal() {
+        for s in [
+            Status::APS_NO_ACK,
+            Status::MAC_NO_ACK,
+            Status::NWK_NO_ACK,
+            Status::MAC_TRANSACTION_EXPIRED,
+        ] {
+            assert!(
+                matches!(
+                    refused_terminal(s),
+                    Terminal::NotDelivered(CoordError::NoAck(_))
+                ),
+                "{s:?}"
+            );
+        }
+        for s in [
+            Status::BUFFER_FULL,
+            Status::NWK_NO_ROUTE,
+            Status::NWK_INVALID_REQUEST,
+        ] {
+            assert!(matches!(refused_terminal(s), Terminal::Refused(_)), "{s:?}");
+        }
     }
 
     #[test]

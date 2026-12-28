@@ -222,7 +222,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     self.done(id, Terminal::Sent);
                 }
             }
-            Some(s) => self.done(id, Terminal::Refused(znp_error("AF_DATA_REQUEST_EXT", s))),
+            Some(s) => self.done(id, refused_terminal(s)),
             None => self.done(
                 id,
                 Terminal::Unknown(CoordError::Other("AF_DATA_REQUEST_EXT: no status".into())),

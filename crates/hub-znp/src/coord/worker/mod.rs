@@ -29,7 +29,9 @@ use hub_coord::{
 use log::{debug, info, warn};
 
 use super::admin::{Answer, Job, Op, Slot};
-use super::convert::{capabilities, confirm_terminal, host_error, is_link_error, znp_error};
+use super::convert::{
+    capabilities, confirm_terminal, host_error, is_link_error, refused_terminal, znp_error,
+};
 use super::{LinkReport, SessionTimes, ZnpOptions};
 use crate::command::{Callback, Incoming, Request, Response, id};
 use crate::host::{Clock, HostError, NcpHello, Transport, ZnpHost};

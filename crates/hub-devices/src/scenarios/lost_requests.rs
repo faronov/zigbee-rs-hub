@@ -29,6 +29,12 @@ fn network() -> (Hub<MockTransport>, Sim) {
         sim.devices.push(
             SimDevice::new(ieee, nwk, kind, awake, 0x1234)
                 .endpoint(1, 0x0104, 0x0100, &[0, 3, 4, 5, 6], &[6])
+                .attr(
+                    1,
+                    6,
+                    0,
+                    TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))),
+                )
                 .basic("ACME", "SIM", 1),
         );
         sim.join(&mut hub, ieee, T0);
@@ -654,4 +660,94 @@ fn a_request_that_is_too_long_is_not_repeated() {
         e.message,
         "not sent: the radio's queue is full, try again in a moment"
     );
+}
+
+/// How a request the radio took ends without an answer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Lost {
+    NoAck,
+    NoAnswer,
+    Unknown,
+    /// Never sent: the coordinator refused it later.
+    Refused,
+}
+
+/// Sends `command` to a light of `ieee` while every try is lost; the
+/// frames of cluster 6 that went out, and the result.
+fn tries(ieee: u64, command: &str, lost: Lost) -> (Vec<u8>, Result<String, crate::hub::ApiError>) {
+    use crate::transport::{Outcome, Terminal};
+    let (mut hub, mut sim) = network();
+    let mut t = T0 + 60_000;
+    let keys = keys(&hub, &id(ieee));
+    let key = keys
+        .iter()
+        .find(|k| k.starts_with("1:light") || k.starts_with("1:switch"));
+    let uid = format!("{}:{}", id(ieee), key.unwrap_or_else(|| panic!("{keys:?}")));
+    wake(&mut hub, &mut sim, t);
+    hub.transport.take();
+    let ticket = hub
+        .entity_command(&uid, command, &json!({}), t)
+        .unwrap()
+        .ticket;
+    let (mut frames, mut result) = (Vec::new(), None);
+    for _ in 0..12 {
+        let (sent, last) = (hub.transport.take(), hub.transport.last_id());
+        for (i, s) in sent.iter().rev().enumerate() {
+            // A cluster command, not a read or a configuration.
+            if let Sent::Aps(r) = s
+                && r.cluster == 6
+                && r.profile != 0
+                && r.payload[0] & 3 == 1
+            {
+                frames.push(r.payload[2]);
+                let e = CoordError::NoAck(hub_coord::Code {
+                    backend: hub_coord::BackendKind::Zrhp,
+                    value: 0xA7,
+                    text: None,
+                });
+                let end = match lost {
+                    Lost::NoAck => Terminal::NotDelivered(e),
+                    Lost::NoAnswer => Terminal::Delivered,
+                    Lost::Unknown => Terminal::Unknown(CoordError::DeliveryUnknown),
+                    Lost::Refused => Terminal::Refused(CoordError::Busy),
+                };
+                let rid = hub_coord::RequestId(last.unwrap().0 - i as u32);
+                hub.on_outcome(rid, Outcome::Done(end), t);
+            }
+        }
+        t += 25_000;
+        hub.tick(t);
+        if ieee == REMOTE {
+            wake(&mut hub, &mut sim, t);
+        }
+        result = result.or(result_of(&hub.drain_events(), ticket));
+    }
+    (frames, result.expect("a result"))
+}
+
+/// A toggle the radio took may have been done, whatever became of its ACK
+/// or its answer: sent again it would be done twice.
+#[test]
+fn a_toggle_the_radio_took_is_not_sent_again() {
+    let mut twice = Vec::new();
+    for ieee in [LIGHT, REMOTE] {
+        for lost in [Lost::NoAck, Lost::NoAnswer, Lost::Unknown] {
+            let (toggles, r) = tries(ieee, "toggle", lost);
+            assert!(r.is_err());
+            if toggles != [2] {
+                twice.push((ieee == REMOTE, lost, toggles.len()));
+            }
+            // The same state again is harmless.
+            let (on, _) = tries(ieee, "turn_on", lost);
+            assert!(
+                on.len() > 1 && on.iter().all(|c| *c == 1),
+                "{ieee:x} {lost:?} {on:?}"
+            );
+        }
+        assert!(
+            tries(ieee, "toggle", Lost::Refused).0.len() > 1,
+            "never sent"
+        );
+    }
+    assert_eq!(twice, [], "(sleepy, lost, sent)");
 }

@@ -236,7 +236,11 @@ for the endpoint list, a Simple descriptor and each Basic attribute (the
 counts of zigbee-herdsman's interview), 3 times for anything else (as to
 a mains device), then it fails like any other (the step is skipped,
 configure records the failure, the binding table read ends with its
-error). A device that rejoined under a new short address (its join, its
+error). A command that would do something else when done twice is not
+repeated once the radio took it, whatever the device: Toggle, Move and
+Step, a thermostat's Raise/Lower and manufacturer-specific commands. The
+device may have done it although its ACK or answer was lost, so the
+command fails with `not_delivered` or `timeout`. A device that rejoined under a new short address (its join, its
 Device_annce, or a frame with its IEEE from the new address) gets what
 waited for it there, the ZDO descriptor requests with the new address of
 interest. Otherwise the hub hears only frames: a device whose uplinks the

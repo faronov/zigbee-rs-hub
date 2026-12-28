@@ -33,7 +33,7 @@ use log::{debug, info, warn};
 use super::admin::{Answer, Job, Op, Slot};
 use super::convert::{
     CAPS_CONFIG, COUNTERS, capabilities, child_capability, energy_of_rssi, ezsp_error, host_error,
-    indication, is_link_error, sent_terminal,
+    indication, is_link_error, refused_terminal, sent_terminal,
 };
 #[cfg(any(test, feature = "green-power"))]
 use super::convert::{direct_gpdf, gp_address};
