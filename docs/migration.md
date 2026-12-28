@@ -42,6 +42,14 @@ Contents: [What you need](#what-you-need) · [From Zigbee2MQTT](#from-zigbee2mqt
 
 ## From Zigbee2MQTT
 
+**Not from an EmberZNet radio yet** (Z2M's adapters `ember` and `ezsp`): Z2M
+writes the addresses of these radios in another byte order, so the hub
+refuses the file and changes nothing
+([#533](https://github.com/faronov/zigbee-rs-hub/issues/533)). If the hub uses
+the same radio with its EmberZNet firmware, adopt its network
+([below](#the-same-radio-or-another)): devices the radio does not know have
+to be paired again. Otherwise form a new network and pair all devices again.
+
 1. Stop Zigbee2MQTT (`docker stop zigbee2mqtt`, the add-on's Stop): it
    writes `coordinator_backup.json` and `database.db` on the way down, so
    the copies are current. Do not start it again.
@@ -117,8 +125,8 @@ ZBDongle-E taken from ZHA or Zigbee2MQTT, on the Linux hub or the
 ESP32-S31's USB port): the hub never brings a network up that its records
 do not own. The stick's network stays off the air (`network/info` `held`
 shows its channel and child count; Settings › Network says so) until you
-decide: the import above restores it with its devices (and replaces it,
-as a restore does); `network/adopt` (`confirm` `"ADOPT"`, the web UI's
+decide: the import above (from Zigbee2MQTT not yet) restores it with its
+devices (and replaces it, as a restore does); `network/adopt` (`confirm` `"ADOPT"`, the web UI's
 *Adopt network*) brings it up as it is and imports the devices the stick
 knows (its children and neighbors: without the source's names and device
 records); `network/reset` forms a new network over it instead.
