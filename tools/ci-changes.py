@@ -159,6 +159,8 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
     # The ESP32's IRAM as a second heap and its scan: the images that have it.
     (("firmware/components/iram_heap/**", "firmware/gateway/sdkconfig.iram-heap", "tools/check-iram-heap.py", "tools/check-iram-heap-image.sh",
       "tools/iram-heap-c.txt"), frozenset({"gw03", "gw90", "lite", "slzb06"})),
+    # The modem reset at the start of the ESP32-S31, in no other image (S31_INPUTS selects its job).
+    (("firmware/components/modem_reset/**",), frozenset()),
     # The CH390 driver: zrh-mp10's, and a dependency of every S3 updater (firmware/safeboot's S3 builds: the
     # Thread BR board's, the ZBBridge-PR2's, the S3-MG21's, the Dongle-MP10's).
     (("firmware/ch390/**", "firmware/components/**"), frozenset({"tbr", "pr2", "s3mg21", "mp10"})),
@@ -170,7 +172,7 @@ CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
 # embed zdefc's goldens, hub-update's build reads keys/).
 S31_INPUTS = (
     "firmware/s31hub/**", "firmware/espapp/**", "firmware/espupdate/**", "firmware/components/wifi_timer_guard/**",
-    "tools/check-wifi-timer-guard.py",
+    "firmware/components/modem_reset/**", "tools/check-wifi-timer-guard.py",
     *(f"crates/{c}/**" for c in ("hub-app", "hub-coord", "hub-core", "hub-devices", "hub-ezsp",
                                  "hub-ncp", "hub-store", "hub-update", "hub-vecmap", "hub-web",
                                  "zdef", "zdefc")),
