@@ -4,10 +4,10 @@
   "about": "zigbee-rs NCP revisions the ZRHP version-skew suite runs the hub's host against (tools/zrhp-skew/README.md). `expect`: the capabilities the NCP of that revision must negotiate (true), must not (false); the suite fails when a revision's behaviour moves away from its pin.",
   "pins": [
     {
-      "label": "ncp-v0.1.9",
+      "label": "ncp-v0.1.15",
       "role": "previous release",
-      "ref": "ncp-v0.1.9",
-      "rev": "0b17bd08cc80c15517a0bfd987a96fcb0edf0821",
+      "ref": "ncp-v0.1.15",
+      "rev": "b0e019cb9ceea5a784fe47d33edd6241e921d8f9",
       "expect": {
         "child_poll_events": true,
         "route_record_events": true,
@@ -18,7 +18,7 @@
       "label": "master",
       "role": "current candidate",
       "ref": "master",
-      "rev": "0b17bd08cc80c15517a0bfd987a96fcb0edf0821",
+      "rev": "8ecde59ea266b2c819bb705d2f7dab9aee805b8b",
       "expect": {
         "child_poll_events": true,
         "route_record_events": true,
