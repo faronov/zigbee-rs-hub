@@ -10,6 +10,85 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.9 (2026-12-28)
+
+Moving a network to a radio of another maker is safer: the hub counts the lost
+keys right, asks where it said nothing, and refuses a Zigbee2MQTT file it would
+read wrongly. Requests that are too long for the radio say so, and a store that
+takes no more writes no longer hides it. An update keeps the network, the
+devices, the settings, the groups and the bindings. The updater stays
+`zrh-safeboot` 0.2.3; the API is 1.20.
+
+### Highlights
+
+- **From an EmberZNet radio to a Z-Stack radio, the hub asks first.** Such a
+  radio cannot make the keys that EmberZNet makes from its root key. Until now
+  the hub moved the network without a word about it.
+- **From a zigbee-rs radio to an EmberZNet radio, no wrong warning.** Keys the
+  new radio makes itself no longer count as lost, nor take places in its table.
+- **Zigbee2MQTT files of EmberZNet radios are refused**, with the reason.
+  Before, the hub would have started a network the devices do not know.
+- **A request that is too long is refused at once**, with its length and the
+  radio's limit.
+
+### Before you update
+
+- **zigbee-rs radio: update it to NCP 0.1.16, too** (Settings › Zigbee radio
+  firmware). It cures a fault of ESP32-H2 radios: after an update they could
+  hardly hear weak devices. Nothing has to be unplugged. The order of the two
+  updates does not matter.
+- **If you chose the channel by the hub's advice** with such a radio, look at the
+  advice once more after the radio's update. If the network works well, leave the
+  channel as it is.
+- **A store that is full since a version before 0.5.0** now shows an error on the
+  web page. The hub works, but keeps no change over a restart. The message names
+  the way out: download a backup, install the hub again with its flash erased,
+  restore the backup.
+- **Home Assistant:** the integration 0.16.1 works with this version; nothing to
+  do.
+- **From 0.7.7 or older:** read *Before you update* under
+  [0.7.8](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#078-2026-12-27),
+  too.
+
+### Upgrading from 0.7.x or 0.6.x
+
+- **ESP hubs with an updater**: Settings › Firmware › Check for update, then
+  Install, or Home Assistant's update entity. The Dongle Max updates itself,
+  the Linux hub by its package, image or add-on.
+- **The updater** is unchanged since 0.7.3 (0.2.3); this release works with
+  every older one.
+- **The way back to 0.7.8** keeps the network, the devices and the settings.
+
+### New
+
+- `hub/info` tells the hub's firmware version in a field of its own, `version` (API 1.20). Before, clients had to read it from the hub's name, which does not hold it when a Linux hub is started with a name of its own.
+
+### Fixes
+
+- The question about lost link keys when a network moves to another kind of radio is right in more cases ([#529](https://github.com/faronov/zigbee-rs-hub/issues/529)):
+  - From a zigbee-rs radio to an EmberZNet radio (for example a Dongle Max back on SONOFF's firmware): keys the new radio makes itself from the root key in the backup are no longer counted as lost, and no longer take places in its key table. Keys of install codes get the places first.
+  - From an EmberZNet radio to a Z-Stack radio: the hub now asks before the restore, because a Z-Stack radio cannot make these keys. Before, it said nothing. The hub also keeps its last backup from the EmberZNet radio, the only one with the root key, until the devices have new keys.
+- A backup or import from Zigbee2MQTT with an EmberZNet radio (`ember` or `ezsp` adapter) is refused with an explanation, and nothing is changed ([#533](https://github.com/faronov/zigbee-rs-hub/issues/533)). Zigbee2MQTT writes the addresses of these radios in another byte order, so the hub would have started a network that the devices do not know. Files from Z-Stack radios and from ZHA are not affected.
+- A hub updated from a version before 0.5.0 whose store was completely full after an interrupted compaction could read a lower frame counter limit at its second start than at its first, and stored nothing any more without saying so. The limit is now never read lower: it is stored where there is room, else raised again at every start. A store that takes no more writes says so on the web page and in `hub/system`, with the way out: download a backup, install the hub again with its flash erased, restore the backup ([#525](https://github.com/faronov/zigbee-rs-hub/issues/525)).
+- A request that is too long for one radio message (for example a read of many attributes at once in the ZCL console) says so, with its length, the radio's limit and what to do. Before, it failed after two attempts with "queue full or network down". It is no longer sent at all. When the radio refuses a request for another reason, the error names that reason ([#521](https://github.com/faronov/zigbee-rs-hub/issues/521)).
+
+### Known limitations
+
+- **The move between radios of different makers was tested on real radios, but
+  with made-up devices**: which keys arrive, the questions, the refusals and the
+  way back. No real device was moved from an EmberZNet to a Z-Stack radio with
+  this version. Keep the old radio as it is until your devices answer on the new
+  one, and never run both at the same time.
+- **After a restore onto another network the device list still shows the devices
+  of the former one**, and the next backup names them, without keys. Remove them
+  by hand ([#535](https://github.com/faronov/zigbee-rs-hub/issues/535)).
+- **A store that is full since a version before 0.5.0 is not repaired**, only
+  reported. This was tested with stores made full on purpose, on a Linux hub with
+  simulated radios and on an ESP32 board without a radio.
+- **The known limitations of
+  [0.7.8](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#078-2026-12-27)
+  still apply.**
+
 ## 0.7.8 (2026-12-27)
 
 Moving a network is safer: a restore says beforehand when devices would lose
