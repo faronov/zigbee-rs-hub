@@ -1222,6 +1222,49 @@ impl<T: ZigbeeTransport> Hub<T> {
         self.nwk_index.insert(nwk, ieee);
     }
 
+    /// A Zigbee device's NWK address after the coordinator's network was
+    /// replaced by another. `None`: not known there, nothing is sent to it
+    /// until it joins, announces itself or sends a frame with its IEEE.
+    /// What was sent to the old address has no answer to wait for.
+    pub fn set_address(&mut self, ieee: u64, nwk: Option<u16>, now: Millis) {
+        let id = zigbee_id(ieee);
+        let Some(old) = self
+            .devices
+            .get(&id)
+            .map(Device::nwk)
+            .filter(|old| *old != nwk)
+        else {
+            return;
+        };
+        if let Some(nwk) = nwk {
+            self.renumber(&id, nwk);
+        } else {
+            if let Some(old) = old.filter(|old| self.nwk_finds(*old, &id)) {
+                self.nwk_index.remove(&old);
+            }
+            if let Some(d) = self.devices.get_mut(&id) {
+                d.kind = DeviceKind::Zigbee { ieee, nwk: 0xFFFE };
+            }
+        }
+        let sent: Vec<(bool, u8)> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.device == id)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in sent {
+            if let Some(p) = self.pending.remove(&k) {
+                self.refused(control::Ended::Failed {
+                    device: p.device,
+                    purpose: p.purpose,
+                    err: ApiError::new("not_delivered", "the network was replaced"),
+                    now,
+                });
+            }
+        }
+        self.emit(HubEvent::DeviceUpdated(id));
+    }
+
     /// A `network` topic event from the host core, e.g.
     /// `{"topic": "permit_join", "remaining_s": 180}`.
     pub fn network_event(&mut self, body: J) {

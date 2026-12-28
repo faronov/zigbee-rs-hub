@@ -375,6 +375,24 @@ fn keep_last(s: &mut dyn kv::Kv, new: &[u8], ext_pan_id: &str, known: &[Known]) 
     Ok(())
 }
 
+/// The network the devices' records are of, or the radio's. A restore that
+/// did not end has tagged them already: the one before it.
+pub(super) fn network_before(ctx: &Ctx<'_>) -> Option<[u8; 8]> {
+    let tag = super::import::tag(ctx).0.map(|n| n.ext_pan_id);
+    match restoring::get(&**ctx.records) {
+        Some(m) if tag.is_none_or(|t| be_hex(&t) == m.ext_pan_id) => m.of,
+        _ => tag.or(ctx.status.network.as_ref().map(|n| n.ext_pan_id)),
+    }
+}
+
+/// Every job that replaced or completed the radio's network tells the app
+/// the addresses it knows, and goes on once they are stored.
+pub(super) fn hand_over(out: &Out, a: Addresses) {
+    let (done, rx) = hub_coord::mpsc::channel();
+    out(JobOut::Addresses(a, done));
+    let _ = rx.recv_timeout(super::import::APPLY_WAIT);
+}
+
 /// A kept backup; none too when it is damaged (reads so twice): it is lost.
 fn read_kept(s: &dyn kv::Kv, key: &str) -> std::io::Result<Option<Vec<u8>>> {
     let damaged = |e: &std::io::Error| e.kind() == std::io::ErrorKind::InvalidData;
@@ -612,13 +630,15 @@ impl Admin {
                 ),
             ));
         }
+        let before = network_before(&ctx);
         // The registry's devices, when it is this network's (closed records
         // too: those of the hub's radio before this one).
-        if super::import::tag(&ctx).0.is_none_or(|n| n.ext_pan_id == restore.ext_pan_id) {
+        if before.is_none_or(|n| n == restore.ext_pan_id) {
             let hidden = ctx.records.hidden_devices();
             let hidden = hidden.iter().filter_map(|k| u64::from_str_radix(k.split_once("zb:")?.1, 16).ok());
             let known = (ctx.known)();
-            let known = known.iter().map(|k| (k.ieee, k.nwk)).chain(hidden.map(|i| (i, None)));
+            // Without an address: of a network before this one.
+            let known = known.iter().filter(|k| k.nwk.is_some()).map(|k| (k.ieee, k.nwk)).chain(hidden.map(|i| (i, None)));
             if let Err(e) = name_rooted(st, &mut restore, known.map(|(i, n)| (i.to_le_bytes(), n))) {
                 return fail(e);
             }
@@ -649,6 +669,8 @@ impl Admin {
             },
         );
         self.spawn("restore", ctx.out.clone(), sid, id, move |out| {
+            let named = std::mem::take(&mut restore.devices);
+            let devices = named.len();
             let ocb::Restore { encoder, ext_pan_id, key_id, nwk_counter, aps_counter, pan_id, channel, .. } = restore;
             let blob = encoder.finish();
             // A refusal (e.g. an IEEE the NCP cannot take) changes nothing.
@@ -687,6 +709,7 @@ impl Admin {
                     expect,
                     kind: "restore",
                     ext_pan_id,
+                    before,
                     backup: (nwk_counter, aps_counter),
                     now_s,
                 };
@@ -701,7 +724,8 @@ impl Admin {
                 Err(e) => return failed_with_backup(id, e, previous.as_ref()),
             };
             // Verified by the backend and the hub's: no longer in progress.
-            if let Err(e) = restoring::finish(&*net, &*records, ext_pan_id) {
+            let addresses = Addresses { named, other: before.is_some_and(|b| b != ext_pan_id) };
+            if let Err(e) = restoring::finish(&*net, &*records, ext_pan_id, out, addresses) {
                 return failed_with_backup(id, e, previous.as_ref());
             }
             // The operator's TX power: this hub's, else the one a backup of
@@ -739,7 +763,7 @@ impl Admin {
             let left = 80 * report.without_key.len().min(100);
             let mut w = Jw::result(id, 430 + 40 * report.notes.len() + left + prev.len())?;
             w.obj().key("pan_id").num(restore.pan_id).key("channel").num(restore.channel);
-            w.key("coordinator_ieee").str(&be_hex(&restore.coordinator_ieee)).key("devices").num(restore.devices.len());
+            w.key("coordinator_ieee").str(&be_hex(&restore.coordinator_ieee)).key("devices").num(devices);
             w.key("nwk_fc_start").num(report.nwk_fc_start).key("aps_fc_start").num(report.aps_fc_start);
             w.key("link_keys_on_ncp").num(report.link_keys_on_ncp).key("link_keys_host_backed").num(report.link_keys_host_backed);
             without_key(&mut w, &report.without_key, &[], &host.known);
@@ -854,6 +878,7 @@ impl Admin {
         let skip_backup = q.skip_backup;
         let tx_power = q.tx_power;
         let boot_id = self.boot_id();
+        let before = network_before(&ctx);
         // Only the operator's "leave" is announced on air: the replaced
         // network stays restorable from its kept backup, its routers still
         // knowing the coordinator.
@@ -972,6 +997,10 @@ impl Admin {
                 Ok(f) => f,
                 Err(e) => return failed_with_backup(id, e, backup.as_ref()),
             };
+            // A new network, whatever its ID; an adopted one may be the
+            // records'.
+            let other = !adopt || before.is_some_and(|b| b != formed.ext_pan_id);
+            hand_over(out, Addresses { named: Vec::new(), other });
             if let Some(dbm) = tx_power {
                 match net.set_tx_power(dbm) {
                     Ok(_) => records.tx_power_set(dbm),

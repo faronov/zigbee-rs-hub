@@ -213,11 +213,17 @@ impl<T: ZigbeeTransport> Hub<T> {
         tries: u8,
         now: Millis,
     ) -> Result<RequestId, CoordError> {
-        readdress(&mut req, self.devices.get(dev_id).and_then(Device::nwk));
+        let device = self.devices.get(dev_id);
+        readdress(&mut req, device.and_then(Device::nwk));
+        let lost = device.is_some_and(|d| d.ieee().is_some() && d.nwk().is_none());
         // Every number in use is as a full queue.
         let tracked = !matches!(purpose, Purpose::None | Purpose::App);
         let sent = if tracked && self.pending.contains_key(&(zdo, tsn)) {
             Err(CoordError::Busy)
+        } else if lost {
+            Err(CoordError::Other(
+                "the device's address in this network is not known: it has to join".into(),
+            ))
         } else {
             self.transport.submit(Request::Aps(req.clone()))
         };
@@ -227,7 +233,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 self.refused(control::Ended::Failed {
                     device: dev_id.to_string(),
                     purpose,
-                    err: not_sent("busy", &e),
+                    err: not_sent(if lost { "not_delivered" } else { "busy" }, &e),
                     now,
                 });
                 return Err(e);

@@ -29,7 +29,7 @@ use hub_devices::json;
 use serde_json::Value as J;
 
 use super::{
-    Admin, Ctx, JobOut, Reply, bad, be_hex, check_key_room, failed_with_backup, field, flag, frame, keep_or_last,
+    Addresses, Admin, Ctx, JobOut, Reply, bad, be_hex, check_key_room, failed_with_backup, field, flag, frame, keep_or_last,
     keys_may_leave, ncp_error, previous_backup, replace, restore_error, take_backup, without_key,
 };
 use crate::jw::Jw;
@@ -886,6 +886,7 @@ impl Admin {
         // The network `force` was decided on: the job goes on only while the
         // radio's is that one (same token).
         let boot_id = self.boot_id();
+        let before = super::backup::network_before(&ctx);
         let admitted = super::network_token(boot_id, s, epoch, ctx.records.held_identity().as_deref());
         let source = self.source.clone();
         let now_s = ctx.now_s;
@@ -925,7 +926,15 @@ impl Admin {
             let ocb::Restore { encoder, ext_pan_id, key_id, coordinator_ieee, pan_id, channel, devices: net_devices, nwk_counter, aps_counter, .. } = restore;
             let mut previous = None;
             let mut report = None;
-            if !same {
+            // The document's addresses, then those of the network part alone.
+            let network_devices = net_devices.len();
+            let mut named = net_devices;
+            named.try_reserve(devices.len()).map_err(|_| crate::jw::oom())?;
+            named.splice(0..0, devices.iter().map(|d| (d.ieee.to_le_bytes(), Some(d.nwk))));
+            let addresses = Addresses { named, other: before.is_some_and(|b| b != ext_pan_id) };
+            if same {
+                super::backup::hand_over(out, addresses);
+            } else {
                 let blob = encoder.finish();
                 let Some(epoch) = epoch else {
                     return Err(ApiError::new("invalid_state", "the radio's session is not ready: nothing was changed; ask again"));
@@ -960,6 +969,7 @@ impl Admin {
                         expect,
                         kind: "import",
                         ext_pan_id,
+                        before,
                         backup: (nwk_counter, aps_counter),
                         now_s,
                     };
@@ -973,7 +983,7 @@ impl Admin {
                     Ok(r) => report = Some(r),
                     Err(e) => return failed_with_backup(id, e, previous.as_ref()),
                 }
-                if let Err(e) = super::restoring::finish(&*net, &*records, ext_pan_id) {
+                if let Err(e) = super::restoring::finish(&*net, &*records, ext_pan_id, out, addresses) {
                     return failed_with_backup(id, e, previous.as_ref());
                 }
                 // The devices go in once their records can be stored (the
@@ -1016,7 +1026,7 @@ impl Admin {
                     "channel": channel,
                     "ext_pan_id": be_hex(&ext_pan_id),
                     "coordinator_ieee": be_hex(&coordinator_ieee),
-                    "devices": net_devices.len(),
+                    "devices": network_devices,
                 },
                 "coordinator_changed": changed,
                 "reconfigure": mode == IMPORT_RECONFIGURE,

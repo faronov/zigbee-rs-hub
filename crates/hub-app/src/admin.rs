@@ -171,6 +171,16 @@ pub const MAX_RESTORE_DEVICES: usize = 2000;
 /// kilobytes of firmware each).
 pub use hub_devices::api::Head;
 
+/// What a job that replaced or completed the radio's network knows of the
+/// devices' short addresses.
+pub struct Addresses {
+    /// The devices the backup or import names (IEEE in wire order).
+    pub named: Vec<([u8; 8], Option<u16>)>,
+    /// The records were of another network: the addresses in them do not
+    /// hold. Otherwise only missing ones are filled in.
+    pub other: bool,
+}
+
 /// What a job sends back to the app thread.
 pub enum JobOut {
     /// A frame for a session.
@@ -182,6 +192,8 @@ pub enum JobOut {
     Replacing,
     /// The NCP's network was replaced: import its devices again.
     Reimport,
+    /// The addresses in that network; the app answers once they are stored.
+    Addresses(Addresses, hub_coord::mpsc::Sender<()>),
     /// A restored backup's groups and Green Power bindings
     /// (`groups`, `gp_bindings` in `metadata.internal.zigbee_rs`) replace
     /// the hub's; the app answers whether they are stored.

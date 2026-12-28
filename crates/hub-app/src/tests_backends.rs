@@ -3185,6 +3185,156 @@ fn ezsp_restore_over_another_network_needs_force() {
     rig.finish();
 }
 
+/// #535: a restore of another network leaves the hub's devices without an
+/// address: they stay with their names, but no backup of that network
+/// names them. The former network restored, all is as before.
+#[test]
+fn devices_of_the_former_network_have_no_address_in_the_restored_one() {
+    let src = Rig::ezsp(ezsp_sim(true, 0xDD), Store::volatile());
+    let (sid, rx) = session(&src.app);
+    wait("owned", || info(&src.app, sid, &rx)["ownership"] == "owned");
+    let other = ok(&call(&src.app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
+    src.finish();
+
+    let flash = SharedFlash::new();
+    let mut rig = Rig::ezsp(ezsp_sim(true, 0xEE), flash.store());
+    let answered = Arc::new(Mutex::new(Vec::new()));
+    rig.devices(vec![plug()], answered.clone());
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the plug interviewed", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+    ok(&call(&rig.app, sid, &rx, 1, json!({"type": "devices/update", "device": "zb:5a52530000000001", "name": "Kettle"})));
+    let plug = || {
+        let d = ok(&call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": "zb:5a52530000000001"}))).clone();
+        assert_eq!(d["name"], "Kettle", "{d}");
+        d["nwk"].clone()
+    };
+    let backup = || ok(&call(&rig.app, sid, &rx, 3, json!({"type": "network/backup"}))).clone();
+    let named = |b: &J| b["devices"].as_array().unwrap().iter().any(|d| d["ieee_address"] == "5a52530000000001");
+    let restore = |b: &J, epid: u8| {
+        ok(&call(&rig.app, sid, &rx, 4, json!({"type": "network/restore", "backup": b, "force": true, "confirm": true})));
+        wait("the restored network owned", || {
+            let i = info(&rig.app, sid, &rx);
+            epid_of(&i) == [epid; 8] && i["registry"]["state"] == "owned"
+        });
+    };
+    let on = || call(&rig.app, sid, &rx, 5, json!({"type": "entities/command", "uid": SWITCH, "command": "turn_on"}));
+    let mine = backup();
+    assert!(named(&mine), "{mine}");
+
+    restore(&other, 0xDD);
+    wait("the plug's address forgotten", || plug().is_null());
+    assert!(!named(&backup()), "not a device of the restored network");
+    let sent = answered.lock().unwrap().len();
+    assert_eq!(on()["success"], false);
+    assert_eq!(answered.lock().unwrap().len(), sent, "nothing sent to its old address");
+
+    restore(&mine, 0xEE);
+    wait("the plug's address back", || plug() == json!(PLUG_NWK));
+    assert!(named(&backup()));
+    ok(&on());
+    wait("On reached the plug", || answered.lock().unwrap()[sent..].iter().any(|r| r.cluster == 0x0006));
+
+    // An older backup of this very network does not name it: it stays.
+    let mut old = mine.clone();
+    old["devices"] = json!([]);
+    restore(&old, 0xEE);
+    assert_eq!(plug(), json!(PLUG_NWK));
+    assert!(named(&backup()));
+
+    // A reset forms a new network, also under the same ID.
+    ok(&call(&rig.app, sid, &rx, 6, json!({"type": "network/reset", "confirm": "RESET", "ext_pan_id": "ee".repeat(8)})));
+    assert!(plug().is_null());
+    rig.finish();
+
+    // Stored: a restart changes nothing. Then it is heard again.
+    let mut rig = Rig::ezsp(ezsp_sim(true, 0xEE), flash.store());
+    rig.devices(vec![self::plug()], answered.clone());
+    let (sid, rx) = session(&rig.app);
+    wait("loaded", || devices_list(&rig.app, sid, &rx).len() == 1);
+    let nwk = || ok(&call(&rig.app, sid, &rx, 7, json!({"type": "devices/get", "device": "zb:5a52530000000001"})))["nwk"].clone();
+    assert!(nwk().is_null());
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the plug's address", || nwk() == json!(PLUG_NWK));
+    rig.finish();
+}
+
+/// The addresses follow the network a retry ends in, not the records' tag,
+/// which the failed attempt has changed already.
+#[test]
+fn zrhp_a_retried_restore_knows_the_addresses() {
+    retried_restore(Kind::Zrhp);
+}
+
+#[test]
+fn ezsp_a_retried_restore_knows_the_addresses() {
+    retried_restore(Kind::Ezsp);
+}
+
+fn retried_restore(kind: Kind) {
+    let mut rig = Rig::new(kind, true);
+    rig.devices(vec![plug()], Arc::new(Mutex::new(Vec::new())));
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    rig.link.join(PLUG, PLUG_NWK);
+    wait("the plug interviewed", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
+    let mine = ok(&call(&rig.app, sid, &rx, 1, json!({"type": "network/backup"}))).clone();
+    let mut other = mine.clone();
+    other["extended_pan_id"] = json!("ee".repeat(8));
+    other["devices"] = json!([]);
+    let nwk = || ok(&call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": "zb:5a52530000000001"})))["nwk"].clone();
+    let request = |b: &J| json!({"type": "network/restore", "backup": b, "force": true, "confirm": true, "skip_backup": true});
+    let pending = || info(&rig.app, sid, &rx).get("restore_pending").is_some();
+    // The commands of a whole restore of the network the radio runs.
+    let steps = std::cell::Cell::new(0);
+    let restore = |b: &J| {
+        let before = rig.radio_commands();
+        let mut r = J::Null;
+        for _ in 0..20 {
+            r = call_long(&rig.app, sid, &rx, 3, request(b));
+            if r["success"] == true {
+                break;
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        ok(&r);
+        steps.set((rig.radio_commands() - before) as u32);
+        wait("the restored network owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
+        assert!(!pending());
+    };
+    let fail = |b: &J| {
+        if let Some(sim) = &rig.zsim {
+            sim.with(|s| s.refusals = vec![(zigbee_zrhp::msg::ids::BKP_RESTORE_COMMIT, zigbee_zrhp::types::Status::Busy)]);
+            assert_eq!(call(&rig.app, sid, &rx, 4, request(b))["success"], false);
+            sim.with(|s| s.refusals.clear());
+        } else {
+            rig.cut_after(steps.get() * 3 / 4);
+            assert_eq!(call_long(&rig.app, sid, &rx, 4, request(b))["success"], false);
+            rig.power_cycle();
+            wait("a session again", || info(&rig.app, sid, &rx)["session"] == "ready");
+        }
+        assert!(pending(), "{kind:?}");
+    };
+    restore(&mine);
+    assert_eq!(nwk(), json!(PLUG_NWK));
+
+    // Failed, then back to the network it had.
+    fail(&other);
+    restore(&mine);
+    assert_eq!(nwk(), json!(PLUG_NWK), "{kind:?}: never in another network");
+    // Failed twice, then done.
+    fail(&other);
+    fail(&other);
+    restore(&other);
+    assert!(nwk().is_null(), "{kind:?}: another network");
+    // And back the same way.
+    fail(&mine);
+    restore(&mine);
+    assert_eq!(nwk(), json!(PLUG_NWK), "{kind:?}: its own again");
+    rig.finish();
+}
+
 /// EZSP: the network a restore replaces is backed up first; when the
 /// records are foreign (closed: the stick's network has another key than
 /// theirs) it is not the last backup, but it is kept as the replaced

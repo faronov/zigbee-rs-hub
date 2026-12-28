@@ -98,8 +98,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             && self
                 .devices
                 .get(&id)
-                .and_then(Device::nwk)
-                .is_some_and(|n| n != ind.src_nwk)
+                .is_some_and(|d| d.nwk() != Some(ind.src_nwk))
         {
             self.renumber(&id, ind.src_nwk);
         }
@@ -152,11 +151,8 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         if ieee.is_some()
-            && self
-                .devices
-                .get(&id)
-                .and_then(Device::nwk)
-                .is_some_and(|n| n != nwk)
+            && nwk < 0xFFF8
+            && self.devices.get(&id).is_some_and(|d| d.nwk() != Some(nwk))
         {
             self.renumber(&id, nwk);
         }

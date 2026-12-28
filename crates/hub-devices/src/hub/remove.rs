@@ -196,7 +196,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         };
         let extended = d.sleepy() || !d.ident().node_desc();
-        if let DeviceKind::Zigbee { ieee, nwk } = d.kind {
+        if let Some((ieee, nwk)) = d.ieee().zip(d.nwk()) {
             self.send_mgmt_leave(ieee, nwk, extended);
         }
         self.purge(id, now);
@@ -218,7 +218,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         };
         let req = Request::RemoveDevice {
             ieee,
-            nwk: Some(nwk),
+            nwk: Some(nwk).filter(|n| *n < 0xFFF8),
         };
         self.control(req, control::Then::Nothing, None, now);
         if self.nwk_finds(nwk, id) {

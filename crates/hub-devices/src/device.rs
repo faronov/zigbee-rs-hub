@@ -1514,11 +1514,12 @@ impl Device {
         }
     }
 
-    /// NWK of a Zigbee device.
+    /// NWK of a Zigbee device; `None`: not known in this network
+    /// ([`crate::hub::Hub::set_address`]).
     pub fn nwk(&self) -> Option<u16> {
         match self.kind {
-            DeviceKind::Zigbee { nwk, .. } => Some(nwk),
-            DeviceKind::Gp { .. } => None,
+            DeviceKind::Zigbee { nwk, .. } if nwk < 0xFFF8 => Some(nwk),
+            _ => None,
         }
     }
 

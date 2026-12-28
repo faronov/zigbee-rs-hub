@@ -34,6 +34,9 @@ pub(crate) struct Marker {
     pub(crate) attempts: u32,
     /// When the first attempt started (Unix seconds, 0: unknown).
     pub(crate) since: u64,
+    /// The network the records were of before the first attempt (extended
+    /// PAN ID), which tagged them with the restored one.
+    pub(crate) of: Option<[u8; 8]>,
 }
 
 impl Marker {
@@ -46,6 +49,7 @@ impl Marker {
         let mut v = self.json();
         v["nwk_start"] = self.nwk_start.into();
         v["aps_start"] = self.aps_start.into();
+        v["of"] = self.of.map(u64::from_le_bytes).into();
         v
     }
 
@@ -60,6 +64,7 @@ impl Marker {
                 .and_then(|a| u32::try_from(a).ok())
                 .unwrap_or(1),
             since: n("since").unwrap_or(0),
+            of: n("of").map(u64::to_le_bytes),
         })
     }
 }
@@ -82,6 +87,7 @@ pub(crate) fn get(records: &dyn Records) -> Option<Marker> {
             aps_start: 0,
             attempts: 1,
             since: 0,
+            of: None,
         }
     }))
 }
@@ -124,11 +130,14 @@ pub(crate) fn options(marker: Option<&Marker>, mut o: RestoreOptions) -> Restore
 
 /// Removes the marker once the radio runs the restored network
 /// (`ext_pan_id`, up); otherwise it stays and the request fails: the
-/// restore is still pending.
+/// restore is still pending. Before it goes, the devices have the
+/// addresses the job knows (`addresses`).
 pub(crate) fn finish(
     net: &dyn NetworkAdmin,
     records: &dyn Records,
     ext_pan_id: [u8; 8],
+    out: &Out,
+    addresses: Addresses,
 ) -> Result<(), ApiError> {
     let runs = net.status().is_some_and(|s| {
         s.network_state == NetState::Up && s.network.is_some_and(|n| n.ext_pan_id == ext_pan_id)
@@ -139,6 +148,7 @@ pub(crate) fn finish(
             "the restore ended, but the radio does not run the restored network: the restore stays pending; restore again",
         ));
     }
+    super::backup::hand_over(out, addresses);
     clear(records);
     Ok(())
 }
@@ -156,6 +166,8 @@ pub(crate) struct Radio<'a> {
     pub(crate) expect: Expected,
     pub(crate) kind: &'static str,
     pub(crate) ext_pan_id: [u8; 8],
+    /// The network the records are of ([`super::backup::network_before`]).
+    pub(crate) before: Option<[u8; 8]>,
     /// The backup's NWK and highest APS frame counters.
     pub(crate) backup: (u32, u32),
     pub(crate) now_s: f64,
@@ -196,6 +208,7 @@ pub(crate) fn restore(
             .map_or(starts.aps, |b| b.aps_start.max(starts.aps)),
         attempts: before.as_ref().map_or(1, |b| b.attempts.saturating_add(1)),
         since: before.as_ref().map_or(r.now_s.max(0.0) as u64, |b| b.since),
+        of: r.before,
     };
     put(r.records, &m)?;
     // Refused before anything changed (another session since the check):
@@ -244,6 +257,7 @@ mod tests {
             aps_start: aps,
             attempts: 1,
             since: 0,
+            of: None,
         }
     }
 
@@ -309,16 +323,23 @@ mod tests {
                 revision: 0,
             })
         };
+        // The app is told before the marker goes, and only then.
+        let told = Arc::new(Mutex::new(0));
+        let n = told.clone();
+        let out: Out = Arc::new(move |_| *n.lock().unwrap() += 1);
+        let none = || Addresses { named: Vec::new(), other: false };
         assert!(
-            finish(&net(NetState::Up, 0xDD), &records, [0xEE; 8]).is_err(),
+            finish(&net(NetState::Up, 0xDD), &records, [0xEE; 8], &out, none()).is_err(),
             "another network"
         );
         assert!(
-            finish(&net(NetState::FormedDown, 0xEE), &records, [0xEE; 8]).is_err(),
+            finish(&net(NetState::FormedDown, 0xEE), &records, [0xEE; 8], &out, none()).is_err(),
             "not up"
         );
         assert!(get(&records).is_some());
-        finish(&net(NetState::Up, 0xEE), &records, [0xEE; 8]).unwrap();
+        assert_eq!(*told.lock().unwrap(), 0);
+        finish(&net(NetState::Up, 0xEE), &records, [0xEE; 8], &out, none()).unwrap();
+        assert_eq!(*told.lock().unwrap(), 1);
         assert!(get(&records).is_none());
     }
 

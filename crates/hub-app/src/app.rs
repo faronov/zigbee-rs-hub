@@ -789,6 +789,9 @@ struct Runner {
     /// Bumped when the NCP's devices must be imported again (an inventory
     /// in flight then does not count).
     import_gen: u32,
+    /// Another network's addresses, until the devices have them
+    /// ([`Self::apply_addresses`]).
+    addresses: Option<crate::admin::Addresses>,
     imported: usize,
     removed_skipped: usize,
     /// The devices the operator removed (not imported again).
@@ -994,6 +997,7 @@ impl Runner {
             import_retry: None,
             import: None,
             import_gen: 0,
+            addresses: None,
             imported: 0,
             removed_skipped: 0,
             removed: Removed::default(),
@@ -1228,6 +1232,10 @@ impl Runner {
                     // devices' addresses are new.
                     self.admin.paths.lock().unwrap().clear();
                     self.admin.health.lock().unwrap().clear();
+                }
+                JobOut::Addresses(a, done) => {
+                    self.new_addresses(a, now);
+                    let _ = done.send(());
                 }
                 JobOut::Replacing => self.replaced_imports = self.unstored_imports(),
                 JobOut::Import(b) => self.apply_import(*b, now),
