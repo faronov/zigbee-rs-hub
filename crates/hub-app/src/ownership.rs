@@ -8,8 +8,8 @@
 
 use hub_devices::device::Millis;
 use hub_devices::hub::ApiError;
-use hub_coord::RegistryState;
-use hub_store::{Gate, kv};
+use hub_coord::{OwnerTag, RegistryState};
+use hub_store::{Gate, OWNER_KEY, kv};
 use log::info;
 use hub_devices::json;
 use serde_json::Value as J;
@@ -39,8 +39,14 @@ impl Runner {
         // The NCP's network as the backend reports it now.
         let st = self.engine.transport.status();
         let report = st.epoch.filter(|_| st.session == hub_coord::SessionState::Ready).map(|e| (&st.ownership, e));
+        // Adopted by another network than the records are of.
+        let of = kv::with(&*self.records, |s| s.get(OWNER_KEY).and_then(|t| OwnerTag::decode(&t))).and_then(|t| t.identity);
+        let other = of.zip(st.network.as_ref()).is_some_and(|(of, n)| of.ext_pan_id != n.ext_pan_id);
         let r = if adopt {
             self.records.adopt(report).map_err(failed).map(|_| {
+                if other {
+                    self.addresses = Some(admin::Addresses { named: Vec::new(), other });
+                }
                 let n = self.load_late(now);
                 format!("\"restored\":{n}")
             })
@@ -115,9 +121,52 @@ impl Runner {
     /// [`Self::load_network`] after the start: the records were adopted or
     /// restored, or their network formed again.
     fn load_late(&mut self, now: Millis) -> usize {
+        // Of devices the engine has made since: newer than the records'.
+        if let Some(a) = &mut self.addresses {
+            let made: Vec<_> = self.engine.devices().filter_map(|d| Some((d.ieee()?.to_le_bytes(), d.nwk()))).collect();
+            a.named.splice(0..0, made);
+        }
         let n = self.load_network(now);
+        self.apply_addresses(now);
         self.count_silence_anew(now);
         n
+    }
+
+    /// A job replaced or completed the radio's network: its devices' new
+    /// addresses, stored at once. Records not readable yet get them once
+    /// they are loaded.
+    pub(super) fn new_addresses(&mut self, mut a: admin::Addresses, now: Millis) {
+        // Those that still wait hold, unless this is yet another network.
+        if let Some(old) = self.addresses.take().filter(|_| !a.other) {
+            a.other = old.other;
+            a.named.extend(old.named);
+        }
+        self.addresses = Some(a);
+        self.check_registry(now);
+        self.apply_addresses(now);
+    }
+
+    /// In another network than the records were of, the devices have the
+    /// addresses the job named, the others none until they are heard: they
+    /// stay in the hub with their names and settings. In the same network
+    /// only a missing address is filled in.
+    fn apply_addresses(&mut self, now: Millis) {
+        let Some(a) = self.addresses.take_if(|_| self.registry.loaded) else { return };
+        let known: Vec<(u64, Option<u16>)> = self.engine.devices().filter_map(|d| Some((d.ieee()?, d.nwk()))).collect();
+        for (ieee, has) in known {
+            let wire = ieee.to_le_bytes();
+            let nwk = a.named.iter().find(|(i, _)| *i == wire).and_then(|(_, n)| *n);
+            let nwk = if a.other { nwk } else { has.or(nwk) };
+            if nwk == has {
+                continue;
+            }
+            self.engine.set_address(ieee, nwk, now);
+            match nwk {
+                Some(nwk) => self.engine.transport.nwk.insert(ieee, nwk),
+                None => self.engine.transport.nwk.remove(&ieee),
+            };
+            self.registry.store_device(&*self.records, &mut self.engine, &hub_devices::hub::zigbee_id(ieee));
+        }
     }
 
     /// See [`hub_devices::hub::Hub::count_silence_anew`].

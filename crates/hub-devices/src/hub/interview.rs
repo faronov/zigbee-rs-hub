@@ -209,7 +209,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some(d) = self.devices.get(&id) else {
             return;
         };
-        if nwk < 0xFFF8 && d.nwk().is_some_and(|n| n != nwk) {
+        if nwk < 0xFFF8 && d.nwk() != Some(nwk) {
             self.renumber(&id, nwk);
         }
         self.authorized(&id, now);
@@ -430,7 +430,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             let Some(d) = self.devices.get(id) else {
                 return;
             };
-            let nwk = d.nwk().unwrap_or(0);
+            let nwk = d.nwk().unwrap_or(0xFFFE);
             match step {
                 InterviewStep::NodeDesc => {
                     let tsn = self.next_zdo_tsn();

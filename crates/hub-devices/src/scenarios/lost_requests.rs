@@ -751,3 +751,50 @@ fn a_toggle_the_radio_took_is_not_sent_again() {
     }
     assert_eq!(twice, [], "(sleepy, lost, sent)");
 }
+
+/// #535: the coordinator runs another network. What was sent to a device's
+/// old address ends, and nothing more goes there, a wish neither.
+#[test]
+fn a_device_without_an_address_ends_its_requests() {
+    let (mut hub, _) = network();
+    let t = T0 + 60_000;
+    hub.group_create("Hall", Some(1), false, t).unwrap();
+    hub.group_create("Attic", Some(2), false, t).unwrap();
+    hub.group_add_member(1, &id(LIGHT), 1, t).unwrap();
+    assert_eq!(hub.transport.take().len(), 1);
+    hub.set_address(LIGHT, None, t);
+    assert_eq!(member(&hub, 0), "failed");
+    hub.group_add_member(2, &id(LIGHT), 1, t).unwrap();
+    let attic = hub.groups_list()[1]["members"][0]["state"].clone();
+    assert_eq!(attic, "failed");
+    for n in 1..=6 {
+        hub.tick(t + n * TIMEOUT);
+    }
+    assert_eq!(hub.transport.take(), []);
+    assert_eq!(hub.device(&id(LIGHT)).unwrap().nwk(), None);
+}
+
+/// Any frame that names its IEEE, and its poll, tells the address again.
+#[test]
+fn a_device_without_an_address_is_found_by_its_ieee() {
+    let (mut hub, mut sim) = network();
+    let t = T0 + 60_000;
+    for ieee in [LIGHT, REMOTE] {
+        hub.set_address(ieee, None, t);
+    }
+    let off = [(
+        0,
+        TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))),
+    )];
+    let mut report = sim.dev(LIGHT).report(1, 6, None, &off);
+    let src = report.src_ieee.take();
+    hub.on_aps_indication(report.clone(), t);
+    assert_eq!(hub.device(&id(LIGHT)).unwrap().nwk(), None, "whose is it?");
+    report.src_ieee = src;
+    hub.on_aps_indication(report, t);
+    hub.on_child_poll(Some(REMOTE), 0xFFFE, false, t);
+    assert_eq!(hub.device(&id(REMOTE)).unwrap().nwk(), None);
+    hub.on_child_poll(Some(REMOTE), 0x2002, false, t);
+    let nwk = |i| hub.device(&id(i)).unwrap().nwk();
+    assert_eq!((nwk(LIGHT), nwk(REMOTE)), (Some(0x2001), Some(0x2002)));
+}

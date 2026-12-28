@@ -380,6 +380,8 @@ pub fn add_devices(r: &mut Restore, devices: &J) -> Result<(), String> {
             return Err(format!("the backup has device {address} twice"));
         }
         let nwk = d.get("nwk_address").and_then(J::as_str).map(|a| be_wire::<2>(a, "nwk_address").map(u16::from_le_bytes)).transpose()?;
+        // No device's: "fffe" is an unknown one.
+        let nwk = nwk.filter(|n| *n < 0xFFF8);
         let is_child = d.get("is_child").and_then(J::as_bool).unwrap_or(true);
         let link = match d.get("link_key").filter(|l| l.is_object()) {
             Some(l) => Some(BackupLinkKey {
@@ -625,6 +627,8 @@ pub fn from_export(export: Export, info: &ExportInfo<'_>, out: &mut String) -> R
     for h in info.host_devices.iter().filter(|h| h.ieee != node_ieee) {
         match devices.iter_mut().find(|d| d.ieee == h.ieee) {
             Some(d) => d.nwk = d.nwk.or(h.nwk),
+            // Of a network before this one: its address here is not known.
+            None if h.nwk.is_none() => {}
             None => {
                 devices.try_reserve(1).map_err(|_| ExportError::NoMemory)?;
                 devices.push(BackupDevice { ieee: h.ieee, nwk: h.nwk, is_child: false, child: None, link: None });
@@ -1128,8 +1132,10 @@ mod tests {
         assert_eq!(devices(vec![sed], Some(ffd)).0, 0, "the NCP's router child");
         let unknown = BackupDevice { ieee: OTHER, nwk: Some(0x2222), is_child: false, child: None, link: None };
         assert_eq!(devices(vec![sed], Some(unknown)).0, 0, "a device the hub does not know");
-        // No address anywhere: stays as it was.
-        assert_eq!(devices(vec![host(SED, None, Some(true))], None).0, 0);
+        // No address anywhere: stays as it was, with its key; a device only
+        // the hub knows is of a network before this one (#535).
+        let (adopted, back) = devices(vec![host(SED, None, Some(true)), host(OTHER, None, Some(true))], None);
+        assert_eq!((adopted, back.len(), back[0].ieee, back[0].link.map(|l| l.key)), (0, 1, SED, Some([7; 16])), "{back:?}");
         // An end device whose receiver stays on, or that is not known to
         // sleep, is not: every restore writes a child as rx-off, and its
         // unicasts would wait for polls it never sends.

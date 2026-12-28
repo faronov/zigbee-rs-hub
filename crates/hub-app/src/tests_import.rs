@@ -1439,7 +1439,10 @@ fn a_load_is_told_as_fast_as_clients_read_while_the_hub_goes_on() {
 /// marker is gone.
 #[test]
 fn ezsp_an_import_after_an_interrupted_one_restores_the_radio_again() {
-    let doc = document(sim_ieee(Kind::Ezsp));
+    // It does not name the plug of the hub's network.
+    let mut doc = document(sim_ieee(Kind::Ezsp));
+    doc["devices"][0]["ieee"] = json!("0x5a52530000000077");
+    (doc["network"]["devices"], doc["groups"]) = (json!([]), json!([]));
     let req = json!({"type": "network/import", "document": doc, "force": true, "confirm": true, "skip_backup": true});
     let whole = {
         let rig = Rig::new(Kind::Ezsp, true);
@@ -1457,8 +1460,12 @@ fn ezsp_an_import_after_an_interrupted_one_restores_the_radio_again() {
         .rev()
         .step_by((whole as usize / 16).max(1))
     {
-        let rig = Rig::new(Kind::Ezsp, true);
+        let mut rig = Rig::new(Kind::Ezsp, true);
+        rig.devices(vec![plug()], Arc::new(Mutex::new(Vec::new())));
         let (sid, rx) = session(&rig.app);
+        wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+        rig.link.join(PLUG, PLUG_NWK);
+        wait("the plug interviewed", || state(&rig.app, sid, &rx, SWITCH) == json!(false));
         rig.cut_after(k);
         if call_long(&rig.app, sid, &rx, 2, req.clone())["success"] == true {
             rig.finish();
@@ -1486,6 +1493,8 @@ fn ezsp_an_import_after_an_interrupted_one_restores_the_radio_again() {
             info(&rig.app, sid, &rx)["ownership"] == "owned"
         });
         assert!(info(&rig.app, sid, &rx).get("restore_pending").is_none());
+        let plug = device(&rig.app, sid, &rx);
+        assert!(ok(&plug)["nwk"].is_null(), "not in this network: {plug}");
         rig.finish();
         seen = true;
         break;
