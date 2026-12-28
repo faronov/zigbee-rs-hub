@@ -169,7 +169,7 @@ fn ieee_hex(e: &[u8; 8]) -> String {
 
 impl<T: Transport, C: Clock> Worker<T, C> {
     /// A command whose non-success status is an error.
-    fn expect_ok(&mut self, cmd: &Command) -> Result<(), HostError> {
+    pub(super) fn expect_ok(&mut self, cmd: &Command) -> Result<(), HostError> {
         let frame_id = cmd.frame_id();
         let r = self.host.call(cmd)?;
         match r.status() {

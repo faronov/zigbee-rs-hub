@@ -574,6 +574,11 @@ impl Hub {
         report.link_keys_host_backed = commit.link_keys_host_backed;
         report.children = commit.children;
 
+        // The device records of another network go with it.
+        let other = self.inner.store.lock().unwrap().state().network.is_none_or(|n| n.ext_pan_id != network.ext_pan_id);
+        if other {
+            self.forget_devices();
+        }
         // Adopt the restored network: identity, key, counters as floors.
         self.commit(Change::Network(NetworkRecord {
             pan_id: network.pan_id,
@@ -709,10 +714,7 @@ impl Hub {
         // The NCP drops its install keys with the network.
         self.install_codes_clear();
         self.commit(Change::NetworkClear);
-        let devices: Vec<[u8; 8]> = self.inner.store.lock().unwrap().state().devices.keys().copied().collect();
-        for ieee in devices {
-            self.commit(Change::DeviceDel(ieee));
-        }
+        self.forget_devices();
         *self.inner.permit_until.lock().unwrap() = None;
         self.update(|s| {
             s.network_state = 0;
@@ -722,6 +724,14 @@ impl Hub {
         });
         warn!("hub: the NCP left its network and wiped it{}", if announce { " (Leave broadcast)" } else { "" });
         Ok(())
+    }
+
+    /// Drops the store's records of the NCP's devices.
+    fn forget_devices(&self) {
+        let devices: Vec<[u8; 8]> = self.inner.store.lock().unwrap().state().devices.keys().copied().collect();
+        for ieee in devices {
+            self.commit(Change::DeviceDel(ieee));
+        }
     }
 
     /// The network revision ([`crate::driver::Client::network_revision`]).
