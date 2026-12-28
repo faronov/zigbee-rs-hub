@@ -158,10 +158,12 @@ pub(super) fn keep_replaced(kv: &dyn KvStore, b: &Backup) -> Result<(), ApiError
         Ok(())
     })
     .map_err(|e: std::io::Error| {
-        ApiError::new(
-            "failed",
-            format!("the running network's automatic backup could not be kept ({e}); nothing was changed; set skip_backup to go on without it"),
-        )
+        // A store that takes no writes refuses what follows, too.
+        let way_out = match crate::backend::store_error(&kv.stats()) {
+            Some(why) => format!(". The hub's store: {why}"),
+            None => "; set skip_backup to go on without it".into(),
+        };
+        ApiError::new("failed", format!("the running network's automatic backup could not be kept ({e}); nothing was changed{way_out}"))
     })
 }
 

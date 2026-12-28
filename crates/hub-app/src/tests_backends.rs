@@ -3114,7 +3114,8 @@ fn a_store_without_room_since_an_old_release_says_so() {
     let restore = json!({"type": "network/restore", "backup": backup, "force": true, "confirm": true});
     let r = call(&rig.app, sid, &rx, 3, restore);
     assert_eq!(r["success"], false, "{r}");
-    assert!(r["error"]["message"].as_str().unwrap().contains("nothing was changed"), "{r}");
+    let why = r["error"]["message"].as_str().unwrap();
+    assert!(why.contains("nothing was changed") && why.contains(crate::backend::STORE_READ_ONLY) && !why.contains("skip_backup"), "{r}");
     let (up, net) = sim.ncp(|n| (n.config().network_formed, n.config().network.extended_pan_id));
     assert_eq!((up, net), (true, [0xDD; 8]));
     rig.finish();

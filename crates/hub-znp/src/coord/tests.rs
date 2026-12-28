@@ -1332,6 +1332,7 @@ fn backup_and_restore_onto_another_stick() {
     b.sim.ncp(|n| {
         assert!(n.running());
         assert_eq!(n.osal(nv::TCLK_SEED).unwrap(), &seed, "the backup's seed");
+        assert_eq!(n.osal(nv::PANID).unwrap(), &id.pan_id.to_le_bytes());
         let devs = n.devices();
         assert_eq!(devs.len(), 2);
         assert!(

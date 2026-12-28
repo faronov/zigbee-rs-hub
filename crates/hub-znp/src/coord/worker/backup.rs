@@ -462,6 +462,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let seed = security::best_seed(&plan.keys(), seed);
         let mut items: Vec<(u16, Vec<u8>)> = vec![
             (nv::NIB, nib.0.clone()),
+            // Else the temporary network's stays in it.
+            (nv::PANID, plan.pan_id.to_le_bytes().to_vec()),
             (nv::APS_USE_EXT_PANID, plan.ext_pan_id.to_vec()),
             (nv::EXTENDED_PAN_ID, plan.ext_pan_id.to_vec()),
             (nv::PRECFGKEY, plan.network_key.to_vec()),
