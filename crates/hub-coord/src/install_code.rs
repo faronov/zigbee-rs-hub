@@ -161,6 +161,19 @@ pub fn aes_mmo_hash(msg: &[u8]) -> [u8; 16] {
     hash
 }
 
+/// The link key an EmberZNet trust center with hashed link keys makes for
+/// the device `ieee` (wire order) from its root key: the Zigbee keyed hash
+/// (HMAC over [`aes_mmo_hash`]) of the address.
+pub fn ember_hashed_key(root: &[u8; 16], ieee: &[u8; 8]) -> [u8; 16] {
+    let (mut inner, mut outer) = ([0; 24], [0; 32]);
+    for (i, k) in root.iter().enumerate() {
+        (inner[i], outer[i]) = (k ^ 0x36, k ^ 0x5C);
+    }
+    inner[16..].copy_from_slice(ieee);
+    outer[16..].copy_from_slice(&aes_mmo_hash(&inner));
+    aes_mmo_hash(&outer)
+}
+
 /// Why a code, key or address was not accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IcError {
@@ -675,6 +688,25 @@ mod tests {
             hex("69C4E0D86A7B0430D8CDB78070B4C55A")
         );
         assert_eq!((SBOX[0x00], SBOX[0x53], SBOX[0xFF]), (0x63, 0xED, 0x16));
+    }
+
+    /// zigbee-rs `host-protocol-vectors/ezsp_hashed_tclk.json`, the address
+    /// in wire order.
+    #[test]
+    fn ember_hashed_key_vectors() {
+        let root: [u8; 16] = hex("0F1E2D3C4B5A69788796A5B4C3D2E1F0").try_into().unwrap();
+        for (ieee, key) in [
+            (
+                0x0017_8801_02A1_B2C3_u64,
+                "894DB23B28A48C5663391D7DFF11055C",
+            ),
+            (0x842E_14FF_FE0A_0B0C, "FF5B2360293D501E7C14126481C50CBD"),
+        ] {
+            assert_eq!(
+                ember_hashed_key(&root, &ieee.to_le_bytes()).to_vec(),
+                hex(key)
+            );
+        }
     }
 
     #[test]

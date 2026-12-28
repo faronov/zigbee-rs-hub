@@ -775,7 +775,9 @@ checks of step 0 alone, without changing anything):
    `tclk_root_generated`; the devices' own link keys go to the key table);
    the extended security bitmask as forming.
 5. `importLinkKey` (EZSP 8–12: `setKeyTableEntry`) for the devices' link
-   keys, up to `KEY_TABLE_SIZE`
+   keys, except those equal to the one the NCP makes from the hashed TCLK
+   root, up to `KEY_TABLE_SIZE`: provisioned keys first, then negotiated
+   ones, last the well-known key
    (12 on the Dongle Max's stock NCP, `network/info` `capacity.link_keys`;
    the rest: note `ignored`). Their frame counters cannot be set.
 6. `formNetwork` with the backup's PAN ID, EPID, channel, mask, NWK

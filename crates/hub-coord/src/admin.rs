@@ -481,8 +481,16 @@ pub mod restore_note {
 /// ([`NetworkAdmin::restore_key_room`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyRoom {
-    /// Devices of the restore with a link key.
+    /// Devices of the restore with a link key, [`rooted`](Self::rooted)
+    /// included.
     pub keys: usize,
+    /// Of them, at most: the file has no key of theirs, only the root key
+    /// EmberZNet makes such keys from, and the NCP cannot use it. (Which of
+    /// them ever got theirs, no file tells.)
+    pub rooted: usize,
+    /// The file has such a root key, of no use to the NCP, and names no
+    /// device at all.
+    pub unnamed: bool,
     /// How many of these keys the NCP keeps; `None`: it does not say.
     pub fit: Option<usize>,
     /// A newer firmware of the NCP keeps more.

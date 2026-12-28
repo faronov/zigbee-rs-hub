@@ -141,7 +141,15 @@ records); `network/reset` forms a new network over it instead.
   | zigbee-rs NCP 0.1.14 and later | 256 devices, on the CC2652P7 128 |
   | zigbee-rs NCP 0.1.13 and before | 64 devices |
   | EmberZNet | its key table (12 in the SONOFF Dongle Max's image); keys made from the hashed root need no place |
-  | Z-Stack | its key tables; keys made from the seed have their own, larger one |
+  | Z-Stack | its key tables; keys made from its own seed have a larger one. Not the keys an EmberZNet radio makes from its root key |
+
+  EmberZNet radios do not store most keys: they make each device's key from
+  one root key, which is in the backup. An EmberZNet or zigbee-rs radio makes
+  the same keys again. A Z-Stack radio cannot, so all of them are lost there.
+  The hub then counts every device it knows (from the backup, the imported
+  file or its own registry) that has no key of its own in the backup, because
+  nothing tells which of them ever got one. The last backup with the root key
+  stays on the hub as described below.
 
   The hub says before the restore how many keys would be lost. Update the
   radio first if it asks for it; otherwise go on with `confirm_fewer_keys` (the
@@ -178,17 +186,22 @@ Unique link keys per backend:
   with `importLinkKey`, as many as its `KEY_TABLE_SIZE` (12 on the Dongle
   Max's stock NCP, `network/info` `capacity.link_keys`; the rest are
   `ignored` in the restore report's notes); EmberZNet sources bring the
-  hashed root, so every device's derived key is the same as before.
+  hashed root, so every device's derived key is the same as before. A key
+  in the file that equals the derived one is not written: it needs no entry.
+  The entries go to provisioned keys (install codes, imports) first, then to
+  negotiated ones, last to the well-known key.
   Devices whose key did not fit keep working on network security; their
   APS-encrypted exchanges with the trust center (key updates, a trust
   center rejoin) need a new pairing.
 - **ZRHP** (zigbee-rs NCP): the keys go into the restore stream (`DEVICE`
   link blocks) and to the NCP's trust center, as many as it takes
   ([how many](#moving-to-another-radio); `link_keys_on_ncp`; it lacks the
-  others, `link_keys_host_backed`). The EZSP hashed root is
-  stored; deriving keys from it waits for gate H5 of the host protocol
-  (ZRHP 9.6), so devices that hold hashed keys of an EmberZNet source
-  lose APS-level security with the trust center until then.
+  others, `link_keys_host_backed`). It keeps the EZSP hashed root and makes
+  the key of every device the file has none for, so devices of an
+  EmberZNet source keep theirs.
+- **ZNP** (Z-Stack): keys of its own seed go into its TCLK table, others into
+  its small APS key tables. The EZSP hashed root is of no use to it; the hub
+  writes no keys made from it.
 
 ## Limits
 

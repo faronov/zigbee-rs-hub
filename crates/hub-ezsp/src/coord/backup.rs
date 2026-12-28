@@ -4,6 +4,7 @@
 //! and the checked [`Plan`] the worker restores from it. The blob holds
 //! keys: it is never logged, and [`Plan`]'s `Debug` leaves them out.
 
+use hub_coord::install_code::ember_hashed_key;
 use hub_coord::{
     BackendKind, BackupChild, BackupDevice, BackupItem, BackupLinkKey, Code, CoordError, Kind,
     RestoreBlob, RestoreEncoder,
@@ -11,6 +12,8 @@ use hub_coord::{
 
 use crate::ezsp::types::{EmberStatus, KeyData};
 use crate::ezsp::wire::{DecodeError, Reader, Writer};
+
+use super::worker::ZIGBEE_ALLIANCE_09;
 
 const NODE: u8 = 1;
 const NETWORK: u8 = 2;
@@ -283,6 +286,25 @@ impl std::fmt::Debug for Plan {
 }
 
 impl Plan {
+    /// The link keys the NCP needs a key table entry for (item index,
+    /// device, key): not those it makes again from the root key the restore
+    /// gives it. An entry left out for want of room is one of the last:
+    /// first come the keys of install codes and imports, then those the
+    /// trust center negotiated, then the well-known key.
+    pub(crate) fn own_keys(&self) -> impl Iterator<Item = (u16, [u8; 8], KeyData)> {
+        let class = |l: &BackupLinkKey| match l {
+            l if l.key == ZIGBEE_ALLIANCE_09 => 2,
+            l => u8::from(l.origin == 2),
+        };
+        let made = |ieee, key| self.seed.is_some_and(|s| ember_hashed_key(&s, ieee) == key);
+        (0..3).flat_map(move |c| {
+            self.devices.iter().filter_map(move |(i, d)| {
+                let l = d.link.filter(|l| class(l) == c && d.ieee != self.ieee)?;
+                (!made(&d.ieee, l.key)).then_some((*i, d.ieee, l.key))
+            })
+        })
+    }
+
     /// Decodes and checks a blob of [`BlobEncoder`]: the coordinator, the
     /// network (security level 5, channel 11–26) and its network key are
     /// required.

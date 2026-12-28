@@ -454,7 +454,7 @@ CI).
 [device-support.ru.md, 4.6](device-support.ru.md#46-доступность).)
 
 ## Бэкап и восстановление
-<!-- source: #backup-and-restore sha256:f16134e7aef7 -->
+<!-- source: #backup-and-restore sha256:8b72283f30f7 -->
 
 Хаб пишет и читает Open Coordinator Backup (OCB) в форме bellows
 (zigpy/ZHA) и адаптера ember zigbee-herdsman (Z2M), поэтому сеть
@@ -497,7 +497,9 @@ CI).
 4. `setInitialSecurityState` как при создании сети, с ключом и номером из
    бэкапа и корнем хешированного TCLK.
 5. `importLinkKey` (EZSP 8–12: `setKeyTableEntry`) для ключей устройств,
-   до `KEY_TABLE_SIZE` (остальные — примечание `ignored`).
+   кроме равных тому, что NCP получает из корня хешированного TCLK, до
+   `KEY_TABLE_SIZE` (остальные — примечание `ignored`): сначала заданные,
+   затем согласованные, последним общеизвестный ключ.
 6. `formNetwork` с параметрами бэкапа (мощность — оператора, бэкапа или
    8 дБм).
 7. NWK update ID — в токен управления сетью (если есть интерфейс

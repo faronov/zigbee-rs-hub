@@ -976,3 +976,70 @@ fn a_small_key_table_names_the_devices_without_a_key() {
     assert_eq!((r.link_keys_on_ncp, r.without_key), (2, vec![more[1]]));
     b.finish();
 }
+
+/// A key the NCP makes again from the restored root needs no place in the
+/// key table and takes none from the others; only its frame counter counts.
+/// Without the root in the file it is a key like any other. The places go to
+/// install codes' keys first, to the well-known key last.
+#[test]
+fn a_key_made_from_the_root_needs_no_place() {
+    let mut a = Rig::new(source(13));
+    a.next_up();
+    let mut items = export(&mut a, true);
+    a.finish();
+    let keyed = devices(&items).into_iter().find(|d| d.link.is_some());
+    let keyed = keyed.unwrap();
+    let made = 0x0017_8801_02A1_B2C3u64.to_le_bytes();
+    let [wellknown, negotiated, code] = [2u8, 3, 4].map(|i| [0xE0 + i; 8]);
+    let hashed = hub_coord::install_code::ember_hashed_key(&ROOT, &made);
+    for (ieee, key, origin, tx_counter) in [
+        (made, hashed, 3, 90_000),
+        (wellknown, *b"ZigBeeAlliance09", 3, 1),
+        (negotiated, [0xA1; 16], 2, 1),
+        (code, [0xA2; 16], 3, 1),
+    ] {
+        let link = Some(hub_coord::BackupLinkKey {
+            key,
+            origin,
+            tx_counter,
+            ..keyed.link.unwrap()
+        });
+        items.push(BackupItem::Device(hub_coord::BackupDevice {
+            ieee,
+            link,
+            ..keyed
+        }));
+    }
+    let keep = RestoreOptions {
+        allow_ieee_change: false,
+        ..margins(10_000)
+    };
+    for (rooted, keys, table, left) in [
+        (true, 4, [keyed.ieee, code], vec![negotiated, wellknown]),
+        (
+            false,
+            5,
+            [keyed.ieee, made],
+            vec![code, negotiated, wellknown],
+        ),
+    ] {
+        if !rooted {
+            items.retain(|i| !matches!(i, BackupItem::HashedTclkSeed(_)));
+        }
+        let mut b = Rig::new(SimConfig {
+            key_table_size: 2,
+            ..target(13)
+        });
+        b.next_up();
+        let room = b.admin.restore_key_room(&blob(&items)).unwrap().unwrap();
+        assert_eq!((room.keys, room.fit, room.rooted), (keys, Some(2), 0));
+        let r = b.admin.backup_restore(blob(&items), keep).unwrap();
+        assert_eq!((r.link_keys_on_ncp, r.without_key), (2, left));
+        assert!(r.aps_fc_start >= 100_000, "{}", r.aps_fc_start);
+        let n = b.sim.ncp(|n| n.config().clone());
+        assert_eq!(n.tc_link_key == ROOT, rooted);
+        let written: Vec<_> = n.key_table.iter().flatten().map(|(i, ..)| i.0).collect();
+        assert_eq!(written, table);
+        b.finish();
+    }
+}

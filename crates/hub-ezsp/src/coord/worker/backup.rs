@@ -937,26 +937,25 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         })?;
         let size = self.cfg(ConfigId::KEY_TABLE_SIZE).unwrap_or(0).min(255);
         let mut slot: u16 = 0;
-        for (i, d) in &plan.devices {
-            let Some(l) = d.link else { continue };
-            if d.ieee == self.eui64.0 {
+        for (i, ieee, key) in plan.own_keys() {
+            if ieee == self.eui64.0 {
                 continue;
             }
             if slot >= size {
-                report.notes.push((*i, restore_note::IGNORED));
-                report.without_key.push(d.ieee);
+                report.notes.push((i, restore_note::IGNORED));
+                report.without_key.push(ieee);
                 continue;
             }
-            match self.import_link_key(slot as u8, Eui64(d.ieee), l.key) {
+            match self.import_link_key(slot as u8, Eui64(ieee), key) {
                 Ok(()) => {
                     slot += 1;
                     report.link_keys_on_ncp += 1;
                 }
                 Err(e) if is_link_error(&e) => return Err(e),
                 Err(e) => {
-                    warn!("ezsp: link key of {} not restored: {e}", ieee_hex(&d.ieee));
-                    report.notes.push((*i, restore_note::IGNORED));
-                    report.without_key.push(d.ieee);
+                    warn!("ezsp: link key of {} not restored: {e}", ieee_hex(&ieee));
+                    report.notes.push((i, restore_note::IGNORED));
+                    report.without_key.push(ieee);
                 }
             }
         }

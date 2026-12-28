@@ -276,7 +276,7 @@ fn same_network(
 }
 
 /// The ownership tag's network.
-fn tag(ctx: &Ctx<'_>) -> (Option<NetworkIdentity>, bool) {
+pub(super) fn tag(ctx: &Ctx<'_>) -> (Option<NetworkIdentity>, bool) {
     let t = kv::with(&**ctx.records, |s| {
         s.get(OWNER_KEY).and_then(|t| OwnerTag::decode(&t))
     })
@@ -629,6 +629,11 @@ impl Admin {
         // Every device type is known now: write the network devices.
         if let Err(e) = stage.restore.flush_devices() {
             return fail(bad(e));
+        }
+        // The document's own devices: the network part may not list them.
+        let named = stage.ieees.iter().map(|i| (i.to_le_bytes(), None));
+        if let Err(e) = super::backup::name_rooted(ctx.status, &mut stage.restore, named) {
+            return fail(e);
         }
         if dry_run {
             self.import_preview(ctx, sid, id, *stage, rows, same, may_restore)

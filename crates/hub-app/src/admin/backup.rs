@@ -349,15 +349,15 @@ pub(super) fn take_backup(net: &dyn NetworkAdmin, kv: &dyn KvStore, keys: bool, 
 /// the keys): of two such the one with more. It goes only once `new` is
 /// stored; one that cannot be read now leaves both as they are.
 fn keep_last(s: &mut dyn kv::Kv, new: &[u8], ext_pan_id: &str, known: &[Known]) -> std::io::Result<()> {
-    let have = ocb::keyed_devices(new, ext_pan_id);
+    let have = ocb::Held::of(new, ext_pan_id);
     // Also a device whose record the hub had no memory for at start.
     let recorded = |s: &dyn kv::Kv, i: &[u8; 8]| match s.read(&format!("{}zb:{}", crate::registry::DEV, be_hex(i))) {
         Ok(r) => r.is_some_and(|b| record::departed(&b).is_none()),
         Err(_) => true,
     };
     let more = |s: &dyn kv::Kv, old: &[u8]| {
-        let keyed = ocb::keyed_devices(old, ext_pan_id);
-        keyed.iter().filter(|i| !have.contains(i) && (known.iter().any(|k| k.ieee.to_le_bytes() == **i) || recorded(s, i))).count()
+        let lost = have.lacks(old, ext_pan_id);
+        lost.iter().filter(|i| known.iter().any(|k| k.ieee.to_le_bytes() == **i) || recorded(s, i)).count()
     };
     let fuller = read_kept(s, FULLER_BACKUP_KEY)?.map(|b| more(s, &b));
     if let Some(last) = read_kept(s, LAST_BACKUP_KEY)?.filter(|b| more(s, b) > fuller.unwrap_or(0)) {
@@ -382,18 +382,41 @@ fn read_kept(s: &dyn kv::Kv, key: &str) -> std::io::Result<Option<Vec<u8>>> {
     }
 }
 
+/// Adds the devices the hub knows (`known`: wire order, short address) to a
+/// restore onto Z-Stack ([`ocb::Restore::add_rooted`]); other radios use the
+/// root key.
+pub(super) fn name_rooted(st: &CoordStatus, r: &mut ocb::Restore, known: impl IntoIterator<Item = ([u8; 8], Option<u16>)>) -> Result<(), ApiError> {
+    if st.caps.as_ref().is_some_and(|c| c.backend == BackendKind::Znp) {
+        r.add_rooted(known).map_err(bad)?;
+    }
+    Ok(())
+}
+
 /// Refuses a restore onto a radio that keeps only a part of its link keys,
 /// or does not say how many, until the operator accepts it.
 pub(super) fn check_key_room(net: &dyn NetworkAdmin, blob: &RestoreBlob, accepted: bool) -> Result<(), ApiError> {
     if accepted {
         return Ok(());
     }
-    let room = net.restore_key_room(blob).map_err(restore_error)?;
-    let Some(r) = room.filter(|r| r.keys > r.fit.unwrap_or(0)) else { return Ok(()) };
+    let Some(r) = net.restore_key_room(blob).map_err(restore_error)?.filter(|r| r.unnamed || r.keys > r.fit.unwrap_or(0)) else {
+        return Ok(());
+    };
+    const ROOT: &str = "a key made from the root key of an EmberZNet radio, which this radio cannot use";
+    const KEEP: &str = "would keep working, but may have to be paired again when they lose the network";
+    if r.unnamed {
+        return Err(bad(format!(
+            "the devices of the backup's network have {ROOT}, and the backup does not name them. They {KEEP}. \
+             Nothing was changed; set confirm_fewer_keys to go on without these keys"
+        )));
+    }
+    let why = match r.rooted {
+        0 => String::new(),
+        n => format!("Up to {n} devices have {ROOT}. "),
+    };
     let Some(fit) = r.fit else {
         return Err(bad(format!(
-            "the hub cannot find out how many link keys this radio keeps, and the backup has those of {} devices. Devices whose key does not fit would keep working, \
-             but may have to be paired again when they lose the network. Nothing was changed; set confirm_fewer_keys to go on",
+            "the hub cannot find out how many link keys this radio keeps, and the backup has those of {} devices. {why}Devices whose key does not fit {KEEP}. \
+             Nothing was changed; set confirm_fewer_keys to go on",
             r.keys
         )));
     };
@@ -403,8 +426,7 @@ pub(super) fn check_key_room(net: &dyn NetworkAdmin, blob: &RestoreBlob, accepte
         ""
     };
     Err(bad(format!(
-        "this radio keeps the link keys of only {} of the backup's {} devices. The others would keep working, but may have to be paired again when they lose the network. \
-         {update}Nothing was changed; set confirm_fewer_keys to go on without them",
+        "this radio keeps the link keys of only {} of the backup's {} devices. {why}The others {KEEP}. {update}Nothing was changed; set confirm_fewer_keys to go on without them",
         fit, r.keys
     )))
 }
@@ -560,7 +582,7 @@ impl Admin {
         if more {
             return vec![frame(id, Ok(json!({"staged_devices": staged})))];
         }
-        let Some(Staged { restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup, fewer_keys, .. }) = self.staged.take() else {
+        let Some(Staged { mut restore, groups, gp_bindings, allow_ieee_change, ieee_write_once, force, confirm, skip_backup, fewer_keys, .. }) = self.staged.take() else {
             return fail(bad("no restore staged"));
         };
         let records = ctx.records.clone();
@@ -587,6 +609,17 @@ impl Admin {
                     ctx.records.registry().as_str()
                 ),
             ));
+        }
+        // The registry's devices, when it is this network's (closed records
+        // too: those of the hub's radio before this one).
+        if super::import::tag(&ctx).0.is_none_or(|n| n.ext_pan_id == restore.ext_pan_id) {
+            let hidden = ctx.records.hidden_devices();
+            let hidden = hidden.iter().filter_map(|k| u64::from_str_radix(k.split_once("zb:")?.1, 16).ok());
+            let known = (ctx.known)();
+            let known = known.iter().map(|k| (k.ieee, k.nwk)).chain(hidden.map(|i| (i, None)));
+            if let Err(e) = name_rooted(st, &mut restore, known.map(|(i, n)| (i.to_le_bytes(), n))) {
+                return fail(e);
+            }
         }
         let ncp_nv = st.caps.as_ref().is_some_and(|c| c.ownership == OwnershipModel::NcpNv);
         // Bound to this session: the erase and the restore run in it, or
@@ -1035,20 +1068,65 @@ mod tests {
         assert_eq!(keep(&file(NET, &[1]), &all), Some(full));
     }
 
+    /// The root key of an EmberZNet radio stands for the keys it makes: the
+    /// last file with it stays until the devices have others; a file that
+    /// lists such keys, or the well-known one, has no more than one with the
+    /// root.
+    #[test]
+    fn the_root_key_counts_as_the_keys_made_from_it() {
+        let root = [0x5B; 16];
+        let ids = [1u8, 2, 3];
+        let device = |d: u8, key: Option<[u8; 16]>| {
+            let link = key.map_or(String::new(), |k| format!(",\"link_key\":{{\"key\":\"{}\",\"tx_counter\":1,\"rx_counter\":2}}", hex(&k)));
+            format!("{{\"ieee_address\":\"00158d00000000{d:02x}\",\"nwk_address\":null,\"is_child\":false{link}}}")
+        };
+        let file = |root: Option<[u8; 16]>, key: &dyn Fn(u8) -> Option<[u8; 16]>| {
+            let ss = root.map_or(String::new(), |r| format!("\"ezsp\":{{\"hashed_tclk\":\"{}\"}}", hex(&r)));
+            let devices: Vec<String> = ids.iter().map(|d| device(*d, key(*d))).collect();
+            ocb::pack(&format!("{{\"stack_specific\":{{{ss}}},\"extended_pan_id\":\"{NET}\",\"devices\":[{}]}}", devices.join(",")))
+        };
+        let made = |d: u8| Some(hub_coord::install_code::ember_hashed_key(&root, &(0x0015_8D00_0000_0000 + u64::from(d)).to_le_bytes()));
+        let fuller = |files: &[&Vec<u8>]| {
+            let mut s = hub_store::Store::volatile();
+            files.iter().for_each(|f| keep_last(&mut s, f, NET, &known(&ids)).unwrap());
+            kv::get_large(&s, FULLER_BACKUP_KEY)
+        };
+        let ember = file(Some(root), &|_| None);
+        // Onto Z-Stack, and there two devices, then all paired again.
+        let lost = file(None, &|_| None);
+        let paired = |n: u8| file(None, &move |d| (d <= n).then_some([d; 16]));
+        assert_eq!(fuller(&[&ember, &lost]), Some(ember.clone()));
+        assert_eq!(fuller(&[&ember, &lost, &paired(2)]), Some(ember.clone()));
+        assert_eq!(fuller(&[&ember, &lost, &paired(3)]), None);
+        // From a zigbee-rs radio, which lists them, onto EmberZNet.
+        assert_eq!(fuller(&[&file(Some(root), &made), &ember]), None);
+        assert_eq!(fuller(&[&file(None, &|_| Some(*b"ZigBeeAlliance09")), &ember]), None);
+        // Another root, and a key of a device's own.
+        assert!(fuller(&[&ember, &file(Some([1; 16]), &|_| None)]).is_some());
+        assert!(fuller(&[&file(Some(root), &|d| if d == 2 { Some([9; 16]) } else { made(d) }), &ember]).is_some());
+    }
+
     /// A radio that does not say how many keys it keeps is asked about too,
     /// when there are any.
     #[test]
     fn an_unknown_room_for_link_keys_is_asked_about() {
-        struct Radio(usize);
+        struct Radio(usize, usize, Option<usize>, bool);
         impl NetworkAdmin for Radio {
             fn restore_key_room(&self, _: &RestoreBlob) -> Result<Option<hub_coord::KeyRoom>, CoordError> {
-                Ok(Some(hub_coord::KeyRoom { keys: self.0, fit: None, update: false }))
+                Ok(Some(hub_coord::KeyRoom { keys: self.0, rooted: self.1, unnamed: self.3, fit: self.2, update: false }))
             }
         }
         let blob = RestoreBlob(Vec::new());
-        let e = check_key_room(&Radio(3), &blob, false).unwrap_err().message;
+        let e = check_key_room(&Radio(3, 0, None, false), &blob, false).unwrap_err().message;
         assert!(e.contains("cannot find out") && e.contains("those of 3 devices") && e.contains("set confirm_fewer_keys "), "{e}");
-        assert!(check_key_room(&Radio(3), &blob, true).is_ok() && check_key_room(&Radio(0), &blob, false).is_ok());
+        assert!(check_key_room(&Radio(3, 0, None, false), &blob, true).is_ok() && check_key_room(&Radio(0, 0, None, false), &blob, false).is_ok());
+        // Home Assistant reads the two numbers.
+        for (fit, says) in [(Some(2), "only 2 of the backup's 9 devices"), (None, "those of 9 devices")] {
+            let e = check_key_room(&Radio(9, 7, fit, false), &blob, false).unwrap_err().message;
+            assert!(e.contains(says) && e.contains("Up to 7 devices"), "{e}");
+        }
+        let e = check_key_room(&Radio(0, 0, Some(0), true), &blob, false).unwrap_err().message;
+        assert!(e.contains("does not name them") && e.contains("set confirm_fewer_keys "), "{e}");
     }
 
     /// A store that cannot read or write the values under one prefix.
