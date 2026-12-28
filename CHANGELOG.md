@@ -10,6 +10,62 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.10 (2026-12-29)
+
+A Toggle no longer runs twice when its answer is lost, and after a move to
+another network the hub leaves the devices of the former one alone. An update
+keeps the network, the devices, the settings, the groups and the bindings. The
+updater stays `zrh-safeboot` 0.2.3; the API is 1.20.
+
+### Highlights
+
+- **A Toggle is sent once.** When the radio lost the acknowledgement or the
+  answer, the hub sent it again, and a light that had already gone on went off.
+  Now the command ends with an error instead: look at the light and press again.
+  Steps of brightness, colour and temperature and the manufacturers' own commands
+  are sent once, too. On and Off are repeated as before: they do no harm twice.
+- **Another network, no messages to old addresses.** After a restore, an import
+  or a reset, the devices of the former network stay in the hub with their names
+  and settings, but without an address. The hub sends them nothing until it
+  hears from them.
+
+### Before you update
+
+- **Update the hub before the radio.** A coming version of the zigbee-rs radio
+  firmware (NCP 0.1.17) repeats a message to a sleeping device more patiently.
+  With an older hub a Toggle could then run twice more often.
+- **An automation that toggles** can now see an error where the hub repeated the
+  command before. Where it matters, use On and Off.
+- **Home Assistant:** the integration 0.16.2 works with this version; nothing to
+  do.
+- **From 0.7.8 or older:** read *Before you update* under
+  [0.7.9](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#079-2026-12-28),
+  too.
+
+### Upgrading from 0.7.x or 0.6.x
+
+- **ESP hubs with an updater**: Settings › Firmware › Check for update, then
+  Install, or Home Assistant's update entity. The Dongle Max updates itself,
+  the Linux hub by its package, image or add-on.
+- **The updater** is unchanged since 0.7.3 (0.2.3); this release works with
+  every older one.
+- **The way back to 0.7.9** keeps the network, the devices and the settings.
+
+### Fixes
+
+- After another network replaced the hub's network (a restore, a reset or an import), the hub still sent to the addresses its devices had in the former one, and listed them in the backups of the new one ([#535](https://github.com/faronov/zigbee-rs-hub/issues/535)). They now stay in the hub with their names and settings, but without an address: the hub sends them nothing until it hears from them, and a backup lists them only if the radio itself still has a key for them. When you restore a backup of the former network, the devices it names have their addresses back.
+- A Toggle could run twice, on any device, when its acknowledgement or answer was lost: the hub sent it again although the device had already switched. The hub now sends it once, and the command ends with an error when nothing comes back. The same goes for relative steps of brightness, colour and temperature and for manufacturer-specific commands. On and Off were never affected.
+- A restore, an import or a network reset on a hub whose store takes no more writes no longer advises `skip_backup`, which cannot help there. It says what is wrong with the store instead.
+- Z-Stack: a restore also writes the network's PAN ID into the radio's configuration. The PAN ID of a temporary network stayed there. No effect on the running network is known.
+
+### Known limitations
+
+- **Devices of a former network from a move made with 0.7.9 or older** keep their
+  old addresses until the next move or until you remove them.
+- **The known limitations of
+  [0.7.9](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#079-2026-12-28)
+  still apply**, except the one about the devices of a former network.
+
 ## 0.7.9 (2026-12-28)
 
 Moving a network to a radio of another maker is safer: the hub counts the lost
