@@ -70,6 +70,7 @@ static POLICY: RouterPolicy = RouterPolicy {
     join_retry_initial_ms: 10,
     join_retry_max_ms: 100,
     secure_rejoin_failure_limit: 2,
+    idle_maintenance_ms: 250,
 };
 
 static START: OnceLock<Instant> = OnceLock::new();
@@ -223,8 +224,10 @@ fn mac<A: TcApp<Mac = MockMac>>(port: &mut TcPort<A>) -> &mut MockMac {
 }
 
 fn step<A: TcApp<Mac = MockMac>>(port: &mut TcPort<A>) {
-    // The mock MAC's clock follows the wall clock, never backwards (its
-    // receive slices advance it on their own).
+    // The mock MAC's clock follows the wall clock, never backwards. Its
+    // receive windows advance it on their own: as short as the main loop's
+    // pause, or a joining window of 30 s is over at once.
+    port.limit_next_wait(Some(500));
     let mac = mac(port);
     let wall = now_us() as u32;
     if wall.wrapping_sub(mac.monotonic_micros()) as i32 > 0 {
