@@ -3403,10 +3403,7 @@ fn retried_restore(kind: Kind) {
     let nwk = || ok(&call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": "zb:5a52530000000001"})))["nwk"].clone();
     let request = |b: &J| json!({"type": "network/restore", "backup": b, "force": true, "confirm": true, "skip_backup": true});
     let pending = || info(&rig.app, sid, &rx).get("restore_pending").is_some();
-    // The commands of a whole restore of the network the radio runs.
-    let steps = std::cell::Cell::new(0);
     let restore = |b: &J| {
-        let before = rig.radio_commands();
         let mut r = J::Null;
         for _ in 0..20 {
             r = call_long(&rig.app, sid, &rx, 3, request(b));
@@ -3416,7 +3413,6 @@ fn retried_restore(kind: Kind) {
             thread::sleep(Duration::from_millis(500));
         }
         ok(&r);
-        steps.set((rig.radio_commands() - before) as u32);
         wait("the restored network owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
         assert!(!pending());
     };
@@ -3426,8 +3422,12 @@ fn retried_restore(kind: Kind) {
             assert_eq!(call(&rig.app, sid, &rx, 4, request(b))["success"], false);
             sim.with(|s| s.refusals.clear());
         } else {
-            rig.cut_after(steps.get() * 3 / 4);
+            // At a command, not after a number of them: the hub's other
+            // commands (a device being configured) would count, too.
+            let stall = |id| rig.ezsp.as_ref().unwrap().ncp(|n| n.stall(id));
+            stall(Some(hub_ezsp::ezsp::command::id::FORM_NETWORK));
             assert_eq!(call_long(&rig.app, sid, &rx, 4, request(b))["success"], false);
+            stall(None);
             rig.power_cycle();
             wait("a session again", || info(&rig.app, sid, &rx)["session"] == "ready");
         }
