@@ -325,6 +325,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             nwk_update_id: 0,
             channels: 1 << channel,
         };
+        // The link keys of a network before this one.
+        if let Err(e) = self.expect_ok(&Command::ClearKeyTable) {
+            if is_link_error(&e) {
+                return Err(self.admin_error(e));
+            }
+            warn!("ezsp: clearKeyTable: {e}");
+        }
         let r = (|| -> Result<Status, HostError> {
             let s = match self.host.call(&Command::SetInitialSecurityState(state))? {
                 Response::SetInitialSecurityState { status } => status,
@@ -495,9 +502,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if self.permit_until.take().is_some() {
             self.out.emit(CoordEvent::PermitJoin { remaining_s: 0 });
         }
-        // The codes were for this network.
+        // The codes were for this network, the short addresses too: a poll
+        // or a backup would name a former device by them.
         self.codes.clear();
         self.codes_only = false;
+        self.nwk_cache.clear();
         self.net = NetState::None;
         self.network = None;
         self.ownership = NetworkOwnership::NoNetwork;

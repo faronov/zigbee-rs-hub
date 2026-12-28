@@ -3260,6 +3260,123 @@ fn devices_of_the_former_network_have_no_address_in_the_restored_one() {
     rig.finish();
 }
 
+/// The radio's tables, or the host's records of them, still name devices of
+/// the network a restore replaced: its neighbor (a router) and its child.
+/// Neither the inventory after the restore, nor one of a later session, nor
+/// a restart gives them an address or puts them into a backup.
+#[test]
+fn a_radio_that_names_devices_of_the_former_network_gives_them_no_address() {
+    const CHILD: u64 = 0x5A52_5300_0000_0041;
+    const CHILD_NWK: u16 = 0x5A41;
+    let child = || {
+        SimDevice::new(CHILD, CHILD_NWK, LogicalType::EndDevice, true, 0x1234)
+            .endpoint(1, 0x0104, 0x0051, &[0x0000, 0x0003, 0x0006], &[])
+            .basic("zigbee-rs", "SIM-CHILD", 1)
+            .attr(1, 0x0006, 0x0000, TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false))))
+    };
+    let ids = [(PLUG, PLUG_NWK), (CHILD, CHILD_NWK)];
+    let mut found = Vec::new();
+    for &kind in ALL {
+        let flash = SharedFlash::new();
+        let mut rig = match kind {
+            Kind::Zrhp => Rig::zrhp_with(flash.store(), true),
+            Kind::Ezsp => Rig::ezsp(ezsp_sim(true, 0xDD), flash.store()),
+            #[cfg(feature = "znp")]
+            Kind::Znp => Rig::znp(znp_sim(true, 0xDD), flash.store()),
+        };
+        rig.devices(vec![plug(), child()], Arc::new(Mutex::new(Vec::new())));
+        let (sid, rx) = session(&rig.app);
+        wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+        for (ieee, nwk) in ids {
+            rig.link.join(ieee, nwk);
+            wait(&format!("{kind:?}: interviewed"), || state(&rig.app, sid, &rx, &format!("zb:{ieee:016x}:1:switch")) == json!(false));
+        }
+        match kind {
+            Kind::Zrhp => {
+                let sim = rig.zsim.as_ref().unwrap();
+                sim.add_sleepy_child(CHILD.to_le_bytes(), CHILD_NWK);
+                sim.with(|s| s.neighbors = Some(vec![(PLUG.to_le_bytes(), PLUG_NWK, 1, 2), (CHILD.to_le_bytes(), CHILD_NWK, 2, 1)]));
+            }
+            Kind::Ezsp => rig.ezsp.as_ref().unwrap().ncp(|n| {
+                let c = n.config_mut();
+                c.neighbors = vec![plug_neighbor()];
+                c.children = vec![hub_ezsp::ezsp::types::ChildData {
+                    eui64: Eui64::from_u64(CHILD),
+                    node_type: hub_ezsp::ezsp::types::NodeType::END_DEVICE,
+                    id: CHILD_NWK,
+                    ..Default::default()
+                }];
+            }),
+            #[cfg(feature = "znp")]
+            Kind::Znp => rig.znp.as_ref().unwrap().ncp(|n| n.add_device(CHILD.to_le_bytes(), CHILD_NWK, true, None)),
+        }
+        let addresses = |rig: &Rig, sid, rx: &Receiver<String>| {
+            ids.map(|(i, _)| ok(&call(&rig.app, sid, rx, 2, json!({"type": "devices/get", "device": format!("zb:{i:016x}")})))["nwk"].clone())
+        };
+        let backup = |rig: &Rig, sid, rx: &Receiver<String>| ok(&call(&rig.app, sid, rx, 3, json!({"type": "network/backup"}))).clone();
+        let named = |b: &J| {
+            let l = b["devices"].as_array().unwrap();
+            ids.map(|(i, _)| l.iter().any(|d| d["ieee_address"] == format!("{i:016x}")))
+        };
+        // Not only right after: the inventory comes a moment later.
+        let mut gone = |rig: &Rig, sid, rx: &Receiver<String>, when: &str| {
+            thread::sleep(Duration::from_millis(1500));
+            let (nwk, listed) = (addresses(rig, sid, rx), named(&backup(rig, sid, rx)));
+            if nwk != [J::Null, J::Null] || listed != [false; 2] {
+                found.push(format!("{kind:?} {when}: addresses {nwk:?}, in the backup {listed:?}"));
+            }
+        };
+        let restore = |rig: &Rig, b: &J| {
+            ok(&call_long(&rig.app, sid, &rx, 4, json!({"type": "network/restore", "backup": b, "force": true, "confirm": true})));
+            wait("owned again", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
+        };
+        let mine = backup(&rig, sid, &rx);
+        assert_eq!(named(&mine), [true; 2], "{kind:?}: {mine}");
+        let mut other = mine.clone();
+        other["extended_pan_id"] = json!("ee".repeat(8));
+        other["devices"] = json!([]);
+        restore(&rig, &other);
+        gone(&rig, sid, &rx, "after the restore");
+        rig.power_cycle();
+        wait(&format!("{kind:?}: a session again"), || {
+            let i = info(&rig.app, sid, &rx);
+            i["session"] == "ready" && i["state"] == "up"
+        });
+        gone(&rig, sid, &rx, "after another session's inventory");
+        restore(&rig, &mine);
+        assert_eq!(addresses(&rig, sid, &rx), ids.map(|(_, n)| json!(n)), "{kind:?}: back in their own network");
+        assert_eq!(named(&backup(&rig, sid, &rx)), [true; 2], "{kind:?}");
+        // The plug is in both networks: there it has the backup's address.
+        let mut both = other.clone();
+        both["devices"] = json!([{"ieee_address": format!("{PLUG:016x}"), "nwk_address": "1a2b", "is_child": false}]);
+        restore(&rig, &both);
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(addresses(&rig, sid, &rx), [json!(0x1A2B), J::Null], "{kind:?}: in both networks");
+        let listed = backup(&rig, sid, &rx);
+        assert_eq!((listed["devices"][0]["nwk_address"].as_str(), listed["devices"].as_array().unwrap().len()), (Some("1a2b"), 1), "{kind:?}: {listed}");
+        restore(&rig, &mine);
+        restore(&rig, &other);
+        // The app starts again on a radio that still names them.
+        let rig = match kind {
+            Kind::Zrhp => rig.restart_zrhp(),
+            Kind::Ezsp => {
+                let stick = rig.ezsp.as_ref().unwrap().ncp(|n| n.config().clone());
+                rig.finish();
+                assert!(!stick.neighbors.is_empty());
+                Rig::ezsp_fresh(stick, flash.store())
+            }
+            // The simulator's memory ends with it.
+            #[cfg(feature = "znp")]
+            Kind::Znp => rig,
+        };
+        let (sid, rx) = session(&rig.app);
+        wait(&format!("{kind:?}: owned"), || info(&rig.app, sid, &rx)["ownership"] == "owned");
+        gone(&rig, sid, &rx, "after a restart");
+        rig.finish();
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
 /// The addresses follow the network a retry ends in, not the records' tag,
 /// which the failed attempt has changed already.
 #[test]
@@ -3286,10 +3403,7 @@ fn retried_restore(kind: Kind) {
     let nwk = || ok(&call(&rig.app, sid, &rx, 2, json!({"type": "devices/get", "device": "zb:5a52530000000001"})))["nwk"].clone();
     let request = |b: &J| json!({"type": "network/restore", "backup": b, "force": true, "confirm": true, "skip_backup": true});
     let pending = || info(&rig.app, sid, &rx).get("restore_pending").is_some();
-    // The commands of a whole restore of the network the radio runs.
-    let steps = std::cell::Cell::new(0);
     let restore = |b: &J| {
-        let before = rig.radio_commands();
         let mut r = J::Null;
         for _ in 0..20 {
             r = call_long(&rig.app, sid, &rx, 3, request(b));
@@ -3299,7 +3413,6 @@ fn retried_restore(kind: Kind) {
             thread::sleep(Duration::from_millis(500));
         }
         ok(&r);
-        steps.set((rig.radio_commands() - before) as u32);
         wait("the restored network owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
         assert!(!pending());
     };
@@ -3309,8 +3422,12 @@ fn retried_restore(kind: Kind) {
             assert_eq!(call(&rig.app, sid, &rx, 4, request(b))["success"], false);
             sim.with(|s| s.refusals.clear());
         } else {
-            rig.cut_after(steps.get() * 3 / 4);
+            // At a command, not after a number of them: the hub's other
+            // commands (a device being configured) would count, too.
+            let stall = |id| rig.ezsp.as_ref().unwrap().ncp(|n| n.stall(id));
+            stall(Some(hub_ezsp::ezsp::command::id::FORM_NETWORK));
             assert_eq!(call_long(&rig.app, sid, &rx, 4, request(b))["success"], false);
+            stall(None);
             rig.power_cycle();
             wait("a session again", || info(&rig.app, sid, &rx)["session"] == "ready");
         }

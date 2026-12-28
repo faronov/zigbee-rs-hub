@@ -330,11 +330,9 @@ impl Runner {
         let (mut added, mut removed, mut kept) = (0, 0, 0);
         for d in &inv.devices {
             let Some(nwk) = d.nwk.filter(|n| *n < 0xFFF8) else { continue };
-            if let Some(x) = self.engine.device(&hub_devices::hub::zigbee_id(d.ieee)) {
-                if x.nwk().is_none() {
-                    self.engine.set_address(d.ieee, Some(nwk), now);
-                    self.engine.transport.nwk.insert(d.ieee, nwk);
-                }
+            // One without an address too: the radio may still name the
+            // neighbors of a network before this one.
+            if self.engine.device(&hub_devices::hub::zigbee_id(d.ieee)).is_some() {
                 continue;
             }
             // Removed by the operator, or left: back only when it joins.
