@@ -21,7 +21,8 @@
 //! ember adapter (Z2M): with hashed trust center link keys the TCLK is
 //! `ZigBeeAlliance09` and its root key is `stack_specific.ezsp.hashed_tclk`;
 //! `metadata.internal.ezspVersion` names the EZSP version (Z2M loads no
-//! EmberZNet backup without it and `stack_specific.ezsp`). Z-Stack backups
+//! EmberZNet backup without it and `stack_specific.ezsp`). Z2M's own
+//! EmberZNet files are refused (#533). Z-Stack backups
 //! follow zigpy-znp and zigbee-herdsman's z-stack adapter: the TCLK seed
 //! is `stack_specific.zstack.tclk_seed`.
 //!
@@ -214,6 +215,13 @@ fn push(enc: &mut dyn RestoreEncoder, item: BackupItem) -> Result<(), String> {
     enc.push(&item).map_err(|e| e.to_string())
 }
 
+/// Zigbee2MQTT's EmberZNet adapters write the extended PAN ID, the ember one
+/// the coordinator's IEEE too, in the opposite byte order from its Z-Stack
+/// adapter and zigpy (#533).
+const Z2M_EMBER_ORDER: &str = "Zigbee2MQTT writes the addresses of EmberZNet radios in another byte order; \
+    the hub cannot read such a file safely yet. Nothing was changed. If the hub uses the same EmberZNet radio, \
+    adopt its network instead; otherwise form a new network and pair the devices again";
+
 /// Validate a backup (OCB JSON value, spec 9.1/9.2) and convert it into
 /// restore items, encoded by `encoder`. `devices` may be absent: a large
 /// backup's devices can follow in batches ([`add_devices`]), so no request
@@ -223,6 +231,11 @@ pub fn to_restore(o: &J, encoder: Box<dyn RestoreEncoder>, policy: DevicePolicy)
     let (format, version) = (meta.get("format").and_then(J::as_str).unwrap_or(""), uint(meta, "version", 0)?);
     if format != FORMAT || version != 1 {
         return Err(format!("not an open coordinator backup v1 ({format} v{version})"));
+    }
+    if meta.get("source").and_then(J::as_str).is_some_and(|s| s.starts_with("zigbee-herdsman"))
+        && path(meta.get("internal"), &["ezspVersion"]).is_some()
+    {
+        return Err(Z2M_EMBER_ORDER.into());
     }
     let security_level = uint(o, "security_level", 5)?;
     if security_level != 5 {
@@ -1499,8 +1512,7 @@ mod tests {
         assert_eq!((r.tx_power_set, network_tx_power(&back)), (None, Some(Some(10))));
     }
 
-    /// bellows (zigpy 0.7x) on EZSP 13 and zigbee-herdsman's ember adapter
-    /// (`toUnifiedBackup`), abbreviated, with generated keys.
+    /// bellows (zigpy 0.7x) on EZSP 13, abbreviated, with generated keys.
     const BELLOWS: &str = r#"{"metadata":{"version":1,"format":"zigpy/open-coordinator-backup","source":"bellows@0.44.0",
       "internal":{"creation_time":"2025-01-01T00:00:00+00:00","node":{"ieee":"000b57fffeaa0001","nwk":"0000","type":"coordinator"},
         "network":{"tc_link_key":{"key":"5a6967426565416c6c69616e63653039","frame_counter":0},"tc_address":"000b57fffeaa0001","nwk_manager":"0000"},
@@ -1510,13 +1522,8 @@ mod tests {
       "channel":15,"channel_mask":[11,15,20,25],"network_key":{"key":"44444444444444444444444444444444","sequence_number":0,"frame_counter":81920},
       "devices":[{"ieee_address":"00158d00017c1a5b","nwk_address":"4d32","is_child":true}]}"#;
 
-    const Z2M_EMBER: &str = r#"{"metadata":{"format":"zigpy/open-coordinator-backup","version":1,"source":"zigbee-herdsman@3.2.0",
-      "internal":{"date":"2025-01-01T00:00:00.000Z","ezspVersion":13}},"stack_specific":{"ezsp":{"hashed_tclk":"55555555555555555555555555555555"}},
-      "coordinator_ieee":"000b57fffeaa0001","pan_id":"1a62","extended_pan_id":"0807060504030201","nwk_update_id":0,"security_level":5,
-      "channel":15,"channel_mask":[15],"network_key":{"key":"66666666666666666666666666666666","sequence_number":0,"frame_counter":4096},"devices":[]}"#;
-
     /// One network (generated values), as zigpy writes it and as
-    /// zigbee-herdsman (Z2M) writes it for Z-Stack and for EmberZNet:
+    /// zigbee-herdsman (Z2M) writes it for Z-Stack:
     /// `internal.date`, unpadded PAN ID and NWK addresses, `is_child` left
     /// out, no TCLK section, the stack's own `stack_specific`.
     const SAME_ZIGPY: &str = r#"{"metadata":{"version":1,"format":"zigpy/open-coordinator-backup","source":"zigpy-znp@0.13.0",
@@ -1537,15 +1544,7 @@ mod tests {
                   "link_key":{"key":"0123456789abcdef0123456789abcdef","rx_counter":34,"tx_counter":12}},
                  {"nwk_address":"7a10","ieee_address":"0017880100f1e2d3","is_child":false}]}"#;
 
-    const SAME_Z2M_EMBER: &str = r#"{"metadata":{"format":"zigpy/open-coordinator-backup","version":1,"source":"zigbee-herdsman@3.2.0",
-      "internal":{"date":"2025-03-01T10:00:00.000Z","ezspVersion":13}},"stack_specific":{"ezsp":{"hashed_tclk":"88888888888888888888888888888888"}},
-      "coordinator_ieee":"00124b00c0ffee01","pan_id":"f3a","extended_pan_id":"a1b2c3d4e5f60718","nwk_update_id":4,"security_level":5,
-      "channel":20,"channel_mask":[20],"network_key":{"key":"8899aabbccddeeff0011223344556677","sequence_number":3,"frame_counter":123456},
-      "devices":[{"nwk_address":"4b2","ieee_address":"00158d0003c4d5e6",
-                  "link_key":{"key":"0123456789abcdef0123456789abcdef","rx_counter":34,"tx_counter":12}},
-                 {"nwk_address":"7a10","ieee_address":"0017880100f1e2d3","is_child":false}]}"#;
-
-    /// zigpy reads a Z2M file as its own (its `test_z2m_backup_parsing`):
+    /// zigpy reads a Z2M Z-Stack file as its own (its `test_z2m_backup_parsing`):
     /// the same EPID, IEEEs, addresses, keys and devices, no byte swap.
     #[test]
     fn a_network_reads_the_same_from_zigpy_and_z2m_files() {
@@ -1561,40 +1560,41 @@ mod tests {
         let common = |items: &[BackupItem]| -> Vec<BackupItem> {
             items.iter().filter(|i| !matches!(i, BackupItem::TcLinkKey { .. } | BackupItem::HashedTclkSeed(_) | BackupItem::ZstackTclkSeed(_))).copied().collect()
         };
-        for (form, text) in [("zstack", SAME_Z2M_ZSTACK), ("ember", SAME_Z2M_EMBER)] {
-            let (r, z2m) = import(&serde_json::from_str(text).unwrap()).unwrap();
-            assert_eq!((r.ext_pan_id, r.coordinator_ieee, r.pan_id, r.channel), (zr.ext_pan_id, zr.coordinator_ieee, zr.pan_id, zr.channel), "{form}");
-            assert_eq!(r.devices, zr.devices, "{form}");
-            assert_eq!(common(&z2m), common(&zigpy), "{form}");
-            assert!(!r.tclk_counter_known && zr.tclk_counter_known, "{form}");
-            assert!(z2m.contains(&BackupItem::TcLinkKey { key: ZIGBEE_ALLIANCE_09, tc_ieee: zr.coordinator_ieee, tx_counter: 0, hashed: false }), "{form}");
-        }
-        let (_, ember) = import(&serde_json::from_str(SAME_Z2M_EMBER).unwrap()).unwrap();
-        assert!(ember.contains(&BackupItem::HashedTclkSeed([0x88; 16])));
+        let (r, zstack) = import(&serde_json::from_str(SAME_Z2M_ZSTACK).unwrap()).unwrap();
+        assert_eq!((r.ext_pan_id, r.coordinator_ieee, r.pan_id, r.channel), (zr.ext_pan_id, zr.coordinator_ieee, zr.pan_id, zr.channel));
+        assert_eq!(r.devices, zr.devices);
+        assert_eq!(common(&zstack), common(&zigpy));
+        assert!(!r.tclk_counter_known && zr.tclk_counter_known);
+        assert!(zstack.contains(&BackupItem::TcLinkKey { key: ZIGBEE_ALLIANCE_09, tc_ieee: zr.coordinator_ieee, tx_counter: 0, hashed: false }));
         assert!(!zigpy.iter().any(|i| matches!(i, BackupItem::HashedTclkSeed(_))), "a Z-Stack seed is not EmberZNet's");
         // The Z-Stack seed, from zigpy-znp and zigbee-herdsman alike, and
         // back into an export.
-        let (_, zstack) = import(&serde_json::from_str(SAME_Z2M_ZSTACK).unwrap()).unwrap();
         for items in [&zigpy, &zstack] {
             assert!(items.contains(&BackupItem::ZstackTclkSeed([0x77; 16])));
         }
-        assert!(!ember.iter().any(|i| matches!(i, BackupItem::ZstackTclkSeed(_))));
         let (_, text) = export(&zigpy, &ExportInfo::default());
         let v: J = serde_json::from_str(&text).unwrap();
         assert_eq!(v["stack_specific"]["zstack"]["tclk_seed"], "77".repeat(16));
     }
 
+    /// #533: reversed addresses would break the network without a word.
     #[test]
-    fn bellows_and_z2m_ember_backups_bring_their_hashed_link_key_root() {
+    fn an_emberznet_file_of_zigbee2mqtt_is_refused() {
+        let mut v: J = serde_json::from_str(BELLOWS).unwrap();
+        assert!(import(&v).is_ok());
+        v["metadata"]["source"] = "zigbee-herdsman@3.2.0".into();
+        assert_eq!(import(&v).err().as_deref(), Some(Z2M_EMBER_ORDER));
+        v["metadata"]["source"] = "zigbee-rs-hub 0.7.9".into();
+        assert!(import(&v).is_ok());
+    }
+
+    #[test]
+    fn a_bellows_backup_brings_its_hashed_link_key_root() {
         let (r, items) = import(&serde_json::from_str(BELLOWS).unwrap()).unwrap();
         assert!(r.tclk_counter_known, "bellows writes a TCLK frame counter");
         assert!(items.contains(&BackupItem::HashedTclkSeed([0x33; 16])));
         assert!(items.contains(&BackupItem::NetworkKey { key: [0x44; 16], seq: 0, tx_counter: 81_920, active: true }));
         assert!(matches!(items[1], BackupItem::Network { nwk_update_id: 3, tx_power: Some(8), .. }));
-        let (r, items) = import(&serde_json::from_str(Z2M_EMBER).unwrap()).unwrap();
-        assert!(!r.tclk_counter_known, "no TCLK section: the large APS margin");
-        assert!(items.contains(&BackupItem::HashedTclkSeed([0x55; 16])));
-        assert_eq!((r.pan_id, r.ext_pan_id), (0x1A62, [1, 2, 3, 4, 5, 6, 7, 8]));
     }
 
     #[test]
