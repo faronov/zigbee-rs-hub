@@ -38,6 +38,9 @@ struct Slots {
 enum Place {
     /// No address slot: neither the device nor its key.
     None,
+    /// Only counted and named as one without its key ([`Plan::rooted`]): it
+    /// has no short address to write, and takes no slot from one that joins.
+    Named,
     /// The address only: it has no key, or there is no slot for it.
     Address,
     /// The key as a hashed one, with this seed shift.
@@ -45,17 +48,21 @@ enum Place {
     Unhashed,
 }
 
-/// The place of each device, in the order of `devices`.
+/// The place of each device of `plan`, in their order.
 fn places<'a>(
-    devices: &'a [(u16, BackupDevice)],
+    plan: &'a Plan,
     seed: &'a [u8; 16],
     slots: &'a Slots,
 ) -> impl Iterator<Item = Place> + 'a {
-    let (mut hashed, mut unhashed) = (0, 0);
-    devices.iter().enumerate().map(move |(n, (_, d))| {
-        if n >= slots.addresses {
+    let (mut addresses, mut hashed, mut unhashed) = (0, 0, 0);
+    plan.devices.iter().map(move |(_, d)| {
+        if plan.rooted(d) && d.nwk.is_none() && !d.is_child {
+            return Place::Named;
+        }
+        if addresses >= slots.addresses {
             return Place::None;
         }
+        addresses += 1;
         let Some(l) = d.link else {
             return Place::Address;
         };
@@ -540,8 +547,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// `None` on a stick that has no tables yet (it never had a network).
     pub(super) fn key_room(&mut self, plan: &Plan) -> Result<Option<KeyRoom>, HostError> {
         let slots = self.slots()?;
+        let rooted = plan.devices.iter().filter(|(_, d)| plan.rooted(d)).count();
         let mut room = KeyRoom {
-            keys: plan.keys().len(),
+            keys: plan.keys().len() + rooted,
+            rooted,
+            unnamed: plan.ember_root && !plan.devices.iter().any(|(_, d)| d.ieee != plan.ieee),
             fit: None,
             update: false,
         };
@@ -549,7 +559,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             return Ok(Some(room));
         }
         let seed = security::best_seed(&plan.keys(), plan.seed.unwrap_or_default());
-        let placed = places(&plan.devices, &seed, &slots);
+        let placed = places(plan, &seed, &slots);
         let fit = placed.filter(|p| matches!(p, Place::Hashed(_) | Place::Unhashed));
         room.fit = Some(fit.count());
         Ok(Some(room))
@@ -569,11 +579,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         let mut unhashed = Vec::new();
         let mut links = Vec::new();
         let slots = self.slots()?;
-        for ((index, d), place) in plan
-            .devices
-            .iter()
-            .zip(places(&plan.devices, &seed, &slots))
-        {
+        for ((index, d), place) in plan.devices.iter().zip(places(plan, &seed, &slots)) {
             let unstored = matches!(place, Place::None);
             if d.link.is_some() && matches!(place, Place::None | Place::Address) {
                 report.without_key.push(d.ieee);
@@ -581,7 +587,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             } else if unstored {
                 report.notes.push((*index, restore_note::IGNORED));
             }
-            if unstored {
+            if plan.rooted(d) {
+                report.without_key.push(d.ieee);
+            }
+            if unstored || matches!(place, Place::Named) {
                 continue;
             }
             let mut user = addr_mgr_user::DEFAULT;
@@ -627,7 +636,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         );
                         report.link_keys_on_ncp += 1;
                     }
-                    Place::Address | Place::None => {}
+                    Place::Address | Place::None | Place::Named => {}
                 }
             }
             if d.is_child {

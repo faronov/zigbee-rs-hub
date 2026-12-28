@@ -20,6 +20,8 @@ const ZSTACK_TCLK_SEED: u8 = 5;
 const DEVICE: u8 = 6;
 /// An item a Z-Stack restore does not use (kept: notes name items by index).
 const SKIPPED: u8 = 7;
+/// The root key of EmberZNet's hashed link keys is in the backup.
+const EMBER_ROOT: u8 = 8;
 
 fn write_item(w: &mut Writer, item: &BackupItem) {
     match *item {
@@ -73,8 +75,12 @@ fn write_item(w: &mut Writer, item: &BackupItem) {
             w.u8(ZSTACK_TCLK_SEED);
             w.bytes(&seed);
         }
+        // The key itself is of no use to Z-Stack, which hashes in another way.
+        BackupItem::HashedTclkSeed(root) => {
+            w.u8(if root == [0; 16] { SKIPPED } else { EMBER_ROOT })
+        }
         // Another stack's parameters: nothing a Z-Stack restore uses.
-        BackupItem::HashedTclkSeed(_) | BackupItem::RsParams { .. } => w.u8(SKIPPED),
+        BackupItem::RsParams { .. } => w.u8(SKIPPED),
         BackupItem::Device(d) => {
             w.u8(DEVICE);
             w.bytes(&d.ieee);
@@ -116,6 +122,7 @@ enum Item {
     Seed([u8; 16]),
     Device(BackupDevice),
     Skipped,
+    EmberRoot,
 }
 
 fn read_item(r: &mut Reader<'_>) -> Result<Item, DecodeError> {
@@ -143,6 +150,7 @@ fn read_item(r: &mut Reader<'_>) -> Result<Item, DecodeError> {
         TC_LINK_KEY => Item::TcCounter(r.u32()?),
         ZSTACK_TCLK_SEED => Item::Seed(r.array()?),
         SKIPPED => Item::Skipped,
+        EMBER_ROOT => Item::EmberRoot,
         DEVICE => {
             let ieee = r.array()?;
             let has_nwk = r.bool()?;
@@ -233,6 +241,8 @@ pub(crate) struct Plan {
     pub(crate) tc_counter: Option<u32>,
     /// The Z-Stack TCLK seed (`stack_specific.zstack.tclk_seed`).
     pub(crate) seed: Option<[u8; 16]>,
+    /// The backup has the root key of EmberZNet's hashed link keys.
+    pub(crate) ember_root: bool,
     /// Devices with their item index.
     pub(crate) devices: Vec<(u16, BackupDevice)>,
 }
@@ -257,12 +267,19 @@ impl Plan {
             .collect()
     }
 
+    /// Whether `d` may have a link key that only EmberZNet makes: from its
+    /// root key, which the stick cannot use.
+    pub(crate) fn rooted(&self, d: &BackupDevice) -> bool {
+        self.ember_root && d.link.is_none() && d.ieee != self.ieee
+    }
+
     /// Decodes and checks a blob of [`BlobEncoder`]: the coordinator, the
     /// network (security level 5, channel 11–26) and its network key are
     /// required.
     pub(crate) fn decode(blob: &[u8]) -> Result<Plan, CoordError> {
         let mut r = Reader::new(blob);
         let (mut node, mut network, mut nkey, mut tc, mut seed) = (None, None, None, None, None);
+        let mut ember_root = false;
         let mut devices = Vec::new();
         let mut index: u16 = 0;
         while r.remaining() > 0 {
@@ -273,6 +290,7 @@ impl Plan {
                 Item::TcCounter(c) => tc = Some(c),
                 Item::Seed(s) => seed = Some(s),
                 Item::Skipped => {}
+                Item::EmberRoot => ember_root = true,
                 Item::Device(d) => {
                     devices
                         .try_reserve(1)
@@ -331,6 +349,7 @@ impl Plan {
             nwk_counter,
             tc_counter: tc,
             seed: seed.filter(|s| *s != [0; 16]),
+            ember_root,
             devices,
         })
     }

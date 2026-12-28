@@ -31,6 +31,7 @@
 
 use std::fmt::Write as _;
 
+use hub_coord::install_code::ember_hashed_key;
 use hub_coord::{BackupChild, BackupDevice, BackupItem, BackupLinkKey, BackupSink, CoordError, NetworkIdentity, RestoreEncoder};
 use hub_devices::record::wire::{R, W};
 use hub_vecmap::VecSet;
@@ -74,6 +75,8 @@ pub struct Restore {
     /// Devices the hub knows to be routers (wire order): restored without a
     /// child entry whatever `is_child` says (see [`DevicePolicy`]).
     pub routers: VecSet<[u8; 8]>,
+    /// The file has the root key EmberZNet makes link keys from.
+    ember_root: bool,
     /// Device items held back until [`Restore::flush_devices`].
     pending: Option<Vec<BackupDevice>>,
     /// `provisioned_link_keys` of a backup of this hub (wire order), see
@@ -129,6 +132,21 @@ impl Restore {
         for d in pending {
             let d = place(&self.routers, d);
             push(&mut *self.encoder, BackupItem::Device(d))?;
+        }
+        Ok(())
+    }
+
+    /// Adds the devices of `known` (wire order, short address) the file does
+    /// not name, without a key: for a radio that cannot use the file's
+    /// EmberZNet root (Z-Stack), so that they are counted and named as those
+    /// without a key. Such a file names few devices or none (Zigbee2MQTT).
+    /// Nothing without a root. Call last, before the encoder is finished.
+    pub fn add_rooted(&mut self, known: impl IntoIterator<Item = ([u8; 8], Option<u16>)>) -> Result<(), String> {
+        for (ieee, nwk) in known.into_iter().filter(|_| self.ember_root) {
+            if ieee != self.coordinator_ieee && !self.devices.iter().any(|(i, _)| *i == ieee) {
+                let d = BackupDevice { ieee, nwk, is_child: false, child: None, link: None };
+                push(&mut *self.encoder, BackupItem::Device(d))?;
+            }
         }
         Ok(())
     }
@@ -281,6 +299,7 @@ pub fn to_restore(o: &J, encoder: Box<dyn RestoreEncoder>, policy: DevicePolicy)
         routers: policy.routers,
         pending: policy.defer.then(Vec::new),
         provisioned,
+        ember_root: false,
     };
     push(&mut *r.encoder, BackupItem::Node { ieee, ieee_override: true })?;
     push(
@@ -309,7 +328,9 @@ pub fn to_restore(o: &J, encoder: Box<dyn RestoreEncoder>, policy: DevicePolicy)
     )?;
     let ss = o.get("stack_specific");
     if let Some(seed) = path(ss, &["ezsp", "hashed_tclk"]).and_then(J::as_str) {
-        push(&mut *r.encoder, BackupItem::HashedTclkSeed(key_bytes::<16>(seed, "hashed_tclk")?))?;
+        let root = key_bytes::<16>(seed, "hashed_tclk")?;
+        r.ember_root = root != [0; 16];
+        push(&mut *r.encoder, BackupItem::HashedTclkSeed(root))?;
     }
     // Only a Z-Stack NCP uses it: one that is not 16 bytes (Z2M writes a
     // placeholder for Z-Stack 1.2) is ignored, not an error.
@@ -893,42 +914,76 @@ pub fn unpack(b: &[u8]) -> Option<String> {
     r.finish().ok().map(|()| out)
 }
 
-/// The devices (wire order) a stored backup ([`pack`]) of the network
-/// `ext_pan_id` (big-endian hex) has a link key of; none for another
-/// network's. Read where it is: no copy of the file.
-pub fn keyed_devices(b: &[u8], ext_pan_id: &str) -> Vec<[u8; 8]> {
-    let mut out = Vec::new();
-    let mut keyed = |mut d: PackedDevice| {
-        if d.link.is_some() {
-            // As written in the file: big-endian.
-            d.ieee.reverse();
-            out.push(d.ieee);
-        }
-    };
+/// Hands each device of a stored backup ([`pack`]) of the network
+/// `ext_pan_id` (big-endian hex) to `f`: IEEE (wire order) and link key; the
+/// EmberZNet root key of the file, if any. Nothing for another network's.
+/// Read where it is: no copy of the file.
+fn each_device(b: &[u8], ext_pan_id: &str, f: &mut dyn FnMut([u8; 8], Option<[u8; 16]>)) -> Option<[u8; 16]> {
     let text = |b| core::str::from_utf8(b).unwrap_or("");
-    let (head, mut rest) = match b.split_first() {
-        Some((&PACKED, b)) => {
-            let r = &mut R::new(b);
-            let head = text(r.bytes());
-            while let Some(d) = packed_device(r) {
-                keyed(d);
-            }
-            (head, text(r.take(r.left())))
-        }
-        _ => {
+    let packed = b.split_first().filter(|(t, _)| **t == PACKED);
+    let r = &mut R::new(packed.map_or(&[], |(_, b)| b));
+    let (head, mut rest) = match packed {
+        Some(_) => (text(r.bytes()), ""),
+        None => {
             let file = text(b);
             file.split_at(file.rfind(DEVICES).map_or(file.len(), |i| i + DEVICES.len()))
         }
     };
+    if !head.contains(&format!("\"extended_pan_id\":\"{ext_pan_id}\"")) {
+        return None;
+    }
+    // As written in the file: big-endian.
+    let mut give = |mut d: PackedDevice| {
+        d.ieee.reverse();
+        f(d.ieee, d.link.map(|l| l.0));
+    };
+    if packed.is_some() {
+        while let Some(d) = packed_device(r) {
+            give(d);
+        }
+        rest = text(r.take(r.left()));
+    }
     // Those the packing left as text.
     while let Some((d, r)) = parse_device(rest.trim_start_matches(',')) {
-        keyed(d);
+        give(d);
         rest = r;
     }
-    if !head.contains(&format!("\"extended_pan_id\":\"{ext_pan_id}\"")) {
-        out.clear();
+    let mut root = [0; 16];
+    unhex_into(head.split_once("\"hashed_tclk\":\"")?.1, &mut root)?;
+    Some(root).filter(|k| *k != [0; 16])
+}
+
+/// The link keys a stored backup has ([`Held::of`]): its devices with one of
+/// their own, and the root key EmberZNet makes the others from.
+pub struct Held {
+    keyed: Vec<[u8; 8]>,
+    root: Option<[u8; 16]>,
+}
+
+impl Held {
+    /// Those of `b` ([`pack`]), a backup of the network `ext_pan_id`.
+    pub fn of(b: &[u8], ext_pan_id: &str) -> Held {
+        let mut keyed = Vec::new();
+        let root = each_device(b, ext_pan_id, &mut |i, key| keyed.extend(key.map(|_| i)));
+        Held { keyed, root }
     }
-    out
+
+    /// The devices whose link key `old`, another backup of the network, has
+    /// and this one lacks: neither theirs nor the root it is made from. The
+    /// well-known key is none to keep a file for.
+    pub fn lacks(&self, old: &[u8], ext_pan_id: &str) -> Vec<[u8; 8]> {
+        let (mut own, mut keyless) = (Vec::new(), Vec::new());
+        let root = each_device(old, ext_pan_id, &mut |i, key| match key {
+            _ if self.keyed.contains(&i) => {}
+            None => keyless.push(i),
+            Some(k) if k == ZIGBEE_ALLIANCE_09 || self.root.is_some_and(|r| ember_hashed_key(&r, &i) == k) => {}
+            Some(_) => own.push(i),
+        });
+        if root.is_some() && root != self.root {
+            own.append(&mut keyless);
+        }
+        own
+    }
 }
 
 /// What a backup's device list starts with.
@@ -1214,8 +1269,8 @@ mod tests {
         let net = "dddddddddddddddd";
         let mixed = text.replacen("\"is_child\":false}", "\"is_child\":false }", 1);
         for b in [packed.clone(), text.clone().into(), pack(&mixed)] {
-            assert_eq!(keyed_devices(&b, net), [r.devices[0].0]);
-            assert!(keyed_devices(&b, "eeeeeeeeeeeeeeee").is_empty());
+            assert_eq!(Held::of(&b, net).keyed, [r.devices[0].0]);
+            assert!(Held::of(&b, "eeeeeeeeeeeeeeee").keyed.is_empty());
         }
         for other in [ZIGPY, "{}", r#"{"x":1,"devices":[{"ieee_address":"00"}]}"#, ""] {
             assert_eq!(pack(other), other.as_bytes(), "{other}");

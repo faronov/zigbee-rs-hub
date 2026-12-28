@@ -1545,3 +1545,67 @@ fn a_radio_without_room_for_a_key_has_to_be_accepted() {
     assert_eq!((key(&without), key(&last(10, true))), (J::Null, key(&with_key)));
     rig.finish();
 }
+
+/// An EmberZNet network's file has the root its radio makes the link keys
+/// from and names no device (Zigbee2MQTT). A Z-Stack radio cannot use the
+/// root: the import counts and names the document's devices, a restore those
+/// of the registry; a hub that knows none asks all the same.
+#[cfg(feature = "znp")]
+#[test]
+fn an_emberznet_files_link_keys_are_asked_about_on_z_stack() {
+    let mut doc = document(sim_ieee(Kind::Znp));
+    doc["network"]["stack_specific"] = json!({"ezsp": {"hashed_tclk": "5b".repeat(16)}});
+    doc["network"]["devices"] = json!([]);
+    let file = doc["network"].clone();
+    let asks = |message: &J, says: &str| {
+        let m = message.as_str().unwrap_or("not refused");
+        assert!(m.contains(says) && m.contains("root key") && m.contains("set confirm_fewer_keys "), "{m}");
+    };
+    let one = "only 0 of the backup's 1 devices";
+    let left = |r: &J| (r["count"].as_u64(), r["devices"][0]["name"].as_str().map(str::to_string));
+
+    let mut rig = Rig::new(Kind::Znp, true);
+    rig.devices(vec![plug()], Arc::default());
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    let ask = |id, req: J| call(&rig.app, sid, &rx, id, req);
+    let p = ask(1, json!({"type": "network/import/preview", "document": doc}));
+    asks(&ok(&p)["restore_check"]["message"], one);
+    let mut import = json!({"type": "network/import", "document": doc, "force": true, "confirm": true});
+    asks(&ask(2, import.clone())["error"]["message"], one);
+    import["confirm_fewer_keys"] = true.into();
+    let r = ask(3, import);
+    assert_eq!(left(&ok(&r)["network"]["devices_without_key"]), (Some(1), Some("Desk plug".into())));
+    wait("the imported network owned", || info(&rig.app, sid, &rx)["registry"]["state"] == "owned");
+    let mut restore = json!({"type": "network/restore", "backup": file, "force": true});
+    asks(&ask(4, restore.clone())["error"]["message"], one);
+    restore["confirm_fewer_keys"] = true.into();
+    let r = ask(5, restore.clone());
+    assert_eq!(left(&ok(&r)["devices_without_key"]), (Some(1), Some("Desk plug".into())));
+    rig.finish();
+
+    // More devices than the stick has slots for addresses: all are named.
+    let mut stick = znp_sim(true, 0xDD);
+    stick.addr_mgr = 2;
+    let rig = Rig::znp(stick, Store::volatile());
+    let (sid, rx) = session(&rig.app);
+    wait("owned", || info(&rig.app, sid, &rx)["ownership"] == "owned");
+    for i in 2..=5 {
+        let mut d = plug_entry();
+        d["ieee"] = format!("0x5a5253000000000{i}").into();
+        d["nwk"] = (0x6000 + i).into();
+        doc["devices"].as_array_mut().unwrap().push(d);
+    }
+    let import = json!({"type": "network/import", "document": doc, "force": true, "confirm": true, "confirm_fewer_keys": true});
+    let r = call(&rig.app, sid, &rx, 1, import);
+    let left = &ok(&r)["network"]["devices_without_key"];
+    assert_eq!((left["count"].as_u64(), left["devices"].as_array().map(Vec::len)), (Some(5), Some(5)));
+    rig.finish();
+
+    let rig = Rig::new(Kind::Znp, false);
+    let (sid, rx) = session(&rig.app);
+    wait("ready", || info(&rig.app, sid, &rx)["session"] == "ready");
+    let r = call(&rig.app, sid, &rx, 1, json!({"type": "network/restore", "backup": file}));
+    asks(&r["error"]["message"], "does not name them");
+    rig.finish();
+}

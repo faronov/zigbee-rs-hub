@@ -120,7 +120,7 @@ const SLEEPY_CONFIRM_EXTRA: Duration =
 /// The well-known link key "ZigBeeAlliance09" (Zigbee 3.0 centralized
 /// security): the transient key of joining devices while the network is
 /// open.
-const ZIGBEE_ALLIANCE_09: KeyData = *b"ZigBeeAlliance09";
+pub(super) const ZIGBEE_ALLIANCE_09: KeyData = *b"ZigBeeAlliance09";
 /// Wildcard EUI64 of a transient key for every joining device.
 const ANY_EUI64: Eui64 = Eui64([0xFF; 8]);
 

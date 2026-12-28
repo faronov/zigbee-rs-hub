@@ -1488,6 +1488,89 @@ fn a_key_needs_a_slot_in_every_table() {
     }
 }
 
+/// An EmberZNet backup names no key of the devices, only the root its radio
+/// makes them from. Z-Stack cannot: none is written, the devices count as
+/// without a key before the restore and are named after it.
+#[test]
+fn keys_from_an_emberznet_root_are_lost_and_said_so() {
+    for root in [true, false] {
+        let mut r = Rig::new(SimConfig {
+            formed: false,
+            ..SimConfig::default()
+        });
+        r.wait_up(1);
+        let mut items = foreign_network(5000);
+        if root {
+            items.push(BackupItem::HashedTclkSeed([0x33; 16]));
+        }
+        items.push(device([1; 8], 0x1111, [0xAA; 16]));
+        for ieee in [[2; 8], [3; 8], SimConfig::default().ieee] {
+            let BackupItem::Device(d) = device(ieee, 0x2222, [0; 16]) else {
+                unreachable!()
+            };
+            items.push(BackupItem::Device(hub_coord::BackupDevice {
+                link: None,
+                ..d
+            }));
+        }
+        let mut enc = r.admin.restore_encoder().unwrap();
+        items.iter().for_each(|i| enc.push(i).unwrap());
+        let room = r.admin.restore_key_room(&enc.finish()).unwrap().unwrap();
+        let lost = if root { vec![[2; 8], [3; 8]] } else { vec![] };
+        assert_eq!(
+            (room.keys, room.rooted, room.fit),
+            (1 + lost.len(), lost.len(), Some(1))
+        );
+        let report = restore(&r, &items).unwrap();
+        assert_eq!((report.link_keys_on_ncp, report.without_key), (1, lost));
+        r.finish();
+    }
+}
+
+/// The devices an import adds to an EmberZNet file that names none have no
+/// short address: more of them than the address table has slots are all
+/// named, and take none of its slots.
+#[test]
+fn devices_only_named_take_no_address_slot() {
+    let mut r = Rig::new(SimConfig {
+        formed: false,
+        addr_mgr: 2,
+        ..SimConfig::default()
+    });
+    r.wait_up(1);
+    // The slots themselves: `devices()` leaves out those without a key.
+    let addresses = |r: &Rig| {
+        let empty = AddrMgrEntry::empty().encode();
+        r.sim.ncp(|n| {
+            let slots = (0..2).filter_map(|i| n.ex_item(exnv::ADDRMGR, i));
+            slots.filter(|e| **e != empty[..]).count()
+        })
+    };
+    let mut items = foreign_network(5000);
+    items.push(BackupItem::HashedTclkSeed([0x33; 16]));
+    let named: Vec<[u8; 8]> = (1..=5u8).map(|i| [i; 8]).collect();
+    items.extend(named.iter().map(|ieee| {
+        BackupItem::Device(hub_coord::BackupDevice {
+            ieee: *ieee,
+            nwk: None,
+            is_child: false,
+            child: None,
+            link: None,
+        })
+    }));
+    let report = restore(&r, &items).unwrap();
+    assert_eq!((report.without_key, addresses(&r)), (named.clone(), 0));
+    // Nor from devices after them.
+    items.push(device([8; 8], 0x1111, [0xAA; 16]));
+    items.push(device([9; 8], 0x2222, [0xBB; 16]));
+    let report = restore(&r, &items).unwrap();
+    assert_eq!(
+        (report.link_keys_on_ncp, report.without_key, addresses(&r)),
+        (2, named, 2)
+    );
+    r.finish();
+}
+
 #[test]
 fn a_restore_that_does_not_fit_is_refused_before_anything_changes() {
     let mut r = Rig::new(SimConfig::default());

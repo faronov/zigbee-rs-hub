@@ -509,7 +509,7 @@ impl NetworkAdmin for ZrhpAdmin {
 
     fn restore_key_room(&self, blob: &RestoreBlob) -> Result<Option<KeyRoom>, CoordError> {
         let (keys, fit, update) = self.hub.restore_key_room(&blob.0);
-        Ok(Some(KeyRoom { keys, fit, update }))
+        Ok(Some(KeyRoom { keys, rooted: 0, unnamed: false, fit, update }))
     }
 
     /// The NCP's network is read first and compared with `expect` (the

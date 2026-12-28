@@ -383,7 +383,7 @@ ID и канал из NIB, IEEE координатора и ID ключа акт
 решает так же, как для EZSP (`docs/coordinator-boundary.md` §2.5, §2.7).
 
 ## Бэкап и восстановление
-<!-- source: #backup-and-restore sha256:9a94ed4e84a8 -->
+<!-- source: #backup-and-restore sha256:7007c00edc44 -->
 
 **Экспорт** (семантика `load_network_info` из zigpy-znp): IEEE
 координатора (перезаписываемый: Z-Stack берёт `EXTADDR` из NV), сеть (NIB:
@@ -399,8 +399,8 @@ IEEE) и нехешированными (`APS_LINK_KEY_TABLE` + `APS_KEY_DATA_TA
 OCB пишет `metadata.internal.znpVersion` 1 (значение zigbee-herdsman для
 3.x.0). Таблицы читаются по одной записи, и хранятся только записи
 устройств (`ZnpHost::nv_scan_table`), как и для перечня устройств: в
-сборке Koenkk 285 записей менеджера адресов и около 200 слотов в каждой
-таблице ключей, а прочитанные целиком они занимали ~20 КБ кучи на хабе
+сборке Koenkk 285 записей менеджера адресов и сотни слотов в таблицах
+ключей, а прочитанные целиком они занимали ~20 КБ кучи на хабе
 без PSRAM (23 КБ на хосте; `crates/hub-app/tests/lite_znp_heap.rs`).
 
 **Восстановление** (`write_network_info` из zigpy-znp): сначала проверка

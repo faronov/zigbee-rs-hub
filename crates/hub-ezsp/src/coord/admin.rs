@@ -387,11 +387,7 @@ impl NetworkAdmin for EzspAdmin {
 
     fn restore_key_room(&self, blob: &RestoreBlob) -> Result<Option<KeyRoom>, CoordError> {
         let plan = Plan::decode(&blob.0)?;
-        let keys = plan
-            .devices
-            .iter()
-            .filter(|(_, d)| d.link.is_some() && d.ieee != plan.ieee)
-            .count();
+        let keys = plan.own_keys().count();
         // As the restore: no key goes into a table whose size is not known.
         let size = self
             .status()
@@ -400,6 +396,8 @@ impl NetworkAdmin for EzspAdmin {
             .min(255);
         Ok(Some(KeyRoom {
             keys,
+            rooted: 0,
+            unnamed: false,
             fit: Some(keys.min(size.into())),
             update: false,
         }))
