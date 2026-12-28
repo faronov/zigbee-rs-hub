@@ -22,6 +22,50 @@ pub(super) fn max_tries(purpose: &Purpose, sleepy: bool) -> u8 {
     }
 }
 
+/// Cluster commands whose effect depends on the state they find: done
+/// twice they do something else than done once.
+const RELATIVE: &[(u16, &[u8])] = &[
+    // Toggle.
+    (cl::ON_OFF, &[0x02]),
+    (cl::DOOR_LOCK, &[0x02]),
+    // Move and Step, also with On/Off.
+    (cl::LEVEL, &[0x01, 0x02, 0x05, 0x06]),
+    // Move and Step: hue, saturation, colour, enhanced hue, temperature.
+    (
+        cl::COLOR,
+        &[0x01, 0x02, 0x04, 0x05, 0x08, 0x09, 0x41, 0x42, 0x4B, 0x4C],
+    ),
+    // Setpoint Raise/Lower.
+    (cl::THERMOSTAT, &[0x00]),
+];
+
+/// Whether a command is sent only once when the radio took it: the device
+/// may have done it, whatever became of its ACK or answer. The relative
+/// ones ([`RELATIVE`]), and the manufacturers' own, of which the hub does
+/// not know what they do.
+pub(super) fn runs_once(purpose: &Purpose, req: &ApsRequest) -> bool {
+    let command = match purpose {
+        Purpose::Command(_) => true,
+        #[cfg(feature = "advanced")]
+        Purpose::Console { .. } => true,
+        _ => false,
+    };
+    // Cluster specific; a manufacturer's code comes before the number.
+    let Some(fc) = req
+        .payload
+        .first()
+        .filter(|fc| command && **fc & 0x03 == 0x01)
+    else {
+        return false;
+    };
+    let relative = |cmd| {
+        RELATIVE
+            .iter()
+            .any(|(c, cmds)| *c == req.cluster && cmds.contains(cmd))
+    };
+    fc & 0x04 != 0 || req.cluster >= 0xFC00 || req.payload.get(2).is_some_and(relative)
+}
+
 /// Gives an encoded ZDO or ZCL request another sequence number.
 fn set_tsn(req: &mut ApsRequest, tsn: u8) {
     let at = match req.payload.first() {
@@ -434,6 +478,75 @@ impl<T: ZigbeeTransport> Hub<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_and_manufacturer_commands_run_once() {
+        let once = |purpose: Purpose, frame_type, cluster, mfr, cmd| {
+            let req = ApsRequest {
+                dst: ApsDst::Nwk(1),
+                dst_ep: 1,
+                src_ep: 1,
+                profile: 0x0104,
+                cluster,
+                payload: ZclFrame::command(frame_type, 2, cmd, mfr, vec![2, 2]).encode(),
+                options: TxOptions::default(),
+            };
+            runs_once(&purpose, &req)
+        };
+        let command =
+            |cluster, cmd| once(Purpose::Command(1), FrameType::Cluster, cluster, None, cmd);
+        for (cluster, cmds) in [
+            (0x0006, &[0x02][..]),
+            (0x0101, &[0x02]),
+            (0x0008, &[0x01, 0x02, 0x05, 0x06]),
+            (
+                0x0300,
+                &[0x01, 0x02, 0x04, 0x05, 0x08, 0x09, 0x41, 0x42, 0x4B, 0x4C],
+            ),
+            (0x0201, &[0x00]),
+            (0xFC00, &[0x00]),
+        ] {
+            for cmd in cmds {
+                assert!(command(cluster, *cmd), "{cluster:04x} {cmd:02x}");
+            }
+        }
+        // Identify; Recall Scene; Off, On, On with Timed Off; Move to
+        // Level, Stop; Move to Hue, Color, Color Temperature; Up, Down,
+        // Stop, Go to; Lock, Unlock; Start Warning.
+        for (cluster, cmds) in [
+            (0x0003, &[0x00][..]),
+            (0x0005, &[0x05]),
+            (0x0006, &[0x00, 0x01, 0x42]),
+            (0x0008, &[0x00, 0x03, 0x04, 0x07]),
+            (0x0300, &[0x00, 0x06, 0x07, 0x0A, 0x47]),
+            (0x0102, &[0x00, 0x01, 0x02, 0x05, 0x08]),
+            (0x0101, &[0x00, 0x01]),
+            (0x0502, &[0x00]),
+        ] {
+            for cmd in cmds {
+                assert!(!command(cluster, *cmd), "{cluster:04x} {cmd:02x}");
+            }
+        }
+        let mfr = Some(0x115F);
+        assert!(once(Purpose::Command(1), FrameType::Cluster, 6, mfr, 0x00));
+        // Write Attributes; a configure op.
+        assert!(!once(Purpose::Command(1), FrameType::Global, 6, mfr, 0x02));
+        assert!(!once(
+            Purpose::Configure("x".into()),
+            FrameType::Cluster,
+            6,
+            None,
+            0x02
+        ));
+        #[cfg(feature = "advanced")]
+        {
+            let console = Purpose::Console {
+                ticket: 1,
+                cluster_answer: true,
+            };
+            assert!(once(console, FrameType::Cluster, 8, None, 0x02));
+        }
+    }
 
     #[test]
     fn another_number_in_every_kind_of_frame() {

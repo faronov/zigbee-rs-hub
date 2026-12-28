@@ -8,6 +8,8 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// immediate retry (the NCP already retried at APS level; a sleepy
     /// device's request waits for its next frame), then the request fails
     /// with `not_delivered` instead of waiting for the response timeout.
+    /// Without a retry: one that would be done twice ([`tx::runs_once`]),
+    /// unless the radio refused it.
     /// Other outcomes leave it to the response.
     pub(super) fn aps_done(&mut self, id: RequestId, t: Terminal, now: Millis) {
         if let Some(i) = self.app_sent.iter().position(|s| s.id == id) {
@@ -53,6 +55,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         if !self.zg_wanted(&p.device, &p.purpose) {
             return;
         }
+        let hopeless =
+            hopeless || matches!(t, Terminal::NotDelivered(_)) && runs_once(&p.purpose, &p.req);
         let sleepy = self.devices.get(&p.device).is_some_and(Device::sleepy);
         if sleepy && !hopeless {
             self.park_or_fail(p, k.1, err, now);
@@ -122,6 +126,10 @@ impl<T: ZigbeeTransport> Hub<T> {
                 continue;
             }
             let timeout = ApiError::new("timeout", "no response from the device");
+            if runs_once(&p.purpose, &p.req) {
+                self.fail_purpose(&p.device, &p.purpose, timeout, now);
+                continue;
+            }
             if self.devices.get(&p.device).is_some_and(Device::sleepy) {
                 self.park_or_fail(p, k.1, timeout, now);
                 continue;

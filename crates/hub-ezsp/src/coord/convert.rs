@@ -168,6 +168,21 @@ pub(crate) fn sent_terminal(s: Status, unicast: bool, acked: bool) -> Terminal {
     }
 }
 
+/// The terminal of a send command answered with a failure: refused, the
+/// radio did not send it. Not when the status is that of a delivery: a
+/// missing ACK does not say that the device did not get the frame.
+pub(crate) fn refused_terminal(frame_id: u16, s: Status) -> Terminal {
+    // EMBER_MAC_NO_ACK_RECEIVED, EMBER_MAC_INDIRECT_TIMEOUT.
+    let mac = matches!(s, Status::Ember(EmberStatus(0x40 | 0x42)));
+    let sent = s.kind() == StatusKind::DeliveryFailed
+        || matches!(s, Status::Sl(SlStatus::ZIGBEE_NO_APS_ACK));
+    if mac || sent {
+        Terminal::NotDelivered(CoordError::NoAck(code(s, None)))
+    } else {
+        Terminal::Refused(ezsp_error(frame_id, s))
+    }
+}
+
 /// An `incomingMessageHandler` as an [`ApsIndication`]; loopbacks of the
 /// coordinator's own broadcasts and multicasts are dropped. The sender's
 /// IEEE is known when the frame carried it (APS option `SOURCE_EUI64`,
@@ -470,6 +485,33 @@ mod tests {
             sent_terminal(Status::Ember(EmberStatus::DELIVERY_FAILED), false, false),
             Terminal::NotDelivered(CoordError::Described(_))
         ));
+    }
+
+    #[test]
+    fn a_failed_delivery_is_no_refusal() {
+        let end = |s| refused_terminal(crate::ezsp::command::id::SEND_UNICAST, s);
+        for s in [
+            Status::Ember(EmberStatus::DELIVERY_FAILED),
+            Status::Ember(EmberStatus(0x40)),
+            Status::Ember(EmberStatus(0x42)),
+            Status::Sl(SlStatus::ZIGBEE_DELIVERY_FAILED),
+            Status::Sl(SlStatus::ZIGBEE_NO_APS_ACK),
+        ] {
+            assert!(
+                matches!(end(s), Terminal::NotDelivered(CoordError::NoAck(_))),
+                "{s:?}"
+            );
+        }
+        for s in [
+            EmberStatus::NETWORK_DOWN,
+            EmberStatus::MESSAGE_TOO_LONG,
+            EmberStatus::MAX_MESSAGE_LIMIT_REACHED,
+        ] {
+            assert!(
+                matches!(end(Status::Ember(s)), Terminal::Refused(_)),
+                "{s:?}"
+            );
+        }
     }
 
     #[test]

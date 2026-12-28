@@ -17,7 +17,7 @@ use hub_coord::{
 };
 
 use super::*;
-use crate::msg::{ApsAck, HubNetState, dst_mode, table, ty};
+use crate::msg::{ApsAck, HubNetState, dst_mode, hub_status, table, ty};
 use crate::sim::{Sim, SimConfig, SimDevice, SimNetwork};
 
 /// Real-time limit of every wait.
@@ -1482,4 +1482,20 @@ fn a_leave_decided_on_another_network_is_refused() {
     rig.admin.leave_reset_in(epoch, false, Some(seen)).unwrap();
     assert!(rig.sim.ncp(|n| n.network().is_none()));
     rig.finish();
+}
+
+/// A ZPS status of a transmission says nothing about whether the device got
+/// the frame; other refusals were never sent.
+#[test]
+fn a_missing_ack_is_no_refusal() {
+    use super::convert::{hub_error, refused_terminal};
+    let end = |zps| refused_terminal(hub_error(hub_status::STACK_REFUSED, zps));
+    for zps in [0xA7, 0xD1, 0xE9, 0xF0] {
+        assert!(matches!(end(zps), Terminal::NotDelivered(_)), "{zps:02X}");
+    }
+    for zps in [0xA3, 0xC2, 0xD0] {
+        assert!(matches!(end(zps), Terminal::Refused(_)), "{zps:02X}");
+    }
+    let full = hub_error(hub_status::NO_BUFFER, 0);
+    assert!(matches!(refused_terminal(full), Terminal::Refused(_)));
 }

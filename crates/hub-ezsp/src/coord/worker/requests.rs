@@ -254,7 +254,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                         p: Progress::Accepted { zcl_tsn: None },
                     });
                 }
-                Some(s) => self.done(id, Terminal::Refused(ezsp_error(frame_id, s))),
+                Some(s) => self.done(id, refused_terminal(frame_id, s)),
                 None => self.done(
                     id,
                     Terminal::Unknown(CoordError::Other(format!("unexpected {resp:?}").into())),
