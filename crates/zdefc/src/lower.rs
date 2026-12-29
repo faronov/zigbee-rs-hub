@@ -601,6 +601,31 @@ impl L {
         }
     }
 
+    /// A trigger's `attr: {cluster, attr, mfr?, ep?}`.
+    fn reported_attr(&mut self, n: &Node, path: &str) -> Option<ReportedAttr> {
+        let f = self.obj(n, path, &["cluster", "attr", "mfr", "ep"])?;
+        let (mut cluster, mut attr, mut mfr, mut ep) = (None, None, None, None);
+        for (k, _, v) in f {
+            let p = format!("{path}/{}", k.as_json());
+            match k.as_str().unwrap_or("") {
+                "cluster" => cluster = self.u16_(v, &p),
+                "attr" => attr = self.u16_(v, &p),
+                "mfr" => mfr = self.u16_(v, &p),
+                _ => ep = self.u8_(v, &p),
+            }
+        }
+        let (Some(cluster), Some(attr)) = (cluster, attr) else {
+            self.e(n, path, "attr needs cluster and attr");
+            return None;
+        };
+        Some(ReportedAttr {
+            cluster,
+            attr,
+            mfr,
+            ep,
+        })
+    }
+
     fn write_attr(&mut self, n: &Node, path: &str) -> Option<WriteAttr> {
         let f = self.obj(n, path, &["cluster", "attr", "type", "value", "mfr", "ep"])?;
         let (mut cluster, mut attr, mut ty, mut value, mut mfr, mut ep) =
@@ -1152,13 +1177,16 @@ impl L {
                         let Some(tf) = self.obj(
                             t,
                             &tp,
-                            &["cmd", "gp_cmd", "tuya", "when", "event", "attrs", "x-mute"],
+                            &[
+                                "cmd", "attr", "gp_cmd", "tuya", "when", "event", "attrs", "x-mute",
+                            ],
                         ) else {
                             continue;
                         };
                         let mut tr = Trigger {
                             attrs: Vec::new(),
                             cmd: None,
+                            attr: None,
                             gp_cmd: None,
                             tuya: None,
                             when: None,
@@ -1170,6 +1198,7 @@ impl L {
                             let p2 = format!("{tp}/{}", k2.as_json());
                             match k2.as_str().unwrap_or("") {
                                 "cmd" => tr.cmd = self.cmd_ref(v2, &p2),
+                                "attr" => tr.attr = self.reported_attr(v2, &p2),
                                 "gp_cmd" => tr.gp_cmd = self.u8_(v2, &p2),
                                 "tuya" => tr.tuya = self.tuya_dp(v2, &p2),
                                 "when" => ts.when = self.expr_src(v2, &p2),
@@ -1263,6 +1292,18 @@ impl Fill<'_> {
         self.compile(src, &ctx, path)
     }
 
+    fn of_trigger(
+        &mut self,
+        e: &Entity,
+        t: &Trigger,
+        site: Site,
+        src: &(String, Pos),
+        path: &str,
+    ) -> Option<Expr> {
+        let ctx = zdef::validate::trigger_context(e, t, site, self.gp);
+        self.compile(src, &ctx, path)
+    }
+
     fn compile(
         &mut self,
         src: &(String, Pos),
@@ -1287,19 +1328,14 @@ impl Fill<'_> {
 
     fn named(
         &mut self,
-        e: &Entity,
+        ctx: &zdef::expr::Context,
         list: &[(String, String, Pos)],
         path: &str,
     ) -> Vec<(String, Expr)> {
         let mut out = Vec::new();
         for (name, src, pos) in list {
             expr::intern(self.pool, Const::Str(name.clone()));
-            if let Some(x) = self.one(
-                e,
-                Site::Attr,
-                &(src.clone(), *pos),
-                &format!("{path}/{name}"),
-            ) {
+            if let Some(x) = self.compile(&(src.clone(), *pos), ctx, &format!("{path}/{name}")) {
                 out.push((name.clone(), x));
             }
         }
@@ -1331,12 +1367,15 @@ impl Fill<'_> {
         if let Some(m) = e.more.as_deref_mut() {
             for (i, (t, ts)) in m.triggers.iter_mut().zip(&s.triggers).enumerate() {
                 let tp = format!("{path}/triggers/{i}");
-                t.attrs = self.named(&snapshot, &ts.attrs, &format!("{tp}/attrs"));
+                let ctx = zdef::validate::trigger_context(&snapshot, t, Site::Attr, self.gp);
+                t.attrs = self.named(&ctx, &ts.attrs, &format!("{tp}/attrs"));
                 if let Some(x) = &ts.when {
-                    t.when = self.one(&snapshot, Site::When, x, &format!("{tp}/when"));
+                    t.when = self.of_trigger(&snapshot, t, Site::When, x, &format!("{tp}/when"));
                 }
                 if let Some(x) = &ts.event {
-                    if let Some(c) = self.one(&snapshot, Site::Event, x, &format!("{tp}/event")) {
+                    if let Some(c) =
+                        self.of_trigger(&snapshot, t, Site::Event, x, &format!("{tp}/event"))
+                    {
                         t.event = c;
                     }
                 }
@@ -1354,7 +1393,8 @@ impl Fill<'_> {
             let c = self.one(&snapshot, Site::PresentIf, x, &format!("{path}/present_if"));
             e.more_mut().present_if = c;
         }
-        let attrs = self.named(&snapshot, &s.attrs, &format!("{path}/attrs"));
+        let ctx = zdef::validate::context_for(&snapshot, Site::Attr, self.gp);
+        let attrs = self.named(&ctx, &s.attrs, &format!("{path}/attrs"));
         if !attrs.is_empty() {
             e.more_mut().attrs = attrs;
         }

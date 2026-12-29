@@ -114,6 +114,7 @@ fn attr(cluster: u16, attr: u16) -> TriggerSource {
         ep: None,
         cluster,
         attr,
+        mfr: None,
         timing: AttrTiming::Now,
     }
 }

@@ -158,6 +158,16 @@ pub fn context_for(e: &Entity, site: Site, gp_def: bool) -> Context {
     c
 }
 
+/// Expression context for a site of a trigger: `x` is the value of the
+/// attribute it listens to, a command has a `payload`.
+pub fn trigger_context(e: &Entity, t: &Trigger, site: Site, gp_def: bool) -> Context {
+    let c = context_for(e, site, gp_def);
+    match t.attr {
+        Some(_) => c.with_x(Ty::ANY).with_payload(false),
+        None => c,
+    }
+}
+
 /// True if the definition is a GP definition (GP match or GP bindings).
 pub fn is_gp(d: &Definition) -> bool {
     d.match_.iter().any(|c| c.gp.is_some())
@@ -184,6 +194,9 @@ fn walk_features(e: &Entity, f: &mut Vec<u16>, any_expr: &mut bool) {
     }
     if e.gp.is_some() || m.triggers.iter().any(|t| t.gp_cmd.is_some()) {
         add(f, Feature::Gp as u16);
+    }
+    if m.triggers.iter().any(|t| t.attr.is_some()) {
+        add(f, Feature::TriggerAttr as u16);
     }
     if let Some(s) = &m.struct_ {
         add(f, codec_feature(s.codec) as u16);
@@ -388,9 +401,12 @@ impl V<'_> {
                 trigger: Some(i as u16),
                 ..p
             };
-            let kinds = t.cmd.is_some() as u8 + t.gp_cmd.is_some() as u8 + t.tuya.is_some() as u8;
+            let kinds = t.cmd.is_some() as u8
+                + t.attr.is_some() as u8
+                + t.gp_cmd.is_some() as u8
+                + t.tuya.is_some() as u8;
             if kinds != 1 {
-                self.err(tp, "a trigger needs exactly one of cmd, gp_cmd, tuya");
+                self.err(tp, "a trigger needs exactly one of cmd, attr, gp_cmd, tuya");
             }
             if fragment && t.cmd.is_none() {
                 self.err(tp, "self-description fragments allow only cmd triggers");
@@ -420,7 +436,7 @@ impl V<'_> {
                         ..tp
                     },
                     x,
-                    context_for(e, Site::When, gp),
+                    trigger_context(e, t, Site::When, gp),
                     Ty::BOOL,
                 );
             }
@@ -430,7 +446,7 @@ impl V<'_> {
                     ..tp
                 },
                 &t.event,
-                context_for(e, Site::Event, gp),
+                trigger_context(e, t, Site::Event, gp),
                 Ty::STR,
             );
             for (_, x) in &t.attrs {
@@ -440,7 +456,7 @@ impl V<'_> {
                         ..tp
                     },
                     x,
-                    context_for(e, Site::Attr, gp),
+                    trigger_context(e, t, Site::Attr, gp),
                     Ty::ANY,
                 );
             }

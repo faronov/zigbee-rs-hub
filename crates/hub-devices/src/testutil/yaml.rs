@@ -313,6 +313,14 @@ fn trigger(v: &Y) -> R<Trigger> {
             mfr: opt_u16(c, "mfr")?,
             global: false,
         }
+    } else if let Some(a) = get(v, "attr") {
+        TriggerSource::Attr {
+            ep: opt_int(a, "ep")?.map(|e| e as u8),
+            cluster: opt_u16(a, "cluster")?.ok_or("attr.cluster")?,
+            attr: opt_u16(a, "attr")?.ok_or("attr.attr")?,
+            mfr: opt_u16(a, "mfr")?,
+            timing: crate::model::AttrTiming::Now,
+        }
     } else if let Some(g) = get(v, "gp_cmd") {
         TriggerSource::GpCmd(int(g)? as u8)
     } else if let Some(Y::Sequence(t)) = get(v, "tuya") {

@@ -317,6 +317,7 @@
           "codec.utf16be_hex",
           "codec.bitmap_flags",
           "match.date_code",
+          "trigger.attr",
           "template.hue_light",
           "template.lumi",
           "template.tuya",
@@ -1274,6 +1275,27 @@
           },
           "required": ["cluster", "id"]
         },
+        "attr": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cluster": {
+              "$ref": "#/$defs/u16"
+            },
+            "attr": {
+              "$ref": "#/$defs/u16"
+            },
+            "mfr": {
+              "$ref": "#/$defs/u16"
+            },
+            "ep": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 254
+            }
+          },
+          "required": ["cluster", "attr"]
+        },
         "gp_cmd": {
           "$ref": "#/$defs/u8"
         },
@@ -1313,6 +1335,9 @@
       "oneOf": [
         {
           "required": ["cmd"]
+        },
+        {
+          "required": ["attr"]
         },
         {
           "required": ["gp_cmd"]

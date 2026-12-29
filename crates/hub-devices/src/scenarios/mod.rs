@@ -33,6 +33,7 @@ mod plain;
 mod props;
 mod remotes;
 mod remove;
+mod reported;
 mod reporting;
 mod schema;
 mod sizes;

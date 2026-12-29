@@ -551,8 +551,7 @@ pub enum TriggerSource {
         /// DP.
         dp: u8,
     },
-    /// An attribute in a Report Attributes frame (vendor templates, not in
-    /// definitions): `x` is its value.
+    /// An attribute in a Report Attributes frame: `x` is its value.
     Attr {
         /// Endpoint filter.
         ep: Option<u8>,
@@ -560,7 +559,9 @@ pub enum TriggerSource {
         cluster: u16,
         /// Attribute.
         attr: u16,
-        /// What the event starts.
+        /// Manufacturer code the frame must carry.
+        mfr: Option<u16>,
+        /// What the event starts (definitions: [`AttrTiming::Now`]).
         timing: AttrTiming,
     },
 }

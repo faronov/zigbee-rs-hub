@@ -355,7 +355,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.maybe_reresolve(id, now);
                 }
                 self.dispatch_attrs(id, ep, ind.cluster, mfr, &recs, true, now);
-                // Template triggers on reports (17.4).
+                // Triggers on reports (6.7, 17.4).
                 self.dispatch_command(id, ep, ind.cluster, &frame, &recs, now);
                 if ind.cluster == cl::ON_OFF {
                     self.client_on_off(id, ep, h.tsn, &recs, now);
@@ -461,15 +461,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                             if let Some(d) = self.devices.get_mut(id) {
                                 d.attr_set(ep, cl::IAS_ZONE, 0x0002, None, Some(tv.value.clone()));
                             }
-                            self.dispatch_attrs(
-                                id,
-                                ep,
-                                cl::IAS_ZONE,
-                                None,
-                                &[(0x0002, tv)],
-                                true,
-                                now,
-                            );
+                            let recs = [(0x0002, tv)];
+                            self.dispatch_attrs(id, ep, cl::IAS_ZONE, None, &recs, true, now);
+                            self.dispatch_command(id, ep, cl::IAS_ZONE, &frame, &recs, now);
                         }
                         true
                     }
