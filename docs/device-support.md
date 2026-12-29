@@ -1525,11 +1525,13 @@ Event entity (`philips-rwl022-dimmer.yaml`):
 
   `x` in `when`, `event` and `attrs` is the reported value; there is no
   `payload`. Every report fires, also one with the value of the report
-  before. The answer to a read and a value restored at a start fire
-  nothing. `mfr` and `ep` filter as in `cmd`. One frame fires at most one
-  event of an entity: the first trigger that matches. The hub binds nothing
-  for such a trigger; a device that reports only to a binding needs a `bind`
-  in `configure` (6.8). Hubs without the feature skip the definition.
+  before. A Zone Status Change Notification counts as a report of ZoneStatus
+  (0x0500/0x0002): some buttons are IAS zones (SONOFF SNZB-01-KF). The
+  answer to a read and a value restored at a start fire nothing. `mfr` and
+  `ep` filter as in `cmd`. One frame fires at most one event of an entity:
+  the first trigger that matches. The hub binds nothing for such a trigger;
+  a device that reports only to a binding needs a `bind` in `configure`
+  (6.8). Hubs without the feature skip the definition.
 - `event` must evaluate to one of `event_types`; anything else is dropped and
   counted. `when` (bool) filters before.
 - Built-in de-duplication: same source, ZCL sequence number and command

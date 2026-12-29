@@ -441,7 +441,8 @@ impl<T: ZigbeeTransport> Hub<T> {
 
     /// The triggers of a command, or the attribute triggers of a Report
     /// Attributes frame (its records `recs`, [`TriggerSource::Attr`]) with
-    /// their timers.
+    /// their timers. A Zone Status Change Notification, which the caller
+    /// has checked for repeats, is a report of ZoneStatus.
     pub(crate) fn dispatch_command(
         &mut self,
         id: &str,
@@ -452,7 +453,9 @@ impl<T: ZigbeeTransport> Hub<T> {
         now: Millis,
     ) {
         let h = frame.header;
-        let report = h.frame_type == FrameType::Global && h.cmd == global::REPORT_ATTRIBUTES;
+        let zone = h.frame_type == FrameType::Cluster && !recs.is_empty();
+        let report =
+            zone || h.frame_type == FrameType::Global && h.cmd == global::REPORT_ATTRIBUTES;
         let listens = |s: &TriggerSource| {
             matches!(*s, TriggerSource::Attr { cluster: c, ep: e, mfr: m, .. }
                 if c == cluster && e.is_none_or(|e| e == ep) && (m.is_none() || m == h.mfr))
@@ -466,7 +469,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         {
             return;
         }
-        if self.duplicate(id, ep, cluster, &h, 0, now) {
+        if !zone && self.duplicate(id, ep, cluster, &h, 0, now) {
             return;
         }
         let d = self.devices.get_mut(id).unwrap();

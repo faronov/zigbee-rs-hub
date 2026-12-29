@@ -772,7 +772,7 @@ fn a_later_shard_can_still_improve_a_fetched_definition() {
 #[test]
 fn a_definition_needing_an_unknown_feature_is_refused() {
     let mut def = zdef::decode(&ts011f_fixture("ts011f_plug_1", without_templates)).unwrap();
-    assert!(zdef::Feature::from_code(13).is_none(), "pick a code this build does not know");
+    assert!(zdef::Feature::from_code(99).is_none(), "pick a code this build does not know");
     def.requires.push(99);
     def.requires.sort();
     let files = release_of(vec![Item::new("future", def.encode().unwrap()).unwrap()], 1);

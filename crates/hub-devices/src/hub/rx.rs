@@ -461,15 +461,9 @@ impl<T: ZigbeeTransport> Hub<T> {
                             if let Some(d) = self.devices.get_mut(id) {
                                 d.attr_set(ep, cl::IAS_ZONE, 0x0002, None, Some(tv.value.clone()));
                             }
-                            self.dispatch_attrs(
-                                id,
-                                ep,
-                                cl::IAS_ZONE,
-                                None,
-                                &[(0x0002, tv)],
-                                true,
-                                now,
-                            );
+                            let recs = [(0x0002, tv)];
+                            self.dispatch_attrs(id, ep, cl::IAS_ZONE, None, &recs, true, now);
+                            self.dispatch_command(id, ep, cl::IAS_ZONE, &frame, &recs, now);
                         }
                         true
                     }

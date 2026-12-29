@@ -1471,11 +1471,11 @@ struct AttrRef {
 
 // ------------------------------------------------------------------ encoder
 
-/// Map under construction: entries are sorted by key on finish.
 /// ZCL foundation command Report Attributes, the `cmd` beside
 /// [`crate::keys::KEY_REPORTED`].
 const REPORT_ATTRIBUTES: u8 = 0x0A;
 
+/// Map under construction: entries are sorted by key on finish.
 struct M {
     e: Vec<(u64, Writer)>,
 }

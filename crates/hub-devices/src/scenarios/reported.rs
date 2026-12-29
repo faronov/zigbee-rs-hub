@@ -185,3 +185,25 @@ fn an_updated_hub_looks_for_the_definition_again() {
     assert_eq!((d.cold.refused.len(), d.refused_version), (0, 0));
     assert!(d.cold.refused_recheck);
 }
+
+/// A button that is an IAS zone (SONOFF SNZB-01-KF): its Zone Status Change
+/// Notifications are reports of ZoneStatus.
+#[test]
+fn zone_status_notifications_are_reports() {
+    let src = "zdef: 1\nid: t/zone\nrevision: 1\nvendor: V\nmodel: SNZB-01M\n\
+        match: [{model: SNZB-01M}]\nentities:\n  - key: action\n    platform: event\n    \
+        event_types: [single, double]\n    triggers:\n      \
+        - {attr: {cluster: 0x0500, attr: 0x0002}, event: 'lookup(x, {1: \"single\", 2: \"double\"})'}\n";
+    let mut b = Button::new(catalog(src));
+    let mut notify = |status: u8, at| {
+        b.tsn += 1;
+        let body = [0x00, status, 0, 0, 0xFF, 0, 0];
+        let first = b.raw(1, 0x0500, &[0x09], &body, at);
+        assert_eq!(b.raw(1, 0x0500, &[0x09], &body, at + 100), NONE);
+        first
+    };
+    assert_eq!(notify(1, 0), ["single"]);
+    assert_eq!(notify(1, 1_000), ["single"]);
+    assert_eq!(notify(2, 2_000), ["double"]);
+    assert_eq!(notify(4, 3_000), NONE);
+}
