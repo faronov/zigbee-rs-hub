@@ -1,0 +1,3 @@
+### Fixes
+
+- **"configure partial" no longer stays for ever after a reporting setting the device never confirmed** ([#491](https://github.com/faronov/zigbee-rs-hub/issues/491)). Some devices ignore reporting settings. When you set such a setting back to Default, the hub kept telling the device to go back to its own reporting, up to once an hour, with no end and no way to stop it. Now Default drops a setting that was never confirmed and sends nothing. If a return to the device's own reporting is already waiting, the hub gives it up after an hour in which the device is heard but does not answer, or at once when you set Default again. A device that is switched off still gets it when it is back ([docs/device-support.md](docs/device-support.md#52-reporting-defaults)).

@@ -1329,3 +1329,193 @@ fn rows_give_the_change_scale_and_unit_of_linear_analog_values() {
     assert!(level.get("scale").is_none() && level.get("unit").is_none());
     assert_eq!(level["report"], json!([1, 900, 1]));
 }
+
+const MIN: u64 = 60_000;
+
+/// [`with_definition`] of a device whose temperature nothing configures:
+/// its uid, and the hash without an override.
+fn unanswering() -> (Hub<MockTransport>, Sim, String, Option<String>) {
+    let (hub, sim) = with_definition(TEMP_NO_REPORT, def_device(&[0x0000, 0x0402]));
+    let h0 = hash(&hub, DEF);
+    (hub, sim, format!("{}:1:temperature", id(DEF)), h0)
+}
+
+/// Runs the hub from `from` to `to`, the device reporting every minute
+/// when `heard`.
+fn run_on(hub: &mut Hub<MockTransport>, sim: &mut Sim, from: u64, to: u64, heard: bool) {
+    let mut t = from;
+    while t < to {
+        t += 5_000;
+        if heard && (t - from).is_multiple_of(MIN) {
+            let v = TypedValue::int(ZclType::I16, 2200);
+            let r = sim.dev(DEF).report(1, 0x0402, None, &[(0, v)]);
+            hub.on_aps_indication(r, t);
+        }
+        hub.tick(t);
+        sim.run(hub, t);
+    }
+}
+
+fn overrides(hub: &Hub<MockTransport>) -> Vec<crate::reporting::ReportSetting> {
+    let d = hub.device(&id(DEF)).unwrap();
+    d.cold.report_overrides.iter().map(|(_, s)| *s).collect()
+}
+
+fn partial(hub: &Hub<MockTransport>) -> bool {
+    let d = hub.device(&id(DEF)).unwrap();
+    d.cold.warnings.iter().any(|w| w == "configure_failed")
+}
+
+fn updated(hub: &mut Hub<MockTransport>) -> bool {
+    let me = id(DEF);
+    hub.drain_events()
+        .iter()
+        .any(|e| matches!(e, HubEvent::DeviceUpdated(d) if *d == me))
+}
+
+/// #491: the device ignores Configure Reporting.
+#[test]
+fn default_drops_a_setting_the_device_never_confirmed() {
+    let (mut hub, mut sim, uid, h0) = unanswering();
+    sim.dev(DEF).silent_configure = true;
+    hub.set_entity_report(&uid, None, &json!([180, 900, 100]), T0)
+        .unwrap();
+    sim.run(&mut hub, T0);
+    run_on(&mut hub, &mut sim, T0, T0 + MIN, true);
+    assert!(partial(&hub));
+    sim.log.clear();
+    hub.drain_events();
+    let t = T0 + MIN;
+    hub.set_entity_report(&uid, None, &json!("default"), t)
+        .unwrap();
+    assert_eq!((overrides(&hub), partial(&hub)), (vec![], false));
+    assert!(updated(&mut hub));
+    assert_eq!(hash(&hub, DEF), h0);
+    // Nothing is sent, now or later, and nothing of it is stored.
+    run_on(&mut hub, &mut sim, t, t + 130 * MIN, true);
+    assert!(configure_frames(&sim).is_empty());
+    let s = hub.snapshot_device(&id(DEF)).unwrap();
+    assert!(s.reporting.is_empty() && s.warnings.is_empty());
+    assert!(!s.configure_done.values().any(|ok| !*ok));
+}
+
+/// A setting that failed after one the device took: it still has that one.
+#[test]
+fn default_reverts_an_earlier_confirmed_setting() {
+    let (mut hub, mut sim, uid, _) = unanswering();
+    hub.set_entity_report(&uid, None, &json!("off"), T0)
+        .unwrap();
+    sim.run(&mut hub, T0);
+    sim.dev(DEF).silent_configure = true;
+    hub.set_entity_report(&uid, None, &json!([180, 900, 100]), T0)
+        .unwrap();
+    sim.run(&mut hub, T0);
+    run_on(&mut hub, &mut sim, T0, T0 + MIN, true);
+    assert!(partial(&hub));
+    sim.dev(DEF).silent_configure = false;
+    hub.set_entity_report(&uid, None, &J::Null, T0 + MIN)
+        .unwrap();
+    sim.run(&mut hub, T0 + MIN);
+    assert_eq!(device_config(&mut sim, 0x0402, 0), Some((0xFFFF, 0)));
+    assert!(!partial(&hub));
+}
+
+/// A hub restarted with a failed revert in its store (as earlier versions
+/// left it), and when.
+fn failed_revert() -> (Hub<MockTransport>, Sim, String, u64) {
+    let (mut hub, mut sim, uid, _) = unanswering();
+    hub.set_entity_report(&uid, None, &json!("off"), T0)
+        .unwrap();
+    sim.run(&mut hub, T0);
+    sim.dev(DEF).silent_configure = true;
+    hub.set_entity_report(&uid, None, &J::Null, T0).unwrap();
+    sim.run(&mut hub, T0);
+    run_on(&mut hub, &mut sim, T0, T0 + MIN, true);
+    assert!(partial(&hub));
+    let snap = hub.snapshot_device(&id(DEF)).unwrap();
+    let (mut hub, _) = with_definition(TEMP_NO_REPORT, def_device(&[0x0000, 0x0402]));
+    hub.forget_device(&id(DEF));
+    hub.restore_device(snap, None, T0 + MIN).unwrap();
+    assert_eq!(overrides(&hub), [crate::reporting::ReportSetting::Revert]);
+    hub.transport.take();
+    sim.log.clear();
+    (hub, sim, uid, T0 + MIN)
+}
+
+#[test]
+fn an_unanswered_revert_is_given_up_after_an_hour() {
+    let (mut hub, mut sim, _, t) = failed_revert();
+    run_on(&mut hub, &mut sim, t, t + 60 * MIN, true);
+    assert!(partial(&hub), "still tried");
+    hub.drain_events();
+    run_on(&mut hub, &mut sim, t + 60 * MIN, t + 70 * MIN, true);
+    assert_eq!((overrides(&hub), partial(&hub)), (vec![], false));
+    assert!(updated(&mut hub));
+    let sent = configure_frames(&sim).len();
+    run_on(&mut hub, &mut sim, t + 70 * MIN, t + 200 * MIN, true);
+    assert_eq!(configure_frames(&sim).len(), sent);
+    let s = hub.snapshot_device(&id(DEF)).unwrap();
+    assert!(s.reporting.is_empty() && s.warnings.is_empty());
+}
+
+#[test]
+fn default_again_gives_up_a_failed_revert() {
+    let (mut hub, mut sim, uid, t) = failed_revert();
+    hub.set_entity_report(&uid, None, &json!("default"), t)
+        .unwrap();
+    assert_eq!((overrides(&hub), partial(&hub)), (vec![], false));
+    run_on(&mut hub, &mut sim, t, t + 10 * MIN, true);
+    assert!(configure_frames(&sim).is_empty());
+}
+
+/// Off for hours, the device gets the revert when it is back.
+#[test]
+fn a_silent_device_keeps_its_revert() {
+    let (mut hub, mut sim, _, t) = failed_revert();
+    run_on(&mut hub, &mut sim, t, t + 2 * MIN, true);
+    sim.dev(DEF).responsive = false;
+    run_on(&mut hub, &mut sim, t + 2 * MIN, t + 400 * MIN, false);
+    assert_eq!(overrides(&hub), [crate::reporting::ReportSetting::Revert]);
+    sim.dev(DEF).responsive = true;
+    sim.dev(DEF).silent_configure = false;
+    run_on(&mut hub, &mut sim, t + 400 * MIN, t + 470 * MIN, true);
+    assert_eq!(device_config(&mut sim, 0x0402, 0), Some((0xFFFF, 0)));
+    assert!(!partial(&hub));
+}
+
+/// The same for a sleepy device, whose frames wait for its wakes.
+#[test]
+fn a_sleepy_device_that_ignores_reporting_is_not_asked_for_ever() {
+    let dev = SimDevice::new(DEF, 0x6001, LogicalType::EndDevice, false, 0x1234)
+        .endpoint(1, 0x0104, 0x0302, &[0x0000, 0x0402], &[])
+        .attr(1, 0x0402, 0x0000, TypedValue::int(ZclType::I16, 2137));
+    let (mut hub, mut sim) = with_definition(TEMP_NO_REPORT, dev);
+    assert!(hub.device(&id(DEF)).unwrap().sleepy());
+    let uid = format!("{}:1:temperature", id(DEF));
+    sim.dev(DEF).silent_configure = true;
+    hub.set_entity_report(&uid, None, &json!([180, 900, 100]), T0)
+        .unwrap();
+    run_on(&mut hub, &mut sim, T0, T0 + 5 * MIN, true);
+    assert!(partial(&hub));
+    // Its retry may be on the way: once that has failed too.
+    let in_flight = |hub: &Hub<MockTransport>| hub.device(&id(DEF)).unwrap().configure.in_flight;
+    let mut t = T0 + 5 * MIN;
+    while in_flight(&hub) {
+        run_on(&mut hub, &mut sim, t, t + MIN, true);
+        t += MIN;
+    }
+    hub.set_entity_report(&uid, None, &J::Null, t).unwrap();
+    assert_eq!((overrides(&hub), partial(&hub)), (vec![], false));
+
+    sim.dev(DEF).silent_configure = false;
+    hub.set_entity_report(&uid, None, &json!("off"), t).unwrap();
+    run_on(&mut hub, &mut sim, t, t + 5 * MIN, true);
+    assert_eq!(device_config(&mut sim, 0x0402, 0), Some((0, 0xFFFF)));
+    sim.dev(DEF).silent_configure = true;
+    t += 5 * MIN;
+    hub.set_entity_report(&uid, None, &J::Null, t).unwrap();
+    run_on(&mut hub, &mut sim, t, t + 50 * MIN, true);
+    assert_eq!(overrides(&hub), [crate::reporting::ReportSetting::Revert]);
+    run_on(&mut hub, &mut sim, t + 50 * MIN, t + 200 * MIN, true);
+    assert_eq!((overrides(&hub), partial(&hub)), (vec![], false));
+}

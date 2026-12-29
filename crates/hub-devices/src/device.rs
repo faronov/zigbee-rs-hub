@@ -1124,6 +1124,9 @@ pub struct ConfigureState {
     /// enrollment success or configure start: further retries wait for
     /// their backoff.
     pub ias_retried: bool,
+    /// Since when the device, heard meanwhile, leaves the return to its own
+    /// reporting default unanswered.
+    pub revert_since: Stamp,
     /// Configure ops whose requests were parked for a sleepy zone's wake
     /// and taken back when its enrollment went again, with the times they
     /// were sent: queued again right after the enrollment ops (in this
@@ -1145,6 +1148,7 @@ impl ColdData for ConfigureState {
             && self.stale.is_empty()
             && !self.held
             && !self.ias_retried
+            && self.revert_since.is_none()
             && self.deferred.is_empty()
             && self.started.is_none()
     }
