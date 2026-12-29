@@ -22,6 +22,11 @@ use crate::zcl::{FrameType, PROFILE_GP, TypedValue, ZclFrame, ZclType, ZclValue,
 use crate::zdo::{self, BindDst};
 use zdef::num::OptF64;
 
+/// How long a return to a device's own reporting default is tried again
+/// while the device is heard but does not answer it (its 7th failure, with
+/// the backoff of 60 s doubled each time).
+const REVERT_GIVE_UP_MS: Millis = 3_600_000;
+
 fn mfr_s(m: Option<u16>) -> String {
     m.map_or("-".into(), |m| format!("{m:04x}"))
 }
@@ -69,6 +74,20 @@ fn other_cie(d: &Device, coordinator: u64) -> bool {
             && key
                 .split_once(":0500:-:0010=")
                 .is_some_and(|(_, c)| u64::from_str_radix(c, 16).ok() != Some(coordinator))
+    })
+}
+
+/// Whether configure op `key`
+/// (`report:<ep>:<cluster>:<mfr>:<attr>/<type>/<min>/<max>/…[,<attr>/…]`)
+/// configures the reporting of attribute `a`; `revert`: with the return to
+/// the device's own default (minimum 0xFFFF, maximum 0).
+pub(crate) fn reports(key: &str, a: crate::reporting::AttrKey, revert: bool) -> bool {
+    let (ep, cluster, attr, mfr) = a;
+    let op = format!("report:{ep}:{cluster:04x}:{}:", mfr_s(mfr));
+    let attr = format!("{attr:04x}/");
+    key.strip_prefix(&op).is_some_and(|r| {
+        r.split(',')
+            .any(|r| r.starts_with(&attr) && (!revert || r.contains("/65535/0/")))
     })
 }
 
@@ -1070,10 +1089,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         // (and `configure_failed` with the last of them), queued ones are
         // dropped, one parked for a sleepy device is not sent, and the
         // result of one sent already is ignored.
-        if d.k()
-            .configure_done
-            .iter()
-            .any(|(k, ok)| !*ok && !in_plan(k))
+        if reports_changed
+            || d.k()
+                .configure_done
+                .iter()
+                .any(|(k, ok)| !*ok && !in_plan(k))
         {
             d.k_mut().configure_done.retain(|k, ok| *ok || in_plan(k));
             if d.k().configure_done.values().all(|ok| *ok)
@@ -1378,7 +1398,11 @@ impl<T: ZigbeeTransport> Hub<T> {
         status: String,
         now: Millis,
     ) {
+        let unanswered = status == "timeout";
         self.configure_result(id, key, ok, status, now);
+        if self.revert_result(id, key, unanswered, now) {
+            return;
+        }
         // A zone not enrolled soon leaves: its enrollment goes again first,
         // at once the first time (a refusal fails it again at once: then
         // when its retry is due).
@@ -1397,6 +1421,47 @@ impl<T: ZigbeeTransport> Hub<T> {
         } else {
             self.pump_configure(id, now);
         }
+    }
+
+    /// A result of op `key`: a return to the device's own reporting default
+    /// that the device, heard meanwhile, leaves unanswered for
+    /// [`REVERT_GIVE_UP_MS`] is given up (it would be sent for ever): `true`
+    /// then, with the configure rebuilt without it. A device that is off or
+    /// out of reach still gets it when it is back.
+    fn revert_result(&mut self, id: &str, key: &str, unanswered: bool, now: Millis) -> bool {
+        let Some(d) = self.devices.get_mut(id) else {
+            return false;
+        };
+        let reverts: Vec<_> = d
+            .cold
+            .report_overrides
+            .iter()
+            .filter(|(a, s)| **s == ReportSetting::Revert && reports(key, **a, true))
+            .map(|(a, _)| *a)
+            .collect();
+        if reverts.is_empty() {
+            return false;
+        }
+        let heard = d
+            .last_seen
+            .get()
+            .is_some_and(|t| now < t + REVERT_GIVE_UP_MS);
+        if !unanswered || !heard {
+            d.configure.revert_since = Stamp::NONE;
+            return false;
+        }
+        let since = d.configure.revert_since.get().unwrap_or(now);
+        d.configure.revert_since = Stamp::at(since);
+        if now < since + REVERT_GIVE_UP_MS {
+            return false;
+        }
+        for a in &reverts {
+            d.cold.report_overrides.remove(a);
+        }
+        log::warn!("{id}: no answer to the return to its own reporting ({key}): given up");
+        self.reporting_changed(id, now);
+        self.updated(id);
+        true
     }
 
     /// Records an op result ([`Self::configure_done`] without the next op:

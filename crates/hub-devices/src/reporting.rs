@@ -805,9 +805,10 @@ impl<T: ZigbeeTransport> Hub<T> {
         Ok(self.report_defaults.record())
     }
 
-    fn reporting_changed(&mut self, id: &str, now: Millis) {
+    pub(crate) fn reporting_changed(&mut self, id: &str, now: Millis) {
         if let Some(d) = self.devices.get_mut(id) {
             d.configure.reports_changed = true;
+            d.configure.revert_since = crate::device::Stamp::NONE;
         }
         self.redo_configure(id, now);
     }
@@ -816,7 +817,9 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// override of the attribute one value of an entity is bound to (all
     /// entities bound to that attribute share it). Clearing it when
     /// nothing else configures the attribute leaves a revert to the
-    /// device's own default ([`ReportSetting::Revert`]).
+    /// device's own default ([`ReportSetting::Revert`]), unless the device
+    /// never took the override: then there is nothing to revert. Clearing
+    /// it again gives up a revert that failed.
     pub fn set_entity_report(
         &mut self,
         uid: &str,
@@ -860,16 +863,35 @@ impl<T: ZigbeeTransport> Hub<T> {
             s.check(&types, max_cap(d)).map_err(bad)?;
         }
         let cur = d.cold.report_overrides.get(&key).copied();
+        let ours = |k: &str| crate::configure::reports(k, key, false);
+        let failed = d.k().configure_done.iter().any(|(k, ok)| !*ok && ours(k));
+        // Confirmed before (an earlier setting too, this run), or a retry
+        // that may be answered yet.
+        let taken = || {
+            d.diag
+                .configure
+                .iter()
+                .any(|(k, st)| **st == *"SUCCESS" && ours(k))
+                || self.pending.values().any(|p| {
+                    p.device == did && matches!(&p.purpose, Purpose::Configure(k) if ours(k))
+                })
+        };
         let next = match (setting, cur) {
             (Some(s), _) => Some(s),
-            (None, Some(c)) if c.is_override() && !inherited_record(d, key) => {
+            (None, Some(ReportSetting::Revert)) if !failed => cur,
+            (None, Some(c))
+                if c.is_override() && !inherited_record(d, key) && (!failed || taken()) =>
+            {
                 Some(ReportSetting::Revert)
             }
-            (None, Some(ReportSetting::Revert)) => cur,
             (None, _) => None,
         };
         if next == cur {
             return Ok(());
+        }
+        if next.is_none() && failed {
+            // Its `configure_failed` may go.
+            self.updated(&did);
         }
         let d = self.devices.get_mut(&did).unwrap();
         match next {

@@ -940,6 +940,21 @@ with `report: off`), the hub sends the ZCL "revert to default" record
 device silenced by `off` goes back to its own default configuration. It
 stays part of the configure (a reconfigure sends it again) until a new
 override replaces it or a definition starts configuring the attribute.
+A device that ignores Configure Reporting never answers this record
+either, so it is not tried for ever:
+
+- An override that failed, with no setting of the attribute confirmed
+  before it (as far as the hub knows since its start), leaves nothing to
+  revert: the hub drops it and sends nothing.
+- `"default"` again, once the record itself failed, drops it.
+- The hub gives it up by itself when the device leaves it unanswered for
+  an hour although it is heard (the 7th failure when nothing else fails;
+  one line in the log). A device that is off or out of reach still gets it
+  when it is back. If the device had taken the override, it may keep it.
+
+What was dropped is gone from the device's record, and `configure_failed`
+(5.3) with it when nothing else failed; `devices/diagnostics` `configure`
+keeps the results until a restart.
 Devices older than ZCL r7 may take the record literally (no periodic
 reports, changes at most every 18 h); give them an explicit setting.
 
@@ -3595,7 +3610,7 @@ card ("Network log").
 | `entities/states` | `uids` (optional) | states (4.5) |
 | `entities/command` | `uid`, `command` (HA service name), `params` | `{"status": "ok"}` after the device confirmed (write/command response, Tuya dataResponse), `"queued"` for sleepy devices |
 | `entities/refresh` | `uid` | reads the bound attribute(s) now (mains devices) |
-| `entities/update` | `uid`, `name`, `enabled`, `value` for `hub` bindings, `report` (5.2: `[min, max, change]`, `"off"`, `"default"` or null) with `part` (the part of a composite entity; `""` or absent for the entity's own value) | entity record. `report` is checked first (an invalid one changes nothing) and sets the override of the attribute the value is bound to, shared by every entity bound to it; `entities/reporting` shows it |
+| `entities/update` | `uid`, `name`, `enabled`, `value` for `hub` bindings, `report` (5.2: `[min, max, change]`, `"off"`, `"default"` or null; `"default"` after a setting the device never confirmed drops it and sends nothing, and again after a failed return to the device's default gives that up) with `part` (the part of a composite entity; `""` or absent for the entity's own value) | entity record. `report` is checked first (an invalid one changes nothing) and sets the override of the attribute the value is bound to, shared by every entity bound to it; `entities/reporting` shows it |
 | `entities/delete` | `uid` | only orphaned entities (3.4) |
 | `entities/reporting` | `uid` (one entity) or `device` (all its entities), `read` (bool, default false) | `{status, records}`; one record per ZCL-bound value: `uid`, `part` (null: the own value), `endpoint`, `cluster`, `attribute`, `type` (ZCL type code), `manufacturer` (when set), `report` (the record the configure sends for the attribute — the last one, after overrides, definition ops and the battery cap: `[min, max, change]`, `"off"`, or null for none or a revert to the device's default; `change`, here, in `default`, `applied` and in `entities/update`, is in raw attribute units), `scale` and `unit` (analog types whose value decodes linearly — no codec, map, on/off values or `from` expression: `scale` the entity units per raw unit of a change, `|mul / div|` of the value or of the generic multiplier/divisor scaling, absent when 1; `unit` the entity's unit, own value only; so a change shows as `change × scale` in `unit`, and one entered so is sent as `change / scale`, rounded to a whole raw unit unless the type is a float — the web page does that; additive in API 1.3: clients that ignore them keep raw units), `source` (`override`, `definition`, `default`: where that record comes from), `default` (with an override: what the attribute inherits without it), `shared` (the other entities bound to the same attribute, which share its setting), `class` (5.2), `applied` (the last readback: `{status, report, time}`, absent before one). `status`: `cached` without `read`; with `read`, `ok` once the device answered (the result waits for it; `timeout` / `not_delivered` errors as for commands) or, for a sleeping device, `queued` at once (the read goes out at its next contact, and its answer comes as the event `entity_reporting`). `unsupported` for GP devices |
 | `reporting/defaults/get` | — | `classes`: [{`key`, `attributes` ([[cluster, attribute]]), `builtin`, `report` (effective), `edited`}] |

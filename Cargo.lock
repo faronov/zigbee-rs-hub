@@ -1710,6 +1710,7 @@ dependencies = [
  "heapless",
  "hub-coord",
  "hub-vecmap",
+ "log",
  "miniz_oxide 0.8.9",
  "proptest",
  "serde",

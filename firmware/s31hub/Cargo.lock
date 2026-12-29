@@ -945,6 +945,7 @@ dependencies = [
  "base64",
  "hub-coord",
  "hub-vecmap",
+ "log",
  "miniz_oxide",
  "serde",
  "serde_json",
