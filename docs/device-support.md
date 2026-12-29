@@ -1426,7 +1426,7 @@ Bindings:
 | `gp` | `{report: {cluster, attr, type, mfr?}}` or `{cmd: 0xNN}` | GPD attribute reports (0xA0–0xA3) or a GPD command payload (13) | — (bidirectional GPD writes are later) |
 | `hub` | `{default: value}` | value stored by the hub (device option, e.g. a calibration only the hub applies) | stored by the hub; usable in expressions as `opt.<key>` |
 | `parts` | map part name → binding + transforms | per part | per part |
-| `triggers` (event) | list of `{cmd \| gp_cmd \| tuya, when?, event, attrs?}` | received frame → `when` → `event` expression → fire | — |
+| `triggers` (event) | list of `{cmd \| attr \| gp_cmd \| tuya, when?, event, attrs?}` | received frame → `when` → `event` expression → fire | — |
 | `press` (button) | `{cmd: {cluster, id, mfr?, ep?}, payload?: expr}` or `{write: {cluster, attr, type, value, mfr?}}` or `{tuya: [dp, type], value}` | — | sends it |
 
 ### 6.4 Value transforms and their order
@@ -1513,6 +1513,23 @@ Event entity (`philips-rwl022-dimmer.yaml`):
 - `cmd` matches cluster, command ID, manufacturer code (if given, the frame
   must carry it), endpoint (if given), and by default either direction.
 - `payload` is the ZCL payload after the ZCL header.
+- `attr: {cluster, attr, mfr?, ep?}` (feature `trigger.attr`) listens to an
+  attribute in Report Attributes frames instead of a command, for buttons
+  that report their presses (SONOFF SNZB-01M):
+
+  ```yaml
+  - attr: {ep: 1, cluster: 0xFC12, attr: 0x0000}
+    when: "x >= 1 && x <= 4"
+    event: 'lookup(x, {1: "single", 2: "double", 3: "long", 4: "triple"}) + "_button_1"'
+  ```
+
+  `x` in `when`, `event` and `attrs` is the reported value; there is no
+  `payload`. Every report fires, also one with the value of the report
+  before. The answer to a read and a value restored at a start fire
+  nothing. `mfr` and `ep` filter as in `cmd`. One frame fires at most one
+  event of an entity: the first trigger that matches. The hub binds nothing
+  for such a trigger; a device that reports only to a binding needs a `bind`
+  in `configure` (6.8). Hubs without the feature skip the definition.
 - `event` must evaluate to one of `event_types`; anything else is dropped and
   counted. `when` (bool) filters before.
 - Built-in de-duplication: same source, ZCL sequence number and command
@@ -1687,8 +1704,8 @@ reuse a context variable name (7.3).
 
 | Name | Type | Available in |
 |---|---|---|
-| `x` | the binding's decoded value (`int`, `float`, `bool`, `str`, `bytes`) | `from`, `to` (the value being written) |
-| `payload` | `bytes` | event `when`/`event`/`attrs`, `gp {cmd}` bindings, `raw` DPs, `press.payload` |
+| `x` | the binding's decoded value (`int`, `float`, `bool`, `str`, `bytes`) | `from`, `to` (the value being written); `when`/`event`/`attrs` of an `attr` trigger (the reported value) |
+| `payload` | `bytes` | event `when`/`event`/`attrs` (not of an `attr` trigger), `gp {cmd}` bindings, `raw` DPs, `press.payload` |
 | `state.<key>` | the current state of another entity of the same device; in `from`, `state.<own key>` is the entity's value before this report (`null` if none) | everything except `present_if`; read-only; cycles between different entities are forbidden (zdefc does not check this) |
 | `opt.<key>` | value of a `hub` binding entity | everything except `present_if` |
 | `last` | `str`/`null`: the entity's previous event type | event `when`/`event` |
@@ -1915,7 +1932,10 @@ definition priority), `65 x-white-label` (`true`: the clause only lists
 white-label manufacturer names and scores as if it had none, 3.3) and
 `66 x-fingerprint` (`true`: a zhc fingerprint of a model ID alone, compared
 case-sensitively, 6.2), event trigger `64 x-mute` (6.7; in CBOR an array of
-the time and the events' constant-pool indices). A
+the time and the events' constant-pool indices) and `65`, an `attr` trigger
+(6.7: a map of the attribute and the trigger's expressions; outside it the
+trigger is a `cmd` 0x0A of the cluster whose `event` is `null`, so that hubs
+before it read a valid definition with a feature they lack). A
 white-label entry's `model_id`, `sw_build`, `logical_type`, `hw_version`
 and `endpoints` are keys 64–68 of its map (`endpoints` in a clause's form),
 in the extension range, so hubs before them skip them (they select the
@@ -2008,6 +2028,7 @@ without that device class or unit) and is reported in diagnostics.
   `9 codec.ascii`, `10 codec.utf16be_hex`, `11 codec.bitmap_flags`,
   `12 match.date_code` (a match clause with `date_code`: hubs before it skip
   the definition instead of matching it without the date),
+  `13 trigger.attr` (event triggers on a reported attribute, 6.7),
   `20 template.hue_light`, `21 template.lumi`, `22 template.tuya`,
   `23 template.tuya_metering_zero_debounce` (implemented by the hub after
   0.3.0; `21` and `22` after 0.4, each with the helpers 17.4 lists) (vendor
@@ -5196,9 +5217,9 @@ count.
   (QBKG03/04/11/21/22LM).
 
 Event triggers of these templates may listen to an attribute of Report
-Attributes frames (not in v1 definitions): they are matched with the
-command triggers, so such an event fires once per frame (a repeated TSN
-within 2 s is dropped), and a timed one (the WXKG01LM hold, the Opple
+Attributes frames, as `attr` triggers of definitions do (6.7): they are
+matched with the command triggers, so such an event fires once per frame (a
+repeated TSN within 2 s is dropped), and a timed one (the WXKG01LM hold, the Opple
 release) is kept with the entity and fires from the hub's tick, stamped
 with its due time, or before the device's next frame if that comes
 first (a WXKG01LM released 1.5 s after its press between two ticks gives

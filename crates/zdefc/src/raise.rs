@@ -469,6 +469,18 @@ impl R<'_> {
                 if let Some(c) = &t.cmd {
                     b.push(("cmd", self.cmd_ref(c)));
                 }
+                if let Some(a) = &t.attr {
+                    let mut f = Vec::new();
+                    if let Some(v) = a.ep {
+                        f.push(("ep", Node::int(v as i64)));
+                    }
+                    f.push(("cluster", Node::hex(a.cluster as i64, 4)));
+                    f.push(("attr", Node::hex(a.attr as i64, 4)));
+                    if let Some(v) = a.mfr {
+                        f.push(("mfr", Node::hex(v as i64, 4)));
+                    }
+                    b.push(("attr", flow(map(f))));
+                }
                 if let Some(c) = t.gp_cmd {
                     b.push(("gp_cmd", Node::hex(c as i64, 2)));
                 }

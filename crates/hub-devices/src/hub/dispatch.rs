@@ -439,7 +439,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         false
     }
 
-    /// The triggers of a command, or the template triggers of a Report
+    /// The triggers of a command, or the attribute triggers of a Report
     /// Attributes frame (its records `recs`, [`TriggerSource::Attr`]) with
     /// their timers.
     pub(crate) fn dispatch_command(
@@ -454,8 +454,8 @@ impl<T: ZigbeeTransport> Hub<T> {
         let h = frame.header;
         let report = h.frame_type == FrameType::Global && h.cmd == global::REPORT_ATTRIBUTES;
         let listens = |s: &TriggerSource| {
-            matches!(*s, TriggerSource::Attr { cluster: c, ep: e, .. }
-                if c == cluster && e.is_none_or(|e| e == ep))
+            matches!(*s, TriggerSource::Attr { cluster: c, ep: e, mfr: m, .. }
+                if c == cluster && e.is_none_or(|e| e == ep) && (m.is_none() || m == h.mfr))
         };
         if report
             && !self.devices.get(id).is_some_and(|d| {

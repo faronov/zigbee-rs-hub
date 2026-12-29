@@ -1,0 +1,29 @@
+zdef: 1
+id: sonoff/snzb-01m
+revision: 1
+vendor: SONOFF
+model: SNZB-01M
+match: [{model: SNZB-01M}]
+device: {power: battery, sleepy: true, ota: true}
+entities:
+  - key: action
+    platform: event
+    device_class: button
+    event_types:
+      [single_button_1, double_button_1, long_button_1, triple_button_1,
+       single_button_2, double_button_2, long_button_2, triple_button_2,
+       single_button_3, double_button_3, long_button_3, triple_button_3,
+       single_button_4, double_button_4, long_button_4, triple_button_4]
+    triggers:
+      - attr: {ep: 1, cluster: 0xFC12, attr: 0x0000}
+        when: "x >= 1 && x <= 4"
+        event: 'lookup(x, {1: "single", 2: "double", 3: "long", 4: "triple"}) + "_button_1"'
+      - attr: {ep: 2, cluster: 0xFC12, attr: 0x0000}
+        when: "x >= 1 && x <= 4"
+        event: 'lookup(x, {1: "single", 2: "double", 3: "long", 4: "triple"}) + "_button_2"'
+      - attr: {ep: 3, cluster: 0xFC12, attr: 0x0000}
+        when: "x >= 1 && x <= 4"
+        event: 'lookup(x, {1: "single", 2: "double", 3: "long", 4: "triple"}) + "_button_3"'
+      - attr: {ep: 4, cluster: 0xFC12, attr: 0x0000}
+        when: "x >= 1 && x <= 4"
+        event: 'lookup(x, {1: "single", 2: "double", 3: "long", 4: "triple"}) + "_button_4"'

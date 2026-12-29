@@ -160,3 +160,72 @@ fn x_mute_is_refused_when_it_cannot_work() {
         assert!(e.contains("x-mute"), "{source} {mute}: {e}");
     }
 }
+
+/// An event entity with one trigger of `source`.
+fn reported(source: &str, when: &str) -> String {
+    format!(
+        "zdef: 1\nid: t/x\nrevision: 1\nvendor: V\nmodel: M\nmatch: [{{model: M}}]\n\
+         entities:\n  - key: action\n    platform: event\n    event_types: [\"off\", \"on\"]\n    \
+         triggers:\n      - {{{source}, when: '{when}', event: 'x == 1 ? \"on\" : \"off\"', attrs: {{raw: x}}}}\n"
+    )
+}
+
+#[test]
+fn an_attr_trigger_round_trips() {
+    for source in [
+        "attr: {cluster: 0xFC12, attr: 0}",
+        "attr: {ep: 2, cluster: 0xFCC0, attr: 0x0118, mfr: 0x115F}",
+    ] {
+        let c = compile_str(
+            &reported(source, "x < 2"),
+            Format::Yaml,
+            &Options::default(),
+        )
+        .unwrap();
+        assert!(c.def.requires.contains(&13), "{:?}", c.def.requires);
+        assert_eq!(zdef::decode_canonical(&c.cbor).unwrap(), c.def);
+        let text = zdefc::decompile(&c.cbor, Format::Yaml).unwrap();
+        let again = compile_str(&text, Format::Yaml, &Options::default()).unwrap();
+        assert_eq!(again.cbor, c.cbor, "{text}");
+    }
+}
+
+#[test]
+fn an_attr_trigger_has_x_and_no_payload() {
+    let attr = "attr: {cluster: 0xFC12, attr: 0}";
+    for (source, when) in [
+        (attr, "payload[0] == 1"),
+        ("cmd: {cluster: 6, id: 1}", "true"),
+        ("attr: {cluster: 6}", "true"),
+        (
+            "cmd: {cluster: 6, id: 1}, attr: {cluster: 6, attr: 0}",
+            "true",
+        ),
+    ] {
+        let r = compile_str(&reported(source, when), Format::Yaml, &Options::default());
+        assert!(r.is_err(), "{source} {when}");
+    }
+}
+
+/// A hub without the trigger's extension key reads a valid definition that
+/// needs a feature: it names the definition and fetches it once updated.
+#[test]
+fn a_hub_before_attr_triggers_lacks_a_feature() {
+    let src = reported("attr: {cluster: 0xFC12, attr: 0}", "x < 2");
+    let mut cbor = compile_str(&src, Format::Yaml, &Options::default())
+        .unwrap()
+        .cbor;
+    let key = [0x18, zdef::keys::KEY_REPORTED as u8, 0xA4];
+    let at: Vec<usize> = (0..cbor.len())
+        .filter(|&i| cbor[i..].starts_with(&key))
+        .collect();
+    assert_eq!(at.len(), 1);
+    cbor[at[0] + 1] = 127; // a key this build does not know either
+    let every = zdef::HubFeatures(u128::MAX);
+    assert!(zdef::load(&cbor, &every).unwrap().requires.contains(&13));
+    let before = zdef::HubFeatures::v1().without(13);
+    assert_eq!(
+        zdef::load(&cbor, &before),
+        Err(zdef::LoadError::Requires(13))
+    );
+}

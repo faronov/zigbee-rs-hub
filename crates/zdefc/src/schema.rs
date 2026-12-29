@@ -461,6 +461,18 @@ pub fn schema() -> Node {
             "properties",
             o(vec![
                 ("cmd", cmd_ref),
+                (
+                    "attr",
+                    obj(
+                        vec![
+                            ("cluster", r("u16")),
+                            ("attr", r("u16")),
+                            ("mfr", r("u16")),
+                            ("ep", int_range(1, 254)),
+                        ],
+                        &["cluster", "attr"],
+                    ),
+                ),
                 ("gp_cmd", r("u8")),
                 ("tuya", r("tuya_dp")),
                 ("when", r("expr")),
@@ -483,6 +495,7 @@ pub fn schema() -> Node {
             "oneOf",
             arr(vec![
                 o(vec![("required", arr(vec![s("cmd")]))]),
+                o(vec![("required", arr(vec![s("attr")]))]),
                 o(vec![("required", arr(vec![s("gp_cmd")]))]),
                 o(vec![("required", arr(vec![s("tuya")]))]),
             ]),

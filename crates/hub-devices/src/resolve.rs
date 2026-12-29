@@ -26,6 +26,7 @@ pub const HUB_FEATURES: &[&str] = &[
     "codec.utf16be_hex",
     "codec.bitmap_flags",
     "match.date_code",
+    "trigger.attr",
     "template.tuya_metering_zero_debounce",
     "template.tuya",
     "template.lumi",

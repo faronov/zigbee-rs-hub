@@ -355,7 +355,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                     self.maybe_reresolve(id, now);
                 }
                 self.dispatch_attrs(id, ep, ind.cluster, mfr, &recs, true, now);
-                // Template triggers on reports (17.4).
+                // Triggers on reports (6.7, 17.4).
                 self.dispatch_command(id, ep, ind.cluster, &frame, &recs, now);
                 if ind.cluster == cl::ON_OFF {
                     self.client_on_off(id, ep, h.tsn, &recs, now);

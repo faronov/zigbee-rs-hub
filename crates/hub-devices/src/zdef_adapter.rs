@@ -348,6 +348,14 @@ fn entity(cx: &Cx, e: &z::Entity) -> Result<EntityDef, AdaptError> {
                 mfr: c.mfr,
                 global: false,
             }
+        } else if let Some(a) = t.attr {
+            TriggerSource::Attr {
+                ep: a.ep,
+                cluster: a.cluster,
+                attr: a.attr,
+                mfr: a.mfr,
+                timing: AttrTiming::Now,
+            }
         } else if let Some(g) = t.gp_cmd {
             TriggerSource::GpCmd(g)
         } else if let Some(dp) = t.tuya {
@@ -1128,17 +1136,17 @@ entities:
     fn unknown_feature_codes_are_required_features() {
         let c = zdefc::compile_str(TRV, zdefc::Format::Yaml, &zdefc::Options::default()).unwrap();
         let mut zd = c.def.clone();
-        zd.requires.push(13);
+        zd.requires.push(99);
         assert!(load_cbor(&zd.encode().unwrap(), LayerSource::Catalog).is_err());
         let d = adapt(zd, LayerSource::Catalog, None).unwrap();
         assert!(
-            d.requires.contains(&"feature 13".to_string()),
+            d.requires.contains(&"feature 99".to_string()),
             "{:?}",
             d.requires
         );
         assert_eq!(
             crate::resolve::missing_features(&d, crate::resolve::HUB_FEATURES),
-            ["feature 13"]
+            ["feature 99"]
         );
     }
 }

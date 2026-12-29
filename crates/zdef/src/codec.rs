@@ -1075,6 +1075,7 @@ impl D<'_, '_, '_> {
         let mut t = Trigger {
             attrs: Vec::new(),
             cmd: None,
+            attr: None,
             gp_cmd: None,
             tuya: None,
             when: None,
@@ -1105,6 +1106,33 @@ impl D<'_, '_, '_> {
                         events.push(self.const_str()?);
                     }
                     t.mute = Some(Mute { events, ms });
+                }
+                crate::keys::KEY_REPORTED => {
+                    let at = self.at();
+                    let Some(c) = t.cmd.take().filter(|c| c.id == REPORT_ATTRIBUTES) else {
+                        return err(at, DecodeErrorKind::Invalid("trigger.attr"));
+                    };
+                    has_event = false;
+                    let mut attr = None;
+                    let mut k = self.keys()?;
+                    while let Some(key) = self.key(&mut k, "trigger.attr")? {
+                        match key {
+                            1 => set(&mut attr, self.u16_()?),
+                            6 => put(&mut t.attrs, self.named_exprs()?),
+                            14 => set(&mut t.when, self.expr()?),
+                            15 => {
+                                t.event = self.expr()?;
+                                has_event = true;
+                            }
+                            _ => self.other(key, "trigger.attr")?,
+                        }
+                    }
+                    t.attr = Some(ReportedAttr {
+                        cluster: c.cluster,
+                        attr: req(attr, "trigger.attr", at)?,
+                        mfr: c.mfr,
+                        ep: c.ep,
+                    });
                 }
                 147 => set(&mut t.tuya, self.tuya_dp()?),
                 _ => self.other(key, "trigger")?,
@@ -1444,6 +1472,10 @@ struct AttrRef {
 // ------------------------------------------------------------------ encoder
 
 /// Map under construction: entries are sorted by key on finish.
+/// ZCL foundation command Report Attributes, the `cmd` beside
+/// [`crate::keys::KEY_REPORTED`].
+const REPORT_ATTRIBUTES: u8 = 0x0A;
+
 struct M {
     e: Vec<(u64, Writer)>,
 }
@@ -1966,6 +1998,17 @@ impl E<'_> {
         m.finish(w);
     }
 
+    fn trigger_exprs(&self, m: &mut M, t: &Trigger) -> Result<(), EncodeError> {
+        if !t.attrs.is_empty() {
+            self.named_exprs(m.put(6), &t.attrs)?;
+        }
+        if let Some(v) = &t.when {
+            m.put(14).bytes(&v.0);
+        }
+        m.put(15).bytes(&t.event.0);
+        Ok(())
+    }
+
     fn cmd_ref(&self, w: &mut Writer, c: &CmdRef, payload: Option<&Expr>) {
         let mut m = M::new();
         m.put(0).uint(c.cluster as u64);
@@ -2251,17 +2294,26 @@ impl E<'_> {
             w.array(x.triggers.len());
             for t in &x.triggers {
                 let mut mm = M::new();
-                if !t.attrs.is_empty() {
-                    self.named_exprs(mm.put(6), &t.attrs)?;
-                }
                 if let Some(c) = &t.cmd {
                     self.cmd_ref(mm.put(11), c, None);
                 }
                 mm.uint(13, t.gp_cmd.map(u64::from));
-                if let Some(v) = &t.when {
-                    mm.put(14).bytes(&v.0);
+                if let Some(a) = &t.attr {
+                    let c = CmdRef {
+                        cluster: a.cluster,
+                        id: REPORT_ATTRIBUTES,
+                        mfr: a.mfr,
+                        ep: a.ep,
+                    };
+                    self.cmd_ref(mm.put(11), &c, None);
+                    mm.put(15).bytes(&[crate::expr::op::NULL]);
+                    let mut own = M::new();
+                    own.put(1).uint(a.attr.into());
+                    self.trigger_exprs(&mut own, t)?;
+                    own.finish(mm.put(crate::keys::KEY_REPORTED as u16));
+                } else {
+                    self.trigger_exprs(&mut mm, t)?;
                 }
-                mm.put(15).bytes(&t.event.0);
                 if let Some(mute) = &t.mute {
                     let w = mm.put(crate::keys::KEY_MUTE as u16);
                     w.array(1 + mute.events.len());

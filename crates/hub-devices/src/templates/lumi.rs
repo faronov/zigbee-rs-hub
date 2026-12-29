@@ -593,6 +593,7 @@ fn clicks(
             ep,
             cluster,
             attr: at,
+            mfr: None,
             timing,
         };
         let affix = if prefix { (&*a, "") } else { ("", &*a) };

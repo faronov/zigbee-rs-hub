@@ -132,6 +132,16 @@ pub const CLAUSE_EXT: &[(u16, &str)] = &[
 /// and drop nothing.
 pub const KEY_MUTE: u64 = 64;
 
+/// Extension key of an event trigger on a reported attribute (`attr:
+/// {cluster, attr, mfr?, ep?}`, feature `trigger.attr`): a map of `1 attr`
+/// and the trigger's `6 attrs`, `14 when` and `15 event`. Outside it the
+/// trigger has `11 cmd` (Report Attributes of the cluster, with `mfr` and
+/// `ep`) and a `15 event` of `null`: hubs before the key skip it and see a
+/// valid definition that needs a feature they lack, which they name and
+/// fetch again once updated. An unknown trigger source, or `x` in a
+/// trigger's expression, would be an invalid definition to them.
+pub const KEY_REPORTED: u64 = 65;
+
 /// Keys of a white-label entry in the extension range, what selects it:
 /// `64 model_id` (Basic ModelIdentifiers), `65 sw_build` (Basic
 /// SWBuildIDs), `66 logical_type`, `67 hw_version` (Basic HWVersions) and

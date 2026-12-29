@@ -669,6 +669,7 @@ pub enum Report {
 pub struct Trigger {
     pub attrs: Vec<(String, Expr)>,
     pub cmd: Option<CmdRef>,
+    pub attr: Option<ReportedAttr>,
     pub gp_cmd: Option<u8>,
     pub tuya: Option<TuyaDp>,
     pub when: Option<Expr>,
@@ -688,6 +689,16 @@ pub struct Mute {
 pub const MUTE_MAX_MS: u16 = 5000;
 /// Most events of a trigger's `x-mute`.
 pub const MUTE_MAX_EVENTS: usize = 8;
+
+/// The attribute a trigger listens to in Report Attributes frames
+/// (`{cluster, attr, mfr?, ep?}`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReportedAttr {
+    pub cluster: u16,
+    pub attr: u16,
+    pub mfr: Option<u16>,
+    pub ep: Option<u8>,
+}
 
 /// A ZCL command reference (`{cluster, id, mfr?, ep?}`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

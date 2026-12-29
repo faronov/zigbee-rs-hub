@@ -410,7 +410,7 @@ fn approximate_definition_is_recorded_kept_and_rechecked() {
         0x10,
         &both,
         true,
-        vec![refused("future/x", "Y", "feature 13", s + 5)],
+        vec![refused("future/x", "Y", "feature 99", s + 5)],
     );
     let d = hub.device(ID).unwrap();
     let ids = |d: &crate::device::Device| {

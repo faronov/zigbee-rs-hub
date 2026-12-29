@@ -765,7 +765,7 @@ fn a_later_shard_can_still_improve_a_fetched_definition() {
 }
 
 /// A definition that needs a feature this build does not even know (a
-/// newer catalog's): refused and named (`feature 13`), never written to
+/// newer catalog's): refused and named (`feature 99`), never written to
 /// flash, also not on a second install of its shard. It used to be stored
 /// and reported under `definitions` (the feature dropped while adapting),
 /// then not loaded: the device stayed generic, "no definition" again.
@@ -773,7 +773,7 @@ fn a_later_shard_can_still_improve_a_fetched_definition() {
 fn a_definition_needing_an_unknown_feature_is_refused() {
     let mut def = zdef::decode(&ts011f_fixture("ts011f_plug_1", without_templates)).unwrap();
     assert!(zdef::Feature::from_code(13).is_none(), "pick a code this build does not know");
-    def.requires.push(13);
+    def.requires.push(99);
     def.requires.sort();
     let files = release_of(vec![Item::new("future", def.encode().unwrap()).unwrap()], 1);
     let store = Store::open(Box::new(MemFlash::new(32, 4096)) as Box<dyn hub_ncp::store::Flash>).unwrap();
@@ -790,7 +790,7 @@ fn a_definition_needing_an_unknown_feature_is_refused() {
     let st = call(&app, sid, &rx, 900, json!({"type": "catalog/status"}));
     let local = st["result"]["local"].clone();
     let shards = st["result"]["missing"][0]["shards"].clone();
-    let want = json!(["tuya/ts011f_plug_1 (NEO NAS-WR01B) requires feature 13"]);
+    let want = json!(["tuya/ts011f_plug_1 (NEO NAS-WR01B) requires feature 99"]);
     for round in 0..2 {
         let mut said = J::Null;
         for n in shards.as_array().unwrap() {
