@@ -14,6 +14,8 @@ mod engine;
 pub mod generic;
 #[cfg(not(feature = "green-power"))]
 mod off;
+#[cfg(all(test, feature = "green-power"))]
+mod reader_tests;
 #[cfg(feature = "green-power")]
 pub mod stored;
 
