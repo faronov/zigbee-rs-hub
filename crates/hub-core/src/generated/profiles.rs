@@ -40,7 +40,7 @@ pub const AVATTO_GW90: BoardProfile = BoardProfile {
     untested: false,
 };
 
-/// SONOFF Dongle Max (Dongle-M): `boards/boards/sonoff/dongle-max.toml` (bring-up).
+/// SONOFF Dongle Max (Dongle-M): `boards/boards/sonoff/dongle-max.toml` (field-tested).
 pub const DONGLE_M: BoardProfile = BoardProfile {
     id: "dongle-m",
     name: "SONOFF Dongle Max (Dongle-M)",
@@ -366,10 +366,10 @@ pub const SLZB_06P7: BoardProfile = BoardProfile {
     untested: true,
 };
 
-/// SONOFF Dongle Max CC2674P10 (Dongle-MP10): `boards/boards/sonoff/dongle-mp10.toml` (untested).
+/// SONOFF Dongle Max CC2674P10 (Dongle-MP10): `boards/boards/sonoff/dongle-mp10.toml` (field-tested).
 pub const DONGLE_MP10: BoardProfile = BoardProfile {
     id: "sonoff-dongle-mp10",
-    name: "SONOFF Dongle Max CC2674P10 (Dongle-MP10) (untested)",
+    name: "SONOFF Dongle Max CC2674P10 (Dongle-MP10)",
     host: HostChip::Esp32S3,
     ncp: NcpChip::Cc2674,
     uart: NcpUart {
@@ -393,10 +393,10 @@ pub const DONGLE_MP10: BoardProfile = BoardProfile {
     pta: Pta::NONE,
     uart_mux: None,
     buzzer: None,
-    untested: true,
+    untested: false,
 };
 
-/// SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): `boards/boards/sonoff/zbbridge-pr2.toml` (field-tested).
+/// SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): `boards/boards/sonoff/zbbridge-pr2.toml` (hil-qualified).
 pub const ZBBRIDGE_PR2: BoardProfile = BoardProfile {
     id: "sonoff-zbbridge-pr2",
     name: "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)",

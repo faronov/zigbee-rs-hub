@@ -22,7 +22,7 @@
 //! | [`T_ETH_ELITE`] (untested, no image) | ESP32-S3-WROOM-1 | an external CC2652 module (ZNP) on the 40-pin header | W5500 SPI Ethernet without a reset line (not driven), PoE, Wi-Fi | UART0 (header) | 16 MB / 8 MB octal |
 //! | [`T_INTERNET_POE`] (untested) | ESP32-WROOM-32E | an external CC2652 module (ZNP; XZG's LilyZig wiring) | LAN8720 RMII Ethernet (PoE), Wi-Fi | UART0 (download header) | 4 MB / none (lite edition's `zrh-tipoe`, built in CI, not released) |
 //! | [`T_POE_PRO`], [`T_INTERNET_COM`] (untested, no image) | ESP32-WROVER(-E) | an external CC2652 module (ZNP) on the TFT / TF lines | LAN8720 RMII Ethernet, its clock out on GPIO0 (PoE on the T-POE-Pro), Wi-Fi | UART0 | 16 MB / 8 MB quad |
-//! | [`DONGLE_MP10`] (untested) | ESP32-S3R8 | CC2674P10 (Z-Stack ZNP) | WCH CH390 SPI Ethernet (PoE), Wi-Fi | USB-Serial-JTAG (the USB-C port) | 16 MB / 8 MB octal (`zrh-mp10`) |
+//! | [`DONGLE_MP10`] | ESP32-S3R8 | CC2674P10 (Z-Stack ZNP) | WCH CH390 SPI Ethernet (PoE), Wi-Fi | USB-Serial-JTAG (the USB-C port) | 16 MB / 8 MB octal (`zrh-mp10`) |
 //!
 //! Sources: [`board`](crate::board) for the Thread BR board (`firmware/hub`
 //! still uses those constants directly). SONOFF Dongle Max (Dongle-M): the
