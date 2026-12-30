@@ -117,6 +117,12 @@ pub struct HubConfig {
     /// A remote radio's link: the watchdog holds while it is down.
     /// `None`: the NCP is the board's.
     pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
+    /// Resets of an NCP that has not answered at all since the start (the
+    /// start's [`Hub::reset_if_silent`] and the watchdog's together, those
+    /// that worked); then it is left alone. For a board whose radio may
+    /// have no firmware and a USB port of its own: a reset would not start
+    /// it, but cut its flashing there. `None` (default): no limit.
+    pub silent_resets: Option<u32>,
     /// Stack of the `hub-lifecycle` thread (resume, NCP events into the
     /// store, and the coordinator's pump: [`Hub::host_pump`]).
     pub lifecycle_stack: usize,
@@ -132,6 +138,7 @@ impl Default for HubConfig {
             resume: ResumePolicy::default(),
             watchdog: Some(WatchdogConfig::default()),
             remote: None,
+            silent_resets: None,
             lifecycle_stack: LIFECYCLE_STACK,
         }
     }
@@ -152,6 +159,11 @@ pub const CONFIRMED_KEY: &str = "zrhp/net_confirmed";
 /// Host store key of the NCP health watchdog's [`WatchdogMemory`] (its
 /// backoff across hub restarts; backend scope).
 pub const WATCHDOG_KEY: &str = "zrhp/watchdog";
+
+/// An activated image or a trial that has not answered for this long is
+/// lost: longer than the hub waits for its confirmation (13 min) and the
+/// NCP's own trial window (10 min).
+pub const PENDING_MAX: Duration = Duration::from_secs(15 * 60);
 
 /// The watchdog and the driver's health counters it last saw.
 struct WatchdogState {
@@ -435,6 +447,9 @@ struct Inner {
     log: ncplog::NcpLog,
     /// The NCP health watchdog, when it runs.
     watchdog: Option<Mutex<WatchdogState>>,
+    /// Resets left for an NCP that has not answered since the start
+    /// ([`HubConfig::silent_resets`]).
+    silent_resets: Mutex<Option<u32>>,
     /// Operations it judges nothing during (backup, restore, …).
     holds: Holds,
     /// A remote radio's link ([`HubConfig::remote`]).
@@ -541,6 +556,7 @@ impl Hub {
             registry: Mutex::new(registry),
             log: ncplog::NcpLog::new(log_level),
             watchdog: watchdog.map(|wd| Mutex::new(WatchdogState { wd, seen: (0, 0) })),
+            silent_resets: Mutex::new(cfg.silent_resets),
             holds: Holds::default(),
             remote: cfg.remote,
             pump: Mutex::new(PumpSlot::default()),
@@ -827,8 +843,13 @@ impl Hub {
                     wd.lock().unwrap().wd.probed(self.now_ms(), a);
                 }
             }
+            // Nobody answers there: an NCP without firmware, which its owner
+            // may be flashing over its own USB port now.
+            Verdict::Reset(_) if self.never_answered() && *self.inner.silent_resets.lock().unwrap() == Some(0) => {}
             Verdict::Reset(why) => {
+                let silent = self.never_answered();
                 let ok = self.watchdog_reset(why);
+                self.silent_reset(silent && ok);
                 wd.lock().unwrap().wd.reset_done(self.now_ms(), why, ok);
             }
         }
@@ -865,22 +886,31 @@ impl Hub {
     /// reset rolls it back), a remote radio's link down, the lines taken
     /// by an NCP updater.
     fn watchdog_held(&self) -> Option<&'static str> {
-        if let Some(why) = self.inner.holds.current() {
+        if let Some(why) = self.in_progress(false) {
             return Some(why);
-        }
-        {
-            let s = self.inner.status.lock().unwrap();
-            if matches!(s.fw, FwState::Staging { .. } | FwState::Verifying { .. } | FwState::Activated { .. }) {
-                return Some("ncp update");
-            }
-            if fw::running(&s.slots).is_some_and(|r| r.state == slot_state::RUNNING_TRIAL) {
-                return Some("trial image");
-            }
         }
         if let Some(why) = self.inner.remote.as_ref().and_then(|r| r.down()) {
             return Some(why);
         }
         self.inner.control.lock().unwrap().as_ref().and_then(|c| c.busy())
+    }
+
+    /// An operation's hold, an image being sent; unless `lost`, an
+    /// activated image or a trial not confirmed.
+    fn in_progress(&self, lost: bool) -> Option<&'static str> {
+        if let Some(why) = self.inner.holds.current() {
+            return Some(why);
+        }
+        {
+            let s = self.inner.status.lock().unwrap();
+            if matches!(s.fw, FwState::Staging { .. } | FwState::Verifying { .. }) || (!lost && matches!(s.fw, FwState::Activated { .. })) {
+                return Some("ncp update");
+            }
+            if !lost && fw::running(&s.slots).is_some_and(|r| r.state == slot_state::RUNNING_TRIAL) {
+                return Some("trial image");
+            }
+        }
+        None
     }
 
     /// The watchdog's reset: the reset line, else `SYS_RESET` (which an
@@ -2201,13 +2231,43 @@ impl Hub {
             thread::sleep(Duration::from_millis(100));
         }
         let activating = !matches!(self.inner.status.lock().unwrap().fw, FwState::Idle);
-        if c.state() != SessionState::Down || c.counters().sessions_established > 0 || activating {
+        if !self.never_answered() || activating {
             return false;
         }
         let mut control = self.inner.control.lock().unwrap();
         let Some(control) = control.as_mut() else { return false };
         warn!("hub: no answer from the NCP within {} s of the start (left in its ROM loader?): resetting it", wait.as_secs());
-        control.reset().is_ok()
+        let ok = control.reset().is_ok();
+        self.silent_reset(ok);
+        ok
+    }
+
+    /// One of [`HubConfig::silent_resets`] was made (`made`).
+    fn silent_reset(&self, made: bool) {
+        if made && let Some(left) = self.inner.silent_resets.lock().unwrap().as_mut() {
+            *left = left.saturating_sub(1);
+        }
+    }
+
+    /// No link session since the start, and none now.
+    fn never_answered(&self) -> bool {
+        self.inner.client.generation() == 0 && self.inner.client.down_for().is_some()
+    }
+
+    /// The outage under way: its number (the sessions before it: another
+    /// one after every session, however short) and how long it has been.
+    /// `None`: the NCP answers, or begins to.
+    pub fn outage(&self) -> Option<(u32, Duration)> {
+        let g = self.inner.client.generation();
+        let since = self.inner.client.down_for()?;
+        (g == self.inner.client.generation()).then_some((g, since))
+    }
+
+    /// What uses the NCP now, or waits for it: a network operation, an
+    /// image being sent, an activated image or a trial that has not come
+    /// back yet. After [`PENDING_MAX`] without an answer it will not.
+    pub fn operation(&self) -> Option<&'static str> {
+        self.in_progress(self.outage().is_some_and(|(_, since)| since >= PENDING_MAX))
     }
 
     /// Manual recovery path (spec 11.5): stop ZRHP and reset the NCP into
