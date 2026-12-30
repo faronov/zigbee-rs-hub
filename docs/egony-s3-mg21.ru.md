@@ -63,13 +63,13 @@ safeboot-таблице S3 (`firmware/hub/partitions-4mb.csv`) со своим
 на 3V3(OUT)). Светодиод WS2812 (GPIO48) не используется.
 
 ## Прошивка радио
-<!-- source: #the-radios-firmware sha256:013c19f8dc10 -->
+<!-- source: #the-radios-firmware sha256:cb78f2116fad -->
 
 Хаб ожидает на E104 **NCP EmberZNet** с **аппаратным управлением потоком
 (RTS/CTS) на 115 200 бод**, как в прошивке Egony для этой платы. Бэкенд
-EZSP говорит на **EZSP 8–18** (EmberZNet 6.7–8.2), сверенных с исходниками
-SDK ([ezsp-backend.md](ezsp-backend.ru.md#версии)); более новый NCP
-принимается с раскладкой EZSP 18, без проверки. Более старый (до EZSP 8)
+EZSP говорит на **EZSP 8–19** (EmberZNet 6.7–9.1;
+[ezsp-backend.md](ezsp-backend.ru.md#версии)); более новый NCP
+принимается с раскладкой EZSP 19, без проверки. Более старый (до EZSP 8)
 отклоняется.
 
 Сеть, которую радио уже хранит (от Zigbee2MQTT, ZHA или другого хаба),

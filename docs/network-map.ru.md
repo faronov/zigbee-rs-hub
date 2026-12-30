@@ -33,7 +33,7 @@ device-support 14.6):
 *Вкладка Map после сканирования (демонстрационная сеть, `tools/screenshots.py`).*
 
 ## Откуда берётся пассивная карта
-<!-- source: #where-the-passive-map-comes-from sha256:70475f4f47b7 -->
+<!-- source: #where-the-passive-map-comes-from sha256:7ecdf9115b6e -->
 
 1. **Route Record.** Координатор работает как концентратор: время от времени
    он рассылает запрос маршрута «многие к одному», и перед следующим кадром
@@ -54,8 +54,9 @@ device-support 14.6):
 | ZNP (Z-Stack 3.x.0) | да: `ZDO_SRC_RTG_IND` (таблица маршрутов от источника Z-Stack приняла Route Record) | да: `AF_INCOMING_MSG(_EXT)` `MacSrcAddr` (кадры AF; у кадров ZDO его нет) | да / нет (Z-Stack не сообщает) |
 | ZRHP (NCP zigbee-rs) | да: `EVT_ROUTE_RECORD` (0x0185) от NCP с битом возможностей 26, на который хаб подписывается ([ниже](#zrhp-событие-route-record)); старые NCP: нет | да: `EVT_APS_DATA_INDICATION` `last_hop_nwk` | да / да |
 
-Поэтому на EZSP и ZNP путь каждого устройства известен по переходам, как
-только оно пришлёт Route Record. На ZRHP сейчас у устройства за роутерами
+Поэтому путь каждого устройства известен по переходам, как
+только оно пришлёт Route Record. С NCP zigbee-rs до 0.1.8 или с компактным
+([ниже](#zrhp-событие-route-record)) у устройства за роутерами
 виден только последний переход: `[device, last hop, coordinator]` с
 `exact: false` (между ними могут быть другие роутеры). Для конечного
 устройства, родитель которого — сосед координатора, это весь путь.

@@ -2,9 +2,10 @@
 
 # SONOFF Dongle Max (Dongle-M)
 
-**Status: the hub image (`zrh-donglem`; published as an experimental
-asset of the hub releases since 0.3.0, with the release's version) runs on
-one lab unit** (results below; the rest of the HIL checklist at the end). It runs the hub
+**Status: tested** on our unit with SONOFF's EmberZNet (7.4.5 and 9.1.0) and
+with the zigbee-rs NCP; the releases still list the image (`zrh-donglem`) as
+experimental. The results below are the first ones; what is left of the HIL
+checklist is at the end. It runs the hub
 application on SONOFF's stock EmberZNet NCP through
 the EZSP backend (`docs/ezsp-backend.md`), with its data on SONOFF's
 `files` partition once claimed, on SONOFF's unchanged partition table.
@@ -79,8 +80,8 @@ Decided 2026-11-24; `zrh-donglem` 0.2.0 (0.3.0: the version of the hub release):
 | Zigbee device OTA | yes: the 1 MiB image store in the claimed `files` region (`ota_store`), larger images streamed from a client; streamed only until the claim |
 | ESP32 self-update | yes: `firmware/*` requests, Settings › Firmware; into the other app slot (the first one replaces SONOFF's application, after a confirmation) |
 | Ethernet (also PoE-powered) and Wi-Fi | yes: Ethernet first, the Wi-Fi station after 10 s without an Ethernet address |
-| Network backup/restore (Open Coordinator Backup) | yes: `network/backup` and `network/restore` on the EZSP backend, in the format zigpy/ZHA and Zigbee2MQTT use (`docs/ezsp-backend.md`, "Backup and restore"); host-tested against the simulated NCP (EZSP 8–18); an export and a restore onto the same network ran on the lab unit (0.3.0, the joined sensor kept working) |
-| Green Power through EZSP | later |
+| Network backup/restore (Open Coordinator Backup) | yes: `network/backup` and `network/restore` on the EZSP backend, in the format zigpy/ZHA and Zigbee2MQTT use (`docs/ezsp-backend.md`, "Backup and restore"); host-tested against the simulated NCP (EZSP 8–19); an export and a restore onto the same network ran on the lab unit (0.3.0, the joined sensor kept working) |
+| Green Power through EZSP | yes: the hub's own sink ([device-support 13.1](device-support.md#131-division-of-work-with-the-ncp)) |
 | MG24 firmware update through the Gecko bootloader | yes, run on the lab unit in both directions (0.4.2, zigbee-rs NCP 0.1.3): a GBL uploaded into the `radio` area, validated, flashed over XMODEM after a kept network backup; SONOFF's EmberZNet ⇄ the zigbee-rs ZRHP NCP ("Replacing the MG24 firmware") |
 | Coordinator backend | EZSP (SONOFF's EmberZNet NCP) or ZRHP (the zigbee-rs NCP): both in the image, the boot picks one (`ncp_backend`: `auto` asks the MG24) |
 | Installation through SONOFF's web console | yes: **SONOFF's partition table and bootloader never change** |
@@ -145,7 +146,12 @@ its SHA-256):
 
 ### Installation
 
-**Product: SONOFF's web console**, Firmware → ESP32-D0WDR2-V3 → Upload &
+**The web flasher** (<https://faronov.github.io/zigbee-rs/flasher/>, Chrome or
+Edge) has steps of its own for this board: it reads a backup of the whole
+flash, looks at what is on the dongle, writes only the parts it needs and never
+erases the chip.
+
+**SONOFF's web console**, Firmware → ESP32-D0WDR2-V3 → Upload &
 Flash Firmware, with `zrh-donglem-<version>-app.bin` of a hub release
 (`hub-v*`, since 0.3.0; or `zrh-donglem-app.bin` of the CI artifact
 `donglem-firmware`).
@@ -164,12 +170,7 @@ sector. A release carries the same two parts for esptool:
 `zrh-donglem-<version>-app.bin` at 0x660000 and
 `zrh-donglem-<version>-otadata-ota1.bin` at 0x5D000 (written in that order,
 two `write-flash` commands, never an erase; the release notes list them).
-The web flasher lists the release's Dongle Max entry (`sonoff-dongle-max`,
-`"web_install": false` in `release-manifest-full.json`) without an install
-button: ESP Web Tools always offers to erase the chip, which would remove
-SONOFF's bootloader, table, `nvs` and factory data.
-
-**Both routes assume the stock `otadata`**: sector 0 holds SONOFF's seq 1
+**SONOFF's web console and esptool assume the stock `otadata`**: sector 0 holds SONOFF's seq 1
 (its application in `ota_0`) and sector 1 is blank, or holds the release's
 `otadata-ota1` sector with a `zrh-donglem` image in `ota_1` after a USB
 install of the hub. The release notes (and the manifest's `precheck`) read
@@ -238,7 +239,7 @@ claim) stays, and so do the Zigbee network in the MG24 and the hub's
 `nvs` (API token, Wi-Fi, MQTT). So:
 
 - **before updating over USB, download a hub backup** (Settings ›
-  Backup), and write the app before the `otadata` sector as above;
+  Backup and restore), and write the app before the `otadata` sector as above;
 - **make the first update a self-update** (Settings › Firmware, with
   *Replace SONOFF's firmware* ticked): it puts a hub image into `ota_0`, so from
   then on the fallback of an image that does not boot is the previous hub
@@ -547,7 +548,7 @@ stock and SONOFF's original files read back).
    first session's network becomes the hub's (`network/info` ownership
    `owned`), and the devices the NCP knows are imported, without names.
 5. Only if groups or devices are missing: restore the most recent hub
-   backup (Settings › Backup: the network, its devices and keys, the
+   backup (Settings › Backup and restore: the network, its devices and keys, the
    hub's groups) onto the same network, Settings › Backup and restore ›
    Restore from a file (`network/restore`; it asks for `force`, as the
    MG24 runs the network). A restore starts the frame counters from the
@@ -687,7 +688,7 @@ speaks, the Gecko bootloader). What happens, on a thread of its own:
    exports only a network that is up); so does an NCP that does not answer
    (whether it holds a network is unknown) and the bring-up boot, unless a
    network kept by an earlier update waits to be restored, or `force`.
-   Take a backup yourself too (Settings › Backup).
+   Take a backup yourself too (Settings › Backup and restore).
 3. The state `flashing` is stored (NVS `zrh/ncp_update`). The UART is
    taken from the running backend (parked: it sends and receives nothing,
    as with a silent NCP), the MG24 is reset into its bootloader (GPIO12
@@ -1114,11 +1115,10 @@ stored network (the hub's backend calls it at every session start).
 ## Not in this image, limits
 
 - **Network backup/restore through EZSP**: an export and a restore onto
-  the same network, and a Zigbee2MQTT-format import of the same network,
-  ran on the lab unit; a restore or import onto another radio or IEEE (the
+  the same network, and imports of the same and of another network,
+  ran on the lab unit; another IEEE (the
   token interface, a one-time custom EUI-64) and a ZHA import are
   host-tested only (`docs/ezsp-backend.md`, `docs/migration.md`).
-- **Green Power through EZSP**: GP frames are ignored.
 - **MG24 firmware updates** ("Replacing the MG24 firmware"): run on the
   lab unit in both directions (not yet: a power cut during an upload, item
   12); one image at a time (640 KiB), so the way back takes two

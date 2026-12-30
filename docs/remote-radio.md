@@ -90,7 +90,7 @@ checks as a radio swap**:
   - `network/restore` with the backup of step 1 puts the hub's network
     onto the remote radio (the devices stay paired; the frame counters
     jump ahead);
-  - `network/import` (Settings › Migrate) takes the remote radio's network
+  - `network/import` (Settings › Migrate from Zigbee2MQTT or ZHA) takes the remote radio's network
     and devices over from Zigbee2MQTT or ZHA (`docs/migration.md`);
   - an EmberZNet radio: `network/adopt` (`confirm` `"ADOPT"`) starts its
     network and makes the records that network's, as after a radio swap
@@ -223,17 +223,15 @@ commands, or disturb the hub's session. So:
   runs one over TCP (`zrh-donglem --features znp` builds it with
   the remote radio: a Z-Stack radio over TCP adds 11.7 KB to that build;
   `docs/znp-backend.md`, "In the firmware").
-  As on a serial port: Z-Stack 3.x.0 only, no Green Power, experimental.
+  As on a serial port: Z-Stack 3.x.0 only, Green Power only through a router
+  with a Green Power proxy, experimental.
 - **The Thread BR images run ZRHP radios only.** The EZSP backend for
   them exists (`firmware/hub` feature `ezsp`, built by CI) but is in no
-  image: it adds about 190 KB, and the 8 MB image with it measured
-  3,196,064 B, 50 KiB more than its 3 MiB slot (the 4 MB image has less
-  room still). Use the Dongle Max or the Linux daemon for a remote
+  image. Use the Dongle Max or the Linux daemon for a remote
   EmberZNet radio.
 - One remote radio per hub, one hub per bridge.
 - **Cost** (CI app images, with and without the build feature
-  `remote-radio`): about 42 KB of the Thread BR images (112 KiB still
-  free in the 8 MB image's 3 MiB slot, with the crash reports) and 45 KB
+  `remote-radio`): about 42 KB of the Thread BR images and 45 KB
   of the Dongle Max image, whether a remote radio is used or not; the
   SLZB-06 image is built without it.
 

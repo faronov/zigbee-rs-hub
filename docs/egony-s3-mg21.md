@@ -63,9 +63,9 @@ unplugged while the V5LAN powers it (especially when it feeds 3.3 V into
 
 The hub expects an **EmberZNet NCP** on the E104 with **hardware flow
 control (RTS/CTS) at 115 200 Bd**, as Egony's firmware for the board.
-The EZSP backend speaks **EZSP 8 to 18** (EmberZNet 6.7 to 8.2), checked
-against the SDK sources ([ezsp-backend.md](ezsp-backend.md#versions)); a
-newer NCP is accepted with the EZSP 18 layout, unverified. An older one
+The EZSP backend speaks **EZSP 8 to 19** (EmberZNet 6.7 to 9.1;
+[ezsp-backend.md](ezsp-backend.md#versions)); a
+newer NCP is accepted with the EZSP 19 layout, unverified. An older one
 (before EZSP 8) is refused.
 
 A network the radio already stores (from Zigbee2MQTT, ZHA or another

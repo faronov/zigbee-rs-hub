@@ -14,15 +14,15 @@ What has run on which image, and the ways back to the stock firmware, is on
 |---|---|---|---|---|---|
 | Espressif Thread BR / Zigbee Gateway board, 8 MB S3 | ESP32-S3, PSRAM quad or octal | ESP32-H2 (2 MB or 4 MB flash: [the NCP image for each](thread-br-board.md#the-h2s-flash-2-mb-or-4-mb)), zigbee-rs NCP / ZRHP | `tbr-hub` 8 MB (MQTT, advanced console, Zigbee OTA with the image store) | web flasher | released |
 | same board, 4 MB S3 sample | ESP32-S3, 4 MB flash | same | `tbr-hub` 4 MB (MQTT, Zigbee OTA for streamed images) | web flasher | released |
-| Linux host (x86_64, aarch64, armv7, mips, mipsel) | PC, Raspberry Pi, NAS, OpenWrt router, Home Assistant OS | a USB adapter or a TCP radio: EmberZNet (EZSP 8–18, 6.7 or newer; verified on hardware: EZSP 9 and 13), zigbee-rs NCP (ZRHP) or TI Z-Stack 3.x.0 (ZNP, experimental) | `zigbee-rs-hub` (MQTT, advanced console, Zigbee OTA with the image store) | static binary + systemd, container image, Home Assistant add-on ([docs/linux.md](linux.md)) | new in hub 0.5.0 (mips, mipsel best effort); tested on the simulated radios (CI, the integration's end-to-end suite) |
+| Linux host (x86_64, aarch64, armv7, mips, mipsel) | PC, Raspberry Pi, NAS, OpenWrt router, Home Assistant OS | a USB adapter or a TCP radio: EmberZNet (EZSP 8–19, 6.7 or newer; verified on hardware: EZSP 9, 13 and 19), zigbee-rs NCP (ZRHP), TI Z-Stack 3.x.0 (ZNP, experimental) or a ZiGate (JN5169, experimental) | `zigbee-rs-hub` (MQTT, advanced console, Zigbee OTA with the image store) | static binary + systemd, container image, Home Assistant add-on ([docs/linux.md](linux.md)) | tested on a PC with real radios: a CC2652P stick, a JN5169 ZiGate module and zigbee-rs NCPs. Not tried by us: Raspberry Pi, OpenWrt routers (mips, mipsel: best effort), the add-on |
 | Espressif ESP32-S31-Function-CoreBoard-1 | ESP32-S31 (RISC-V), 16 MB flash, 16 MB PSRAM, gigabit Ethernet (RGMII, YT8531) + Wi-Fi 6 station | the S31's own 802.15.4 radio: the zigbee-rs ZRHP NCP in process (core 1, state in PSRAM), the hub's ZRHP host over an in-memory pipe; or a dongle on its USB-A host port (a zigbee-rs nRF52840 NCP over CDC-ACM, a ZBT-1/CP210x EmberZNet stick with RTS/CTS) | `zrh-s31hub` (ESP-IDF v6.1.1, its own workspace) | USB (build artifact of CI) | **bring-up**: on one board, the in-process NCP formed a network and a router joined, was interviewed and removed through the console API; on the USB port, a zigbee-rs nRF52840 dongle ran a sleepy end device and a ZBT-1 (EmberZNet 7.1.1, EZSP 9) ran a held network, a reset, a sleepy end device's join, interview and queued commands at its poll, scans, a backup with keys, a chip restart and an unplug/replug; the Ethernet link, web UI and API not run yet ([docs/esp32-s31.md](esp32-s31.md)) |
-| SONOFF Dongle Max (Dongle-M) | ESP32-D0WDR2-V3, 16 MB flash, 2 MB PSRAM, Ethernet (PoE) + Wi-Fi | EFR32MG24, SONOFF's EmberZNet 7.4.5 NCP / EZSP 13, or the zigbee-rs NCP (ZRHP) the hub can flash | `zrh-donglem` (MQTT, advanced console, Zigbee OTA with the image store in SONOFF's `files` partition once claimed, self-update) | SONOFF's web console (into `ota_1`; SONOFF's table, bootloader and application stay), or USB | runs on one lab unit (EZSP session in 2.6 s, a sleepy end device joined and interviewed); HIL checklist in `docs/dongle-max.md` |
-| SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | ESP32-S3, 16 MB flash, 8 MB octal PSRAM, Wi-Fi | ESP32-H2, zigbee-rs NCP / ZRHP | `zrh-pr2`; `zrh-pr2-matter` with a Matter bridge (experimental) | USB (web flasher), after a backup | field-tested on one lab unit ([docs/sonoff-zbbridge-pr2.md](sonoff-zbbridge-pr2.md), [docs/matter-bridge.md](matter-bridge.md)) |
+| SONOFF Dongle Max (Dongle-M) | ESP32-D0WDR2-V3, 16 MB flash, 2 MB PSRAM, Ethernet (PoE) + Wi-Fi | EFR32MG24, SONOFF's EmberZNet NCP (7.4.5 / EZSP 13, or 9.1.0 / EZSP 19), or the zigbee-rs NCP (ZRHP); the hub can flash each | `zrh-donglem` (MQTT, advanced console, Zigbee OTA with the image store in SONOFF's `files` partition once claimed, self-update) | the web flasher (its own steps for this board, no erase), SONOFF's web console or esptool; SONOFF's table, bootloader and application stay | tested with both radio firmwares ([docs/dongle-max.md](dongle-max.md)) |
+| SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | ESP32-S3, 16 MB flash, 8 MB octal PSRAM, Wi-Fi | ESP32-H2, zigbee-rs NCP / ZRHP | `zrh-pr2`; `zrh-pr2-matter` with a Matter bridge (experimental) | USB (web flasher), after a backup | tested ([docs/sonoff-zbbridge-pr2.md](sonoff-zbbridge-pr2.md), [docs/matter-bridge.md](matter-bridge.md)) |
 | HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | classic ESP32 (4 or 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) or the zigbee-rs NCP (ZRHP, HMG-01 Plus) | the lite edition: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: the web flasher (an erase install) for the HMG-01 Plus and the GW90-TI; esptool over a UART adapter for the Bridge Pro | experimental: an HMG-01 Plus ran `zrh-lite-znp`; field-reported (0.7.x): a tester's Bridge Pro and GW90-TI run the hub, no full checklist (the Bridge Pro's 0.6.0 PSRAM failure after a software reset was fixed in #201) ([docs/lite-edition.md](lite-edition.md)) |
-| eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x) or 7.4.x (V1.4, 1.9.x) | `zrh-gw03` (the lite edition with the EZSP backend) | USB (debug pads) | field-reported (0.7.x): a tester's unit runs the hub, no full checklist ([docs/zb-gw03.md](zb-gw03.md)) |
-| Egony S3-MG21 coordinator (V5LAN with an ESP32-S3FH4R2 Super Mini) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | EFR32MG21 (Ebyte E104): an EmberZNet NCP (EZSP 8–18) with RTS/CTS at 115 200 Bd | `zrh-s3-mg21` (EZSP backend, MQTT, Zigbee OTA for streamed images, the radio's firmware through its Gecko bootloader) | USB (the carrier's CH340C): web flasher or esptool, BOOT held for the ROM loader | untested on hardware ([docs/egony-s3-mg21.md](egony-s3-mg21.md)) |
+| eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x), 7.4.x or 9.1.2 (V1.4, 1.9.x) | `zrh-gw03` (the lite edition with the EZSP backend) | USB (debug pads) | field-reported (0.7.x): two users' units run the hub, one of them a V1.4; no full checklist ([docs/zb-gw03.md](zb-gw03.md)) |
+| Egony S3-MG21 coordinator (V5LAN with an ESP32-S3FH4R2 Super Mini) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | EFR32MG21 (Ebyte E104): an EmberZNet NCP (EZSP 8–19) with RTS/CTS at 115 200 Bd | `zrh-s3-mg21` (EZSP backend, MQTT, Zigbee OTA for streamed images, the radio's firmware through its Gecko bootloader) | USB (the carrier's CH340C): web flasher or esptool, BOOT held for the ROM loader | untested on hardware ([docs/egony-s3-mg21.md](egony-s3-mg21.md)) |
 | Egony S3-MG21 coordinator on a V5LAN rev1.1S (no CH340C) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | as above | `zrh-s3-mg21-usj` (`zrh-s3-mg21` with its console on the S3's USB-Serial-JTAG) | USB (the Super Mini's own USB-C): web flasher or esptool | field-reported: a tester's unit ran an equivalent build ([docs/egony-s3-mg21.md](egony-s3-mg21.md#v5lan-rev11s-without-the-ch340c)) |
-| SONOFF Dongle Max CC2674P10 (Dongle-MP10) | ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, CH390 SPI Ethernet (PoE) + Wi-Fi | TI CC2674P10: SONOFF's Z-Stack 3.x.0 (ZNP) at 115 200 Bd | `zrh-mp10` (ZNP backend, MQTT, advanced console, Zigbee OTA with the image store, the radio's firmware through its ROM bootloader) | USB (the S3's USB-Serial-JTAG): web flasher or esptool, after a backup | untested on hardware ([docs/sonoff-dongle-mp10.md](sonoff-dongle-mp10.md)) |
+| SONOFF Dongle Max CC2674P10 (Dongle-MP10) | ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, CH390 SPI Ethernet (PoE) + Wi-Fi | TI CC2674P10: SONOFF's Z-Stack 3.x.0 (ZNP) at 115 200 Bd | `zrh-mp10` (ZNP backend, MQTT, advanced console, Zigbee OTA with the image store, the radio's firmware through its ROM bootloader) | USB (the S3's USB-Serial-JTAG): web flasher or esptool, after a backup | field-reported (0.7.x): a user's unit runs the hub, no full checklist ([docs/sonoff-dongle-mp10.md](sonoff-dongle-mp10.md)) |
 | LilyGO T-ETH-Lite ESP32 | ESP32-WROVER-E, 16 MB flash, 8 MB quad PSRAM, RTL8201 Ethernet (optional PoE shield) + Wi-Fi | an external CC2652 module: Z-Stack 3.x.0 (ZNP) at 115 200 Bd | `zrh-teth` (the lite edition's ZNP image with PSRAM support on the 16 MB safeboot table; built in CI, not released) | a USB-UART adapter on the header (no USB bridge), esptool | untested on hardware ([docs/lilygo-t-eth.md](lilygo-t-eth.md#t-eth-lite-esp32)) |
 | LilyGO T-Internet-POE | ESP32-WROOM-32E, 4 MB flash, no PSRAM, LAN8720 Ethernet (PoE) + Wi-Fi | an external CC2652 module (XZG's LilyZig wiring): Z-Stack 3.x.0 (ZNP) | `zrh-tipoe` (`zrh-lite-znp` on its profile; built in CI, not released) | a USB-UART adapter on the download header, esptool | untested on hardware ([docs/lilygo-t-eth.md](lilygo-t-eth.md#t-internet-poe)) |
 | LilyGO T-POE-Pro, T-Internet-COM | ESP32-WROVER(-E), 16 MB flash, 8 MB quad PSRAM, LAN8720 Ethernet (its clock out of GPIO0; PoE on the T-POE-Pro) + Wi-Fi | an external CC2652 module on the TFT / TF lines | none yet (board files only) | | untested ([docs/lilygo-t-eth.md](lilygo-t-eth.md#t-poe-pro)) |
@@ -30,8 +30,9 @@ What has run on which image, and the ways back to the stock firmware, is on
 
 **EmberZNet radios (EZSP).** Every EZSP host (Linux, the Dongle Max, the
 ZB-GW03, the S31's USB port, `hubctl`) takes EmberZNet 6.7 or newer, EZSP
-8 to 18; EZSP 9 (EmberZNet 7.1.1) and 13 (EmberZNet 7.4.5) are verified on
-hardware, the rest is supported from the SDK sources and the simulator. A network stored on a stick that the hub's records do not
+8 to 19. EZSP 9 (EmberZNet 7.1.1), 13 (7.4.5) and 19 (9.1.0) are verified on
+hardware, 18 (9.0.2) runs on a user's ZB-GW03; the rest is supported from the
+SDK sources and the simulator. A network stored on a stick that the hub's records do not
 own is **held**: kept off the air until you decide (Settings › Network:
 *Adopt network*, typing `ADOPT`, or a new network; `network/adopt`,
 `network/reset`). A sleepy device's queued commands go out at its next
@@ -48,7 +49,7 @@ Settings › Zigbee radio; ZRHP radios on both boards, EmberZNet (EZSP) on
 the Dongle Max; Ethernet recommended, the bridges are unauthenticated plain
 TCP).
 
-## Image variants and memory (after release 0.2.0)
+## Image variants and memory
 
 Hardware/backend requirements and the feature/readiness matrix:
 [Firmware profiles and coordinator backends](coordinator-profiles.md);
@@ -57,7 +58,7 @@ what has run on which image, its updater's trust and the ways back:
 Moving from Zigbee2MQTT or ZHA without pairing the devices again:
 [Migrating from Zigbee2MQTT or ZHA](migration.md). Devices that join
 with an install code (or its QR code): [Install codes](install-codes.md)
-(EZSP and ZNP backends).
+(with a zigbee-rs radio from NCP 0.1.8 on).
 
 The S3 images use the safeboot layouts ([docs/safeboot.md](safeboot.md)).
 Standard images use the features `mqtt-lite,log-warn,ota`
@@ -124,14 +125,14 @@ edition's ZNP image on a 16 MB safeboot table, `zrh-gw90`, with the full
 catalog's bank slots and the Zigbee OTA image store in its 8 MiB
 `hubdata` (`docs/avatto-gw90.md`). The eWeLink ZB-GW03 (EACHEN ZbBridge
 Pro Ethernet: 4 MB flash, no PSRAM, LAN8720, an EFR32MG21 with EmberZNet
-6.7.8 on V1.2 or 7.4.5 on V1.4; field-reported on 0.7.x) gets the lite edition's EZSP image, `zrh-gw03`,
+6.7.8 on V1.2, 7.4.5 or 9.1.2 on V1.4; field-reported on 0.7.x) gets the lite edition's EZSP image, `zrh-gw03`,
 with the EZSP backend alone (`docs/zb-gw03.md`). The Egony S3-MG21 coordinator (an
 ESP32-S3FH4R2 Super Mini with 4 MB flash and 2 MB quad PSRAM on Egony's V5LAN carrier,
 Wi-Fi only, an EFR32MG21 with an EmberZNet NCP; untested) gets `zrh-s3-mg21`, the
 gateway firmware with the EZSP backend alone on the S3's 4 MB safeboot table, with MQTT
 and Zigbee OTA (`docs/egony-s3-mg21.md`). The SONOFF Dongle Max CC2674P10
 (Dongle-MP10: an ESP32-S3R8 with 16 MB flash and 8 MB octal PSRAM, a CC2674P10 with
-SONOFF's Z-Stack coordinator, CH390 SPI Ethernet with PoE; untested) gets `zrh-mp10`, the
+SONOFF's Z-Stack coordinator, CH390 SPI Ethernet with PoE; field-reported on 0.7.x) gets `zrh-mp10`, the
 gateway firmware with the ZNP backend and the CH390 on the S3's 16 MB safeboot table, with
 the full edition's features (`docs/sonoff-dongle-mp10.md`). The LilyGO T-ETH-Lite ESP32 (an
 ESP32-WROVER-E with 16 MB flash and 8 MB PSRAM, RTL8201 Ethernet, an external CC2652
@@ -140,12 +141,9 @@ support, and the LilyGO T-Internet-POE (4 MB, no PSRAM, LAN8720) gets `zrh-tipoe
 `zrh-lite-znp` on its profile, both from CI only until they are released; the
 rest of LilyGO's T-ETH series has board files without an image yet (`docs/lilygo-t-eth.md`). The SONOFF Zigbee Bridge Pro Gen2
 (ZBBridge-PR2: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, an ESP32-H2,
-Wi-Fi only; experimental) gets `tbr-hub` built for its pins, `zrh-pr2`, on
+Wi-Fi only) gets `tbr-hub` built for its pins, `zrh-pr2`, on
 the same 16 MB table, with the zigbee-rs NCP on its H2
 (`docs/sonoff-zbbridge-pr2.md`); and, opt-in, `zrh-pr2-matter`, the same
 with a Matter bridge (experimental, Matter test certificates: Home
 Assistant needs its Matter Server's test-net DCL option; its own update
 channel; `docs/matter-bridge.md`).
-
-Release **0.2.0** predates these variants: its 4 MB images omit MQTT and
-include the console.

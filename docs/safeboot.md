@@ -621,8 +621,7 @@ ESP-IDF once the clock runs, the 50 MHz clock out on GPIO17: the first
 unit's LAN8720A has no oscillator of its own) and the Wi-Fi station at the same time.
 
 **The SONOFF Zigbee Bridge Pro** (`zrh-zbbp`: the lite edition's ZNP
-image with PSRAM support; one tester's unit ran 0.6.0 and its updater
-0.1.1, docs/zbbridge-pro.md)
+image with PSRAM support, docs/zbbridge-pro.md)
 uses the same table with an updater of its own: the feature `board-zbbp`
 (`src/board/zbbp.rs`, `tools/build-hub-firmware.sh --layout
 safeboot-zbbp`, released as `zrh-safeboot-<version>-zbbp.bin`). It has no
@@ -703,7 +702,7 @@ images differ only in their console port
 ([egony-s3-mg21.md](egony-s3-mg21.md#v5lan-rev11s-without-the-ch340c)).
 
 **The SONOFF Dongle Max CC2674P10** (`zrh-mp10`: the gateway firmware with
-the ZNP backend for its ESP32-S3R8, untested on hardware,
+the ZNP backend for its ESP32-S3R8,
 docs/sonoff-dongle-mp10.md) uses the S3's 16 MB table
 (`firmware/hub/partitions-16mb.csv`, the ZBBridge-PR2's). Its updater is the
 S3's with the feature `board-mp10` (`src/board/mp10.rs`;

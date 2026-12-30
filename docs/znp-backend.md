@@ -14,7 +14,8 @@ every backend), and **run on one CC2652P USB stick** (SONOFF ZBDongle-P,
 Koenkk's Z-Stack 3.x.0 coordinator 20250321) from `hubctl` on a Mac: the
 session, forming, resuming, permit join, groups, TX power, energy scan,
 channel change, tables, backup, and a restore onto the stick ("On a
-CC2652P stick" below). No device has joined that stick. In a firmware
+CC2652P stick" below). Since then devices have joined such a stick, and
+Green Power switches were paired through a router. In a firmware
 image, `zrh-lite-znp` 0.5.0 ran on testers' HamGeek HMG-01 Plus units
 (CC2652P7, Z-Stack 20240710): boot, the ZNP session, Ethernet, the web UI
 and a paired device (`docs/coordinator-profiles.md` §2,
@@ -22,9 +23,9 @@ and a paired device (`docs/coordinator-profiles.md` §2,
 TCP (a remote radio, `docs/remote-radio.md`), and its `auto` finds a
 Z-Stack radio ("Auto detection and `--probe`"). Firmware images with it:
 `zrh-lite-znp` (the lite edition for the HMG-01 Plus's CC2652P7,
-`docs/lite-edition.md`), `zrh-zbbp` (SONOFF Zigbee Bridge Pro) and
-`zrh-gw90` (AVATTO GW90-TI), all untested or experimental board
-profiles; the SLZB-06's TI models and the SONOFF Dongle-MP10 still need
+`docs/lite-edition.md`), `zrh-zbbp` (SONOFF Zigbee Bridge Pro),
+`zrh-gw90` (AVATTO GW90-TI) and `zrh-mp10` (SONOFF Dongle-MP10): each runs on
+at least one user's gateway. The SLZB-06's TI models still need
 an image ("In the firmware").
 
 Contents: [Targets](#targets) · [Versions](#versions) ·
@@ -446,8 +447,8 @@ images build on `zrh-lite-znp`'s features (gateway feature `lite-znp`):
 SLZB-06 family's profiles exist, one
 per radio (`hub_core::profile::SLZB_06M`, `SLZB_06MG24`, `SLZB_06P7`,
 `SLZB_06_CC2652P`; untested; its image `zrh-slzb06` runs EZSP on the
-SLZB-06M's), an image for its TI models (SLZB-06, -06p7) and a
-Dongle-MP10 profile are follow-ups; the Dongle-M has an MG24 and keeps
+SLZB-06M's), an image for its TI models (SLZB-06, -06p7) is a
+follow-up; the Dongle-MP10 has its own, `zrh-mp10`; the Dongle-M has an MG24 and keeps
 EZSP/ZRHP. `tbr-hub` (Thread BR board) does not link hub-znp.
 
 Size on the classic ESP32 (`zrh-donglem`, release, ESP-IDF 5.5.1):

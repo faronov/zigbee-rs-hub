@@ -2,7 +2,7 @@
 <!-- source: mqtt.md sha256:e3b0c44298fc -->
 
 # MQTT (совместимо с Zigbee2MQTT)
-<!-- source: #mqtt-zigbee2mqtt-compatible sha256:e7169dc0c712 -->
+<!-- source: #mqtt-zigbee2mqtt-compatible sha256:70f50c9b8c9c -->
 
 Для Home Assistant MQTT не нужен:
 [интеграция Home Assistant](home-assistant.ru.md) работает с хабом напрямую.
@@ -72,11 +72,10 @@ openHAB, MQTT discovery Home Assistant, скрипты. `crates/hub-mqtt` —
   [--mqtt-settings FILE]` запускает мост с четырьмя симулированными
   устройствами; `hubctl mqtt-broker` — маленький брокер для тестов (не для
   эксплуатации).
-- **Прошивка**: MQTT входит в образы **4 МБ и 8 МБ** (cargo-фича `mqtt`,
-  `tools/build-hub-firmware.sh`); манифест перечисляет фичи каждого образа.
-  Без фичи API отвечает на `mqtt/*` ошибкой `unsupported`. В релизе 0.2.0
-  MQTT был только на 8 МБ. `mqtt` — esp-mqtt из ESP-IDF; `mqtt-lite`
-  (опция, не входит в стандартные образы) — собственный MQTT-клиент моста на
+- **На каких хабах есть**: плата Thread BR, ZBBridge-PR2, Dongle Max,
+  Dongle-MP10, Egony S3-MG21 и Linux-хаб. В lite-редакции (HMG-01 Plus, Zigbee
+  Bridge Pro, GW90-TI, ZB-GW03) моста нет: на `mqtt/*` она отвечает
+  `unsupported`. `mqtt` — esp-mqtt из ESP-IDF; `mqtt-lite` (образы 4 МБ) — собственный MQTT-клиент моста на
   сокетах lwIP (esp-mqtt тянет esp-tls и слой TLS mbedtls даже для
   обычного TCP; −62 КБ). Размер: +240 КБ (мост ~180 КБ, esp-mqtt с
   esp-tls/mbedtls ~62 КБ). Статическая

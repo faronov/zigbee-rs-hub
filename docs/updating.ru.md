@@ -5,13 +5,13 @@
 <!-- source: #updating-the-hub-its-radio-and-your-devices sha256:1f38c9fdc54f -->
 
 ## Обновление хаба и его радио
-<!-- source: #updating-the-hub-and-its-radio sha256:76e727ecad3f -->
+<!-- source: #updating-the-hub-and-its-radio sha256:5fb97f353d7d -->
 
 Настройки › **Firmware** и **Zigbee radio firmware** в веб-интерфейсе или
 любой клиент API (device-support 14.12): сущности обновления Home
 Assistant, `hubctl`, скрипт. *Check for update* читает релизы в браузере
 (зеркало на GitHub Pages и самый новый релиз хаба на GitHub: в зеркале он
-появляется позже); сам хаб ничего не скачивает.
+появляется позже).
 
 - **Хаб (S3): его updater** ([docs/safeboot.md](safeboot.ru.md)).
   Разметка safeboot держит небольшой updater в `factory` рядом с
@@ -29,13 +29,15 @@ Assistant, `hubctl`, скрипт. *Check for update* читает релизы 
   updater. Первая установка 0.5.0 — установка со стиранием (новая таблица
   разделов).
 - **Lite-редакция (HMG-01 Plus, Zigbee Bridge Pro, AVATTO GW90-TI, eWeLink
-  ZB-GW03; её updater работал на экземпляре Bridge Pro)** обновляется так
+  ZB-GW03)** обновляется так
   же, через тот же updater, собранный для её классического ESP32 (по сборке
   на плату) ([docs/lite-edition.md](lite-edition.ru.md#обновления)):
   Ethernet или Wi-Fi в updater, проба подтверждается, когда у интерфейса
   есть адрес и приложение отвечает.
-- **NCP на H2 (`ncp/update/*`, обе разметки)**: файл приложения из релиза
-  NCP zigbee-rs для этой платы (`zrhp-ncp-h2-br-<ver>-app.bin`; по желанию
+- **NCP на H2 (`ncp/update/*`, обе разметки)**: файл `…-fw-signed.bin` из
+  релиза идёт по собственному каналу радио, сеть при этом работает
+  ([ncp-update.md](ncp-update.ru.md)). Другой путь — ROM-загрузчик H2: файл
+  приложения из релиза NCP zigbee-rs для этой платы (`zrhp-ncp-h2-br-<ver>-app.bin`; по желанию
   загрузчик, таблица разделов и otadata) хранится в RAM и проверяется
   (образ ESP32-H2; NCP zigbee-rs должен быть сборкой для платы Thread BR,
   не USB-сборкой H2 DevKit; прочее — только с `foreign`).
@@ -55,7 +57,7 @@ Assistant, `hubctl`, скрипт. *Check for update* читает релизы 
   [docs/dongle-max.md](dongle-max.ru.md); EFR32MG21 в ZB-GW03,
   [docs/zb-gw03.md](zb-gw03.ru.md)): загруженный GBL или **онлайн**
   образ из закреплённого списка, вкомпилированного в хаб
-  (`hub_core::gecko::pinned`: EmberZNet 7.4.5 от SONOFF для Dongle Max;
+  (`hub_core::gecko::pinned`: EmberZNet 9.1.0 и 7.4.5 от SONOFF для Dongle Max;
   7.4.5.0 от CoolKit для ZB-GW03 V1.4, 6.7.8 от Tasmota как образ для
   восстановления V1.2): браузер скачивает его, а хаб принимает только с
   закреплёнными размером и SHA-256. Сеть сначала сохраняется в бэкап и
@@ -109,7 +111,7 @@ firmware**.
 его снова.
 
 ## Обновление прошивок устройств (Zigbee OTA)
-<!-- source: #device-firmware-updates-zigbee-ota sha256:f4295d759bb1 -->
+<!-- source: #device-firmware-updates-zigbee-ota sha256:71d68290593d -->
 
 [docs/ota.md](ota.ru.md), API — раздел 14.11 device-support: хаб —
 OTA-сервер (кластер 0x0019) своей сети и сам ничего не скачивает. Два
@@ -121,7 +123,7 @@ Assistant (предпочтительно), вкладка браузера (**U
 PSRAM, `Resources::ota_streams`), пока кусок в пути, отвечает устройству
 WAIT_FOR_DATA и аккуратно завершает передачу, если клиент пропал
 (устройство повторит позже). **Хранилище образов** (фича `ota-store`: S3
-на 8 МБ, GW90-TI и ZBBridge-PR2 на 16 МБ, Dongle Max, Linux): загрузки
+на 8 МБ, GW90-TI, ZBBridge-PR2 и Dongle-MP10 на 16 МБ, Dongle Max, Linux): загрузки
 (веб-интерфейс, Home Assistant, `hubctl ota-upload`; с докачкой, `replace`
 в begin, проверка по флешу: заголовок, подэлементы, SHA-256) пишутся в
 собственную область флеша (1 МиБ в `hubdata` на S3 с 8 МБ, 6 272 КиБ на
@@ -142,16 +144,6 @@ Updates — 3 КиБ). Для каждого устройства: полити�
 «ставь сейчас»); события прогресса; продолжение после перезапуска хаба.
 Home Assistant: сущность `update` на устройство (загрузка в хранилище или
 поток). Тесты на хосте: симулированный OTA-клиент за симулированным NCP,
-Home Assistant сквозняком с `hubctl --sim --sim-ota`. Железо (octal-плата
-4 МБ, лабораторная сборка этой ветки 6efb7ab с `ota`): C6 на zigbee-rs
-обновлён потоком дважды, с уходом клиента и перезапуском хаба посреди
-загрузки, без паник, внутренняя куча ровная (результаты в
-[docs/ota.md](ota.ru.md#результаты-на-оборудовании)); ещё не на
-железе: хранилище на 8 МБ. Образ приложения относительно main (3c777d2,
-quad PSRAM, CI): 8 МБ (`mqtt,advanced,ota-store`) 2 933 504 Б,
-+131 232 Б, 93,3 % слота 3 МиБ; 4 МБ (`mqtt`, без Zigbee OTA)
-2 785 520 Б, +3 632 Б (общая обвязка во всех образах: кластеры приложения
-и их исходы, события сериализуются один раз), 92,4 % слота 2 944 КиБ;
-статическая RAM не растёт. Устройства zigbee-rs объявляют код
+Home Assistant сквозняком с `hubctl --sim --sim-ota`. Устройства zigbee-rs объявляют код
 производителя OTA 0x6D6B (устройствам на старой прошивке — один переходный
 файл с 0x1234).

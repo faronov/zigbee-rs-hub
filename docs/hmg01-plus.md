@@ -136,7 +136,7 @@ XZG's whole flash, its partition table included (the first unit's is in
 zigbee-rs CC26x2 guide, "RF-BM-2652P4I gateways › Flashing", steps 1–2
 (`cc2538-bsl.py … -r radio-backup.bin`, 704 KiB). The ZRHP NCP starts with
 an empty network; the hub can import the Z2M/ZHA network afterwards
-(Settings › Migration, [migration.md](migration.md)).
+(Settings › Migrate from Zigbee2MQTT or ZHA, [migration.md](migration.md)).
 
 ## 2. The radio
 
@@ -227,7 +227,7 @@ back, which puts the last good release back. The updater takes both lite
 images (`zrh-lite-` in the image name): uploading the other image's app
 switches between them (the radio's firmware has to match; the hub's
 device records belong to the backend that made them, so the network
-moves through a backup and Settings › Migration). Over USB the same is
+moves through a backup, Settings › Backup and restore). Over USB the same is
 `write-flash 0xF0000 <image>-<version>-app.bin` (no erase).
 
 Recovery without the network: six quick resets in a row (each within
@@ -299,7 +299,8 @@ Open `http://<address>/` and get the API token with the hub's button:
 click **Get the token with the hub's button** on the token prompt and hold
 the button 3–10 s within a minute; the page takes the token by itself
 (from a browser on the hub's subnet; one on another VLAN gets `forbidden`). The console's `token` prints it too. Then form a network
-(Settings › Zigbee network) or import the old one (Settings › Migration),
+(**Create network** on the Devices page) or import the old one (Settings ›
+Migrate from Zigbee2MQTT or ZHA),
 and add the hub to Home Assistant (the zigbee-rs-hub integration, same
 address and token). With `zrh-lite-znp` the network Z-Stack already has
 comes up on its own; the import brings the devices' names and settings.

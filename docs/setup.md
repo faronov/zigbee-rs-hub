@@ -150,8 +150,9 @@ standing at the hub. Its rules:
   `zrh-<board>-xxxx.local`. Another site's page, or a name rebound to the
   hub's address, is refused.
 
-A client on another subnet or VLAN, such as Home Assistant or a browser,
-reads the token on the USB console (`token`) or in the web UI.
+From another subnet or VLAN the button does not work. Read the token on the
+USB console (`token`), or make a new one in the web UI (Settings › Hub ›
+**New API token**); all other clients then need the new one.
 
 ## Next steps
 

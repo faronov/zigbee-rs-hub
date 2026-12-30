@@ -2,15 +2,13 @@
 
 # SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2): installing the hub
 
-**Status: experimental.** One lab unit runs the hub (`zrh-pr2`) with the
-zigbee-rs ZRHP NCP on its H2: the hub's start, Wi-Fi, the H2 updater over
-SONOFF's radio firmware, a network formed, its backup and restore, the
-hub's own update through its updater, a 44-minute soak (no restart, no
-crash record, the NCP never restarted, free heap flat), RTS/CTS at
-2 Mbaud on the spare lines with stall tests and a 31-minute soak. The pins come from
+**Status: tested** on our unit, last with hub 0.7.11 and the zigbee-rs NCP
+0.1.17: the installation, Wi-Fi, the radio's firmware from the hub, a network
+with a router and battery devices, backup and restore, the hub's updates. The
+releases still list the image (`zrh-pr2`) as experimental. The pins come from
 the stock firmware's registers on that unit (below), the LEDs from a test
 at the unit, the rest from the FCC filing's internal photos; no schematic.
-Not yet checked: a device joined to the PR2's network. Keep
+Keep
 the backups this page makes: they are the only way back.
 
 The ZBBridge-PR2 ("Zigbee Bridge Pro Gen2") is a Wi-Fi gateway: an
@@ -26,7 +24,7 @@ RCP on the H2.
 | | Thread BR board (`tbr-hub`, 8 MB) | ZBBridge-PR2 (`zrh-pr2`) |
 |---|---|---|
 | Host | ESP32-S3, 4 or 8 MB flash, quad or octal PSRAM | ESP32-S3, 16 MB flash (GigaDevice), 8 MB octal PSRAM |
-| Radio | ESP32-H2-MINI-1 (4 MB) | ESP32-H2 v1.2 (ECO5) with 2 MB of flash (Fudan) |
+| Radio | ESP32-H2-MINI-1 (2 or 4 MB) | ESP32-H2 v1.2 (ECO5) with 2 MB of flash (Fudan) |
 | S3 ↔ H2 UART | S3 TX GPIO18, RX GPIO17; RTS/CTS on the reserved links (S3 GPIO4/5 ↔ H2 GPIO5/4) | **swapped**: S3 TX GPIO17, RX GPIO18; RTS/CTS on two spare lines (S3 GPIO15/16 ↔ H2 GPIO12/11) |
 | ZRHP line | 921 600 with RTS/CTS (460 800 without) | 921 600 with RTS/CTS at the NCP's start, then **2 000 000** (`SYS_SET_UART`); 460 800 without flow control for NCP images from before the lines |
 | Network | Wi-Fi (W5500 daughter board not driven) | Wi-Fi only |
@@ -448,8 +446,6 @@ other image's app file: [matter-bridge.md](matter-bridge.md#installing-zrh-pr2-m
 - The BL8563 real-time clock is not used (the time comes from SNTP).
 - PTA (Wi-Fi/802.15.4 coexistence): the Thread BR board's four PTA lines
   are wired the same (above); not enabled or tried on the PR2.
-- No device joined to the PR2's network yet (the lab had none free; a
-  sniffer recorded the network's beacon and its periodic broadcasts).
 - The PR2's hub takes the NCP images named `sonoff-zbbridge-pr2` (the
   current build) and, for the older PR2 builds, `esp-thread-br-zigbee-gw`:
   the Thread BR board's `h2-br` app carries that name too, so an upload of

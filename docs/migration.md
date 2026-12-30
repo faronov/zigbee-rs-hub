@@ -11,11 +11,9 @@ same radio or another radio, the same chip family or another
 devices only ever see the same network.
 
 **Status:** host-tested on the simulated backends (ZRHP, EZSP and ZNP) with
-Zigbee2MQTT and ZHA files. On hardware (main 21354727, the lab SONOFF Dongle
-Max): a Zigbee2MQTT-format import of the dongle's own network — preview
-`action: same`, apply `stored: true`, the names from `devices.yaml`
-applied, the devices `complete` and available. An import onto another
-radio or network and a ZHA import have not run on hardware yet.
+Zigbee2MQTT and ZHA files. On hardware, an import ran over the radio's
+own network and over another one, with an EmberZNet, a zigbee-rs and a Z-Stack
+radio. A ZHA import has not run on hardware yet.
 
 **Never run the old coordinator again on this network** once the hub runs it:
 two coordinators with one network key break frame-counter safety and
@@ -148,7 +146,7 @@ records); `network/reset` forms a new network over it instead.
   |---|---|
   | zigbee-rs NCP 0.1.14 and later | 256 devices, on the CC2652P7 128 |
   | zigbee-rs NCP 0.1.13 and before | 64 devices |
-  | EmberZNet | its key table (12 in the SONOFF Dongle Max's image); keys made from the hashed root need no place |
+  | EmberZNet | its key table (SONOFF Dongle Max: 12 with EmberZNet 7.4.5, 20 with 9.1.0); keys made from the hashed root need no place |
   | Z-Stack | its key tables; keys made from its own seed have a larger one. Not the keys an EmberZNet radio makes from its root key |
 
   EmberZNet radios do not store most keys: they make each device's key from

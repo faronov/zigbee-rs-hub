@@ -27,7 +27,7 @@ serial-over-TCP в локальной сети. Это один статичес
 | `mips`, `mipsel` | да, по возможности (soft-float, без `--radio sim`; попадают в релиз, если их nightly-сборка прошла) | нет | роутеры с OpenWrt и RAM от 64 MB (ниже) |
 
 ## Радио
-<!-- source: #radios sha256:fa5c11f71d56 -->
+<!-- source: #radios sha256:65caefce2b1f -->
 
 | Радио | Чип, прошивка | `radio` | `backend` | `baud`, `flow`, `reset` |
 |---|---|---|---|---|
@@ -39,7 +39,7 @@ serial-over-TCP в локальной сети. Это один статичес
 | NCP zigbee-rs на плате nRF52840 с собственным USB (ProMicro, совместимая с nice!nano, Nordic nRF52840 Dongle PCA10059) | nRF52840, ZRHP; проверено на ProMicro с NCP 0.1.11 и хабом 0.7.3 (2026-12-22); PCA10059 — в USB-порту хаба на ESP32-S31 | `/dev/serial/by-id/usb-Zigbee-RS_nRF52840-ProMicro-NCP_<serial>-if00` (ProMicro) | `zrhp` (или `auto`) | 115200 (USB CDC игнорирует скорость), `none`; права на порт: [Последовательные порты](#последовательные-порты) |
 | SONOFF ZBDongle-P (и другие стики TI) | TI CC2652P/P7, CC1352P, координатор Z-Stack 3.x.0 (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (или `auto`) | 115200, `none`, рекомендуется `dtr-rts`; **экспериментально** ([docs/znp-backend.md](znp-backend.ru.md): проверено на одном ZBDongle-P) |
 | SMLIGHT SLZB-06, -06P7, UZG-01, HamGeek HMG-01 Plus (радио TI за TCP-мостом) | TI CC2652P/P7, Z-Stack 3.x.0 | `tcp://…:6638` | `znp` (или `auto`) | собственная скорость моста; **экспериментально** (хостовые тесты и стик CC2652P за локальным мостом; на этих платах ещё не запускалось) |
-| ZiGate v1, PiZiGate, ZiGate Ethernet (`ser2net`) | NXP JN5169, **образ Hub NCP ABI** из zigate-jn5169-firmware (не стоковые 3.1e/3.21) | `/dev/ttyUSB0`, `/dev/ttyAMA0` или `tcp://…` | только `zigate` (никогда `auto`) | 115200, `none`, `reset` `none`; **экспериментально, на железе не квалифицировано** ([docs/zigate-backend.md](zigate-backend.ru.md): прошивка, ограничения, чек-лист HIL) |
+| ZiGate v1, PiZiGate, ZiGate Ethernet (`ser2net`) | NXP JN5169, **образ Hub NCP ABI** из zigate-jn5169-firmware (не стоковые 3.1e/3.21) | `/dev/ttyUSB0`, `/dev/ttyAMA0` или `tcp://…` | только `zigate` (никогда `auto`) | 115200, `none`, `reset` `none`; **экспериментально**, работал на одном модуле JN5169 ([docs/zigate-backend.md](zigate-backend.ru.md): прошивка, ограничения, чек-лист HIL) |
 
 `auto` опрашивает радио при каждом старте: проба EmberZNet (сброс ASH и
 версия), проба zigbee-rs (рукопожатие связи ZRHP), затем проба Z-Stack (MT
@@ -49,10 +49,10 @@ Z-Stack); ни одна ничего не записывает в радио и 
 даётся 4 с на загрузку). Ответивший бэкенд сохраняется в `ncp.json` и в
 следующий раз опрашивается первым. EmberZNet старше 6.7 (EZSP до 8, старый
 формат кадров) отвергается: обновите радио прошивальщиком производителя.
-EZSP 13 (EmberZNet 7.4.x) и EZSP 9 (EmberZNet 7.1.1 на ZBT-1, на macOS и в
+EZSP 19 (EmberZNet 9.1.0), EZSP 13 (7.4.x) и EZSP 9 (EmberZNet 7.1.1 на ZBT-1, на macOS и в
 USB-порту ESP32-S31: удерживаемая сеть, бэкап и восстановление, poll
 спящих устройств) проверены на оборудовании; остальные версии работают по
-исходникам SDK и на симуляторе, и сессия на любой версии, кроме 9 и 13,
+исходникам SDK и на симуляторе, и сессия на любой другой версии
 пишет в лог, что версия ещё не проверена на
 оборудовании (docs/ezsp-backend.md, «Versions»). Радио Z-Stack сообщается со
 своим `SYS_VERSION` (продукт, сборка, версия MT и транспорт: `hub/info`
@@ -146,10 +146,10 @@ systemd-resolved хоста в Home Assistant OS); в контейнере в с
 используйте адрес или `--network host`.
 
 ## Установка бинарника (systemd)
-<!-- source: #install-the-binary-systemd sha256:a970e41bffad -->
+<!-- source: #install-the-binary-systemd sha256:52b2aea1bdee -->
 
 ```sh
-v=0.5.0 arch=aarch64   # hub 0.5.0 or later; x86_64, aarch64, armv7, mips, mipsel
+v=0.7.11 arch=aarch64   # the newest release; x86_64, aarch64, armv7, mips, mipsel
 base=https://github.com/faronov/zigbee-rs-hub/releases/download/hub-v$v
 curl -LO $base/zigbee-rs-hub-$v-linux-$arch -LO $base/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
@@ -277,7 +277,7 @@ SD-карте это занимает время, и хаб ждёт до 60 с.
 (`--restart unless-stopped`), заново находя устройство.
 
 ## Home Assistant
-<!-- source: #home-assistant sha256:ad9838c1c601 -->
+<!-- source: #home-assistant sha256:e2b2c249b36b -->
 
 - **Дополнение** ([faronov/ha-addons](https://github.com/faronov/ha-addons);
   amd64 и aarch64, как Home Assistant с 2025.12): **Settings › Add-ons ›
@@ -288,8 +288,8 @@ SD-карте это занимает время, и хаб ждёт до 60 с.
   объявляет хаб Home Assistant через Supervisor (discovery: служба
   `zigbee_rs_hub` с адресом, портом и токеном), когда радио поднято и
   известен IEEE-адрес координатора (уникальный ID интеграции; не позже
-  чем через 90 с после старта): интеграция с поддержкой discovery
-  (faronov/ha-zigbee-rs-hub#7) добавляет его после одного подтверждения.
+  чем через 90 с после старта): интеграция
+  (0.10.0 или новее) добавляет его после одного подтверждения.
 - **Интеграция** ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)):
   хост, порт 8080 и токен, как для ESP-хабов.
 - **Matter:** дополнение работает в сети хоста, поэтому его мост Matter
@@ -507,7 +507,7 @@ Updates and downloads. В `hub/system` — действующие настрой
 файлы заменяются атомарно.
 
 ### Самообновление
-<!-- source: #self-update sha256:1a19211a2929 -->
+<!-- source: #self-update sha256:ffa8eb11e9c1 -->
 
 С `self_update = true` самостоятельная установка обновляет сама себя:
 Settings › Firmware проверяет новейший релиз (`firmware/check`) и
@@ -553,9 +553,8 @@ Settings › Firmware проверяет новейший релиз (`firmware/
 MIPS, которые ничего не скачивают) нужно заявление релиза для бинарника
 (`release`, как на ESP-хабах: скопируйте его из `image-signatures.json`);
 без него — только с `self_update_unsigned = true` (`unauthenticated`).
-Сущности обновления в Home Assistant нужна версия интеграции, которая знает
-Linux-хаб (`firmware/status` `method: linux`); до тех пор обновляйте из
-веб-интерфейса. Пакет, образ контейнера и дополнение обновляются как раньше.
+Сущность обновления в Home Assistant делает то же самое (интеграция 0.13.0 или
+новее). Пакет, образ контейнера и дополнение обновляются как раньше.
 
 ### OpenWrt с маленькой flash
 <!-- source: #openwrt-with-little-flash sha256:49394e9b12ce -->
@@ -582,11 +581,11 @@ space_reserve_kib = 1024         # what stays free on the overlay
   устанавливается при перезапуске.
 
 ## Поведение
-<!-- source: #behaviour sha256:47d6c973f2f6 -->
+<!-- source: #behaviour sha256:82e1404058ae -->
 
 - **Сигналы:** SIGTERM и SIGINT останавливают демон после сохранения реестра
   и закрытия сессии радио; SIGHUP перезапускает его на месте (конфигурация
-  читается заново), как `hub/reboot` (кнопка **Restart** в веб-интерфейсе).
+  читается заново), как `hub/reboot` (кнопка **Reboot** в веб-интерфейсе).
   Сохранения данных он ждёт до 60 с и пишет в лог ошибку, если остановился
   без этого. Менеджер служб не должен убивать его раньше: стандартных 90 с
   systemd хватает, 10 с Docker и 5 с procd — нет ([Docker](#docker),
@@ -653,7 +652,7 @@ space_reserve_kib = 1024         # what stays free on the overlay
   отвечает за свои службы Matter ([мост Matter](#мост-matter)).
 
 ## Сравнение с ESP-хабами
-<!-- source: #compared-with-the-esp-hubs sha256:037b02d06fce -->
+<!-- source: #compared-with-the-esp-hubs sha256:72aa06b66a79 -->
 
 У хаба для Linux нет ограничений по flash и RAM, поэтому в его сборках есть
 все функции приложения, которые не зависят от платы ESP:
@@ -666,17 +665,18 @@ space_reserve_kib = 1024         # what stays free on the overlay
 | Сервер OTA устройств Zigbee и хранилище образов | сервер везде, хранилище на 8 MB+ | да (`ota_store_mb`) |
 | Бэкап и восстановление сети, миграция из Zigbee2MQTT/ZHA | да | да |
 | Полный банк каталога, его собственная загрузка, веб-инструменты (`/zdefc/`) | образы 8 MB+ | да (сборки MIPS: без собственной загрузки, [#364](https://github.com/faronov/zigbee-rs-hub/issues/364)) |
-| Здоровье сети с дополнениями, карта топологии, Green Power (ZRHP), картинки устройств, Report a problem, консоль ZCL/Tuya (режим разработчика) | образы 8 MB+ | да |
-| Радио | своё радио платы, удалённое по TCP | ZRHP, EZSP, ZNP на последовательном порту или по TCP |
+| Карта сети, здоровье сети, картинки устройств | все образы (образы Thread BR на 4 MB — без дополнений здоровья) | да |
+| Report a problem, консоль ZCL/Tuya (режим разработчика) | образы 8 MB+ (кроме GW90-TI) | да |
+| Радио | своё радио платы, удалённое по TCP | ZRHP, EZSP, ZNP и ZiGate на последовательном порту или по TCP |
 | Обновление прошивки радио | ZRHP; радио TI и EFR32 на шлюзах | только ZRHP ([#362](https://github.com/faronov/zigbee-rs-hub/issues/362)) |
-| Приёмник Green Power на радио EZSP и ZNP | нет | нет ([#346](https://github.com/faronov/zigbee-rs-hub/issues/346)) |
+| Green Power | с радио zigbee-rs — все образы; с EmberZNet и Z-Stack — образы для 16 MB флеша | да, но не с ZiGate; радио Z-Stack нужен роутер с прокси Green Power рядом с устройствами |
 | API, объявленный через mDNS (`_zigbee-rs-hub._tcp`) | во всех образах, кроме `zrh-gw03` | нет: discovery через Supervisor у дополнения, файл службы Avahi (выше) ([#361](https://github.com/faronov/zigbee-rs-hub/issues/361)) |
 | Отчёты о сбоях | записи о паниках и дампы ядра | записи о паниках (без дампов ядра) |
-| Собственное обновление прошивки хаба (safeboot, подписанное онлайн-обновление) | да | неприменимо: хаб обновляет пакет, образ или дополнение |
+| Собственное обновление прошивки хаба (подписанное онлайн-обновление) | да | отдельный бинарник, если включено ([Самообновление](#самообновление)); иначе хаб обновляет пакет, образ или дополнение |
 | Wi-Fi, режимы загрузки, режим моста, сброс через GPIO, PTA-сосуществование, последовательная консоль | зависит от платы | неприменимо |
 
 ## Сборка
-<!-- source: #build sha256:0d03b59facae -->
+<!-- source: #build sha256:ee97f749d03e -->
 
 ```sh
 cargo build -p zigbee-rs-hub                       # this machine (macOS works too)
@@ -688,7 +688,7 @@ cargo +nightly zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-f
   --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort
 ```
 
-Снимки веб-интерфейса (`docs/images/ui/`, README › «Снимки экрана») делаются
+Снимки веб-интерфейса (`docs/images/ui/`, getting-started.ru.md › «Снимки экрана») делаются
 этой сборкой на симулированном радио: `python3 tools/screenshots.py`
 (Python с `playwright` и `pillow`; `pngquant` и `oxipng`, если установлены)
 собирает демон, запускает его на `127.0.0.1` с новым каталогом данных в

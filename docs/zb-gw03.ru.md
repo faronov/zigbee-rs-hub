@@ -2,11 +2,12 @@
 <!-- source: zb-gw03.md sha256:e3b0c44298fc -->
 
 # eWeLink ZB-GW03: установка хаба
-<!-- source: #ewelink-zb-gw03-installing-the-hub sha256:1e2a60394648 -->
+<!-- source: #ewelink-zb-gw03-installing-the-hub sha256:a5c0d44cefec -->
 
-**Состояние: есть отчёт (0.7.x).** У тестировщика на ZB-GW03 работает
-хаб (0.7.x); радио на его плате перепрошито по SWD открытым загрузчиком
-Gecko 3.2.1 и EmberZNet 9.0.2 (EZSP 18, см.
+**Состояние: есть отчёт (0.7.x).** Хаб работает у двух пользователей по
+Wi-Fi: на V1.4 со своим загрузчиком и EmberZNet 9.1.2 (хаб 0.7.11) и на плате,
+радио которой перепрошито по SWD открытым загрузчиком
+Gecko 3.2.1 и EmberZNet 9.0.2 (см.
 [открытый загрузчик](#открытый-загрузчик-перепрошит-по-swd)). Полной
 проверки пока нет, поэтому релиз по-прежнему помечает образ как
 экспериментальный. Образ (`zrh-gw03`) и его updater собираются в CI с проверками размера и
@@ -43,11 +44,11 @@ SmartWise Zigbee Bridge Pro; эта страница написана для п�
 - обновления через свой updater на таблице safeboot для lite.
 
 ## Сначала радио: EmberZNet 6.7 или новее
-<!-- source: #the-radio-first-emberznet-67-or-newer sha256:87a72fc3b703 -->
+<!-- source: #the-radio-first-emberznet-67-or-newer sha256:835a35b0f98d -->
 
 Бэкенд EZSP хаба говорит на **EZSP 8 и новее** (EmberZNet 6.7 и новее;
-`hub_ezsp::ezsp::version`, docs/ezsp-backend.md). EZSP 13 (EmberZNet 7.4) и
-EZSP 9 (EmberZNet 7.1.1, на других стиках) — версии, проверенные на
+`hub_ezsp::ezsp::version`, docs/ezsp-backend.md). EZSP 13 (EmberZNet 7.4),
+9 (EmberZNet 7.1.1) и 19 (EmberZNet 9.1) — версии, проверенные на
 оборудовании; EZSP 8 (EmberZNet 6.7.8, образ Tasmota) поддержан
 по исходникам SDK и на симуляторе, **на реальном экземпляре ещё не
 проверен**: лог хаба тогда сообщает `EZSP 8 is supported from the SDK
@@ -62,12 +63,12 @@ bootloader принимает только образы, подписанные 
 своими рисками.
 
 ### Ревизии платы и прошивка радио
-<!-- source: #board-revisions-and-the-radios-firmware sha256:ed4f45aa9ddd -->
+<!-- source: #board-revisions-and-the-radios-firmware sha256:166b6aecbbb1 -->
 
 | Плата | Загрузчик SM-011 | Какие образы принимает | С хабом |
 |---|---|---|---|
 | **ZB-GW03 V1.2** | Gecko Bootloader 1.3.x, ключ SONOFF ZBBridge | `ncp-uart-sw_6.7.8_115200.ota` от Tasmota (EmberZNet 6.7.8, EZSP 8) и `ncp-uart-nsw_6.7.9`; ничего новее для него не подписано | **`ncp-uart-sw_6.7.8`**: поддержан, на оборудовании ещё не проверен. Образы CoolKit 7.4.x этот загрузчик отвергает (ошибка GBL 0x50, несовпадение ключа) |
-| **ZB-GW03 V1.4** | Gecko Bootloader 1.9.x, ключ CoolKit | сборки CoolKit из [xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/master/firmware/ZigbeeBridge_SM-011-signed/EZSP), папка `ZigbeeBridge_SM-011-signed/EZSP` | **`ncp-uart-sw-7.4.5.0_115200.ota`** (EZSP 13, версия, с которой проверен бэкенд хаба) |
+| **ZB-GW03 V1.4** | Gecko Bootloader 1.9.x, ключ CoolKit | сборки CoolKit из [xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/master/firmware/ZigbeeBridge_SM-011-signed/EZSP), папка `ZigbeeBridge_SM-011-signed/EZSP` | **`ncp-uart-sw-7.4.5.0_115200.ota`** (EZSP 13) или `ncp_uart_sw-9.1.2.0_115200.ota` (EZSP 19, работает у пользователя на V1.4) |
 | **Любая, перепрошитая по SWD** ([открытый загрузчик](#открытый-загрузчик-перепрошит-по-swd)) | Gecko Bootloader 2.0 или новее, открытый (`easyiot_zb-gw04_bootloader` от Nerivec, 3.x) | обычные (plain) образы EFR32MG21: `easyiot_zb-gw04-1v1_zigbee_ncp_…_115200_sw_flow.gbl` от Nerivec | **EmberZNet 8.2.2.0** (стабильный релиз Nerivec, EZSP 18) или 9.0.2 (его pre-release, EZSP 18) |
 
 Меню загрузчика называет его версию (консоль `ncp bootloader` в загрузке
@@ -76,9 +77,9 @@ bring-up: `Gecko Bootloader v1.3.1` или `v1.9.1`); надпись на пла
 
 | Файл | EmberZNet | EZSP | С хабом |
 |---|---|---|---|
-| `ncp-uart-sw-7.4.5.0_115200.ota` | 7.4.5 | 13 | **используйте этот** (V1.4): версия, с которой проверен бэкенд EZSP хаба (как у Dongle Max) |
+| `ncp-uart-sw-7.4.5.0_115200.ota` | 7.4.5 | 13 | работает; хаб предлагает его онлайн |
 | `ncp-uart-sw_7.4.3.0_115200.ota` | 7.4.3 | 13 | тоже работает |
-| `ncp_uart_sw-9.1.2.0_115200.ota` | 9.1.2 | новее проверенных хабом | отвергается (`not among the verified versions`) |
+| `ncp_uart_sw-9.1.2.0_115200.ota` | 9.1.2 | 19 | работает: у пользователя на V1.4 |
 | `ncp-uart-sw_6.x`, `ncp-uart-nsw_6.5.5` | 6.x | 8 или старше | 6.7 и новее: поддержаны (EZSP 8); 6.5.5: отвергается |
 
 Образы `ncp-uart-sw` используют программное управление потоком (XON/XOFF)
@@ -582,7 +583,7 @@ API-токен и данные.
 | `hubdata` | 0x3C0000 | 256 KiB |
 
 ## 4. Первая загрузка и API-токен
-<!-- source: #4-first-boot-and-the-api-token sha256:7f717e67f5f7 -->
+<!-- source: #4-first-boot-and-the-api-token sha256:914f8d96edf7 -->
 
 Уберите провод GPIO0 и 3V3 адаптера, но оставьте его RX/TX/GND для лога.
 Подключите Ethernet и подайте питание на плату через USB-C. На порту
@@ -623,7 +624,7 @@ ethernet: up 192.168.x.y
 точку доступа: получите его, как выше, когда хаб окажется в вашей сети. Или
 задайте Wi-Fi в консоли: `wifi set <ssid> <password>`.
 
-Затем создайте сеть (**Settings › Zigbee network**) или оставьте ту, что
+Затем создайте сеть (**Create network** на странице Devices) или оставьте ту, что
 есть на радио (сеть, которой хаб не владеет, сначала нужно принять: **Adopt
 network**, выше), и добавьте хаб в Home Assistant (интеграция
 zigbee-rs-hub, тот же адрес и токен). Короткое нажатие кнопки открывает
@@ -637,7 +638,7 @@ zigbee-rs-hub, тот же адрес и токен). Короткое нажа�
    адресу 1 с тактовой частотой от GPIO17 и питанием от GPIO16 — это
    предположение этой страницы по настройкам Tasmota.
 3. **Радио.** `hub` показывает сессию EZSP (`ezsp: 1 session(s)`) и
-   EmberZNet 6.7.8 (V1.2, EZSP 8) или 7.4.5 (V1.4, EZSP 13).
+   EmberZNet 6.7.8 (V1.2, EZSP 8), 7.4.5 (V1.4, EZSP 13) или 9.1.2 (V1.4, EZSP 19).
    - `NCP speaks EZSP 7, at least 8` (или старше) значит, что радио старше
      EmberZNet 6.7: сначала прошейте образ для своей платы.
    - Ответа нет совсем (сбросы ASH истекают по таймауту): в загрузке
@@ -682,11 +683,11 @@ Upgrade, если загрузчик его примет, или оставьт�
 Zigbee2MQTT через TCP-мост Tasmota.
 
 ## Известные ограничения
-<!-- source: #known-limitations sha256:6dd03d5715c2 -->
+<!-- source: #known-limitations sha256:7031c543be42 -->
 
 - **Нет полной проверки**: пины и уровни взяты из шаблона Tasmota и
-  конфигурации ESPHome; у тестировщика хаб работает, но не все функции на
-  нём проверены.
+  конфигурации ESPHome; хаб работает у двух пользователей, но не все функции
+  проверены.
 - **Прошивка радио должна быть подписана для загрузчика платы** (V1.2: 6.7.8 /
   6.7.9 от Tasmota; V1.4: сборки CoolKit), если только загрузчик не заменён
   по SWD на открытый

@@ -2,7 +2,7 @@
 <!-- source: znp-backend.md sha256:e3b0c44298fc -->
 
 # Бэкенд координатора ZNP
-<!-- source: #znp-coordinator-backend sha256:eeba7c3b18ab -->
+<!-- source: #znp-coordinator-backend sha256:af7e757e3a05 -->
 
 `hub_znp::coord` (функция `coord`, включена по умолчанию) — бэкенд
 координатора хаба для прошивки координатора TI Z-Stack 3.x.0 («ZNP»):
@@ -17,8 +17,9 @@ Test (MT) из `hub-znp`. Проект: `docs/coordinator-boundary.md` §2, §3,
 ZBDongle-P, координатор Koenkk Z-Stack 3.x.0 20250321) из `hubctl` на Mac:
 сессия, создание сети, возобновление, разрешение подключения, группы,
 мощность передатчика, сканирование энергии, смена канала, таблицы, бэкап
-(резервная копия) и восстановление на стик (ниже, «На стике CC2652P»). К
-этому стику ни одно устройство не подключалось. В образе прошивки
+(резервная копия) и восстановление на стик (ниже, «На стике CC2652P»). С
+тех пор к такому стику подключались устройства, а выключатели Green Power
+сопрягались через роутер. В образе прошивки
 `zrh-lite-znp` 0.5.0 работал на устройствах HamGeek HMG-01 Plus у
 тестировщиков (CC2652P7, Z-Stack 20240710): загрузка, сессия ZNP, Ethernet,
 веб-интерфейс и подключённое устройство (`docs/coordinator-profiles.md`
@@ -26,9 +27,9 @@ ZBDongle-P, координатор Koenkk Z-Stack 3.x.0 20250321) из `hubctl` 
 порту или по TCP (удалённое радио, `docs/remote-radio.md`), а его `auto`
 находит радио Z-Stack («Автоопределение и `--probe`»). Образы прошивки с
 ним: `zrh-lite-znp` (lite-редакция для CC2652P7 в HMG-01 Plus,
-`docs/lite-edition.md`), `zrh-zbbp` (SONOFF Zigbee Bridge Pro) и `zrh-gw90`
-(AVATTO GW90-TI) — все с непроверенными или экспериментальными профилями
-плат; моделям SLZB-06 на TI и SONOFF Dongle-MP10 образ ещё нужен («В
+`docs/lite-edition.md`), `zrh-zbbp` (SONOFF Zigbee Bridge Pro), `zrh-gw90`
+(AVATTO GW90-TI) и `zrh-mp10` (SONOFF Dongle-MP10): каждый работает хотя бы у
+одного пользователя. Моделям SLZB-06 на TI образ ещё нужен («В
 прошивке»).
 
 Содержание: [Цели](#цели) · [Версии](#версии) ·
@@ -458,7 +459,7 @@ Z-Stack создаёт элементы NV сети, когда создаёт �
   `Backend::znp` поверх последовательного порта или TCP; `--probe`.
 
 ## В прошивке
-<!-- source: #in-the-firmware sha256:838e801e1a30 -->
+<!-- source: #in-the-firmware sha256:15ba3f4feade -->
 
 У `zrh-gateway` и `zrh-donglem` есть функция `znp`: она вкомпилирует
 бэкенд; рядом с `zrhp` настройка `ncp backend znp` (консоль) запускает
@@ -477,7 +478,7 @@ Zigbee Bridge Pro, с PSRAM, `firmware/zbbp`) и `zrh-gw90` (AVATTO GW90-TI,
 существуют, по одному на радио (`hub_core::profile::SLZB_06M`,
 `SLZB_06MG24`, `SLZB_06P7`, `SLZB_06_CC2652P`; не проверены; его образ
 `zrh-slzb06` работает по EZSP на радио SLZB-06M); образ для его моделей на
-TI (SLZB-06, -06p7) и профиль Dongle-MP10 — на будущее; в Dongle-M стоит
+TI (SLZB-06, -06p7) — на будущее; у Dongle-MP10 есть свой, `zrh-mp10`; в Dongle-M стоит
 MG24, он остаётся на EZSP/ZRHP. `tbr-hub` (плата Thread BR) не линкует
 hub-znp.
 
