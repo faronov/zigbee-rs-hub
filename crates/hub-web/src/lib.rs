@@ -57,9 +57,12 @@ pub const SETUP_BUDGET: usize = 3584;
 /// with Zopfli; from 44 KiB, where the largest variant, 44 826 B, went to
 /// 45 078 B with the NCP's update over its own link (`FW_*`), +252 B, to
 /// restore the headroom; from 46 KiB, where the largest variant, 47 029 B,
-/// went to 47 233 B with the Green Power warnings, +204 B); it counts in
-/// the firmware image.
-pub const PAGE_BUDGET: usize = 47 * 1024;
+/// went to 47 233 B with the Green Power warnings, +204 B; from 47 KiB,
+/// where the largest variant, 47 703 B, had 425 B left, for the recovery of
+/// a radio that does not answer: the Linux hub's went from 46 980 B to
+/// 48 130 B, the 4 MB S3's from 46 002 B to 47 266 B); it counts in the
+/// firmware image.
+pub const PAGE_BUDGET: usize = 48 * 1024;
 
 /// Budgets of the compressed modules (in any variant): the device
 /// definitions (`defs`, in the Catalog tab), Catalog, the ZCL console, Updates, the migration wizard, the device
@@ -743,6 +746,111 @@ eq(relParts(d([rel(set)]),"thread-br-h2-ncp"),null);
 "#
         );
         assert!(node(&js, ""), "the H2 set from the mirror");
+    }
+
+    /// A radio that does not answer (run in Node when it is installed): the
+    /// page shows what the hub says and brings the files it names; it asks
+    /// for the hub's own decision (`recover`, never `force`) with the outage
+    /// its owner saw, stops when the radio has answered meanwhile, asks once
+    /// more when the network may be lost, and drops a set that did not
+    /// arrive whole. By hand: the state asked again, `force`, plain words.
+    #[test]
+    fn a_silent_radio_gets_one_button() {
+        let page = include_str!("../web/index.html");
+        let part = |from: &str, to: &str| {
+            let a = page.find(from).unwrap_or_else(|| panic!("{from}"));
+            &page[a..a + page[a..].find(to).unwrap_or_else(|| panic!("{to}"))]
+        };
+        let js = [
+            r##"
+const eq=(a,b,m)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw Error(m+": "+a+" != "+b)},has=(t,w)=>{if(!t.includes(w))throw Error(JSON.stringify(w)+" not in: "+t)},not=(t,w)=>{if(t.includes(w))throw Error(JSON.stringify(w)+" in: "+t)};
+const els={},node=()=>{const n={text:"",hidden:false,classList:{toggle:(c,h)=>n.hidden=!!h},append(...x){n.text+=x.join("")}};Object.defineProperty(n,"textContent",{get:()=>n.text,set:v=>n.text=v});return n};
+const $=s=>els[s]||(els[s]=node()),el=(t,a,...c)=>"["+c.join("")+"]",sleep=()=>Promise.resolve(),toast=t=>log.push("toast "+t),busy=(b,p)=>p,loadNcp=()=>gnSil(),gnZ=()=>false,gnChip=()=>"H2",net={},hub={};
+let gnc,log,asks,mirror,says;const confirm=t=>{asks.push(t);return typeof says=="function"?says(t):says};
+const f=(role,b)=>({role,name:b+"-"+role,size:4,sha256:"00",site:b+"/"+role,statement:"st-"+b+"-"+role,statement_signature:"sig"});
+const board=id=>({id,files:["app","bootloader","partition_table"].map(r=>f(r,id))});
+const releases={products:[{product:"zrhp-ncp",releases:[{tag:"ncp-v0.1.17",version:"0.1.17",boards:[board("br4"),board("br2")]}]}]};
+globalThis.fetch=async(u,o)=>{if(!o.signal)throw Error("no deadline: "+u);if(mirror&&u.includes(mirror))throw Error("offline");return u.endsWith("releases.json")?{json:async()=>releases}:{arrayBuffer:async()=>new ArrayBuffer(4)}};
+// The hub: H2 is what the radio's flash turns out to be, S its state.
+let H2,S;
+const gnUp=async(u,sha,role,release)=>{log.push("up "+role+" "+release.statement);if(role=="partition_table")S.silent.ready=true};
+const call=async(t,p)=>{log.push(p?t+" "+JSON.stringify(p):t);
+ if(t=="ncp/update/probe"){S.job=H2.fails?{phase:"failed",message:H2.fails}:{phase:"done"};if(H2.board)S.release_board=H2.board;if(H2.answers)S.silent=null;else Object.assign(S.silent,H2.says)}
+ if(t=="ncp/update/start"&&H2.refuses)throw Error(H2.refuses);
+ return t=="ncp/update/status"?structuredClone(S):{}},act=call;
+const start=(h2={},s={},r={})=>{H2=h2;gnAsk=gnGo=undefined;rel={};log=[];asks=[];says=true;mirror="";S={silent:{outage:7,busy:false,network:null,ready:false},release_board:"br4",job:{},image:null,...s};Object.assign(S.silent||{},r);gnc=structuredClone(S);gnSil()},tick=()=>new Promise(r=>setTimeout(r));
+const ups=()=>log.filter(l=>l.startsWith("up ")),started=()=>log.filter(l=>l.startsWith("ncp/update/start"));
+"##,
+            part("const REL=", "\nlet rel="),
+            "\nlet rel={};\n",
+            part("function relFind(", "\n"),
+            "\n",
+            part("function relParts(d,board){", "// hub:end"),
+            part("const relBytes=", "\n"),
+            "\n",
+            part("const relGet=", "\n"),
+            "\n",
+            part("const gnStart=", "\nasync function gnUp"),
+            "\n",
+            part("$(\"#gnb\").onclick=", "\n// Install the pinned image"),
+            "\n",
+            r##"
+const GO='ncp/update/start {"confirm":true,"method":"recover","outage":7,"lose_network":false}';
+(async()=>{
+ // It answers: no card, nothing asked.
+ start({},{silent:null});await tick();eq([$("#gns").hidden,log],[true,[]],"it answers");
+ // An empty H2 with 2 MB on a new hub.
+ start({board:"br2"});await tick();eq([$("#gns").hidden,$("#gnz").text,$("#gnst").text,log],[false,"Install the zigbee-rs radio firmware (0.1.17)","There is no zigbee-rs firmware on the radio, or it does not answer.",[]],"new hub");
+ await $("#gnz").onclick();
+ for(const w of ["Install the zigbee-rs radio firmware (0.1.17)?","OpenThread","cannot back it up"])has(asks[0],w);
+ eq(ups(),["up app st-br2-app","up bootloader st-br2-bootloader","up partition_table st-br2-partition_table"],"the radio's image");
+ eq([log.indexOf("ncp/update/probe")<log.indexOf(ups()[0]),started(),asks.length,$("#gnb").disabled],[true,[GO],1,false],"looked at first");
+ not(log.join(),"force");
+ // The owner says no; the loader does not answer; the radio answers after the look; no release for it.
+ start();says=false;await $("#gnz").onclick();eq(log,[],"no");
+ start({fails:"no answer from the ROM loader (SYNC)"});await $("#gnz").onclick();has($("#gnp").text,"Not installed: no answer from the ROM loader");eq([ups(),started()],[[],[]],"no loader");
+ start({answers:true});await $("#gnz").onclick();has($("#gnp").text,"the radio has answered");eq([ups(),started()],[[],[]],"it answers now");
+ start({says:{outage:8}});await $("#gnz").onclick();has($("#gnp").text,"the radio has answered");eq(ups(),[],"another outage");
+ start({board:"br8"});await $("#gnz").onclick();has($("#gnp").text,"no release for br8");
+ // A file that does not arrive: the set is dropped, nothing started.
+ start({board:"br2"});await tick();mirror="partition_table";await $("#gnz").onclick();has($("#gnp").text,"Not installed: offline");eq([log.slice(-1),started()],[["ncp/update/abort"],[]],"half a set");
+ // The hub refuses: its words; then the same way again from its RAM, without another look.
+ start({board:"br2",refuses:"a restore is under way"});await $("#gnz").onclick();has($("#gnp").text,"Not installed: a restore is under way");
+ gnc=structuredClone(S);gnSil();eq($("#gnz").text,"Try again","again");H2.refuses="";log=[];await $("#gnz").onclick();eq(log,[GO,"toast Flashing…"],"again");
+ // Busy, or a job at work: no button.
+ start({},{},{busy:true});eq([$("#gnz").disabled],[true],"busy");has($("#gnst").text,"something else uses it");
+ gnAsk=1;gnc={silent:null,job:{running:true}};gnSil();eq([$("#gns").hidden,$("#gnz").disabled],[false,true],"running");
+ // Records of a network: what is known, and no more. No backup is fetched without a click.
+ start({},{},{network:"unknown"});has($("#gnst").text,"looks where the radio keeps it");not($("#gnst").text,"not gone");has($("#gnst").text,"[Save the hub's last backup]");
+ start({},{},{network:"kept"});has($("#gnst").text,"does not touch the place");await tick();eq(log,[],"no backup fetched");
+ // The place is not known after the look: asked once more.
+ start({board:"br2"},{},{network:"unknown"});await $("#gnz").onclick();eq(asks.length,2,"asked twice");has(asks[1],"may not find it");eq(started(),[GO.replace("false","true")],"agreed");
+ start({board:"br2"},{},{network:"unknown"});says=t=>!t.includes("may not find it");await $("#gnz").onclick();eq([ups(),started()],[[],[]],"not agreed");
+ // By hand: the state asked again, force and the outage; an answering radio: neither.
+ const by=async s=>{start({},s);gnc={silent:null,image:null};log=[];await $("#gnb").onclick({});return[started()[0],asks[0]]},img={kind:"zrhp",fw:"0.1.17",parts:{app:{},bootloader:{}}};
+ let[g,w]=await by({image:img});eq(g,'ncp/update/start {"confirm":true,"reinstall":false,"foreign":false,"method":"auto","force":true,"outage":7}',"by hand");for(const x of ["cannot back it up","does not check","merged.bin"])has(w,x);
+ [g,w]=await by({silent:null,image:img});eq(g,'ncp/update/start {"confirm":true,"reinstall":false,"foreign":false,"method":"auto"}',"an answering radio");has(w,"backed up first");not(w,"does not check");
+ process.exit(0)})().catch(e=>{console.error(e);process.exit(1)});
+"##,
+        ]
+        .concat();
+        assert!(node(&js, ""), "a radio that does not answer");
+        // The Check for update line, and a refusal that came before anything was written.
+        let line = part("$(\"#gno\").textContent=!rb?", ";$(\"#gni\")");
+        let row = part("[\"Flashing\",", ",[\"Last update\"");
+        let state = part("const netSt=", "\n");
+        let js = format!(
+            r##"
+{state}
+const $=()=>o,o={{}},rb=1,net={{}},gnc={{}},n={{tag:"ncp-v0.1.17"}},say=(nv,nn)=>{{{line};return o.textContent}},row=(j,u,zj)=>{row}[1];
+const eq=(a,b)=>{{if(a!==b)throw Error(a+" != "+b)}};
+if(say("",false).includes("up to date"))throw Error(say("",false));eq(say("0.1.17",false),"up to date (ncp-v0.1.17)");
+eq(netSt({{state:"none",ownership:"unknown",session:"down"}}),"the radio does not answer");eq(netSt({{state:"up",ownership:"owned",session:"ready"}}),"up");eq(netSt({{state:"none",ownership:"lost",session:"ready"}}),"none (lost)");eq(netSt({{}}),undefined);
+eq(row({{phase:"failed",message:"refused"}},{{}},{{}}),"failed: refused");eq(row({{phase:"failed",message:"x"}},{{message:"x"}},{{}}),false);
+eq(row({{running:true,phase:"writing",sent:1,total:2}},{{}},{{}}),"writing, 50 %");
+"##
+        );
+        assert!(node(&js, ""), "the radio card's lines");
     }
 
     /// The radio card's choices for the Dongle Max's MG24 (`gkPlan`, run in
@@ -2420,7 +2528,7 @@ const NONE={definitions:3,user_definitions:0,features:["tuya"],unavailable:why};
             // hub's paths are relative to the page (Home Assistant's
             // ingress serves it under a path of its own).
             assert!(all.match_indices("import(").all(|(i, _)| all[i..].starts_with("import(\"./zdefc/")));
-            let fetches = ["fetch(\"ui/\"+UIB+\"/\"+n+\".js\")", "fetch(\"status\",", "fetch(\"./\",", "fetch(REL+", "fetch(o.url)"];
+            let fetches = ["fetch(\"ui/\"+UIB+\"/\"+n+\".js\")", "fetch(\"status\",", "fetch(\"./\",", "fetch(REL+", "fetch(o.url)", "fetch(o.url,{signal:"];
             assert!(page.match_indices("fetch(").all(|(i, _)| fetches.iter().any(|f| page[i..].starts_with(f))));
             assert!(page.match_indices("XMLHttpRequest").all(|(i, _)| page[i..].starts_with("XMLHttpRequest;x.open(\"POST\",\"upload\")")));
             for m in &b.modules {
