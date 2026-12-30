@@ -149,7 +149,7 @@ SHA-256):
 | `files` | 0xC60000 | 3 712 KiB | LittleFS от SONOFF: `config.json`, `device_info.json`, `indicator.json`, информация о MG24 и заводская конфигурация IEEE, промежуточное хранение обновлений MG24 | только чтение до занятия; затем область данных хаба (следующий раздел) |
 
 ### Установка
-<!-- source: #installation sha256:85d39a57c75f -->
+<!-- source: #installation sha256:ecf3e32d22c0 -->
 
 **Продукт: веб-консоль SONOFF**, Firmware → ESP32-D0WDR2-V3 → Upload & Flash
 Firmware, с `zrh-donglem-<version>-app.bin` из релиза хаба (`hub-v*`,
@@ -168,8 +168,8 @@ SHA-256, около 2,96 MB из слота 6 MiB. Имя проекта — `li
 `otadata`. Релиз несёт те же две части для esptool:
 `zrh-donglem-<version>-app.bin` по 0x660000 и
 `zrh-donglem-<version>-otadata-ota1.bin` по 0x5D000 (в этом порядке, две
-команды `write-flash`, никогда не стирание; примечания к релизу их
-перечисляют). Веб-прошивальщик показывает запись Dongle Max из релиза
+команды `write-flash`, никогда не стирание; их показывает
+веб-прошивальщик). Веб-прошивальщик показывает запись Dongle Max из релиза
 (`sonoff-dongle-max`, `"web_install": false` в `release-manifest-full.json`) без
 кнопки установки: ESP Web Tools всегда предлагает стереть чип, что удалило бы
 загрузчик, таблицу, `nvs` и заводские данные SONOFF.
@@ -177,7 +177,7 @@ SHA-256, около 2,96 MB из слота 6 MiB. Имя проекта — `li
 **Оба пути предполагают стоковый `otadata`**: сектор 0 содержит seq 1 от
 SONOFF (его приложение в `ota_0`), а сектор 1 пуст или содержит сектор
 `otadata-ota1` из релиза с образом `zrh-donglem` в `ota_1` после установки
-хаба по USB. Примечания к релизу (и `precheck` манифеста) сначала читают по
+хаба по USB. Шаги в веб-прошивальщике (`precheck` манифеста) сначала читают по
 USB `otadata` и начало `ota_1` (`esptool --chip esp32 read-flash 0x5C000
 0x2000 otadata.bin`, `read-flash 0x660000 0x100 ota1.bin`) и продолжают,
 только если однострочная проверка печатает `OK` (бэкап лабораторного

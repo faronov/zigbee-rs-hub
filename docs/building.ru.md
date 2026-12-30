@@ -81,7 +81,7 @@ hubctl --backend znp --serial /dev/ttyUSB0 serve                            # th
 ```
 
 ## Как выпустить релиз
-<!-- source: #making-a-release sha256:07ccdda19bf3 -->
+<!-- source: #making-a-release sha256:53c7b32600cd -->
 
 **Как выпустить релиз:** выставить версию в `firmware/hub/Cargo.toml` и
 `CONFIG_APP_PROJECT_VER` (`firmware/hub/sdkconfig.defaults`) и ту же версию
@@ -89,9 +89,8 @@ hubctl --backend znp --serial /dev/ttyUSB0 serve                            # th
 версию), обновить `Cargo.lock` (`cargo update -p tbr-hub -p zrh-donglem`),
 собрать раздел релиза в [CHANGELOG.md](../CHANGELOG.md) из фрагментов
 журнала (`python3 tools/changelog.py build --version X.Y.Z`: записывает
-`## X.Y.Z (дата)` с записями фрагментов по категориям и удаляет
-`changelog.d/*.md`; `preview` сначала покажет его), вручную написать над
-категориями сводку релиза (и Highlights, Upgrading, …)
+`## X.Y.Z (дата)` с записями фрагментов и удаляет `changelog.d/*.md`;
+`preview` сначала покажет его), сократить его примерно до 100 слов
 ([CONTRIBUTING.ru.md](../CONTRIBUTING.ru.md#журнал-изменений)),
 закоммитить, затем `git tag hub-vX.Y.Z && git push origin hub-vX.Y.Z`. `hub-release.yml`
 проверяет версии (и те, что в собранных приложениях) и раздел журнала
@@ -108,8 +107,8 @@ hubctl --backend znp --serial /dev/ttyUSB0 serve                            # th
 для редакции для разработчиков) и сектор `otadata`, который его выбирает
 (`zrh-donglem-X.Y.Z-otadata-ota1.bin`, по 0x5D000); `release-manifest.json`
 (подписан; называет `release-manifest-full.json`, где описан каждый файл)
-и `SHA256SUMS`. Описание релиза — раздел журнала изменений, затем команды
-esptool. Обе разметки содержат MQTT; образы 8 МБ также включают расширенную
+и `SHA256SUMS`. Описание релиза — раздел журнала изменений, как установить и
+ссылка на все изменения; команды установки — в руководствах по платам. Обе разметки содержат MQTT; образы 8 МБ также включают расширенную
 консоль и хранилище образов Zigbee OTA (`features` у каждой платы в
 манифесте; `tools/build-hub-firmware.sh`). Суффикс (`hub-v0.2.0-rc.1`)
 делает пре-релиз. Переменная репозитория `HUB_RELEASE_DONGLEM=false`

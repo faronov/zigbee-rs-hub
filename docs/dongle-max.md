@@ -163,7 +163,7 @@ on hardware.**
 sector. A release carries the same two parts for esptool:
 `zrh-donglem-<version>-app.bin` at 0x660000 and
 `zrh-donglem-<version>-otadata-ota1.bin` at 0x5D000 (written in that order,
-two `write-flash` commands, never an erase; the release notes list them).
+two `write-flash` commands, never an erase; the web flasher shows them).
 The web flasher lists the release's Dongle Max entry (`sonoff-dongle-max`,
 `"web_install": false` in `release-manifest-full.json`) without an install
 button: ESP Web Tools always offers to erase the chip, which would remove
@@ -172,7 +172,7 @@ SONOFF's bootloader, table, `nvs` and factory data.
 **Both routes assume the stock `otadata`**: sector 0 holds SONOFF's seq 1
 (its application in `ota_0`) and sector 1 is blank, or holds the release's
 `otadata-ota1` sector with a `zrh-donglem` image in `ota_1` after a USB
-install of the hub. The release notes (and the manifest's `precheck`) read
+install of the hub. The web flasher's steps (the manifest's `precheck`) read
 `otadata` and the start of `ota_1` over USB first
 (`esptool --chip esp32 read-flash 0x5C000 0x2000 otadata.bin`,
 `read-flash 0x660000 0x100 ota1.bin`) and go on only if a one-line check

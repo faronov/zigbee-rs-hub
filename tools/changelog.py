@@ -4,16 +4,17 @@
 A pull request with a user-visible change adds one file of its own,
 `changelog.d/<slug>.md`, instead of editing CHANGELOG.md: parallel pull
 requests then never touch the same lines. A fragment is one or more
-categories, each a `### <Category>` heading followed by its bullet(s), in
-CHANGELOG.md's style:
+categories, each a `### <Category>` heading followed by its bullet(s): one
+line per change, for users, with a link to the details:
 
     ### Fixes
 
-    - **The radio card names the firmware again** (#123). ...
+    - The radio card names the firmware again ([#123](https://github.com/faronov/zigbee-rs-hub/pull/123))
 
 The release pull request assembles them into the release's section of
 CHANGELOG.md and deletes them (`build`); CHANGELOG.md has no Unreleased
-section.
+section. A section is the release's notes: about 100 words, a warning above
+WORDS_WARN, an error above WORDS_MAX.
 
     tools/changelog.py check                         # the fragments' format (CI)
     tools/changelog.py preview [--version X.Y.Z]     # the section build would write
@@ -33,19 +34,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FRAGMENTS = "changelog.d"
 CHANGELOG = "CHANGELOG.md"
-# The categories a fragment may use, in the order of a release's section.
-# Highlights, "Upgrading from ...", "Tested on hardware" and the release's
-# summary are written by hand in the release pull request.
-CATEGORIES = ("New", "Experimental", "Changes", "Fixes", "Known limitations")
+# The categories a fragment may use, in the order of a release's section, and
+# the headings they are written under.
+CATEGORIES = ("New", "Experimental", "Changes", "Fixes", "Before you update", "Known limitations")
+HEADINGS = {c: "What's new" for c in CATEGORIES[:4]} | {c: c for c in CATEGORIES[4:]}
+WORDS_WARN, WORDS_MAX = 120, 150
+ENTRY_WORDS_MAX = 40
+# The sections up to this release were written before the limit.
+UNLIMITED_UNTIL = (0, 7, 11)
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*\.md$")
 CATEGORY_RE = re.compile(r"^### (.+?)\s*$")
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?$")
 SECTION_RE = re.compile(r"^## ")
+RELEASE_RE = re.compile(r"^## ([0-9]+)\.([0-9]+)\.([0-9]+)(\S*)")
+LINK_RE = re.compile(r"\]\([^)\s]+\)")
 UNRELEASED_RE = re.compile(r"^## \[?unreleased\]?\s*$", re.I)
 
 
 class FragmentError(Exception):
     pass
+
+
+def words(text: str) -> int:
+    """The words a reader sees: without link targets and list marks."""
+    return sum(1 for w in LINK_RE.sub("]", text).split() if re.search(r"\w", w))
 
 
 def fragment_files(root: Path) -> list[Path]:
@@ -86,7 +98,14 @@ def parse(path: Path) -> dict[str, str]:
                 raise FragmentError(f"{rel}:{no}: a fragment starts with '### <Category>' ({', '.join(CATEGORIES)})")
             continue
         if not any(l.strip() for l in out[current]) and line.strip() and not line.startswith("- "):
-            raise FragmentError(f"{rel}:{no}: a category's entries are a bullet list ('- **What changed** ...')")
+            raise FragmentError(f"{rel}:{no}: a category's entries are a bullet list ('- What changed ([#1](...))')")
+        if line.strip():
+            if not line.startswith("- "):
+                raise FragmentError(f"{rel}:{no}: one line per change ('- ...'); the details are behind its link")
+            if not LINK_RE.search(line):
+                raise FragmentError(f"{rel}:{no}: no link to the issue, pull request or guide with the details")
+            if words(line) > ENTRY_WORDS_MAX:
+                raise FragmentError(f"{rel}:{no}: {words(line)} words, at most {ENTRY_WORDS_MAX}")
         out[current].append(line)
     if not out:
         raise FragmentError(f"{rel}: empty; a fragment starts with '### <Category>' ({', '.join(CATEGORIES)})")
@@ -117,10 +136,10 @@ def section(root: Path, version: str, date: str) -> tuple[str, list[Path]]:
     # Newest first, as CHANGELOG.md's entries were written; same commit: by name.
     parsed.sort(key=lambda x: (-x[0], x[1]))
     lines = [f"## {version} ({date})", ""]
-    for cat in CATEGORIES:
-        bodies = [p[cat] for _, _, p in parsed if cat in p]
+    for heading in dict.fromkeys(HEADINGS.values()):
+        bodies = [p[cat] for cat in CATEGORIES if HEADINGS[cat] == heading for _, _, p in parsed if cat in p]
         if bodies:
-            lines += [f"### {cat}", "", "\n".join(bodies), ""]
+            lines += [f"### {heading}", "", "\n".join(bodies), ""]
     return "\n".join(lines), files
 
 
@@ -136,6 +155,33 @@ def check_changelog(root: Path) -> list[str]:
     return errors
 
 
+def section_lengths(changelog: str) -> list[tuple[str, int]]:
+    """(version, words) of each release's section that the limit applies to."""
+    out: list[tuple[str, int]] = []
+    limited = False
+    for line in changelog.splitlines():
+        m = RELEASE_RE.match(line)
+        if m:
+            limited = tuple(map(int, m.groups()[:3])) > UNLIMITED_UNTIL
+            if limited:
+                out.append((".".join(m.groups()[:3]) + m.group(4), 0))
+        elif SECTION_RE.match(line):
+            limited = False
+        elif limited:
+            out[-1] = (out[-1][0], out[-1][1] + words(line))
+    return out
+
+
+def lengths(root: Path) -> tuple[list[str], list[str]]:
+    """Errors and warnings: sections that are too long to be read."""
+    path = root / CHANGELOG
+    sections = section_lengths(path.read_text(encoding="utf-8")) if path.exists() else []
+    text = "is the text of the release page: about 100 words, one line per change"
+    errors = [f"{CHANGELOG}: {v} has {n} words, at most {WORDS_MAX}: it {text}" for v, n in sections if n > WORDS_MAX]
+    warnings = [f"{CHANGELOG}: {v} has {n} words: it {text}" for v, n in sections if WORDS_WARN < n <= WORDS_MAX]
+    return errors, warnings
+
+
 def check(root: Path) -> list[str]:
     errors = check_changelog(root)
     for f in fragment_files(root):
@@ -143,7 +189,7 @@ def check(root: Path) -> list[str]:
             parse(f)
         except FragmentError as e:
             errors.append(str(e))
-    return errors
+    return errors + lengths(root)[0]
 
 
 def insert(changelog: str, version: str, text: str) -> str:
@@ -169,7 +215,8 @@ def build(root: Path, version: str, date: str) -> int:
     for f in files:
         f.unlink()
     print(f"{CHANGELOG}: ## {version} ({date}) from {len(files)} fragments; removed them from {FRAGMENTS}/")
-    print("Now write the release's summary (and Highlights, Upgrading, ...) above its categories.")
+    n = words(text.split("\n", 1)[1])
+    print(f"{n} words. Read it as a user: keep about 100 words, and \"Before you update\" only if something must be done.")
     return 0
 
 
@@ -192,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
             errors = check(root)
             for e in errors:
                 print(f"::error::{e}" if ci else f"error: {e}")
+            for w in lengths(root)[1]:
+                print(f"::warning::{w}" if ci else f"warning: {w}")
             print(f"changelog: {len(fragment_files(root))} fragments, {len(errors)} errors")
             return 1 if errors else 0
         if args.cmd == "build" and not VERSION_RE.match(args.version):

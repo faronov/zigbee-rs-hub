@@ -461,7 +461,6 @@ jobs:
             prerelease: ${{ needs.meta.outputs.prerelease }}
             channel: ${{ needs.meta.outputs.channel }}
             signed: ${{ needs.meta.outputs.signed }}
-            prev: ${{ steps.notes.outputs.prev }}
             # The SHA-256 of dist/SHA256SUMS, checked in `assemble`.
             sums: ${{ steps.sums.outputs.sums }}
         steps:
@@ -517,7 +516,7 @@ jobs:
             # passport of these images: their updater's trust, backends and
             # NCP requirements, evidence level and the ways back
             # (docs/compatibility.md). Reported, not enforced: a gate that is
-            # not ok warns, and the release notes and the passport say so.
+            # not ok warns, and the run's summary and the passport say so.
             - name: Release gates and compatibility passport
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -531,20 +530,17 @@ jobs:
                   (cd dist && sha256sum compat-passport.json >>SHA256SUMS)
                   cat target/passport.md >>"$GITHUB_STEP_SUMMARY"
             - name: Release notes
-              id: notes
               env:
                   DRY_RUN: ${{ needs.meta.outputs.dry_run }}
                   TAG: ${{ needs.meta.outputs.tag }}
               run: |
                   set -euo pipefail
                   args=(--manifest dist/release-manifest.json)
+                  prev=$(git tag --list 'hub-v*' --sort=-v:refname | grep -vx "$TAG" | head -1 || true)
+                  [ -z "$prev" ] || args+=(--previous "$prev")
                   [ "$DRY_RUN" = true ] || args+=(--require-changelog)
                   python3 tools/release-notes.py "${args[@]}" >notes.md
-                  # The compatibility passport and the release gates (previous step).
-                  { echo; cat target/passport.md; } >>notes.md
-                  cat notes.md
-                  prev=$(git tag --list 'hub-v*' --sort=-v:refname | grep -vx "$TAG" | head -1 || true)
-                  echo "prev=$prev" >>"$GITHUB_OUTPUT"
+                  tee -a "$GITHUB_STEP_SUMMARY" <notes.md
             - name: The SHA-256 of the files' list
               id: sums
               run: echo "sums=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
@@ -998,13 +994,11 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   PRERELEASE: ${{ needs.build.outputs.prerelease }}
                   CHANNEL: ${{ needs.build.outputs.channel }}
-                  PREV: ${{ needs.build.outputs.prev }}
               run: |
                   set -euo pipefail
                   title="zigbee-rs hub ${{ needs.build.outputs.version }}"
                   [ "$CHANNEL" = dev ] && title="$title (development build, unsigned)"
-                  args=(-R "$GITHUB_REPOSITORY" --verify-tag --title "$title" --notes-file notes.md --generate-notes)
-                  [ -n "$PREV" ] && args+=(--notes-start-tag "$PREV")
+                  args=(-R "$GITHUB_REPOSITORY" --verify-tag --title "$title" --notes-file notes.md)
                   [ "$PRERELEASE" = true ] && args+=(--prerelease)
                   gh release create "$GITHUB_REF_NAME" "${args[@]}" dist/*
             - name: Ask the web flasher to rebuild

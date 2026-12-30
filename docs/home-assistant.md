@@ -10,9 +10,8 @@ and updates through HACS: HACS › ⋮ › *Custom repositories*, add
 download *zigbee-rs hub*, restart Home Assistant, then *Settings › Devices &
 services › Add integration › zigbee-rs hub* (host, port `80`, the API token
 from the hub console `token`). A copied install moves to HACS without losing
-its config entry (same domain). Each hub release's notes name the
-integration version to use; the integration's README has the compatibility
-table, the installation and migration steps, tests (end to end against
+its config entry (same domain). The integration's README names the version
+for each hub release (the compatibility table) and has the installation and migration steps, tests (end to end against
 `hubctl --sim serve` built from a hub release) and the API mapping.
 
 In short: one persistent WebSocket connection to
