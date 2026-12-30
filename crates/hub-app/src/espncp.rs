@@ -381,6 +381,8 @@ pub struct Staged {
     pub sha256: [u8; 32],
     /// Where it came from.
     pub authenticity: Authenticity,
+    /// The release board its statement names.
+    pub board: Option<String>,
 }
 
 /// The staged app's description.
@@ -714,6 +716,7 @@ impl Staging {
         if up.expect.is_some_and(|e| e != sha256) {
             return Err(refuse("verification_failed", "SHA-256 of the upload differs (upload aborted)"));
         }
+        let board = up.provenance.statement().map(|s| s.board.clone());
         let authenticity = up
             .provenance
             .finish(up.size, &sha256)
@@ -791,7 +794,7 @@ impl Staging {
             }
             Part::Bootloader | Part::Otadata => {}
         }
-        self.parts[part.index()] = Some(Staged { part, data: up.data, sha256, authenticity });
+        self.parts[part.index()] = Some(Staged { part, data: up.data, sha256, authenticity, board });
         Ok(part)
     }
 
@@ -951,9 +954,41 @@ impl Staging {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use hub_core::espimage::{APP_DESC_MAGIC, MAGIC};
+
+    /// The release of [`statement`]'s files.
+    pub(crate) const RELEASE: &str = "ncp-v0.1.8";
+
+    /// The parts of `board`'s image set, each with a statement of the
+    /// release given, or none; the app first.
+    pub(crate) fn set_of(board: &str, parts: &[(Part, Option<&str>)]) -> Staging {
+        let two = board != RELEASE_BOARD;
+        let mut s = Staging::default();
+        for (part, tag) in parts {
+            let mut data = match part {
+                Part::App => br_ncp(20_000),
+                Part::PartitionTable => table(if two { 0xE_0000 } else { 0x1E_0000 }),
+                _ => {
+                    let mut b = image(chip::ESP32H2, "", "", &[], 3000);
+                    b[32..36].fill(0);
+                    b
+                }
+            };
+            match part {
+                Part::PartitionTable if two => data[64 + 4..64 + 8].copy_from_slice(&0x1D_0000u32.to_le_bytes()),
+                Part::PartitionTable => {}
+                _ if two => data[3] = 0x1F,
+                _ => {}
+            }
+            match tag {
+                Some(t) => signed_upload(&mut s, *part, &data, &statement_of(*part, board, &data, t)).unwrap(),
+                None => upload(&mut s, *part, &data).unwrap(),
+            };
+        }
+        s
+    }
 
     fn image(chip: u16, project: &str, version: &str, extra: &[&[u8]], len: usize) -> Vec<u8> {
         let mut b: Vec<u8> = (0..len).map(|i| (i % 253) as u8).collect();
@@ -1001,11 +1036,15 @@ mod tests {
 
     /// A release statement of `data` as `part` of `board`, signed with a throwaway key of this test.
     fn statement(part: Part, board: &str, data: &[u8]) -> (String, Vec<u8>, [u8; 32]) {
+        statement_of(part, board, data, RELEASE)
+    }
+
+    fn statement_of(part: Part, board: &str, data: &[u8], tag: &str) -> (String, Vec<u8>, [u8; 32]) {
         use base64::Engine;
         let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([0x42; 32]));
         let s = hub_update::statement::Statement {
             repository: hub_update::release::NCP_REPO.into(),
-            tag: "ncp-v0.1.8".into(),
+            tag: tag.into(),
             board: board.into(),
             role: part.as_str().into(),
             name: format!("zrhp-ncp-h2-br-0.1.8-{}.bin", part.as_str()),
