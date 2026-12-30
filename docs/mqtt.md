@@ -69,11 +69,11 @@ UI and the HA integration see.
   [--mqtt-discovery] [--mqtt-base T] [--mqtt-user U --mqtt-password P]
   [--mqtt-settings FILE]` runs the bridge with four simulated devices;
   `hubctl mqtt-broker` is a small broker for tests (not for production).
-- **Firmware**: both **4 MB and 8 MB images** select cargo feature `mqtt`
-  through `tools/build-hub-firmware.sh`; the release manifest lists it
-  for each image. Builds without it answer `mqtt/*` with `unsupported`.
-  Release 0.2.0 included MQTT only in 8 MB images.
-  `mqtt` uses ESP-IDF's esp-mqtt; `mqtt-lite` (an option, in no standard image)
+- **Which hubs have it**: the Thread BR board, the ZBBridge-PR2, the Dongle
+  Max, the Dongle-MP10, the Egony S3-MG21 and the Linux hub. The lite edition
+  (HMG-01 Plus, Zigbee Bridge Pro, GW90-TI, ZB-GW03) does not: it answers
+  `mqtt/*` with `unsupported`.
+  `mqtt` uses ESP-IDF's esp-mqtt; `mqtt-lite` (the 4 MB images)
   the bridge's own MQTT client on lwIP sockets (esp-mqtt links esp-tls and
   the mbedtls TLS layer even for plain TCP; −62 KB). Size: +240 KB (the
   bridge ~180 KB, esp-mqtt with esp-tls/mbedtls ~62 KB). Static RAM +1.5 KB. At run time, only when

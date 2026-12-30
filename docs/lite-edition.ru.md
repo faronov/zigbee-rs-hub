@@ -2,7 +2,7 @@
 <!-- source: lite-edition.md sha256:e3b0c44298fc -->
 
 # Lite-редакция (классический ESP32 с 4 MB без PSRAM)
-<!-- source: #lite-edition-4-mb-classic-esp32-without-psram sha256:fad07471fe14 -->
+<!-- source: #lite-edition-4-mb-classic-esp32-without-psram sha256:7ef322eac8d2 -->
 
 **Состояние: экспериментально.** Оба образа и их updater собираются в CI с
 проверками размера, профиль платы и раскладка проверены хостовыми тестами,
@@ -55,7 +55,7 @@ ESP32-D0WDR2-V3, чья PSRAM непригодна, 16 MB flash, PoE; есть �
 `files`) и собственными пределами (`Resources::LITE_EZSP`, [Пределы
 устройств](#пределы-устройств)), со своими сборкой загрузчика и updater.
 Радио должно работать на EmberZNet 6.7 или новее (EZSP 8 или новее; на
-оборудовании проверены EZSP 9 и 13), а сохранённая на нём сеть, которой хаб
+оборудовании проверены EZSP 9, 13 и 19), а сохранённая на нём сеть, которой хаб
 не владеет, остаётся вне эфира, пока её не примут
 ([zb-gw03.md](zb-gw03.ru.md)). Его образ приложения на 14 KB больше, чем у
 `zrh-lite-znp`, статическая RAM на 0,3 KB меньше. Образ сразу с EZSP и ZRHP
@@ -65,7 +65,7 @@ ESP32-D0WDR2-V3, чья PSRAM непригодна, 16 MB flash, PoE; есть �
 DJT12LM, MFKZQ01LM, CTP-R01 работают там на общем уровне).
 
 ## Два образа: ZRHP или ZNP
-<!-- source: #two-images-zrhp-or-znp sha256:34d0c80e83b2 -->
+<!-- source: #two-images-zrhp-or-znp sha256:0d9a473ca629 -->
 
 Два образа lite отличаются только бэкендом координатора, то есть тем, что
 работает на радио:
@@ -76,7 +76,7 @@ DJT12LM, MFKZQ01LM, CTP-R01 работают там на общем уровне
 | Прошивка радио | нужна один раз: «flash Zigbee from URL» в XZG или `cc2538-bsl.py` по USB ([hmg01-plus.md](hmg01-plus.ru.md#2-радио)) | ничего делать не нужно, если на шлюзе уже Z-Stack от Koenkk (XZG поставляется с ним; у первого экземпляра был 20240710); проверьте сборку на странице Zigbee в XZG |
 | Прошивка (features `firmware/gateway`) | `lite`, `zrhp` (`firmware/lite`) | `lite-znp` = `lite`, `znp` и его пределы (`firmware/lite-znp`) |
 | Состояние на оборудовании ([по образам](compatibility.md)) | только симуляция: NCP zigbee-rs для CC2652P7 на оборудовании не запускался, ни один экземпляр не запускал `zrh-lite` | сообщения с мест: экземпляры HMG-01 Plus запускали `zrh-lite-znp` 0.5.0 (загрузка, сессия ZNP, принятая сеть, Ethernet и веб-интерфейс, подключённое устройство; [hmg01-plus.md](hmg01-plus.ru.md#что-показал-первый-экземпляр)); бэкенд ZNP также работал на стике CC2652P ([znp-backend.md](znp-backend.ru.md)) |
-| Существующая сеть Zigbee | новый NCP стартует пустым: импорт из бэкапа Z2M/ZHA (**Settings › Migration**) | остаётся на радио (Z-Stack хранит её в своей NV, `NcpNv`): хаб стартует на ней; импорт Z2M/ZHA приносит имена и настройки устройств |
+| Существующая сеть Zigbee | новый NCP стартует пустым: импорт из бэкапа Z2M/ZHA (**Settings › Migrate from Zigbee2MQTT or ZHA**) | остаётся на радио (Z-Stack хранит её в своей NV, `NcpNv`): хаб стартует на ней; импорт Z2M/ZHA приносит имена и настройки устройств |
 | Диагностика NCP | `ncp log` (лог NCP через ZRHP), `ncp bsl` | `ncp bsl`; сторожевой механизм Z-Stack сбрасывает замолчавшее радио линией сброса (GPIO16) |
 | Образ приложения | 2,71 MB | 2,67 MB, на 39 KB меньше ([Размер](#размер)) |
 | Свободная RAM, устройства (Ethernet / Wi-Fi) | потоки и состояние хостового ядра ZRHP: 25 / ~15 устройств | на ~30 KB больше свободно: 33 / ~24 устройства ([Пределы устройств](#пределы-устройств)) |
@@ -90,7 +90,7 @@ Z-Stack от TI: без прошивки радио, способ запусти
 другого образа (его updater принимает оба; или прошивка по USB): настройки
 сохраняются; сеть Zigbee живёт в прошивке радио, а записи хаба помечены
 бэкендом, который их создал, поэтому перенос сети между стеками идёт через
-бэкап и **Settings › Migration**.
+бэкап и **Settings › Backup and restore**.
 
 Всё остальное (веб-интерфейс, API, пределы, кроме предела устройств, сеть,
 раскладка, safeboot) в обоих одинаково.
@@ -99,20 +99,21 @@ Z-Stack от TI: без прошивки радио, способ запусти
 |---|---|
 | Образы | `zrh-lite-<version>` (`firmware/lite`, бинарник `zrh-lite`), `zrh-lite-znp-<version>` (`firmware/lite-znp`, бинарник `zrh-lite-znp`) |
 | Прошивка | `firmware/gateway` с feature `lite` и одним бэкендом (прошивка шлюзов на 16 MB с меньшим числом частей) |
-| Профиль платы | `hub_core::profile::HMG01_PLUS` (не проверен) |
+| Профиль платы | `hub_core::profile::HMG01_PLUS` |
 | Пределы | `hub_core::resources::Resources::LITE`, `Resources::LITE_ZNP` (`zrh-lite-znp`: больше устройств), `Resources::LITE_EZSP` (`zrh-gw03`) |
 | Раскладка | таблица safeboot `firmware/lite/partitions-safeboot.csv` (её updater в `factory`), `hub_core::layout::lite` (оба образа) |
 | Updater | `firmware/safeboot` для классического ESP32 (`zrh-safeboot`, LAN8720 с пинами профиля платы и Wi-Fi-станция; [Обновления](#обновления)) |
 | Релизные файлы (веб-прошивальщик устанавливает полный образ HMG-01 Plus и GW90-TI по 0x0 со стиранием после бэкапа, о котором спрашивает, затем предлагает настройку Wi-Fi через Improv Serial; Bridge Pro и ZB-GW03 он показывает без кнопки установки: esptool через UART-адаптер) | на образ: `<image>-<version>-full.bin` (все 4 MB, пишется по 0x0) и `<image>-<version>-app.bin` (`ota_0` по 0xF0000; также файл обновления); общие: `zrh-lite-<version>-bootloader.bin` (0x1000, откат приложения), `zrh-lite-<version>-partitions.bin` (0x8000), `zrh-lite-<version>-otadata.bin` (0xE000: выбирает хаб), `zrh-safeboot-<version>-lite.bin` (updater, 0x10000). Артефакт CI `lite-firmware`: те же файлы (`release-dryrun-lite/`), ELF и отчёты о размере |
 
 ## Что есть и чего нет
-<!-- source: #what-it-has-and-what-it-leaves-out sha256:0425f72d2428 -->
+<!-- source: #what-it-has-and-what-it-leaves-out sha256:e5f68696aab4 -->
 
 | Часть | Lite | Шлюзы на 16 MB (Dongle Max, SLZB-06) |
 |---|---|---|
 | Бэкенд координатора | один: **ZRHP** (`zrh-lite`) или **ZNP** (`zrh-lite-znp`) | EZSP, ZRHP (определяется при загрузке) |
 | Веб-интерфейс, WebSocket API, интеграция Home Assistant | да (страница шлюза без консоли ZCL и кнопок Report a problem) | да |
-| Устройства, группы, привязки, автоматизации, Green Power, сцены | да | да |
+| Устройства, группы, привязки, автоматизации, сцены | да | да |
+| Green Power | `zrh-lite` (есть в радио zigbee-rs) и `zrh-gw90`; нет в `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw03` | да |
 | Бэкап и восстановление сети, импорт Z2M/ZHA, карты, сканирование энергии | да (задания выполняются в собственном потоке, пока идут) | да |
 | Определения устройств | общая поддержка + определения, загруженные клиентом в `hubdata` (64 KiB) | + банки конвертеров (576 KiB) и веб-инструменты |
 | Zigbee OTA устройств | да, образы потоком от клиента (по одному) | + хранилище образов во flash |

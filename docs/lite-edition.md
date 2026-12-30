@@ -52,7 +52,7 @@ the **EZSP backend alone** (gateway feature `lite-ezsp`: `lite` and
 Max's MG24 tools or a `files` region) and its own limits
 (`Resources::LITE_EZSP`, [Device caps](#device-caps)), with its own
 bootloader build and updater. The radio must run EmberZNet 6.7 or newer
-(EZSP 8 or newer; verified on hardware: EZSP 9 and 13), and a network stored on
+(EZSP 8 or newer; verified on hardware: EZSP 9, 13 and 19), and a network stored on
 it that the hub does not own stays off the air until adopted
 ([zb-gw03.md](zb-gw03.md)). Its app image is 14 KB larger than `zrh-lite-znp`'s, its
 static RAM 0.3 KB smaller. An image with both EZSP and ZRHP (the Dongle
@@ -73,7 +73,7 @@ the radio runs:
 | Flashing the radio | needed once: XZG's "flash Zigbee from URL" or `cc2538-bsl.py` over USB ([hmg01-plus.md](hmg01-plus.md#2-the-radio)) | nothing to do when the gateway already runs Koenkk's Z-Stack (XZG ships it; the first unit had 20240710); check the build in XZG's Zigbee page |
 | Firmware (`firmware/gateway` features) | `lite`, `zrhp` (`firmware/lite`) | `lite-znp` = `lite`, `znp` and its limits (`firmware/lite-znp`) |
 | Hardware status ([per image](compatibility.md)) | simulated only: the zigbee-rs CC2652P7 NCP has not run on hardware, no unit has run `zrh-lite` | field-reported: HMG-01 Plus units ran `zrh-lite-znp` 0.5.0 (boot, the ZNP session, the network adopted, Ethernet and the web UI, a device paired; [hmg01-plus.md](hmg01-plus.md#what-the-first-unit-showed)); the ZNP backend also ran on a CC2652P stick ([znp-backend.md](znp-backend.md)) |
-| Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migration) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
+| Existing Zigbee network | the new NCP starts empty: imported from a Z2M/ZHA backup (Settings › Migrate from Zigbee2MQTT or ZHA) | stays on the radio (Z-Stack keeps it in its NV, `NcpNv`): the hub starts on it; a Z2M/ZHA import brings the devices' names and settings |
 | NCP diagnostics | `ncp log` (the NCP's log over ZRHP), `ncp bsl` | `ncp bsl`; the Z-Stack watchdog resets a silent radio on the reset line (GPIO16) |
 | App image | 2.71 MB | 2.67 MB, 39 KB smaller ([Size](#size)) |
 | Free RAM, devices (Ethernet / Wi-Fi) | the ZRHP host core's threads and state: 25 / ~15 devices | ~30 KB more free: 33 / ~24 devices ([Device caps](#device-caps)) |
@@ -87,7 +87,7 @@ for more devices. Switching later is an update with the other image's app
 file (its updater takes both; or a USB flash of it): the settings stay;
 the Zigbee network lives in the radio's firmware and the hub's records are
 tagged with the backend that made them, so moving a network between the
-stacks goes through a backup and Settings › Migration.
+stacks goes through a backup and Settings › Backup and restore.
 
 Everything else (web UI, API, limits but the device cap, network,
 layout, safeboot) is the same in both.
@@ -96,7 +96,7 @@ layout, safeboot) is the same in both.
 |---|---|
 | Images | `zrh-lite-<version>` (`firmware/lite`, binary `zrh-lite`), `zrh-lite-znp-<version>` (`firmware/lite-znp`, binary `zrh-lite-znp`) |
 | Firmware | `firmware/gateway` with the feature `lite` and one backend (the 16 MB gateways' firmware with fewer parts) |
-| Board profile | `hub_core::profile::HMG01_PLUS` (untested) |
+| Board profile | `hub_core::profile::HMG01_PLUS` |
 | Limits | `hub_core::resources::Resources::LITE`, `Resources::LITE_ZNP` (`zrh-lite-znp`: more devices), `Resources::LITE_EZSP` (`zrh-gw03`) |
 | Layout | the safeboot table `firmware/lite/partitions-safeboot.csv` (its updater in `factory`), `hub_core::layout::lite` (both images) |
 | Updater | `firmware/safeboot` for the classic ESP32 (`zrh-safeboot`, LAN8720 with the board profile's pins and the Wi-Fi station; [Updates](#updates)) |
@@ -108,7 +108,8 @@ layout, safeboot) is the same in both.
 |---|---|---|
 | Coordinator backend | one: **ZRHP** (`zrh-lite`) or **ZNP** (`zrh-lite-znp`) | EZSP, ZRHP (detected at boot) |
 | Web UI, WebSocket API, Home Assistant integration | yes (the gateway's page without the ZCL console and the Report a problem buttons) | yes |
-| Devices, groups, bindings, automations, Green Power, scenes | yes | yes |
+| Devices, groups, bindings, automations, scenes | yes | yes |
+| Green Power | `zrh-lite` (the zigbee-rs radio has it) and `zrh-gw90`; not `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw03` | yes |
 | Network backup, restore, Z2M/ZHA import, maps, energy scan | yes (jobs run on a thread of their own while they run) | yes |
 | Device definitions | generic support + definitions fetched by a client into `hubdata` (64 KiB) | + converter banks (576 KiB) and the web tools |
 | Zigbee device OTA | yes, images streamed from a client (one at a time) | + the image store in flash |

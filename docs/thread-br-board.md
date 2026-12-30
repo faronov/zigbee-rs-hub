@@ -8,8 +8,8 @@ ESP32-S3 runs the hub. An ESP32-H2 is its Zigbee radio: it runs the
 over the board's UART with ZRHP, the zigbee-rs host protocol (its
 specification is `docs/book/src/advanced/host-protocol.md` in zigbee-rs).
 
-**Status:** the 4 MB board with 8 MB of octal PSRAM passed the 0.5.0
-hardware checklist. The 8 MB images have not run on an 8 MB board yet
+**Status:** tested: the 4 MB board with 8 MB of octal PSRAM, last with hub
+0.7.11. The 8 MB images have not run on an 8 MB board yet
 ([Compatibility and recovery](compatibility.md)).
 
 **Install in short:**

@@ -2,9 +2,10 @@
 
 # eWeLink ZB-GW03: installing the hub
 
-**Status: field-reported (0.7.x).** A tester's ZB-GW03 runs the hub
-(0.7.x); its radio was reflashed over SWD with an open Gecko bootloader
-3.2.1 and EmberZNet 9.0.2 (EZSP 18, see
+**Status: field-reported (0.7.x).** Two users' units run the hub over Wi-Fi: a
+V1.4 with its own bootloader and EmberZNet 9.1.2 (hub 0.7.11), and one whose
+radio was reflashed over SWD with an open Gecko bootloader
+3.2.1 and EmberZNet 9.0.2 (see
 [open bootloader](#open-bootloader-reflashed-over-swd)). There is no full
 checklist yet, so the release still lists the image as experimental. The
 image (`zrh-gw03`) and its updater build in CI with size and stack gates,
@@ -45,7 +46,7 @@ alone** (gateway feature `lite-ezsp`):
 
 The hub's EZSP backend speaks **EZSP 8 and newer** (EmberZNet 6.7 and
 newer; `hub_ezsp::ezsp::version`, docs/ezsp-backend.md). EZSP 13
-(EmberZNet 7.4) and EZSP 9 (EmberZNet 7.1.1, on other sticks) are the
+(EmberZNet 7.4), 9 (EmberZNet 7.1.1) and 19 (EmberZNet 9.1) are the
 versions verified on hardware; EZSP 8
 (EmberZNet 6.7.8, Tasmota's image) is supported from the SDK sources and
 the simulator, **not yet verified on a unit**: the hub's log then says
@@ -65,7 +66,7 @@ own risks.
 | Board | SM-011 bootloader | Images it takes | With the hub |
 |---|---|---|---|
 | **ZB-GW03 V1.2** | Gecko Bootloader 1.3.x, SONOFF ZBBridge's key | Tasmota's `ncp-uart-sw_6.7.8_115200.ota` (EmberZNet 6.7.8, EZSP 8) and `ncp-uart-nsw_6.7.9`; nothing newer is signed for it | **`ncp-uart-sw_6.7.8`**: supported, not yet verified on hardware. CoolKit's 7.4.x images are refused by this bootloader (GBL error 0x50, a key mismatch) |
-| **ZB-GW03 V1.4** | Gecko Bootloader 1.9.x, CoolKit's key | CoolKit's builds from [xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/master/firmware/ZigbeeBridge_SM-011-signed/EZSP), folder `ZigbeeBridge_SM-011-signed/EZSP` | **`ncp-uart-sw-7.4.5.0_115200.ota`** (EZSP 13, the version the hub's backend is verified with) |
+| **ZB-GW03 V1.4** | Gecko Bootloader 1.9.x, CoolKit's key | CoolKit's builds from [xsp1989/zigbeeFirmware](https://github.com/xsp1989/zigbeeFirmware/tree/master/firmware/ZigbeeBridge_SM-011-signed/EZSP), folder `ZigbeeBridge_SM-011-signed/EZSP` | **`ncp-uart-sw-7.4.5.0_115200.ota`** (EZSP 13) or `ncp_uart_sw-9.1.2.0_115200.ota` (EZSP 19, runs on a user's V1.4) |
 | **Either, reflashed over SWD** ([open bootloader](#open-bootloader-reflashed-over-swd)) | Gecko Bootloader 2.0 or newer, open (Nerivec's `easyiot_zb-gw04_bootloader`, 3.x) | plain EFR32MG21 images: Nerivec's `easyiot_zb-gw04-1v1_zigbee_ncp_…_115200_sw_flow.gbl` | **EmberZNet 8.2.2.0** (Nerivec's stable release, EZSP 18) or 9.0.2 (its pre-release, EZSP 18) |
 
 The bootloader's menu names its version (console `ncp bootloader` in a
@@ -74,9 +75,9 @@ names the revision. The V1.4 images (CoolKit, xsp1989):
 
 | File | EmberZNet | EZSP | With the hub |
 |---|---|---|---|
-| `ncp-uart-sw-7.4.5.0_115200.ota` | 7.4.5 | 13 | **use this one** (V1.4): the version the hub's EZSP backend is verified with (the Dongle Max's) |
+| `ncp-uart-sw-7.4.5.0_115200.ota` | 7.4.5 | 13 | works; the hub offers it online |
 | `ncp-uart-sw_7.4.3.0_115200.ota` | 7.4.3 | 13 | works too |
-| `ncp_uart_sw-9.1.2.0_115200.ota` | 9.1.2 | newer than the hub verifies | refused (`not among the verified versions`) |
+| `ncp_uart_sw-9.1.2.0_115200.ota` | 9.1.2 | 19 | works: a user's V1.4 runs on it |
 | `ncp-uart-sw_6.x`, `ncp-uart-nsw_6.5.5` | 6.x | 8 or older | 6.7 and newer: supported (EZSP 8); 6.5.5: refused |
 
 The `ncp-uart-sw` images use software flow control (XON/XOFF) at 115 200
@@ -614,7 +615,7 @@ The page then shows the hub's address. The API token never crosses the
 access point: get it as above once the hub is on your network. Or set
 the Wi-Fi on the console: `wifi set <ssid> <password>`.
 
-Then form a network (Settings › Zigbee network), or keep the one the
+Then form a network (**Create network** on the Devices page), or keep the one the
 radio has (a network the hub does not own yet is held until you adopt it:
 **Adopt network**, above), and add the hub to Home Assistant (the zigbee-rs-hub
 integration, same address and token). A short press of the button opens
@@ -628,7 +629,7 @@ joining for 3 minutes.
    LAN8720 at address 1, clocked from GPIO17 and powered by GPIO16, is
    this page's assumption from Tasmota's settings.
 3. **The radio.** `hub` shows an EZSP session (`ezsp: 1 session(s)`) and
-   EmberZNet 6.7.8 (V1.2, EZSP 8) or 7.4.5 (V1.4, EZSP 13).
+   EmberZNet 6.7.8 (V1.2, EZSP 8), 7.4.5 (V1.4, EZSP 13) or 9.1.2 (V1.4, EZSP 19).
    - `NCP speaks EZSP 7, at least 8` (or older) means a radio older than
      EmberZNet 6.7: flash the board's image first.
    - No answer at all (ASH resets that time out): in a bring-up boot
@@ -673,7 +674,8 @@ or keep 7.4.5 for ZHA or Zigbee2MQTT over Tasmota's TCP bridge.
 ## Known limitations
 
 - **No full checklist**: the pins and levels come from Tasmota's template
-  and the ESPHome configuration; a tester's unit runs the hub, but not
+  and the ESPHome configuration; two users' units run the hub, but
+  not
   every function has been checked on it.
 - **The radio's firmware must be signed for the board's bootloader**
   (V1.2: Tasmota's 6.7.8 / 6.7.9; V1.4: CoolKit's builds), unless the

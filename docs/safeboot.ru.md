@@ -592,7 +592,7 @@ tools/release-images.py …                       # merged images (CI: hub-relea
 релизы их никогда не задают.
 
 ## Классический ESP32 (lite-редакция)
-<!-- source: #the-classic-esp32-lite-edition sha256:a852e7cf7a15 -->
+<!-- source: #the-classic-esp32-lite-edition sha256:fb61fae6a1c7 -->
 
 Lite-редакция (HamGeek HMG-01 Plus, `zrh-lite` и `zrh-lite-znp`, классический
 ESP32 на 4 MB без PSRAM; updater lite работал на экземпляре Zigbee Bridge Pro,
@@ -647,8 +647,7 @@ GPIO5 — импульс перед стартом EMAC и ещё раз от ES
 своего генератора) и одновременно Wi-Fi-станция.
 
 **SONOFF Zigbee Bridge Pro** (`zrh-zbbp`: ZNP-образ lite-редакции с
-поддержкой PSRAM; экземпляр одного тестировщика запускал 0.6.0 и его updater
-0.1.1, docs/zbbridge-pro.md) использует ту же таблицу с собственным updater:
+поддержкой PSRAM, docs/zbbridge-pro.md) использует ту же таблицу с собственным updater:
 feature `board-zbbp` (`src/board/zbbp.rs`, `tools/build-hub-firmware.sh
 --layout safeboot-zbbp`, выпускается как `zrh-safeboot-<version>-zbbp.bin`).
 Проводной сети у него нет, только Wi-Fi-станция (или собственная точка
@@ -727,7 +726,7 @@ safeboot-s3mg21-usj`, `target-safeboot-s3mg21-usj/`,
 ([egony-s3-mg21.ru.md](egony-s3-mg21.ru.md#v5lan-rev11s-без-ch340c)).
 
 **SONOFF Dongle Max CC2674P10** (`zrh-mp10`: прошивка шлюза с бэкендом ZNP
-для его ESP32-S3R8, на оборудовании не проверена,
+для его ESP32-S3R8,
 docs/sonoff-dongle-mp10.md) использует таблицу 16 MB для S3
 (`firmware/hub/partitions-16mb.csv`, как у ZBBridge-PR2). Его updater — от S3
 с feature `board-mp10` (`src/board/mp10.rs`;

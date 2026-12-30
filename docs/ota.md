@@ -46,7 +46,7 @@ and stores the new record; the zigbee-rs NCP replaces an endpoint with the
 same number (`upsert_endpoint`, since ncp-v0.1.0), no removal and no
 factory reset needed.
 
-**The hub downloads nothing.** There is no TLS on the hub. Images reach
+**The hub downloads no images.** They reach
 the devices in one of two ways:
 
 | | 8 MB images (`ota-store`) | 4 MB images and the lite edition (`ota`) |

@@ -2,11 +2,12 @@
 
 # SONOFF Dongle Max CC2674P10 (Dongle-MP10): installing the hub
 
-**Status: untested on hardware.** No Dongle-MP10 has run the hub yet. The
-image (`zrh-mp10`) and its updater build in CI with size and stack gates.
-The pins come from SONOFF's ESPHome guide for the board and from SONOFF's
-own images (sources below). The release lists the image as experimental
-and untested, and the web flasher asks before it installs it. Keep the
+**Status: field-reported (0.7.x).** A user's Dongle-MP10 runs the hub with
+SONOFF's radio firmware and a paired device
+([#491](https://github.com/faronov/zigbee-rs-hub/issues/491)). There is no full
+checklist yet. The pins come from SONOFF's ESPHome guide for the board and from
+SONOFF's own images (sources below). The releases up to 0.7.11 still list the
+image as untested, so the web flasher asks before it installs it. Keep the
 backup this page makes: with SONOFF's factory image it is the way back.
 
 The Dongle-MP10 is SONOFF's "Dongle Max" with a TI radio. It has:
@@ -37,7 +38,7 @@ fallback.
 ## Pinout
 
 From the board file (`boards/boards/sonoff/dongle-mp10.toml`; SONOFF's
-GPIO table and ESPHome configuration, not yet checked on a unit):
+GPIO table and ESPHome configuration):
 
 | Function | ESP32-S3 | Notes |
 |---|---|---|
@@ -91,8 +92,8 @@ loader through the same port.
    then `mp10-b.bin`. SONOFF also publishes its factory image in the
    SONOFF Dongle Flasher (`donglemp10_esp32-s3_factory_2.0.0_115200.bin`);
    the backup keeps what your unit had.
-2. **Web flasher**: pick the SONOFF Dongle-MP10, confirm that the board is
-   untested, choose the dongle's port ("USB JTAG/serial debug unit"). It
+2. **Web flasher**: pick the SONOFF Dongle-MP10, confirm the question about an
+   untested board, choose the dongle's port ("USB JTAG/serial debug unit"). It
    erases the flash and writes the full image. Unplug the dongle and plug
    it in again afterwards.
 3. **Or esptool**:
@@ -208,7 +209,7 @@ slot) and an 888 464 B updater (`zrh-safeboot`, `board-mp10`, of
 
 ## Questions for the first run
 
-The hardware checklist for a tester (none of it has run):
+The hardware checklist for a tester:
 
 1. **Boot**: the hub's boot report on the USB console; PSRAM found
    (8 MB octal); the board `sonoff-dongle-mp10`; no reset loop.

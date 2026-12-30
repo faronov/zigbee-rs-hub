@@ -2,7 +2,7 @@
 <!-- source: thread-br-board.md sha256:e3b0c44298fc -->
 
 # Плата Espressif Thread Border Router / Zigbee Gateway
-<!-- source: #espressif-thread-border-router--zigbee-gateway-board sha256:bdefb33d01ac -->
+<!-- source: #espressif-thread-border-router--zigbee-gateway-board sha256:ef97be83965b -->
 
 На плате Espressif Thread Border Router / Zigbee Gateway два чипа. ESP32-S3
 выполняет хаб. ESP32-H2 — его Zigbee-радио, на нём работает прошивка NCP
@@ -10,8 +10,8 @@
 платы по ZRHP — протоколу хоста zigbee-rs (спецификация:
 `docs/book/src/advanced/host-protocol.md` в zigbee-rs).
 
-**Статус:** плата с 4 МБ флеша и 8 МБ octal PSRAM прошла аппаратные
-проверки релиза 0.5.0. Образы для 8 МБ на плате с 8 МБ ещё не запускались
+**Статус:** проверено: плата с 4 МБ флеша и 8 МБ octal PSRAM, в последний раз с
+хабом 0.7.11. Образы для 8 МБ на плате с 8 МБ ещё не запускались
 ([Compatibility and recovery](compatibility.md), на английском).
 
 **Установка коротко:**

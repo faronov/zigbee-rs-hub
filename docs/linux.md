@@ -36,7 +36,7 @@ them).
 | zigbee-rs NCP on a native-USB nRF52840 board (nice!nano-compatible ProMicro, Nordic nRF52840 Dongle PCA10059) | nRF52840, ZRHP; run on a ProMicro with NCP 0.1.11 and hub 0.7.3 (2026-12-22); the PCA10059 on the ESP32-S31 hub's USB port | `/dev/serial/by-id/usb-Zigbee-RS_nRF52840-ProMicro-NCP_<serial>-if00` (ProMicro) | `zrhp` (or `auto`) | 115200 (USB CDC ignores the rate), `none`; port permissions: [Serial ports](#serial-ports) |
 | SONOFF ZBDongle-P (and other TI sticks) | TI CC2652P/P7, CC1352P, Z-Stack 3.x.0 coordinator (ZNP) | `/dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_…` | `znp` (or `auto`) | 115200, `none`, `dtr-rts` recommended; **experimental** ([docs/znp-backend.md](znp-backend.md): run on one ZBDongle-P) |
 | SMLIGHT SLZB-06, -06P7, UZG-01, HamGeek HMG-01 Plus (TI radios behind a TCP bridge) | TI CC2652P/P7, Z-Stack 3.x.0 | `tcp://…:6638` | `znp` (or `auto`) | the bridge's own rate; **experimental** (host tests and a CC2652P stick behind a local bridge; not run on these boards yet) |
-| ZiGate v1, PiZiGate, ZiGate Ethernet (`ser2net`) | NXP JN5169, the **Hub NCP ABI image** of zigate-jn5169-firmware (not the stock 3.1e/3.21) | `/dev/ttyUSB0`, `/dev/ttyAMA0` or `tcp://…` | `zigate` only (never `auto`) | 115200, `none`, `reset` `none`; **experimental, not hardware-qualified** ([docs/zigate-backend.md](zigate-backend.md): flashing, limitations, HIL checklist) |
+| ZiGate v1, PiZiGate, ZiGate Ethernet (`ser2net`) | NXP JN5169, the **Hub NCP ABI image** of zigate-jn5169-firmware (not the stock 3.1e/3.21) | `/dev/ttyUSB0`, `/dev/ttyAMA0` or `tcp://…` | `zigate` only (never `auto`) | 115200, `none`, `reset` `none`; **experimental**, run on one JN5169 module ([docs/zigate-backend.md](zigate-backend.md): flashing, limitations, HIL checklist) |
 
 `auto` asks the radio at every start: the EmberZNet probe (an ASH reset and
 the version), the zigbee-rs probe (a ZRHP link handshake), then the
@@ -46,11 +46,11 @@ and none touches DTR or RTS (with `reset = "dtr-rts"` the radio is reset
 once before them; Z-Stack is then given the 4 s it takes to boot). The
 backend that answered is kept in `ncp.json` and asked first the next time.
 EmberZNet older than 6.7 (EZSP before 8, the legacy frame format) is
-refused: update the radio with the vendor's flasher. EZSP 13 (EmberZNet
-7.4.x) and EZSP 9 (EmberZNet 7.1.1 on a ZBT-1, on macOS and on the
+refused: update the radio with the vendor's flasher. EZSP 19 (EmberZNet
+9.1.0), EZSP 13 (7.4.x) and EZSP 9 (EmberZNet 7.1.1 on a ZBT-1, on macOS and on the
 ESP32-S31's USB port: a held network, a backup and a restore, sleepy
 devices' polls) are verified on hardware; the other versions run from the
-SDK sources and the simulator, and a session on any version but 9 and 13
+SDK sources and the simulator, and a session on any other version
 logs that it is not yet verified on hardware
 (docs/ezsp-backend.md "Versions"). A Z-Stack radio is reported with its
 `SYS_VERSION` (product, build, MT version and transport: `hub/info`
@@ -146,7 +146,7 @@ reaches the LAN: use the address, or `--network host`.
 ## Install the binary (systemd)
 
 ```sh
-v=0.5.0 arch=aarch64   # hub 0.5.0 or later; x86_64, aarch64, armv7, mips, mipsel
+v=0.7.11 arch=aarch64   # the newest release; x86_64, aarch64, armv7, mips, mipsel
 base=https://github.com/faronov/zigbee-rs-hub/releases/download/hub-v$v
 curl -LO $base/zigbee-rs-hub-$v-linux-$arch -LO $base/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
@@ -278,9 +278,8 @@ anew.
   Home Assistant through the Supervisor (discovery: service
   `zigbee_rs_hub`, with its address, port and token) once the radio is
   up and the coordinator's IEEE address known (the integration's unique
-  ID; 90 s after the start at the latest): an integration with
-  discovery support (faronov/ha-zigbee-rs-hub#7) adds it after one
-  confirmation.
+  ID; 90 s after the start at the latest): the integration
+  (0.10.0 or newer) adds it after one confirmation.
 - **Integration** ([ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)):
   host, port 8080 and the token, as for the ESP hubs.
 - **Matter:** the add-on runs on the host's network, so its Matter bridge
@@ -532,9 +531,7 @@ An upload (`firmware/begin`, `chunk`, `end`, then `hub/reboot`; the MIPS
 builds, which download nothing) needs the binary's release statement
 (`release`, as on the ESP hubs: copy it from `image-signatures.json`);
 without it only with `self_update_unsigned = true` (`unauthenticated`).
-Home Assistant's update entity needs a version of the integration that
-knows the Linux hub (`firmware/status` `method: linux`); until then update
-from the web UI. A package, the container image or the add-on is updated
+Home Assistant's update entity does the same (integration 0.13.0 or newer). A package, the container image or the add-on is updated
 as before.
 
 ### OpenWrt with little flash
@@ -563,7 +560,7 @@ space_reserve_kib = 1024         # what stays free on the overlay
 
 - **Signals:** SIGTERM and SIGINT stop the daemon after the registry is
   saved and the radio session closed; SIGHUP restarts it in place (the
-  configuration is read again), as `hub/reboot` (the web UI's Restart) does.
+  configuration is read again), as `hub/reboot` (the web UI's Reboot) does.
   It waits up to 60 s for the data to be saved, and logs an error when it
   stops without that. The service manager must not kill it earlier:
   systemd's default (90 s) is enough, Docker's (10 s) and procd's (5 s) are
@@ -642,13 +639,14 @@ of the application that does not depend on an ESP board:
 | Zigbee device OTA server and image store | server everywhere, store on 8 MB+ | yes (`ota_store_mb`) |
 | Network backup and restore, migration from Zigbee2MQTT/ZHA | yes | yes |
 | Full catalog bank, its own download, web tools (`/zdefc/`) | 8 MB+ images | yes (the MIPS builds: no own download, [#364](https://github.com/faronov/zigbee-rs-hub/issues/364)) |
-| Network health with its extras, topology map, Green Power (ZRHP), device pictures, Report a problem, ZCL/Tuya console (developer mode) | 8 MB+ images | yes |
-| Radios | the board's own, remote over TCP | ZRHP, EZSP, ZNP on a serial port or over TCP |
+| Network map, network health, device pictures | every image (the 4 MB Thread BR images without the health's extras) | yes |
+| Report a problem, ZCL/Tuya console (developer mode) | 8 MB+ images (not the GW90-TI's) | yes |
+| Radios | the board's own, remote over TCP | ZRHP, EZSP, ZNP and ZiGate on a serial port or over TCP |
 | Radio firmware update | ZRHP; TI and EFR32 radios on the gateways | ZRHP only ([#362](https://github.com/faronov/zigbee-rs-hub/issues/362)) |
-| Green Power sink on EZSP and ZNP radios | no | no ([#346](https://github.com/faronov/zigbee-rs-hub/issues/346)) |
+| Green Power | with a zigbee-rs radio: every image; with EmberZNet or Z-Stack: the images for 16 MB of flash | yes, but not with a ZiGate; a Z-Stack radio needs a router with a Green Power proxy near the devices |
 | API advertised by mDNS (`_zigbee-rs-hub._tcp`) | every image but `zrh-gw03` | no: the add-on's Supervisor discovery, an Avahi service file (above) ([#361](https://github.com/faronov/zigbee-rs-hub/issues/361)) |
 | Crash reports | panic records and core dumps | panic records (no core dumps) |
-| The hub's own firmware update (safeboot, signed online update) | yes | not applicable: the package, image or add-on updates it |
+| The hub's own firmware update (signed online update) | yes | a standalone binary, when turned on ([Self-update](#self-update)); else the package, image or add-on updates it |
 | Wi-Fi, boot modes, bridge mode, GPIO resets, PTA coexistence, serial console | per board | not applicable |
 
 ## Build
@@ -663,7 +661,7 @@ cargo +nightly zigbuild -p zigbee-rs-hub --profile linux --locked --no-default-f
   --target mipsel-unknown-linux-musl -Zbuild-std=std,panic_abort
 ```
 
-The web UI screenshots (`docs/images/ui/`, README › Screenshots) come
+The web UI screenshots (`docs/images/ui/`, getting-started.md › Screenshots) come
 from this build on the simulated radio: `python3 tools/screenshots.py`
 (Python with `playwright` and `pillow`; `pngquant` and `oxipng` when
 installed) builds the daemon, runs it on `127.0.0.1` with a fresh data

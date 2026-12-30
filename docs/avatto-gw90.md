@@ -29,7 +29,7 @@ application as `zrh-lite-znp`) on a 16 MB table of its own, with what the
 | Updates | its updater (`firmware/safeboot`) in `factory` | the same updater built for this board (`zrh-gw90-` images, 16 MB) |
 | `hubdata` | 256 KiB: journal 128 KiB, catalog on demand only | **8 MiB**: journal 128 KiB + 192 KiB it extends into, the full catalog's two bank slots and the web tools, and a **6 272 KiB Zigbee OTA image store** |
 | App slot | 2 880 KiB | **6 MiB** |
-| Device catalog | on demand only | on demand by default (no PSRAM), **`full` offered** (Settings › Device catalog) |
+| Device catalog | on demand only | on demand by default (no PSRAM), **`full` offered** (the Catalog tab) |
 | Zigbee device OTA | images streamed from a client | streamed, or **kept in the hub's image store** |
 
 ## Why no PSRAM
@@ -305,7 +305,7 @@ Open `http://<address>/` and get the API token with the hub's button:
 click **Get the token with the hub's button** on the token prompt and hold
 the button 3–10 s within a minute; the page takes the token by itself
 (from a browser on the hub's subnet; one on another VLAN gets `forbidden`). `token` on the console prints it too. The network Z-Stack already has
-comes up on its own. Settings › Migration imports a Z2M/ZHA backup (names
+comes up on its own. Settings › Migrate from Zigbee2MQTT or ZHA imports a Z2M/ZHA backup (names
 and settings of the devices); add the hub to Home Assistant (the
 zigbee-rs-hub integration, same address and token).
 
@@ -343,7 +343,7 @@ off (the Catalog tab says `Catalog: none: hubdata not used: …`), and the
 web UI shows a red banner saying so (`hub/system` `storage.warning`;
 `hub` on the console: `store: !!! RAM only`, `catalog: !!! none`).
 Fix: back up (step 1; your Z2M/ZHA backup or the hub's
-Settings › Backup for the devices' names), then do the erase install of
+Settings › Backup and restore for the devices' names), then do the erase install of
 the full image (step 3). The radio's network stays on the CC2652P.
 
 Other reasons the Catalog tab can give on the right table (`hubdata mmap

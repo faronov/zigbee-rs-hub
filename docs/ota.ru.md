@@ -2,7 +2,7 @@
 <!-- source: ota.md sha256:e3b0c44298fc -->
 
 # Zigbee OTA Upgrade на хабе
-<!-- source: #zigbee-ota-upgrade-on-the-hub sha256:cad20651c1cd -->
+<!-- source: #zigbee-ota-upgrade-on-the-hub sha256:58429e90ae84 -->
 
 Хаб — **сервер OTA Upgrade** (кластер 0x0019, ZCL r8, глава 11) своей сети:
 он отдаёт OTA-файлы Zigbee OTA-клиентам устройств. Код:
@@ -49,7 +49,7 @@ docs/safeboot.md). У lite-редакции (классический ESP32) с�
 (`upsert_endpoint`, начиная с ncp-v0.1.0), без удаления и без сброса к
 заводским настройкам.
 
-**Хаб ничего не скачивает.** TLS на хабе нет. Образы доходят до устройств
+**Хаб не скачивает образы.** Они доходят до устройств
 одним из двух путей:
 
 | | Образы 8 MB (`ota-store`) | Образы 4 MB и lite-редакция (`ota`) |

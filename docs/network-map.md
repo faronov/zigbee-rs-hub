@@ -48,9 +48,9 @@ and the hops only the traffic shows are added (below). The web UI's
 | ZNP (Z-Stack 3.x.0) | yes: `ZDO_SRC_RTG_IND` (Z-Stack's source route table took a Route Record) | yes: `AF_INCOMING_MSG(_EXT)` `MacSrcAddr` (AF frames; ZDO frames have none) | yes / no (Z-Stack reports none) |
 | ZRHP (zigbee-rs NCP) | yes: `EVT_ROUTE_RECORD` (0x0185) from an NCP with capability bit 26, which the hub opts in to ([below](#zrhp-the-route-record-event)); older NCPs: no | yes: `EVT_APS_DATA_INDICATION` `last_hop_nwk` | yes / yes |
 
-So on EZSP and ZNP every device's path is known hop by hop once it sends a
-Route Record. On ZRHP today a device behind routers shows only its last
-hop: `[device, last hop, coordinator]` with `exact: false` (other routers
+So every device's path is known hop by hop once it sends a Route Record.
+With a zigbee-rs NCP before 0.1.8, or a compact one ([below](#zrhp-the-route-record-event)),
+a device behind routers shows only its last hop: `[device, last hop, coordinator]` with `exact: false` (other routers
 may be between the two), which is the whole path for an end device whose
 parent is a neighbour of the coordinator.
 

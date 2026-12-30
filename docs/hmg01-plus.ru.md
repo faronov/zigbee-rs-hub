@@ -112,7 +112,7 @@ ROM-загрузчик через линии DTR/RTS CH340C (на первом �
 кнопка BOOT не нужна).
 
 ## 1. Определение и бэкап (ничего не записывается)
-<!-- source: #1-identify-and-back-up-nothing-is-written sha256:57be711c4e0f -->
+<!-- source: #1-identify-and-back-up-nothing-is-written sha256:284b1e6e3452 -->
 
 ```sh
 esptool --chip esp32 -p PORT chip-id
@@ -138,7 +138,7 @@ Wi-Fi, учётные данные MQTT) — личные данные, нико
 `coordinator_backup.json`) и бэкап собственной flash радио: руководство
 zigbee-rs по CC26x2, «RF-BM-2652P4I gateways › Flashing», шаги 1–2
 (`cc2538-bsl.py … -r radio-backup.bin`, 704 KiB). NCP ZRHP стартует с пустой
-сетью; потом хаб может импортировать сеть Z2M/ZHA (**Settings › Migration**,
+сетью; потом хаб может импортировать сеть Z2M/ZHA (**Settings › Migrate from Zigbee2MQTT or ZHA**,
 [migration.md](migration.ru.md)).
 
 ## 2. Радио
@@ -212,7 +212,7 @@ zrh-lite-<version>-otadata.bin 0x10000 zrh-safeboot-<version>-lite.bin
 | `hubdata` | 0x3C0000 | 256 KiB | данные хаба (журнал, каталог) |
 
 ### Обновления
-<!-- source: #updates sha256:fed37399b4ae -->
+<!-- source: #updates sha256:6638a7bc9cd8 -->
 
 Когда хаб работает, он обновляется через свой updater и сохраняет настройки,
 сеть и устройства ([safeboot.md](safeboot.ru.md)):
@@ -235,7 +235,7 @@ zrh-lite-<version>-otadata.bin 0x10000 zrh-safeboot-<version>-lite.bin
 оба образа lite (`zrh-lite-` в имени образа): загрузка приложения другого
 образа переключает между ними (прошивка радио должна соответствовать; записи
 устройств хаба принадлежат бэкенду, который их создал, поэтому сеть
-переносится через бэкап и **Settings › Migration**). По USB то же самое —
+переносится через бэкап, **Settings › Backup and restore**). По USB то же самое —
 `write-flash 0xF0000 <image>-<version>-app.bin` (без стирания).
 
 Восстановление без сети: шесть быстрых сбросов подряд (каждый в пределах 10 с
@@ -262,7 +262,7 @@ esptool --chip esp32 -p PORT -b 460800 write-flash 0x1000 zrh-lite-<version>-boo
 ```
 
 ## 4. Первая загрузка
-<!-- source: #4-first-boot sha256:fd8146fe8ca9 -->
+<!-- source: #4-first-boot sha256:4c8133ecb974 -->
 
 Откройте консоль на 115 200 Бд (`screen PORT 115200`, `picocom -b 115200
 PORT`, PuTTY) и нажмите сброс (или переподключите кабель). Ожидайте строки
@@ -310,8 +310,8 @@ safeboot    restart into the updater (updates, above)
 **Get the token with the hub's button** в запросе токена и в течение минуты
 подержите кнопку 3–10 с; страница заберёт токен сама (из браузера в подсети
 хаба; браузер из другого VLAN получит `forbidden`). Команда консоли `token`
-тоже его печатает. Затем создайте сеть (**Settings › Zigbee network**) или
-импортируйте старую (**Settings › Migration**) и добавьте хаб в Home
+тоже его печатает. Затем создайте сеть (**Create network** на странице Devices) или
+импортируйте старую (**Settings › Migrate from Zigbee2MQTT or ZHA**) и добавьте хаб в Home
 Assistant (интеграция zigbee-rs-hub, тот же адрес и токен). С `zrh-lite-znp`
 сеть, которая уже есть в Z-Stack, поднимается сама; импорт приносит имена и
 настройки устройств.

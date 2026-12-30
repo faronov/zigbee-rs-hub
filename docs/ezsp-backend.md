@@ -8,22 +8,22 @@ backend for Silicon Labs EmberZNet NCPs: `hub-coord`'s `Coordinator` and
 `docs/coordinator-boundary.md` §2, §3, §5.
 
 **Status: host-tested** against the simulated NCP of `hub_ezsp::sim`, and
-**running on one SONOFF Dongle Max** (stock EmberZNet 7.4.5 NCP; "On the
+**running on our SONOFF Dongle Max** (EmberZNet 7.4.5 and 9.1.0) and on users'
+ZB-GW03 and Egony S3-MG21 gateways ("On the
 Dongle Max" below). The hub app runs on it (hub-app feature `ezsp`,
 `Backend::ezsp`, PR H1; "In the hub app" below), on the desktop with
 `hubctl --backend ezsp --sim`, and in the SONOFF Dongle Max image
 `zrh-donglem` (PR H2, `docs/dongle-max.md`). Backup and restore ("Backup
 and restore"): a backup export and a restore onto the same network ran on
-the lab Dongle Max (hub 0.3.0; the joined sensor kept working), and so did
-a Zigbee2MQTT-format import of its own network (main 21354727); a restore
-or import onto another radio or IEEE is host-tested only. EZSP 8–12
+the lab Dongle Max, and so did the restore of a zigbee-rs radio's backup and
+imports of its own and of another network. EZSP 8–12
 (EmberZNet 6.7–7.3) are supported from the SDK sources and the simulator;
 EZSP 9 is verified on hardware as well: a Home Assistant ZBT-1 on
 EmberZNet 7.1.1, on macOS and on the ESP32-S31's USB host, ran the stored
 network's hold, backup and restore, scans, a sleepy end device's join and
 its polls ("Stored networks", "Sleepy devices", "Versions"); so is EZSP 19:
 SONOFF's EmberZNet 9.1.0 on the Dongle Max ("Versions"). The ZB-GW03 image
-(`zrh-gw03`) runs this backend alone and has not run on hardware yet.
+(`zrh-gw03`) runs this backend alone.
 
 Contents: [Target](#target) · [Versions](#versions) ·
 [Threading](#threading) · [Session start](#session-start) ·
@@ -109,12 +109,12 @@ yet this backend) confirmed:
 | Gecko SDK 4.2.1 | 7.2.1 | 10 | supported | no |
 | Gecko SDK 4.2.2–4.2.4 | 7.2.2–7.2.4 | 11 | supported | no |
 | Gecko SDK 4.3.x | 7.3.x | 12 | supported | no |
-| Gecko SDK 4.4.0–4.4.6, 4.5.0 | 7.4.0–7.5.1 | **13** | supported | **yes**: Dongle Max (7.4.5); the ZB-GW03 V1.4 with CoolKit's `ncp-uart-sw-7.4.5.0` (docs/zb-gw03.md) not yet |
+| Gecko SDK 4.4.0–4.4.6, 4.5.0 | 7.4.0–7.5.1 | **13** | supported | **yes**: Dongle Max (7.4.5); the ZB-GW03 V1.4 with CoolKit's `ncp-uart-sw-7.4.5.0` (docs/zb-gw03.md) not reported |
 | Simplicity SDK 2024.6.0–.2 | 8.0.0–8.0.2 | 14 | supported | no |
 | Simplicity SDK 2024.6.3, 2024.12.x | 8.0.3, 8.1.x | 16 | supported | no |
 | Simplicity SDK 2025.6.0–.1 | 8.2.0–8.2.1 | 17 | supported | no |
-| Simplicity SDK 2025.6.2–.3, 2025.12.x | 8.2.2–8.2.3, 9.0.x | 18 | supported | no |
-| Simplicity SDK 2026.6.x | 9.1.x | 19 | supported | **yes**: Dongle Max with SONOFF's 9.1.0 (`donglem_mg24_zigbee_stable_9.1.0_*.gbl`, 2026-12-18: installed through the hub's updater from the zigbee-rs NCP with the network carried over, session start 1.4 s, a sleepy end device reporting; the 921 600 Bd build too) |
+| Simplicity SDK 2025.6.2–.3, 2025.12.x | 8.2.2–8.2.3, 9.0.x | 18 | supported | a user's ZB-GW03 on 9.0.2 |
+| Simplicity SDK 2026.6.x | 9.1.x | 19 | supported | **yes**: Dongle Max with SONOFF's 9.1.0 (`donglem_mg24_zigbee_stable_9.1.0_*.gbl`, 2026-12-18: installed through the hub's updater from the zigbee-rs NCP with the network carried over, session start 1.4 s, a sleepy end device reporting; the 921 600 Bd build too); a user's ZB-GW03 V1.4 on 9.1.2 |
 
 "Supported": the frames were compared in the SDK sources of that version
 (EZSP 8: Gecko SDK 4.0.2; 9: 4.1.0 and 4.1.3; 10: 4.2.1; 11: 4.2.4; 12:
@@ -976,7 +976,7 @@ next wake-up, up to the engine's tries.
 1. Done here: network backup and restore (OCB), "Backup and restore"
    above; its hardware checks are part of 6.
 2. Done: Green Power, in the hub's own sink; the NCP's sink and proxy
-   tables are not used. Open: a hardware test.
+   tables are not used. Run on the Dongle Max (EmberZNet 9.1.0).
 3. NCP firmware update: done outside the backend. The gateway firmware
    parks the backend, resets the EFR32 into its Gecko bootloader through
    the board's lines and sends the GBL over XMODEM-CRC (`hub_core::gecko`;

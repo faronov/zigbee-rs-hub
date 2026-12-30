@@ -11,30 +11,31 @@
 на странице [Compatibility and recovery](compatibility.md) (на английском).
 
 ## Платы и хосты
-<!-- source: #boards-and-hosts sha256:72e28e269676 -->
+<!-- source: #boards-and-hosts sha256:d083c46e71d4 -->
 
 | Оборудование | Хост | Радио / бэкенд | Образ | Установка | Состояние |
 |---|---|---|---|---|---|
 | Плата Espressif Thread BR / Zigbee Gateway, S3 на 8 MB | ESP32-S3, PSRAM quad или octal | ESP32-H2 (флеш 2 МБ или 4 МБ: [образ NCP для каждого](thread-br-board.ru.md#флеш-h2-2-мб-или-4-мб)), NCP zigbee-rs / ZRHP | `tbr-hub` 8 MB (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | веб-прошивальщик | выпущен |
 | та же плата, образец S3 на 4 MB | ESP32-S3, 4 MB flash | то же | `tbr-hub` 4 MB (MQTT, Zigbee OTA для потоковых образов) | веб-прошивальщик | выпущен |
-| Хост Linux (x86_64, aarch64, armv7, mips, mipsel) | ПК, Raspberry Pi, NAS, роутер с OpenWrt, Home Assistant OS | USB-адаптер или TCP-радио: EmberZNet (EZSP 8–18, 6.7 или новее; проверены на оборудовании EZSP 9 и 13), NCP zigbee-rs (ZRHP) или TI Z-Stack 3.x.0 (ZNP, экспериментально) | `zigbee-rs-hub` (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | статический бинарник + systemd, образ контейнера, дополнение Home Assistant ([docs/linux.md](linux.ru.md)) | новое в хабе 0.5.0 (mips, mipsel — по возможности); проверено на симулированных радио (CI, сквозные тесты интеграции) |
+| Хост Linux (x86_64, aarch64, armv7, mips, mipsel) | ПК, Raspberry Pi, NAS, роутер с OpenWrt, Home Assistant OS | USB-адаптер или TCP-радио: EmberZNet (EZSP 8–19, 6.7 или новее; проверены на оборудовании EZSP 9, 13 и 19), NCP zigbee-rs (ZRHP), TI Z-Stack 3.x.0 (ZNP, экспериментально) или ZiGate (JN5169, экспериментально) | `zigbee-rs-hub` (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов) | статический бинарник + systemd, образ контейнера, дополнение Home Assistant ([docs/linux.md](linux.ru.md)) | проверено на ПК с настоящими радио: стик CC2652P, модуль ZiGate на JN5169 и NCP zigbee-rs. Мы не пробовали: Raspberry Pi, роутеры с OpenWrt (mips, mipsel — по возможности), дополнение |
 | Espressif ESP32-S31-Function-CoreBoard-1 | ESP32-S31 (RISC-V), 16 MB flash, 16 MB PSRAM, гигабитный Ethernet (RGMII, YT8531) + станция Wi-Fi 6 | собственное радио 802.15.4 в S31: NCP ZRHP zigbee-rs внутри процесса (ядро 1, состояние в PSRAM), хост ZRHP хаба через канал в памяти; или донгл в порту USB-A (NCP zigbee-rs на nRF52840 по CDC-ACM, стик EmberZNet ZBT-1/CP210x с RTS/CTS) | `zrh-s31hub` (ESP-IDF v6.1.1, свой workspace) | USB (артефакт сборки CI) | **bring-up**: на одной плате NCP внутри процесса создал сеть, а роутер подключился, прошёл интервью и был удалён через API консоли; в USB-порту донгл zigbee-rs на nRF52840 вёл спящее конечное устройство, а ZBT-1 (EmberZNet 7.1.1, EZSP 9) прошёл удержание сети, сброс, подключение и интервью спящего конечного устройства и команды из очереди при его poll, сканирования, бэкап с ключами, перезапуск чипа и отключение/подключение; связь Ethernet, веб-интерфейс и API ещё не запускались ([docs/esp32-s31.md](esp32-s31.ru.md)) |
-| SONOFF Dongle Max (Dongle-M) | ESP32-D0WDR2-V3, 16 MB flash, 2 MB PSRAM, Ethernet (PoE) + Wi-Fi | EFR32MG24, NCP EmberZNet 7.4.5 от SONOFF / EZSP 13 или NCP zigbee-rs (ZRHP), который может прошить хаб | `zrh-donglem` (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов в разделе `files` SONOFF после занятия, самообновление) | веб-консоль SONOFF (в `ota_1`; таблица, загрузчик и приложение SONOFF остаются) или USB | работает на одном лабораторном экземпляре (сессия EZSP за 2,6 с, спящее конечное устройство подключено и прошло интервью); чек-лист HIL — в `docs/dongle-max.md` |
-| SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | ESP32-S3, 16 MB flash, 8 MB octal PSRAM, Wi-Fi | ESP32-H2, NCP zigbee-rs / ZRHP | `zrh-pr2`; `zrh-pr2-matter` с мостом Matter (экспериментально) | USB (веб-прошивальщик), после бэкапа | проверено в поле на одном лабораторном экземпляре ([docs/sonoff-zbbridge-pr2.md](sonoff-zbbridge-pr2.ru.md), [docs/matter-bridge.md](matter-bridge.ru.md)) |
+| SONOFF Dongle Max (Dongle-M) | ESP32-D0WDR2-V3, 16 MB flash, 2 MB PSRAM, Ethernet (PoE) + Wi-Fi | EFR32MG24, NCP EmberZNet от SONOFF (7.4.5 / EZSP 13 или 9.1.0 / EZSP 19) или NCP zigbee-rs (ZRHP); хаб может прошить любой из них | `zrh-donglem` (MQTT, расширенная консоль, Zigbee OTA с хранилищем образов в разделе `files` SONOFF после занятия, самообновление) | веб-прошивальщик (для этой платы свои шаги, без стирания), веб-консоль SONOFF или esptool; таблица, загрузчик и приложение SONOFF остаются | проверено с обеими прошивками радио ([docs/dongle-max.md](dongle-max.ru.md)) |
+| SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | ESP32-S3, 16 MB flash, 8 MB octal PSRAM, Wi-Fi | ESP32-H2, NCP zigbee-rs / ZRHP | `zrh-pr2`; `zrh-pr2-matter` с мостом Matter (экспериментально) | USB (веб-прошивальщик), после бэкапа | проверено ([docs/sonoff-zbbridge-pr2.md](sonoff-zbbridge-pr2.ru.md), [docs/matter-bridge.md](matter-bridge.ru.md)) |
 | HamGeek HMG-01 Plus, SONOFF Zigbee Bridge Pro, AVATTO GW90-TI | классический ESP32 (4 или 16 MB flash) | TI CC2652P/P7: Z-Stack 3.x.0 (ZNP) или NCP zigbee-rs (ZRHP, HMG-01 Plus) | lite-редакция: `zrh-lite`, `zrh-lite-znp`, `zrh-zbbp`, `zrh-gw90` | USB: веб-прошивальщик (установка со стиранием) для HMG-01 Plus и GW90-TI; esptool через UART-адаптер для Bridge Pro | экспериментально: HMG-01 Plus запускал `zrh-lite-znp`; есть отчёт (0.7.x): у тестировщика хаб работает на Bridge Pro и GW90-TI, без полной проверки (сбой PSRAM Bridge Pro на 0.6.0 после программного сброса исправлен в #201) ([docs/lite-edition.md](lite-edition.ru.md)) |
-| eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x) или 7.4.x (V1.4, 1.9.x) | `zrh-gw03` (lite-редакция с бэкендом EZSP) | USB (отладочные площадки) | есть отчёт (0.7.x): у тестировщика хаб работает, без полной проверки ([docs/zb-gw03.md](zb-gw03.ru.md)) |
-| Координатор Egony S3-MG21 (V5LAN с ESP32-S3FH4R2 Super Mini) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | EFR32MG21 (Ebyte E104): NCP EmberZNet (EZSP 8–18) с RTS/CTS на 115 200 бод | `zrh-s3-mg21` (бэкенд EZSP, MQTT, Zigbee OTA для передаваемых образов, прошивка радио через его загрузчик Gecko) | USB (CH340C несущей платы): веб-прошивальщик или esptool, для ROM-загрузчика удерживать BOOT | на оборудовании не проверен ([docs/egony-s3-mg21.md](egony-s3-mg21.ru.md)) |
+| eWeLink ZB-GW03 (V1.2, V1.4) | ESP32, 4 MB flash, Ethernet | EFR32MG21: EmberZNet 6.7.8 (V1.2, Gecko bootloader 1.3.x), 7.4.x или 9.1.2 (V1.4, 1.9.x) | `zrh-gw03` (lite-редакция с бэкендом EZSP) | USB (отладочные площадки) | есть отчёты (0.7.x): хаб работает у двух пользователей, у одного из них V1.4; без полной проверки ([docs/zb-gw03.md](zb-gw03.ru.md)) |
+| Координатор Egony S3-MG21 (V5LAN с ESP32-S3FH4R2 Super Mini) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | EFR32MG21 (Ebyte E104): NCP EmberZNet (EZSP 8–19) с RTS/CTS на 115 200 бод | `zrh-s3-mg21` (бэкенд EZSP, MQTT, Zigbee OTA для передаваемых образов, прошивка радио через его загрузчик Gecko) | USB (CH340C несущей платы): веб-прошивальщик или esptool, для ROM-загрузчика удерживать BOOT | на оборудовании не проверен ([docs/egony-s3-mg21.md](egony-s3-mg21.ru.md)) |
 | Координатор Egony S3-MG21 на V5LAN rev1.1S (без CH340C) | ESP32-S3, 4 MB flash, 2 MB quad PSRAM, Wi-Fi | как выше | `zrh-s3-mg21-usj` (`zrh-s3-mg21` с консолью на USB-Serial-JTAG S3) | USB (собственный USB-C Super Mini): веб-прошивальщик или esptool | есть отчёт: на экземпляре тестера работала равноценная сборка ([docs/egony-s3-mg21.md](egony-s3-mg21.ru.md#v5lan-rev11s-без-ch340c)) |
-| SONOFF Dongle Max CC2674P10 (Dongle-MP10) | ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, Ethernet CH390 по SPI (PoE) + Wi-Fi | TI CC2674P10: Z-Stack 3.x.0 (ZNP) от SONOFF на 115 200 бод | `zrh-mp10` (бэкенд ZNP, MQTT, расширенная консоль, Zigbee OTA с хранилищем образов, прошивка радио через его ROM-загрузчик) | USB (USB-Serial-JTAG S3): веб-прошивальщик или esptool, после бэкапа | на оборудовании не проверен ([docs/sonoff-dongle-mp10.md](sonoff-dongle-mp10.ru.md)) |
+| SONOFF Dongle Max CC2674P10 (Dongle-MP10) | ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM, Ethernet CH390 по SPI (PoE) + Wi-Fi | TI CC2674P10: Z-Stack 3.x.0 (ZNP) от SONOFF на 115 200 бод | `zrh-mp10` (бэкенд ZNP, MQTT, расширенная консоль, Zigbee OTA с хранилищем образов, прошивка радио через его ROM-загрузчик) | USB (USB-Serial-JTAG S3): веб-прошивальщик или esptool, после бэкапа | есть отчёт (0.7.x): хаб работает у пользователя, без полной проверки ([docs/sonoff-dongle-mp10.md](sonoff-dongle-mp10.ru.md)) |
 | LilyGO T-ETH-Lite ESP32 | ESP32-WROVER-E, 16 MB flash, 8 MB quad PSRAM, Ethernet RTL8201 (PoE-модуль по желанию) + Wi-Fi | внешний модуль CC2652: Z-Stack 3.x.0 (ZNP) на 115 200 бод | `zrh-teth` (ZNP-образ lite-редакции с поддержкой PSRAM на 16-мегабайтной safeboot-таблице; собирается в CI, не выпущен) | USB-UART-адаптер на гребёнке (моста USB нет), esptool | на оборудовании не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-eth-lite-esp32)) |
 | LilyGO T-Internet-POE | ESP32-WROOM-32E, 4 MB flash, без PSRAM, Ethernet LAN8720 (PoE) + Wi-Fi | внешний модуль CC2652 (подключение LilyZig из XZG): Z-Stack 3.x.0 (ZNP) | `zrh-tipoe` (`zrh-lite-znp` на её профиле; собирается в CI, не выпущен) | USB-UART-адаптер на разъёме прошивки, esptool | на оборудовании не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-internet-poe)) |
 | LilyGO T-POE-Pro, T-Internet-COM | ESP32-WROVER(-E), 16 MB flash, 8 MB quad PSRAM, Ethernet LAN8720 (такт с GPIO0; PoE у T-POE-Pro) + Wi-Fi | внешний модуль CC2652 на линиях TFT / TF | пока нет (только файлы плат) | | не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-poe-pro)) |
 | LilyGO T-ETH-Lite ESP32-S3, T-ETH-ELite | ESP32-S3-WROOM-1, 16 MB flash, 8 MB octal PSRAM, Ethernet W5500 (PoE) | внешний модуль CC2652 | нет (драйвера W5500 пока нет; только файлы плат) | | не проверено ([docs/lilygo-t-eth.md](lilygo-t-eth.ru.md#t-eth-lite-esp32-s3)) |
 
 **Радио EmberZNet (EZSP).** Каждый хост EZSP (Linux, Dongle Max, ZB-GW03,
-USB-порт S31, `hubctl`) принимает EmberZNet 6.7 или новее, EZSP от 8 до 18;
-EZSP 9 (EmberZNet 7.1.1) и 13 (EmberZNet 7.4.5) проверены на оборудовании,
-остальное поддержано по исходникам SDK и на симуляторе. Сеть,
+USB-порт S31, `hubctl`) принимает EmberZNet 6.7 или новее, EZSP от 8 до 19.
+EZSP 9 (EmberZNet 7.1.1), 13 (7.4.5) и 19 (9.1.0) проверены на оборудовании,
+18 (9.0.2) работает у пользователя на ZB-GW03; остальное поддержано по
+исходникам SDK и на симуляторе. Сеть,
 сохранённая на стике, которой не владеют записи хаба, **удерживается**:
 остаётся вне эфира, пока вы не решите (**Settings › Network**: *Adopt
 network* с вводом `ADOPT` или новая сеть; `network/adopt`, `network/reset`).
@@ -54,8 +55,8 @@ Tasmota; как `tcp://host:6638` у Zigbee2MQTT), например радио �
 radio**; радио ZRHP на обеих платах, EmberZNet (EZSP) на Dongle Max; лучше
 Ethernet, мосты — открытый TCP без аутентификации).
 
-## Варианты образов и память (после релиза 0.2.0)
-<!-- source: #image-variants-and-memory-after-release-020 sha256:fca0a54302b5 -->
+## Варианты образов и память
+<!-- source: #image-variants-and-memory sha256:8c6ab98d3afe -->
 
 Требования к оборудованию и бэкендам, матрица возможностей и готовности:
 [Firmware profiles and coordinator backends](coordinator-profiles.ru.md);
@@ -64,7 +65,7 @@ Ethernet, мосты — открытый TCP без аутентификаци�
 или ZHA без повторного подключения устройств:
 [Переход с Zigbee2MQTT или ZHA](migration.ru.md). Устройства, которые
 подключаются по install code (или его QR-коду):
-[Install code](install-codes.ru.md) (бэкенды EZSP и ZNP).
+[Install code](install-codes.ru.md) (с радио zigbee-rs — начиная с NCP 0.1.8).
 
 Образы S3 используют разметки safeboot ([docs/safeboot.md](safeboot.ru.md)).
 Обычные сборки — фичи `mqtt-lite,log-warn,ota` без удалённого радио (4 МБ) и
@@ -129,16 +130,16 @@ flash, Ethernet с PoE, CC2652P, встроенная PSRAM непригодна
 получает ZNP-образ lite-редакции на таблице safeboot 16 МБ, `zrh-gw90`, со
 слотами банков полного каталога и хранилищем OTA-образов Zigbee в своих
 8 МиБ `hubdata` (`docs/avatto-gw90.md`). eWeLink ZB-GW03 (EACHEN ZbBridge Pro
-Ethernet: 4 МБ flash, без PSRAM, LAN8720, EFR32MG21 с EmberZNet 6.7.8 на V1.2
-или 7.4.5 на V1.4; есть отчёт о работе 0.7.x) получает EZSP-образ lite-редакции,
+Ethernet: 4 МБ flash, без PSRAM, LAN8720, EFR32MG21 с EmberZNet 6.7.8 на V1.2,
+7.4.5 или 9.1.2 на V1.4; есть отчёты о работе 0.7.x) получает EZSP-образ lite-редакции,
 `zrh-gw03`, только с бэкендом EZSP (`docs/zb-gw03.md`). Координатор Egony
 S3-MG21 (ESP32-S3FH4R2 Super Mini с 4 МБ flash и 2 МБ quad PSRAM на несущей
 плате Egony V5LAN, только Wi-Fi, EFR32MG21 с NCP EmberZNet; не проверен)
 получает `zrh-s3-mg21` — прошивку шлюза только с бэкендом EZSP на таблице
 safeboot 4 МБ для S3, с MQTT и Zigbee OTA (`docs/egony-s3-mg21.md`). SONOFF
 Dongle Max CC2674P10 (Dongle-MP10: ESP32-S3R8 с 16 МБ flash и 8 МБ octal PSRAM,
-CC2674P10 с координатором Z-Stack от SONOFF, Ethernet CH390 по SPI с PoE; не
-проверен) получает `zrh-mp10` — прошивку шлюза с бэкендом ZNP и CH390 на таблице
+CC2674P10 с координатором Z-Stack от SONOFF, Ethernet CH390 по SPI с PoE; есть
+отчёт о работе 0.7.x) получает `zrh-mp10` — прошивку шлюза с бэкендом ZNP и CH390 на таблице
 safeboot 16 МБ для S3, с возможностями полной редакции (`docs/sonoff-dongle-mp10.md`). LilyGO
 T-ETH-Lite ESP32 (ESP32-WROVER-E с 16 МБ flash и 8 МБ PSRAM, Ethernet RTL8201,
 внешний модуль CC2652 на гребёнках; не проверена) получает `zrh-teth` — ZNP-образ
@@ -147,12 +148,9 @@ PSRAM, LAN8720) — `zrh-tipoe`, `zrh-lite-znp` на её профиле; оба
 CI, до выпуска. Остальные платы серии LilyGO T-ETH пока имеют только файлы плат
 без образа (`docs/lilygo-t-eth.md`). SONOFF Zigbee Bridge
 Pro Gen2 (ZBBridge-PR2: ESP32-S3 с 16 МБ flash и 8 МБ octal PSRAM, ESP32-H2,
-только Wi-Fi; экспериментально) получает `tbr-hub`, собранный под его пины,
+только Wi-Fi) получает `tbr-hub`, собранный под его пины,
 `zrh-pr2`, на той же таблице 16 МБ, с NCP zigbee-rs на H2
 (`docs/sonoff-zbbridge-pr2.md`); и, по желанию, `zrh-pr2-matter` — то же с
 мостом Matter (экспериментально, тестовые сертификаты Matter: Home Assistant
 нужен параметр test-net DCL его Matter Server; собственный канал обновлений;
 `docs/matter-bridge.md`).
-
-Релиз **0.2.0** старше этих вариантов: в его образах 4 МБ нет MQTT, а
-консоль включена.

@@ -191,8 +191,6 @@ boards:
   and an older image without `allow_downgrade`, were refused before
   anything was sent.
 
-Not run on hardware yet:
-
-- the job inside the S3's hub firmware (built and stack-checked only);
-- the Linux hub with a USB radio;
-- the browser download from the web flasher site.
+The hub firmware's own job and the browser's download have since updated the
+radios of a Thread BR board and a ZBBridge-PR2. Not run on hardware yet: the
+Linux hub with a USB radio.

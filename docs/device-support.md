@@ -2824,6 +2824,7 @@ applies, with these differences:
 | GPDs near a router with a proxy | yes | yes |
 | Bidirectional commissioning | the coordinator or a proxy answers | a proxy answers |
 | Versions | all the hub supports: EZSP 8 to 19 | measured on build 20250321 only |
+| Hubs | the images for 16 MB of flash and the Linux hub; not the ones for 4 MB (ZB-GW03, S3-MG21) | the same; not HMG-01 Plus and Zigbee Bridge Pro |
 
 - `gp/commissioning/status` and the open event say in `warning` when a
   proxy is needed, and whether the network has a router with one.
