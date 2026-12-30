@@ -84,10 +84,9 @@ share its version), update `Cargo.lock` (`cargo update -p tbr-hub -p
 zrh-donglem`), assemble the release's section of
 [CHANGELOG.md](../CHANGELOG.md) from the changelog fragments
 (`python3 tools/changelog.py build --version X.Y.Z`: it writes
-`## X.Y.Z (date)` with the fragments' entries by category and deletes
-`changelog.d/*.md`; `preview` prints it first), write the release's summary
-(and Highlights, Upgrading, ...) above the categories by hand
-([CONTRIBUTING.md](../CONTRIBUTING.md#changelog)), commit, then
+`## X.Y.Z (date)` with the fragments' entries and deletes
+`changelog.d/*.md`; `preview` prints it first), shorten it to about 100
+words ([CONTRIBUTING.md](../CONTRIBUTING.md#changelog)), commit, then
 `git tag hub-vX.Y.Z && git push origin hub-vX.Y.Z`.
 `hub-release.yml` checks the versions (also the ones in the built apps) and
 the changelog section, builds with pinned tools and attaches per layout the
@@ -102,8 +101,9 @@ console; `zrh-donglem-X.Y.Z-devtools-app.bin` for its developer
 edition) and the `otadata` sector that selects it
 (`zrh-donglem-X.Y.Z-otadata-ota1.bin`, at 0x5D000); `release-manifest.json`
 (signed; it names `release-manifest-full.json`, which describes every file)
-and `SHA256SUMS`. The release notes are the changelog section, then the
-esptool commands. Both flash sizes carry the MQTT bridge; the 8 MB images
+and `SHA256SUMS`. The release notes are the changelog section, how to
+install and a link to all changes; the install commands are in the boards'
+guides. Both flash sizes carry the MQTT bridge; the 8 MB images
 also enable the advanced console and the Zigbee OTA image store
 (`features` per board in the manifest; `tools/build-hub-firmware.sh`). A
 suffix (`hub-v0.2.0-rc.1`) makes a pre-release. The repository variable

@@ -5,8 +5,8 @@
 <!-- source: #home-assistant-integration sha256:8cc280fea599 -->
 
 У пользовательской интеграции `zigbee_rs_hub` свой репозиторий —
-**[faronov/ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)**
-и устанавливается и обновляется через HACS:
+**[faronov/ha-zigbee-rs-hub](https://github.com/faronov/ha-zigbee-rs-hub)**;
+устанавливается и обновляется через HACS:
 HACS › ⋮ › *Custom repositories*, добавить
 `https://github.com/faronov/ha-zigbee-rs-hub` с типом *Integration*, скачать
 *zigbee-rs hub*, перезапустить Home Assistant. Большинство хабов Home Assistant

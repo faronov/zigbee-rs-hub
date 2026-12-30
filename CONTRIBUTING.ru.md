@@ -48,35 +48,38 @@ CI всё равно запускается на pull request, а после с�
 собирает. Агентам, пишущим код: [AGENTS.md](AGENTS.md).
 
 ## Журнал изменений
-<!-- source: #changelog sha256:77df1ebdc94c -->
+<!-- source: #changelog sha256:1f534539133c -->
 
 Каждый pull request с изменением, заметным пользователю, добавляет свой
 файл `changelog.d/<slug>.md` (строчные латинские буквы, цифры, `-`, `_`,
 `.`; имя ветки — хороший slug). В нём одна или несколько категорий:
-заголовок `### <Category>` и маркированный список, написанный так же, как
-записи `CHANGELOG.md` (по-английски):
+заголовок `### <Category>` и маркированный список (по-английски):
 
 ```markdown
 ### Fixes
 
-- **The radio card shows the update again** (#123). What was wrong, what
-  the user sees now, and where the details are
-  ([docs/ncp-update.md](docs/ncp-update.md)).
+- The radio card shows the update again ([#123](https://github.com/faronov/zigbee-rs-hub/pull/123))
 ```
 
-- Категории: `New`, `Experimental`, `Changes`, `Fixes`,
-  `Known limitations`. Сводку релиза, Highlights, «Upgrading from …» и
-  «Tested on hardware» пишут в pull request релиза.
+- **Одна строка на изменение**, не больше 40 слов, словами пользователя:
+  что он теперь может или что снова работает. Подробности — по ссылке. Как
+  было раньше, внутреннее устройство, размеры и проверки — это для pull
+  request. Изменению, которое пользователь не заметит, фрагмент не нужен.
+- Категории: `New`, `Experimental`, `Changes`, `Fixes` (в релизе все они
+  под «What's new»), `Before you update` (только то, что пользователь
+  должен сделать) и `Known limitations`.
 - Ссылки — относительно корня репозитория, как в `CHANGELOG.md`.
 - `python3 tools/changelog.py check` (CI) проверяет формат фрагментов и то,
-  что в `CHANGELOG.md` нет раздела Unreleased.
+  что в `CHANGELOG.md` нет раздела Unreleased, и длину раздела каждого
+  релиза: около 100 слов, предупреждение после 120, ошибка после 150.
+  Раздел — это текст страницы релиза.
 - Следующий pull request может править или удалить ещё не выпущенный
   фрагмент (например, при доработке того же изменения).
 
 Pull request релиза запускает
 `python3 tools/changelog.py build --version X.Y.Z`: он записывает
-`## X.Y.Z (дата)` над предыдущим релизом с записями всех фрагментов по
-категориям (последние добавленные — первыми) и удаляет фрагменты;
+`## X.Y.Z (дата)` над предыдущим релизом с записями всех фрагментов
+(последние добавленные — первыми) и удаляет фрагменты;
 `python3 tools/changelog.py preview --version X.Y.Z` показывает раздел,
 ничего не записывая. Остальное о релизе — в
 [docs/building.ru.md](docs/building.ru.md#как-выпустить-релиз).

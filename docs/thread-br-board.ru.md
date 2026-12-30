@@ -69,6 +69,30 @@
 - Образы для 8 MB ещё не запускались на плате с 8 MB (пока только образец
   на 4 MB).
 
+### Через USB с esptool
+<!-- source: #over-usb-with-esptool sha256:e1aa721d41ea -->
+
+Первая установка (стирает S3), файлы — из
+[релиза](https://github.com/faronov/zigbee-rs-hub/releases/latest):
+
+```sh
+esptool --chip esp32s3 --port PORT read-flash 0 ALL tbr-s3-backup.bin   # никому не передавайте
+esptool --chip esp32s3 --port PORT write-flash 0x0 tbr-hub-<version>-<4mb|8mb>[-opi]-merged.bin
+```
+
+`-opi` — для модулей с восьмиканальной (octal) PSRAM (`esptool chip-id`
+показывает «Embedded PSRAM 8MB» или больше), файлы без него — для всех
+остальных. С неверным вариантом хаб запустится, но без PSRAM.
+
+Обновление с сохранением `nvs` и `hubdata` (для 8 MB: `otadata` по 0xF000,
+программа обновления по 0x20000, приложение по 0x120000):
+
+```sh
+esptool --chip esp32s3 --port PORT write-flash 0x0 tbr-hub-<version>-4mb[-opi]-bootloader.bin \
+  0x8000 tbr-hub-<version>-4mb[-opi]-partition-table.bin 0xE000 tbr-hub-<version>-4mb[-opi]-otadata.bin \
+  0x10000 zrh-safeboot-<version>-4mb.bin 0xE0000 tbr-hub-<version>-4mb[-opi]-app.bin
+```
+
 ## Флеш H2: 2 МБ или 4 МБ
 <!-- source: #the-h2s-flash-2-mb-or-4-mb sha256:00e10967fd82 -->
 
