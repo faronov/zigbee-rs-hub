@@ -13,6 +13,7 @@ docs/TRANSLATING.md
 CONTRIBUTING.md
 
 # User guides: boards and gateways
+docs/getting-started.md
 docs/hardware.md
 docs/thread-br-board.md
 docs/avatto-gw90.md

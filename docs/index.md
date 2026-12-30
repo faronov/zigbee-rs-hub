@@ -6,6 +6,8 @@ Start with the [README](../README.md). This page lists everything else.
 
 ## Getting started
 
+- [Getting started](getting-started.md): what to know before you flash,
+  the first steps in detail, updates and devices.
 - [Supported hardware](hardware.md): every board and host, in detail.
 - [Installing and first setup](setup.md): the web flasher, Wi-Fi setup,
   the API token.
