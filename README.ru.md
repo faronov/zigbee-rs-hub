@@ -2,202 +2,75 @@
 <!-- source: README.md sha256:e3b0c44298fc -->
 
 # zigbee-rs-hub
-<!-- source: #zigbee-rs-hub sha256:f305df6a7eea -->
+<!-- source: #zigbee-rs-hub sha256:a6ab9a4df04d -->
 
-zigbee-rs-hub — это Zigbee-хаб, который работает прямо на шлюзе. Вы
-прошиваете его в Zigbee-шлюз, и шлюз становится полноценным хабом со своим
-веб-интерфейсом. Отдельный компьютер с Zigbee2MQTT или ZHA не нужен. Home
-Assistant подключается к хабу напрямую через интеграцию, без MQTT. MQTT
-можно включить по желанию: тогда хаб публикует устройства в формате
-Zigbee2MQTT для Node-RED, ioBroker, openHAB и похожих программ.
-Стандартные Zigbee-устройства работают сразу. Остальные поддерживаются
-через каталог, собранный из библиотеки устройств Zigbee2MQTT. Тот же хаб
-работает и на Linux, и как дополнение Home Assistant.
+Превращает Zigbee-шлюз в полноценный Zigbee-хаб со своей веб-страницей.
+Компьютер с Zigbee2MQTT или ZHA не нужен. Работает с
+[Home Assistant](docs/home-assistant.ru.md) без MQTT, а при желании и с
+[MQTT](docs/mqtt.ru.md) в формате Zigbee2MQTT. Хаб работает также на
+[Linux](docs/linux.ru.md) и как дополнение Home Assistant.
 
-Хаб написан на Rust. Проект молодой: прежде чем что-то прошивать,
-прочитайте [замечания о безопасности](#замечания-о-безопасности).
-
-## Снимки экрана
-<!-- source: #screenshots sha256:eebe6697e8af -->
-
-Веб-интерфейс с демонстрационными данными.
-
-| | |
-|---|---|
-| [![Устройства](docs/images/ui/devices.png)](docs/images/ui/devices.png) **Devices**: ваши устройства и их датчики | [![Устройство](docs/images/ui/device.png)](docs/images/ui/device.png) **Устройство**: управление, настройки и диагностика |
-| [![Карта сети](docs/images/ui/map.png)](docs/images/ui/map.png) **Map**: какие устройства слышат друг друга ([подробнее](docs/network-map.ru.md)) | [![Здоровье сети](docs/images/ui/health.png)](docs/images/ui/health.png) **Health**: слабые связи и проблемы радио ([подробнее](docs/network-health.ru.md)) |
-| [![Обновление прошивки](docs/images/ui/firmware.png)](docs/images/ui/firmware.png) **Settings › Firmware**: обновление через интернет ([подробнее](docs/updating.ru.md)) | [![Страница настройки](docs/images/ui/setup.png)](docs/images/ui/setup.png) **Страница настройки**: настройка Wi-Fi с телефона ([подробнее](docs/setup.ru.md)) |
+[![Веб-страница хаба: устройства](docs/images/ui/devices.png)](docs/getting-started.ru.md#снимки-экрана)
 
 ## Поддерживаемое оборудование
-<!-- source: #supported-hardware sha256:ed620d2f4844 -->
+<!-- source: #supported-hardware sha256:d56c52c404e2 -->
 
-| Устройство | Как установить | Статус | Инструкция |
-|---|---|---|---|
-| Плата Espressif Thread Border Router / Zigbee Gateway | Веб-прошивальщик, USB | 🟢 Проверено | [инструкция](docs/thread-br-board.ru.md) |
-| SONOFF Dongle Max (Dongle-M) | Загрузка через веб-страницу SONOFF или USB | 🟢 Проверено | [инструкция](docs/dongle-max.ru.md) |
-| SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2) | Веб-прошивальщик, USB | 🟡 Есть отчёты | [инструкция](docs/sonoff-zbbridge-pr2.ru.md) |
-| HamGeek HMG-01 Plus | Веб-прошивальщик, USB | 🟡 Есть отчёты | [инструкция](docs/hmg01-plus.ru.md) |
-| SONOFF Zigbee Bridge Pro, первое поколение (ZBBridge-P) | USB-UART-адаптер, нужно вскрыть корпус | 🟡 Есть отчёты | [инструкция](docs/zbbridge-pro.ru.md) |
-| AVATTO GW90-TI | Веб-прошивальщик, USB | 🟡 Есть отчёты | [инструкция](docs/avatto-gw90.ru.md) |
-| eWeLink ZB-GW03 | USB-UART-адаптер, пайка | 🟡 Есть отчёты | [инструкция](docs/zb-gw03.ru.md) |
-| Egony S3-MG21 | Веб-прошивальщик, USB | ⚪ Не проверено | [инструкция](docs/egony-s3-mg21.ru.md) |
-| Egony S3-MG21 на V5LAN rev1.1S (без CH340C; консоль на USB-C Super Mini) | Веб-прошивальщик, USB | 🟡 Есть отчёты | [инструкция](docs/egony-s3-mg21.ru.md#v5lan-rev11s-без-ch340c) |
-| SONOFF Dongle Max CC2674P10 (Dongle-MP10) | Веб-прошивальщик, USB | ⚪ Не проверено | [инструкция](docs/sonoff-dongle-mp10.ru.md) |
-| Серия LilyGO T-ETH (T-ETH-Lite, T-Internet-POE, T-POE-Pro, T-Internet-COM, T-ETH-ELite) с внешним модулем CC2652 | USB-UART-адаптер, сборка из CI (ещё не выпущена; T-ETH-Lite ESP32 и T-Internet-POE) | ⚪ Не проверено | [инструкция](docs/lilygo-t-eth.ru.md) |
-| Плата Espressif ESP32-S31 | Сборка из исходников | 🧪 Экспериментально | [инструкция](docs/esp32-s31.ru.md) |
-| ПК с Linux, Raspberry Pi, дополнение Home Assistant | Скачать или Docker, плюс USB- или сетевой Zigbee-адаптер | 🔵 В симуляции | [инструкция](docs/linux.ru.md) |
+Название ведёт к инструкции для платы.
 
-Что значит статус:
+| Шлюз | Установка | Статус |
+|---|---|---|
+| [Плата Espressif Thread Border Router / Zigbee Gateway](docs/thread-br-board.ru.md) | веб-прошивальщик | 🟢 |
+| [SONOFF Dongle Max (Dongle-M)](docs/dongle-max.ru.md) | веб-страница SONOFF или USB | 🟢 |
+| [SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)](docs/sonoff-zbbridge-pr2.ru.md) | веб-прошивальщик | 🟡 |
+| [SONOFF Zigbee Bridge Pro, первое поколение (ZBBridge-P)](docs/zbbridge-pro.ru.md) | USB-UART-адаптер | 🟡 |
+| [HamGeek HMG-01 Plus](docs/hmg01-plus.ru.md) | веб-прошивальщик | 🟡 |
+| [AVATTO GW90-TI](docs/avatto-gw90.ru.md) | веб-прошивальщик | 🟡 |
+| [eWeLink ZB-GW03](docs/zb-gw03.ru.md) | USB-UART-адаптер, пайка | 🟡 |
+| [Egony S3-MG21](docs/egony-s3-mg21.ru.md) | веб-прошивальщик | 🟡 с V5LAN rev1.1S, иначе ⚪ |
+| [SONOFF Dongle Max CC2674P10 (Dongle-MP10)](docs/sonoff-dongle-mp10.ru.md) | веб-прошивальщик | ⚪ |
+| [Серия LilyGO T-ETH](docs/lilygo-t-eth.ru.md) с модулем CC2652 | USB-UART-адаптер, ещё не выпущено | ⚪ |
+| [Плата Espressif ESP32-S31](docs/esp32-s31.ru.md) | сборка из исходников | 🧪 |
+| [ПК с Linux, Raspberry Pi, дополнение Home Assistant](docs/linux.ru.md) | скачать или Docker, нужен Zigbee-адаптер | 🔵 |
 
-- 🟢 **Проверено**: плата прошла полную проверку на железе.
-- 🟡 **Есть отчёты**: хаб работал хотя бы на одном экземпляре. Полной
-  проверки не было.
-- ⚪ **Не проверено**: прошивка собирается, но сообщений о её запуске
-  пока нет. Возможно, вы будете первым.
-- 🔵 **В симуляции**: автоматически проверяется с симулированным радио.
-- 🧪 **Экспериментально**: работа в процессе.
-
-«Проверено» для платы Thread Border Router означает версию с 4 МБ. Dongle
-Max проверен с прошивкой радио zigbee-rs. Подробности по каждой плате:
-[Поддерживаемое оборудование](docs/hardware.ru.md) и
-[Compatibility and recovery](docs/compatibility.md) (на английском).
-
-Две модели SONOFF Zigbee Bridge Pro — разное железо. Посмотрите название
-модели, обычно оно на наклейке. ZBBridge-PR2 — это Gen2: у него порт
-USB-C, и хаб ставится по USB. ZBBridge-P — первое поколение: его порт
-micro-USB только для питания, поэтому нужен USB-UART-адаптер.
-
-На Linux хаб работает с распространёнными USB-стиками: EmberZNet, например
-SONOFF ZBDongle-E и Home Assistant Connect ZBT-1, и TI Z-Stack, например
-SONOFF ZBDongle-P (экспериментально). Шлюз, которому не хватает памяти
-для хаба, может служить [удалённым радио](docs/remote-radio.ru.md).
+🟢 проверено · 🟡 работает хотя бы у одного пользователя · ⚪ ещё не
+запускали · 🔵 проверено с симулированным радио · 🧪 экспериментально
 
 ## Быстрый старт
-<!-- source: #quick-start sha256:b6eff52853be -->
+<!-- source: #quick-start sha256:e9ed2188bb29 -->
 
-1. **Сделайте бэкап (резервную копию) стоковой прошивки.** Как это
-   сделать, описано в инструкции к вашей плате.
-2. **Прошейте хаб.** Откройте веб-прошивальщик
-   <https://faronov.github.io/zigbee-rs/flasher/> в Chrome или Edge на
-   компьютере. Подключите шлюз по USB, выберите плату и нажмите
-   **Install**. Для некоторых плат шаги другие: следуйте инструкции к
-   вашей плате. Шлюзам без USB-порта для данных нужен USB-UART-адаптер —
-   небольшой переходник с USB на последовательный порт.
-3. **Подключите хаб к сети.** Шлюзы с Ethernet: подключите кабель. Для
-   некоторых плат веб-прошивальщик сразу после установки показывает
-   кнопку **Connect to Wi-Fi**. Иначе хаб откроет свою
-   Wi-Fi-сеть `zrh-<плата>-XXXX`. Подключитесь к ней с телефона и выберите
-   свою сеть Wi-Fi на открывшейся странице. Затем удерживайте кнопку хаба
-   3–10 секунд, чтобы подтвердить. ([Подробнее](docs/setup.ru.md))
-4. **Откройте веб-интерфейс** по адресу `http://zrh-<плата>-xxxx.local/`
-   или по IP-адресу хаба. Он спросит API-токен — пароль хаба для
-   приложений. Нажмите **Get the token with the hub's button** и
-   удерживайте кнопку хаба 3–10 секунд.
-5. **Подключите Home Assistant.** MQTT не нужен. Установите интеграцию
-   через [HACS](https://hacs.xyz/): добавьте
-   `https://github.com/faronov/ha-zigbee-rs-hub` как пользовательский
-   репозиторий типа *Integration* и скачайте *zigbee-rs hub*. Перезапустите
-   Home Assistant. Затем откройте **Settings › Devices & services › Add
-   integration › zigbee-rs hub** и введите адрес хаба, порт `80` и
-   API-токен. ([Подробнее](docs/home-assistant.ru.md))
-6. **Подключите устройства.** Нажмите **Permit join** в веб-интерфейсе
-   или коротко нажмите кнопку хаба. Так хаб на несколько минут разрешает
-   подключение новых устройств. Затем переведите устройство в режим
-   подключения.
+1. **Сделайте бэкап (резервную копию) заводской прошивки шлюза.** Другого
+   пути назад нет. Как это сделать, написано в инструкции к вашей плате.
+2. **Установите хаб**
+   [веб-прошивальщиком](https://faronov.github.io/zigbee-rs/flasher/) в Chrome
+   или Edge либо так, как написано в инструкции.
+3. **Подключите его к сети:** вставьте сетевой кабель или подключитесь
+   телефоном к Wi-Fi хаба `zrh-…` и выберите свою сеть.
+4. **Откройте страницу хаба**, нажмите **Get the token with the hub's button**
+   и удерживайте кнопку на хабе от 3 до 10 секунд.
+5. **Добавьте устройства** кнопкой **Permit join**. Или
+   [перенесите сеть](docs/migration.ru.md) из Zigbee2MQTT или ZHA без
+   повторного подключения.
+6. **Home Assistant:** установите
+   [интеграцию](https://github.com/faronov/ha-zigbee-rs-hub).
 
-Переходите с Zigbee2MQTT или ZHA? Сеть можно перенести на хаб без
-повторного подключения устройств: см.
-[Переход с Zigbee2MQTT или ZHA](docs/migration.ru.md).
-
-## Обновления
-<!-- source: #updates sha256:1a948b8334d1 -->
-
-Все шлюзы из таблицы, кроме SONOFF Dongle Max и ESP32-S31, обновляются
-через интернет. Откройте в веб-интерфейсе **Settings › Firmware** или
-установите обновление, которое покажет Home Assistant. Программа
-обновления хаба проверяет подпись релиза перед установкой. Новая версия
-должна запуститься и проработать минуту, иначе программа обновления
-вернёт последнюю рабочую версию. Сеть, устройства и настройки
-сохраняются. На Dongle Max файл загружаете вы сами, и автоматического
-отката нет. ESP32-S31 собирается и прошивается из исходников. На Linux обновите программу или контейнер.
-В **Settings** обновляется и Zigbee-радио хаба. Хаб умеет обновлять по
-воздуху и ваши Zigbee-устройства (Zigbee OTA). Подробнее:
-[Обновление](docs/updating.ru.md).
-
-## Поддержка устройств
-<!-- source: #device-support sha256:074b9d2a1be6 -->
-
-Устройства со стандартными функциями Zigbee — они называются кластерами —
-работают без дополнительных файлов, как в ZHA. Это лампы, розетки,
-выключатели, датчики, термостаты и шторы. Для остальных хаб использует
-подписанный каталог описаний устройств, собранный из
-[zigbee-herdsman-converters](https://github.com/Koenkk/zigbee-herdsman-converters) —
-библиотеки устройств Zigbee2MQTT. Каталог обновляется без перепрошивки
-хаба. Некоторым описаниям оттуда нужен код под конкретного производителя,
-которого в хабе пока нет: это часть устройств Philips Hue, Tuya и Aqara
-(Xiaomi). Такое устройство всё равно подключится, и вы получите то, что
-оно передаёт через стандартные кластеры, например температуру.
-Особые функции производителя могут не работать. На странице устройства в
-веб-интерфейсе видно, какое описание оно использует. Подробнее:
-[Поддержка устройств](docs/device-support.ru.md).
-
-## Замечания о безопасности
-<!-- source: #safety-notes sha256:907b3a11e86e -->
-
-- **Сначала сделайте бэкап стоковой прошивки.** Это единственный путь
-  назад к прошивке производителя. Как его сделать, описано в инструкции к
-  каждой плате.
-- **Большинство плат — экспериментальные.** Смотрите статус в
-  [таблице выше](#поддерживаемое-оборудование). На непроверенной плате вы,
-  возможно, запустите хаб первым. Если вы прошиваете впервые, начните с
-  платы со статусом 🟢 или 🟡.
-- **Прошивка может превратить шлюз в «кирпич».** Неверный образ, не тот
-  порт или пропадание питания во время прошивки могут оставить его
-  незапускаемым. Обычно его возвращают USB и ваш бэкап. Шлюзам без USB для
-  этого нужен USB-UART-адаптер.
-- **Сохраняйте бэкап Zigbee-сети** перед крупными изменениями: в
-  веб-интерфейсе **Settings › Backup and restore › Download backup**.
-- Восстановление и возврат к прежней прошивке для каждой платы:
-  [Compatibility and recovery](docs/compatibility.md) (на английском).
+[Все шаги подробно](docs/getting-started.ru.md) · [Обновления](docs/updating.ru.md)
 
 ## Сообщить о проблеме
-<!-- source: #report-a-problem sha256:431936258836 -->
+<!-- source: #report-a-problem sha256:c37437409e9b -->
 
-Формы задач (на английском, писать можно и по-русски) спрашивают то, что
-помогает, и подсказывают, что убрать:
+[Что-то не работает](https://github.com/faronov/zigbee-rs-hub/issues/new?template=bug-report.yml) ·
+[устройство не поддерживается](https://github.com/faronov/zigbee-rs-hub/issues/new?template=device-support.yml) ·
+[хаб на вашей плате](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml)
+(можно по-русски)
 
-- [Bug report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=bug-report.yml):
-  что-то в хабе работает не так. В веб-интерфейсе
-  **Settings › Diagnostics › Report a problem** заполнит её за вас.
-- [Device support](https://github.com/faronov/zigbee-rs-hub/issues/new?template=device-support.yml):
-  устройство, которое хаб не поддерживает или поддерживает не полностью.
-  На странице устройства кнопка **Report device support** заполнит её.
-- [Hardware report](https://github.com/faronov/zigbee-rs-hub/issues/new?template=hardware-report.yml):
-  вы запустили хаб на плате, работает он или нет. В отчёте спрашиваются
-  плата, версии хаба и прошивки радио, способ установки и что работает.
-  По вашим отчётам платы переходят из ⚪ в 🟡.
-
-Кнопки веб-интерфейса (их нет в образах на 4 МБ) заменяют IP- и
-MAC-адреса, адреса IEEE и NWK, PAN ID, канал, ключи, токены, имена Wi-Fi
-и хостов заглушками и показывают текст до отправки. Из логов и других
-файлов, которые вы прикладываете сами, уберите их вручную.
-
-## Документация
-<!-- source: #more-documentation sha256:7bb5eadcbad5 -->
+## Ещё
+<!-- source: #more sha256:9cc230bea934 -->
 
 - [Вся документация](docs/index.ru.md)
-- [Linux, Docker и дополнение Home Assistant](docs/linux.ru.md)
-- [MQTT в формате Zigbee2MQTT](docs/mqtt.ru.md)
-- [Мост Matter (экспериментально: хаб для Linux, ZBBridge-PR2)](docs/matter-bridge.ru.md)
-- [Удалённое радио по TCP](docs/remote-radio.ru.md)
-- [Сборка и выпуск релизов](docs/building.ru.md) и
-  [архитектура](docs/architecture.ru.md) — для разработчиков
-- Вопросы и сообщения об ошибках:
-  [GitHub issues](https://github.com/faronov/zigbee-rs-hub/issues)
+- [Пути назад и восстановление](docs/compatibility.md) (на английском)
+- [Что нового](https://github.com/faronov/zigbee-rs-hub/releases) (на английском)
+- [Собрать самому](docs/building.ru.md), [участие в проекте](CONTRIBUTING.ru.md)
 
-## Лицензия
-<!-- source: #license sha256:02de368a964b -->
-
-MIT OR Apache-2.0, как у zigbee-rs. Значки сущностей веб-интерфейса — пути
-из [Material Design Icons](https://pictogrammers.com/library/mdi/)
-(Pictogrammers), лицензия Apache 2.0 (`LICENSE-APACHE`).
+Лицензия: MIT или Apache 2.0. Значки:
+[Material Design Icons](https://pictogrammers.com/library/mdi/)
+(Pictogrammers), Apache 2.0.
