@@ -1,4 +1,6 @@
 import importlib.util
+import contextlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -77,6 +79,34 @@ class SizeReportTests(unittest.TestCase):
         self.assertIn("| zrh-gw90 | — | 2,000,000 |", md)
         self.assertIn("No size records of main", md)
         self.assertIn("| zrh-gw90 | 2,000,000 | (not built) |", report.compare({"zrh-gw90": r}, {"zrh-lite": r | {"image": "zrh-lite"}}))
+
+    def test_an_image_with_little_room_begins_the_summary_with_a_warning(self):
+        head = {n: report.record(n, 3_014_656 - left, 3_014_656, 0, {}, "esp32s3", 32_768)
+                for n, left in [("tbr-hub-4mb", 32_767), ("tbr-hub-4mb-opi", 32_768)]}
+        md = report.compare({}, head)
+        self.assertIn("> **tbr-hub-4mb** has 32,767 B left in its slot, less than 32,768 B.", md)
+        self.assertNotIn("**tbr-hub-4mb-opi**", md)
+        self.assertLess(md.index("[!WARNING]"), md.index("| Image |"))
+
+    def test_the_growth_gate_is_for_images_of_4_mb_flash(self):
+        def records(more):
+            return {n: report.record(n, 2_900_000 + more, slot, 0, {}, "esp32s3")
+                    for n, slot in [("tbr-hub-4mb", 3_014_656), ("zrh-lite", 2_949_120), ("tbr-hub-8mb", 4_194_304)]}
+        base = records(0)
+        self.assertEqual(report.grown(base, records(4096)), [])
+        self.assertEqual(report.grown(base, records(4097)), [("tbr-hub-4mb", 4097, 110_559), ("zrh-lite", 4097, 45_023)])
+        self.assertEqual(report.grown({}, records(9000)), [], "a new image")
+        self.assertEqual(report.grown(records(9000), base), [], "smaller")
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as d:
+            for name, r in (("base", base), ("head", records(4097))):
+                Path(d, name).mkdir()
+                for n, x in r.items():
+                    Path(d, name, f"{n}.json").write_text(json.dumps(x))
+            for args, code in ((("base", "head"), 1), (("head", "base"), 0)):
+                argv = ["size-report.py", "--growth-gate", *(str(Path(d, x)) for x in args)]
+                with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(report.main(), code)
+                self.assertEqual("tbr-hub-4mb: 4,097 B more" in out.getvalue(), code == 1)
 
     def test_records_round_trip_through_a_directory(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as d:

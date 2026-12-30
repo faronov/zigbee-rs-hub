@@ -217,6 +217,17 @@ this repository it also writes the table as one comment, updated on each
 run. An image this run did not build (a skipped job: a pull request's
 representative set) is listed as *(not built)* with the base's bytes.
 
+Two limits keep the images for 4 MB flash from filling up unnoticed:
+
+- **Growth.** The job is red when a pull request adds more than 4 KiB to one
+  of them. Make the change smaller, or say in the pull request what it is
+  worth and add the label **`size-ok`**: the job then runs again (*Labels*
+  workflow) and passes. It gives no verdict without size records of the base
+  commit itself.
+- **Room.** The table begins with a warning while `tbr-hub-4mb` or
+  `tbr-hub-4mb-opi` has less than 32 KiB left in its slot (`--warn-below`).
+  The images with a reserve fail their own job when they reach it.
+
 ## Changing the rules
 
 `tools/ci-changes.py` holds them (`CI_RULES`, `S31_INPUTS`,
