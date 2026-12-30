@@ -37,8 +37,8 @@ class ChangelogTest(unittest.TestCase):
 
     def test_valid_fragments_pass(self):
         self.write("changelog.d/README.md", "# Not a fragment\n")
-        self.write("changelog.d/radio-card.md", "### Fixes\n\n- **Radio card** (#1).\n  Wrapped line.\n")
-        self.write("changelog.d/two.md", "### New\n\n- **A**.\n\n### Fixes\n\n- **B**.\n")
+        self.write("changelog.d/radio-card.md", "### Fixes\n\n- **Radio card** ([#1](https://x/1))\n")
+        self.write("changelog.d/two.md", "### New\n\n- A ([a](docs/a.md))\n\n### Fixes\n\n- B ([b](docs/b.md))\n")
         self.assertEqual(changelog.check(self.root), [])
 
     def test_bad_fragments_fail(self):
@@ -51,6 +51,9 @@ class ChangelogTest(unittest.TestCase):
             "release-heading.md": "## 0.8.0\n\n### Fixes\n\n- x\n",
             "twice.md": "### Fixes\n\n- x\n\n### Fixes\n\n- y\n",
             "spaces.md": "### Fixes\n\n- x \n",
+            "no-link.md": "### Fixes\n\n- x (#1)\n",
+            "second-line.md": "### Fixes\n\n- x ([#1](https://x/1))\n  More about x.\n",
+            "long.md": f"### Fixes\n\n- {'word ' * 40}([#1](https://x/1))\n",
         }
         for name, text in cases.items():
             self.write(f"changelog.d/{name}", text)
@@ -65,22 +68,33 @@ class ChangelogTest(unittest.TestCase):
 
     def test_build_writes_the_section_newest_first_and_removes_the_fragments(self):
         self.git("init", "-q")
-        self.write("changelog.d/older.md", "### Fixes\n\n- **Older fix**.\n")
+        self.write("changelog.d/older.md", "### Fixes\n\n- Older fix ([1](u))\n")
         self.git("add", ".")
         self.git("commit", "-qm", "older", date="2026-12-16T10:00:00")
-        self.write("changelog.d/newer.md", "### Changes\n\n- **Change**.\n\n### Fixes\n\n- **Newer fix**.\n")
+        self.write("changelog.d/newer.md", "### Before you update\n\n- Do it ([2](u))\n\n### New\n\n- News ([2](u))\n\n### Fixes\n\n- Newer fix ([2](u))\n")
         self.git("add", ".")
         self.git("commit", "-qm", "newer", date="2026-12-17T10:00:00")
         self.write("changelog.d/README.md", "# Fragments\n")
         self.assertEqual(changelog.main(["--root", str(self.root), "build", "--version", "0.7.2",
                                          "--date", "2026-12-19"]), 0)
         self.assertEqual((self.root / "CHANGELOG.md").read_text(), HEAD + (
-            "## 0.7.2 (2026-12-19)\n\n### Changes\n\n- **Change**.\n\n"
-            "### Fixes\n\n- **Newer fix**.\n- **Older fix**.\n\n") + OLD)
+            "## 0.7.2 (2026-12-19)\n\n### What's new\n\n- News ([2](u))\n- Newer fix ([2](u))\n- Older fix ([1](u))\n\n"
+            "### Before you update\n\n- Do it ([2](u))\n\n") + OLD)
         self.assertEqual([p.name for p in (self.root / "changelog.d").iterdir()], ["README.md"])
 
+    def test_a_new_section_must_be_short_an_old_one_stays(self):
+        def text(n):
+            return f"## 0.7.12 (2027-01-10)\n\n### What's new\n\n- [x](https://a/b) {'word ' * (n - 3)}\n\n"
+
+        old = OLD + "word " * 500
+        for n, errors, warnings in ((120, 0, 0), (121, 0, 1), (150, 0, 1), (151, 1, 0)):
+            self.write("CHANGELOG.md", HEAD + text(n) + old)
+            e, w = changelog.lengths(self.root)
+            self.assertEqual((len(e), len(w)), (errors, warnings), (n, e, w))
+            self.assertEqual(len(changelog.check(self.root)), errors)
+
     def test_build_refuses_an_existing_version_and_keeps_the_fragments(self):
-        self.write("changelog.d/fix.md", "### Fixes\n\n- x\n")
+        self.write("changelog.d/fix.md", "### Fixes\n\n- x ([1](u))\n")
         self.assertEqual(changelog.main(["--root", str(self.root), "build", "--version", "0.7.1"]), 1)
         self.assertTrue((self.root / "changelog.d/fix.md").exists())
         self.assertEqual((self.root / "CHANGELOG.md").read_text(), HEAD + OLD)

@@ -65,6 +65,29 @@ documentation: board facts, the USB bridge and its measurements.
 - The 8 MB images have not run on an 8 MB board yet (only the 4 MB sample
   so far).
 
+### Over USB with esptool
+
+A first install (erases the S3), with the files of the
+[release](https://github.com/faronov/zigbee-rs-hub/releases/latest):
+
+```sh
+esptool --chip esp32s3 --port PORT read-flash 0 ALL tbr-s3-backup.bin   # keep it private
+esptool --chip esp32s3 --port PORT write-flash 0x0 tbr-hub-<version>-<4mb|8mb>[-opi]-merged.bin
+```
+
+`-opi` is for modules with octal PSRAM (`esptool chip-id` shows "Embedded
+PSRAM 8MB" or more), the files without it for all others. The wrong choice
+starts, but without PSRAM.
+
+An update that keeps `nvs` and `hubdata` (8 MB: `otadata` at 0xF000, the
+updater at 0x20000, the app at 0x120000):
+
+```sh
+esptool --chip esp32s3 --port PORT write-flash 0x0 tbr-hub-<version>-4mb[-opi]-bootloader.bin \
+  0x8000 tbr-hub-<version>-4mb[-opi]-partition-table.bin 0xE000 tbr-hub-<version>-4mb[-opi]-otadata.bin \
+  0x10000 zrh-safeboot-<version>-4mb.bin 0xE0000 tbr-hub-<version>-4mb[-opi]-app.bin
+```
+
 ## The H2's flash: 2 MB or 4 MB
 
 The board's ESP32-H2-MINI-1 module comes with 2 MB or 4 MB of flash. The

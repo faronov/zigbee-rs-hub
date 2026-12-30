@@ -49,32 +49,33 @@ Coding agents: [AGENTS.md](AGENTS.md).
 Each pull request with a user-visible change adds its own file,
 `changelog.d/<slug>.md` (lowercase letters, digits, `-`, `_`, `.`; the
 branch name is a good slug). It holds one or more categories, each a
-`### <Category>` heading and its bullet list, written as `CHANGELOG.md`'s
-entries are:
+`### <Category>` heading and its bullet list:
 
 ```markdown
 ### Fixes
 
-- **The radio card shows the update again** (#123). What was wrong, what
-  the user sees now, and where the details are
-  ([docs/ncp-update.md](docs/ncp-update.md)).
+- The radio card shows the update again ([#123](https://github.com/faronov/zigbee-rs-hub/pull/123))
 ```
 
-- Categories: `New`, `Experimental`, `Changes`, `Fixes`,
-  `Known limitations`. The release's summary, Highlights, "Upgrading
-  from ..." and "Tested on hardware" are written in the release pull
-  request.
+- **One line per change**, at most 40 words, in the words of a user: what
+  he can do now or what works again. A link leads to the details. How it
+  was before, internals, sizes and tests belong into the pull request. A
+  change that no user notices gets no fragment.
+- Categories: `New`, `Experimental`, `Changes`, `Fixes` (all under "What's
+  new" in the release), `Before you update` (only what a user has to do)
+  and `Known limitations`.
 - Links are relative to the repository root, as in `CHANGELOG.md`.
 - `python3 tools/changelog.py check` (CI) checks the fragments' format and
-  that `CHANGELOG.md` has no Unreleased section.
+  that `CHANGELOG.md` has no Unreleased section, and the length of each
+  release's section: about 100 words, a warning above 120, an error above
+  150. The section is the text of the release page.
 - A later pull request may edit or delete a fragment that has not been
   released yet (for a follow-up fix of the same change).
 
 The release pull request runs
 `python3 tools/changelog.py build --version X.Y.Z`: it writes
 `## X.Y.Z (date)` above the previous release with every fragment's entries
-under their category (the most recently added first) and deletes the
-fragments; `python3 tools/changelog.py preview --version X.Y.Z` shows the
+(the most recently added first) and deletes the fragments; `python3 tools/changelog.py preview --version X.Y.Z` shows the
 section without writing anything. The rest of a release is in
 [docs/building.md](docs/building.md#making-a-release).
 
