@@ -2,8 +2,9 @@
 """Firmware size breakdown of a zigbee-rs-hub ELF, and image sizes against a base.
 
     tools/size-report.py [--top N] [--sym N] <elf> [<esp-idf build dir>]
-        [--record OUT.json --image NAME --app-bin APP.bin --slot BYTES [--reserve BYTES]]
+        [--record OUT.json --image NAME --app-bin APP.bin --slot BYTES [--reserve BYTES] [--warn-below BYTES]]
     tools/size-report.py --compare BASE_DIR HEAD_DIR [--owners N] [--base-label TEXT]
+    tools/size-report.py --growth-gate BASE_DIR HEAD_DIR
     tools/size-report.py --save-owners OUT.json <esp-idf build dir>
 
 Attributes every sized symbol of the image (flash code, flash rodata,
@@ -35,7 +36,10 @@ in it, and the image bytes of every owner. `--compare` reads the records
 of two directories (a base build's and this one's, `<image>.json`) and
 prints a Markdown summary: per image the app bytes, their change, the
 headroom (slot left, and left above the reserve) and the owners that
-changed most (CI's size summary on pull requests).
+changed most (CI's size summary on pull requests). `--warn-below` in a
+record: with less left in the slot the summary begins with a warning.
+`--growth-gate` fails (exit 1) when an image for 4 MB flash grew by more
+than GROWTH_LIMIT bytes (docs/ci.md, "Image sizes").
 """
 
 import argparse
@@ -184,10 +188,29 @@ def load_owners(path):
     return saved["chip"], saved["owners"]
 
 
-def record(image, app, slot, reserve, owners, chip):
+def record(image, app, slot, reserve, owners, chip, warn_below=0):
     """An image's size record (`--record`)."""
     return {"image": image, "chip": chip, "app": app, "slot": slot, "reserve": reserve,
+            **({"warn_below": warn_below} if warn_below else {}),
             "owners": {who: n for who, n in sorted(owners.items()) if n}}
+
+
+# A pull request may add this much to an image whose app slot is one of a 4 MB flash (the others'
+# have MiBs to spare); more needs the label `size-ok`.
+GROWTH_LIMIT = 4096
+SMALL_SLOT = 3 * 1024 * 1024
+
+
+def grown(base, head):
+    """The images `--growth-gate` fails for: (name, bytes added, bytes left in the slot)."""
+    return [(name, h["app"] - base[name]["app"], h["slot"] - h["app"]) for name, h in sorted(head.items())
+            if name in base and h["slot"] <= SMALL_SLOT and h["app"] - base[name]["app"] > GROWTH_LIMIT]
+
+
+def tight(head):
+    """The images with less left in their slot than their record's `warn_below`."""
+    return [(name, h["slot"] - h["app"], h["warn_below"]) for name, h in sorted(head.items())
+            if h["slot"] - h["app"] < h.get("warn_below", 0)]
 
 
 def load_records(directory):
@@ -213,6 +236,8 @@ def compare(base, head, owners=8, base_label="base"):
     lines = [f"### Firmware size against {base_label}", ""]
     if not head:
         return "\n".join(lines + ["No size records in this build.", ""])
+    for name, left, want in tight(head):
+        lines += ["> [!WARNING]", f"> **{name}** has {left:,} B left in its slot, less than {want:,} B.", ""]
     lines += ["| Image | Base | Head | Change | Slot | Reserve | Left in the slot | Left above the reserve |",
               "|---|---:|---:|---:|---:|---:|---:|---:|"]
     details = []
@@ -255,6 +280,8 @@ def main():
     ap.add_argument("--app-bin", help="the ESP app image (its bytes)")
     ap.add_argument("--slot", type=int, help="the app slot's bytes")
     ap.add_argument("--reserve", type=int, default=0, help="bytes CI keeps free in the slot")
+    ap.add_argument("--warn-below", type=int, default=0, help="warn in the summary with fewer bytes left in the slot")
+    ap.add_argument("--growth-gate", nargs=2, metavar=("BASE_DIR", "HEAD_DIR"), help="fail when an image for 4 MB flash grew too much")
     ap.add_argument("--compare", nargs=2, metavar=("BASE_DIR", "HEAD_DIR"), help="compare two directories of records")
     ap.add_argument("--owners", type=int, default=8, help="owners listed per image with --compare")
     ap.add_argument("--base-label", default="the base", help="what the base is (--compare)")
@@ -264,6 +291,11 @@ def main():
     if a.compare:
         print(compare(load_records(a.compare[0]), load_records(a.compare[1]), a.owners, a.base_label))
         return 0
+    if a.growth_gate:
+        over = grown(*map(load_records, a.growth_gate))
+        for name, more, left in over:
+            print(f"{name}: {more:,} B more than the base, over the {GROWTH_LIMIT:,} B a pull request may add; {left:,} B left in its slot")
+        return 1 if over else 0
     if a.save_owners:
         chip, owner = build_owners(a.save_owners[1])
         if not owner:
@@ -351,7 +383,7 @@ def main():
     print(f"ELF loadable payload: {image} B (ESP image headers/alignment are additional)")
     if a.record:
         with open(a.record, "w") as f:
-            json.dump(record(a.image, os.path.getsize(a.app_bin), a.slot, a.reserve, owner_image, chip), f, indent=1)
+            json.dump(record(a.image, os.path.getsize(a.app_bin), a.slot, a.reserve, owner_image, chip, a.warn_below), f, indent=1)
     if a.sym:
         print()
         for size, who, region, name in sorted((p for p in per_sym if p[1].startswith(a.prefix)), reverse=True)[: a.sym]:

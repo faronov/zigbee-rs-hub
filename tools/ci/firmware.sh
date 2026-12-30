@@ -130,17 +130,18 @@ step_app_images() {
 step_size_records() {
   nm="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-nm -type f | head -1)"
   mkdir -p target/size
-  rec() {  # image, target dir, slot, owners (an ESP-IDF build dir or a saved owners file)
+  rec() {  # image, target dir, slot, owners (an ESP-IDF build dir or a saved owners file), more options
     local image=$1 dir=$2 slot=$3 owners=$4
     test -e "$owners"
     echo "::group::$image"
     PATH="$(dirname "$nm"):$PATH" python3 tools/size-report.py --top 60 "$dir/xtensa-esp32s3-espidf/release/tbr-hub" "$owners" \
-      --record "target/size/$image.json" --image "$image" --app-bin "target/$image-app.bin" --slot "$slot"
+      --record "target/size/$image.json" --image "$image" --app-bin "target/$image-app.bin" --slot "$slot" "${@:5}"
     echo "::endgroup::"
   }
   idf() { ls -td "$1"/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build | head -1; }
-  rec tbr-hub-4mb target 3014656 "$(idf target)"
-  rec tbr-hub-4mb-opi target-opi 3014656 "$(idf target-opi)"
+  # Below 32 KiB the size summary warns.
+  rec tbr-hub-4mb target 3014656 "$(idf target)" --warn-below 32768
+  rec tbr-hub-4mb-opi target-opi 3014656 "$(idf target-opi)" --warn-below 32768
   rec tbr-hub-8mb target-8mb 4194304 target-8mb/owners.json
   rec tbr-hub-8mb-opi target-8mb-opi 4194304 target-8mb-opi/owners.json
 }

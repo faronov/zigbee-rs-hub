@@ -5,7 +5,8 @@ name: Labels
 # hub-release.yml (the dry run), by workflow_dispatch on the pull request's
 # branch. Both labels are also read on each push. A workflow of its own: a
 # run of ci.yml or hub-release.yml started by an unrelated label would
-# replace the checks of the same commit with skipped jobs. A pull request
+# replace the checks of the same commit with skipped jobs. The label size-ok
+# runs the job again that judges the image sizes. A pull request
 # from a fork has no token to start a run: a maintainer runs
 # `gh workflow run <workflow> --ref <branch>` on a copy of its branch.
 on:
@@ -34,3 +35,21 @@ jobs:
           esac
           gh workflow run "$workflow" -R "$GITHUB_REPOSITORY" --ref "$BRANCH"
           echo "::notice::$LABEL: $workflow started on $BRANCH (workflow_dispatch)"
+
+  # size-ok accepts what the pull request adds to an image for 4 MB flash: the job that refused it, and
+  # only that one, runs again. While its run is still going there is nothing to do: the job reads the
+  # label itself.
+  size-ok:
+    name: Judge the image sizes again
+    if: ${{ github.event.label.name == 'size-ok' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          run=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml --commit "$SHA" --event pull_request -L 1 --json databaseId,status -q '.[] | select(.status == "completed") | .databaseId')
+          [ -n "$run" ] || { echo "::notice::no finished CI run of $SHA"; exit 0; }
+          job=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" -q '.jobs[] | select((.name | startswith("Firmware size against the base")) and .conclusion == "failure") | .id')
+          [ -n "$job" ] || { echo "::notice::the image sizes were not refused"; exit 0; }
+          gh run rerun -R "$GITHUB_REPOSITORY" --job "$job"
