@@ -120,6 +120,8 @@ IMAGE_JOBS = {"firmware": "tbr", **{k: k for k in IMAGES if k != "tbr"}}
 
 # First match wins; a path no rule matches selects every job (ALL).
 CI_RULES: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
+    # The 4 MB images' short calls (docs/short-calls.md); the job runs their test with ESP-IDF's assembler.
+    (("tools/short_calls.py", "tools/short-calls-ldproxy", "tools/cargo-4mb.sh", "tools/test_short_calls.py"), frozenset({"tbr"})),
     (NO_BUILD, frozenset()),
     # The always-run jobs' scripts (docs, lite-retained) and zrh-s31hub's (S31_INPUTS).
     (("tools/ci/docs.sh", "tools/ci/lite-retained.sh", "tools/ci/s31hub.sh"), frozenset()),

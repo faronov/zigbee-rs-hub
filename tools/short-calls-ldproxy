@@ -1,0 +1,4 @@
+#!/bin/sh
+# rustc's linker for the images with short calls (docs/short-calls.md): tools/cargo-4mb.sh names it.
+# (rustc takes a linker for a bare `ld` when its name ends so, and for gcc's kind with this name, as ldproxy.)
+exec python3 "$(dirname "$0")/short_calls.py" link "$@"

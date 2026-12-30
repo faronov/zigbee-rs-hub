@@ -34,6 +34,7 @@ Start with the [README](../README.md). This page lists everything else.
 - [Linux, Docker and the Home Assistant add-on](linux.md)
 - [Lite edition](lite-edition.md): 4 MB ESP32 gateways without PSRAM.
 - [No-PSRAM profile](no-psram.md)
+- [Short calls in the 4 MB images](short-calls.md) (`tbr-hub-4mb`, `tbr-hub-4mb-opi`)
 - [The ESP32's IRAM as a second heap](iram-heap.md) (`zrh-gw03`, `zrh-lite`, `zrh-lite-znp`)
 - [Firmware profiles and coordinator backends](coordinator-profiles.md)
 

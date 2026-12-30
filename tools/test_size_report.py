@@ -88,6 +88,14 @@ class SizeReportTests(unittest.TestCase):
         self.assertNotIn("**tbr-hub-4mb-opi**", md)
         self.assertLess(md.index("[!WARNING]"), md.index("| Image |"))
 
+    def test_the_size_without_short_calls_is_shown_and_warns_when_it_no_longer_fits(self):
+        r = report.record("tbr-hub-4mb", 900, 1000, 32, {}, "esp32s3", long_calls=990)
+        out = report.compare({}, {"tbr-hub-4mb": r})
+        self.assertIn("Without short calls (`ZRH_SHORT_CALLS=0`): tbr-hub-4mb 990 B, 10 B left in the slot.", out)
+        self.assertNotIn("WARNING", out)
+        out = report.compare({}, {"tbr-hub-4mb": {**r, "long_calls": 1010}})
+        self.assertIn("> **tbr-hub-4mb** does not fit its slot without short calls (10 B too large)", out)
+
     def test_the_growth_gate_is_for_images_of_4_mb_flash(self):
         def records(more):
             return {n: report.record(n, 2_900_000 + more, slot, 0, {}, "esp32s3")
