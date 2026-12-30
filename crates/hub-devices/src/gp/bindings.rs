@@ -13,6 +13,7 @@ use crate::json;
 use serde_json::{Map, Value as J};
 
 use super::types::*;
+use crate::api::messages::{Fields, opt, take};
 use crate::device::{DeviceKind, InterviewStep, Millis, ts};
 use crate::fingerprint::{EndpointFp, Fingerprint};
 use crate::hub::control::Then;
@@ -419,6 +420,136 @@ pub struct CreateBinding {
     /// Executor.
     #[serde(default)]
     pub executor: ExecutorChoice,
+}
+
+// Read by hand from the request's fields, as the requests themselves
+// (`api::messages`): the derived `Deserialize` of these four, with the
+// buffered `Content` of the untagged and the tagged one, took ~16 KB of
+// flash. The rules are the derive's (`reader_tests` compares them).
+
+/// The fields of the structure `k`: an object, or its values in `order`,
+/// `least` at least (a target: an object only). Inserted one by one: a map's
+/// `collect` brings its own copy of std's sort, about 8 KB.
+#[inline(never)]
+fn structure(m: &mut Fields, k: &str, order: &[&str], least: usize) -> Result<Fields, String> {
+    match take(m, k)? {
+        J::Object(o) => Ok(o),
+        J::Array(a) if (least..=order.len()).contains(&a.len()) => {
+            let mut o = Fields::new();
+            for (name, v) in order.iter().zip(a) {
+                o.insert((*name).into(), v);
+            }
+            Ok(o)
+        }
+        _ => Err(format!("{k}: expected an object")),
+    }
+}
+
+/// The error `e` of a field of the structure `k` names `k` too, after the
+/// derive's own words.
+#[inline(never)]
+fn within(e: String, k: &str) -> String {
+    format!("{e} in `{k}`")
+}
+
+fn payload(p: &mut Fields) -> Result<TranslationPayload, String> {
+    let mode: String = take(p, "mode")?;
+    Ok(match mode.as_str() {
+        "fixed" => TranslationPayload::Fixed(take(p, "bytes")?),
+        _ if p.get("bytes").is_some_and(|b| !b.is_null()) => {
+            return Err("only `mode` `fixed` has `bytes`".into());
+        }
+        "derived" => TranslationPayload::Derived,
+        "copy" => TranslationPayload::Copy,
+        _ => {
+            return Err(format!(
+                "unknown `mode` `{mode}`, expected `fixed`, `derived` or `copy`"
+            ));
+        }
+    })
+}
+
+fn target(t: &mut Fields) -> Result<BindTarget, String> {
+    // Whichever its fields fit, the device first.
+    let endpoint = t
+        .get("endpoint")
+        .and_then(J::as_u64)
+        .and_then(|e| e.try_into().ok());
+    if let (Some(device), Some(endpoint)) = (t.get("device").and_then(J::as_str), endpoint) {
+        return Ok(BindTarget::Device {
+            device: device.into(),
+            endpoint,
+        });
+    }
+    let group = take(t, "group").map_err(|_| "a `device` and its `endpoint`, or a `group`")?;
+    let members = if t.contains_key("members") {
+        take(t, "members")?
+    } else {
+        Vec::new()
+    };
+    Ok(BindTarget::Group { group, members })
+}
+
+impl BindTrigger {
+    /// The `trigger` of a request's fields.
+    pub(crate) fn from_fields(m: &mut Fields) -> Result<Self, String> {
+        const ORDER: [&str; 3] = ["command_id", "contact_mask", "contact_value"];
+        let mut t = structure(m, "trigger", &ORDER, 1)?;
+        Self::read(&mut t).map_err(|e| within(e, "trigger"))
+    }
+
+    fn read(t: &mut Fields) -> Result<Self, String> {
+        Ok(Self {
+            command_id: take(t, "command_id")?,
+            contact_mask: opt(t, "contact_mask")?,
+            contact_value: opt(t, "contact_value")?,
+        })
+    }
+}
+
+impl BindAction {
+    /// The `action` of a request's fields.
+    pub(crate) fn from_fields(m: &mut Fields) -> Result<Self, String> {
+        const ORDER: [&str; 4] = ["profile", "cluster", "command", "payload"];
+        let mut a = structure(m, "action", &ORDER, 4)?;
+        Self::read(&mut a).map_err(|e| within(e, "action"))
+    }
+
+    fn read(a: &mut Fields) -> Result<Self, String> {
+        Ok(Self {
+            profile: if a.contains_key("profile") {
+                take(a, "profile")?
+            } else {
+                PROFILE_HA
+            },
+            cluster: take(a, "cluster")?,
+            command: take(a, "command")?,
+            payload: {
+                let mut p = structure(a, "payload", &["mode", "bytes"], 2)?;
+                payload(&mut p).map_err(|e| within(e, "payload"))?
+            },
+        })
+    }
+}
+
+impl CreateBinding {
+    /// The parameters of a request.
+    pub(crate) fn from_fields(m: &mut Fields) -> Result<Self, String> {
+        Ok(Self {
+            gpd: take(m, "gpd")?,
+            trigger: BindTrigger::from_fields(m)?,
+            target: {
+                let mut t = structure(m, "target", &[], 1)?;
+                target(&mut t).map_err(|e| within(e, "target"))?
+            },
+            action: BindAction::from_fields(m)?,
+            executor: if m.contains_key("executor") {
+                take(m, "executor")?
+            } else {
+                ExecutorChoice::Auto
+            },
+        })
+    }
 }
 
 /// Routers of zigbee-rs before its #138 may have a Green Power sink and not

@@ -19,10 +19,27 @@ use super::GpSinkSettings;
 use super::bindings::*;
 use super::types::GpdId;
 pub use super::{GP_BIND_KEY, GP_CONFIG_KEY, GP_MARK_KEY};
+use crate::api::messages::Fields;
 use crate::device::Millis;
 use crate::hub::Hub;
 use crate::json;
 use crate::transport::ZigbeeTransport;
+
+/// What a stored record asks for: its fields are those of
+/// `gp/bindings/create`, whose reader reads them.
+pub(super) fn wish(v: &J) -> Result<CreateBinding, String> {
+    let mut fields = Fields::new();
+    for (k, from) in [
+        ("gpd", "gpd"),
+        ("trigger", "trigger"),
+        ("target", "target"),
+        ("action", "action"),
+        ("executor", "choice"),
+    ] {
+        fields.insert(k.into(), v[from].clone());
+    }
+    CreateBinding::from_fields(&mut fields)
+}
 
 impl GpBindingRecord {
     fn stored(&self) -> J {
@@ -50,15 +67,7 @@ impl GpBindingRecord {
     /// hold something else by now. One no hub writes is refused: what its
     /// state says about the targets cannot be relied on.
     fn restored(v: &J, backup: bool) -> Result<Self, String> {
-        // The parser of `gp/bindings/create`: the stored fields are its.
-        let c: CreateBinding = serde_json::from_value(json!({
-            "gpd": v["gpd"],
-            "trigger": v["trigger"],
-            "target": v["target"],
-            "action": v["action"],
-            "executor": v["choice"],
-        }))
-        .map_err(|e| e.to_string())?;
+        let c = wish(v)?;
         let next: Option<ExecutorChoice> =
             serde_json::from_value(v["next_choice"].clone()).map_err(|e| e.to_string())?;
         // Or an image without Green Power restored it (hub-app `gphold`).
