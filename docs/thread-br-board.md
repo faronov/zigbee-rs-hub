@@ -23,7 +23,10 @@ hardware checklist. The 8 MB images have not run on an 8 MB board yet
 4. Flash the H2 through the **USB1** port with the entry *Thread Border
    Router board, H2* (the zigbee-rs NCP). The H2 module has **2 MB or 4 MB**
    of flash, and each needs its own NCP image: see
-   [The H2's flash: 2 MB or 4 MB](#the-h2s-flash-2-mb-or-4-mb).
+   [The H2's flash: 2 MB or 4 MB](#the-h2s-flash-2-mb-or-4-mb). You can
+   also skip this step: once the hub runs, its web UI installs the H2's
+   firmware
+   ([A radio that does not answer](updating.md#a-radio-that-does-not-answer)).
 5. After the install, the S3 starts as a USB bridge, not as a hub. Open the
    browser console <https://faronov.github.io/zigbee-rs/flasher/console/>
    and use **Set up Wi-Fi**. It stores your Wi-Fi, switches the board to

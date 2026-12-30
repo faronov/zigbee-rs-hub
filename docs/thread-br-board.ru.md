@@ -2,7 +2,7 @@
 <!-- source: thread-br-board.md sha256:e3b0c44298fc -->
 
 # Плата Espressif Thread Border Router / Zigbee Gateway
-<!-- source: #espressif-thread-border-router--zigbee-gateway-board sha256:d794aefca7b9 -->
+<!-- source: #espressif-thread-border-router--zigbee-gateway-board sha256:bdefb33d01ac -->
 
 На плате Espressif Thread Border Router / Zigbee Gateway два чипа. ESP32-S3
 выполняет хаб. ESP32-H2 — его Zigbee-радио, на нём работает прошивка NCP
@@ -25,6 +25,9 @@
 4. Прошейте H2 через порт **USB1** пунктом *Thread Border Router board, H2*
    (NCP zigbee-rs). У модуля H2 бывает **2 МБ или 4 МБ** флеша, и каждому
    нужен свой образ NCP: см. [Флеш H2: 2 МБ или 4 МБ](#флеш-h2-2-мб-или-4-мб).
+   Этот шаг можно и пропустить: когда хаб заработает, прошивку H2 установит
+   его веб-интерфейс
+   ([Радио, которое не отвечает](updating.ru.md#радио-которое-не-отвечает)).
 5. После установки S3 запускается как USB-мост, а не как хаб. Откройте
    консоль в браузере <https://faronov.github.io/zigbee-rs/flasher/console/>
    и нажмите **Set up Wi-Fi**. Она сохранит Wi-Fi, переключит плату в режим
