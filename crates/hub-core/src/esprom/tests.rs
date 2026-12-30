@@ -5,7 +5,7 @@
 //! chip, a silent chip) and the retries around them, on a virtual clock.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::vec;
 use std::vec::Vec;
@@ -17,6 +17,7 @@ use crate::espimage::chip;
 
 const FLASH: usize = 0x20_0000;
 const H2_MAGIC: u32 = 0xD7B7_3E80;
+const H2_SPI: u32 = 0x6000_3000;
 
 #[derive(Default)]
 struct Faults {
@@ -36,6 +37,10 @@ struct Faults {
     corrupt_on: Option<u32>,
     /// Never answers anything.
     silent: bool,
+    /// The flash chip's JEDEC ID.
+    flash_id: u32,
+    /// The SPI controller never ends its command.
+    spi_busy: bool,
 }
 
 struct Rom {
@@ -56,6 +61,8 @@ struct Rom {
     faults: Faults,
     commands: Vec<u8>,
     data_blocks: u32,
+    /// The SPI controller's registers.
+    spi: HashMap<u32, u32>,
 }
 
 impl Rom {
@@ -78,6 +85,7 @@ impl Rom {
             faults,
             commands: Vec::new(),
             data_blocks: 0,
+            spi: HashMap::new(),
         }))
     }
 
@@ -133,12 +141,30 @@ impl Rom {
                 self.respond(op, 0, &b, 0, 0);
             }
             op::READ_REG => {
-                let v = if Self::word(d, 0) == CHIP_MAGIC_REG {
+                let addr = Self::word(d, 0);
+                let v = if addr == CHIP_MAGIC_REG {
                     H2_MAGIC
                 } else {
-                    0
+                    self.spi.get(&addr).copied().unwrap_or(0)
                 };
                 self.respond(op, v, &[], 0, 0);
+            }
+            op::WRITE_REG => {
+                assert_eq!(len, 16);
+                assert_eq!((Self::word(d, 2), Self::word(d, 3)), (u32::MAX, 0));
+                let (addr, v) = (Self::word(d, 0), Self::word(d, 1));
+                self.spi.insert(addr, v);
+                // The user command starts: RDID, 24 bits read into W0.
+                if addr == H2_SPI && v == 1 << 18 {
+                    assert!(self.attached, "RDID before SPI_ATTACH");
+                    let reg = |o: u32| self.spi[&(H2_SPI + o)];
+                    assert_eq!((reg(0x18), reg(0x20), reg(0x28)), (0x9000_0000, 0x7000_009F, 23));
+                    if !self.faults.spi_busy {
+                        self.spi.insert(H2_SPI + 0x58, self.faults.flash_id);
+                        self.spi.insert(H2_SPI, 0);
+                    }
+                }
+                self.respond(op, 0, &[], 0, 0);
             }
             op::SPI_ATTACH => {
                 assert_eq!(d, &[0; 8], "ROM SPI_ATTACH is 8 bytes");
@@ -323,6 +349,7 @@ fn plan<'a>(regions: &'a [Region<'a>]) -> Plan<'a> {
         attempts: 3,
         syncs: 10,
         touched: false,
+        look: None,
     }
 }
 
@@ -662,4 +689,64 @@ fn status_bytes_and_checksum() {
         ),
         "FLASH_DATA refused: 0x07 checksum error"
     );
+}
+
+fn probed(rom: &Rc<RefCell<Rom>>, texts: &[(u32, u32, [u8; 16])], stay: bool) -> Result<(Option<u32>, Option<usize>), Error> {
+    let look = Look { spi: H2_SPI, texts };
+    let (r, _) = run(rom, &Plan { look: Some(&look), attempts: 1, touched: stay, ..plan(&[]) });
+    r.map(|r| r.found).map_err(|f| f.error)
+}
+
+/// The flash size of an H2 without firmware: its chip's ID, nothing
+/// written, the H2 reset into its application (and its SPI controller with it).
+#[test]
+fn the_probe_reads_the_flash_size_and_writes_nothing() {
+    for (flash_id, size) in [
+        (0x15_40C8, Some(2 << 20)),
+        (0x16_40C8, Some(4 << 20)),
+        (0, None),
+        (0xFF_FFFF, None),
+        (0x51_40C8, None),
+    ] {
+        let rom = Rom::new(Faults { flash_id, ..Faults::default() });
+        assert_eq!(probed(&rom, &[], false), Ok((size, None)), "{flash_id:#x}");
+        let rom = rom.borrow();
+        assert_eq!((rom.entries, rom.app_boots, rom.in_loader), (1, 1, false));
+        assert!(!rom.commands.iter().any(|c| matches!(*c, op::FLASH_BEGIN | op::FLASH_DATA)));
+    }
+}
+
+/// The layout on the flash, by the `zbnv` row of the released tables
+/// (zigbee-rs `esp32h2-ncp-{4mb,2mb}.csv`, the same bytes in 0.1.16 and
+/// 0.1.17); a chip that waited in its loader stays there.
+#[test]
+fn the_probe_finds_the_layout_on_the_flash() {
+    let row = |at: u8| {
+        let mut r = [0u8; 32];
+        r[..16].copy_from_slice(&[0xAA, 0x50, 1, 6, 0, 0, at, 0, 0, 0, 3, 0, b'z', b'b', b'n', b'v']);
+        r
+    };
+    let rom = Rom::new(Faults { flash_id: 0x16_40C8, ..Faults::default() });
+    assert_eq!(probed(&rom, &H2_NCP_ROWS, true), Ok((Some(4 << 20), None)), "blank");
+    assert!(rom.borrow().in_loader && rom.borrow().app_boots == 0);
+    // (zbnv ends each layout: 192 KiB below 4 MB and 2 MB.)
+    for (i, at) in [0x3D, 0x1D].into_iter().enumerate() {
+        assert_eq!((u32::from(at) << 16) + 0x3_0000, H2_NCP_LAYOUTS[i]);
+        rom.borrow_mut().flash[0x8060..0x8080].copy_from_slice(&row(at));
+        assert_eq!(probed(&rom, &H2_NCP_ROWS, true), Ok((Some(4 << 20), Some(i))));
+    }
+}
+
+/// Whatever goes wrong, the H2 is reset into its application again.
+#[test]
+fn a_probe_that_fails_leaves_no_h2_in_its_loader() {
+    for (faults, want) in [
+        (Faults { silent: true, ..Faults::default() }, Error::NoSync),
+        (Faults { chip: Some(chip::ESP32C6), ..Faults::default() }, Error::WrongChip { found: chip::ESP32C6 }),
+        (Faults { spi_busy: true, ..Faults::default() }, Error::Timeout(op::READ_REG)),
+    ] {
+        let rom = Rom::new(faults);
+        assert_eq!(probed(&rom, &[], false), Err(want));
+        assert!(!rom.borrow().in_loader && rom.borrow().app_boots == 1);
+    }
 }

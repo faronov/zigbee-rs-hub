@@ -1482,6 +1482,69 @@ fn a_silent_ncp_is_reset_once_at_the_start() {
     assert_eq!(lines.resets.load(Ordering::SeqCst), 0);
 }
 
+/// A hub whose NCP never answers, its resets limited to `limit`; `fail`:
+/// how many of them the reset line refuses first.
+fn never_answering(limit: Option<u32>, fail: u32) -> (Hub, WdLines, pipe::End) {
+    let (host, ncp) = pipe::pair();
+    let lines = WdLines::default();
+    lines.fail.store(fail, Ordering::SeqCst);
+    let (rx, tx) = host.split();
+    let mut cfg = HubConfig::default();
+    cfg.driver.lines = vec![Line::BR_DEFAULT];
+    cfg.silent_resets = limit;
+    cfg.watchdog =
+        Some(hub_coord::watchdog::WatchdogConfig { backoff_min: Duration::from_secs(1), backoff_max: Duration::from_secs(1), ..fast_watchdog() });
+    (Hub::start(cfg, rx, tx, Some(Box::new(lines.clone())), Store::volatile(), rng()), lines, ncp)
+}
+
+/// A chip that never answers (no firmware) on a board that says so
+/// (`silent_resets`) is reset twice, by the start's recovery and the
+/// watchdog, then left alone: its owner may be flashing it over its own USB
+/// port. A reset that did not work does not count, and without the limit
+/// (every other hub) they go on.
+#[test]
+fn an_ncp_that_never_answers_is_reset_as_often_as_its_board_says() {
+    let hubs = [never_answering(Some(2), 0), never_answering(Some(2), 2), never_answering(None, 0)];
+    for (hub, ..) in &hubs {
+        assert_eq!(hub.outage().map(|o| o.0), Some(0));
+    }
+    assert!(hubs[0].0.reset_if_silent(Duration::from_millis(100)));
+    std::thread::sleep(Duration::from_secs(12));
+    let made = |i: usize| hubs[i].1.resets.lock().unwrap().len();
+    assert_eq!(made(0), 2, "{:?}", hubs[0].0.watchdog_report());
+    assert_eq!(made(1), 2, "the two that failed are not among them: {:?}", hubs[1].0.watchdog_report());
+    assert!(made(2) > 2, "{:?}", hubs[2].0.watchdog_report());
+    assert!(hubs[0].0.outage().is_some_and(|(n, d)| n == 0 && d >= Duration::from_secs(12)));
+    for (hub, ..) in &hubs {
+        hub.shutdown();
+    }
+}
+
+/// Every session makes the next outage another one, and it is timed from
+/// the session's end.
+#[test]
+fn an_outage_has_the_number_of_its_last_session() {
+    let (hub, sim, _lines) = start_watched();
+    assert_eq!(hub.outage(), None, "it answers");
+    let first = hub.client().generation();
+    let wait = |what: &str, f: &dyn Fn() -> bool| {
+        let t = std::time::Instant::now();
+        while !f() {
+            assert!(t.elapsed() < Duration::from_secs(30), "{what}: {:?}", hub.outage());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    sim.reboot();
+    wait("another session", &|| hub.client().generation() > first);
+    assert!(hub.wait_ready(T));
+    std::thread::sleep(Duration::from_secs(3));
+    sim.stop();
+    wait("an outage", &|| hub.outage().is_some());
+    let (n, since) = hub.outage().unwrap();
+    assert!(n > first && since < Duration::from_secs(1), "{first} {n} {since:?}");
+    hub.shutdown();
+}
+
 /// The watchdog tests' thresholds: seconds instead of minutes (the
 /// lifecycle runs it once a second).
 fn fast_watchdog() -> hub_coord::watchdog::WatchdogConfig {
@@ -1508,10 +1571,16 @@ struct WdLines {
     sim: Arc<std::sync::Mutex<Option<SimNcp>>>,
     busy: Arc<std::sync::atomic::AtomicBool>,
     hold: Arc<crate::transport::UpdaterHold>,
+    /// Resets that fail first (not counted).
+    fail: Arc<AtomicU32>,
 }
 
 impl crate::transport::NcpControl for WdLines {
     fn reset(&mut self) -> std::io::Result<()> {
+        if self.fail.load(Ordering::SeqCst) > 0 {
+            self.fail.fetch_sub(1, Ordering::SeqCst);
+            return Err(std::io::Error::other("no line"));
+        }
         self.resets.lock().unwrap().push(std::time::Instant::now());
         if let Some(sim) = self.sim.lock().unwrap().as_ref() {
             sim.reboot();

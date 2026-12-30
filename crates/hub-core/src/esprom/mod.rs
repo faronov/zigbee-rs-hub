@@ -14,7 +14,8 @@
 //! failed) and an error code; both SLIP framed (`C0 … C0`, `DB DC` for
 //! `C0`, `DB DD` for `DB`). The ROM answers `SPI_FLASH_MD5` with 32 hex
 //! digits. [`flash`] writes a set of [`Region`]s with retries, each attempt
-//! from a fresh reset into the loader, and verifies them.
+//! from a fresh reset into the loader, and verifies them; a plan with a
+//! [`Look`] only reads the flash chip's size and looks for texts on it.
 
 /// Commands.
 pub mod op {
@@ -26,6 +27,8 @@ pub mod op {
     pub const FLASH_END: u8 = 0x04;
     /// Synchronise (and auto-detect the rate).
     pub const SYNC: u8 = 0x08;
+    /// Write a 32-bit word.
+    pub const WRITE_REG: u8 = 0x09;
     /// Read a 32-bit word.
     pub const READ_REG: u8 = 0x0A;
     /// Flash parameters.
@@ -136,6 +139,7 @@ fn op_name(op: u8) -> &'static str {
         op::FLASH_DATA => "FLASH_DATA",
         op::FLASH_END => "FLASH_END",
         op::SYNC => "SYNC",
+        op::WRITE_REG => "WRITE_REG",
         op::READ_REG => "READ_REG",
         op::SPI_SET_PARAMS => "SPI_SET_PARAMS",
         op::SPI_ATTACH => "SPI_ATTACH",
@@ -493,6 +497,42 @@ impl<'p, P: Port + ?Sized> Loader<'p, P> {
             .value)
     }
 
+    /// `WRITE_REG` (every bit, no delay).
+    pub fn write_reg(&mut self, addr: u32, value: u32) -> Result<(), Error> {
+        let mut d = [0u8; 16];
+        words([addr, value, u32::MAX, 0], &mut d);
+        self.command(op::WRITE_REG, &d, DEFAULT_MS).map(|_| ())
+    }
+
+    /// The attached flash chip's JEDEC ID (`RDID`, 0x9F; manufacturer in
+    /// the low byte, capacity code in bits 16-23) through the SPI
+    /// controller at `spi`, as esptool's `run_spiflash_command`, but its
+    /// `USR` registers are not put back: only before a reset. After
+    /// `SPI_ATTACH`.
+    pub fn flash_id(&mut self, spi: u32) -> Result<u32, Error> {
+        const USR: u32 = 0x18;
+        const USR2: u32 = 0x20;
+        const MISO_DLEN: u32 = 0x28;
+        const W0: u32 = 0x58;
+        const CMD_USR: u32 = 1 << 18;
+        static STEPS: [(u32, u32); 5] = [
+            (MISO_DLEN, 24 - 1),
+            (USR, 1 << 31 | 1 << 28), // a command, then MISO
+            (USR2, 7 << 28 | 0x9F),   // 8 bits of command
+            (W0, 0),
+            (0, CMD_USR),
+        ];
+        // Not unrolled (the image's size).
+        for (reg, v) in core::hint::black_box(&STEPS[..]) {
+            self.write_reg(spi + reg, *v)?;
+        }
+        // 32 bits on the bus: over long before this request has arrived.
+        if self.read_reg(spi)? & CMD_USR != 0 {
+            return Err(Error::Timeout(op::READ_REG));
+        }
+        Ok(self.read_reg(spi + W0)? & 0xFF_FFFF)
+    }
+
     /// `SPI_ATTACH` (default pins) and `SPI_SET_PARAMS` with the flash size.
     pub fn attach(&mut self, flash_size: u32) -> Result<(), Error> {
         self.command(op::SPI_ATTACH, &[0; 8], DEFAULT_MS)?;
@@ -609,6 +649,8 @@ pub struct Plan<'a> {
     /// The chip's flash was changed already (an earlier flash failed after
     /// writing): a failure leaves the chip in its loader whatever it did.
     pub touched: bool,
+    /// Only look: nothing is written, [`regions`](Self::regions) unused.
+    pub look: Option<&'a Look<'a>>,
 }
 
 /// A region's outcome.
@@ -623,6 +665,9 @@ pub enum Outcome {
 /// What [`flash`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Report {
+    /// What a [`Look`] saw: the flash chip's size (`None`: no plausible
+    /// ID) and which of its texts the flash holds.
+    pub found: (Option<u32>, Option<usize>),
     /// Per region of the plan.
     pub outcomes: [Option<Outcome>; MAX_REGIONS],
     /// The attempt that succeeded (1 based).
@@ -684,15 +729,20 @@ pub fn flash<P: Port + ?Sized, L: Lines + ?Sized>(
     let total: u32 = plan.regions.iter().map(|r| r.data.len() as u32).sum();
     let attempts = plan.attempts.max(1);
     let mut touched = plan.touched;
+    let mut found = (None, None);
     let mut last = Error::NoSync;
     for attempt in 1..=attempts {
         step(Step::Connecting(attempt));
-        let r = session(port, lines, plan, total, &mut touched, step);
+        let r = session(port, lines, plan, total, &mut touched, &mut found, step);
         let _ = port.set_baud(ROM_BAUD);
         match r {
             Ok((outcomes, baud)) => {
-                lines.reset_to_app();
+                // After a look a chip that waited in its loader stays there.
+                if plan.look.is_none() || !touched {
+                    lines.reset_to_app();
+                }
                 return Ok(Report {
+                    found,
                     outcomes,
                     attempt,
                     baud,
@@ -723,12 +773,37 @@ pub fn flash<P: Port + ?Sized, L: Lines + ?Sized>(
 
 type Outcomes = [Option<Outcome>; MAX_REGIONS];
 
+/// The flash size in bytes of a JEDEC ID ([`Loader::flash_id`]): 1 MB to
+/// 64 MB; `None`: no plausible ID (no chip, a floating line).
+pub fn flash_bytes(id: u32) -> Option<u32> {
+    let code = id >> 16 & 0xFF;
+    (id & 0xFF != 0 && id & 0xFF != 0xFF && (20..=26).contains(&code)).then(|| 1 << code)
+}
+
+/// The flash sizes the zigbee-rs ESP32-H2 NCP has a layout for.
+pub const H2_NCP_LAYOUTS: [u32; 2] = [4 << 20, 2 << 20];
+/// The row of `zbnv` (the network, keys and identity) in the partition table
+/// of each of [`H2_NCP_LAYOUTS`], as [`Look::texts`].
+pub const H2_NCP_ROWS: [(u32, u32, [u8; 16]); 2] = [
+    (0x8060, 32, 0x1f9b_3f6d_0632_9f11_80b3_2f67_3ffb_50ff_u128.to_be_bytes()),
+    (0x8060, 32, 0x0201_5acc_ed4c_fc63_2679_a24e_1e69_58c2_u128.to_be_bytes()),
+];
+
+/// Reads the flash instead of writing it ([`Plan::look`]).
+pub struct Look<'a> {
+    /// The base of the SPI controller of the chip's flash.
+    pub spi: u32,
+    /// Texts its flash may hold (offset, length, MD5).
+    pub texts: &'a [(u32, u32, [u8; 16])],
+}
+
 fn session<P: Port + ?Sized, L: Lines + ?Sized>(
     port: &mut P,
     lines: &mut L,
     plan: &Plan<'_>,
     total: u32,
     touched: &mut bool,
+    found: &mut (Option<u32>, Option<usize>),
     step: &mut dyn FnMut(Step),
 ) -> Result<(Outcomes, u32), Error> {
     port.set_baud(ROM_BAUD)?;
@@ -745,6 +820,16 @@ fn session<P: Port + ?Sized, L: Lines + ?Sized>(
         }
     }
     l.attach(plan.flash_size)?;
+    if let Some(look) = plan.look {
+        for (i, &(at, len, md5)) in look.texts.iter().enumerate() {
+            if found.1.is_none() && l.flash_md5(at, len)? == md5 {
+                found.1 = Some(i);
+            }
+        }
+        // Last: it leaves the SPI controller changed.
+        found.0 = flash_bytes(l.flash_id(look.spi)?);
+        return Ok(([None; MAX_REGIONS], ROM_BAUD));
+    }
     let mut baud = ROM_BAUD;
     if plan.baud != ROM_BAUD {
         match l.change_baud(plan.baud) {

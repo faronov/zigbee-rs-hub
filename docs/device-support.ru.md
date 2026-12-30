@@ -9,7 +9,7 @@
 > команды и значения не переводятся.
 
 # Поддержка устройств: общий ZCL, декларативные описания, самоописание, Green Power
-<!-- source: #device-support-generic-zcl-declarative-definitions-self-description-green-power sha256:1690f84fc3cc -->
+<!-- source: #device-support-generic-zcl-declarative-definitions-self-description-green-power sha256:72001f851611 -->
 
 Проектная спецификация от 2026-11-19 с решениями пользователя D1–D25 (D24
 и D25 добавлены позже). Все открытые вопросы черновиков решены. Большая
@@ -19,7 +19,7 @@
 (3–5, 10–13) — в `crates/hub-devices`
 ([README](../crates/hub-devices/README.ru.md)); каталог, хранение и
 WebSocket API (9, 14, 16) — в `crates/hub-app` и `crates/hub-web` (версия
-API 1.20; у каждого дополнения указана версия, которая его принесла). Не
+API 1.21; у каждого дополнения указана версия, которая его принесла). Не
 реализован только хук WASM (6.9, зарезервирован). Разделы 17 и 18
 сочетают измерения с планом тестирования.
 
@@ -1393,7 +1393,7 @@ API: `gp/bindings/list|create|update|delete|verify`, `gp/targets/probe|cleanup`.
 <!-- source: #14-websocket-api-surface sha256:e24365d4dd2e -->
 
 Устройства, сущности, описания и (14.6) обслуживание сети и хаба.
-Текущая версия API — 1.20 (1.20 добавила `version` в `hub/info` — версию прошивки хаба, 1.18 — `warning` в `gp/commissioning/status`, хранение настроек `gp/config`, проверки входа для окна Green Power и `length` у неполных кадров, 1.17 — `gp/targets/cleanup`, 1.16 — охранную панель, 1.14 добавила установку самой программы обновления на safeboot-раскладках: `firmware/updater/*`, `firmware/status` `updater`; 14.12).
+Текущая версия API — 1.21 (1.21 добавила `ncp/update/probe`, `method: "recover"` в `ncp/update/start` и поле `silent` в `ncp/update/status` для H2, который не отвечает, 1.20 — `version` в `hub/info` — версию прошивки хаба, 1.18 — `warning` в `gp/commissioning/status`, хранение настроек `gp/config`, проверки входа для окна Green Power и `length` у неполных кадров, 1.17 — `gp/targets/cleanup`, 1.16 — охранную панель, 1.14 добавила установку самой программы обновления на safeboot-раскладках: `firmware/updater/*`, `firmware/status` `updater`; 14.12).
 Машиночитаемая схема всех сообщений (JSON Schema, в CI сверяется с кодом
 и со схемой последнего релиза) и правила версий: [api.ru.md](api.ru.md).
 
@@ -1595,7 +1595,7 @@ commit|abort|config|mode/get|mode/set|missing|update|keys`.
 вкладки Green Power веб-интерфейса.
 
 ### 14.6 Обслуживание сети и хаба (API 1.2)
-<!-- source: #146-network-and-hub-maintenance-api-12 sha256:8508cbbb59e3 -->
+<!-- source: #146-network-and-hub-maintenance-api-12 sha256:009a4ee4d5bb -->
 
 Запросы к NCP выполняются как задания в двух очередях: **тяжёлые**
 (сканирования, карта, смена канала, бэкап, восстановление, сброс) и
@@ -1692,7 +1692,7 @@ Zigbee OTA-сервер хаба (кластер 0x0019); поведение —
 `block_data`, `upload/*`, `store/format`, `devices/*`, `start`, `abort`.
 
 ### 14.12 Прошивка хаба и его NCP
-<!-- source: #1412-firmware-of-the-hub-and-of-its-ncp sha256:e1c50472c4de -->
+<!-- source: #1412-firmware-of-the-hub-and-of-its-ncp sha256:986f2cfbf406 -->
 
 Функции обслуживания `firmware` (сам хаб: через программу обновления
 safeboot или второй слот) и `ncp_update` (его NCP); одно обновление за
@@ -1700,7 +1700,15 @@ safeboot или второй слот) и `ncp_update` (его NCP); одно о
 `firmware/updater/begin|chunk|end|abort` (API 1.14: хаб сам устанавливает
 программу обновления подписанного релиза,
 [safeboot.md](safeboot.ru.md#обновление-updater)),
-`ncp/update/begin|chunk|end|abort|start|restore`, `ncp/backend/set`.
+`ncp/update/begin|chunk|end|abort|start|restore`, `ncp/backend/set`. Для
+H2, который не отвечает (Thread BR, ZBBridge-PR2; API 1.21):
+`ncp/update/status` сообщает об этом в `silent`, `ncp/update/probe` читает
+через ROM-загрузчик размер его флеша и разметку и ничего не пишет, а
+`ncp/update/start` с `method: "recover"` ставит подписанный набор релиза. Можно
+ли это сделать, решает хаб: радио молчит с того же момента, ничем не занято,
+набор полный, подписан, из одного релиза и для этой разметки. Иначе он
+отказывает, называет причину и ничего не пишет
+([updating.ru.md](updating.ru.md#радио-которое-не-отвечает)).
 Перед перепрошивкой через загрузчик (ESP32-H2, EFR32MG24) хаб предупреждает
 NCP zigbee-rs о перезапуске (`SYS_RESET`, ожидание не дольше 1 с), чтобы тот
 записал отложенные счётчики, в том числе выключателей Green Power; если NCP не

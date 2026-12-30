@@ -703,6 +703,9 @@ struct Shared {
     counters: Mutex<LinkCounters>,
     latency: Mutex<CallLatency>,
     state: Mutex<SessionState>,
+    /// When the last session ended (the start: none yet), written as it
+    /// ends ([`Client::down_for`]).
+    down_at: Mutex<Instant>,
     cv: Condvar,
     stop: AtomicBool,
     /// The reader thread has returned (it no longer reads the port).
@@ -927,6 +930,13 @@ impl Client {
         *self.shared.state.lock().unwrap()
     }
 
+    /// How long there has been no session; `None`: there is one, or one is
+    /// coming up. With [`Client::generation`] it names an outage.
+    pub fn down_for(&self) -> Option<Duration> {
+        let state = self.shared.state.lock().unwrap();
+        (*state == SessionState::Down).then(|| self.shared.down_at.lock().unwrap().elapsed())
+    }
+
     /// Wait until the state satisfies `pred`.
     pub fn wait_state(
         &self,
@@ -1047,6 +1057,7 @@ where
         counters: Mutex::new(LinkCounters::default()),
         latency: Mutex::default(),
         state: Mutex::new(SessionState::Down),
+        down_at: Mutex::new(Instant::now()),
         cv: Condvar::new(),
         stop: AtomicBool::new(false),
         reader_done: AtomicBool::new(false),
@@ -1441,6 +1452,9 @@ impl<T: PortTx> Driver<T> {
             Phase::Ready => SessionState::Ready,
             Phase::Incompatible => SessionState::Incompatible,
         };
+        if public == SessionState::Down {
+            *self.shared.down_at.lock().unwrap() = Instant::now();
+        }
         *self.shared.state.lock().unwrap() = public;
         self.shared.cv.notify_all();
     }

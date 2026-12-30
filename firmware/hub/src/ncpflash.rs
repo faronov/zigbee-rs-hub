@@ -57,6 +57,17 @@
 //! with TLS: the manifest and its signature checked against the release
 //! keys compiled in, the file against the manifest) and starts.
 //!
+//! **A radio that does not answer** (`ncp/update/status` `silent`, API 1.21:
+//! no session for [`SILENT_NEVER`] since the start, or for [`SILENT_LOST`]
+//! since the last one; or the H2 left in its ROM loader by a failed flash):
+//! a chip without firmware, with another vendor's (an OpenThread RCP), or a
+//! crashed one. `ncp/update/probe` reads its flash chip's size and the layout
+//! of the partition table on it through the ROM loader; `ncp/update/start`
+//! with `method` `recover` installs a release's whole signed set for them.
+//! Whether it may is the hub's decision (`hub_app::recover`), made at the
+//! request, again once this updater has the UART, and again with what the
+//! ROM loader then says: nothing is written before.
+//!
 //! After the restart ([`after_start`]) the kept network goes onto the NCP
 //! when it has none (the H2's `zbnv` normally keeps it: `restore` then
 //! reports that the NCP runs it already).
@@ -68,6 +79,7 @@ use base64::Engine;
 use hub_app::backend::select::{self, BeforeFlash};
 use hub_app::espncp::{self, Kind, Part, Staging};
 use hub_app::ncpfw::{self, JobCell, Method, Opts};
+use hub_app::recover::{self, Asked, Facts};
 use hub_app::selfupdate::{LOCK, NCP_UPDATE};
 use hub_core::espimage::chip;
 use hub_core::esprom::{self, Outcome, Plan, Region, Step};
@@ -86,6 +98,8 @@ use crate::{esp, mode};
 const STATE_KEY: &str = "ncp_update";
 /// NVS: the H2's flash size seen last.
 const FLASH_KEY: &str = "h2_flash";
+/// NVS: the layout seen last on the H2's flash, as its flash size.
+const LAYOUT_KEY: &str = "h2_layout";
 /// Largest decoded upload chunk.
 pub const CHUNK_MAX: usize = 4096;
 /// Flash attempts.
@@ -94,6 +108,13 @@ const ATTEMPTS: u32 = 3;
 const FAST_BAUD: u32 = 460_800;
 /// The new firmware's session after the flash.
 const SESSION_WAIT: Duration = Duration::from_secs(90);
+/// An H2 that has not answered since the hub's start is `silent` after this
+/// (both lines tried, and the start's reset at 10 s).
+const SILENT_NEVER: Duration = Duration::from_secs(60);
+/// One that answered in this run: after the watchdog's reset (5 min).
+const SILENT_LOST: Duration = Duration::from_secs(8 * 60);
+/// The H2's SPI controller of its flash (SPIMEM1), esptool's `SPI_REG_BASE`.
+const H2_SPI: u32 = 0x6000_3000;
 /// ESP32-H2 chip-magic register value (ROMs without the chip id).
 const H2_MAGIC: u32 = 0xD7B7_3E80;
 
@@ -147,6 +168,10 @@ fn api(code: &str, msg: impl Into<String>) -> ApiError {
     ApiError::new(code, msg)
 }
 
+fn no((code, why): recover::No) -> ApiError {
+    api(code, why)
+}
+
 fn unhex32(s: &str) -> Option<[u8; 32]> {
     let v: Option<Vec<u8>> = (0..32).map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect();
     v?.try_into().ok()
@@ -187,6 +212,35 @@ fn hub() -> Option<&'static hub_ncp::lifecycle::Hub> {
 fn h2_flash_known() -> u32 {
     let seen = hub().and_then(|h| h.status().ncp.and_then(|n| n.info.as_ref().map(|i| i.flash_size))).filter(|s| *s >= 1 << 20);
     seen.or_else(|| mode::get_str(FLASH_KEY).and_then(|v| v.parse().ok())).unwrap_or(0)
+}
+
+/// The outage under way, once it is long enough to count; `parked`: a failed
+/// flash left the H2 in its ROM loader, so it cannot answer. The number is
+/// this run's ([`hub_ncp::lifecycle::Hub::outage`] from a random start): a
+/// page from before a restart names another. Never a remote radio's.
+fn outage(parked: bool) -> Option<u32> {
+    static START: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let hub = hub().filter(|_| !crate::remote())?;
+    let (n, since) = match hub.outage() {
+        Some((n, since)) => (n, since),
+        None if parked => (hub.client().generation(), Duration::MAX),
+        None => return None,
+    };
+    let after = if n == 0 { SILENT_NEVER } else { SILENT_LOST };
+    (parked || since >= after).then(|| START.get_or_init(|| unsafe { esp_idf_svc::sys::esp_random() }).wrapping_add(n))
+}
+
+/// What the recovery is decided on ([`recover::admit`]).
+fn facts(parked: bool) -> Facts {
+    let seen = |k: &str| mode::get_str(k).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let hub = hub();
+    Facts {
+        outage: outage(parked),
+        busy: *RESTORING.lock().unwrap() || hub.is_some_and(|h| h.operation().is_some()),
+        records: hub.is_some_and(|h| h.with_store(|s| s.state().network.is_some())),
+        chip: h2_flash_known(),
+        layout: seen(LAYOUT_KEY),
+    }
 }
 
 /// The H2's flash size: from its session, else as seen last, else 2 MB
@@ -336,13 +390,18 @@ impl esprom::Lines for RomLines {
     }
 }
 
+/// `method`: a release's whole set onto an H2 that does not answer.
+const RECOVER: &str = "recover";
+
 /// `ncp/update/start` options.
 #[derive(Debug, Clone, Copy)]
 struct StartOpts {
     foreign: bool,
     force: bool,
     restore: bool,
-    /// `auto`, `zrhp` or `rom`.
+    /// The radio does not answer: what its owner agreed to (`recover`).
+    asked: Asked,
+    /// `auto`, `zrhp`, `rom` or `recover`.
     method: &'static str,
     zrhp: Opts,
     /// `auto` waited for the NCP already ([`ncpfw::SESSION_WAIT`]): an NCP
@@ -357,12 +416,14 @@ impl StartOpts {
             None | Some("auto") => "auto",
             Some("zrhp") => "zrhp",
             Some("rom") => "rom",
-            Some(m) => return Err(api("invalid_value", format!("method {m:?}: auto, zrhp or rom"))),
+            Some(RECOVER) => RECOVER,
+            Some(m) => return Err(api("invalid_value", format!("method {m:?}: auto, zrhp, rom or recover"))),
         };
         Ok(StartOpts {
             foreign: flag("foreign", false),
             force: flag("force", false),
             restore: flag("restore", true),
+            asked: Asked { outage: req["outage"].as_u64().and_then(|n| n.try_into().ok()), lose_network: flag("lose_network", false) },
             method,
             zrhp: Opts::from_request(req),
             waited: false,
@@ -519,6 +580,16 @@ fn start_checked(o: StartOpts) -> Result<J, ApiError> {
     if staging(|s| s.app().is_none()) {
         return Err(api("not_found", "no H2 image staged: upload one first (ncp/update/begin, chunk, end)"));
     }
+    let parked = PARKED.lock().unwrap().is_some();
+    if o.method == RECOVER {
+        let f = facts(parked);
+        staging(|s| recover::admit(&f, &o.asked, s, crate::board::NCP_TARGET)).map_err(no)?;
+        return start_rom(o);
+    }
+    // A forced flash of a radio that did not answer: not one that answered since.
+    if o.asked.outage.is_some() && o.asked.outage != outage(parked) {
+        return Err(api("invalid_state", "the radio answers, or has answered since: nothing was written"));
+    }
     match method(&o)? {
         Pick::Zrhp => start_zrhp(o),
         Pick::Rom(why) => {
@@ -558,27 +629,39 @@ fn start_rom(o: StartOpts) -> Result<J, ApiError> {
             "not a zigbee-rs ZRHP NCP for this board: the hub could not talk to it. Send again with \"foreign\": true.",
         ));
     }
-    {
-        let mut j = JOB.lock().unwrap();
-        if j.running {
-            return Err(api("busy", "the H2 is being flashed"));
-        }
-        LOCK.take(NCP_UPDATE).map_err(|h| api("busy", format!("{h} is running")))?;
-        *j = Job { running: true, phase: "starting", image: image.clone(), ..Job::default() };
-        // Until the hub restarts on the new firmware (or the job fails).
-        esp::H2_HOLD.set_update(true);
-    }
-    let spawned = crate::update::spawn("ncp-flash", 16 * 1024, Box::new(move || {
+    spawn_job(image, Box::new(move || {
         // The staged set is the job's (no copy of the image in RAM); it
         // comes back after a failure, for another attempt.
         let set = STAGING.lock().unwrap().take().unwrap_or_default();
-        let r = job(&set, &image, kind, o);
+        let r = job(&set, &set.image_json(), kind, o);
         if r.is_err() {
             let mut g = STAGING.lock().unwrap();
             if g.as_ref().is_none_or(|s| s.app().is_none()) {
                 *g = Some(set);
             }
         }
+        r
+    }))
+}
+
+/// Runs `f` as the job that has the H2 (`image`: what it flashes), on a
+/// thread.
+fn spawn_job(image: J, f: Box<dyn FnOnce() -> Result<String, String> + Send>) -> Result<J, ApiError> {
+    {
+        let mut j = JOB.lock().unwrap();
+        if j.running || ZJOB.running() {
+            return Err(api("busy", "the H2 is being flashed"));
+        }
+        if *RESTORING.lock().unwrap() {
+            return Err(api("busy", "the network's restore is running"));
+        }
+        LOCK.take(NCP_UPDATE).map_err(|h| api("busy", format!("{h} is running")))?;
+        *j = Job { running: true, phase: "starting", image, ..Job::default() };
+        // Until the hub restarts on the new firmware (or the job ends).
+        esp::H2_HOLD.set_update(true);
+    }
+    let spawned = crate::update::spawn("ncp-flash", 16 * 1024, Box::new(move || {
+        let r = f();
         LOCK.give(NCP_UPDATE);
         esp::H2_HOLD.set_update(false);
         let mut j = JOB.lock().unwrap();
@@ -590,7 +673,7 @@ fn start_rom(o: StartOpts) -> Result<J, ApiError> {
                 j.message = m;
             }
             Err(m) => {
-                error!("ncp: H2 update failed: {m}");
+                error!("ncp: H2: {m}");
                 j.phase = "failed";
                 j.message = m;
             }
@@ -603,6 +686,84 @@ fn start_rom(o: StartOpts) -> Result<J, ApiError> {
         return Err(api("failed", format!("thread: {e}")));
     }
     Ok(json!({"state": "started"}))
+}
+
+/// `ncp/update/probe`: looks at the flash of an H2 that does not answer
+/// ([`look`]), so that `release_board` names the image for it. The H2 is
+/// reset into its application after it, or waits in its ROM loader as before.
+fn probe() -> Result<J, ApiError> {
+    let f = facts(PARKED.lock().unwrap().is_some());
+    recover::quiet(&f, &Asked { outage: f.outage, ..Asked::default() }).map_err(no)?;
+    spawn_job(J::Null, Box::new(|| {
+        let (parked, touched) = take_uart(false);
+        let r = look(touched);
+        give_uart(parked, touched);
+        r.map(|()| String::new())
+    }))
+}
+
+/// The H2's UART: from a failed flash that left the H2 in its ROM loader
+/// (`true`: its flash is not the old firmware any more), or from the host
+/// core; `announce`: the NCP is told before that it will be reset.
+fn take_uart(announce: bool) -> (esp::Parked, bool) {
+    phase("taking the H2's UART");
+    if let Some(p) = PARKED.lock().unwrap().take() {
+        return (p, true);
+    }
+    // The ROM loader takes a hard reset: the NCP is told before.
+    if announce && !hub().is_some_and(|h| h.announce_reset(hub_ncp::lifecycle::ANNOUNCE_WAIT)) {
+        warn!("ncp: the NCP did not take the announced restart: a hard reset");
+    }
+    (esp::park(), false)
+}
+
+/// The UART back as [`take_uart`] found it.
+fn give_uart(parked: esp::Parked, touched: bool) {
+    if touched {
+        *PARKED.lock().unwrap() = Some(parked);
+    } else {
+        parked.give_back();
+    }
+}
+
+/// Reads the H2's flash size and layout through its ROM loader and keeps
+/// them ([`FLASH_KEY`], [`LAYOUT_KEY`]: the last known one stays when the H2
+/// has no table of ours). The UART is the caller's; `stay`: the H2 stays in
+/// its loader.
+fn look(stay: bool) -> Result<(), String> {
+    phase("looking at the H2's flash");
+    let look = esprom::Look { spi: H2_SPI, texts: &recover::LAYOUT_ROWS };
+    let plan = Plan { attempts: 1, look: Some(&look), ..plan(&[], 2 << 20, stay) };
+    let (size, layout) = rom(&plan).map_err(|f| f.error.to_string())?.found;
+    let keep = |k, v: u32| mode::set_str(k, Some(&v.to_string())).map_err(|e| e.to_string());
+    if let Some(i) = layout {
+        keep(LAYOUT_KEY, recover::LAYOUTS[i])?;
+    }
+    keep(FLASH_KEY, size.ok_or("the size of the radio's flash cannot be read")?)
+}
+
+/// The H2's part of a [`Plan`].
+fn plan<'a>(regions: &'a [Region<'a>], flash_size: u32, touched: bool) -> Plan<'a> {
+    Plan { regions, chip: chip::ESP32H2, chip_magic: Some(H2_MAGIC), flash_size, baud: FAST_BAUD, attempts: ATTEMPTS, syncs: 10, touched, look: None }
+}
+
+/// Runs `plan` on the H2 (its UART taken), its steps in the job's state.
+fn rom(plan: &Plan<'_>) -> Result<esprom::Report, esprom::Failed> {
+    esprom::flash(&mut RomPort { buf: [0; 64], len: 0, at: 0 }, &mut RomLines, plan, &mut |s: Step| {
+        let mut j = JOB.lock().unwrap();
+        match s {
+            Step::Connecting(n) => {
+                j.attempt = n;
+                j.phase = "entering the ROM loader";
+            }
+            Step::Checking(_) => j.phase = "comparing with the H2's flash",
+            Step::Writing { done, .. } => {
+                j.phase = "writing";
+                j.sent = done;
+            }
+            Step::Verifying(_) => j.phase = "verifying",
+        }
+    })
 }
 
 /// The regions of the staged set with their MD5s.
@@ -626,16 +787,31 @@ fn job(set: &Staging, image: &J, kind: Kind, o: StartOpts) -> Result<String, Str
     let total: u32 = rs.iter().map(|r| r.data.len() as u32).sum();
     JOB.lock().unwrap().total = total;
 
+    // A radio that does not answer: decided again with its UART taken (it
+    // cannot begin to answer now) and with what its ROM loader says.
+    let mut uart = None;
+    if o.method == RECOVER {
+        let (parked, touched) = take_uart(false);
+        let ok = || recover::admit(&facts(touched), &o.asked, set, crate::board::NCP_TARGET).map_err(|(_, why)| why.to_string());
+        if let Err(e) = ok().and_then(|()| look(touched)).and_then(|()| ok()) {
+            give_uart(parked, touched);
+            return Err(e);
+        }
+        uart = Some((parked, touched));
+    }
+
     // The network carried over: a backup kept hub-scoped of any network
     // the NCP holds; one kept by an earlier update and not restored yet
     // stays the one to restore.
     let mut backup_epid = select::carried(&state());
     let app = crate::APP.get().cloned();
     let net = match &app {
+        // Nothing can be backed up, as its owner knows.
+        _ if uart.is_some() => None,
         Some(a) => Some(Local::open(a)?.call("network/info", json!({}), Duration::from_secs(10))?),
         None => None,
     };
-    match select::before_flash(net.as_ref(), backup_epid.is_some(), o.force) {
+    match select::before_flash(net.as_ref(), backup_epid.is_some(), o.force || uart.is_some()) {
         BeforeFlash::Refuse(why) => return Err(why),
         BeforeFlash::Skip => {}
         BeforeFlash::Backup { required } => {
@@ -657,39 +833,12 @@ fn job(set: &Staging, image: &J, kind: Kind, o: StartOpts) -> Result<String, Str
     st["attempts"] = 0.into();
     save_state(&st);
 
-    phase("taking the H2's UART");
-    // A flash that failed after writing left the H2 in its loader (and the
-    // UART parked): its flash is not the old firmware any more.
-    let (parked, touched) = match PARKED.lock().unwrap().take() {
-        Some(p) => (p, true),
-        None => {
-            // The ROM loader takes a hard reset: the NCP is told before.
-            if !hub().is_some_and(|h| h.announce_reset(hub_ncp::lifecycle::ANNOUNCE_WAIT)) {
-                warn!("ncp: the NCP did not take the announced restart: a hard reset");
-            }
-            (esp::park(), false)
-        }
-    };
-    let plan =
-        Plan { regions: &rs, chip: chip::ESP32H2, chip_magic: Some(H2_MAGIC), flash_size, baud: FAST_BAUD, attempts: ATTEMPTS, syncs: 10, touched };
-    let mut port = RomPort { buf: [0; 64], len: 0, at: 0 };
+    if let Some(layout) = set.table_flash() {
+        let _ = mode::set_str(LAYOUT_KEY, Some(&layout.to_string()));
+    }
+    let (parked, touched) = uart.unwrap_or_else(|| take_uart(true));
     let t0 = Instant::now();
-    let mut step = |s: Step| {
-        let mut j = JOB.lock().unwrap();
-        match s {
-            Step::Connecting(n) => {
-                j.attempt = n;
-                j.phase = "entering the ROM loader";
-            }
-            Step::Checking(_) => j.phase = "comparing with the H2's flash",
-            Step::Writing { done, .. } => {
-                j.phase = "writing";
-                j.sent = done;
-            }
-            Step::Verifying(_) => j.phase = "verifying",
-        }
-    };
-    let report = esprom::flash(&mut port, &mut RomLines, &plan, &mut step);
+    let report = rom(&plan(&rs, flash_size, touched));
     let report = match report {
         Ok(r) => r,
         Err(f) => {
@@ -809,6 +958,11 @@ pub fn after_start() {
 
 fn spawn_restore(fewer_keys: bool) -> bool {
     {
+        // Never with a job (`spawn_job` looks the other way round, in this order).
+        let j = JOB.lock().unwrap();
+        if j.running {
+            return false;
+        }
         let mut r = RESTORING.lock().unwrap();
         if *r {
             return false;
@@ -870,10 +1024,19 @@ pub fn status_json() -> J {
         "zrhp": zrhp_json(),
         "online": FETCH.get().is_some(),
     });
+    // The radio does not answer: what the page needs for its one button.
+    let f = if flashing() { Facts::default() } else { facts(PARKED.lock().unwrap().is_some()) };
+    o["silent"] = J::Null;
+    if f.outage.is_some() {
+        let asked = Asked { outage: f.outage, lose_network: true };
+        let ready = staging(|s| recover::admit(&f, &asked, s, crate::board::NCP_TARGET)).is_ok();
+        let network = f.records.then_some(if f.layout != 0 { "kept" } else { "unknown" });
+        o["silent"] = json!({"outage": f.outage, "busy": f.busy, "network": network, "ready": ready});
+    }
     // The zigbee-rs NCP release's board of the image for this H2's flash
     // (the web UI's "Install from GitHub"): a 4 MB build does not start its
     // stack on a 2 MB H2 (the ZBBridge-PR2's, some Thread BR boards').
-    ncpfw::release_json(crate::board::NCP_TARGET, h2_flash_known(), &mut o);
+    ncpfw::release_json(crate::board::NCP_TARGET, if f.outage.is_some() { f.flash() } else { h2_flash_known() }, &mut o);
     o
 }
 
@@ -950,17 +1113,16 @@ impl hub_app::RequestHook for NcpHook {
             "ncp/update/start" => {
                 confirmed(
                     req,
-                    "The H2's firmware is replaced: over its own link (FW_*) when it takes the staged file, the hub staying up; \
-                     through its ROM loader otherwise, the hub restarting on the new firmware. The running network is backed up \
-                     and kept first.",
+                    "The H2's firmware is replaced, over its own link (FW_*) or through its ROM loader (then the hub restarts). \
+                     Its network is backed up and kept first.",
                 )?;
                 start(StartOpts::from_request(req)?)
             }
+            "ncp/update/probe" => probe(),
             "ncp/update/online" => {
                 confirmed(
                     req,
-                    "The hub downloads the release's signed in-band update file for this board, checks it against its release keys \
-                     and installs it (over FW_* when the H2 takes it).",
+                    "The hub downloads the release's signed update file for this board, checks it and installs it.",
                 )?;
                 online(req, StartOpts::from_request(req)?)
             }

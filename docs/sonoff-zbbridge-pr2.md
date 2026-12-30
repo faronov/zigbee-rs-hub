@@ -232,7 +232,9 @@ products/esp32-zigbee-ncp/partitions/esp32h2-ncp-2mb.csv
 The first update over SONOFF's RCP writes all four parts: the app, the
 bootloader, the 2 MB partition table and a blank `otadata` (SONOFF's table
 has neither `ota_0` nor `otadata`). The hub cannot back up a network from
-an RCP, so `ncp/update/start` needs `force`. Later updates need the app
+an RCP, so `ncp/update/start` needs `force`. The web UI does all of this
+with one button
+([A radio that does not answer](updating.md#a-radio-that-does-not-answer)). Later updates need the app
 only.
 
 ## Flash layout

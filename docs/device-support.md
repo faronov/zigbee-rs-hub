@@ -10,7 +10,7 @@ the definition format (sections 3.2–3.3, 6–9, 12.1, 13.3, 14.4) in
 entity engine (3–5, 10–13) in `crates/hub-devices`
 ([README](../crates/hub-devices/README.md)); the catalog, storage and the
 WebSocket API (9, 14, 16) in `crates/hub-app` and `crates/hub-web` (API
-version 1.20; each addition names the version that brought it). Not
+version 1.21; each addition names the version that brought it). Not
 implemented: the WASM hook (6.9, reserved only). Sections 17 and 18 mix
 measurements with the test plan. Code fragments are illustrations, not
 APIs, except where they name those crates.
@@ -3821,7 +3821,11 @@ incompatible, the host core stopped or observes read-only (`hubctl
 --read-only`); bridge mode (and `hub rom`, which reboots into it) runs no
 hub. Resets back off: the first at once, the next at least 5 min later,
 doubling up to 1 h (the highest rate); healthy for 1 h after its last
-reset, it starts from 5 min again. The backoff survives hub restarts: the
+reset, it starts from 5 min again. On the
+Thread BR board and the ZBBridge-PR2 an H2 that has not answered at all
+since the hub's start is reset twice (the start's own reset after 10 s
+counts, a reset that failed does not), then left alone: it probably has no
+firmware, and a reset would cut its flashing over its own USB port. The backoff survives hub restarts: the
 host store keeps its streak, the reset count and the last reset's reason
 and time (`zrhp/watchdog`, `ezsp/watchdog`, `znp/watchdog`; written at each reset and once
 when a stable NCP ends the streak), and a hub that starts in a streak
@@ -4616,6 +4620,36 @@ Differences of the Thread BR board's H2:
 | A failed flash | the MG24 waits in its bootloader | nothing written: the H2 reset into its old application; else the H2 waits in its ROM loader with the hub's link parked: `ncp/update/start` again (the files are still in RAM) or `ncp/update/reset` |
 | NCP health watchdog (14.6) | held while the updater has the UART and during the restore | held from `ncp/update/start` until the hub restarts on the new firmware, while the link stays parked (the H2 in its ROM loader) and during the kept network's restore |
 | `ncp/backend/set` | `auto`, `ezsp`, `zrhp` | `unsupported` (ZRHP only) |
+
+**An H2 that does not answer** (the Thread BR board, the ZBBridge-PR2; API
+1.21, additive): it has no firmware, another vendor's, or it crashed.
+`ncp/update/status` `silent` is then an object, else null: no session for 60 s since the
+hub's start, or for 8 min since the last one, or the H2 waits in its ROM
+loader after a failed flash; never on a remote radio, nor while a job runs:
+
+| `silent` | Meaning |
+|---|---|
+| `outage` | the outage's number: another one after every session, however short, and after every restart of the hub |
+| `busy` | something else uses the radio now: a restore, a scan or another network operation, an update or a trial image that may still come back (for 15 min) |
+| `network` | null: the hub has no records of a network; `kept`: the hub knows the flash layout the radio ran with, so where it keeps the network; `unknown`: it does not (before a look), or the radio does not show it (after one): the new firmware may not find the network |
+| `ready` | a whole set for this radio is staged and signed: it can be started without another upload |
+
+| Type | Parameters | Result |
+|---|---|---|
+| `ncp/update/probe` | — | resets the H2 into its ROM loader, checks the chip, reads the flash chip's ID (`RDID`) and looks for the partition table of a zigbee-rs H2 NCP (4 MB or 2 MB layout); then the H2 is reset into its application (one that waited in its ROM loader stays there). Nothing is written to its flash. `state: "started"`; the job's end (`status` `job`: `phase` `done` or `failed`, `message`) comes a few seconds later, and `release_board` then names the image. `invalid_state` for an H2 that answers |
+| `ncp/update/start` | `method: "recover"`, `confirm: true`, `outage` (the one its owner saw), optional `lose_network` (he knows that the network may not be found: needed while `network` is `unknown`) | the staged set onto that H2 through its ROM loader, without `force` and without a backup. The hub decides at the request, again once it has the radio's UART, and again with what the ROM loader says: the radio is still in that outage and nothing else uses it; the app, the bootloader and the partition table are staged, each with its own verified statement, all of one release and for the board and the layout of this radio. Otherwise it is refused with the reason and nothing is written |
+
+**Which image.** The radio reports the size of its flash chip, not the
+layout it runs, and a 2 MB image runs on a 4 MB chip, with its network in
+another place than the 4 MB image's. So the layout decides, when the radio's
+partition table shows it or the hub saw it there before; the chip's size
+decides only when neither is known.
+
+With the other methods, `force` flashes a radio that does not answer without
+these checks, whatever is staged. With `outage` such a start is refused when
+the radio has answered since. A refusal that comes after the start is in
+`job` (`phase: "failed"`, `message`). The web UI's button uses `recover`
+([updating.md](updating.md#a-radio-that-does-not-answer)).
 
 **The lite edition's TI radio** (HMG-01 Plus, Zigbee Bridge Pro, AVATTO GW90-TI: a
 CC26x2/CC13x2 through its ROM serial bootloader; API 1.11, additive):

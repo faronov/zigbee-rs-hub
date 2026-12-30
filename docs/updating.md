@@ -63,6 +63,45 @@ The *Zigbee radio firmware* card is there from the hub's start, also while
 the radio gives the hub no session (a firmware the backend refuses, a
 radio left in its bootloader): it is the way out then.
 
+### A radio that does not answer
+
+The Thread BR board and the ZBBridge-PR2 can install the firmware of their
+ESP32-H2 themselves, also on a new board whose H2 has none. Open Settings ›
+**Zigbee radio firmware**. When the radio has not answered for a minute since
+the hub's start, the card says so and shows the button **Install the
+zigbee-rs radio firmware**.
+
+- **What it does.** The hub looks at the H2's flash through its ROM loader:
+  how large it is, and which layout it has. The browser downloads the
+  release's application, bootloader and partition table for it and sends them
+  to the hub. Right before it writes, the hub checks once more that the radio
+  still does not answer, that nothing else uses it, and that all three files
+  are signed, of one release and for this radio. If not, it says why and
+  writes nothing. Then it writes them and restarts. Keep the page open until
+  then.
+- **What is replaced.** Any other firmware on the H2, for example Espressif's
+  or SONOFF's OpenThread firmware. The hub cannot back up a radio that does
+  not answer.
+- **Your network.** If the hub has records of a network, the card says so. The
+  install keeps the layout of the radio's flash, so it does not touch the
+  place where the radio keeps the network. Whether the network is still intact
+  there, the hub cannot know. If the hub cannot tell the layout either, it
+  asks you before it goes on. Save the hub's last automatic backup first (the
+  card has a link), and restore it under *Backup and restore* if the network
+  does not come back.
+- **If it fails**, the card says why, and the button becomes **Try again**
+  when the files are still in the hub's RAM. After a restart of the hub the
+  button starts from the beginning.
+- **By hand:** upload the release's `…-merged.bin` for the size of your H2's
+  flash and press *Flash…*. An `…-app.bin` alone is not enough for an H2
+  without zigbee-rs firmware. The hub does not check that such a file fits
+  the radio: one for another flash size loses the network on it.
+
+The web flasher on the H2's own USB port works too. The hub resets an H2 that
+has never answered only twice: 10 seconds after the hub's start, and about 5
+minutes later (up to an hour later if it had to reset the radio before). If
+the web flasher stops in the middle, start it again.
+
 ## Device firmware updates (Zigbee OTA)
 
 [docs/ota.md](ota.md), API in device-support 14.11: the hub is the

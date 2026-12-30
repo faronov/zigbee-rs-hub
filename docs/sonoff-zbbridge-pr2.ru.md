@@ -205,7 +205,7 @@ GPIO9 и GPIO25; ESP32-S3: GPIO0, 3, 45, 46); у GPIO11/12 H2 нет подтя�
 линиями или читать их, управление потоком выключено).
 
 ## Прошивка H2
-<!-- source: #the-h2s-firmware sha256:15ddd611b4aa -->
+<!-- source: #the-h2s-firmware sha256:1aa5f9896b91 -->
 
 Хаб говорит ZRHP с NCP zigbee-rs; RCP от SONOFF говорит на spinel. Updater H2
 хаба (`ncp/update/*`, **Settings › Zigbee radio firmware** в
@@ -240,8 +240,10 @@ products/esp32-zigbee-ncp/partitions/esp32h2-ncp-2mb.csv
 Первое обновление поверх RCP SONOFF записывает все четыре части:
 приложение, загрузчик, таблицу разделов на 2 MB и пустой `otadata` (в
 таблице SONOFF нет ни `ota_0`, ни `otadata`). С RCP хаб не может сделать
-бэкап сети, поэтому `ncp/update/start` требует `force`. Последующим
-обновлениям нужно только приложение.
+бэкап сети, поэтому `ncp/update/start` требует `force`. Веб-интерфейс
+делает всё это одной кнопкой
+([Радио, которое не отвечает](updating.ru.md#радио-которое-не-отвечает)).
+Последующим обновлениям нужно только приложение.
 
 ## Раскладка flash
 <!-- source: #flash-layout sha256:2d43bcc3d72b -->
