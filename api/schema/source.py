@@ -1078,7 +1078,10 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "storage/claim": R("Claims the gateway's storage for the hub (erases it)", {"confirm": B, "recover": ANY}, provider="platform"),
     # NCP firmware
     "ncp/status": R("The NCP's firmware and bootloader"),
-    "ncp/update/status": R("The NCP firmware update's state (`release_board`: the board's release image)", result=O),
+    "ncp/update/status": R(
+        "The NCP firmware update's state (`release_board`: the board's release image; API 1.21, the S3 hubs: `silent`: null, or what the hub knows of a radio that does not answer)",
+        result=O,
+    ),
     "ncp/update/begin": R(
         "Starts an upload of NCP firmware",
         {"size": U, "sha256": S, "release": ANY, "part": ANY, "online": ANY, "verify": B, "crc32": ANY},
@@ -1086,9 +1089,19 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "ncp/update/chunk": R("A piece of NCP firmware", CHUNK),
     "ncp/update/end": R("Checks the uploaded NCP firmware"),
     "ncp/update/abort": R("Drops an upload"),
+    "ncp/update/probe": R("API 1.21: reads the flash size and layout of a radio that does not answer through its ROM loader (the S3 hubs)", provider="platform"),
     "ncp/update/start": R(
         "Flashes the uploaded NCP firmware",
-        {"confirm": ANY, "force": B, "foreign": B, "restore": ANY, "reinstall": B, "method": S},
+        {
+            "confirm": ANY,
+            "force": B,
+            "foreign": B,
+            "restore": ANY,
+            "reinstall": B,
+            "method": desc(S, "auto, zrhp, rom; API 1.21, the S3 hubs: recover (a release's whole signed set onto a radio that does not answer)"),
+            "outage": desc(U, "API 1.21: the outage the owner saw (`ncp/update/status` `silent.outage`); refused when the radio has answered since"),
+            "lose_network": desc(B, "API 1.21, recover: the network on the radio may not be found by the new firmware"),
+        },
     ),
     "ncp/update/online": R("Downloads and flashes an NCP release", {"confirm": B, "tag": S, "method": S}),
     "ncp/update/reset": R("Resets the NCP after an update (a firmware's flasher)", provider="platform"),

@@ -553,6 +553,8 @@ fn start_hub() {
     // on the PR2, the rate SYS_SET_UART moves the session to.
     cfg.driver.lines = board::lines();
     cfg.driver.boost = board::boost();
+    // The H2 may come without firmware, and has a USB port of its own.
+    cfg.silent_resets = Some(2);
     stage(3);
     #[cfg(feature = "remote-radio")]
     if let Some(r) = radio::boot_config() {
