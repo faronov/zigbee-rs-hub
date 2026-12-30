@@ -10,6 +10,78 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.11 (2026-12-30)
+
+A new Thread BR board or ZBBridge-PR2 no longer needs a second program for its
+radio: when the radio does not answer, the hub's page installs its firmware with
+one button. Buttons that report their presses in their own way can fire events,
+the first is the SONOFF SNZB-01M. An update keeps the network, the devices, the
+settings, the groups and the bindings. The updater stays `zrh-safeboot` 0.2.3;
+the API is 1.21.
+
+### Highlights
+
+- **The radio's firmware with one button** (Thread BR board, SONOFF
+  ZBBridge-PR2). It works for a radio that is empty, has another maker's firmware
+  or no longer starts. The hub looks at the radio's memory first, takes only
+  signed files that fit it, and never touches a radio that works.
+- **SONOFF SNZB-01M: all four buttons with their 16 actions** instead of only
+  *on* and *off*, once your hub has the button's new definition.
+- **"configure partial" goes away** on devices that ignore a reporting setting.
+
+### Before you update
+
+- **zigbee-rs radio: update it to 0.1.17 after the hub**, if you have not yet
+  (Settings › Zigbee radio firmware). Battery devices then answer again sooner
+  when a message was lost.
+- **Some buttons get new action names when the new catalog arrives.** That is
+  within some days of this release, and the hub fetches it by itself (Catalog ›
+  *Update now* gets it at once). The buttons stay paired, but automations on the
+  old names no longer run. Please check them then:
+  - SONOFF SNZB-01 and SNZB-01P, Develco SBTZB-110, **on every hub version**:
+    `toggle` becomes `single`, `on` becomes `double`, `off` becomes `long`.
+  - SONOFF SNZB-01M and twelve other buttons, on this hub: `on`, `off` and `toggle`
+    are replaced by one action per kind of press.
+  - The full list is in the notes of the
+    [catalog's releases](https://github.com/faronov/zigbee-rs-definitions/releases).
+- **Home Assistant:** the integration 0.16.2 works with this version. 0.16.3 adds
+  readable names for the SNZB-01M's actions.
+- **From 0.7.9 or older:** read *Before you update* under
+  [0.7.10](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#0710-2026-12-29),
+  too.
+
+### Upgrading from 0.7.x or 0.6.x
+
+- **ESP hubs with an updater**: Settings › Firmware › Check for update, then
+  Install, or Home Assistant's update entity. The Dongle Max updates itself,
+  the Linux hub by its package, image or add-on.
+- **The updater** is unchanged since 0.7.3 (0.2.3); this release works with
+  every older one.
+- **The way back to 0.7.10** keeps the network, the devices and the settings.
+
+### New
+
+- **A radio without firmware: the hub's own page installs it** (Thread BR board, ZBBridge-PR2). When the ESP32-H2 does not answer, Settings › Zigbee radio firmware says so in plain words and offers one button that installs the newest signed zigbee-rs radio firmware: application, bootloader and partition table, for the size and layout of the H2's flash, which the hub now reads itself. Right before it writes, the hub checks that the radio still does not answer and that the files are signed and fit it; otherwise it says why and writes nothing. If the hub has records of a network, the card says what the install means for it and links to the last backup ([docs/updating.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/updating.md#a-radio-that-does-not-answer)). API 1.21: `ncp/update/probe`, `method: "recover"` in `ncp/update/start`, and `silent` in `ncp/update/status`.
+- **Buttons that report their presses as an attribute can fire events** ([#459](https://github.com/faronov/zigbee-rs-hub/issues/459)). The first is the SONOFF SNZB-01M four-way button: with its new definition from the catalog it gives its 16 actions (`single_button_1` … `triple_button_4`) instead of `on` and `off`. You do not need to pair it again. Older hubs skip such a definition and treat the button as before. For authors of definitions: `attr` triggers ([docs/device-support.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/device-support.md#67-events-and-buttons)).
+
+### Fixes
+
+- The radio firmware card shows why a flash was refused. Before, *Flash…* on a radio that did not answer said "Flashing…" and then nothing. It now says that the hub cannot back the radio up, asks for confirmation, and goes on.
+- *Check for update* no longer says that a radio is up to date when the radio does not answer.
+- Thread BR board, ZBBridge-PR2: the hub resets a radio that has never answered only twice after its start. Before, it went on, and a reset could interrupt the web flasher on the radio's own USB port.
+- **"configure partial" no longer stays for ever after a reporting setting the device never confirmed** ([#491](https://github.com/faronov/zigbee-rs-hub/issues/491)). Some devices ignore reporting settings. When you set such a setting back to Default, the hub kept telling the device to go back to its own reporting, up to once an hour, with no end and no way to stop it. Now Default drops a setting that was never confirmed and sends nothing. If a return to the device's own reporting is already waiting, the hub gives it up after an hour in which the device is heard but does not answer, or at once when you set Default again. A device that is switched off still gets it when it is back ([docs/device-support.md](https://github.com/faronov/zigbee-rs-hub/blob/main/docs/device-support.md#52-reporting-defaults)).
+
+### Known limitations
+
+- **The one-button install was tested on a ZBBridge-PR2**, whose radio has 2 MB of
+  memory, not on a Thread BR board. A power cut in the middle was not tested; a
+  restart of the hub in the middle was, and the button worked again after it.
+- **Its files come through your browser**, so the browser needs the internet and
+  the page must stay open until the radio runs.
+- **The known limitations of
+  [0.7.10](https://github.com/faronov/zigbee-rs-hub/blob/main/CHANGELOG.md#0710-2026-12-29)
+  still apply.**
+
 ## 0.7.10 (2026-12-29)
 
 A Toggle no longer runs twice when its answer is lost, and after a move to

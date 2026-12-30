@@ -2240,7 +2240,7 @@ dependencies = [
 
 [[package]]
 name = "zrh-s31hub"
-version = "0.7.10"
+version = "0.7.11"
 dependencies = [
  "embassy-time",
  "embedded-storage",
