@@ -27,7 +27,8 @@ case "$image" in
     # Last, the board fragment (boards/generated/sdkconfig/, RFC 0001).
     export ESP_IDF_SDKCONFIG_DEFAULTS="$sdk;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-$board.defaults"
     # tools/build-hub-firmware.sh's 4 MB features.
-    build=(cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn,ota,catalog-full)
+    export ZRH_SHORT_CALLS_DEBUG=0
+    build=("$root/tools/cargo-4mb.sh" --no-default-features --features zrhp,app,mqtt-lite,log-warn,ota,catalog-full)
     image_env=(FLASH_SIZE=4MB)
     ;;
   zrh-lite|zrh-lite-znp|zrh-zbbp)

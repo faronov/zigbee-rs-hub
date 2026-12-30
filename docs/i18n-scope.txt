@@ -54,3 +54,4 @@ docs/building.md
 docs/ci.md
 docs/architecture.md
 docs/iram-heap.md
+docs/short-calls.md

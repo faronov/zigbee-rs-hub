@@ -40,14 +40,24 @@ step_build_images() {
   tools/ci-retry-download.sh tools/build-hub-firmware.sh
 }
 
+# The 4 MB images' short calls (docs/short-calls.md): the comparison sees every kind of change, and it was made
+# with these very ELFs (tools/short-calls-ldproxy links them and ends the build on a difference).
+step_short_calls() {
+  as="$(find .embuild/espressif/tools -name xtensa-esp32s3-elf-as -type f | head -1)"
+  SHORT_CALLS_TOOLS="$PWD/${as%as}" python3 -m unittest tools/test_short_calls.py
+  for t in target target-opi; do
+    tools/short_calls.py show "$t/xtensa-esp32s3-espidf/release/tbr-hub" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  done
+}
+
 step_build_4mb_remote_radio() {
   # target/ holds the 4 MB quad build: the same sdkconfig (firmware/hub/sdkconfig.4mb)
   # needs no ESP-IDF rebuild. The 4 MB ELF goes back for the steps below.
   elf=target/xtensa-esp32s3-espidf/release/tbr-hub
   cp "$elf" target/tbr-hub-4mb.elf
   # tbr-hub's defaults but the full catalog (catalog-full, measured below on its own).
-  (cd firmware/hub && ESP_IDF_SDKCONFIG_DEFAULTS="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.4mb;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults" \
-    ../../tools/ci-retry-download.sh cargo build --release --no-default-features --features zrhp,app,remote-radio,health-extras,mqtt-lite,log-warn,ota)
+  (cd firmware/hub && ZRH_SHORT_CALLS_DEBUG=0 ESP_IDF_SDKCONFIG_DEFAULTS="firmware/bridge/sdkconfig.defaults;firmware/hub/sdkconfig.defaults;firmware/hub/sdkconfig.4mb;boards/generated/sdkconfig/esp32s3-4mb-dio-80m-quad.defaults" \
+    ../../tools/ci-retry-download.sh ../../tools/cargo-4mb.sh --no-default-features --features zrhp,app,remote-radio,health-extras,mqtt-lite,log-warn,ota)
   mkdir -p target-4mb-rr/xtensa-esp32s3-espidf/release
   cp "$elf" target-4mb-rr/xtensa-esp32s3-espidf/release/
   cp target/tbr-hub-4mb.elf "$elf"
@@ -91,6 +101,11 @@ step_app_images() {
   TARGET_DIR=target-8mb-opi FLASH_SIZE=8MB MAX_APP_BYTES=4194304 tools/make-app-image.sh release target/tbr-hub-8mb-opi-app.bin tbr-hub
   FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-app.bin tbr-hub
   TARGET_DIR=target-opi FLASH_SIZE=4MB MAX_APP_BYTES=3014656 tools/make-app-image.sh release target/tbr-hub-4mb-opi-app.bin tbr-hub
+  # The 4 MB hub images: 32 KiB of the slot stay free.
+  for i in tbr-hub-4mb tbr-hub-4mb-opi; do
+    app=$(wc -c < "target/$i-app.bin")
+    if [ $((3014656 - app)) -lt 32768 ]; then echo "$i: $app B leaves less than 32 KiB of the 2 944 KiB slot"; exit 1; fi
+  done
   TARGET_DIR=target-safeboot FLASH_SIZE=4MB MAX_APP_BYTES=851968 tools/make-app-image.sh release target/zrh-safeboot-4mb.bin zrh-safeboot
   # What the remote radio (feature remote-radio) would add to the 4 MB image.
   TARGET_DIR=target-4mb-rr FLASH_SIZE=4MB tools/make-app-image.sh release target/tbr-hub-4mb-rr.bin tbr-hub
@@ -139,9 +154,15 @@ step_size_records() {
     echo "::endgroup::"
   }
   idf() { ls -td "$1"/xtensa-esp32s3-espidf/release/build/esp-idf-sys-*/out/build | head -1; }
-  # Below 32 KiB the size summary warns.
-  rec tbr-hub-4mb target 3014656 "$(idf target)" --warn-below 32768
-  rec tbr-hub-4mb-opi target-opi 3014656 "$(idf target-opi)" --warn-below 32768
+  # The same images without short calls: what a release with ZRH_SHORT_CALLS=0 would be.
+  for t in target target-opi; do
+    elf=xtensa-esp32s3-espidf/release/tbr-hub
+    tools/short_calls.py long "$t/$elf" "$t/long-calls/$elf"
+    TARGET_DIR="$t/long-calls" FLASH_SIZE=4MB tools/make-app-image.sh release "$t/long-calls/app.bin" tbr-hub > /dev/null
+  done
+  # 32 KiB stay free (app-images above fails otherwise); below 48 KiB the size summary warns.
+  rec tbr-hub-4mb target 3014656 "$(idf target)" --reserve 32768 --warn-below 49152 --long-calls-bin target/long-calls/app.bin
+  rec tbr-hub-4mb-opi target-opi 3014656 "$(idf target-opi)" --reserve 32768 --warn-below 49152 --long-calls-bin target-opi/long-calls/app.bin
   rec tbr-hub-8mb target-8mb 4194304 target-8mb/owners.json
   rec tbr-hub-8mb-opi target-8mb-opi 4194304 target-8mb-opi/owners.json
 }

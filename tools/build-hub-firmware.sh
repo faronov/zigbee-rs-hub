@@ -54,7 +54,8 @@
 # every image. The 4 MB images add firmware/hub/sdkconfig.4mb (their table
 # has no `coredump` partition: no core dump writer), so ESP-IDF is built
 # twice per target dir: for the 8 MB images, then again (in place, the
-# Rust crates that do not use it kept) for the 4 MB ones.
+# Rust crates that do not use it kept) for the 4 MB ones. Their Rust code gets
+# short calls (tools/cargo-4mb.sh, docs/short-calls.md; ZRH_SHORT_CALLS=0: not).
 #   tools/build-hub-firmware.sh [--layout all|4mb|8mb|devtools|safeboot|safeboot-lite|safeboot-zbbp|safeboot-gw90|safeboot-gw03|safeboot-teth|safeboot-tipoe|pr2|pr2-matter|safeboot-pr2|safeboot-s3mg21|safeboot-s3mg21-usj|safeboot-mp10] [--psram all|quad|octal] [cargo args]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -138,7 +139,7 @@ for psram in quad octal; do
   # its sdkconfig).
   if [ "$layout" = all ] || [ "$layout" = 4mb ]; then
     ESP_IDF_SDKCONFIG_DEFAULTS="$sdk;firmware/hub/sdkconfig.4mb;$board" CARGO_TARGET_DIR="$target" \
-      cargo build --release --no-default-features --features zrhp,app,mqtt-lite,log-warn,ota ${cargo_args[@]+"${cargo_args[@]}"}
+      "$root/tools/cargo-4mb.sh" --no-default-features --features zrhp,app,mqtt-lite,log-warn,ota ${cargo_args[@]+"${cargo_args[@]}"}
     save_sdkconfig "$target" tbr-hub "tbr-hub-4mb$suffix"
   fi
 done

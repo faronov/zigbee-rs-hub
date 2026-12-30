@@ -2,7 +2,8 @@
 """Firmware size breakdown of a zigbee-rs-hub ELF, and image sizes against a base.
 
     tools/size-report.py [--top N] [--sym N] <elf> [<esp-idf build dir>]
-        [--record OUT.json --image NAME --app-bin APP.bin --slot BYTES [--reserve BYTES] [--warn-below BYTES]]
+        [--record OUT.json --image NAME --app-bin APP.bin --slot BYTES [--reserve BYTES] [--warn-below BYTES]
+         [--long-calls-bin APP.bin]]
     tools/size-report.py --compare BASE_DIR HEAD_DIR [--owners N] [--base-label TEXT]
     tools/size-report.py --growth-gate BASE_DIR HEAD_DIR
     tools/size-report.py --save-owners OUT.json <esp-idf build dir>
@@ -188,10 +189,11 @@ def load_owners(path):
     return saved["chip"], saved["owners"]
 
 
-def record(image, app, slot, reserve, owners, chip, warn_below=0):
+def record(image, app, slot, reserve, owners, chip, warn_below=0, long_calls=None):
     """An image's size record (`--record`)."""
     return {"image": image, "chip": chip, "app": app, "slot": slot, "reserve": reserve,
             **({"warn_below": warn_below} if warn_below else {}),
+            **({"long_calls": long_calls} if long_calls else {}),
             "owners": {who: n for who, n in sorted(owners.items()) if n}}
 
 
@@ -238,6 +240,11 @@ def compare(base, head, owners=8, base_label="base"):
         return "\n".join(lines + ["No size records in this build.", ""])
     for name, left, want in tight(head):
         lines += ["> [!WARNING]", f"> **{name}** has {left:,} B left in its slot, less than {want:,} B.", ""]
+    long = {name: h["long_calls"] for name, h in sorted(head.items()) if "long_calls" in h}
+    for name, app in long.items():
+        if app > head[name]["slot"]:
+            lines += ["> [!WARNING]", f"> **{name}** does not fit its slot without short calls ({app - head[name]['slot']:,} B too large): "
+                      "`ZRH_SHORT_CALLS=0` (docs/short-calls.md) is no way back any more.", ""]
     lines += ["| Image | Base | Head | Change | Slot | Reserve | Left in the slot | Left above the reserve |",
               "|---|---:|---:|---:|---:|---:|---:|---:|"]
     details = []
@@ -263,6 +270,9 @@ def compare(base, head, owners=8, base_label="base"):
             details += ["", "</details>", ""]
     if not base:
         lines += ["", f"No size records of {base_label}: head only."]
+    if long:
+        lines += ["", "Without short calls (`ZRH_SHORT_CALLS=0`): " + "; ".join(
+            f"{name} {app:,} B, {head[name]['slot'] - app:,} B left in the slot" for name, app in long.items()) + "."]
     lines += ["", "Bytes of the ESP app image; owners: image bytes (flash code and rodata, IRAM, DRAM data) by "
               "ESP-IDF component or Rust crate (tools/size-report.py).", ""]
     return "\n".join(lines + details)
@@ -281,6 +291,7 @@ def main():
     ap.add_argument("--slot", type=int, help="the app slot's bytes")
     ap.add_argument("--reserve", type=int, default=0, help="bytes CI keeps free in the slot")
     ap.add_argument("--warn-below", type=int, default=0, help="warn in the summary with fewer bytes left in the slot")
+    ap.add_argument("--long-calls-bin", help="the same ESP app image without short calls (docs/short-calls.md)")
     ap.add_argument("--growth-gate", nargs=2, metavar=("BASE_DIR", "HEAD_DIR"), help="fail when an image for 4 MB flash grew too much")
     ap.add_argument("--compare", nargs=2, metavar=("BASE_DIR", "HEAD_DIR"), help="compare two directories of records")
     ap.add_argument("--owners", type=int, default=8, help="owners listed per image with --compare")
@@ -383,7 +394,8 @@ def main():
     print(f"ELF loadable payload: {image} B (ESP image headers/alignment are additional)")
     if a.record:
         with open(a.record, "w") as f:
-            json.dump(record(a.image, os.path.getsize(a.app_bin), a.slot, a.reserve, owner_image, chip, a.warn_below), f, indent=1)
+            json.dump(record(a.image, os.path.getsize(a.app_bin), a.slot, a.reserve, owner_image, chip, a.warn_below,
+                             os.path.getsize(a.long_calls_bin) if a.long_calls_bin else None), f, indent=1)
     if a.sym:
         print()
         for size, who, region, name in sorted((p for p in per_sym if p[1].startswith(a.prefix)), reverse=True)[: a.sym]:

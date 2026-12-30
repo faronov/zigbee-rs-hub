@@ -224,9 +224,10 @@ Two limits keep the images for 4 MB flash from filling up unnoticed:
   worth and add the label **`size-ok`**: the job then runs again (*Labels*
   workflow) and passes. It gives no verdict without size records of the base
   commit itself.
-- **Room.** The table begins with a warning while `tbr-hub-4mb` or
-  `tbr-hub-4mb-opi` has less than 32 KiB left in its slot (`--warn-below`).
-  The images with a reserve fail their own job when they reach it.
+- **Room.** `tbr-hub-4mb` and `tbr-hub-4mb-opi` keep 32 KiB of their slot
+  free, as the other images with a reserve do: with less, their own job
+  fails. The table begins with a warning when one of them has less than
+  48 KiB left (`--warn-below`).
 
 ## Changing the rules
 

@@ -41,7 +41,8 @@ class HubBuildTests(unittest.TestCase):
         (self.root / "firmware/safeboot").mkdir(parents=True)
         self.script = self.root / "tools/build-hub-firmware.sh"
         shutil.copyfile(ROOT / "tools/build-hub-firmware.sh", self.script)
-        shutil.copy(ROOT / "tools/save-sdkconfig.sh", self.root / "tools/save-sdkconfig.sh")
+        for name in ("save-sdkconfig.sh", "cargo-4mb.sh", "short_calls.py", "short-calls-ldproxy"):
+            shutil.copy(ROOT / "tools" / name, self.root / "tools" / name)
         bindir = self.root / "bin"
         bindir.mkdir()
         cargo = bindir / "cargo"
@@ -55,7 +56,7 @@ name = "zrh-safeboot" if pathlib.Path.cwd().name == "safeboot" else "tbr-hub"
 triple = sys.argv[sys.argv.index("--target") + 1] if "--target" in sys.argv else "xtensa-esp32s3-espidf"
 elf = pathlib.Path(os.environ["CARGO_TARGET_DIR"]) / triple / "release" / name
 elf.parent.mkdir(parents=True, exist_ok=True)
-elf.write_text(" ".join(sys.argv[1:]))
+elf.write_text(" ".join(sys.argv[1:]).partition(" -- ")[0])
 # ESP-IDF's effective sdkconfig in esp-idf-sys's out dir (tools/save-sdkconfig.sh picks it up).
 features = sys.argv[sys.argv.index("--features") + 1] if "--features" in sys.argv else ""
 fw = name if name == "zrh-safeboot" else "zrh-pr2-matter" if "matter-bridge" in features else "zrh-pr2" if "board-pr2" in features else name
@@ -76,7 +77,13 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
             ["bash", str(self.script), *args], env=self.env, capture_output=True, text=True
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        return [json.loads(line) for line in self.log.read_text().splitlines()]
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        # `cargo rustc … -- <rustc's own>` (tools/cargo-4mb.sh): apart from cargo's arguments.
+        for call in calls:
+            args = call["args"]
+            at = args.index("--") if "--" in args else len(args)
+            call["args"], call["rustc"] = args[:at], args[at + 1:]
+        return calls
 
     @staticmethod
     def features(call):
@@ -354,6 +361,29 @@ cfg.write_text(f'CONFIG_APP_PROJECT_VER="{fw}-0.0.0"\\n# {os.environ.get("ESP_ID
         self.assertEqual([self.features(c) for c in calls], ["zrhp,app,mqtt-lite,log-warn,ota"])
         self.assertEqual(calls[0]["args"][-1], "--locked")
         self.assertNotIn("--layout", calls[0]["args"])
+
+    def test_only_the_4mb_images_get_short_calls_and_a_switch_turns_them_off(self):
+        # docs/short-calls.md
+        for switch in (None, "1", "0"):
+            with self.subTest(switch=switch):
+                self.log.unlink(missing_ok=True)
+                self.env.pop("ZRH_SHORT_CALLS", None)
+                if switch:
+                    self.env["ZRH_SHORT_CALLS"] = switch
+                for call in self.run_build("--locked"):
+                    small = "firmware/hub/sdkconfig.4mb" in (call["sdkconfig"] or "").split(";")
+                    rest = call["rustc"]
+                    if small and switch != "0":
+                        self.assertEqual(call["args"][:4], ["rustc", "--release", "--bin", "tbr-hub"])
+                        self.assertEqual(rest[0], "--emit=asm,link")
+                        self.assertEqual(rest[1], f"-Clinker={self.root}/tools/short-calls-ldproxy")
+                        self.assertRegex(rest[2], r"^-Clink-arg=--short-calls=[0-9a-f]{16}$")
+                        self.assertEqual(len(rest), 3)
+                    else:
+                        self.assertEqual((call["args"][:2], rest), (["build", "--release"], []))
+        self.env["ZRH_SHORT_CALLS"] = "off"
+        result = subprocess.run(["bash", str(self.script), "--layout", "4mb"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
 
     def test_invalid_selection_fails_before_building(self):
         for args in [("--layout", "16mb"), ("--psram", "4"), ("--layout",)]:
