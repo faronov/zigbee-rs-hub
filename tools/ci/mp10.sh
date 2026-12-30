@@ -96,7 +96,7 @@ step_check_size() {
 
 # hub-release.yml's assembly: the full flash image (its own bootloader, the S3's 16 MB table, otadata, its
 # updater, the app; padded to 16 MB), the parts, its manifest entry (installed by the web flasher with an
-# erase, gated as untested).
+# erase).
 step_release_images() {
   version=$(sed -n 's/^version = "\(.*\)"$/\1/p' firmware/hub/Cargo.toml | head -1)
   # The registry's target dir (target-mp10/, boards/images): this job builds into target/.
@@ -107,7 +107,7 @@ step_release_images() {
   # The manifest against its committed snapshot (stamps normalized; RFC 0001): an unintended change fails here.
   python3 tools/manifest-golden.py --check target/release-dryrun-mp10/release-manifest-full.json tools/golden/release-manifest-mp10.json
   ls -l target/release-dryrun-mp10
-  jq -e '.boards[0] | .id == "sonoff-dongle-mp10" and .firmware == "zrh-mp10" and .web_install == true and .usb_erase == true and .experimental == true and .hardware_tested == false and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb" and .psram == "octal"' target/release-dryrun-mp10/release-manifest-full.json
+  jq -e '.boards[0] | .id == "sonoff-dongle-mp10" and .firmware == "zrh-mp10" and .web_install == true and .usb_erase == true and .experimental == true and .hardware_tested == true and .flash == ["full"] and .files.full.size == 16777216 and .layout == "safeboot-16mb" and .psram == "octal"' target/release-dryrun-mp10/release-manifest-full.json
   test -f "target/release-dryrun-mp10/zrh-mp10-$version-app.bin"
   test -f "target/release-dryrun-mp10/zrh-mp10-$version-full.bin"
   ls target/release-dryrun-mp10/zrh-safeboot-*-mp10.bin

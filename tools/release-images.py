@@ -41,8 +41,7 @@ Mini's USB-C), installed by the web flasher over that port with an erase, after 
 (docs/sonoff-zbbridge-pr2.md): `zrh-pr2`, tbr-hub built for its ESP32-S3 (feature board-pr2: its pins, octal
 PSRAM) on the 16 MB safeboot table with its own bootloader and updater (`zrh-pr2-` images only); a full flash
 image padded to 16 MB and its parts, installed by the web flasher over the S3's USB-Serial-JTAG with an erase,
-after the backup. With --mp10, the SONOFF Dongle Max CC2674P10 (docs/sonoff-dongle-mp10.md; untested on
-hardware): `zrh-mp10`, the gateway firmware with the ZNP backend for its ESP32-S3R8 (16 MB, octal PSRAM),
+after the backup. With --mp10, the SONOFF Dongle Max CC2674P10 (docs/sonoff-dongle-mp10.md): `zrh-mp10`, the gateway firmware with the ZNP backend for its ESP32-S3R8 (16 MB, octal PSRAM),
 CC2674P10 and CH390 Ethernet, on the S3's 16 MB safeboot table with its own bootloader and updater (`zrh-mp10-`
 images only, the CH390 too); a full flash image padded to 16 MB and its parts, installed by the web flasher over
 the S3's USB-Serial-JTAG with an erase, after the backup. With --pr2-matter (and the PR2), the PR2's
@@ -210,7 +209,7 @@ DONGLE_TABLE_SIZE = 0xC00
 
 # The SONOFF Dongle Max CC2674P10 (Dongle-MP10, docs/sonoff-dongle-mp10.md): `zrh-mp10`, the gateway firmware
 # (firmware/mp10) for its ESP32-S3R8 (16 MB flash, 8 MB octal PSRAM) with the ZNP backend for its CC2674P10
-# (SONOFF's Z-Stack coordinator), the CH390 SPI Ethernet and Wi-Fi, an untested board profile, on the S3's 16 MB
+# (SONOFF's Z-Stack coordinator), the CH390 SPI Ethernet and Wi-Fi, on the S3's 16 MB
 # safeboot table (firmware/hub/partitions-16mb.csv, the ZBBridge-PR2's) with a bootloader of its own build (octal
 # PSRAM, app rollback, the console on USB-Serial-JTAG) and its own updater (firmware/safeboot with board-mp10:
 # `zrh-mp10-` images for 16 MB, the CH390 and Wi-Fi; tools/build-hub-firmware.sh --layout safeboot-mp10).
@@ -1640,7 +1639,7 @@ def s3mg21_install_steps(full: str, parts: list[tuple[int, str]], spec: dict | N
         "Untested on hardware: no S3-MG21 has run the hub yet. Follow docs/egony-s3-mg21.md (the wiring, the "
         "radio's firmware, the first boot). esptool 5; esptool 4.x spells the commands with underscores "
         "(read_flash, erase_flash, write_flash).",
-        "The radio keeps its firmware: an EmberZNet NCP (EZSP 8 to 18) with hardware flow control at 115 200 Bd, "
+        "The radio keeps its firmware: an EmberZNet NCP (EZSP 8 to 19) with hardware flow control at 115 200 Bd, "
         "as Egony's images for the board; the hub replaces it later from its web UI (Settings › Zigbee radio "
         "firmware) through the EFR32MG21's Gecko bootloader.",
         "Connect the V5LAN's USB-C port (its CH340C reaches the Super Mini's UART0). The harness has no DTR/RTS "
@@ -1666,7 +1665,7 @@ def s3mg21_usj_install_steps(full: str, parts: list[tuple[int, str]]) -> list[st
         "USB-C); no full checklist yet. Follow docs/egony-s3-mg21.md (the wiring, the radio's firmware, the first "
         "boot; the V5LAN rev1.1S section). esptool 5; esptool 4.x spells the commands with underscores "
         "(read_flash, erase_flash, write_flash).",
-        "The radio keeps its firmware: an EmberZNet NCP (EZSP 8 to 18) with hardware flow control at 115 200 Bd, "
+        "The radio keeps its firmware: an EmberZNet NCP (EZSP 8 to 19) with hardware flow control at 115 200 Bd, "
         "as Egony's images for the board; the hub replaces it later from its web UI (Settings › Zigbee radio "
         "firmware) through the EFR32MG21's Gecko bootloader.",
         "Connect the Super Mini's own USB-C port (the S3's USB-Serial-JTAG): the V5LAN rev1.1S has no CH340C, its "
@@ -1835,7 +1834,7 @@ def mp10_bootloader(target: str | None = None) -> Path:
 def mp10_install_steps(full: str, parts: list[tuple[int, str]]) -> list[str]:
     """Shown by the web flasher with its erase-only install (docs/sonoff-dongle-mp10.md has the whole procedure)."""
     return [
-        "Untested on hardware: no Dongle-MP10 has run the hub yet. Follow docs/sonoff-dongle-mp10.md (the backup, "
+        "Experimental: a user's Dongle-MP10 runs the hub. Follow docs/sonoff-dongle-mp10.md (the backup, "
         "the install, the radio, the way back). esptool 5; esptool 4.x spells the commands with underscores "
         "(read_flash, erase_flash, write_flash).",
         "The radio keeps its firmware: SONOFF's Z-Stack 3.x.0 ZNP coordinator on the CC2674P10 (the build 20250321 "

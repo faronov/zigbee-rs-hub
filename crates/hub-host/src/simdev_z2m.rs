@@ -141,7 +141,7 @@ fn devices(with_ts011f: bool) -> Vec<SimDevice> {
     v
 }
 
-fn inject(sim: &SimNcp, i: &ApsIndication) {
+pub(crate) fn inject(sim: &SimNcp, i: &ApsIndication) {
     let ev = EvtApsDataIndication {
         dst_mode: 0x02,
         dst: 0x0000,
@@ -194,32 +194,46 @@ fn after_command(d: &mut SimDevice, req: &ApsRequest) -> Option<ApsIndication> {
     if req.cluster != cluster || req.profile == 0 {
         return None;
     }
-    let attr = |d: &SimDevice, c: u16, a: u16| d.attrs.get(&(1, c, a, None)).cloned();
+    let ep = req.dst_ep;
+    let attr = |d: &SimDevice, c: u16, a: u16| d.attrs.get(&(ep, c, a, None)).cloned();
     match (cluster, cmd) {
-        (0x0006, 0x00..=0x02) => Some(d.report(1, 0x0006, None, &[(0x0000, attr(d, 0x0006, 0)?)])),
+        (0x0006, 0x00..=0x02) => Some(d.report(ep, 0x0006, None, &[(0x0000, attr(d, 0x0006, 0)?)])),
         // Move to Level (with On/Off): the level, and on.
         (0x0008, 0x00 | 0x04) => {
             let level = *payload.first()?;
             d.attrs.insert(
-                (1, 0x0008, 0, None),
+                (ep, 0x0008, 0, None),
                 TypedValue::uint(ZclType::U8, u64::from(level)),
             );
             if cmd == 0x04 {
                 d.attrs.insert(
-                    (1, 0x0006, 0, None),
+                    (ep, 0x0006, 0, None),
                     TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(level > 0))),
                 );
             }
-            Some(d.report(1, 0x0008, None, &[(0x0000, attr(d, 0x0008, 0)?)]))
+            Some(d.report(ep, 0x0008, None, &[(0x0000, attr(d, 0x0008, 0)?)]))
         }
         // Move to Color Temperature.
         (0x0300, 0x0A) => {
             let m = u16::from_le_bytes([*payload.first()?, *payload.get(1)?]);
             d.attrs.insert(
-                (1, 0x0300, 0x0007, None),
+                (ep, 0x0300, 0x0007, None),
                 TypedValue::uint(ZclType::U16, u64::from(m)),
             );
-            Some(d.report(1, 0x0300, None, &[(0x0007, attr(d, 0x0300, 0x0007)?)]))
+            Some(d.report(ep, 0x0300, None, &[(0x0007, attr(d, 0x0300, 0x0007)?)]))
+        }
+        // Window covering: open, close, go to a position (100 % is closed).
+        (0x0102, 0x00 | 0x01 | 0x05) => {
+            let closed = match cmd {
+                0x00 => 0,
+                0x01 => 100,
+                _ => *payload.first()?,
+            };
+            d.attrs.insert(
+                (ep, 0x0102, 0x0008, None),
+                TypedValue::uint(ZclType::U8, u64::from(closed)),
+            );
+            Some(d.report(ep, 0x0102, None, &[(0x0008, attr(d, 0x0102, 0x0008)?)]))
         }
         _ => None,
     }
@@ -228,6 +242,15 @@ fn after_command(d: &mut SimDevice, req: &ApsRequest) -> Option<ApsIndication> {
 /// Forms the network if needed and runs the devices: they join once the
 /// hub application registered its endpoint.
 pub fn start(hub: &Hub, sim: &SimNcp, with_ts011f: bool) -> Result<(), String> {
+    spawn(hub, sim, move |sim| run(sim, with_ts011f))
+}
+
+/// Forms the network if needed and starts the devices' thread.
+pub(crate) fn spawn(
+    hub: &Hub,
+    sim: &SimNcp,
+    devices: impl FnOnce(SimNcp) + Send + 'static,
+) -> Result<(), String> {
     if !hub.wait_ready(Duration::from_secs(10)) {
         return Err("simulated NCP not ready".into());
     }
@@ -241,20 +264,20 @@ pub fn start(hub: &Hub, sim: &SimNcp, with_ts011f: bool) -> Result<(), String> {
     let sim = sim.clone();
     thread::Builder::new()
         .name("sim-devices".into())
-        .spawn(move || run(sim, with_ts011f))
+        .spawn(move || devices(sim))
         .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-fn run(sim: SimNcp, with_ts011f: bool) {
-    let mut devs = devices(with_ts011f);
-    // The app registers its endpoint when it starts.
+/// Waits for the app's endpoint (registered when it starts), then the
+/// devices join. Returns how many requests the NCP had sent by then.
+pub(crate) fn join(sim: &SimNcp, devs: &[SimDevice]) -> usize {
     let t = Instant::now();
     while sim.with(|s| s.endpoints.is_empty()) && t.elapsed() < Duration::from_secs(30) {
         thread::sleep(Duration::from_millis(50));
     }
-    let mut seen = sim.with(|s| s.aps.len());
-    for d in &devs {
+    let seen = sim.with(|s| s.aps.len());
+    for d in devs {
         let ev = EvtDeviceJoined {
             nwk: d.nwk,
             ieee: Ieee::from_u64(d.ieee),
@@ -268,35 +291,68 @@ fn run(sim: SimNcp, with_ts011f: bool) {
         }
     }
     log::info!("sim-devices: {} devices joined", devs.len());
+    seen
+}
+
+/// The devices' answers to what the hub sent since `seen`.
+pub(crate) fn answers(
+    sim: &SimNcp,
+    devs: &mut [SimDevice],
+    seen: &mut usize,
+) -> Vec<ApsIndication> {
+    let new: Vec<Vec<u8>> = sim.with(|s| {
+        let v = s
+            .aps
+            .get(*seen..)
+            .map(<[Vec<u8>]>::to_vec)
+            .unwrap_or_default();
+        *seen = s.aps.len();
+        v
+    });
+    let mut out = Vec::new();
+    for p in new {
+        let Some(req) = request(&p) else { continue };
+        let ApsDst::Nwk(n) = req.dst else { continue };
+        let Some(d) = devs.iter_mut().find(|d| d.nwk == n) else {
+            continue;
+        };
+        let before = d.commands.len();
+        out.extend(d.answer(&req));
+        if d.commands.len() > before {
+            out.extend(after_command(d, &req));
+        }
+    }
+    out
+}
+
+/// A cluster command from the device (a button, a remote).
+pub(crate) fn command(
+    d: &SimDevice,
+    tsn: u8,
+    (cluster, cmd, payload): (u16, u8, &[u8]),
+) -> ApsIndication {
+    let header = ZclHeader {
+        frame_type: FrameType::Cluster,
+        mfr: None,
+        direction: Direction::ClientToServer,
+        disable_default_response: true,
+        tsn,
+        cmd,
+    };
+    let payload = payload.to_vec();
+    d.ind(1, 0x0104, cluster, ZclFrame { header, payload }.encode())
+}
+
+fn run(sim: SimNcp, with_ts011f: bool) {
+    let mut devs = devices(with_ts011f);
+    let mut seen = join(&sim, &devs);
     let mut next_report = Instant::now() + Duration::from_secs(10);
     let mut temp = 2137i64;
     let mut press = 0usize;
     loop {
         thread::sleep(Duration::from_millis(20));
-        let new: Vec<Vec<u8>> = sim.with(|s| {
-            let v = s
-                .aps
-                .get(seen..)
-                .map(<[Vec<u8>]>::to_vec)
-                .unwrap_or_default();
-            seen = s.aps.len();
-            v
-        });
-        for p in new {
-            let Some(req) = request(&p) else { continue };
-            let ApsDst::Nwk(n) = req.dst else { continue };
-            let Some(d) = devs.iter_mut().find(|d| d.nwk == n) else {
-                continue;
-            };
-            let before = d.commands.len();
-            for i in d.answer(&req) {
-                inject(&sim, &i);
-            }
-            if d.commands.len() > before
-                && let Some(i) = after_command(d, &req)
-            {
-                inject(&sim, &i);
-            }
+        for i in answers(&sim, &mut devs, &mut seen) {
+            inject(&sim, &i);
         }
         if Instant::now() >= next_report {
             next_report += Duration::from_secs(10);
@@ -311,27 +367,9 @@ fn run(sim: SimNcp, with_ts011f: bool) {
                 &[(0x0000, TypedValue::int(ZclType::I16, temp))],
             );
             inject(&sim, &i);
-            let (cluster, cmd, payload) = PRESSES[press % PRESSES.len()];
-            let header = ZclHeader {
-                frame_type: FrameType::Cluster,
-                mfr: None,
-                direction: Direction::ClientToServer,
-                disable_default_response: true,
-                tsn: press as u8,
-                cmd,
-            };
             inject(
                 &sim,
-                &devs[3].ind(
-                    1,
-                    0x0104,
-                    cluster,
-                    ZclFrame {
-                        header,
-                        payload: payload.to_vec(),
-                    }
-                    .encode(),
-                ),
+                &command(&devs[3], press as u8, PRESSES[press % PRESSES.len()]),
             );
             press += 1;
         }

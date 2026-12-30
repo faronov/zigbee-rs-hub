@@ -118,6 +118,7 @@ simulated radio (--radio sim):
   --sim-devices        two plugs and a temperature sensor
   --sim-z2m-devices    a sensor, a light, a plug and a remote (ZRHP)
   --sim-ts011f         --sim-z2m-devices and a Tuya TS011F plug (ZRHP)
+  --sim-demo           ten devices of a demo home, instead of the above (ZRHP)
   --sim-ota            a device with an OTA client (ZRHP)
 ";
 
@@ -244,12 +245,13 @@ pub struct SimOptions {
     pub devices: bool,
     pub z2m_devices: bool,
     pub ts011f: bool,
+    pub demo: bool,
     pub ota: bool,
 }
 
 impl SimOptions {
     fn any(&self) -> bool {
-        self.devices || self.z2m_devices || self.ts011f || self.ota
+        self.devices || self.z2m_devices || self.ts011f || self.demo || self.ota
     }
 }
 
@@ -511,6 +513,7 @@ fn cli(args: &[String]) -> Result<Cli, String> {
                 "--sim-devices" => c.sim.devices = true,
                 "--sim-z2m-devices" => c.sim.z2m_devices = true,
                 "--sim-ts011f" => c.sim.ts011f = true,
+                "--sim-demo" => c.sim.demo = true,
                 "--sim-ota" => c.sim.ota = true,
                 "-v" => c.settings.push(Setting {
                     key: "log_level".into(),
@@ -838,10 +841,11 @@ impl Config {
             _ => {}
         }
         if matches!(self.backend, Backend::Ezsp | Backend::Znp | Backend::Zigate)
-            && (self.sim.z2m_devices || self.sim.ts011f || self.sim.ota)
+            && (self.sim.z2m_devices || self.sim.ts011f || self.sim.demo || self.sim.ota)
         {
             return Err(
-                "--sim-z2m-devices, --sim-ts011f and --sim-ota: the ZRHP simulator only".into(),
+                "--sim-z2m-devices, --sim-ts011f, --sim-demo and --sim-ota: the ZRHP simulator only"
+                    .into(),
             );
         }
         Ok(())
@@ -1184,6 +1188,11 @@ mod tests {
                 "--radio sim --backend ezsp --sim-z2m-devices",
                 "ZRHP simulator only",
             ),
+            (
+                "--radio sim --backend znp --sim-demo",
+                "ZRHP simulator only",
+            ),
+            ("--radio /dev/ttyUSB0 --sim-demo", "--radio sim only"),
             ("--radio sim --bogus", "unknown option"),
             ("--radio sim --port 0", "1-65535"),
         ] {

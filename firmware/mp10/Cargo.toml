@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "zigbee-rs-hub for the SONOFF Dongle Max CC2674P10 (Dongle-MP10: ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM; CC2674P10 with SONOFF's Z-Stack ZNP coordinator; WCH CH390 SPI Ethernet with PoE; untested board profile): the gateway firmware with the ZNP backend, the radio's firmware streamed through its ROM bootloader, the CH390 and Wi-Fi, MQTT, the full catalog with its own download, the Zigbee OTA image store, on the 16 MB safeboot table"
+description = "zigbee-rs-hub for the SONOFF Dongle Max CC2674P10 (Dongle-MP10: ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM; CC2674P10 with SONOFF's Z-Stack ZNP coordinator; WCH CH390 SPI Ethernet with PoE): the gateway firmware with the ZNP backend, the radio's firmware streamed through its ROM bootloader, the CH390 and Wi-Fi, MQTT, the full catalog with its own download, the Zigbee OTA image store, on the 16 MB safeboot table"
 publish = false
 
 [[bin]]

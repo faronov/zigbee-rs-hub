@@ -896,7 +896,7 @@ class S3Mg21ImageTests(unittest.TestCase):
         for want in ("BOOT button", "RESET", "read-flash 0 ALL s3mg21-a.bin", "erase-flash",
                      "write-flash 0x0 zrh-s3-mg21-0.7.2-full.bin",
                      "0x0 zrh-s3-mg21-0.7.2-bootloader.bin", "0x10000 zrh-safeboot-0.2.1-s3mg21.bin",
-                     "0xE0000 zrh-s3-mg21-0.7.2-app.bin", "EZSP 8 to 18", "Gecko bootloader", "zrh-s3-mg21-XXXX",
+                     "0xE0000 zrh-s3-mg21-0.7.2-app.bin", "EZSP 8 to 19", "Gecko bootloader", "zrh-s3-mg21-XXXX",
                      "docs/egony-s3-mg21.md"):
             self.assertIn(want, steps)
         self.assertIn("hardware flow control", e["radio"])
@@ -979,7 +979,7 @@ class Mp10ImageTests(unittest.TestCase):
             'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"\nCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y\n'
             'CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y\nCONFIG_ETH_USE_SPI_ETHERNET=y\n')
 
-    def test_entry_is_installed_with_an_erase_and_gated_as_untested(self):
+    def test_entry_is_installed_with_an_erase_over_usb(self):
         parts = release_images.partitions(release_images.ROOT / release_images.MP10_CSV)
         app_off, _ = parts[release_images.MP10_APP_PARTITION]
         f = lambda name, off, size=4096: {"name": name, "size": size, "sha256": "0" * 64, "offset": off}
@@ -996,8 +996,8 @@ class Mp10ImageTests(unittest.TestCase):
                          ("esp32s3", "safeboot-16mb", "octal", "16MB"))
         self.assertEqual(e["features"], ["znp", "mqtt", "advanced", "ota", "ota-store", "catalog-fetch"])
         self.assertIs(e["experimental"], True)
-        self.assertIs(e["hardware_tested"], False)
-        self.assertIn("untested", e["hardware_status"])
+        self.assertIs(e["hardware_tested"], True)
+        self.assertIn("field-reported", e["hardware_status"])
         # The web flasher's erase-only install over the S3's USB-Serial-JTAG (the full image alone at 0x0); no
         # Improv (the port re-enumerates at the reset).
         self.assertIs(e["web_install"], True)

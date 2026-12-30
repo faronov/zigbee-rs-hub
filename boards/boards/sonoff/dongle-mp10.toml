@@ -10,13 +10,13 @@ name = "SONOFF Dongle Max CC2674P10 (Dongle-MP10)"
 rust_const = "DONGLE_MP10"
 vendor = "sonoff"
 model = "Dongle Max CC2674P10 (Dongle-MP10)"
-status = "untested"
+status = "field-tested"
 sources = [
   "SONOFF guide 'Running ESPHome firmware on Dongle-MP10' (dongle.sonoff.tech/guide/dongle-mp10/running-esphome-firmware-on-dongle-mp10/), GPIO table: CC2674P10 UART RX GPIO18 (from the radio), TX GPIO17 (to the radio), reset GPIO21 active low, bootloader GPIO16 active low; RGB LED red GPIO10, green GPIO11, blue GPIO12 (LEDC PWM 5 kHz); user button GPIO0 active low; Ethernet MOSI GPIO41, MISO GPIO39, CS GPIO2, CLK GPIO42, interrupt GPIO38",
   "the same guide's ESPHome configurations: esp32s3 with 16 MB flash at 240 MHz, PSRAM octal 80 MHz, Ethernet type CH390 (espressif/ch390 from LWPkmmt/esp-eth-drivers) at a 40 MHz SPI clock with no reset pin, the radio's UART at 115 200 without flow control (RX with the internal pull-up), its reset and bootloader switches both inverted in the all-in-one configuration (the CC2674P10 section's snippet writes the bootloader line non-inverted; the all-in-one one, 'which works like the stock firmware', and the GPIO table say active low), the bootloader line released then a 100 ms reset pulse at boot; the bootloader entered with it asserted 100 ms before and across the 100 ms reset pulse, at 115 200",
   "SONOFF Dongle Flasher's firmware list (dongle.sonoff.tech/dongle-flasher/dongle-hardware/FIRMWARE_LIST.json): donglemp10_esp32-s3_factory_2.0.0_115200.bin (sha256 4b9576de…b6c5: the whole image from 0x0, ESP-IDF v5.5.4; its bootloader header DIO, 80 MHz, 16 MB; its partition table nvs 0x9000, otadata 0x19000, phy_init 0x1B000, ota_0 0x20000 and ota_1 0x620000 of 6 MiB, files 0xC20000 of 3 968 KiB) and donglemp10_cc2674p10_zigbee_stable_20250321_115200.hex (sha256 ff6a8d70…39d5: the ZNP coordinator; its CCFG at 0x50000000, BL_CONFIG 0xC5FE0FC5: the ROM bootloader's backdoor on DIO_15, active low)",
   "the module's markings in the user's photos and the stock web console: ESP32-S3R8 (two cores, 240 MHz), 16 MB flash, 8 MB PSRAM; CC2674P10 (1 MB flash, 256 KB RAM) with Z-Stack ZNP 'SDK Version 20250321'; stock firmware V2.0.0",
-  "not run on a unit: the CH390's reset line and the LED's active level are not in SONOFF's sources (the LEDC outputs drive the colours high-on)",
+  "not confirmed: the CH390's reset line and the LED's active level are not in SONOFF's sources (the LEDC outputs drive the colours high-on)",
 ]
 
 [host]

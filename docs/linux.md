@@ -419,7 +419,8 @@ variant `M`; `--check-config` prints the configuration; both exit.
 
 `--radio sim` runs a simulated radio (ZRHP, or `--backend ezsp`,
 `--backend znp` or `--backend zigate`) to try the hub without hardware; `--sim-devices` adds two plugs and a sensor,
-`--sim-z2m-devices` a sensor, a light, a plug and a remote (ZRHP).
+`--sim-z2m-devices` a sensor, a light, a plug and a remote (ZRHP),
+`--sim-demo` the ten devices of a demo home (ZRHP).
 
 ## Data directory
 
