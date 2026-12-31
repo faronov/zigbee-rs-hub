@@ -13,30 +13,36 @@
 [![Веб-страница хаба: устройства](docs/images/ui/devices.png)](docs/getting-started.ru.md#снимки-экрана)
 
 ## Поддерживаемое оборудование
-<!-- source: #supported-hardware sha256:d56c52c404e2 -->
+<!-- source: #supported-hardware sha256:c4bbfc21e9da -->
 
 Название ведёт к инструкции для платы.
 
 | Шлюз | Установка | Статус |
 |---|---|---|
 | [Плата Espressif Thread Border Router / Zigbee Gateway](docs/thread-br-board.ru.md) | веб-прошивальщик | 🟢 |
-| [SONOFF Dongle Max (Dongle-M)](docs/dongle-max.ru.md) | веб-страница SONOFF или USB | 🟢 |
-| [SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)](docs/sonoff-zbbridge-pr2.ru.md) | веб-прошивальщик | 🟡 |
+| [SONOFF Dongle Max (Dongle-M)](docs/dongle-max.ru.md) | веб-прошивальщик или веб-страница SONOFF | 🟢 |
+| [SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)](docs/sonoff-zbbridge-pr2.ru.md) | веб-прошивальщик | 🟢 |
 | [SONOFF Zigbee Bridge Pro, первое поколение (ZBBridge-P)](docs/zbbridge-pro.ru.md) | USB-UART-адаптер | 🟡 |
 | [HamGeek HMG-01 Plus](docs/hmg01-plus.ru.md) | веб-прошивальщик | 🟡 |
 | [AVATTO GW90-TI](docs/avatto-gw90.ru.md) | веб-прошивальщик | 🟡 |
 | [eWeLink ZB-GW03](docs/zb-gw03.ru.md) | USB-UART-адаптер, пайка | 🟡 |
 | [Egony S3-MG21](docs/egony-s3-mg21.ru.md) | веб-прошивальщик | 🟡 с V5LAN rev1.1S, иначе ⚪ |
-| [SONOFF Dongle Max CC2674P10 (Dongle-MP10)](docs/sonoff-dongle-mp10.ru.md) | веб-прошивальщик | ⚪ |
+| [SONOFF Dongle Max CC2674P10 (Dongle-MP10)](docs/sonoff-dongle-mp10.ru.md) | веб-прошивальщик | 🟡 |
 | [Серия LilyGO T-ETH](docs/lilygo-t-eth.ru.md) с модулем CC2652 | USB-UART-адаптер, ещё не выпущено | ⚪ |
 | [Плата Espressif ESP32-S31](docs/esp32-s31.ru.md) | сборка из исходников | 🧪 |
-| [ПК с Linux, Raspberry Pi, дополнение Home Assistant](docs/linux.ru.md) | скачать или Docker, нужен Zigbee-адаптер | 🔵 |
+| [ПК с Linux](docs/linux.ru.md) | скачать или Docker, нужен Zigbee-адаптер | 🟢 |
+| [Raspberry Pi, дополнение Home Assistant](docs/linux.ru.md) | та же программа, нужен Zigbee-адаптер | ⚪ |
 
 🟢 проверено · 🟡 работает хотя бы у одного пользователя · ⚪ ещё не
-запускали · 🔵 проверено с симулированным радио · 🧪 экспериментально
+запускали · 🧪 экспериментально
+
+Zigbee-радио, с которыми хаб уже работал: Texas Instruments CC2652P (Z-Stack),
+Silicon Labs EFR32 (EmberZNet или zigbee-rs), Nordic nRF52840 (zigbee-rs),
+Espressif ESP32-H2 (zigbee-rs), NXP JN5169 (ZiGate).
+[Адаптеры](docs/linux.ru.md#радио)
 
 ## Быстрый старт
-<!-- source: #quick-start sha256:e9ed2188bb29 -->
+<!-- source: #quick-start sha256:95e9b4cac538 -->
 
 1. **Сделайте бэкап (резервную копию) заводской прошивки шлюза.** Другого
    пути назад нет. Как это сделать, написано в инструкции к вашей плате.
@@ -44,7 +50,10 @@
    [веб-прошивальщиком](https://faronov.github.io/zigbee-rs/flasher/) в Chrome
    или Edge либо так, как написано в инструкции.
 3. **Подключите его к сети:** вставьте сетевой кабель или подключитесь
-   телефоном к Wi-Fi хаба `zrh-…` и выберите свою сеть.
+   телефоном к Wi-Fi хаба `zrh-…` и выберите свою сеть (плата Thread Border
+   Router: **Set up Wi-Fi** в
+   [консоли](https://faronov.github.io/zigbee-rs/flasher/console/)
+   прошивальщика).
 4. **Откройте страницу хаба**, нажмите **Get the token with the hub's button**
    и удерживайте кнопку на хабе от 3 до 10 секунд.
 5. **Добавьте устройства** кнопкой **Permit join**. Или
@@ -54,6 +63,14 @@
    [интеграцию](https://github.com/faronov/ha-zigbee-rs-hub).
 
 [Все шаги подробно](docs/getting-started.ru.md) · [Обновления](docs/updating.ru.md)
+
+## Как это выглядит
+<!-- source: #a-look-inside sha256:ed89430cd5b3 -->
+
+| | |
+|---|---|
+| [![Карта сети](docs/images/ui/map.png)](docs/network-map.ru.md)<br>Какие устройства слышат друг друга | [![Устройство](docs/images/ui/device.png)](docs/images/ui/device.png)<br>Одно устройство и его настройки |
+| [![Здоровье сети](docs/images/ui/health.png)](docs/network-health.ru.md)<br>Здоровье сети и слабые связи | [![Настройка с телефона](docs/images/ui/setup.png)](docs/setup.ru.md)<br>Настройка Wi-Fi с телефона |
 
 ## Сообщить о проблеме
 <!-- source: #report-a-problem sha256:c37437409e9b -->

@@ -11,9 +11,9 @@
 //!   what answered as JSON (`--probe`, `hubctl probe`).
 //! - `https` (feature `https`): HTTPS with the pinned roots for the hub's
 //!   own catalog download.
-//! - `simdev`, `simdev_z2m`, `simota` (feature `sim`): simulated devices
-//!   behind the simulated NCPs, for trying the hub and testing its clients
-//!   without radios.
+//! - `simdev`, `simdev_z2m`, `simdev_demo`, `simota` (feature `sim`):
+//!   simulated devices behind the simulated NCPs, for trying the hub and
+//!   testing its clients without radios.
 
 #[cfg(feature = "https")]
 pub mod https;
@@ -23,6 +23,8 @@ pub mod serial;
 pub mod server;
 #[cfg(feature = "sim")]
 pub mod simdev;
+#[cfg(feature = "sim")]
+pub mod simdev_demo;
 #[cfg(feature = "sim")]
 pub mod simdev_z2m;
 #[cfg(feature = "sim")]

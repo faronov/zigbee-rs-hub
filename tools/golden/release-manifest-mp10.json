@@ -11,7 +11,7 @@
  "boards": [
   {
    "id": "sonoff-dongle-mp10",
-   "title": "SONOFF Dongle Max CC2674P10 (Dongle-MP10: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, CC2674P10, PoE Ethernet): zigbee-rs hub on Z-Stack (untested on hardware)",
+   "title": "SONOFF Dongle Max CC2674P10 (Dongle-MP10: ESP32-S3 with 16 MB flash and 8 MB octal PSRAM, CC2674P10, PoE Ethernet): zigbee-rs hub on Z-Stack",
    "product": "zigbee-rs-hub",
    "firmware": "zrh-mp10",
    "chip": "esp32s3",
@@ -28,14 +28,14 @@
     "catalog-fetch"
    ],
    "experimental": true,
-   "hardware_tested": false,
-   "hardware_status": "untested: no unit has run the hub; pins from SONOFF's ESPHome guide and its stock images",
+   "hardware_tested": true,
+   "hardware_status": "field-reported (0.7.6, #491): a user's unit runs the hub; no full checklist; pins from SONOFF's ESPHome guide and its stock images",
    "web_install": true,
    "usb_erase": true,
-   "note": "Experimental, untested on hardware (docs/sonoff-dongle-mp10.md): the hub on the SONOFF Dongle Max CC2674P10's ESP32-S3R8 (16 MB flash, 8 MB octal PSRAM) with the CC2674P10 on the ZNP backend, the WCH CH390 SPI Ethernet (PoE) or Wi-Fi. 16 MB safeboot layout: the updater (1 984 KiB, the CH390 and Wi-Fi), one 6 MiB app slot, 8 MiB hubdata (the full catalog, downloaded by the hub; the Zigbee OTA image store); MQTT, the advanced console. Installed over USB with an erase: back up SONOFF's firmware first (its factory image also restores it). Radio: SONOFF's Z-Stack 3.x.0 ZNP coordinator on the CC2674P10 (the build 20250321 at 115 200 Bd it ships with), kept as it is; the hub's radio update writes CC2674P10 images (Intel HEX, the CCFG at 0x50000000) whose bootloader pin is DIO_15, active low.",
+   "note": "Experimental (docs/sonoff-dongle-mp10.md): the hub on the SONOFF Dongle Max CC2674P10's ESP32-S3R8 (16 MB flash, 8 MB octal PSRAM) with the CC2674P10 on the ZNP backend, the WCH CH390 SPI Ethernet (PoE) or Wi-Fi. 16 MB safeboot layout: the updater (1 984 KiB, the CH390 and Wi-Fi), one 6 MiB app slot, 8 MiB hubdata (the full catalog, downloaded by the hub; the Zigbee OTA image store); MQTT, the advanced console. Installed over USB with an erase: back up SONOFF's firmware first (its factory image also restores it). Radio: SONOFF's Z-Stack 3.x.0 ZNP coordinator on the CC2674P10 (the build 20250321 at 115 200 Bd it ships with), kept as it is; the hub's radio update writes CC2674P10 images (Intel HEX, the CCFG at 0x50000000) whose bootloader pin is DIO_15, active low.",
    "connect": "The Dongle-MP10's USB-C port: the ESP32-S3's own USB-Serial-JTAG (\"USB JTAG/serial debug unit\"). Under SONOFF's firmware hold the button while you plug the cable in (the S3's ROM loader), then connect; under the hub esptool's reset reaches the ROM loader through the same port.",
    "install_steps": [
-    "Untested on hardware: no Dongle-MP10 has run the hub yet. Follow docs/sonoff-dongle-mp10.md (the backup, the install, the radio, the way back). esptool 5; esptool 4.x spells the commands with underscores (read_flash, erase_flash, write_flash).",
+    "Experimental: a user's Dongle-MP10 runs the hub. Follow docs/sonoff-dongle-mp10.md (the backup, the install, the radio, the way back). esptool 5; esptool 4.x spells the commands with underscores (read_flash, erase_flash, write_flash).",
     "The radio keeps its firmware: SONOFF's Z-Stack 3.x.0 ZNP coordinator on the CC2674P10 (the build 20250321 at 115 200 Bd); the hub replaces it later from its web UI (Settings › Zigbee radio firmware) through the CC2674P10's ROM bootloader (an Intel HEX file whose bootloader pin is DIO_15, active low).",
     "Connect the dongle's USB-C port (the ESP32-S3's USB-Serial-JTAG). Under SONOFF's firmware: hold the button, plug the cable in, release the button (the S3's ROM loader). First: back up the whole flash twice and compare the copies (esptool --chip esp32s3 -p PORT -b 921600 read-flash 0 ALL mp10-a.bin, then -b.bin); the backup, or SONOFF's factory image from the SONOFF Dongle Flasher, is the way back.",
     "Install: the web flasher erases the flash and writes zrh-mp10-<version>-full.bin at 0x0 (the whole 16 MB: bootloader, partition table, otadata, the updater and the hub), or esptool --chip esp32s3 -p PORT erase-flash, then esptool --chip esp32s3 -p PORT -b 921600 write-flash 0x0 zrh-mp10-<version>-full.bin (or the parts: write-flash 0x0 zrh-mp10-<version>-bootloader.bin 0x8000 zrh-mp10-<version>-partitions.bin 0xE000 zrh-mp10-<version>-otadata.bin 0x10000 zrh-safeboot-<safeboot>-mp10.bin 0x200000 zrh-mp10-<version>-app.bin). Unplug and plug the dongle in again.",

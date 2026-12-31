@@ -1,42 +1,48 @@
 #!/usr/bin/env python3
 """Regenerate the web UI screenshots in docs/images/ui/ (README, docs).
 
-The hub runs locally, fully simulated: the Linux daemon (firmware/linux)
-with `--radio sim --sim-z2m-devices --sim-ts011f` (the simulated zigbee-rs
-NCP and five simulated devices), a fresh data directory under
-target/screenshots/, an empty configuration file (no /etc config, no ZRH_*
-environment), bound to 127.0.0.1 with a random API token. Nothing comes
-from a real hub, network or Home Assistant.
+The hub is fully simulated: the Linux daemon (firmware/linux) with
+`--radio sim --sim-demo` (the simulated zigbee-rs NCP and the ten devices of
+a demo home), a fresh data directory under target/screenshots/, an empty
+configuration file (no /etc config, no ZRH_* environment), bound to
+127.0.0.1 with a random API token. Nothing comes from a real hub, network or
+Home Assistant.
 
 What the script sets up, and what it changes in the page:
 
 - the simulator's random network is replaced by a restored backup with fake
   values: PAN ID 0x1A2B, extended PAN ID 0011223344556677, network key
-  00112233445566778899aabbccddeeff (channel 15 and the IEEE addresses are
-  the simulator's constants: coordinator 020100000000515a, devices
-  00158d000100000x and a4c1380000000001);
-- the devices get generic names ("Living room light", "Kitchen plug", ...)
-  and a few commands, so the routers have been heard;
-- the simulated TS011F plug's metering (the simulator's test values, 120 A
-  and 1234 kWh) is replaced in the page by plausible demo values
-  (`DEMO_STATES`: 0.42 A, 92 W, 12.3 kWh, 231 V) in every screen;
+  00112233445566778899aabbccddeeff (the channel and the IEEE addresses are
+  the simulator's constants);
+- the devices get names ("Living room light", "Front door", ...); their
+  values and signal levels are the simulator's (crates/hub-host/src/
+  simdev_demo.rs), their pictures the ones the page loads from
+  zigbee2mqtt.io (the script waits for them);
 - map.png: the simulated NCP answers no Mgmt_Lqi, so the page gets a fixed
-  demo topology for `network/topology` (WebSocket route below);
-- firmware.png: the Linux daemon has no `firmware/*` (its package updates
-  it), so the page is told it is an ESP32-S3 hub (Thread BR board, the
-  updater layout) and gets a fixed `firmware/status` and releases.json;
-  the other Settings cards are hidden with injected CSS;
+  demo topology for `network/topology` (WebSocket route below), cropped to
+  the map;
+- firmware.png: the page gets a fixed `firmware/status` with one newer
+  release; the rest of the
+  Settings page is hidden with injected CSS;
 - setup.png: the setup access point's page (web/setup.html) with a fixed
-  `/setup/state` (Wi-Fi networks "demo", "demo-iot", "demo-guest").
+  `/setup/state`, before and after the hub joined "My Wi-Fi", in two phone
+  frames.
 
 Every page's text is checked before it is saved: no host name, user name,
 home directory, local IP address, API token, today's date or the
-simulator's random network values. The PNGs are then reduced (pngquant and
-oxipng when installed, else Pillow's 256-colour palette).
+simulator's random network values, and every device picture has loaded. The
+PNGs are then reduced (pngquant and oxipng when installed, else Pillow's
+256-colour palette).
 
     pip install playwright pillow && python3 -m playwright install chromium
     python3 tools/screenshots.py                    # cargo build, then capture
     python3 tools/screenshots.py --cargo "cargo +stable" --only devices,map
+
+The browser and the hub can be on two machines: start the daemon on the
+other one with the arguments above and `--token T`, forward its port with
+`ssh -L`, then
+
+    python3 tools/screenshots.py --hub-port 18080 --hub-token T
 """
 
 from __future__ import annotations
@@ -45,7 +51,6 @@ import argparse
 import base64
 import datetime
 import getpass
-import hashlib
 import json
 import os
 import re
@@ -61,34 +66,41 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "target" / "screenshots"
 OUT = ROOT / "docs" / "images" / "ui"
-VIEW = {"width": 1280, "height": 800}
-MAX_BYTES = 150 * 1024
+VIEW = {"width": 1000, "height": 700}
+SCALE = 2  # device pixels per CSS pixel
+MAX_BYTES = 250 * 1024
 
 PAN = "1a2b"
 EXT_PAN = "0011223344556677"
 NWK_KEY = "00112233445566778899aabbccddeeff"
 COORD = 0x0000
-LIGHT, SENSOR, PLUG, REMOTE, TS011F = (
-    "00158d0001000002",
-    "00158d0001000001",
-    "00158d0001000003",
-    "00158d0001000004",
-    "a4c1380000000001",
+# simdev_demo.rs, in the order of the short addresses (0x1001 and up).
+BULB, REMOTE, OUTLET, BLIND, CLIMATE, BUTTON, DOOR, MOTION, PLUG, LAMP = (
+    "0ae214fffe100001",
+    "0ae214fffe100002",
+    "0ae214fffe100003",
+    "0ae214fffe100004",
+    "0a4b12fffe200001",
+    "0a4b12fffe200002",
+    "0a158d0001300001",
+    "0a158d0001300002",
+    "0a4c138001400001",
+    "0a17880109500001",
 )
 NAMES = {
-    LIGHT: "Living room light",
-    SENSOR: "Bedroom climate",
-    PLUG: "Kitchen plug",
-    REMOTE: "Hallway remote",
-    TS011F: "Washing machine plug",
+    BULB: "Living room light",
+    REMOTE: "Living room remote",
+    OUTLET: "Coffee machine",
+    BLIND: "Bedroom blind",
+    CLIMATE: "Bedroom climate",
+    BUTTON: "Bedside button",
+    DOOR: "Front door",
+    MOTION: "Hallway motion",
+    PLUG: "Washing machine",
+    LAMP: "Desk lamp",
 }
-# Entity states the page shows instead of the simulator's (its fixtures stay as the tests need them).
-DEMO_STATES = {
-    f"zb:{TS011F}:1:current": 0.42,
-    f"zb:{TS011F}:1:power": 92.0,
-    f"zb:{TS011F}:1:energy": 12.3,
-    f"zb:{TS011F}:1:voltage": 231.0,
-}
+NWK = {ieee: 0x1001 + i for i, ieee in enumerate(NAMES)}
+ROUTERS = {BULB, OUTLET, PLUG, LAMP}
 SHOTS = ["devices", "device", "map", "health", "firmware", "setup"]
 
 # The browser side of the API: one session, requests in turn.
@@ -122,21 +134,17 @@ def sdk_version(path: str) -> str:
     return re.search(r'CONFIG_APP_PROJECT_VER="([^"]+)"', text).group(1)
 
 
-def release_key_ids() -> list[str]:
-    """keys/release-manifest-*.pub.pem: SHA-256 of the raw key, 8 bytes (docs/release-signing.md)."""
-    ids = []
-    for pem in sorted((ROOT / "keys").glob("release-manifest-ed25519*.pub.pem")):
-        der = base64.b64decode("".join(l for l in pem.read_text().splitlines() if "-----" not in l))
-        ids.append(hashlib.sha256(der[-32:]).hexdigest()[:16])
-    return ids
-
-
 class Hub:
     """The simulated Linux daemon."""
 
-    def __init__(self, binary: Path, port: int):
+    proc = None
+
+    def __init__(self, binary: Path | None, port: int, token: str | None = None):
         self.port = port
-        self.token = secrets.token_hex(16)
+        self.token = token or secrets.token_hex(16)
+        self.url = f"http://127.0.0.1:{port}/"
+        if not binary:
+            return  # it runs already
         self.data = WORK / "data"
         shutil.rmtree(self.data, ignore_errors=True)
         self.data.mkdir(parents=True)
@@ -149,8 +157,7 @@ class Hub:
             str(config),
             "--radio",
             "sim",
-            "--sim-z2m-devices",
-            "--sim-ts011f",
+            "--sim-demo",
             "--data-dir",
             str(self.data),
             "--listen",
@@ -160,13 +167,14 @@ class Hub:
             "--token",
             self.token,
             "--name",
-            "zigbee-rs-hub demo",
+            "zigbee-rs hub",
             "--ha-discovery",
+            "false",
+            "--matter",
             "false",
         ]
         self.log = open(WORK / "hub.log", "w")
         self.proc = subprocess.Popen(args, stdout=self.log, stderr=subprocess.STDOUT, env=env)
-        self.url = f"http://127.0.0.1:{port}/"
         for _ in range(100):
             if self.proc.poll() is not None:
                 sys.exit(f"the hub exited ({self.proc.returncode}); see {WORK / 'hub.log'}")
@@ -178,6 +186,8 @@ class Hub:
         sys.exit("the hub does not listen")
 
     def stop(self):
+        if not self.proc:
+            return
         self.proc.terminate()
         try:
             self.proc.wait(10)
@@ -194,18 +204,21 @@ def rpc(page, hub: Hub, *reqs):
     return [r["result"] for r in res]
 
 
-def prepare(page, hub: Hub) -> dict:
+def prepare(page, hub: Hub, settle: int) -> dict:
     """The fake network, the names, some traffic; the values to keep out of the pictures."""
     page.goto(hub.url + "favicon.ico")
+    (system,) = rpc(page, hub, ("hub/system", {}))
+    if not str(system["ncp"]["fw"]).startswith("sim-ncp"):
+        sys.exit("not a hub on the simulated radio: nothing changed")
     (backup,) = rpc(page, hub, ("network/backup", {}))
-    random_net = {backup["pan_id"], backup["extended_pan_id"], backup["network_key"]["key"]}
+    random_net = {backup["pan_id"], backup["extended_pan_id"], backup["network_key"]["key"]} - {PAN, EXT_PAN, NWK_KEY}
     backup.update(pan_id=PAN, extended_pan_id=EXT_PAN)
     backup["network_key"]["key"] = NWK_KEY
     rpc(page, hub, ("network/restore", {"backup": backup, "force": True, "skip_backup": True}))
     # The catalog (downloaded by the hub) names the devices; without it they stay generic.
     for _ in range(120):
         (devs,) = rpc(page, hub, ("devices/list", {}))
-        if len(devs) >= 5 and all(d.get("definition_model") for d in devs):
+        if len(devs) >= len(NAMES) and all(d.get("definition_model") for d in devs):
             break
         time.sleep(1)
     else:
@@ -214,95 +227,72 @@ def prepare(page, hub: Hub) -> dict:
     rpc(
         page,
         hub,
-        ("entities/command", {"uid": f"zb:{LIGHT}:1:light", "command": "turn_on", "params": {"brightness": 200}}),
+        *[("entities/command", {"uid": f"zb:{i}:1:light", "command": "turn_on"}) for i in (BULB, LAMP)],
         ("entities/command", {"uid": f"zb:{PLUG}:1:switch", "command": "turn_on"}),
-        ("entities/command", {"uid": f"zb:{TS011F}:1:switch", "command": "turn_on"}),
+        ("entities/command", {"uid": f"zb:{OUTLET}:1:switch", "command": "turn_off"}),
     )
-    time.sleep(2)
+    # Three reports or button presses of every device, read with its definition.
+    time.sleep(settle)
     return {"random": random_net}
 
 
 def topology(now: float) -> dict:
-    """A demo map: three routers around the coordinator, two end devices behind them."""
-    nwk = {LIGHT: 0x1002, SENSOR: 0x1001, PLUG: 0x1003, REMOTE: 0x1004, TS011F: 0x1005}
-    kind = {LIGHT: "router", PLUG: "router", TS011F: "router", SENSOR: "end_device", REMOTE: "end_device"}
+    """A demo map: two routers at the coordinator, two more behind them, the end devices around."""
     nodes = [{"nwk": COORD, "ieee": "020100000000515a", "type": "coordinator", "scanned": True, "origin": "active"}]
-    for i, n in nwk.items():
+    for i, n in NWK.items():
         nodes.append(
             {
                 "nwk": n,
                 "ieee": i,
-                "type": kind[i],
+                "type": "router" if i in ROUTERS else "end_device",
                 "device": "zb:" + i,
                 "name": NAMES[i],
-                "scanned": kind[i] == "router",
+                "scanned": i in ROUTERS,
                 "origin": "active",
             }
         )
+    links = []
 
-    def link(a, b, lqi, rel):
-        return {"source": a, "target": b, "lqi": lqi, "relationship": rel, "depth": None, "origin": "active"}
+    def link(a, b, *lqi):
+        """How `a` hears `b`, then how `b` hears `a` (not for an end device: it is not asked)."""
+        rel = "sibling" if len(lqi) == 2 else "child"
+        for (x, y), q in zip(((a, b), (b, a)), lqi):
+            links.append({"source": x, "target": y, "lqi": q, "relationship": rel, "depth": None, "origin": "active"})
 
-    links = [
-        link(COORD, 0x1002, 228, "child"),
-        link(0x1002, COORD, 224, "parent"),
-        link(COORD, 0x1003, 190, "child"),
-        link(0x1003, COORD, 186, "parent"),
-        link(COORD, 0x1005, 132, "sibling"),
-        link(0x1005, COORD, 118, "sibling"),
-        link(0x1002, 0x1003, 168, "sibling"),
-        link(0x1003, 0x1002, 171, "sibling"),
-        link(0x1002, 0x1005, 96, "sibling"),
-        link(0x1005, 0x1002, 104, "sibling"),
-        link(0x1002, 0x1001, 205, "child"),
-        link(0x1003, 0x1004, 162, "child"),
-    ]
+    link(COORD, NWK[LAMP], 196, 196)
+    link(COORD, NWK[BULB], 236, 236)
+    for a, b, *lqi in (
+        (BULB, LAMP, 158, 163),
+        (BULB, OUTLET, 212, 205),
+        (BULB, REMOTE, 222),
+        (BULB, BLIND, 122),
+        (BULB, MOTION, 184),
+        (LAMP, PLUG, 104, 98),
+        (LAMP, BUTTON, 143),
+        (LAMP, CLIMATE, 207),
+        (LAMP, DOOR, 62),
+    ):
+        link(NWK[a], NWK[b], *lqi)
     return {"time": now - 40, "duration_ms": 6400, "nodes": nodes, "links": links, "routes": [], "notes": []}
 
 
-def firmware_status() -> dict:
-    keys = release_key_ids()
+def next_patch(version: str) -> str:
+    head, _, patch = version.rpartition(".")
+    return f"{head}.{int(patch) + 1}"
+
+
+def firmware_status(version: str) -> dict:
     return {
-        "method": "safeboot",
-        "running": "app",
-        "version": sdk_version("firmware/hub/sdkconfig.defaults"),
-        "trial": "confirmed",
-        "board": "thread-br-s3-hub-8mb",
-        "safeboot": sdk_version("firmware/safeboot/sdkconfig.defaults"),
-        "trust": {
-            "release_keys": keys,
-            "updater_keys": keys,
-            "updater_marker": True,
-            "updater": "keyed",
-            "reflash": False,
-        },
-        "last_good_board": "thread-br-s3-hub-8mb",
-        "last_good": sdk_version("firmware/hub/sdkconfig.defaults").rsplit("-", 1)[-1],
-        "last_update": None,
+        "version": version,
+        "allowed": True,
+        "online": True,
+        "latest": {"tag": "hub-v" + next_patch(version), "newer": True, "signature": "verified"},
+        "job": None,
     }
 
 
-def releases(version: str) -> dict:
-    app = {"role": "app", "name": "tbr-hub-8mb.bin", "size": 1}
-    board = {"id": "thread-br-s3-hub-8mb", "files": [app]}
-    rel = {"tag": "hub-v" + version, "version": version, "prerelease": False, "boards": [board]}
-    return {"products": [{"product": "zigbee-rs-hub", "releases": [rel]}]}
-
-
-def demo_states(v) -> int:
-    """`DEMO_STATES` over every entity state in a message from the hub (results and events): how many it set."""
-    if isinstance(v, list):
-        return sum(demo_states(x) for x in v)
-    if not isinstance(v, dict):
-        return 0
-    hit = int(v.get("uid") in DEMO_STATES and "state" in v)
-    if hit:
-        v["state"] = DEMO_STATES[v["uid"]]
-    return hit + sum(demo_states(x) for x in v.values())
-
-
 def mock_ws(context, mocks: dict, maintenance_add=()):
-    """Answers the requests in `mocks` (type -> result) in the page, shows `DEMO_STATES`; passes the rest to the hub."""
+    """Answers the requests in `mocks` (type -> result) in the page; passes the rest to the hub."""
 
     def handler(ws):
         server = ws.connect_to_server()
@@ -324,8 +314,6 @@ def mock_ws(context, mocks: dict, maintenance_add=()):
             if maintenance_add and j.get("id") in info_ids and isinstance(j.get("result"), dict):
                 j["result"]["maintenance"] = list(j["result"].get("maintenance", [])) + list(maintenance_add)
                 changed = True
-            if TS011F in m and demo_states(j):
-                changed = True
             ws.send(json.dumps(j) if changed else m)
 
         ws.on_message(from_page)
@@ -337,7 +325,7 @@ def mock_ws(context, mocks: dict, maintenance_add=()):
 def leak_check(name: str, text: str, hub: Hub, extra: set[str]):
     """Refuses a page that shows anything of this machine or the run."""
     banned = {socket.gethostname(), socket.gethostname().split(".")[0], getpass.getuser(), str(Path.home()), hub.token}
-    banned |= {x for x in extra if x}
+    banned |= {"/home/", "/Users/"} | {x for x in extra if x}
     try:
         banned.add(socket.gethostbyname(socket.gethostname()))
     except OSError:
@@ -381,11 +369,24 @@ def shrink(path: Path):
         log(f"warning: {path.name} is over {MAX_BYTES // 1024} KiB")
 
 
-def bottom(page, selector: str) -> int:
-    return int(
-        page.eval_on_selector_all(
-            selector, "els => Math.max(...els.map(e => e.getBoundingClientRect().bottom + scrollY))"
-        )
+# One card alone, without the menu and the header.
+CARD_CSS = """#tabs,header{display:none!important} body.in{padding:0} main{max-width:none;padding:0}
+.card{zoom:ZOOM;border:0!important;border-radius:0!important;padding:1em 1.2em!important}"""
+# The map: the drawing is cut to its nodes, the explanation and the table are left out.
+MAP_CSS = CARD_CSS.replace("ZOOM", "1") + "[data-tab=map] p,#mpd,#mpl{display:none!important}"
+MAP_FIT = """() => {
+  const s = document.querySelector("#mp svg"), b = s.getBBox(), m = 12;
+  s.setAttribute("viewBox", [b.x - m, b.y - m, b.width + 2 * m, b.height + 2 * m].join(" "));
+  s.style.height = "610px";
+}"""
+
+
+def pictures_loaded(page):
+    """Every device picture is there, none is the placeholder icon."""
+    page.wait_for_function(
+        """() => [...document.querySelectorAll("img.pic")].filter(i => i.offsetParent).every(i => {
+             i.loading = "eager"; return i.dataset.u && i.complete && i.naturalWidth })""",
+        timeout=60000,
     )
 
 
@@ -397,16 +398,17 @@ def capture(args, hub: Hub, out: Path):
         browser = p.chromium.launch(headless=True)
         opts = {
             "viewport": VIEW,
+            "device_scale_factor": SCALE,
             "color_scheme": "light",
             "locale": "en-US",
             "timezone_id": "UTC",
             "reduced_motion": "reduce",
         }
         boot = browser.new_context(**opts)
-        state = prepare(boot.new_page(), hub)
+        state = prepare(boot.new_page(), hub, args.settle)
         boot.close()
         version = sdk_version("firmware/hub/sdkconfig.defaults").rsplit("-", 1)[-1]
-        login = f"localStorage.setItem('zrhToken', {json.dumps(hub.token)}); localStorage.setItem('zrhPics', '0');"
+        login = f"localStorage.setItem('zrhToken', {json.dumps(hub.token)});"
 
         def session(mocks=None, add=()):
             ctx = browser.new_context(**opts)
@@ -418,14 +420,26 @@ def capture(args, hub: Hub, out: Path):
             page.wait_for_load_state("networkidle")
             return ctx, page
 
-        def save(page, name, height=None):
+        def save(page, name, last, top=None, pad=0):
+            """The window scrolled to `top`; down to the last `last` that fits it."""
+            # A tall window rather than a full-page shot: the sidebar and the header stay as on screen.
+            page.set_viewport_size({"width": VIEW["width"], "height": 2400})
+            pictures_loaded(page)
             leak_check(name, page.inner_text("body"), hub, state["random"])
-            path = out / f"{name}.png"
-            # A taller window rather than a full-page shot: the sidebar and the header stay as on screen.
-            page.set_viewport_size({"width": VIEW["width"], "height": height or VIEW["height"]})
-            page.evaluate("scrollTo(0, 0)")
+            if top:
+                # Room below, so that the page scrolls that far.
+                page.add_style_tag(content="body{padding-bottom:2400px}")
+            page.evaluate(
+                "s => scrollTo(0, s ? document.querySelector(s).getBoundingClientRect().top + scrollY - 60 : 0)", top
+            )
             page.wait_for_timeout(500)
-            page.screenshot(path=str(path))
+            height = page.evaluate(
+                """([s, h, pad]) => Math.ceil(Math.max(...[...document.querySelectorAll(s)]
+                     .map(e => e.getBoundingClientRect().bottom + pad).filter(b => b <= h)))""",
+                [last, VIEW["height"], pad],
+            )
+            path = out / f"{name}.png"
+            page.screenshot(path=str(path), clip={"x": 0, "y": 0, "width": VIEW["width"], "height": height})
             page.set_viewport_size(VIEW)
             shrink(path)
 
@@ -437,10 +451,10 @@ def capture(args, hub: Hub, out: Path):
         ctx, page = session()
         if "devices" in only:
             go(page, "#/devices")
-            save(page, "devices")
+            save(page, "devices", "#devs > .dev", top="section:has(> .row #nd)", pad=14)
         if "device" in only:
-            go(page, f"#/device/zb:{LIGHT}")
-            save(page, "device", max(VIEW["height"] // 2, bottom(page, "main .tab:not(.hide) > *") + 16))
+            go(page, f"#/device/zb:{PLUG}")
+            save(page, "device", "main .tab:not(.hide) .ents li")
         if "health" in only:
             go(page, "#/health")
             for label in ("Refresh", "Scan channels"):
@@ -448,66 +462,94 @@ def capture(args, hub: Hub, out: Path):
                 if b.count():
                     b.first.click()
             page.wait_for_timeout(15000)
-            save(page, "health", bottom(page, "main .tab:not(.hide) > *") + 16)
+            save(page, "health", "main .tab:not(.hide) tr")
         ctx.close()
 
         if "map" in only:
             ctx, page = session({"network/topology": topology(time.time())})
             go(page, "#/map", 3000)
-            save(page, "map", bottom(page, "main .tab:not(.hide) > *") + 16)
+            page.add_style_tag(content=MAP_CSS)
+            page.evaluate(MAP_FIT)
+            save(page, "map", "#mp svg")
             ctx.close()
 
         if "firmware" in only:
-            ctx, page = session({"firmware/status": firmware_status()}, ("firmware",))
-            ctx.route(re.compile(r".*/releases\.json.*"), lambda r: r.fulfill(json=releases(version)))
+            ctx, page = session({"firmware/status": firmware_status(version)}, ("firmware",))
             go(page, "#/settings")
-            page.add_style_tag(content="[data-tab=settings] > section.card:not(:has(#gfw)){display:none!important}")
-            page.click("#gfc")
-            page.wait_for_selector("#gfo:not(:empty)")
+            page.add_style_tag(
+                content=CARD_CSS.replace("ZOOM", "1.6")
+                + "[data-tab=settings] > section.card:not(:has(#gfw)){display:none!important}"
+            )
+            page.wait_for_selector("#gfi:not(.hide)")
             page.wait_for_timeout(500)
-            save(page, "firmware", max(VIEW["height"] // 2, bottom(page, "#gfw") + 120))
+            save(page, "firmware", "section.card:has(#gfw)")
             ctx.close()
 
         if "setup" in only:
-            setup_capture(browser, hub, out, version)
+            setup_capture(browser, hub, out)
         browser.close()
 
 
-def setup_capture(browser, hub: Hub, out: Path, version: str):
+# The upper part of two phones; the page is cut below its Wi-Fi card.
+PHONES = """<!doctype html><style>
+body{margin:0;height:HEIGHTpx;overflow:hidden;display:flex;justify-content:center;gap:60px;
+ background:linear-gradient(160deg,#d5e0f2,#f4f5f7)}
+div{margin-top:44px;border:10px solid #1d2228;border-bottom:0;border-radius:44px 44px 0 0;overflow:hidden;
+ box-shadow:0 14px 34px #1d222840}
+img{display:block;width:400px}</style>
+<div><img src="data:image/png;base64,FIRST"></div><div><img src="data:image/png;base64,SECOND"></div>"""
+
+
+def setup_capture(browser, hub: Hub, out: Path):
     html = (ROOT / "crates/hub-web/web/setup.html").read_text()
-    state = {
-        "wifi": {"state": "setup", "setup_ap": {"ssid": "zrh-thread-br-5566", "ip": "192.0.2.1"}},
+    ap = {"ssid": "zrh-thread-br-5566", "ip": "192.0.2.1"}
+    before = {
+        "wifi": {"state": "setup", "setup_ap": ap},
         "version": sdk_version("firmware/hub/sdkconfig.defaults"),
-        "board": "Espressif Thread BR / Zigbee Gateway",
-        "press": "the S3's BOOT button",
+        "board": "Hub",
+        "press": "the hub's button",
         "ethernet": False,
-        "networks": [["demo", -48, False], ["demo-iot", -61, False], ["demo-guest", -74, True]],
+        "networks": [["My Wi-Fi", -48, False], ["My guests", -61, False], ["Neighbour", -74, False]],
         "proof": "none",
     }
-    ctx = browser.new_context(
-        viewport={"width": 420, "height": 860}, device_scale_factor=2, color_scheme="light", locale="en-US"
-    )
+    joined = {"state": "up", "ssid": "My Wi-Fi", "ip": "192.0.2.40", "setup_ap": ap}
+    after = {**before, "wifi": joined, "closes_s": 118}
 
-    def route(r):
-        if "/setup/state" in r.request.url:
-            r.fulfill(json=state)
-        elif r.request.url.rstrip("/").endswith("192.0.2.1"):
-            r.fulfill(body=html, content_type="text/html")
-        else:
-            r.fulfill(status=404, body="")
+    def phone(state: dict) -> str:
+        ctx = browser.new_context(
+            viewport={"width": 390, "height": 600}, device_scale_factor=SCALE, color_scheme="light", locale="en-US"
+        )
 
-    ctx.route("**/*", route)
+        def route(r):
+            if "/setup/state" in r.request.url:
+                r.fulfill(json=state)
+            elif r.request.url.rstrip("/").endswith("192.0.2.1"):
+                r.fulfill(body=html, content_type="text/html")
+            else:
+                r.fulfill(status=404, body="")
+
+        ctx.route("**/*", route)
+        page = ctx.new_page()
+        page.goto("http://192.0.2.1/")
+        page.wait_for_selector("#l option:nth-child(2)", state="attached")
+        if state is before:
+            page.select_option("#l", "My Wi-Fi")
+            page.fill("#p", "password")
+        page.wait_for_timeout(500)
+        leak_check("setup", page.inner_text("body"), hub, set())
+        cut = {"x": 0, "y": 0, "width": 390, "height": 495}
+        png = base64.b64encode(page.screenshot(clip=cut)).decode()
+        ctx.close()
+        return png
+
+    height = 44 + 10 + 495 * 400 // 390
+    ctx = browser.new_context(viewport={**VIEW, "height": height}, device_scale_factor=SCALE)
     page = ctx.new_page()
-    page.goto("http://192.0.2.1/")
-    page.wait_for_selector("#l option:nth-child(2)", state="attached")
-    page.select_option("#l", "demo")
-    page.wait_for_timeout(500)
-    leak_check("setup", page.inner_text("body"), hub, set())
+    phones = PHONES.replace("HEIGHT", str(height)).replace("FIRST", phone(before)).replace("SECOND", phone(after))
+    page.set_content(phones)
+    page.wait_for_timeout(300)
     path = out / "setup.png"
-    height = page.evaluate(
-        "Math.ceil(Math.max(...[...document.body.children].filter(e => !e.hidden && e.tagName != 'SCRIPT').map(e => e.getBoundingClientRect().bottom))) + 24"
-    )
-    page.screenshot(path=str(path), clip={"x": 0, "y": 0, "width": 420, "height": height})
+    page.screenshot(path=str(path))
     shrink(path)
     ctx.close()
 
@@ -517,12 +559,17 @@ def main():
     ap.add_argument("--cargo", default=os.environ.get("CARGO", "cargo"), help='the cargo command, e.g. "cargo +stable"')
     ap.add_argument("--bin", type=Path, help="a built zigbee-rs-hub (skips cargo build)")
     ap.add_argument("--port", type=int, default=18080)
+    ap.add_argument("--hub-port", type=int, help="a simulated hub that runs already, on this port of 127.0.0.1")
+    ap.add_argument("--hub-token", help="its API token")
+    ap.add_argument("--settle", type=int, default=280, help="seconds for three reports of every device (default 280)")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--only", help=f"comma-separated: {','.join(SHOTS)}")
     args = ap.parse_args()
     args.out = args.out.resolve()
     WORK.mkdir(parents=True, exist_ok=True)
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.hub_port:
+        return capture(args, Hub(None, args.hub_port, args.hub_token), args.out)
     binary = args.bin
     if not binary:
         subprocess.run([*shlex.split(args.cargo), "build", "-p", "zigbee-rs-hub"], cwd=ROOT, check=True)

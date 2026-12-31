@@ -607,7 +607,7 @@ pub fn start(cfg: &Config, data: &DataDir, store: Store, rng: Rng) -> Result<Sta
 /// Z-Stack NCP (a network running).
 #[cfg(feature = "sim")]
 fn start_sim(cfg: &Config, store: Store, rng: Rng) -> Result<Started, String> {
-    use hub_host::{simdev, simdev_z2m, simota};
+    use hub_host::{simdev, simdev_demo, simdev_z2m, simota};
     #[cfg(feature = "zigate")]
     if cfg.backend == config::Backend::Zigate {
         use hub_zigate::sim::{Sim, SimConfig};
@@ -707,7 +707,9 @@ fn start_sim(cfg: &Config, store: Store, rng: Rng) -> Result<Started, String> {
     hc.driver.lines = vec![Line::BR_DEFAULT];
     let (rx, tx) = host.split();
     let hub = Hub::start(hc, rx, tx, None, store, rng);
-    if cfg.sim.z2m_devices || cfg.sim.ts011f {
+    if cfg.sim.demo {
+        simdev_demo::start(&hub, &sim)?;
+    } else if cfg.sim.z2m_devices || cfg.sim.ts011f {
         simdev_z2m::start(&hub, &sim, cfg.sim.ts011f)?;
     } else if cfg.sim.devices {
         simdev::start(&hub, &sim)?;

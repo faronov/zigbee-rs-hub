@@ -88,7 +88,7 @@
   },
   {
    "id": "hmg01-plus-znp",
-   "title": "HamGeek HMG-01 Plus (4 MB ESP32, CC2652P7): zigbee-rs hub lite edition on Koenkk's Z-Stack 3.x.0 (untested on hardware)",
+   "title": "HamGeek HMG-01 Plus (4 MB ESP32, CC2652P7): zigbee-rs hub lite edition on Koenkk's Z-Stack 3.x.0 (experimental)",
    "product": "zigbee-rs-hub",
    "firmware": "zrh-lite-znp",
    "edition": "lite",

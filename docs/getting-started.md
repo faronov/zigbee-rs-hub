@@ -32,12 +32,11 @@ What the status means:
 - 🟡 **Reported**: at least one unit has run the hub. There is no full test.
 - ⚪ **Untested**: the firmware is built, but we have no report of it
   running yet. You may be the first.
-- 🔵 **Simulated**: tested automatically against a simulated radio.
 - 🧪 **Experimental**: work in progress.
 
 "Tested" on the Thread Border Router board means the 4 MB version. The
-Dongle Max was tested with the zigbee-rs radio firmware. Details for
-every board: [Supported hardware](hardware.md) and
+Dongle Max was tested with the zigbee-rs radio firmware and with SONOFF's
+EmberZNet. Details for every board: [Supported hardware](hardware.md) and
 [Compatibility and recovery](compatibility.md).
 
 The two SONOFF Zigbee Bridge Pro models are different hardware. Check the
@@ -63,8 +62,10 @@ enough memory for the hub can still serve as a
 3. **Connect it to your network.** Gateways with Ethernet: plug in the
    cable. For some boards, the web flasher shows **Connect to Wi-Fi** right
    after the install. Otherwise, the hub opens its own Wi-Fi
-   network, `zrh-<board>-XXXX`. Join it from your phone and choose your
-   Wi-Fi on the page that opens. Then hold the hub's button for 3–10
+   network, `zrh-<board>-XXXX` (the Thread Border Router board only after
+   **Set up Wi-Fi** in the flasher's
+   [console](https://faronov.github.io/zigbee-rs/flasher/console/)). Join it
+   from your phone and choose your Wi-Fi on the page that opens. Then hold the hub's button for 3–10
    seconds to confirm. ([Details](setup.md))
 4. **Open the web interface** at `http://zrh-<board>-xxxx.local/` or at the
    hub's IP address. It asks for the API token, the hub's password for
@@ -74,8 +75,10 @@ enough memory for the hub can still serve as a
    integration with [HACS](https://hacs.xyz/): add
    `https://github.com/faronov/ha-zigbee-rs-hub` as a custom repository of
    type *Integration* and download *zigbee-rs hub*. Restart Home Assistant.
-   Then go to **Settings › Devices & services › Add integration ›
-   zigbee-rs hub** and enter the hub's address, port `80` and the API token.
+   Then go to **Settings › Devices & services**. If your hub was found, press
+   **Add** and hold its button for 3–10 seconds. If not, choose **Add
+   integration › zigbee-rs hub** and enter the hub's address, port `80` and
+   the API token.
    ([Details](home-assistant.md))
 6. **Pair your devices.** Click **Permit join** in the web interface, or
    briefly press the hub's button. This lets new devices join for a few
@@ -87,15 +90,14 @@ without pairing your devices again: see
 
 ## Updates
 
-Every gateway in the table updates online, except the SONOFF Dongle Max
-and the ESP32-S31. Open **Settings › Firmware** in the web interface, or
+Every gateway in the table updates online, except the ESP32-S31. Open **Settings › Firmware** in the web interface, or
 install the update that Home Assistant shows. The hub's updater checks
 the release's signature before it installs it. The new version must start
 and work for a minute; otherwise the updater puts the last good version
-back. Your network, devices and settings are kept. On the Dongle Max you
-upload the file yourself, and there is no automatic way back. The
-ESP32-S31 is built and flashed from source. On Linux, update the program
-or the container. **Settings** also updates the hub's Zigbee radio, and
+back (the SONOFF Dongle Max has no automatic way back). Your network,
+devices and settings are kept. The ESP32-S31 is built and flashed from
+source. On Linux, update the program or the container; the program can also
+update itself (`self_update = true`). **Settings** also updates the hub's Zigbee radio, and
 the hub can update your Zigbee devices over the air (Zigbee OTA). Details:
 [Updating](updating.md).
 
@@ -129,7 +131,7 @@ The issue forms ask for what helps, and say what to leave out:
   board, the hub and radio firmware versions, how you installed it and
   what works. Your reports move boards from ⚪ to 🟡.
 
-The web UI's buttons (not in the 4 MB images) replace IP and MAC
+The web UI's buttons (not in the 4 MB images and the AVATTO GW90-TI's) replace IP and MAC
 addresses, IEEE and NWK addresses, PAN IDs, the channel, keys, tokens,
 Wi-Fi and host names with placeholders and show you the text before
 anything is sent. Remove them from logs and other files you attach

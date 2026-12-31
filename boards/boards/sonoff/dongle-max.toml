@@ -6,7 +6,7 @@ id = "dongle-m"
 name = "SONOFF Dongle Max (Dongle-M)"
 vendor = "sonoff"
 model = "Dongle Max (Dongle-M)"
-status = "bring-up"
+status = "field-tested"
 sources = [
   "SONOFF guide 'Running ESPHome firmware on Dongle-M' (dongle.sonoff.tech): MG24 UART/reset/bootloader, RGB LED, button, Ethernet MDC/MDIO/REF_CLK",
   "SONOFF's ESPHome configuration: IP101 at PHY address 1, CLK_EXT_IN on GPIO0, PHY power GPIO5, MG24 UART 115 200, bootloader = GPIO12 high across a 100 ms GPIO15 reset",

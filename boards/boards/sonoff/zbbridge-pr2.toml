@@ -8,7 +8,7 @@ name = "SONOFF Zigbee Bridge Pro Gen2 (ZBBridge-PR2)"
 rust_const = "ZBBRIDGE_PR2"
 vendor = "sonoff"
 model = "ZBBridge-PR2"
-status = "field-tested"
+status = "hil-qualified"
 sources = [
   "GPIO matrix and IO_MUX registers of a unit running the stock firmware, read through the S3's USB-Serial-JTAG (hub_core::board::pr2)",
   "LED colours and levels: the hub's `led test` at the unit; RTC, buzzer, test pads: the FCC filing's internal photos",
