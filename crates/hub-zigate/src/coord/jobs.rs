@@ -181,6 +181,26 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     fn form(&mut self, p: FormParams) -> Result<NetworkParams, CoordError> {
+        if self.late_form.is_some() {
+            // A retry must not issue a second START_NETWORK on an unknown
+            // outcome. Only a verified empty radio permits another attempt.
+            let ns = self.net_state().map_err(|e| {
+                self.link_error(&e);
+                err(e)
+            })?;
+            self.reconcile_network(&ns);
+            if ns.status != hub_status::OK
+                || ns.mode != mode::ALL
+                || ns.ieee != self.ieee
+                || ns.node_state != node_state::NO_NETWORK
+                || self.reconnect_unverified()
+            {
+                return Err(invalid_state(
+                    "check the previous formation before retrying",
+                ));
+            }
+            self.late_form = None;
+        }
         if self.net != NetState::None {
             return Err(invalid_state(
                 "the radio has a network: reset it first (network/reset)",
@@ -212,6 +232,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                 break;
             }
             if self.lost || self.now() >= deadline {
+                if !self.lost {
+                    self.late_form = Some((p.channel_mask, p.ext_pan_id));
+                    self.down_poll_at = self.now();
+                }
                 return Err(CoordError::described(
                     CoordError::Timeout,
                     "the network did not come up",

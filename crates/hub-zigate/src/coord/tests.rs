@@ -74,12 +74,16 @@ struct Rig {
 
 impl Rig {
     fn start(cfg: SimConfig) -> Self {
+        Self::with(cfg, opts())
+    }
+
+    fn with(cfg: SimConfig, options: ZigateOptions) -> Self {
         let (sim, transport, clock) = Sim::new(cfg);
         let q = Arc::new(EventQueue::new(EVENT_SLOTS, Box::new(|| {})));
         let link = Arc::new(Mutex::new(LinkReport::default()));
         let o = ZigateOptions {
             link: Some(link.clone()),
-            ..opts()
+            ..options
         };
         let backend = BackendConfig {
             endpoints: vec![hub_endpoint()],
@@ -705,6 +709,57 @@ fn a_failed_network_state_poll_is_asked_again_not_the_formation() {
 }
 
 #[test]
+fn a_late_formation_is_matched_before_another_start_is_allowed() {
+    let mut rig = Rig::with(
+        SimConfig {
+            network: None,
+            devices: Vec::new(),
+            formed_report_lost: true,
+            ..SimConfig::default()
+        },
+        ZigateOptions {
+            formation_timeout: Duration::from_millis(100),
+            ..opts()
+        },
+    );
+    rig.up();
+    let p = FormParams {
+        channel_mask: 1 << 16,
+        ext_pan_id: Some([3; 8]),
+        ..Default::default()
+    };
+    rig.sim.ncp(|n| n.busy_commands(ty::HUB_NET_STATE, 100));
+    let err = rig.admin.form(p).unwrap_err();
+    assert_eq!(*err.meaning(), CoordError::Timeout);
+    rig.sim.ncp(|n| {
+        n.busy_commands(ty::HUB_NET_STATE, 0);
+        n.tamper_net_state(Some(|ns| ns.ext_pan_id ^= 1));
+    });
+    assert!(rig.admin.form(FormParams::default()).is_err());
+    assert_eq!(rig.coord().status().network_state, NetState::None);
+    rig.sim
+        .ncp(|n| n.tamper_net_state(Some(|ns| ns.channel = 17)));
+    assert!(rig.admin.form(FormParams::default()).is_err());
+    assert_eq!(rig.coord().status().network_state, NetState::None);
+    rig.sim.ncp(|n| n.tamper_net_state(None));
+    rig.until("late formation", |l| {
+        l.contains(&CoordEvent::NetworkState(NetChange::Up))
+    });
+    let st = rig.coord().status();
+    assert_eq!(st.network.unwrap().ext_pan_id, [3; 8]);
+    assert!(matches!(st.ownership, NetworkOwnership::Observed(_)));
+    assert_eq!(
+        rig.sim.ncp(|n| n
+            .commands()
+            .iter()
+            .filter(|c| **c == ty::START_NETWORK)
+            .count()),
+        1
+    );
+    rig.finish();
+}
+
+#[test]
 fn a_network_is_formed_and_erased() {
     let mut rig = Rig::start(SimConfig {
         network: None,
@@ -1064,15 +1119,57 @@ fn a_stuck_table_cursor_fails_a_keyed_backup() {
 
 /// A link whose connections the test counts.
 #[derive(Debug, Default)]
-struct Link(std::sync::atomic::AtomicU32);
+struct Link(std::sync::atomic::AtomicU32, std::sync::atomic::AtomicBool);
 
 impl hub_coord::watchdog::RemoteLink for Link {
     fn down(&self) -> Option<&'static str> {
-        None
+        self.1
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then_some("offline")
     }
     fn connections(&self) -> u32 {
         self.0.load(std::sync::atomic::Ordering::SeqCst)
     }
+}
+
+#[test]
+fn an_unverified_reconnect_expires_requests_then_ends_held_jobs() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let link = Arc::new(Link::default());
+    let mut rig = Rig::with(
+        SimConfig::default(),
+        ZigateOptions {
+            remote: Some(link.clone()),
+            reconnect_check_limit: Duration::from_secs(2),
+            confirm_timeout: Duration::from_millis(500),
+            ..opts()
+        },
+    );
+    rig.up();
+    rig.sim.ncp(|n| n.hold_confirms(true));
+    let id = rig.submit(Request::Aps(aps(ApsDst::Nwk(DEVICE), true)));
+    let start = Instant::now();
+    while rig.sim.ncp(|n| n.sent().is_empty()) {
+        assert!(start.elapsed() < T);
+        thread::sleep(Duration::from_millis(5));
+    }
+    link.1.store(true, SeqCst);
+    link.0.store(1, SeqCst);
+    assert_eq!(rig.outcome(id), Terminal::Unknown(CoordError::Timeout));
+    assert_eq!(rig.coord().status().session, SessionState::Ready);
+    let queued = rig.submit(Request::Aps(aps(ApsDst::Nwk(DEVICE), true)));
+    let admin = rig.admin.clone();
+    let job = thread::spawn(move || admin.energy_scan(1 << 15, 1));
+    while !job.is_finished() {
+        assert!(start.elapsed() < T);
+        link.0.fetch_add(1, SeqCst);
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(job.join().unwrap().is_err());
+    assert!(matches!(rig.outcome(queued), Terminal::Refused(_)));
+    assert_eq!(rig.sim.ncp(|n| n.sent().len()), 1);
+    assert!(!rig.sim.ncp(|n| n.commands().contains(&ty::MGMT_NWK_UPDATE)));
+    rig.finish();
 }
 
 #[test]

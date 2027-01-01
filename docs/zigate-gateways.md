@@ -129,22 +129,33 @@ it).
 
 ## Stop the radio's services
 
-Only now. First note, **once**, which services were running and which
-start at boot (the note goes to `/root`, which survives a restart; the
-line does nothing when the note exists, so repeating it never replaces
-the first one):
+Before stopping anything, save the running and boot states in `/root`.
+Repeating this step keeps the first complete record.
 
 ```sh
-[ -e /root/zrh-services ] || for s in zigbee2mqtt zesp32 homeassistant; do [ -x /etc/init.d/$s ] || continue; r=no; ubus call service list "{\"name\":\"$s\"}" | grep -q '"running": true' && r=yes; e=no; /etc/init.d/$s enabled && e=yes; echo "$s $r $e"; done > /root/zrh-services
-cat /root/zrh-services
+if ! grep -qx '# complete' /root/zrh-services 2>/dev/null; then
+  ok=yes
+  : > /root/zrh-services.new || ok=no
+  for s in zigbee2mqtt zesp32 homeassistant; do
+    [ -x /etc/init.d/$s ] || continue
+    j=$(ubus call service list "{\"name\":\"$s\"}") || { ok=no; break; }
+    r=no; echo "$j" | grep -q '"running": true' && r=yes
+    e=no; /etc/init.d/$s enabled && e=yes
+    echo "$s $r $e" >> /root/zrh-services.new || { ok=no; break; }
+  done
+  [ "$ok" = yes ] && echo "# complete" >> /root/zrh-services.new &&
+    sync && mv /root/zrh-services.new /root/zrh-services && sync
+fi
+grep -qx '# complete' /root/zrh-services 2>/dev/null && cat /root/zrh-services || echo "NO RECORD: do not go on (run this block again)"
 ```
 
-Each line is a service, whether it was running, whether it was enabled.
+`NO RECORD`: stop here and repeat the block. Continue only if the last
+line is `# complete`.
 Stop the Zigbee services and keep them from starting at boot, then look
 for what still holds the port:
 
 ```sh
-for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s stop; /etc/init.d/$s disable; }; done
+grep -qx '# complete' /root/zrh-services && for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s stop; /etc/init.d/$s disable; }; done
 for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && p=${f#/proc/} && echo "PID ${p%%/*}: $(tr '\0' ' ' < /proc/${p%%/*}/cmdline)"; done
 ```
 
@@ -154,7 +165,7 @@ integration in Home Assistant and restart it, or stop it and keep it from
 starting:
 
 ```sh
-/etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable
+grep -qx '# complete' /root/zrh-services && { /etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable; }
 ```
 
 then run the check line again; it must print nothing. Anything else it
@@ -162,7 +173,7 @@ names: stop here. To give up before the flash, put every noted service
 back as it was, each state on its own (enabled or not, running or not):
 
 ```sh
-while read s r e; do if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
+grep -qx '# complete' /root/zrh-services && while read s r e; do [ "$s" = "#" ] && continue; if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
 ```
 
 ## Flash: Xiaomi DGNWG05LM
@@ -359,7 +370,7 @@ The services noted before the flash are put back as they were only by
 you, once the restore ended well:
 
 ```sh
-while read s r e; do if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
+grep -qx '# complete' /root/zrh-services && while read s r e; do [ "$s" = "#" ] && continue; if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
 ```
 
 This stage is only for gateways with a verified backup, so the backup is
