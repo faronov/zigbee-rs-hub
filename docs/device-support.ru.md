@@ -236,7 +236,10 @@ zhc измеряется тестом `zhc_parity` по векторам реп�
 проверяет допустимые пары «класс устройства — единица».
 
 ### 4.5 Обновления состояния и команды
-<!-- source: #45-state-updates-and-commands sha256:8957a1ee46ab -->
+<!-- source: #45-state-updates-and-commands sha256:4ece44a308fb -->
+
+Показание освещённости 0x0400/0x0000 также содержит `attributes.raw`.
+В интерфейсе можно выбрать исходное значение вместо люксов, не меняя `state`.
 
 `state` — нативное значение после преобразований или `null`;
 `last_reported` меняется при каждом отчёте, `last_changed` — при смене
@@ -333,7 +336,11 @@ Assistant, MQTT и Matter. Событие `device_removed` содержит
 только после успешного чтения или отчёта.
 
 ### 5.1 Правила серверных кластеров
-<!-- source: #51-server-cluster-rules sha256:93d380085b9e -->
+<!-- source: #51-server-cluster-rules sha256:ad3348aae299 -->
+
+У `Efekta_Air_Freshener` на первом endpoint переключатель **Spray**, а не
+пульт. После распыления приходит Off. Хаб также принимает отчёты On/Off и
+не повторяет распыление, если не получил ответа.
 
 Таблица охватывает Power Configuration, Device Temperature, Identify,
 On/Off (свет или `switch`, `power_on_behavior`), Level, Binary/Analog/

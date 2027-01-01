@@ -4,6 +4,19 @@
 use super::*;
 
 impl<T: ZigbeeTransport> Hub<T> {
+    fn send_once(&self, p: &Pending) -> bool {
+        runs_once(&p.purpose, &p.req)
+            || (p.req.cluster == cl::ON_OFF
+                && p.req.dst_ep == 1
+                && p.req.payload.first().is_some_and(|fc| fc & 7 == 1)
+                && p.req.payload.get(2) == Some(&1)
+                && self
+                    .devices
+                    .get(&p.device)
+                    .and_then(|d| d.ident().model_id())
+                    == Some(crate::generic::AIR_FRESHENER))
+    }
+
     /// The final outcome of an APS request. A delivery failure: one
     /// immediate retry (the NCP already retried at APS level; a sleepy
     /// device's request waits for its next frame), then the request fails
@@ -55,8 +68,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         if !self.zg_wanted(&p.device, &p.purpose) {
             return;
         }
-        let hopeless =
-            hopeless || matches!(t, Terminal::NotDelivered(_)) && runs_once(&p.purpose, &p.req);
+        let hopeless = hopeless || matches!(t, Terminal::NotDelivered(_)) && self.send_once(&p);
         let sleepy = self.devices.get(&p.device).is_some_and(Device::sleepy);
         if sleepy && !hopeless {
             self.park_or_fail(p, k.1, err, now);
@@ -126,7 +138,7 @@ impl<T: ZigbeeTransport> Hub<T> {
                 continue;
             }
             let timeout = ApiError::new("timeout", "no response from the device");
-            if runs_once(&p.purpose, &p.req) {
+            if self.send_once(&p) {
                 self.fail_purpose(&p.device, &p.purpose, timeout, now);
                 continue;
             }

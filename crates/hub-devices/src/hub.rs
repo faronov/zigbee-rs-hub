@@ -1568,7 +1568,7 @@ impl<T: ZigbeeTransport> Hub<T> {
     /// Helper for tests and the API: the state message of an entity.
     pub fn state_of(&self, uid: &str) -> Option<J> {
         self.entity(uid)
-            .map(|(d, e)| e.state_msg(&d.id, d.available))
+            .map(|(d, e)| d.entity_state(e))
             .or_else(|| self.zg_state_of(uid))
     }
 

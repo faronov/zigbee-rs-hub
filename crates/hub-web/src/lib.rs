@@ -104,28 +104,32 @@ pub const MODULE_BUDGETS: &[(&str, usize)] = &[
 /// streamed update in the gateway's, +1 297 B; from 72 KiB, where the
 /// largest variant, 73 548 B after the zigbee-rs radios' updates over their
 /// own link, went to 74 319 B with the join workarounds' card, +771 B;
-/// from 73 KiB, where 7 B were left, for the Green Power warnings).
+/// from 73 KiB, where 7 B were left, for the Green Power warnings; from
+/// 74 KiB, where 51 B were left, for the definition editor's line numbers,
+/// the pending commands and lux/raw: 75 725 B went to 76 476 B, +751 B).
 /// Variants without the problem reports (feature `report`: the lite
 /// edition, the 4 MB S3s, whose flash is tight) keep it; the others have
 /// [`REPORT_TOTAL_BUDGET`] ([`total_budget`]).
-pub const TOTAL_BUDGET: usize = 74 * 1024;
+pub const TOTAL_BUDGET: usize = 75 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
 /// room for its developer tools (raised from 64 and 68 KiB, lowered from
 /// 76 KiB, with [`TOTAL_BUDGET`]); without `report`, as that.
-pub const DEV_TOTAL_BUDGET: usize = 75 * 1024;
+pub const DEV_TOTAL_BUDGET: usize = 76 * 1024;
 
 /// [`TOTAL_BUDGET`] of the variants with the problem reports (feature
 /// `report`: the full images, 8 MB and up): the largest variant, 74 631 B,
 /// went to 77 466 B with their module `rep`, +2 835 B; 4 KiB more keeps
 /// about 1.4 KiB of headroom. Raised from 77 KiB, where 52 B were left, for
-/// a restore's link keys: 78 796 B went to 79 070 B, +274 B.
-pub const REPORT_TOTAL_BUDGET: usize = 78 * 1024;
+/// a restore's link keys: 78 796 B went to 79 070 B, +274 B; from 78 KiB,
+/// where 184 B were left, with [`TOTAL_BUDGET`]: 79 688 B to 80 453 B.
+pub const REPORT_TOTAL_BUDGET: usize = 79 * 1024;
 
 /// [`DEV_TOTAL_BUDGET`] with the problem reports: the largest devtools
-/// variant, 74 533 B, went to 77 381 B with their module.
-pub const REPORT_DEV_TOTAL_BUDGET: usize = 78 * 1024;
+/// variant, 74 533 B, went to 77 381 B with their module; from 78 KiB with
+/// [`TOTAL_BUDGET`]: 79 137 B to 79 916 B.
+pub const REPORT_DEV_TOTAL_BUDGET: usize = 79 * 1024;
 
 /// The budget of the page and all its modules of a variant: the developer
 /// edition's (`dev`) or not, with the problem reports (`report`) or not.
@@ -412,12 +416,12 @@ mod tests {
     }
 
     /// The problem reports' larger budget is only theirs: a variant
-    /// without `report` over 73 KiB (74 KiB devtools) fails, the same total
+    /// without `report` over 75 KiB (76 KiB devtools) fails, the same total
     /// with `report` fits.
     #[test]
     fn only_report_variants_have_the_larger_total_budget() {
         for f in Features::all() {
-            let over = if f.dev { 75 * 1024 } else { 74 * 1024 } + 1;
+            let over = if f.dev { 76 * 1024 } else { 75 * 1024 } + 1;
             let fails = std::panic::catch_unwind(|| assert_total(f, over)).is_err();
             assert_eq!(fails, !f.report, "{f:?}: {over} B");
             assert!(std::panic::catch_unwind(|| assert_total(f, over - 1)).is_ok(), "{f:?}");
@@ -1327,6 +1331,24 @@ for(const w of ["`zigbee-rs-hub-0.5.0`","**Rust panic:** `thread 'hub-app' panic
 for(const w of ["Registers","Backtrace","addr2line","Decode"])not(t,w);
 "#;
         assert!(node(&format!("{}\n{checks}", &src[a..b]), ""), "crash report checks failed");
+    }
+
+    #[test]
+    fn the_definition_editor_selects_the_reported_line() {
+        let src = include_str!("../web/ui/defs.html");
+        let editor = &src[src.find("const cvT=").unwrap()..src.find("async function zdefc").unwrap()];
+        let checks = r#"
+const nodes={},$=s=>nodes[s]??={focus(){},clientHeight:120,setSelectionRange(a,b){this.sel=this.value.slice(a,b)}};
+const getComputedStyle=()=>({lineHeight:"16px"});
+"#;
+        let run = r#"
+cvText("a\n".repeat(86)+"x-configure: bad");
+cvLine(87);cvT.onscroll();
+if(cvT.sel!="x-configure: bad"||cvN.textContent.split("\n")[86]!="87"||cvN.scrollTop!=cvT.scrollTop)throw Error("last line");
+cvT.value="first\nsecond\n";cvT.oninput();cvLine(1);
+if(cvT.sel!="first"||cvN.textContent!="1\n2\n3")throw Error("after edit");
+"#;
+        assert!(node(&format!("{checks}\n{editor}\n{run}"), ""));
     }
 
     /// The reporting panel's change conversion, raw ⇄ entity units (the

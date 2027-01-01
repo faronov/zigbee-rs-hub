@@ -12,6 +12,12 @@ pub(crate) struct Ticket {
     pub(super) deadline: Millis,
 }
 
+impl Ticket {
+    pub(super) fn clear_optimistic(&mut self) {
+        self.optimistic.clear();
+    }
+}
+
 /// Whether a command still waits for DP `dp` of device `id`.
 pub(crate) fn tuya_awaited(tickets: &crate::vecmap::VecMap<u64, Ticket>, id: &str, dp: u8) -> bool {
     tickets

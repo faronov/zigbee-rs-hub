@@ -143,7 +143,7 @@ fn known(d: &Device, e: &Entity) -> Known {
         uid: e.uid(&d.id),
         orphaned: e.orphaned,
         record: hash(&e.record(&d.id).to_string()),
-        state: hash(&e.state_msg(&d.id, d.available).to_string()),
+        state: hash(&d.entity_state(e).to_string()),
     }
 }
 
@@ -339,7 +339,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             Some(g) => self.zg_main_state(g).filter(|s| s["uid"] == *uid)?,
             None => {
                 let (d, e) = self.entity(uid)?;
-                e.state_msg(&d.id, d.available)
+                d.entity_state(e)
             }
         };
         s["seen"] = true.into();
@@ -617,7 +617,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             let is = |e: &&Entity| e.uid(&d.id) == uid;
             let e = d.entities.get(i).filter(is);
             let e = e.or_else(|| d.entities.iter().find(is))?;
-            Some(HubEvent::EntityState(e.state_msg(&d.id, d.available)))
+            Some(HubEvent::EntityState(d.entity_state(e)))
         };
         t.states.by_ref().find_map(state)
     }
