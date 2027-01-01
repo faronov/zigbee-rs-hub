@@ -2008,8 +2008,8 @@ without that device class or unit) and is reported in diagnostics.
   `match` name list: the manufacturer names of all clauses in order (exact
   names and `any` lists). Packed names apply to every manufacturer matcher,
   exact or `any` (the prototype packed only `any` lists).
-- **Catalog form** (inside a bank, 9.1): strings that occur in at least two
-  definitions of the bank are replaced by a reference to entry *n* of the
+- **Catalog form** (inside a bank, 9.1): selected repeated strings
+  are replaced by a reference to entry *n* of the
   bank's string table, encoded like the shared-item references of "Packed
   CBOR" (draft-ietf-cbor-packed): simple value *n* for *n* < 16, tag 6 with
   *n* − 16 otherwise. The bank format version pins this encoding, whatever
@@ -2104,8 +2104,11 @@ that yields no key is rejected by the bank builder. The hub computes the same
 keys from the fingerprint (trimmed names; the manufacturer alone; every
 endpoint with and without its manufacturer code). The catalog form drops
 `description` and replaces text items that are not map keys with shared
-references where that is shorter; strings shared by at least two
-definitions enter the table, the largest saving first.
+references where that is shorter. Format 2 counts a string once per
+estimated 4 KiB block (before substitution): DEFLATE already handles local
+repeats. A shared string enters the table only if the estimated saving
+exceeds the cost of its UTF-8 text and one four-byte offset. Format 1
+still counts a string once per definition.
 
 - **Compression**: the builder emits the shorter of dynamic and static
   Huffman coding per block. Raw deflate decoded with the ESP32-S3 ROM `tinfl`

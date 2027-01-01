@@ -523,6 +523,50 @@ fn catalog_plan_sign_verify() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn flash_table_shares_across_blocks_but_leaves_local_repeats_inline() {
+    use zdef::bank::{Bank, FORMAT_V1, MinizInflate};
+    use zdef::codec::StringTable;
+    use zdefc::bank::{BankParams, Item, build_bank};
+
+    let items: Vec<_> = (0..100)
+        .map(|i| {
+            let id = format!("part{i:03}");
+            let vendor = if i < 2 {
+                "Local vendor"
+            } else {
+                "Common vendor"
+            };
+            let src = format!(
+                "zdef: 1\nid: test/{id}\nrevision: 1\nvendor: {vendor}\nmodel: {id}\n\
+                 match: [{{model: {id}}}]\n"
+            );
+            Item::new(&id, compile(&src, Format::Yaml)).unwrap()
+        })
+        .collect();
+    let mut refs: Vec<_> = items.iter().collect();
+    let params = BankParams::default();
+    let built = build_bank(&refs, &params).unwrap();
+    let contains = |bytes: &[u8], name: &str| {
+        let bank = Bank::parse(bytes).unwrap();
+        let strings = bank.strings(&mut MinizInflate::new()).unwrap();
+        (0..strings.len()).any(|i| strings.get(i as u64) == Some(name))
+    };
+    assert!(!contains(&built.bytes, "Local vendor"));
+    assert!(contains(&built.bytes, "Common vendor"));
+    refs.reverse();
+    assert_eq!(build_bank(&refs, &params).unwrap().bytes, built.bytes);
+    let old = build_bank(
+        &refs,
+        &BankParams {
+            format: FORMAT_V1,
+            ..params
+        },
+    )
+    .unwrap();
+    assert!(contains(&old.bytes, "Local vendor"));
+}
+
 /// A vendor template's `params` are free-form: the catalog form leaves
 /// them inline (their strings shared by two definitions would otherwise
 /// become string-table references the hub never resolves, and the bank's
