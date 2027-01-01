@@ -529,7 +529,30 @@ impl<T: ZigbeeTransport> Hub<T> {
                 },
                 payload: zf::default_rsp(h.cmd, Status::SUCCESS),
             };
-            self.send_zcl(id, ep, ind.cluster, f, Purpose::None, now);
+            self.send_default_rsp(id, ep, ind.cluster, &f, now);
+        }
+    }
+
+    /// Sends the Default Response `f`, unless [`DEFAULT_RSPS`] earlier ones
+    /// to the device have not got through yet.
+    #[inline(never)]
+    fn send_default_rsp(&mut self, id: &str, ep: u8, cluster: u16, f: &ZclFrame, now: Millis) {
+        let transport = &self.transport;
+        self.default_rsps.retain(|(r, _)| transport.in_flight(*r));
+        let Some(d) = self.devices.get_mut(id) else {
+            return;
+        };
+        let ieee = d.ieee().unwrap_or_default();
+        let waiting = self.default_rsps.iter().filter(|(_, i)| *i == ieee);
+        if waiting.count() >= DEFAULT_RSPS {
+            d.diag.count("default_response_skipped");
+            return;
+        }
+        let d = &self.devices[id];
+        let req = self.zcl_request(d, ep, cluster, f);
+        let sent = self.send_or_queue(id, req, Purpose::None, f.header.tsn, false, now);
+        if let Ok(Some(r)) = sent {
+            self.default_rsps.push((r, ieee));
         }
     }
 

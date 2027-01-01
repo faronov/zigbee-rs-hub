@@ -2539,7 +2539,9 @@ type: 0 raw (n bytes), 1 bool (1), 2 value (4, signed i32), 3 string (n),
   Default Response goes with it; a data frame or a command the hub does not
   know gets one when it asks. One answer per frame: the same frame
   (endpoint, cluster, TSN, command) again within 2 s gets none, a retry
-  after that gets another. A model that misbehaves when answered says so
+  after that gets another. At most four wait for a device's APS ACK; a
+  frame that asks meanwhile gets none (diagnostics counter
+  `default_response_skipped`). A model that misbehaves when answered says so
   in its definition (`x-no-default-response`, 8.2): `[{cluster: 0xEF00}]`
   for its EF00 frames, a `cmd` for one command, `true` for every frame of
   the device (earlier hubs answered no EF00 frame).

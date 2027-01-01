@@ -754,6 +754,46 @@ fn tuya_frames_get_the_default_response_they_ask_for() {
     );
 }
 
+/// A device that reports faster than its Default Responses get through
+/// (#558: presence sensors) has a few of them on their way, not one more
+/// for every report; once one is through, it is answered again.
+#[test]
+fn default_responses_do_not_pile_up_behind_a_slow_device() {
+    let mut hub = hub_with(&["tuya-ts0601-trv-me167"]);
+    let mut sim = Sim::default();
+    sim.devices.push(trv());
+    sim.join(&mut hub, TRV, T0);
+    let s = sim.dev(TRV).clone();
+    hub.transport.take();
+    hub.transport.manual = true;
+    for k in 0..200u8 {
+        let report = ef00_asking(
+            &s,
+            k,
+            cmd::DATA_REPORT,
+            tuya::encode_data(u16::from(k), &[]),
+        );
+        hub.on_aps_indication(report, T0 + 1000 + 100 * u64::from(k));
+    }
+    assert_eq!(hub.transport.open.len(), 4);
+    assert_eq!(
+        replies(&mut hub, 0xEF00),
+        [(cmd::DATA_REPORT, true); 4],
+        "the first ones"
+    );
+    hub.transport.open.remove(0);
+    for k in 200..203u8 {
+        let report = ef00_asking(
+            &s,
+            k,
+            cmd::DATA_REPORT,
+            tuya::encode_data(u16::from(k), &[]),
+        );
+        hub.on_aps_indication(report, T0 + 1000 + 100 * u64::from(k));
+    }
+    assert_eq!(replies(&mut hub, 0xEF00), [(cmd::DATA_REPORT, true)]);
+}
+
 /// A model that must not be answered: `x-no-default-response` in its
 /// definition (#347). A list silences the named clusters' commands only, the
 /// device's other frames are answered; `true` silences all of them (zhc

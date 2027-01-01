@@ -365,6 +365,22 @@ mod tests {
     use zigbee_zrhp::msg::Kind;
     use zigbee_zrhp::msg::network::AckFramePending;
 
+    /// Thousands of them may wait in the pump (#558).
+    #[test]
+    fn a_waiting_request_holds_no_more_than_itself() {
+        let req = ApsRequest {
+            dst: EApsDst::Nwk(0x1234),
+            dst_ep: 1,
+            src_ep: 1,
+            profile: 0x0104,
+            cluster: 0xEF00,
+            payload: vec![0x10, 0x52, 0x0B, 0x02, 0x00],
+            options: hub_coord::TxOptions { ack: true, ..Default::default() },
+        };
+        let body = aps_request(&req).unwrap();
+        assert_eq!(body.capacity(), body.len());
+    }
+
     /// What a target's table answer leaves out stays visible to the engine.
     #[test]
     fn a_remote_table_says_whether_it_is_complete() {
