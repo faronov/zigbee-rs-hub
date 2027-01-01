@@ -674,11 +674,16 @@ fn x_configure_survives_the_bank() {
         src(0, "['0001/0021', '0402/0000']"),
         src(1, "['0001/0021', '0402/0000']"),
         src(2, "[]"),
+        src(3, "['0006', '0400/0391', 'FC00']"),
     ]
     .iter()
     .enumerate()
     .map(|(i, s)| {
         let c = zdefc::compile_str(s, zdefc::Format::Yaml, &zdefc::Options::default()).unwrap();
+        for fmt in [Format::Yaml, Format::Json] {
+            let editable = zdefc::decompile(&c.cbor, fmt).unwrap();
+            assert_eq!(compile(&editable, fmt), c.cbor, "{editable}");
+        }
         zdefc::bank::Item::new(&format!("x{i}"), c.cbor).unwrap()
     })
     .collect();
