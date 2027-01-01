@@ -587,6 +587,11 @@ const MAINS_SILENCE_MS: Millis = 10 * 60_000;
 /// the interview partial.
 const BASIC_IDENTITY: usize = 2;
 const DEDUP_MS: Millis = 2_000;
+/// Default Responses to one device on their way at most; a frame that asks
+/// for one more gets none. They go out one at a time, each until the
+/// device's APS ACK: to a device that reports faster than that, they would
+/// wait ever longer, long after it stopped waiting for them (#558).
+const DEFAULT_RSPS: usize = 4;
 const HOUR_S: u64 = 3600;
 /// On demand (5.3, 9.3), the configure of an interview waits at most this
 /// long for the catalog definition of a device whose index keys are in
@@ -709,6 +714,9 @@ pub struct Hub<T: ZigbeeTransport> {
     /// Frames of the application in flight: their outcomes go to
     /// [`Hub::take_app_outcomes`].
     app_sent: Vec<AppSent>,
+    /// Default Responses sent, with their device's IEEE address; the
+    /// finished ones go when the next one is asked for.
+    default_rsps: Vec<(RequestId, u64)>,
     app_outcomes: Vec<AppOutcome>,
     /// The dataQueries of the startup reads without an outcome yet, with
     /// their devices ([`startup`]).
@@ -928,6 +936,7 @@ impl<T: ZigbeeTransport> Hub<T> {
             app_clusters: Vec::new(),
             app_frames: Vec::new(),
             app_sent: Vec::new(),
+            default_rsps: Vec::new(),
             app_outcomes: Vec::new(),
             startup_queries: Vec::new(),
             startup_mains_at: None,

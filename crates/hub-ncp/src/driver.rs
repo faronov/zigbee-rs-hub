@@ -1025,6 +1025,8 @@ pub fn encode_body<'a, T: Wire<'a>>(body: &T) -> Result<Vec<u8>, Error> {
     let mut buf = vec![0u8; msg::MAX_MESSAGE_PAYLOAD];
     let n = zigbee_zrhp::codec::encode_into(body, &mut buf).map_err(|_| Error::Codec)?;
     buf.truncate(n);
+    // Up to 2048 requests wait in the pump: not each with 633 B (#558).
+    buf.shrink_to_fit();
     Ok(buf)
 }
 
