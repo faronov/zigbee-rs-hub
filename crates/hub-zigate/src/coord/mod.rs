@@ -158,6 +158,8 @@ pub struct ZigateOptions {
     /// each new connection the session checks the radio's boot nonce (a
     /// restart meanwhile went nowhere).
     pub remote: Option<Arc<dyn hub_coord::watchdog::RemoteLink>>,
+    /// Maximum time to hold requests across unverified reconnects.
+    pub reconnect_check_limit: Duration,
 }
 
 impl Default for ZigateOptions {
@@ -181,6 +183,7 @@ impl Default for ZigateOptions {
             watchdog: Some(hub_coord::watchdog::WatchdogConfig::default()),
             watchdog_store: None,
             remote: None,
+            reconnect_check_limit: Duration::from_secs(30),
         }
     }
 }

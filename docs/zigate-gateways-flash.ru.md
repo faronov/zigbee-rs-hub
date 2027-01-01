@@ -91,15 +91,16 @@ Zigbee2MQTT и zigpy-zigate из ZHA на нём. Образ `ZHWG11LM_SKY66112`
   Обе строки должны сказать `OK`; иначе скопируйте заново.
 
 ## Остановите службы радио
-<!-- source: #stop-the-radios-services sha256:fdd2547bd2c5 -->
+<!-- source: #stop-the-radios-services sha256:08cbf423ef32 -->
 
 Сначала **один раз** запишите, какие службы работали и какие запускаются
 при загрузке (запись ложится в `/root`, она переживает перезапуск; если
-запись уже есть, блок ничего не делает):
+полная запись уже есть, блок ничего не делает):
 
 ```sh
-if [ ! -e /root/zrh-services ]; then
-  rm -f /root/zrh-services.new; ok=yes
+if ! grep -qx '# complete' /root/zrh-services 2>/dev/null; then
+  ok=yes
+  : > /root/zrh-services.new || ok=no
   for s in zigbee2mqtt zesp32 homeassistant; do
     [ -x /etc/init.d/$s ] || continue
     j=$(ubus call service list "{\"name\":\"$s\"}") || { ok=no; break; }
@@ -107,7 +108,8 @@ if [ ! -e /root/zrh-services ]; then
     e=no; /etc/init.d/$s enabled && e=yes
     echo "$s $r $e" >> /root/zrh-services.new || { ok=no; break; }
   done
-  [ $ok = yes ] && echo "# complete" >> /root/zrh-services.new && mv /root/zrh-services.new /root/zrh-services
+  [ "$ok" = yes ] && echo "# complete" >> /root/zrh-services.new &&
+    sync && mv /root/zrh-services.new /root/zrh-services && sync
 fi
 grep -qx '# complete' /root/zrh-services 2>/dev/null && cat /root/zrh-services || echo "NO RECORD: do not go on (run this block again)"
 ```
@@ -128,7 +130,7 @@ for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && p=${f#/pro
 Последняя строка не должна ничего вывести. Только если она называет Home
 Assistant (`hass` или `python3` с `homeassistant`), радио использует ZHA:
 удалите интеграцию ZHA и перезапустите Home Assistant либо
-`/etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable`; затем
+`grep -qx '# complete' /root/zrh-services && { /etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable; }`; затем
 выполните строку проверки снова. Если она называет что-то другое —
 остановитесь здесь. Чтобы отказаться до прошивки, верните каждую
 записанную службу как было:

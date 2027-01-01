@@ -90,11 +90,12 @@ wrong one for the board, and each flash command checks the board first.
 
 First record **once** which services were running and which start at boot
 (the record goes to `/root`, which survives a restart; the block does
-nothing when a record exists):
+nothing when a complete record exists):
 
 ```sh
-if [ ! -e /root/zrh-services ]; then
-  rm -f /root/zrh-services.new; ok=yes
+if ! grep -qx '# complete' /root/zrh-services 2>/dev/null; then
+  ok=yes
+  : > /root/zrh-services.new || ok=no
   for s in zigbee2mqtt zesp32 homeassistant; do
     [ -x /etc/init.d/$s ] || continue
     j=$(ubus call service list "{\"name\":\"$s\"}") || { ok=no; break; }
@@ -102,7 +103,8 @@ if [ ! -e /root/zrh-services ]; then
     e=no; /etc/init.d/$s enabled && e=yes
     echo "$s $r $e" >> /root/zrh-services.new || { ok=no; break; }
   done
-  [ $ok = yes ] && echo "# complete" >> /root/zrh-services.new && mv /root/zrh-services.new /root/zrh-services
+  [ "$ok" = yes ] && echo "# complete" >> /root/zrh-services.new &&
+    sync && mv /root/zrh-services.new /root/zrh-services && sync
 fi
 grep -qx '# complete' /root/zrh-services 2>/dev/null && cat /root/zrh-services || echo "NO RECORD: do not go on (run this block again)"
 ```
@@ -123,7 +125,7 @@ for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && p=${f#/pro
 The last line must print nothing. Only if it names Home Assistant (`hass`,
 or `python3` with `homeassistant`), ZHA uses the radio: remove the ZHA
 integration and restart Home Assistant, or
-`/etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable`; then
+`grep -qx '# complete' /root/zrh-services && { /etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable; }`; then
 run the check line again. Anything else it names: stop here. To give up
 before the flash, put every noted service back as it was:
 

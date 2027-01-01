@@ -135,24 +135,35 @@ MAC или любая ошибка — остановитесь здесь. Ни
 флеш-память чипа всё ещё совпадает с ней).
 
 ## Остановите службы радио
-<!-- source: #stop-the-radios-services sha256:23e63ac89a2f -->
+<!-- source: #stop-the-radios-services sha256:c70415b15e94 -->
 
-Только теперь. Сначала **один раз** запишите, какие службы работали и
-какие запускаются при загрузке (запись ложится в `/root`, она переживает
-перезапуск; если запись уже есть, строка ничего не делает, так что
-повтор никогда не заменяет первую):
+До остановки служб сохраните в `/root`, какие из них работали и какие
+запускаются при загрузке. Повтор не заменяет первую полную запись.
 
 ```sh
-[ -e /root/zrh-services ] || for s in zigbee2mqtt zesp32 homeassistant; do [ -x /etc/init.d/$s ] || continue; r=no; ubus call service list "{\"name\":\"$s\"}" | grep -q '"running": true' && r=yes; e=no; /etc/init.d/$s enabled && e=yes; echo "$s $r $e"; done > /root/zrh-services
-cat /root/zrh-services
+if ! grep -qx '# complete' /root/zrh-services 2>/dev/null; then
+  ok=yes
+  : > /root/zrh-services.new || ok=no
+  for s in zigbee2mqtt zesp32 homeassistant; do
+    [ -x /etc/init.d/$s ] || continue
+    j=$(ubus call service list "{\"name\":\"$s\"}") || { ok=no; break; }
+    r=no; echo "$j" | grep -q '"running": true' && r=yes
+    e=no; /etc/init.d/$s enabled && e=yes
+    echo "$s $r $e" >> /root/zrh-services.new || { ok=no; break; }
+  done
+  [ "$ok" = yes ] && echo "# complete" >> /root/zrh-services.new &&
+    sync && mv /root/zrh-services.new /root/zrh-services && sync
+fi
+grep -qx '# complete' /root/zrh-services 2>/dev/null && cat /root/zrh-services || echo "NO RECORD: do not go on (run this block again)"
 ```
 
-Каждая строка — служба, работала ли она, была ли включена при загрузке.
+При `NO RECORD` повторите блок. Продолжайте, только если последняя
+строка — `# complete`.
 Остановите службы Zigbee и не давайте им запускаться при загрузке, затем
 найдите, кто ещё держит порт:
 
 ```sh
-for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s stop; /etc/init.d/$s disable; }; done
+grep -qx '# complete' /root/zrh-services && for s in zigbee2mqtt zesp32; do [ -x /etc/init.d/$s ] && { /etc/init.d/$s stop; /etc/init.d/$s disable; }; done
 for f in /proc/[0-9]*/fd/*; do [ "$(readlink $f)" = /dev/ttymxc1 ] && p=${f#/proc/} && echo "PID ${p%%/*}: $(tr '\0' ' ' < /proc/${p%%/*}/cmdline)"; done
 ```
 
@@ -162,7 +173,7 @@ ZiGate: удалите интеграцию ZHA в Home Assistant и перез�
 остановите его и не давайте ему запускаться:
 
 ```sh
-/etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable
+grep -qx '# complete' /root/zrh-services && { /etc/init.d/homeassistant stop; /etc/init.d/homeassistant disable; }
 ```
 
 и выполните строку проверки снова; она не должна ничего вывести. Если
@@ -171,7 +182,7 @@ ZiGate: удалите интеграцию ZHA в Home Assistant и перез�
 отдельно (включена или нет, работает или нет):
 
 ```sh
-while read s r e; do if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
+grep -qx '# complete' /root/zrh-services && while read s r e; do [ "$s" = "#" ] && continue; if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
 ```
 
 ## Прошивка: Xiaomi DGNWG05LM
@@ -349,7 +360,7 @@ echo /etc/zigbee-rs-hub/ >> /etc/sysupgrade.conf   # sysupgrade сохранит
   ведёт себя не так, — Report device support на его странице.
 
 ## Путь назад
-<!-- source: #way-back sha256:097c1caa1e47 -->
+<!-- source: #way-back sha256:f49de6408d32 -->
 
 **Своя резервная копия** возвращает старую прошивку и сеть. Сначала
 остановите хаб (Ctrl-C или `/etc/init.d/zigbee-rs-hub stop` и
@@ -380,7 +391,7 @@ echo /etc/zigbee-rs-hub/ >> /etc/sysupgrade.conf   # sysupgrade сохранит
 когда восстановление закончилось успешно:
 
 ```sh
-while read s r e; do if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
+grep -qx '# complete' /root/zrh-services && while read s r e; do [ "$s" = "#" ] && continue; if [ "$e" = yes ]; then /etc/init.d/$s enable; else /etc/init.d/$s disable; fi; [ "$r" = yes ] && /etc/init.d/$s start; done < /root/zrh-services
 ```
 
 Этот этап — только для шлюзов с проверенной копией, поэтому путь назад —

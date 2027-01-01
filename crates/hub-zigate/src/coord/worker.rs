@@ -388,6 +388,9 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     /// applies (`0x8024`, a `HUB_NET_STATE` read that changed it).
     pub(super) rev: u32,
     pub(super) network: Option<NetworkParams>,
+    /// Channel mask and optional extended PAN ID of a formation that timed
+    /// out after START_NETWORK was accepted. Never carry it across sessions.
+    pub(super) late_form: Option<(u32, Option<[u8; 8]>)>,
     pub(super) ownership: NetworkOwnership,
     incompatible: Option<String>,
     failed_starts: u32,
@@ -409,12 +412,13 @@ pub(super) struct Worker<T: Transport, C: Clock> {
     wd_seen: (u32, u32),
     pub(super) wd_hold: Option<&'static str>,
     pub(super) link_seen: u32,
+    relink_since: Option<u64>,
     /// The next reconnect check after one that timed out (ms).
     link_check_at: u64,
     /// Reconnect checks that timed out in a row.
     link_timeouts: u32,
     /// The next poll of a stored network that is down (ms).
-    down_poll_at: u64,
+    pub(super) down_poll_at: u64,
     /// The one reset of a silent radio is spent until a session comes up;
     /// further ones are the watchdog's, within its budget.
     silent_reset_spent: bool,
@@ -463,6 +467,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             net: NetState::None,
             rev: 0,
             network: None,
+            late_form: None,
             ownership: NetworkOwnership::Unknown,
             incompatible: None,
             failed_starts: 0,
@@ -482,6 +487,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             wd_seen: (0, 0),
             wd_hold: None,
             link_seen: 0,
+            relink_since: None,
             link_check_at: 0,
             link_timeouts: 0,
             down_poll_at: 0,
@@ -503,16 +509,20 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             if !self.shared.take_inbox(&mut self.fifo, &mut self.jobs) || self.out.is_closed() {
                 break;
             }
-            self.watchdog_tick();
             if self.up && !self.lost && !self.check_reconnect() {
                 // A new connection not verified yet: nothing goes out, no
                 // admin job runs, until the radio is known to be the
                 // session's (or a new session starts).
-                if !self.lost {
+                if self.lost {
+                    self.lose_session();
+                } else {
+                    self.expire();
+                    self.out.flush();
                     self.keep_link();
                 }
                 continue;
             }
+            self.watchdog_tick();
             if self.up && !self.lost && self.mode_suspect {
                 self.check_mode();
             }
@@ -1085,6 +1095,8 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// events that came meanwhile.
     fn announce(&mut self) {
         self.link_seen = self.opts.remote.as_ref().map_or(0, |r| r.connections());
+        self.relink_since = None;
+        self.link_check_at = 0;
         self.link_timeouts = 0;
         self.silent_reset_spent = false;
         self.epoch = self.epoch.wrapping_add(1).max(1);
@@ -1118,6 +1130,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// Ends the session: `Down`, the requests on the radio end.
     pub(super) fn end_session(&mut self) {
         self.gate.close();
+        self.late_form = None;
         let was_up = self.up;
         self.up = false;
         self.state = SessionState::Resuming;
@@ -1147,11 +1160,18 @@ impl<T: Transport, C: Clock> Worker<T, C> {
 
     /// The session ended (a restart, a link failure).
     fn lose_session(&mut self) {
+        let unverified = self.relink_since.is_some();
         self.lost = false;
         self.end_session();
         self.state = SessionState::Down;
         self.retry_at = self.now();
-        self.drop_held_requests();
+        if unverified {
+            // Even without an application traffic gate, do not carry a
+            // request queued for the old radio over to an unverified one.
+            self.refuse_queued();
+        } else {
+            self.drop_held_requests();
+        }
         self.gate.hold_from(self.now());
         self.publish();
         self.report(true);
@@ -1165,17 +1185,15 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         if self.traffic_open() {
             return;
         }
+        self.refuse_queued();
+    }
+
+    fn refuse_queued(&mut self) {
         for (id, _) in std::mem::take(&mut self.fifo) {
             self.end_queued(id, Terminal::Refused(not_verified()));
         }
     }
 
-    /// The radio's link connected again (a remote radio's, a reopened
-    /// serial port): the radio's boot nonce, IEEE and mode must be the
-    /// session's (its restart frames went nowhere while the link was
-    /// down). `false` while the connection is not verified: the caller
-    /// holds traffic and admin jobs back. A radio that does not answer
-    /// [`RECONNECT_TRIES`] times, or answers otherwise, gets a new session.
     /// The radio's link connected again and the radio is not verified yet.
     pub(super) fn reconnect_unverified(&self) -> bool {
         self.opts
@@ -1184,14 +1202,31 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             .is_some_and(|r| r.connections() != self.link_seen)
     }
 
+    /// The radio's link connected again (a remote radio's, a reopened
+    /// serial port): the radio's boot nonce, IEEE and mode must be the
+    /// session's (its restart frames went nowhere while the link was
+    /// down). `false` while the connection is not verified: the caller
+    /// holds traffic and admin jobs back. A radio that does not answer
+    /// [`RECONNECT_TRIES`] times, or answers otherwise, gets a new session.
     fn check_reconnect(&mut self) -> bool {
         let Some(n) = self.opts.remote.as_ref().map(|r| r.connections()) else {
             return true;
         };
         if n == self.link_seen {
+            self.relink_since = None;
             return true;
         }
-        if self.now() < self.link_check_at
+        // A link that drops again before HUB_INFO never spends a retry.
+        // Count from the first unverified connection, not the latest one.
+        let now = self.now();
+        let since = *self.relink_since.get_or_insert(now);
+        let limit = self.opts.reconnect_check_limit.as_millis() as u64;
+        if now.saturating_sub(since) >= limit {
+            warn!("zigate: reconnect verification timed out; starting a new session");
+            self.lost = true;
+            return false;
+        }
+        if now < self.link_check_at
             || self
                 .opts
                 .remote
@@ -1210,6 +1245,18 @@ impl<T: Transport, C: Clock> Worker<T, C> {
                     why: e.to_string(),
                 })
             });
+        if self.now().saturating_sub(since) >= limit {
+            self.lost = true;
+            return false;
+        }
+        if self
+            .opts
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.connections() != n || r.down().is_some())
+        {
+            return false;
+        }
         match info {
             Ok(i)
                 if i.boot_nonce == self.boot_nonce
@@ -1218,6 +1265,7 @@ impl<T: Transport, C: Clock> Worker<T, C> {
             {
                 debug!("zigate: the radio link connected again; the radio kept its session");
                 self.link_seen = n;
+                self.relink_since = None;
                 self.link_timeouts = 0;
                 return true;
             }
@@ -1303,7 +1351,11 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// [`DOWN_POLL_MS`]: the radio raises no frame when it comes up.
     fn poll_network_down(&mut self) {
         let now = self.now();
-        if self.net != NetState::FormedDown || now < self.down_poll_at {
+        if (self.net != NetState::FormedDown && self.late_form.is_none())
+            || now < self.down_poll_at
+            || self.lost
+            || self.reconnect_unverified()
+        {
             return;
         }
         self.down_poll_at = now + DOWN_POLL_MS;
@@ -1709,14 +1761,13 @@ impl<T: Transport, C: Clock> Worker<T, C> {
         }
     }
 
-    /// The network came up in the session (a formation): read again, the
-    /// ownership reported.
-    /// A `HUB_NET_STATE` read in the session: a network the radio reports
-    /// down after it was up (a stack start it refused later) goes down,
-    /// and comes up again when it reports up.
+    /// A state read can also complete a formation whose report was lost.
     pub(super) fn reconcile_network(&mut self, ns: &HubNetState) {
         let state = self.node_state_of(ns);
         match (self.net, state) {
+            (NetState::None, node_state::UP) if self.late_form.is_some() => {
+                self.apply_network_up(ns);
+            }
             (NetState::Up, node_state::DOWN) => {
                 self.rev = self.rev.wrapping_add(1);
                 warn!("zigate: the radio reports its network down");
@@ -1734,11 +1785,29 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     }
 
     pub(super) fn network_came_up(&mut self) {
-        match self.net_state().and_then(|ns| {
-            self.take_network(&ns)?;
-            Ok(ns)
-        }) {
-            Ok(_) if self.net == NetState::Up => {
+        match self.net_state() {
+            Ok(ns) => self.apply_network_up(&ns),
+            Err(e) => self.link_error(&e),
+        }
+    }
+
+    fn apply_network_up(&mut self, ns: &HubNetState) {
+        if let Some((mask, epid)) = self.late_form {
+            if self.lost
+                || self.reconnect_unverified()
+                || ns.mode != mode::ALL
+                || self.node_state_of(ns) != node_state::UP
+                || self.unusable(ns).is_some()
+                || (mask != 0 && mask & (1 << ns.channel) == 0)
+                || epid.is_some_and(|id| id != ns.ext_pan_id_wire())
+            {
+                return;
+            }
+            self.late_form = None;
+            self.rev = self.rev.wrapping_add(1);
+        }
+        match self.take_network(ns) {
+            Ok(()) if self.net == NetState::Up => {
                 self.publish();
                 let o = self.ownership.clone();
                 self.out.emit(CoordEvent::Ownership(Box::new(o)));
@@ -1874,6 +1943,10 @@ impl<T: Transport, C: Clock> Worker<T, C> {
     /// counter kept for the late outcome), admin ZDO waits time out.
     pub(super) fn expire(&mut self) {
         let now = self.now();
+        if self.busy.as_ref().is_some_and(|h| now >= h.until) {
+            let h = self.busy.take().expect("held");
+            self.done(h.id, Terminal::Refused(h.error));
+        }
         let mut ended = Vec::new();
         for f in &mut self.inflight {
             match f.owner {
