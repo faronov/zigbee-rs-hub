@@ -52,6 +52,8 @@ input{max-width:calc(100vw - 6em)}
 .tg{width:2.6em;height:1.5em;border-radius:1em;padding:0;position:relative;background:var(--line)}
 .tg::after{content:"";position:absolute;top:.15em;left:.15em;width:1.2em;height:1.2em;border-radius:50%;background:#fff;transition:left .15s}
 .tg.on{background:var(--ok)}.tg.on::after{left:1.25em}
+.ents button:active,.ents button[aria-busy=true]{background:var(--acc);color:var(--card);opacity:1}
+.ents button.tg[aria-busy=true]{background:var(--warn)}
 .acts{margin-top:.6em}
 #login{max-width:420px;margin:3em auto}
 #login input{width:100%;margin:.5em 0}
@@ -578,8 +580,8 @@ function fmt(e,s){
 }
 // The answer comes when the device confirms (ZCL default response), times
 // out (~25 s) or is queued for a sleepy device: say so, by entity name.
-function cmd(e,command,params,b){const n=e.name||(e.key||"").replace(/_/g," ");if(b)b.disabled=true;
- return call("entities/command",{uid:e.uid,command,params:params||{}}).then(r=>{if(r&&r.status=="queued")toast(n+": queued until the device wakes")}).catch(x=>toast(n+": "+command.replace(/_/g," ")+" failed: "+x.message)).finally(()=>{if(b)b.disabled=false})}
+function cmd(e,command,params,b){const n=e.name||(e.key||"").replace(/_/g," ");if(b){b.disabled=true;b.setAttribute("aria-busy","true")}
+ return call("entities/command",{uid:e.uid,command,params:params||{}}).then(r=>{if(r&&r.status=="queued")toast(n+": queued until the device wakes");else if(command=="press")toast(n+": sent")}).catch(x=>toast(n+": "+command.replace(/_/g," ")+" failed: "+x.message)).finally(()=>{if(b){b.disabled=false;b.removeAttribute("aria-busy")}})}
 // Entity icons (device cards and pages, groups, reporting, the battery on
 // the cards): Material Design Icons by Pictogrammers (Apache License 2.0;
 // Home Assistant's set), 24×24 paths, each under its MDI name, drawn in
@@ -722,7 +724,8 @@ function entRow(e){
    const r=el("input",{type:"range",min:1,max:100,value:b!=null?Math.max(1,Math.round(b/2.55)):100,title:"brightness"});
    r.onchange=()=>cmd(e,"turn_on",{brightness_pct:+r.value});li.append(r)}
   // Lights, fans and sirens report "on"/"off", switches a bool (4.3).
-  const on=st===true||st=="on",t=el("button",{class:"tg"+(on?" on":""),title:st==null?"unknown":on?"on":"off","aria-pressed":on});
+  const q=e.platform=="switch"&&s?.attributes?.pending?.command,on=q=="turn_on"||q!="turn_off"&&(st===true||st=="on"),t=el("button",{class:"tg"+(on?" on":""),title:q?"queued":st==null?"unknown":on?"on":"off","aria-label":name,"aria-pressed":on});
+  if(q){t.disabled=true;t.setAttribute("aria-busy","true")}
   t.onclick=()=>cmd(e,on?"turn_off":"turn_on",0,t);li.append(t);break}
  case"number":{
   const i=el("input",{type:"number",class:"num",min:caps.native_min_value,max:caps.native_max_value,step:caps.native_step||"any"});
@@ -730,7 +733,13 @@ function entRow(e){
  case"select":{
   const sel=el("select",{});if(st==null)sel.append(el("option",{value:""},"unknown"));for(const o of caps.options||[])sel.append(el("option",{value:o},o));
   sel.value=st??"";sel.onchange=()=>cmd(e,"select_option",{option:sel.value});li.append(sel);break}
- case"button":li.append(el("button",{onclick:()=>cmd(e,"press")},"Press"));break;
+ case"button":li.append(el("button",{onclick:x=>cmd(e,"press",0,x.currentTarget)},"Press"));break;
+ case"sensor":{
+  const raw=s?.attributes?.raw;
+  if(e.device_class=="illuminance"&&e.unit=="lx"&&raw!=null&&st!=null){
+   const k="zrhRaw:"+e.uid,r=localStorage.getItem(k)=="1";
+   li.append(el("span",{class:"v"},r?raw+" raw":fmt(e,s)),el("button",{title:"Show "+(r?"lux":"raw reading"),onclick:()=>{localStorage.setItem(k,r?"0":"1");renderEnt(e)}},r?"lx":"raw"));break}
+  li.append(el("span",{class:"v"},fmt(e,s)));break}
  default:li.append(el("span",{class:"v"},fmt(e,s)));
  }
  return li;

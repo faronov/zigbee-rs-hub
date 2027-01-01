@@ -287,6 +287,30 @@ impl<T: ZigbeeTransport> Hub<T> {
                 d.diag.more.unknown_attrs.insert((ep, cluster, a), v);
             }
         }
+        // A spray can finish before the Default Response to On. Do not let
+        // that response later overwrite the device's own state.
+        if push
+            && ep == 1
+            && cluster == cl::ON_OFF
+            && mfr.is_none()
+            && recs
+                .iter()
+                .any(|(a, v)| *a == 0 && matches!(v.value, ZclValue::Bool(Some(_))))
+            && self.devices.get(id).and_then(|d| d.ident().model_id())
+                == Some(crate::generic::AIR_FRESHENER)
+        {
+            for p in self
+                .pending
+                .values()
+                .filter(|p| p.device == id && p.req.cluster == cluster && p.req.dst_ep == ep)
+            {
+                if let Purpose::Command(ticket) = p.purpose
+                    && let Some(tk) = self.tickets.get_mut(&ticket)
+                {
+                    tk.clear_optimistic();
+                }
+            }
+        }
         self.apply_raw(id, work, push, now);
     }
 
@@ -470,6 +494,32 @@ impl<T: ZigbeeTransport> Hub<T> {
             return;
         }
         if !zone && self.duplicate(id, ep, cluster, &h, 0, now) {
+            return;
+        }
+        if ep == 1
+            && cluster == cl::ON_OFF
+            && h.frame_type == FrameType::Cluster
+            && h.direction == Direction::ClientToServer
+            && h.mfr.is_none()
+            && h.cmd <= 1
+            && frame.payload.is_empty()
+            && self.devices.get(id).and_then(|d| d.ident().model_id())
+                == Some(crate::generic::AIR_FRESHENER)
+        {
+            let v = ZclValue::Bool(Some(h.cmd == 1));
+            self.devices
+                .get_mut(id)
+                .unwrap()
+                .attr_set(ep, cluster, 0, None, Some(v.clone()));
+            self.dispatch_attrs(
+                id,
+                ep,
+                cluster,
+                None,
+                &[(0, TypedValue::new(ZclType::BOOL, v))],
+                true,
+                now,
+            );
             return;
         }
         let d = self.devices.get_mut(id).unwrap();

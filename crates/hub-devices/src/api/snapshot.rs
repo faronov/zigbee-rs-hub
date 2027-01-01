@@ -419,7 +419,7 @@ impl SnapshotStream {
                 match &self.list {
                     List::States(Some(uids)) if !uids.iter().any(|u| e.is(&d.id, u)) => {}
                     _ if per == PerDevice::Entities => item(&mut self.first, w, &e.record(&d.id)),
-                    _ => item(&mut self.first, w, &e.state_msg(&d.id, d.available)),
+                    _ => item(&mut self.first, w, &d.entity_state(e)),
                 }
             }
             Step::Items(kind) => {

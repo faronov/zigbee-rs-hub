@@ -742,6 +742,15 @@ impl Layer<'_> {
 
     #[inline(never)]
     fn add(&mut self, mut def: EntityDef, template: bool) {
+        // The catalog's one-shot fallback is for older hubs without the switch.
+        if matches!(self.source, LayerSource::Catalog | LayerSource::Fetched)
+            && def.platform == Platform::Button
+            && def.key == "spray"
+            && self.fp.model_id.as_deref() == Some(crate::generic::AIR_FRESHENER)
+            && self.merged.contains_key(&(1, "switch".to_string()))
+        {
+            return;
+        }
         if let Some(p) = &def.present_if {
             let v = p.eval(&ExprCtx::with_x(Value::Null, &FpEnv(self.fp)));
             if v.truthy() != Some(true) {

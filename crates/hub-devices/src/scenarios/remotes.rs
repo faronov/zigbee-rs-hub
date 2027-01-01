@@ -83,6 +83,89 @@ fn joined(dev: SimDevice) -> (Hub<MockTransport>, Sim) {
     (hub, sim)
 }
 
+#[test]
+fn freshener_switch_follows_off_even_before_the_answer_and_preserves_raw_light() {
+    let source = r#"
+zdef: 1
+id: efekta/efekta_air_freshener
+revision: 4001
+vendor: EFEKTA
+model: Efekta_Air_Freshener
+match: [{model: Efekta_Air_Freshener}]
+generic: {patch: {switch: {report: "off"}}}
+entities:
+  - {key: spray, platform: button, ep: 1, press: {cmd: {cluster: 6, id: 1}}}
+x-configure: []
+"#;
+    let c = zdefc::compile_str(source, zdefc::Format::Yaml, &Default::default()).unwrap();
+    let mut cat = MemoryCatalog::default();
+    cat.insert(
+        crate::zdef_adapter::load_cbor(&c.cbor, crate::model::LayerSource::Fetched).unwrap(),
+    );
+    let mut hub = hub_with(&[]);
+    hub.set_catalog(Box::new(cat), T0);
+    let mut sim = Sim::default();
+    let off = TypedValue::new(ZclType::BOOL, ZclValue::Bool(Some(false)));
+    sim.devices.push(
+        SimDevice::new(BUTTON, 0x2100, LogicalType::EndDevice, false, 0x1234)
+            .endpoint(1, 0x0104, 0, &[0, 1, 6, 0x0400], &[])
+            .basic("EFEKTA", "Efekta_Air_Freshener", 3)
+            .attr(1, 6, 0, off.clone())
+            .attr(1, 0x0400, 0, TypedValue::uint(ZclType::U16, 100)),
+    );
+    sim.join(&mut hub, BUTTON, T0);
+    let sw = format!("{BUTTON_ID}:1:switch");
+    let keys = keys(&hub, BUTTON_ID);
+    assert!(keys.contains(&"1:switch".into()), "{keys:?}");
+    assert!(
+        !keys
+            .iter()
+            .any(|k| k.ends_with(":action") || k.ends_with(":spray"))
+    );
+    let device = sim.dev(BUTTON).clone();
+    let light = format!("{BUTTON_ID}:1:illuminance");
+    let now = T0 + 60_000;
+    hub.on_aps_indication(
+        device.report(1, 0x0400, None, &[(0, TypedValue::uint(ZclType::U16, 123))]),
+        now,
+    );
+    let msg = hub.state_of(&light).unwrap();
+    assert_eq!(msg["state"], 1);
+    assert_eq!(msg["attributes"]["raw"], 123);
+    sim.run(&mut hub, now);
+    sim.log.clear();
+    hub.entity_command(&sw, "turn_on", &json!({}), now + 1)
+        .unwrap();
+    sim.run(&mut hub, now + 1);
+    assert!(
+        sim.aps()
+            .iter()
+            .any(|a| a.dst_ep == 1 && a.cluster == 6 && a.payload[2] == 1)
+    );
+    assert_eq!(state(&hub, &sw), true);
+    hub.on_aps_indication(press(&device, 6, 0, None), now + 5000);
+    assert_eq!(state(&hub, &sw), false);
+    hub.entity_command(&sw, "turn_on", &json!({}), now + 5001)
+        .unwrap();
+    hub.on_aps_indication(device.report(1, 6, None, &[(0, off)]), now + 5002);
+    sim.run(&mut hub, now + 5003);
+    assert_eq!(state(&hub, &sw), false);
+
+    // No ACK is not proof the freshener did not spray.
+    let ack = hub
+        .entity_command(&sw, "turn_on", &json!({}), now + 5004)
+        .unwrap();
+    let sent = hub.transport.last_id().unwrap();
+    hub.transport.take();
+    hub.on_outcome(
+        sent,
+        Terminal::NotDelivered(CoordError::Timeout).into(),
+        now + 5005,
+    );
+    assert!(result_of(&hub.drain_events(), ack.ticket).unwrap().is_err());
+    assert!(hub.transport.aps().is_empty());
+}
+
 fn table(hub: &Hub<MockTransport>, id: &str) -> Vec<J> {
     hub.bindings_list(Some(id))
         .first()

@@ -1789,6 +1789,27 @@ impl Device {
             })
     }
 
+    /// Keep the original illuminance reading available to the UI without
+    /// storing a second copy or reversing the rounded lux value.
+    pub(crate) fn entity_state(&self, e: &Entity) -> J {
+        let mut msg = e.state_msg(&self.id, self.available);
+        if e.r.def.device_class.as_deref() == Some("illuminance")
+            && e.r.def.unit.as_deref() == Some("lx")
+            && !e.state.restored()
+            && let Binding::Zcl(z) = &e.r.def.value.binding
+            && z.cluster == crate::zcl::cluster::ILLUMINANCE
+            && z.attr == 0
+            && let Some(raw) = self
+                .attrs
+                .get(&(e.r.ep, z.cluster, z.attr, z.mfr))
+                .and_then(|a| a.value)
+                .and_then(ZclValue::as_i64)
+        {
+            msg["attributes"]["raw"] = raw.into();
+        }
+        msg
+    }
+
     /// Device record (4.1).
     pub fn record(&self) -> J {
         let (ieee, src_id) = match &self.kind {

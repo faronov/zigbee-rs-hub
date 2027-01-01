@@ -329,7 +329,7 @@ impl<T: ZigbeeTransport> Hub<T> {
         let Some((d, e)) = self.entity(uid) else {
             return;
         };
-        let mut msg = e.state_msg(&d.id, d.available);
+        let mut msg = d.entity_state(e);
         if pushed {
             msg["pushed"] = true.into();
         }

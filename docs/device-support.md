@@ -673,6 +673,8 @@ State message (WebSocket, 14.3):
 
 - `state` is the native value in the entity's unit (after transforms), or
   `null` for unknown (an invalid raw value, a failed expression).
+- A live illuminance reading from 0x0400/0x0000 also carries `attributes.raw`.
+  The web UI can show it instead of lux without changing the reported state.
 - `last_reported` changes on every report; `last_changed` only when the value
   changes (HA semantics). The hub never suppresses a report with an
   unchanged value, because HA statistics and "last seen" depend on it: every
@@ -799,6 +801,10 @@ the Simple descriptor; optional attributes are created only after a
 successful read or report (an UNSUPPORTED_ATTRIBUTE read removes them).
 
 ### 5.1 Server-cluster rules
+
+`Efekta_Air_Freshener` uses endpoint 1 as a **Spray** switch, not a
+remote. It sends Off when done. The hub also accepts On/Off attribute
+reports and does not retry a spray after a missing answer.
 
 | Cluster | Condition | Entities (key: platform, device class, unit; ZCL attribute) | Notes |
 |---|---|---|---|

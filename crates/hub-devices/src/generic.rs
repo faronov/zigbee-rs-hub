@@ -301,6 +301,9 @@ pub(crate) fn sends_on_off(epd: &crate::fingerprint::EndpointFp, battery: bool) 
     battery && epd.in_clusters.contains(&cl::ON_OFF) && is_controller(epd.profile, epd.device_id)
 }
 
+// This battery device is an actuator. Its Off command signals completion.
+pub(crate) const AIR_FRESHENER: &str = "Efekta_Air_Freshener";
+
 /// Tuya's manufacturer names (`_TZ3000_…`, `_TYZB01_…`).
 fn is_tuya(fp: &Fingerprint) -> bool {
     fp.manufacturer_name
@@ -382,7 +385,18 @@ pub fn generic_entities(fp: &Fingerprint, input: &GenericInput<'_>) -> Vec<Entit
 
         // On/Off, Level, Color → light or switch (a battery button's
         // On/Off server: events, [`remote_action`]).
-        if has(cl::ON_OFF) && present(ep, cl::ON_OFF, 0) && !sends_on_off(epd, battery) {
+        if ep == 1 && fp.model_id.as_deref() == Some(AIR_FRESHENER) {
+            let mut e = EntityDef::new("switch", Platform::Switch);
+            e.name = Some("Spray".into());
+            e.value = zcl(
+                cl::ON_OFF,
+                0,
+                ZclType::BOOL,
+                ZclWrite::OnOffCommands,
+                Some(ReportSpec::Off),
+            );
+            push(e);
+        } else if has(cl::ON_OFF) && present(ep, cl::ON_OFF, 0) && !sends_on_off(epd, battery) {
             if is_light(epd.profile, epd.device_id, has(cl::COLOR)) {
                 push(light(ep, epd, a));
             } else {
@@ -1262,6 +1276,9 @@ fn updown(up: &'static str, down: &'static str, down_mode: u8) -> crate::expr::E
 
 /// The `action` event entity of a remote (5.4).
 pub fn remote_action(fp: &Fingerprint) -> Option<EntityDef> {
+    if fp.model_id.as_deref() == Some(AIR_FRESHENER) {
+        return None;
+    }
     const EVENT_CLUSTERS: [u16; 6] = [
         cl::ON_OFF,
         cl::LEVEL,
