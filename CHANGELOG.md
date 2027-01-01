@@ -10,6 +10,20 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.12 (2027-01-02)
+
+### What's new
+
+- **Devices that report very often**, such as Tuya presence sensors, no longer fill the hub's memory until it restarts ([#558](https://github.com/faronov/zigbee-rs-hub/issues/558))
+- **EFEKTA Air Freshener:** one *Spray* switch that follows the device ([#560](https://github.com/faronov/zigbee-rs-hub/pull/560))
+- **Illuminance** in lux or as the sensor's raw reading ([#560](https://github.com/faronov/zigbee-rs-hub/pull/560))
+- **Definition editor:** line numbers, a jump to the error, and catalog definitions open without changes by hand ([#560](https://github.com/faronov/zigbee-rs-hub/pull/560), [#559](https://github.com/faronov/zigbee-rs-hub/pull/559))
+- **ZiGate:** the hub finds its way back after a failed reconnect and sees a network that formed late ([#456](https://github.com/faronov/zigbee-rs-hub/issues/456))
+
+### Before you update
+
+- Only with an EFEKTA Air Freshener: use the new switch in your automations instead of the button or the action
+
 ## 0.7.11 (2026-12-30)
 
 A new Thread BR board or ZBBridge-PR2 no longer needs a second program for its
