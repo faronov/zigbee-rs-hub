@@ -718,6 +718,22 @@ impl ApiServer {
         hub: &mut Hub<T>,
         s: SessionId,
     ) -> Option<Vec<String>> {
+        let mut frames = Vec::new();
+        self.owed_to(hub, s, &mut |_, frame| {
+            frames.push(frame);
+            true
+        })?
+        .then_some(frames)
+    }
+
+    /// [`Self::owed`] one frame at a time. `Some(false)` means that a
+    /// frame could not be allocated or sent: reconnect for a fresh snapshot.
+    pub fn owed_to<T: ZigbeeTransport>(
+        &mut self,
+        hub: &mut Hub<T>,
+        s: SessionId,
+        send: &mut dyn FnMut(SessionId, String) -> bool,
+    ) -> Option<bool> {
         let sess = self.sessions.get_mut(&s)?;
         let owed = sess.owed.as_mut()?;
         // A device's record before its entities' states.
@@ -733,18 +749,14 @@ impl ApiServer {
             sess.owed = None;
             return None;
         };
-        let mut frames = Vec::new();
         let mut out = Outlet {
-            send: &mut |_, frame| {
-                frames.push(frame);
-                true
-            },
+            send,
             refused: Vec::new(),
         };
         if let Some(ev) = next {
             self.tell(hub, ev, To::One(s), &mut out);
         }
-        Some(frames)
+        Some(out.refused.is_empty())
     }
 
     /// Notes what `ev` changes for the held sessions. Whether the others
@@ -1588,11 +1600,11 @@ impl ApiServer {
             let (topic, body) = match ev {
                 HubEvent::DeviceAdded(id) => {
                     let Some(r) = told(hub, &id) else { return };
-                    ("devices", json!({"topic": "device_added", "device": r}))
+                    ("devices", record_event("device_added", "device", r))
                 }
                 HubEvent::DeviceUpdated(id) => {
                     let Some(r) = told(hub, &id) else { return };
-                    ("devices", json!({"topic": "device_updated", "device": r}))
+                    ("devices", record_event("device_updated", "device", r))
                 }
                 HubEvent::DeviceRemoved(id, reason) => {
                     let mut body = json!({"topic": "device_removed", "id": id});
@@ -1618,13 +1630,13 @@ impl ApiServer {
                     let Some(r) = told_entity(hub, &uid) else {
                         return;
                     };
-                    ("entities", json!({"topic": "entity_added", "entity": r}))
+                    ("entities", record_event("entity_added", "entity", r))
                 }
                 HubEvent::EntityUpdated(uid) => {
                     let Some(r) = told_entity(hub, &uid) else {
                         return;
                     };
-                    ("entities", json!({"topic": "entity_updated", "entity": r}))
+                    ("entities", record_event("entity_updated", "entity", r))
                 }
                 HubEvent::EntityRemoved(uid) => {
                     ("entities", json!({"topic": "entity_removed", "uid": uid}))
@@ -1713,10 +1725,20 @@ impl ApiServer {
                 #[cfg(feature = "advanced")]
                 HubEvent::Frame(body) => ("frames", body),
             };
-            let text = body.to_string();
-            // Not both while the frames are made.
-            drop(body);
-            self.publish_to(topic, &text, to, out);
+            // Keep one record, not a copy of its JSON tree and a growing
+            // text buffer. Only the final frame needs a contiguous block.
+            let mut frame = ServerMessage::Event {
+                id: 0,
+                seq: 0,
+                event: body,
+            };
+            self.publish_with(topic, to, out, &mut |sub, sequence| {
+                if let ServerMessage::Event { id, seq, .. } = &mut frame {
+                    *id = sub;
+                    *seq = sequence;
+                }
+                frame.try_to_text()
+            });
         }
     }
 
@@ -1757,6 +1779,27 @@ impl ApiServer {
     }
 
     fn publish_to(&mut self, topic: &str, body: &str, to: To, out: &mut Outlet) {
+        self.publish_with(topic, to, out, &mut |sub, seq| {
+            use std::fmt::Write as _;
+            let mut t = String::new();
+            // Fixed punctuation and two decimal u64s.
+            t.try_reserve_exact(body.len() + 84).ok()?;
+            write!(
+                t,
+                r#"{{"type":"event","id":{sub},"seq":{seq},"event":{body}}}"#
+            )
+            .ok()?;
+            Some(t)
+        });
+    }
+
+    fn publish_with(
+        &mut self,
+        topic: &str,
+        to: To,
+        out: &mut Outlet,
+        frame: &mut dyn FnMut(u64, u64) -> Option<String>,
+    ) {
         self.seq += 1;
         for (sid, sess) in self.sessions.iter().filter(|(sid, s)| to.has(**sid, s)) {
             for (sub, topics) in &sess.subs {
@@ -1764,15 +1807,10 @@ impl ApiServer {
                     && !sess.waiting.contains(sub)
                     && !out.refused.contains(sid)
                 {
-                    let mut t = String::with_capacity(body.len() + 48);
-                    t.push_str("{\"type\":\"event\",\"id\":");
-                    t.push_str(&sub.to_string());
-                    t.push_str(",\"seq\":");
-                    t.push_str(&self.seq.to_string());
-                    t.push_str(",\"event\":");
-                    t.push_str(body);
-                    t.push('}');
-                    out.give(*sid, t);
+                    match frame(*sub, self.seq) {
+                        Some(t) => out.give(*sid, t),
+                        None => out.refused.push(*sid),
+                    }
                 }
             }
         }
@@ -1787,6 +1825,13 @@ impl To {
             To::One(x) => x == sid,
         }
     }
+}
+
+// `json!` on an existing Value serializes it into a second map (#558).
+fn record_event(topic: &str, key: &str, record: J) -> J {
+    let mut body = json!({"topic": topic});
+    body[key] = record;
+    body
 }
 
 /// The body of an `entity_state` event.

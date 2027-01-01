@@ -7,7 +7,10 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use hub_devices::api::ServerMessage;
+use hub_devices::api::{ApiServer, ServerMessage};
+use hub_devices::resolve::MemoryCatalog;
+use hub_devices::transport::MockTransport;
+use hub_devices::{Hub, HubConfig, HubEvent};
 use serde_json::{Value as J, json};
 
 struct Limited;
@@ -112,4 +115,42 @@ fn no_block_for_the_frame_is_none_not_an_abort() {
     let small = ServerMessage::ok(8, json!({"ok": true}));
     let (t, _) = limited(1024, || small.try_to_text());
     assert_eq!(t.as_deref(), Some(small.to_text().as_str()));
+}
+
+#[test]
+fn a_device_update_without_room_for_its_frame_refuses_only_its_subscriber() {
+    let mut hub = Hub::new(
+        MockTransport::default(),
+        HubConfig::default(),
+        Box::new(MemoryCatalog::default()),
+    );
+    hub.on_device_joined(1, 2, 0);
+    let id = hub.devices().next().unwrap().id.clone();
+    // Escaping makes the frame much larger than any allocation for the record.
+    hub.device_mut(&id).unwrap().user_name = Some("\n".repeat(900));
+    let mut api = ApiServer::new("hub", "t");
+    let (s, _) = api.connect();
+    api.handle_text(&mut hub, s, r#"{"type":"auth","token":"t"}"#, 0);
+    api.handle_text(
+        &mut hub,
+        s,
+        r#"{"id":1,"type":"subscribe","topics":["devices"]}"#,
+        0,
+    );
+    let (other, _) = api.connect();
+    api.handle_text(&mut hub, other, r#"{"type":"auth","token":"t"}"#, 0);
+    let event = HubEvent::DeviceUpdated(id);
+    let expected = api.pump_events(&mut hub, vec![event.clone()]);
+    let size = expected[0].1.len();
+    let (sent, largest) = limited(size, || api.pump_events(&mut hub, vec![event.clone()]));
+    assert_eq!(largest, size);
+    assert_eq!(sent[0].1.len(), size);
+    let (refused, _) = limited(size - 1, || {
+        api.pump_to(&mut hub, vec![event.clone()], &mut |_, _| panic!())
+    });
+    assert_eq!(refused, [s]);
+    api.hold(s);
+    assert!(api.pump_events(&mut hub, vec![event]).is_empty());
+    let (caught_up, _) = limited(size - 1, || api.owed_to(&mut hub, s, &mut |_, _| panic!()));
+    assert_eq!(caught_up, Some(false));
 }

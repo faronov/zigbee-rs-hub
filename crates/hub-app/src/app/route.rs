@@ -669,9 +669,14 @@ impl Runner {
                 if self.outboxes.contains_key(&sid) || self.sinks.get(&sid).is_none_or(|s| is_slow(&**s, low)) {
                     break;
                 }
-                let Some(frames) = self.api.owed(&mut self.engine, sid) else { break };
-                for f in frames {
-                    self.send_owned(sid, f);
+                let Self { api, engine, sinks, outboxes, cfg, .. } = self;
+                match api.owed_to(engine, sid, &mut |s, frame| push(sinks, outboxes, cfg, s, frame)) {
+                    Some(true) => {}
+                    Some(false) => {
+                        self.drop_session(sid);
+                        break;
+                    }
+                    None => break,
                 }
             }
         }
