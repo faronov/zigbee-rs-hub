@@ -11,6 +11,12 @@ const golden = fs.readFileSync(path.join(root, 'crates/zdefc/tests/golden/tuya-t
 if (Buffer.compare(Buffer.from(cbor), golden) !== 0) throw new Error('wasm output differs from the golden CBOR');
 const yaml = z.decompile(cbor, 'yaml');
 if (Buffer.compare(Buffer.from(z.compile(yaml, 'yaml')), golden) !== 0) throw new Error('round trip differs');
+for (const list of ['[]', '["0006", "0400/0391"]']) {
+    const bytes = z.compile(`${src}\nx-configure: ${list}\n`, 'yaml');
+    const editable = z.decompile(bytes, 'yaml');
+    if (!JSON.parse(z.check(editable, 'yaml')).ok || Buffer.compare(Buffer.from(z.compile(editable, 'yaml')), bytes) !== 0)
+        throw new Error(`x-configure round trip differs: ${editable}`);
+}
 const bad = JSON.parse(z.check('zdef: 1\nid: x\n', 'yaml'));
 if (bad.ok || bad.errors.length === 0) throw new Error('check accepted a broken definition');
 console.log('wasm ok:', cbor.length, 'B', z.content_hash(cbor).slice(0, 16), '|', bad.errors[0].message);

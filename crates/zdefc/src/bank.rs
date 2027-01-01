@@ -1,7 +1,7 @@
 //! Catalog bank builder (spec 9.1, 9.3): catalog form, string table, index,
 //! 4 KiB deflate blocks, signed header, shards and the signed manifest.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use zdef::bank::{self as zb, BLOCK_MAX, FORMAT, HEADER_LEN, Header, IndexEntry, ShardRecord};
 use zdef::cbor::{Head, Reader, Writer};
 use zdef::matching::{clause_keys, key_flags};
@@ -128,7 +128,7 @@ fn top_extension(k: &[u8]) -> bool {
 
 /// Visits text strings (not map keys, not template params, not top-level
 /// extensions) in an encoded item.
-fn walk_texts(r: &mut Reader<'_>, f: &mut dyn FnMut(&str), top: bool) -> Result<(), String> {
+fn walk_texts<'a>(r: &mut Reader<'a>, f: &mut dyn FnMut(&'a str), top: bool) -> Result<(), String> {
     match r.peek().map_err(ce)? {
         Head::Text(_) => f(r.text().map_err(ce)?),
         Head::Array(_) => {
@@ -352,32 +352,50 @@ pub fn build_bank(items: &[&Item], params: &BankParams) -> Result<BuiltBank, Str
         forms.push(it.catalog_bytes()?);
     }
 
-    // String table: strings that occur in at least two definitions, largest saving first.
-    let mut count: HashMap<String, usize> = HashMap::new();
+    // In v2, repeats in one block are already cheap DEFLATE back-references.
+    // Estimate the blocks before substitution to avoid a circular dependency.
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut used = 0;
     for b in &forms {
-        let mut seen: Vec<String> = Vec::new();
+        if params.format == zb::FORMAT_V1 || used + 2 + b.len() > BLOCK_MAX {
+            seen.clear();
+            used = 0;
+        }
+        used += 2 + b.len();
         walk_texts(
             &mut Reader::new(b),
             &mut |s| {
-                if !seen.iter().any(|x| x == s) {
-                    seen.push(s.to_string());
+                if seen.insert(s) {
+                    *count.entry(s).or_default() += 1;
                 }
             },
             true,
         )?;
-        for s in seen {
-            *count.entry(s).or_default() += 1;
-        }
     }
     let mut strings: Vec<(String, usize)> = count
         .into_iter()
         .filter(|(s, c)| *c >= 2 && text_len(s) > 1)
+        .map(|(s, c)| (s.to_owned(), c))
         .collect();
     strings.sort_by(|a, b| {
         (b.1 * text_len(&b.0))
             .cmp(&(a.1 * text_len(&a.0)))
             .then(a.0.cmp(&b.0))
     });
+    if params.format == zb::FORMAT_V2 {
+        // The flash table is not compressed. Charge each entry for its
+        // UTF-8 bytes and one u32 offset. Skipped entries consume no index.
+        let mut next = 0;
+        strings.retain(|(s, count)| {
+            let saved = text_len(s).saturating_sub(ref_len(next)) * count;
+            if saved <= s.len() + 4 {
+                return false;
+            }
+            next += 1;
+            true
+        });
+    }
     let table: HashMap<String, usize> = strings
         .iter()
         .enumerate()

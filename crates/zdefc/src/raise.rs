@@ -617,6 +617,13 @@ impl R<'_> {
     ) {
         for (k, raw) in ext {
             match table.iter().find(|x| x.0 as u64 == *k) {
+                Some((_, "x-configure")) => match Reader::new(raw).text() {
+                    Ok(text) => out.push((
+                        "x-configure",
+                        flow(seq(text.split_terminator(',').map(s).collect())),
+                    )),
+                    Err(_) => self.errs.push("invalid x-configure text".into()),
+                },
                 Some((_, name)) => match raw_node(&mut Reader::new(raw)) {
                     Ok(n) => out.push((name, n)),
                     Err(e) => self.errs.push(e),
