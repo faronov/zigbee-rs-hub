@@ -10,6 +10,14 @@ Changes not released yet are fragments in [changelog.d/](changelog.d/), one
 file per pull request; the release pull request assembles them into its
 section (`tools/changelog.py build`, [CONTRIBUTING.md](CONTRIBUTING.md#changelog)).
 
+## 0.7.13 (2027-01-02)
+
+### What's new
+
+- [Network Doctor](docs/network-health.md) suggests what to check. Black Box shows recent incidents, even if the page was closed.
+- Developer edition: [Device Lab](docs/device-support.md#147-zcl-console-api-13) records a device's frames in ZCL, compares reported values and saves the recording as JSON.
+- Run the hub on an original Raspberry Pi Zero, Zero W or Pi 1 with the separate signed [Linux `armv6` binary](docs/linux.md).
+
 ## 0.7.12 (2027-01-02)
 
 ### What's new
