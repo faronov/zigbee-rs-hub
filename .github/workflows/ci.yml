@@ -357,10 +357,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [aarch64, armv7, mips, mipsel]
+        arch: [aarch64, armv6, armv7, mips, mipsel]
         # A pull request without `full`: aarch64 only (PR_LINUX_CROSS of the selection rules);
-        # armv7 and MIPS on main, the nightly, workflow_dispatch and the label full-ci.
-        exclude: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[]' || '[{"arch":"armv7"},{"arch":"mips"},{"arch":"mipsel"}]') }}
+        # armv6, armv7 and MIPS on main, the nightly, workflow_dispatch and the label full-ci.
+        exclude: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[]' || '[{"arch":"armv6"},{"arch":"armv7"},{"arch":"mips"},{"arch":"mipsel"}]') }}
     env:
       ARCH: ${{ matrix.arch }}
     steps:
@@ -373,7 +373,7 @@ jobs:
         if: ${{ !startsWith(matrix.arch, 'mips') }}
         with:
           image: ${{ env.BINFMT_IMAGE }}
-      - name: Smoke test under QEMU (aarch64, armv7; the simulated radio)
+      - name: Smoke test under QEMU (aarch64, armv6 on ARM1176, armv7; the simulated radio)
         run: tools/ci/linux-cross.sh smoke-qemu
       - name: Start and stop under QEMU (MIPS, a TCP radio that is not there)
         run: tools/ci/linux-cross.sh mips-start-stop

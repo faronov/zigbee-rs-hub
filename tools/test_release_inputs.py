@@ -42,9 +42,11 @@ class Groups(unittest.TestCase):
         self.assertEqual(outputs, [(g, g) for g in ri.GROUPS])
 
     def test_every_linux_binarys_sum_reaches_the_release_set(self):
-        for name, arches in (("linux", ["x86_64", "aarch64", "armv7"]), ("linux-mips", ["mips", "mipsel"])):
+        for name, arches in (("linux", ["x86_64", "aarch64", "armv6", "armv7"]), ("linux-mips", ["mips", "mipsel"])):
             text = job(name)
             self.assertIn(f"arch: [{', '.join(arches)}]", text)
+            if name == "linux":
+                self.assertIn(f"for arch in {' '.join(arches)}; do test -f", job("assemble"))
             self.assertEqual(re.findall(r"^            (\w+): \$\{\{ steps\.sum\.outputs\.(\w+) \}\}$", text, re.M),
                              [(a, a) for a in arches])
 

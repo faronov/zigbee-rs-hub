@@ -61,7 +61,7 @@ FULL_INPUTS = (".github/workflows/ci.yml", ".github/actions/**", "tools/ci/lib.s
 # path its job names); the shared crates of S31_INPUTS leave it to main.
 S31_OWN = ("firmware/s31hub/**", "tools/check-s31-placement.py", "tools/ci/s31hub.sh")
 # linux-cross's architectures on a pull request without `full`
-# (ci.yml's matrix excludes the others: armv7 and MIPS under QEMU).
+# (ci.yml's matrix excludes the others: armv6, armv7 and MIPS under QEMU).
 PR_LINUX_CROSS = ("aarch64",)
 
 # No job builds or reads these (the always-run checks job reads the docs).

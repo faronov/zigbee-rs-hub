@@ -97,7 +97,7 @@ class Jobs(unittest.TestCase):
         self.assertIsNone(j["s31hub"].toolchain)
         self.assertEqual((j["zdef-nostd"].toolchain, j["zdef-nostd"].xtensa), ("stable", j["firmware"].xtensa))
         self.assertIn("wasm32-unknown-unknown", j["zdefc-wasm"].targets)
-        self.assertEqual(j["linux-cross"].matrix_arch, ["aarch64", "armv7", "mips", "mipsel"])
+        self.assertEqual(j["linux-cross"].matrix_arch, ["aarch64", "armv6", "armv7", "mips", "mipsel"])
         self.assertIsNone(j["docs"].gate)
         self.assertEqual({k for k, v in j.items() if v.esp}, {"firmware", "s31hub", *(set(self.cc.IMAGES) - {"tbr"})})
         self.assertEqual({v.lane for v in j.values() if not v.esp}, {"host"})

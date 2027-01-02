@@ -1255,9 +1255,10 @@ class AddLinuxTests(unittest.TestCase):
         (out / "release-manifest.json").write_text(json.dumps({"version": "0.6.0", "extra_files": [], "boards": []}))
         (out / "a.bin").write_bytes(b"a")
         (out / "compat-passport.json").write_text("{}")
-        for arch in ("x86_64", "aarch64", "armv7", "mipsel"):
+        arches = ["x86_64", "aarch64", "armv6", "armv7", "mipsel"]
+        for arch in arches:
             (linux / f"zigbee-rs-hub-{arch}").write_bytes(arch.encode())
-        self.assertEqual(release_images.add_linux(out, linux, "0.6.0"), ["x86_64", "aarch64", "armv7", "mipsel"])
+        self.assertEqual(release_images.add_linux(out, linux, "0.6.0"), arches)
         # Into the full manifest; the signed one names it (and so covers them).
         m = release_images.load_manifest(out / "release-manifest.json")
         names = [f["name"] for f in m["extra_files"]]
@@ -1266,11 +1267,17 @@ class AddLinuxTests(unittest.TestCase):
         passport = next(f for f in m["extra_files"] if f["name"] == "compat-passport.json")
         self.assertEqual(passport["sha256"], hashlib.sha256(b"{}").hexdigest())
         sums = dict(reversed(l.split("  ")) for l in (out / "SHA256SUMS").read_text().splitlines())
-        self.assertEqual(sums["zigbee-rs-hub-0.6.0-linux-armv7"], hashlib.sha256(b"armv7").hexdigest())
         self.assertEqual(sums["release-manifest.json"], hashlib.sha256((out / "release-manifest.json").read_bytes()).hexdigest())
-        (linux / "zigbee-rs-hub-armv7").unlink()
-        with self.assertRaises(release_images.ReleaseError):
-            release_images.add_linux(out, linux, "0.6.0")
+        for arch in ("armv6", "armv7"):
+            name = f"zigbee-rs-hub-0.6.0-linux-{arch}"
+            digest = hashlib.sha256(arch.encode()).hexdigest()
+            self.assertEqual(sums[name], digest)
+            self.assertEqual(next(f["sha256"] for f in m["extra_files"] if f["name"] == name), digest)
+            src = linux / f"zigbee-rs-hub-{arch}"
+            src.unlink()
+            with self.assertRaisesRegex(release_images.ReleaseError, f"no {arch} binary"):
+                release_images.add_linux(out, linux, "0.6.0")
+            src.write_bytes(arch.encode())
 
 
 class ManifestSplitTests(unittest.TestCase):

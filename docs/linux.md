@@ -22,6 +22,7 @@ them).
 |---|---|---|---|
 | `x86_64` | yes | `linux/amd64` | PC, NAS, VM |
 | `aarch64` | yes | `linux/arm64` | Raspberry Pi 3/4/5 (64-bit OS), Home Assistant Green/Yellow |
+| `armv6` | from the first release after 0.7.12 (hard-float, VFPv2) | no | original Raspberry Pi Zero, Zero W and Pi 1 (ARM1176) |
 | `armv7` | yes | `linux/arm/v7` | Raspberry Pi 2/3 (32-bit OS) |
 | `mips`, `mipsel` | yes, best effort (soft-float, without `--radio sim`; a release has them when their nightly build succeeded) | no | OpenWrt routers with 64 MB+ RAM (below) |
 
@@ -146,8 +147,12 @@ reaches the LAN: use the address, or `--network host`.
 
 ## Install the binary (systemd)
 
+Choose a release with the binary for your CPU. On the original Pi Zero,
+Zero W and Pi 1 use `armv6`, not `armv7`. The ARMv6 build runs in CI on
+an emulated ARM1176; it has not been tested on a physical Pi.
+
 ```sh
-v=0.7.11 arch=aarch64   # the newest release; x86_64, aarch64, armv7, mips, mipsel
+v=0.7.11 arch=aarch64   # example; set the version and architecture from the release
 base=https://github.com/faronov/zigbee-rs-hub/releases/download/hub-v$v
 curl -LO $base/zigbee-rs-hub-$v-linux-$arch -LO $base/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
