@@ -2,7 +2,7 @@
 <!-- source: linux.md sha256:e3b0c44298fc -->
 
 # zigbee-rs-hub в Linux
-<!-- source: #zigbee-rs-hub-on-linux sha256:ac625e051c55 -->
+<!-- source: #zigbee-rs-hub-on-linux sha256:62b36cacd53a -->
 
 `zigbee-rs-hub` — это приложение хаба из ESP-хабов в виде демона для Linux:
 тот же движок устройств, веб-интерфейс, WebSocket API (тот, что использует
@@ -18,6 +18,7 @@ serial-over-TCP в локальной сети. Это один статичес
 | Статические бинарники (musl, без зависимостей) | файлы релиза хаба: `zigbee-rs-hub-<version>-linux-<arch>`, проверяются по `SHA256SUMS` |
 | Образ контейнера (linux/amd64, linux/arm64, linux/arm/v7) | `ghcr.io/faronov/zigbee-rs-hub:<version>`, `:latest` |
 | Дополнение Home Assistant | [faronov/ha-addons](https://github.com/faronov/ha-addons) |
+| OpenWrt (с версии хаба 0.7.12) | [Подписанные репозитории и настройка](https://github.com/faronov/openwrt-zigbee-rs-hub/blob/main/README.ru.md): `opkg` до OpenWrt 25.12, `apk` начиная с 25.12. Укажите радио и включите хаб в `/etc/config/zigbee-rs-hub`. |
 
 | Архитектура | Бинарник | Образ | Типичный хост |
 |---|---|---|---|

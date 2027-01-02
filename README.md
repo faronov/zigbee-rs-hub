@@ -28,6 +28,7 @@ The name leads to the guide for the board.
 | [LilyGO T-ETH series](docs/lilygo-t-eth.md) with a CC2652 module | USB-UART adapter, not released yet | ⚪ |
 | [Espressif ESP32-S31 board](docs/esp32-s31.md) | build from source | 🧪 |
 | [Linux PC](docs/linux.md) | download or Docker, plus a Zigbee adapter | 🟢 |
+| [OpenWrt routers](https://github.com/faronov/openwrt-zigbee-rs-hub#readme) | `opkg` or `apk`, plus a Zigbee adapter | 🧪 QEMU only |
 | [Raspberry Pi, Home Assistant add-on](docs/linux.md) | the same program, plus a Zigbee adapter | ⚪ |
 
 🟢 tested · 🟡 works for at least one user · ⚪ not tried yet · 🧪 experimental

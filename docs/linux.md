@@ -16,6 +16,7 @@ them).
 | Static binaries (musl, no dependencies) | the hub release's assets: `zigbee-rs-hub-<version>-linux-<arch>`, checked by `SHA256SUMS` |
 | Container image (linux/amd64, linux/arm64, linux/arm/v7) | `ghcr.io/faronov/zigbee-rs-hub:<version>`, `:latest` |
 | Home Assistant add-on | [faronov/ha-addons](https://github.com/faronov/ha-addons) |
+| OpenWrt (from hub 0.7.12) | [Signed feeds and setup](https://github.com/faronov/openwrt-zigbee-rs-hub#readme): `opkg` before OpenWrt 25.12, `apk` from 25.12. Set the radio and enable the hub in `/etc/config/zigbee-rs-hub`. |
 
 | Architecture | Binary | Image | Typical host |
 |---|---|---|---|
