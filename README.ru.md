@@ -13,7 +13,7 @@
 [![Веб-страница хаба: устройства](docs/images/ui/devices.png)](docs/getting-started.ru.md#снимки-экрана)
 
 ## Поддерживаемое оборудование
-<!-- source: #supported-hardware sha256:c4bbfc21e9da -->
+<!-- source: #supported-hardware sha256:0bceacd667a2 -->
 
 Название ведёт к инструкции для платы.
 
@@ -31,6 +31,7 @@
 | [Серия LilyGO T-ETH](docs/lilygo-t-eth.ru.md) с модулем CC2652 | USB-UART-адаптер, ещё не выпущено | ⚪ |
 | [Плата Espressif ESP32-S31](docs/esp32-s31.ru.md) | сборка из исходников | 🧪 |
 | [ПК с Linux](docs/linux.ru.md) | скачать или Docker, нужен Zigbee-адаптер | 🟢 |
+| [Роутеры с OpenWrt](https://github.com/faronov/openwrt-zigbee-rs-hub/blob/main/README.ru.md) | `opkg` или `apk`, нужен Zigbee-адаптер | 🧪 только в QEMU |
 | [Raspberry Pi, дополнение Home Assistant](docs/linux.ru.md) | та же программа, нужен Zigbee-адаптер | ⚪ |
 
 🟢 проверено · 🟡 работает хотя бы у одного пользователя · ⚪ ещё не
