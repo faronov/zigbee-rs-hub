@@ -19,7 +19,7 @@
 | `workflow_dispatch`, тег `hub-v*` | все задачи | все задачи (тег — релиз) |
 
 ## Pull request
-<!-- source: #a-pull-request sha256:2f5d794a67fa -->
+<!-- source: #a-pull-request sha256:d8d05426bb90 -->
 
 Первая задача, *Changed paths*, читает, что меняет pull request (`git diff`
 его merge-коммита относительно базы), и выбирает задачи через
@@ -33,7 +33,7 @@
 | CI | задачи Rust на хосте (тесты, clippy, fmt, Miri, демон Linux, zdef) | всё, кроме документации, инструментов на Python, крейта одного образа, другого workflow |
 | CI | задача образа ESP | его собственный крейт или скрипт (`firmware/donglem/` собирает только zrh-donglem, `tools/ci/pr2.sh` — только zrh-pr2), файл, который называет его задача (его `sdkconfig`, эталон его манифеста, запускаемый ею инструмент); общий код (крейты хаба, общие крейты прошивок, `Cargo.*`, путь, не названный ни одним правилом) собирает только представительные образы: **tbr** (S3, ZRHP, PSRAM), **gw03** (lite, EZSP, самая тесная флеш-память: проверка размера), **gw90** (lite, ZNP, 16 МБ), **mp10** (ZNP на S3 с Ethernet CH390) |
 | CI | zrh-s31hub | его собственные пути (`firmware/s31hub/`, его скрипт); общие крейты, которые он линкует (`S31_INPUTS`), собирают его на `main` и с `full-ci` |
-| CI | linux-cross | aarch64 вместе с задачами Rust на хосте; armv7, MIPS и MIPSel (QEMU) — на `main`, ночью, по `workflow_dispatch` и с `full-ci` |
+| CI | linux-cross | aarch64 вместе с задачами Rust на хосте; armv6 (QEMU ARM1176), armv7, MIPS и MIPSel — на `main`, ночью, по `workflow_dispatch` и с `full-ci` |
 | Hub release | пробный прогон | собственно инструменты релиза: `hub-release.yml`, `tools/release-group.sh`, `release-inputs.py`, `release-images.py`, `release-notes.py`, `release-gates.py`, `sign-manifest.py`, `manifest-golden.py`, `make-otadata.py`, `flasher_site.py`, паспорт, `tools/golden/`, `keys/`, `boards/`, `firmware/linux/Dockerfile` — или метка **`release-dry-run`**. Не входные данные образов (версии, `sdkconfig.*`, `Cargo.lock`, таблицы разделов, скрипты сборки): их собирают задачи образов, и каждая выполняет пробный прогон `release-images.py` для своей платы |
 | Fuzz | smoke | цели, чей код изменился: крейты, которые называет цель, и все крейты, которые они линкуют, по 20 с каждая |
 
@@ -167,7 +167,7 @@ failing: CI* (или *: Hub release*, от ночного пробного пр�
 упавшую задачу или образ.
 
 ### Задачи сборки релиза
-<!-- source: #the-releases-build-jobs sha256:048f3295a64c -->
+<!-- source: #the-releases-build-jobs sha256:82f416bf753d -->
 
 `hub-release.yml` собирает образы параллельно, по задаче на группу образов
 (*Images …*), на раннерах GitHub:
@@ -206,8 +206,9 @@ rs-matter (в zrh-pr2-matter и в программах для Linux) тепер
 | Сборка и упаковка образов | 76 мин (108 в пробном прогоне) | 14 мин: проверки 1, самая долгая группа 10, упаковка 3 |
 | Время раннеров на весь прогон | 101 мин | 140 мин |
 
-Одновременно идут пятнадцать задач образов и пять для Linux, а на аккаунт
-приходится 20: если раннеры заняты другими прогонами, задачи ждут.
+Пятнадцать задач сборки образов и шесть для Linux делят 20 раннеров аккаунта.
+Для релиза обязательны x86_64, aarch64, armv6 и armv7; MIPS — по возможности.
+В образ контейнера по-прежнему входят только x86_64, aarch64 и armv7.
 
 Новый образ добавляют в группу в `tools/release-inputs.py` (`GROUPS`), а его
 сборку в `tools/release-group.sh`; `tools/test_release_inputs.py`

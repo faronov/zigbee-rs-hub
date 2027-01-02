@@ -2,7 +2,7 @@
 <!-- source: linux.md sha256:e3b0c44298fc -->
 
 # zigbee-rs-hub в Linux
-<!-- source: #zigbee-rs-hub-on-linux sha256:62b36cacd53a -->
+<!-- source: #zigbee-rs-hub-on-linux sha256:794e9d474b4b -->
 
 `zigbee-rs-hub` — это приложение хаба из ESP-хабов в виде демона для Linux:
 тот же движок устройств, веб-интерфейс, WebSocket API (тот, что использует
@@ -24,6 +24,7 @@ serial-over-TCP в локальной сети. Это один статичес
 |---|---|---|---|
 | `x86_64` | да | `linux/amd64` | ПК, NAS, ВМ |
 | `aarch64` | да | `linux/arm64` | Raspberry Pi 3/4/5 (64-битная ОС), Home Assistant Green/Yellow |
+| `armv6` | с первого релиза после 0.7.12 (hard-float, VFPv2) | нет | оригинальные Raspberry Pi Zero, Zero W и Pi 1 (ARM1176) |
 | `armv7` | да | `linux/arm/v7` | Raspberry Pi 2/3 (32-битная ОС) |
 | `mips`, `mipsel` | да, по возможности (soft-float, без `--radio sim`; попадают в релиз, если их nightly-сборка прошла) | нет | роутеры с OpenWrt и RAM от 64 MB (ниже) |
 
@@ -147,10 +148,14 @@ systemd-resolved хоста в Home Assistant OS); в контейнере в с
 используйте адрес или `--network host`.
 
 ## Установка бинарника (systemd)
-<!-- source: #install-the-binary-systemd sha256:52b2aea1bdee -->
+<!-- source: #install-the-binary-systemd sha256:c0647351eec2 -->
+
+Выберите релиз с бинарником для вашего процессора. Для оригинальных Pi Zero,
+Zero W и Pi 1 нужен `armv6`, а не `armv7`. В CI сборку ARMv6 запускаем
+на эмуляторе ARM1176; на самой плате Raspberry Pi её не проверяли.
 
 ```sh
-v=0.7.11 arch=aarch64   # the newest release; x86_64, aarch64, armv7, mips, mipsel
+v=0.7.11 arch=aarch64   # пример; укажите версию и архитектуру из релиза
 base=https://github.com/faronov/zigbee-rs-hub/releases/download/hub-v$v
 curl -LO $base/zigbee-rs-hub-$v-linux-$arch -LO $base/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS

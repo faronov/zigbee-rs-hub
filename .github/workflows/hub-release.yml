@@ -70,16 +70,15 @@ name: Hub release
 # input) and SHA256SUMS.
 #
 # Linux (firmware/linux, docs/linux.md): the static musl binaries of
-# zigbee-rs-hub for x86_64, aarch64, armv7, mips and mipsel
+# zigbee-rs-hub for x86_64, aarch64, armv6, armv7, mips and mipsel
 # (`zigbee-rs-hub-<version>-linux-<arch>`, in SHA256SUMS too; built by
 # tools/build-linux.sh, MIPS with a pinned nightly) and the container image
 # ghcr.io/faronov/zigbee-rs-hub:<version> (and :latest for a release that
 # is not a pre-release) for linux/amd64, linux/arm64 and linux/arm/v7, from
 # those binaries. firmware/linux/Cargo.toml carries the release version.
 # MIPS (tier 3, nightly) is best effort: its job (linux-mips) may fail
-# without failing the release. The image needs only the tier-2 binaries
-# (linux); the release waits for linux-mips but needs only them too, and
-# attaches a MIPS binary only when it was built.
+# without failing the release. The release requires all four binaries
+# from linux; the container uses three of them (no armv6).
 # The image is built and run on every platform in `docker` and pushed by a
 # tagged run only, in `docker-push` (GITHUB_TOKEN, packages: write): after
 # `sign` for a production release, from the release set's binaries checked
@@ -559,11 +558,12 @@ jobs:
         runs-on: ubuntu-latest
         strategy:
             matrix:
-                arch: [x86_64, aarch64, armv7]
+                arch: [x86_64, aarch64, armv6, armv7]
         # Each binary's SHA-256, checked in `assemble`.
         outputs:
             x86_64: ${{ steps.sum.outputs.x86_64 }}
             aarch64: ${{ steps.sum.outputs.aarch64 }}
+            armv6: ${{ steps.sum.outputs.armv6 }}
             armv7: ${{ steps.sum.outputs.armv7 }}
         steps:
             - uses: actions/checkout@v4
@@ -792,7 +792,7 @@ jobs:
                   merge-multiple: true
                   path: linux
             # Fails unless dist/ is what `build` packaged (its list, every file on it, no other file) and each Linux
-            # binary is the one its job built; the three the image needs must be there.
+            # binary is the one its job built; only MIPS may be absent.
             - name: The files, as their jobs recorded them
               env:
                   SUMS: ${{ needs.build.outputs.sums }}
@@ -801,7 +801,7 @@ jobs:
               run: |
                   set -euo pipefail
                   tools/check-release-set.sh dist
-                  for arch in x86_64 aarch64 armv7; do test -f "linux/zigbee-rs-hub-$arch"; done
+                  for arch in x86_64 aarch64 armv6 armv7; do test -f "linux/zigbee-rs-hub-$arch"; done
                   for f in linux/*; do
                     want=$(jq -rn --argjson a "$LINUX" --argjson b "$MIPS" --arg k "${f#linux/zigbee-rs-hub-}" '($a + $b)[$k] // empty')
                     [ -n "$want" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ] \

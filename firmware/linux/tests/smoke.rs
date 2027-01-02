@@ -5,6 +5,8 @@
 //! SIGTERM; the same on the simulated Z-Stack NCP (`--backend znp`); the
 //! Matter bridge bridges the devices of every backend, and turns off.
 //! `ZRH_SMOKE_BIN` runs another build of it (CI: the static musl binary).
+//! `ZRH_SMOKE_ARCH` checks its update target. `ZRH_SMOKE_QEMU` can name
+//! a user-mode emulator on Linux without binfmt handlers.
 
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -52,7 +54,14 @@ impl Hub {
     }
 
     fn start_with(data: &std::path::Path, port: u16, extra: &[&str]) -> Hub {
-        let child = Command::new(binary())
+        let mut command = if let Some(qemu) = std::env::var_os("ZRH_SMOKE_QEMU") {
+            let mut cmd = Command::new(qemu);
+            cmd.arg(binary());
+            cmd
+        } else {
+            Command::new(binary())
+        };
+        let child = command
             .args(extra)
             .args(["--matter-port", &free_udp_port().to_string()])
             .args(["--radio", "sim", "--sim-devices", "--listen"])
@@ -217,6 +226,15 @@ fn serves_the_api_keeps_its_data_and_stops_on_sigterm() {
     assert_eq!(sys["result"]["updates"]["ota"], "store", "{sys}");
     // The hub's own update is off unless configured: its status says why.
     let r = call(&mut ws, 3, json!({"type": "firmware/status"}));
+    if let Ok(arch) = std::env::var("ZRH_SMOKE_ARCH") {
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(r["result"]["board"], format!("linux-{arch}"), "{r}");
+        assert_eq!(
+            r["result"]["asset"],
+            format!("zigbee-rs-hub-{version}-linux-{arch}"),
+            "{r}"
+        );
+    }
     assert_eq!(
         (
             r["result"]["method"].as_str(),

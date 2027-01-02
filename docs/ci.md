@@ -30,7 +30,7 @@ it as success).
 | CI | host Rust jobs (tests, clippy, fmt, Miri, Linux daemon, zdef) | anything but docs, Python tools, its own image's crate, another workflow |
 | CI | an ESP image's job | its own crate or script (`firmware/donglem/` builds only zrh-donglem, `tools/ci/pr2.sh` only zrh-pr2), a file its job names (its `sdkconfig`, its manifest golden, a tool it runs); shared code (the hub's crates, shared firmware crates, `Cargo.*`, a path no rule names) builds the representative images only: **tbr** (S3, ZRHP, PSRAM), **gw03** (lite, EZSP, the tightest flash: the size gate), **gw90** (lite, ZNP, 16 MB), **mp10** (ZNP on the S3 with CH390 Ethernet) |
 | CI | zrh-s31hub | its own paths (`firmware/s31hub/`, its script); the shared crates it links (`S31_INPUTS`) build it on `main` and with `full-ci` |
-| CI | linux-cross | aarch64 with the host Rust jobs; armv7, MIPS and MIPSel (QEMU) on `main`, nightly, `workflow_dispatch` and with `full-ci` |
+| CI | linux-cross | aarch64 with the host Rust jobs; armv6 (QEMU ARM1176), armv7, MIPS and MIPSel on `main`, nightly, `workflow_dispatch` and with `full-ci` |
 | Hub release | dry run | the release tooling proper: `hub-release.yml`, `tools/release-group.sh`, `release-inputs.py`, `release-images.py`, `release-notes.py`, `release-gates.py`, `sign-manifest.py`, `manifest-golden.py`, `make-otadata.py`, `flasher_site.py`, the passport, `tools/golden/`, `keys/`, `boards/`, `firmware/linux/Dockerfile` — or the label **`release-dry-run`**. Not the images' inputs (versions, `sdkconfig.*`, `Cargo.lock`, partition tables, build scripts): the image jobs build those and run `release-images.py`'s dry run per board |
 | Fuzz | smoke | the targets whose code changed: the crates a target names and every crate those link, 20 s each |
 
@@ -194,8 +194,9 @@ byte for byte; one job had built them one after another. For that, rs-matter's b
 | Building and packaging the images | 76 min (108 in its dry run) | 14 min: checks 1, the slowest group 10, packaging 3 |
 | Runner time of the whole run | 101 min | 140 min |
 
-Fifteen image jobs and five Linux ones run at once, of the account's 20:
-when other runs hold runners, they wait for them.
+Fifteen image jobs and six Linux ones share the account's 20 runners.
+The release requires x86_64, aarch64, armv6 and armv7; MIPS is best effort.
+The container still uses only x86_64, aarch64 and armv7.
 
 A new image goes into a group in `tools/release-inputs.py` (`GROUPS`), with
 its build in `tools/release-group.sh`; `tools/test_release_inputs.py`,

@@ -3,7 +3,7 @@
 # architecture: musl, cargo-zigbuild (zig as the C toolchain and linker),
 # profile `linux` (size-optimised, stripped, panic = abort).
 #
-#   tools/build-linux.sh ARCH OUT      ARCH: x86_64 aarch64 armv7 mips mipsel
+#   tools/build-linux.sh ARCH OUT      ARCH: x86_64 aarch64 armv6 armv7 mips mipsel
 #
 # Needs rustup, cargo-zigbuild and zig (`pip install ziglang cargo-zigbuild`).
 # MIPS is a tier-3 Rust target (no prebuilt standard library): a pinned
@@ -18,10 +18,11 @@ nightly=${ZRH_MIPS_TOOLCHAIN:-nightly-2026-11-01}
 case "$arch" in
   x86_64) target=x86_64-unknown-linux-musl ;;
   aarch64) target=aarch64-unknown-linux-musl ;;
+  armv6) target=arm-unknown-linux-musleabihf ;;
   armv7) target=armv7-unknown-linux-musleabihf ;;
   mips) target=mips-unknown-linux-musl ;;
   mipsel) target=mipsel-unknown-linux-musl ;;
-  *) echo "unknown architecture $arch (x86_64 aarch64 armv7 mips mipsel)" >&2; exit 2 ;;
+  *) echo "unknown architecture $arch (x86_64 aarch64 armv6 armv7 mips mipsel)" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 # rs-matter puts its build time into the image (Matter's "last known good" time, seconds since 2000): with

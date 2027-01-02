@@ -112,6 +112,7 @@ impl Default for Settings {
 /// The release's name of this build's architecture.
 pub fn arch() -> &'static str {
     match std::env::consts::ARCH {
+        "arm" if env!("ZRH_LINUX_TARGET") == "arm-unknown-linux-musleabihf" => "armv6",
         "arm" => "armv7",
         "mips" if cfg!(target_endian = "little") => "mipsel",
         a => a,

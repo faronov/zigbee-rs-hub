@@ -29,7 +29,7 @@ backend (ZRHP, EZSP, ZNP): [On Linux](#on-linux) and
 
 | | |
 |---|---|
-| Board | SONOFF ZBBridge-PR2 (ESP32-S3, 16 MB flash, 8 MB octal PSRAM); the Linux daemon (x86_64, aarch64, armv7, mips, mipsel) |
+| Board | SONOFF ZBBridge-PR2 (ESP32-S3, 16 MB flash, 8 MB octal PSRAM); the Linux daemon (x86_64, aarch64, armv6, armv7, mips, mipsel) |
 | Image | `zrh-pr2-matter` (app version `zrh-pr2-matter-<version>`, release board id `sonoff-zbbridge-pr2-matter`): `tools/build-hub-firmware.sh --layout pr2-matter` → `target-pr2-matter/` (feature `matter-bridge`, `firmware/hub/sdkconfig.matter`) |
 | Stack | [rs-matter](https://github.com/project-chip/rs-matter) 0.5.1 (its stack, rs-matter-stack 0.5.1, as `rs_matter::stack`) + rs-matter-espidf 0.2.0 (the NVS store) (Rust, Apache-2.0), Matter 1.6 data model revisions |
 | Crate | `crates/hub-matter` (host-testable), firmware glue `firmware/hub/src/matter.rs`, Linux glue `firmware/linux/src/matter.rs` (feature `matter`) |

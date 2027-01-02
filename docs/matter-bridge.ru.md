@@ -2,7 +2,7 @@
 <!-- source: matter-bridge.md sha256:e3b0c44298fc -->
 
 # Мост Matter (экспериментально)
-<!-- source: #matter-bridge-experimental sha256:fec55e76b888 -->
+<!-- source: #matter-bridge-experimental sha256:3f923e92cfd3 -->
 
 Устройства Zigbee хаба в контроллерах Matter (интеграция Matter в Home
 Assistant, Apple Home, Google Home, …) как **мостовые устройства**: хаб —
@@ -30,7 +30,7 @@ DAC от PAA, декларация сертификации и сертифик�
 
 | | |
 |---|---|
-| Плата | SONOFF ZBBridge-PR2 (ESP32-S3, 16 MB flash, 8 MB octal PSRAM); демон для Linux (x86_64, aarch64, armv7, mips, mipsel) |
+| Плата | SONOFF ZBBridge-PR2 (ESP32-S3, 16 MB flash, 8 MB octal PSRAM); демон для Linux (x86_64, aarch64, armv6, armv7, mips, mipsel) |
 | Образ | `zrh-pr2-matter` (версия приложения `zrh-pr2-matter-<version>`, id релизной платы `sonoff-zbbridge-pr2-matter`): `tools/build-hub-firmware.sh --layout pr2-matter` → `target-pr2-matter/` (feature `matter-bridge`, `firmware/hub/sdkconfig.matter`) |
 | Стек | [rs-matter](https://github.com/project-chip/rs-matter) 0.5.1 (его стек, rs-matter-stack 0.5.1, как `rs_matter::stack`) + rs-matter-espidf 0.2.0 (хранилище NVS) (Rust, Apache-2.0), ревизии модели данных Matter 1.6 |
 | Крейт | `crates/hub-matter` (проверяется на хосте), связка с прошивкой `firmware/hub/src/matter.rs`, связка с Linux `firmware/linux/src/matter.rs` (feature `matter`) |

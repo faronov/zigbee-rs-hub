@@ -367,7 +367,7 @@ def check_trust(name: str, image: bytes, keys: list[bytes | None]) -> None:
 
 
 # The Linux binaries (hub-release.yml jobs linux and linux-mips): the tier-2 ones are required.
-LINUX_ARCHES = {"x86_64": True, "aarch64": True, "armv7": True, "mips": False, "mipsel": False}
+LINUX_ARCHES = {"x86_64": True, "aarch64": True, "armv6": True, "armv7": True, "mips": False, "mipsel": False}
 
 
 # The release's manifests (docs/release-signing.md, "Two manifests"). `release-manifest-full.json` is everything
