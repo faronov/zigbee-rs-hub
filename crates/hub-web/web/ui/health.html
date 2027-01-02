@@ -1,6 +1,11 @@
 <section class="card"><div class="row"><h2 style="flex:1;margin:0">Network health</h2><span id="hht" class="mut"></span><button id="hhr">Refresh</button></div>
 <div class="row" style="gap:1.2em;align-items:flex-start;margin-top:.6em"><div id="hhs" style="text-align:center;min-width:6em"></div><ul id="hhw" class="ents" style="flex:1;min-width:14em;margin:0"></ul><dl class="kv" id="hhn" style="flex:1;min-width:14em"></dl></div>
 <p class="mut" id="hhno"></p></section>
+<section class="card" style="min-width:0;overflow-wrap:anywhere"><h2>Network Doctor</h2>
+<div id="hhadvice"></div>
+<details><summary style="cursor:pointer">Black Box · recent incidents <span class="mut" id="hhcount"></span></summary>
+<p class="mut">Newest first, since startup or a network change. Consecutive failures or route changes within a minute share the first timestamp.</p>
+<ul class="ents" id="hhlog" style="max-height:20em;overflow:auto"></ul></details></section>
 <section class="card" style="min-width:0"><h2>Devices <span id="hhc" class="mut"></span></h2><div style="overflow-x:auto"><table id="hhd" style="width:100%"></table></div>
 <p class="mut">LQI and RSSI: the coordinator's measure of each device's frames over the last hours (minimum–maximum, the line hour by hour); through a router (↳) they are that router's. A weak link: an average LQI below 80 or RSSI below −85 dBm, 12 or more route changes a day, a fifth of the hub's requests not delivered, or 3 rejoins.
 <!-- hx:start -->
@@ -30,8 +35,33 @@ for(const k of["mac_tx_failures","delivery_failures","lost_acks","cca_failures",
 hhRow=d=>({style:"cursor:pointer;border-top:1px solid var(--line)",onclick:()=>hhOpen(d)});
 hhRf=()=>call("network/health",{refresh:true,limit:0}).then(hhLoad);
 // hx:end
-async function hhLoad(){let o=0,d=[],r;try{do{r=await call("network/health",{offset:o});d=d.concat(r.devices);o=r.next}while(o!=null&&d.length<2e3)}catch(e){return toast("network/health: "+e.message)}
+async function hhLoad(){let o=0,d=[],r;try{do{const p=await call("network/health",{offset:o,incidents:o==0});if(!o)r=p;d=d.concat(p.devices);o=p.next}while(o!=null&&d.length<2e3)}catch(e){return toast("network/health: "+e.message)}
  hhD=d;hhR=r;hhDraw()}
+function hhDoctor(){
+ const box=$("#hhadvice"),log=$("#hhlog"),events=hhR.incidents||[],via=new Map(),tips=new Map();
+ box.textContent="";log.textContent="";
+ const add=(m,k,d)=>{if(!m.has(k))m.set(k,[]);if(d)m.get(k).push(d)};
+ for(const d of hhD){
+  const r=d.route,offline=hhI(d).available===false&&hhI(d).unavailable_reason!="left";
+  if(offline)add(tips,"unavailable",d);
+  if(r&&r.hops>1&&r.age_s<=900&&(d.weak_link||offline))add(via,r.path.at(-2),d);
+  for(const k of d.reasons)add(tips,k=="low_rssi"?"low_lqi":k,d)
+ }
+ const line=(why,tip,ds)=>{const p=el("p",{},el("b",{},why)," · "+tip);
+  if(ds.length){const a=el("div",{class:"mut"});for(const d of new Set(ds)){if(a.textContent)a.append(", ");a.append(dA(d.device,hhM(d)))}p.append(a)}box.append(p)};
+ for(const [n,ds] of via)if(ds.length>1)line("Last hop: "+hhN(n),"These devices recently shared a relay. Check its power and placement first.",ds);
+ const advice={unavailable:"Check power or wake the device and watch Last seen.",low_lqi:"Check nearby metal and distance to the nearest router.",route_changes:"Check for routers that lose power or move.",delivery_failures:"Check power. Wake battery devices before retrying.",rejoins:"Check batteries and nearby routers for power cuts.",ncp_resets:"Check the radio log and power supply."};
+// hx:start
+ Object.assign(advice,{mac_tx_failures:"Check the coordinator's antenna and placement.",lost_acks:"Move the coordinator away from USB and Wi-Fi.",cca_failures:"Check channel energy before moving the coordinator.",channel_energy:"Compare scans at different times before changing channel.",child_table_full:"Pair further sensors near a powered router.",route_table_full:"Check the map for unstable routes."});
+// hx:end
+ for(const x of hhR.reasons)if(advice[x.code])add(tips,x.code);
+ for(const [k,ds] of tips)if(advice[k])line(k=="low_lqi"?"Weak signal":hhT[k]||k,advice[k],ds);
+ if(!box.textContent)box.textContent=hhD.some(d=>d.frames)?"No specific recommendation from recent traffic.":"Waiting for device traffic.";
+ const names={route_changed:"Route changed",not_delivered:"Not delivered",rejoined:"Rejoined",left:"Leave reported",leave_rejoin:"Leaving to rejoin",aged_out:"Child timed out",ncp_reset:"Radio reset",flags_cleared:"Flags cleared",weak_link:"Weak link"};
+ $("#hhcount").textContent=events.length;
+ for(const e of events)log.append(el("li",{},el("span",{class:"n"},e.device?dA(e.device,hhM(e)):"Coordinator"," · "+(names[e.kind]||e.kind)+(e.count?" ×"+e.count:""),e.reasons?.length?el("div",{class:"mut"},e.reasons.map(k=>hhT[k]||k).join(", ")):""),el("span",{class:"mut"},ago(hhR.time-e.age_s))));
+ if(!events.length)log.append(el("li",{class:"mut"},"No incidents recorded."))
+}
 // The LQI range a chart shows: its values ± 8, at least 40 wide.
 function hhRg(v){v=v.filter(x=>x!=null);let lo=Math.min(...v)-8,hi=Math.max(...v)+8;const m=(lo+hi)/2;if(hi-lo<40)[lo,hi]=[m-20,m+20];return[Math.max(0,lo),Math.min(255,hi)]}
 // A sparkline of the hours (null: no frames that hour; a lone hour a dot).
@@ -45,7 +75,7 @@ function hhDraw(){const r=hhR,n=r.network||{},t=n.tables||{},s=$("#hhs"),g={good
  const pc=(a,b)=>a!=null&&b?a+" of "+b+" ("+Math.round(a*100/b)+" %)":a;
  kv($("#hhn"),[["Devices",n.devices+(n.unavailable?", "+n.unavailable+" unavailable":"")],["Routers / end devices",n.routers+" / "+n.end_devices],["Coordinator's neighbours",pc(t.neighbors,t.neighbors_max)],["Children",pc(t.children,t.children_max)],["Route table",pc(t.routes,t.routes_max)]]);
  $("#hhno").textContent=(r.notes||[]).join(". ");$("#hht").textContent=r.hours+" h of history";
- hhTab();
+ hhDoctor();hhTab();
 // hx:start
  $("#hhl").value=(r.energy||{}).light_scan_h||0;hhCnt();hhEn();
 // hx:end

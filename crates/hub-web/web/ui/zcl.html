@@ -6,6 +6,14 @@
 <div class="row"><input id="zmin" placeholder="min s" size="5"><input id="zmax" placeholder="max s" size="5"><input id="zch" placeholder="change" size="6"><button id="zrc">Configure reporting</button><button id="zrr">Read reporting</button></div>
 <div class="row"><input id="zk" placeholder="command 0x…" size="9"><input id="zp" placeholder="payload hex" size="18"><label><input type="checkbox" id="zg"> global</label><label><input type="checkbox" id="ztc"> to client</label><label><input type="checkbox" id="zn"> no default rsp</label><button id="zs">Send</button><button id="zdr">Commands rx</button><button id="zdg">Commands tx</button></div>
 <pre id="zo"></pre></section>
+<!-- dev:start -->
+<section class="card" style="min-width:0;overflow-wrap:anywhere">
+<div class="row"><h2 style="margin:0;flex:1">Device Lab</h2><button id="zlrec" class="p">Record</button><button id="zlsave" disabled>Save JSON</button><button id="zlclear" disabled>Discard</button></div>
+<p id="zlstatus" class="mut">Select a device above. Record up to 256 live frames in this tab.</p>
+<input id="zlpos" type="range" style="width:100%" min="1" max="1" value="1" aria-label="Recorded frame" disabled>
+<div id="zlmeta"></div><div id="zlchanges"></div><div id="zlhex" class="mono mut"></div>
+<p class="mut">Scrub the recording locally. No commands are sent. JSON includes raw payloads; review before sharing.</p></section>
+<!-- dev:end -->
 <section class="card"><h2>Tuya datapoints</h2><div class="row"><input id="zdp" placeholder="dp" size="4"><select id="zdt"><option>bool</option><option>value</option><option>enum</option><option>string</option><option>bitmap</option><option>raw</option></select><input id="zdv" placeholder="value" size="12"><button id="zds">Send DP</button></div><table id="zdl"></table></section>
 <section class="card"><h2>Frames</h2><div class="row"><label><input type="checkbox" id="zl"> live</label><input id="zf" placeholder="cluster filter 0x…" size="10"><button id="zfc">Clear</button></div><table id="zft"></table></section>
 <script>
@@ -42,11 +50,102 @@ function zEps(){call("devices/diagnostics",{device:zDev}).then(d=>{const eps=(d.
 onTab.zcl=()=>{const s=$("#zd"),v=s.value||zDev;s.textContent="";for(const id of Object.keys(devs).filter(i=>devs[i].group==null).sort())s.append(el("option",{value:id},(devs[id].name||id)+(devs[id].model?" · "+devs[id].model:"")));if(v&&devs[v])s.value=v;if(s.value!=zDev||!$("#ze").options.length){zDev=s.value;if(zDev)zEps()}zDraw();zDpDraw()};
 $("#zd").onchange=()=>{zDev=$("#zd").value;for(const k in zDps)delete zDps[k];zEps();zDpDraw()};
 // Live frames: an own subscription to `frames` while the box is ticked.
-$("#zl").onchange=e=>{if(e.target.checked){zSub=++rid;pend[zSub]={ok:()=>{},no:x=>toast(x.message)};ws.send(JSON.stringify({id:zSub,type:"subscribe",topics:["frames"]}))}else if(zSub){call("unsubscribe",{subscription:zSub}).catch(()=>{});zSub=0}};
+function zLost(){zSub=0;$("#zl").checked=false;
+// dev:start
+ if(zRecording)zFinish("Disconnected");
+// dev:end
+}
+function zListen(){
+ if($("#zl").checked){
+  if(zSub)return;
+  if(!ws||ws.readyState!=1){zLost();return toast("Not connected")}
+  const id=zSub=++rid;
+  ws.addEventListener("close",zLost,{once:true});
+  pend[id]={ok:()=>{},no:x=>{if(id==zSub){ws.removeEventListener("close",zLost);zLost();toast(x.message)}}};
+  ws.send(JSON.stringify({id,type:"subscribe",topics:["frames"]}))
+ }else if(zSub){
+  ws.removeEventListener("close",zLost);
+  call("unsubscribe",{subscription:zSub}).catch(()=>{});zSub=0
+ }}
+$("#zl").onchange=zListen;
 $("#zfc").onclick=()=>{zFr.length=0;zDraw()};$("#zf").oninput=()=>zDraw();
-function zFrame(f){if(f.device!=zDev)return;zFr.push(f);if(zFr.length>200)zFr.shift();if(f.tuya)for(const d of f.tuya.dps)zDps[d.dp]=Object.assign({time:f.time},d);zDraw();if(f.tuya)zDpDraw()}
+function zFrame(f){
+// dev:start
+ if(zRecording&&f.device==zRecording.id)zCapture(f);
+// dev:end
+ if(f.device!=zDev)return;zFr.push(f);if(zFr.length>200)zFr.shift();if(f.tuya)for(const d of f.tuya.dps)zDps[d.dp]=Object.assign({time:f.time},d);zDraw();if(f.tuya)zDpDraw()}
 function zDraw(){const t=$("#zft"),c=zH($("#zf").value);if(!$("#zft").offsetParent&&zFr.length)return;t.textContent="";t.append(el("tr",{},...["time","dir","ep","cluster","cmd","payload"].map(h=>el("th",{},h))));
  for(const f of zFr.slice().reverse())if(c==null||f.cluster==c){const z=f.zcl||{};t.append(el("tr",{},el("td",{},ago(f.time)),el("td",{},f.dir),el("td",{},f.endpoint??""),el("td",{},zX(f.cluster)),el("td",{},z.command!=null?(z.frame=="global"?"g ":"")+zX(z.command,2)+(z.manufacturer!=null?" m"+zX(z.manufacturer):""):""),el("td",{class:"mono"},f.hex+(f.tuya?" · "+f.tuya.dps.map(d=>"dp"+d.dp+"="+JSON.stringify(d.value)).join(" "):""))))}}
 function zDpDraw(){const t=$("#zdl");t.textContent="";t.append(el("tr",{},...["dp","type","value","raw","seen",""].map(h=>el("th",{},h))));const tn=["raw","bool","value","string","enum","bitmap"];
  for(const k of Object.keys(zDps).sort((a,b)=>a-b)){const d=zDps[k],n=tn[d.type]||d.type;t.append(el("tr",{},el("td",{},d.dp),el("td",{},n),el("td",{},JSON.stringify(d.value)),el("td",{class:"mono"},d.data),el("td",{},ago(d.time)),el("td",{},el("button",{onclick:()=>{const y="  - key: dp_"+d.dp+"\n    platform: "+(n=="bool"?"switch":n=="enum"?"select":"sensor")+"\n    tuya: ["+d.dp+", "+n+"]\n";(navigator.clipboard?navigator.clipboard.writeText(y):Promise.reject()).then(()=>toast("Snippet copied"),()=>prompt("Definition snippet",y))}},"snippet"))))}}
+// dev:start
+const zTape=[],zPos=$("#zlpos");
+let zRecording=null,zLabel="";
+function zFinish(why){
+ const live=zRecording.live;
+ zRecording=null;
+ $("#zlrec").textContent="Record";$("#zl").disabled=$("#zd").disabled=false;
+ if(!live){$("#zl").checked=false;zListen()}
+ zShow(why)
+}
+$("#zlrec").onclick=()=>{
+ if(zRecording)return zFinish("Stopped");
+ if(!zDev||!devs[zDev])return toast("Select a device");
+ if(zTape.length&&!confirm("Replace this recording?"))return;
+ zTape.length=0;zLabel=devs[zDev].name||zDev;
+ zRecording={id:zDev,start:performance.now(),live:$("#zl").checked};
+ $("#zlrec").textContent="Stop";$("#zl").checked=$("#zl").disabled=$("#zd").disabled=true;
+ zShow("Recording");zListen()
+};
+$("#zlsave").onclick=()=>save("device-lab.json",JSON.stringify({format:"device-lab/1",frames:zTape},null,2));
+$("#zlclear").onclick=()=>{zTape.length=0;zLabel="";zShow("Discarded")};
+function zCapture({dir,endpoint,profile,cluster,hex,lqi,zcl,tuya,length}){
+ zTape.push({ms:Math.round(performance.now()-zRecording.start),dir,endpoint,profile,cluster,hex,lqi,zcl,tuya,length});
+ if(zTape.length==256)zFinish("Full");else zShow("Recording")
+}
+// Decode only fixed-width scalar reports and successful read results.
+// An unknown type ends the walk: its length cannot be inferred.
+function zFields(f){
+ const h=f.zcl,a=[];
+ if(f.tuya)return f.tuya.dps.map(x=>["DP "+x.dp,x.value]);
+ if(h?.frame!="global"||![1,10].includes(h.command))return a;
+ const b=(f.hex.match(/../g)||[]).map(x=>parseInt(x,16));
+ let i=h.manufacturer==null?3:5;
+ while(i+3<=b.length){
+  const id=b[i++]|b[i++]<<8;
+  if(h.command==1&&b[i++]!=0)continue;
+  const t=b[i++],n=t==16||t==48?1:t==49?2:t>=24&&t<=27||t>=32&&t<=35||t>=40&&t<=43?(t&7)+1:0;
+  if(!n||i+n>b.length)break;
+  let v=0;for(let k=0;k<n;k++)v+=b[i++]*256**k;
+  if(t>=40&&t<=43&&v>=256**n/2)v-=256**n;
+  a.push([zX(id),t==16&&v<=1?!!v:v])
+ }
+ return a
+}
+function zShow(state){
+ const n=zTape.length;
+ if(state){
+  $("#zlstatus").textContent=[state,zLabel,n+" / 256"].filter(Boolean).join(" · ");
+  zPos.max=n||1;zPos.value=n||1;
+  zPos.disabled=$("#zlsave").disabled=$("#zlclear").disabled=!!zRecording||!n
+ }
+ const m=$("#zlmeta"),v=$("#zlchanges"),b=$("#zlhex");
+ m.textContent=v.textContent=b.textContent="";if(!n)return;
+ const i=+zPos.value-1,f=zTape[i],h=f.zcl;
+ m.textContent=[(i+1)+"/"+n,"+"+f.ms+" ms",f.dir,"ep "+f.endpoint,zX(f.cluster),h?h.frame+" "+zX(h.command,2):""].filter(Boolean).join(" · ");
+ b.textContent=f.hex+(f.length?" (partial)":"");
+ if(zRecording)return;
+ const last=new Map();
+ for(let j=0;j<=i;j++){
+  const p=zTape[j];
+  if(p.endpoint!=f.endpoint||p.profile!=f.profile||p.cluster!=f.cluster||p.dir!=f.dir||p.zcl?.manufacturer!==h?.manufacturer||p.zcl?.to_client!==h?.to_client)continue;
+  for(const [key,value] of zFields(p)){
+   const x=JSON.stringify(value);
+   if(j==i)v.append(el("div",{},el("b",{},key+" "),last.has(key)&&last.get(key)!=x?last.get(key)+" → ":"",x));
+   last.set(key,x)
+  }
+ }
+}
+zPos.oninput=()=>zShow();
+// dev:end
 </script>

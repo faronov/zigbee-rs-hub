@@ -78,7 +78,7 @@ pub const MODULE_BUDGETS: &[(&str, usize)] = &[
     ("catalog", 5 * 1024),
     ("defs", 4 * 1024),
     ("diag", 4 * 1024),
-    ("health", 6 * 1024),
+    ("health", 7 * 1024),
     ("held", 1024),
     ("icode", 3 * 1024),
     ("mfr", 1024),
@@ -88,7 +88,7 @@ pub const MODULE_BUDGETS: &[(&str, usize)] = &[
     ("rep", 4 * 1024),
     ("tiup", 2 * 1024),
     ("upd", 2 * 1024),
-    ("zcl", 5 * 1024),
+    ("zcl", 6 * 1024),
 ];
 
 /// Budget of the page and all its modules, compressed, in every variant
@@ -107,16 +107,17 @@ pub const MODULE_BUDGETS: &[(&str, usize)] = &[
 /// from 73 KiB, where 7 B were left, for the Green Power warnings; from
 /// 74 KiB, where 51 B were left, for the definition editor's line numbers,
 /// the pending commands and lux/raw: 75 725 B went to 76 476 B, +751 B).
+/// From 75 KiB for Network Doctor and recent incidents.
 /// Variants without the problem reports (feature `report`: the lite
 /// edition, the 4 MB S3s, whose flash is tight) keep it; the others have
 /// [`REPORT_TOTAL_BUDGET`] ([`total_budget`]).
-pub const TOTAL_BUDGET: usize = 75 * 1024;
+pub const TOTAL_BUDGET: usize = 77 * 1024;
 
 /// [`TOTAL_BUDGET`] of the developer edition ("devtools": feature `dev`,
 /// the `tbr-hub-<ver>-8mb-devtools` and Dongle-M devtools images), with
 /// room for its developer tools (raised from 64 and 68 KiB, lowered from
-/// 76 KiB, with [`TOTAL_BUDGET`]); without `report`, as that.
-pub const DEV_TOTAL_BUDGET: usize = 76 * 1024;
+/// 76 KiB, with [`TOTAL_BUDGET`]); now includes Device Lab.
+pub const DEV_TOTAL_BUDGET: usize = 79 * 1024;
 
 /// [`TOTAL_BUDGET`] of the variants with the problem reports (feature
 /// `report`: the full images, 8 MB and up): the largest variant, 74 631 B,
@@ -124,12 +125,12 @@ pub const DEV_TOTAL_BUDGET: usize = 76 * 1024;
 /// about 1.4 KiB of headroom. Raised from 77 KiB, where 52 B were left, for
 /// a restore's link keys: 78 796 B went to 79 070 B, +274 B; from 78 KiB,
 /// where 184 B were left, with [`TOTAL_BUDGET`]: 79 688 B to 80 453 B.
-pub const REPORT_TOTAL_BUDGET: usize = 79 * 1024;
+pub const REPORT_TOTAL_BUDGET: usize = 81 * 1024;
 
 /// [`DEV_TOTAL_BUDGET`] with the problem reports: the largest devtools
 /// variant, 74 533 B, went to 77 381 B with their module; from 78 KiB with
 /// [`TOTAL_BUDGET`]: 79 137 B to 79 916 B.
-pub const REPORT_DEV_TOTAL_BUDGET: usize = 79 * 1024;
+pub const REPORT_DEV_TOTAL_BUDGET: usize = 83 * 1024;
 
 /// The budget of the page and all its modules of a variant: the developer
 /// edition's (`dev`) or not, with the problem reports (`report`) or not.
@@ -416,12 +417,12 @@ mod tests {
     }
 
     /// The problem reports' larger budget is only theirs: a variant
-    /// without `report` over 75 KiB (76 KiB devtools) fails, the same total
+    /// without `report` over its budget fails, the same total
     /// with `report` fits.
     #[test]
     fn only_report_variants_have_the_larger_total_budget() {
         for f in Features::all() {
-            let over = if f.dev { 76 * 1024 } else { 75 * 1024 } + 1;
+            let over = if f.dev { DEV_TOTAL_BUDGET } else { TOTAL_BUDGET } + 1;
             let fails = std::panic::catch_unwind(|| assert_total(f, over)).is_err();
             assert_eq!(fails, !f.report, "{f:?}: {over} B");
             assert!(std::panic::catch_unwind(|| assert_total(f, over - 1)).is_ok(), "{f:?}");
@@ -1730,7 +1731,7 @@ eq(dA("zb:00158d00010000ff"),"zb:00158d00010000ff");eq(dA(D,"Plug").textContent,
         assert!(node(&js, page), "routes and links");
     }
 
-    /// The Health tab (`health` module, run in Node with a fake DOM) draws
+    /// The health tab (`health` module, run in Node with a fake DOM) draws
     /// the synthetic network of hub-app's health goldens: the score and
     /// its reasons, a row per device sorted weak links first and by any
     /// column (names, availability and last seen from the device list),
@@ -1762,6 +1763,7 @@ const rows=()=>$("#hhd").k.slice(1).filter(r=>r.k.length==8),name=r=>r.k[0].k[0]
  await onTab.health();
  const eq=(a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)throw Error(a+" != "+b)};
  eq(calls.map(c=>c[1].offset),[0,5]);
+ eq(calls.map(c=>c[1].incidents),[true,false]);
  eq($("#hhs").textContent,"58fair");
  eq($("#hhw").k.map(l=>l.k[0].textContent),["weak links","requests not delivered"]);
  // Weak links first (the most reasons, then the lowest LQI), then the
@@ -1771,6 +1773,17 @@ const rows=()=>$("#hhd").k.slice(1).filter(r=>r.k.length==8),name=r=>r.k[0].k[0]
  eq(rows()[7].k[0].textContent,"Balcony sensor unavailable");
  // The route through the kitchen plug, by its name.
  eq(rows().find(r=>name(r)=="Hallway motion").k[5].k[0],"via Kitchen plug");
+ const advice=()=>$("#hhadvice").textContent;
+ eq(advice().includes("Weak signal"),true);
+ eq(advice().includes("Garage door"),true);
+ const link={path:[1,G0.devs[1].nwk,0],hops:2,age_s:5,exact:false};
+ const first=hhD.find(d=>hhM(d)=="Garden light"),second=hhD.find(d=>hhM(d)=="Office lamp");
+ first.route=link;second.route={...link,age_s:901};
+ hhDoctor();eq(advice().includes("Last hop:"),false);
+ second.route=link;
+ hhR.incidents=[{kind:"not_delivered",count:2,device:first.device,age_s:1},{kind:"ncp_reset",age_s:3}];
+ hhDoctor();eq(advice().includes("Last hop: Kitchen plug"),true);
+ eq($("#hhlog").k.map(e=>e.textContent),["Garden light · Not delivered ×2ago","Coordinator · Radio resetago"]);
  // By LQI, highest first; again: lowest first.
  const th=k=>$("#hhd").k[0].k.find(h=>h.textContent.startsWith(k));
  th("LQI").onclick();eq(name(rows()[0]),"Living room plug");
@@ -1795,6 +1808,45 @@ const rows=()=>$("#hhd").k.slice(1).filter(r=>r.k.length==8),name=r=>r.k[0].k[0]
             let input = format!("{{\"net\":{net},\"dev\":{dev},\"devs\":{devs}}}");
             assert!(node(&js, &input), "the health tab, extras {extras}");
         }
+    }
+
+    #[test]
+    fn device_lab_records_one_device_and_scrubs_locally() {
+        let src = src("ui/zcl.html");
+        let standard = select(&src, &Features { advanced: true, ..PLAIN }.sections()).unwrap();
+        assert!(!standard.contains("Device Lab") && !standard.contains("zTape"));
+        let dev = select(&src, &Features { dev: true, ..PLAIN }.sections()).unwrap();
+        let js = format!(
+            "{}\n{}\n{}",
+            r##"
+const assert=require("node:assert/strict"),nodes={},$=s=>nodes[s]||(nodes[s]={value:"",append(...a){this.textContent+=a.join("")}});
+const el=(t,a,...x)=>x.join(""),devs={sensor:{name:"Test device"}},onTab={},pend={},sent=[];
+let rid=0,close,file;
+const ws={readyState:1,addEventListener:(n,f)=>close=f,removeEventListener:()=>close=null,send:s=>sent.push(JSON.parse(s).type)};
+const call=t=>{sent.push(t);return Promise.resolve()},save=(n,x)=>file=x,confirm=()=>true;
+"##,
+            script(&dev),
+            r##"
+zDev="sensor";
+const button=()=>$("#zlrec").onclick(),f={device:zDev,dir:"rx",cluster:1026,endpoint:1,zcl:{frame:"global",command:10},hex:"18010a000029feff"};
+button();zFrame({...f,device:"other"});zFrame(f);zFrame({...f,endpoint:2,hex:"18020a0000290500"});
+zFrame({...f,hex:"18030a0000290100"});button();
+assert.equal(zTape.length,3);
+assert.match($("#zlchanges").textContent,/-2 → 1/);
+zPos.value=1;zPos.oninput();assert.equal($("#zlhex").textContent,f.hex);
+assert.deepEqual(zFields({...f,hex:"18010a000029ff"}),[]);
+assert.deepEqual(zFields({...f,tuya:{dps:[{dp:7,value:false}]}}),[["DP 7",false]]);
+$("#zlsave").onclick();assert.equal(JSON.parse(file).frames.length,3);
+assert.ok(!file.includes("sensor"));assert.deepEqual(sent,["subscribe","unsubscribe"]);
+$("#zl").checked=true;zListen();button();
+for(let i=0;i<260;i++)zFrame(f);
+assert.equal(zTape.length,256);assert.equal(zRecording,null);
+assert.deepEqual(sent,["subscribe","unsubscribe","subscribe"]);
+button();zFrame(f);close();assert.equal(zRecording,null);assert.equal(zTape.length,1);
+assert.equal($("#zl").checked,false);assert.equal($("#zd").disabled,false);
+"##
+        );
+        assert!(node(&js, ""), "Device Lab");
     }
 
     /// The network map's "Actual routes" overlay (`drawMap`, run in Node

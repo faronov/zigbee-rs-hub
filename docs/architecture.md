@@ -508,9 +508,10 @@ shows the tab and serves its module: the console's API (`zcl/*`,
 already grants full control (Home Assistant services may use it). The
 **developer edition** ("devtools": cargo feature `dev`, the
 `tbr-hub-<ver>-8mb-devtools[-opi]` and Dongle-M devtools images; `edition`
-`devtools` in `hub/info`, `standard` otherwise; its further developer tools
-come later) always has it, without the switch; the 4 MB images have no
-developer tools.
+`devtools` in `hub/info`, `standard` otherwise) always has it, without
+the switch, and adds **Device Lab** to ZCL. It records the selected
+device's live `frames` in the browser, not on the hub. The 4 MB images
+have no developer tools.
 
 The **Groups** tab (`#/groups`) creates, renames and deletes Zigbee groups,
 adds and removes member endpoints (ZCL Groups, with their state: pending,
@@ -529,10 +530,10 @@ blank lines and `//` comment lines in the script and style; `src/minify.rs`,
 which refuses constructs it cannot keep intact) and the modules alike, gzips
 each at build time (deterministic, pure Rust, no node toolchain) and derives
 strong ETags and the build hash (in every image variant the page must stay
-within 46 KiB gzipped, `hub_web::PAGE_BUDGET`, each module within its
+within 48 KiB gzipped, `hub_web::PAGE_BUDGET`, each module within its
 `MODULE_BUDGETS` entry and the page with all its modules within
-`TOTAL_BUDGET`, 73 KiB — `DEV_TOTAL_BUDGET`, 74 KiB, in the developer
-edition, devtools; 77 and 78 KiB, `REPORT_TOTAL_BUDGET` and
+`TOTAL_BUDGET`, 77 KiB — `DEV_TOTAL_BUDGET`, 79 KiB, in the developer
+edition, devtools; 81 and 83 KiB, `REPORT_TOTAL_BUDGET` and
 `REPORT_DEV_TOTAL_BUDGET`, in the variants with the problem reports,
 feature `report`, which the 4 MB images leave out —, checked by the crate's tests, which also run every module in
 Node in one scope with the page); the hub answers

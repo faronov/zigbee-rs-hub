@@ -1043,7 +1043,7 @@
       "hardware_status": null,
       "web_install": true,
       "usb_erase": false,
-      "note": "Developer edition of the 8 MB image, for developers: the web UI's developer tools (the ZCL/Tuya console) always on, without the developer mode switch; otherwise the 8 MB image (MQTT, Zigbee device OTA with its store). Same layout: switching between the two keeps nvs and hubdata. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
+      "note": "Developer edition: Device Lab and the ZCL/Tuya console always on. Same layout as the standard 8 MB image: switching between the two keeps nvs and hubdata. Quad PSRAM (WROOM-1 N4R2/N8R2, S3FH4R2) or none.",
       "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
       "connect_steps": [
         "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."
@@ -1128,7 +1128,7 @@
       "hardware_status": null,
       "web_install": true,
       "usb_erase": false,
-      "note": "Developer edition of the 8 MB image, for developers: the web UI's developer tools (the ZCL/Tuya console) always on, without the developer mode switch; otherwise the 8 MB image (MQTT, Zigbee device OTA with its store). Same layout: switching between the two keeps nvs and hubdata. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
+      "note": "Developer edition: Device Lab and the ZCL/Tuya console always on. Same layout as the standard 8 MB image: switching between the two keeps nvs and hubdata. Octal PSRAM (WROOM-1 N4R8/N8R8/N16R8, ESP32-S3R8/R16V die).",
       "connect": "Connect the S3's USB port: USB2 on the board (USB1 is the H2's). A board running Espressif's firmware shows the S3's USB-Serial-JTAG port directly.",
       "connect_steps": [
         "After the install the S3 boots tbr-hub in bridge mode (the default without a stored mode); the console commands mode hub and wifi set <ssid> <password> (second serial port) make it a hub."

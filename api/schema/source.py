@@ -696,8 +696,11 @@ REQUESTS: dict[str, dict[str, Any]] = {
     "network/paths": R("Routes the hub knows"),
     "network/health": R(
         "Network health: score, devices' links (API 1.11)",
-        {"offset": U, "limit": U, "refresh": B},
-        result=obj({"score": opt(N), "grade": opt(S), "devices": A, "total": U, "offset": U}),
+        {"offset": U, "limit": U, "refresh": B, "incidents": B},
+        result=obj({
+            "score": opt(N), "grade": opt(S), "devices": A, "total": U, "offset": U,
+            "incidents": arr(obj({"age_s": U, "kind": S, "device": DEVICE_ID, "count": U, "reasons": arr(S)}, ("age_s", "kind"))),
+        }),
     ),
     "network/health/set": R("Network health settings", {"light_scan_h": U}),
     "network/backup": R("The network's backup (Open Coordinator Backup)", {"keys": ANY}, result=O),
