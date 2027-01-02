@@ -272,11 +272,18 @@ fn api_requests_frames_topic_and_tuya_dps() {
         json!({"id": 2, "type": "zcl/read", "device": ID, "endpoint": 1, "cluster": 0x0402, "attributes": [0]}),
     );
     assert!(out.is_empty(), "{out:?}");
-    // The tap is switched on by the subscription at the next pump.
-    api.pump_events(&mut hub, Vec::new());
-    assert!(hub.frame_tap);
     sim.run(&mut hub, T0 + 2000);
     let msgs = pump(&mut api, &mut hub);
+    let directions: Vec<_> = msgs
+        .iter()
+        .filter(|m| m["event"]["topic"] == "frame")
+        .map(|m| m["event"]["dir"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        directions,
+        ["tx", "rx"],
+        "the very first read after subscribe"
+    );
     let res = msgs.iter().find(|m| m["id"] == 2).unwrap();
     assert_eq!(res["result"]["records"][0]["value"], 2137);
     // The frames of the next request are tapped both ways.
@@ -363,6 +370,5 @@ fn api_requests_frames_topic_and_tuya_dps() {
         json!({"id": 7, "type": "unsubscribe", "subscription": 1}),
     );
     assert_eq!(out[0]["success"], true);
-    api.pump_events(&mut hub, Vec::new());
     assert!(!hub.frame_tap);
 }

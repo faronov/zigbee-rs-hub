@@ -32,6 +32,9 @@ use hub_devices::hub::ApiError;
 use crate::jw::Jw;
 use crate::paths::Snapshot;
 
+mod incidents;
+use incidents::{Change, Journal};
+
 #[cfg(feature = "health-extras")]
 mod extras;
 #[cfg(feature = "health-extras")]
@@ -263,6 +266,7 @@ pub struct Health {
     evicted: u32,
     t0: Instant,
     ncp_resets: Vec<u32>,
+    incidents: Journal,
     #[cfg(feature = "health-extras")]
     x: extras::Extras,
     /// The score last announced.
@@ -293,6 +297,7 @@ impl Health {
             evicted: 0,
             t0: Instant::now(),
             ncp_resets: Vec::new(),
+            incidents: Journal::default(),
             #[cfg(feature = "health-extras")]
             x: extras::Extras::default(),
             announced: None,
@@ -324,7 +329,7 @@ impl Health {
         let n = self.devs.capacity() * size_of::<Dev>() + self.ring.capacity() * size_of::<Hour>() + self.free.capacity() * 2 + self.ncp_resets.capacity() * 4;
         #[cfg(feature = "health-extras")]
         let n = n + self.x.ram_bytes();
-        n
+        n + self.incidents.ram_bytes()
     }
 
     fn find(&self, ieee: u64) -> Option<usize> {
@@ -462,6 +467,8 @@ impl Health {
         (d.route, d.route_at) = (route, now);
         if changed {
             d.routes = d.routes.saturating_add(1);
+            let ieee = d.ieee;
+            self.record(ieee, Change::Route, now);
             let b = self.bucket(i, now);
             b.routes = b.routes.saturating_add(1);
         }
@@ -493,6 +500,7 @@ impl Health {
         d.rejoin_at = now;
         d.rejoin = (u8::from(tc) << 4) | cause;
         d.left = LEFT_NONE;
+        self.record(ieee, Change::Rejoin, now);
         let b = self.bucket(i, now);
         b.rejoins = b.rejoins.saturating_add(1);
     }
@@ -507,13 +515,15 @@ impl Health {
 
     /// [`left`](Self::left) at `now`.
     pub fn left_at(&mut self, ieee: u64, rejoin: Option<bool>, aged_out: bool, now: u32) {
+        let (left, change) = match (aged_out, rejoin) {
+            (true, _) => (LEFT_AGED, Change::AgedOut),
+            (_, Some(true)) => (LEFT_REJOIN, Change::LeavingToRejoin),
+            _ => (LEFT, Change::Left),
+        };
+        self.record(ieee, change, now);
         let Some(i) = self.find(ieee) else { return };
         let d = &mut self.devs[i];
-        d.left = match (aged_out, rejoin) {
-            (true, _) => LEFT_AGED,
-            (_, Some(true)) => LEFT_REJOIN,
-            _ => LEFT,
-        };
+        d.left = left;
         d.left_at = now;
     }
 
@@ -531,6 +541,7 @@ impl Health {
             self.ncp_resets.remove(0);
         }
         self.ncp_resets.push(now);
+        self.record(0, Change::Reset, now);
     }
 
     /// The confirm of an acknowledged unicast to the device: delivered or
@@ -550,6 +561,7 @@ impl Health {
         b.sent = b.sent.saturating_add(1);
         if !ok {
             b.failed = b.failed.saturating_add(1);
+            self.record(ieee, Change::Failed, now);
         }
     }
 
@@ -574,6 +586,8 @@ impl Health {
         self.ring.shrink_to_fit();
         self.free.clear();
         self.free.shrink_to_fit();
+        self.ncp_resets.clear();
+        self.incidents = Journal::default();
         #[cfg(feature = "health-extras")]
         self.x.clear();
         self.announced = None;
@@ -673,6 +687,7 @@ impl Health {
                 continue;
             }
             self.devs[i].flags = r;
+            self.record(self.devs[i].ieee, Change::Flags(r), now);
             let s = self.sum(i, now);
             let Ok(mut w) = Jw::value(160) else { continue };
             w.obj().key("topic").str("health").key("device").str(&hub_devices::hub::zigbee_id(self.devs[i].ieee));
@@ -766,6 +781,8 @@ pub struct View<'a> {
     /// Wall clock, Unix s.
     pub now_s: f64,
     pub notes: &'a [&'a str],
+    /// Include recent incidents on the first network page only.
+    pub incidents: bool,
 }
 
 fn opt<T: std::fmt::Display>(w: &mut Jw, k: &str, v: Option<T>) {
@@ -891,6 +908,10 @@ impl Health {
             w.str(n);
         }
         w.end_arr();
+        if v.incidents && offset == 0 {
+            // Leave room for one device and the envelope even on lite.
+            self.incidents.write(&mut w, now, max_bytes.saturating_sub(1024));
+        }
         w.key("total").num(total).key("offset").num(start).key("devices").arr();
         let mut next = (end < total).then_some(end);
         // The tail (`],"next":…}}`) after the devices.
@@ -949,7 +970,7 @@ mod tests {
     }
 
     fn view<'a>(members: &'a [Member]) -> View<'a> {
-        View { members, paths: None, channel: Some(15), now_s: 1_700_000_000.0, notes: &[] }
+        View { members, paths: None, channel: Some(15), now_s: 1_700_000_000.0, notes: &[], incidents: false }
     }
 
     fn parse(text: &str) -> J {
@@ -1205,6 +1226,43 @@ mod tests {
         assert!(events(&mut t, None, 20).is_empty());
     }
 
+    #[test]
+    fn incidents_track_transitions_without_a_client_and_clear_with_the_network() {
+        let mut h = Health::new(8, 3);
+        let members = [member(A, "end_device")];
+        let v = View { incidents: true, ..view(&members) };
+        let read = |h: &Health, now| parse(&h.reply_at(1, &v, 0, None, 9216, now).unwrap())["result"]["incidents"].clone();
+        for t in 1..=6 {
+            h.delivery_at(A, false, t);
+        }
+        h.evaluate_at(None, 10);
+        h.evaluate_at(None, 11);
+        h.left_at(A, None, true, 12);
+        h.rejoined_at(A, 1, false, 13);
+        let id = &members[0].id;
+        assert_eq!(
+            read(&h, 15),
+            json!([
+                {"age_s":2,"kind":"rejoined","device":id},
+                {"age_s":3,"kind":"aged_out","device":id},
+                {"age_s":5,"kind":"weak_link","device":id,"reasons":["delivery_failures"]},
+                {"age_s":14,"kind":"not_delivered","device":id,"count":6}
+            ])
+        );
+        h.evaluate_at(None, 4 * HOUR_S);
+        assert_eq!(read(&h, 4 * HOUR_S)[0]["kind"], "flags_cleared");
+        for t in 1..=10 {
+            h.ncp_reset_at(4 * HOUR_S + t);
+        }
+        let log = read(&h, 4 * HOUR_S + 10);
+        assert_eq!(log.as_array().unwrap().len(), 8);
+        assert_eq!(log[7], json!({"kind":"ncp_reset","age_s":7}));
+        assert!(h.incidents.ram_bytes() <= 128);
+        h.clear();
+        assert_eq!(read(&h, 4 * HOUR_S + 10), json!([]));
+        assert_eq!(h.score_at(None, 4 * HOUR_S + 10).score, 100);
+    }
+
     /// `network/health` pages: the devices past the byte limit go to the
     /// next page, and every page stays within it; a device the hub does
     /// not track yet is listed untracked.
@@ -1223,7 +1281,7 @@ mod tests {
         members.push(member(0x5A52_5300_0002_0000, "router"));
         events(&mut t, Some(15), 23 * HOUR_S + 1);
         let limit = hub_core::resources::Resources::for_psram(1).health_reply_bytes();
-        let v = view(&members);
+        let v = View { incidents: true, ..view(&members) };
         let mut offset = 0;
         let mut seen = 0;
         let mut pages = 0;
@@ -1233,6 +1291,7 @@ mod tests {
             let r = parse(&text);
             let res = &r["result"];
             assert_eq!(res["offset"], offset);
+            assert_eq!(res.get("incidents").is_some(), offset == 0);
             let page = res["devices"].as_array().unwrap();
             assert!(!page.is_empty());
             assert_eq!(page[0]["lqi_h"].as_array().unwrap().len(), 24);
@@ -1423,7 +1482,7 @@ mod tests {
         let (h, mut p, members, list, now) = scenario();
         let snap = p.snapshot_at(now);
         let notes = ["the zigbee-rs NCP sends no Route Records yet: route changes are changes of a device's last hop"];
-        let v = View { members: &members, paths: Some(&snap), channel: Some(15), now_s: 1_800_000_000.0, notes: &notes };
+        let v = View { members: &members, paths: Some(&snap), channel: Some(15), now_s: 1_800_000_000.0, notes: &notes, incidents: false };
         let net = parse(&h.reply_at(1, &v, 0, None, 96 * 1024, now).unwrap());
         let dev = parse(&h.device_reply_at(2, &members[5], &v, now).unwrap());
         let r = &net["result"];

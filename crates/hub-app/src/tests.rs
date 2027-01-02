@@ -3624,6 +3624,9 @@ fn undelivered_requests_make_a_weak_link_and_an_event() {
     assert!(d["failed"].as_u64() >= Some(5) && d["failed"] == d["sent"], "{d}");
     let n = call(&app, sid, &rx, 3, json!({"type": "network/health"}));
     assert_eq!(ok(&n)["network"]["weak_links"], 1, "{n}");
+    assert!(ok(&n).get("incidents").is_none());
+    let n = call(&app, sid, &rx, 4, json!({"type": "network/health", "incidents": true}));
+    assert!(ok(&n)["incidents"].as_array().unwrap().iter().any(|x| x["kind"] == "weak_link" && x["device"] == ev["device"]));
     app.shutdown();
     r.ncp.shutdown();
     r.sim.stop();

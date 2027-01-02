@@ -3847,6 +3847,10 @@ is logged (warning), counted in `network/diagnostics` `watchdog` and logged
 in the network log as `ncp_reset` (`network/events`, event
 `device_network`).
 
+For the [Black Box](network-health.md#api), pass `incidents: true` to
+`network/health` on the first page. This also includes delivery failures
+and link changes that are not part of `network/events`.
+
 | Type | Parameters | Result |
 |---|---|---|
 | `network/energy_scan` | `channels` (list, default 11–26), `duration_exp` (0–8, default 3: ≈ 0.14 s per channel), `passes` (1–10, default 1; `count` is the old name) | **background job** (below). Result: `passes` (done), `passes_requested`, `cancelled`, `channels`: [{`channel`, `energy` (average over the passes, 0–255), `energy_max` (peak), `max_rssi_dbm` (peak), `wifi_overlap`, `score`}], `current`, `wifi_channel` (the hub's own Wi-Fi channel, when known), `recommended`, `duration_ms`; a partial result after every pass but the last. `score` (lower is better) = 4 × energy, +1000 under the hub's 20 MHz Wi-Fi channel (Wi-Fi 1 → 11–14, 6 → 16–19, 11 → 21–24), +120 next to it, +160 for 26, +30 off the Light Link primaries 11/15/20/25 |
@@ -4055,6 +4059,13 @@ module served, with the hub's developer mode on (`hub/developer/set`,
 `tbr-hub-<ver>-8mb-devtools[-opi]` and Dongle-M devtools images). The
 switch does not gate these requests: the API token already grants full
 control.
+
+**Device Lab** (devtools edition only): select a device, press **Record**,
+operate the device and press **Stop**. Scrub up to 256 live frames to
+compare scalar ZCL reports, read responses and Tuya datapoints without
+transmitting. This is the hub's `frames` stream, not a radio capture.
+The recording stays in this tab until replaced, discarded or reloaded.
+**Save JSON** includes raw payloads; check them before sharing.
 
 Raw requests to one device endpoint, for writing and debugging
 definitions (web UI tab **ZCL**). They take the normal send path (queued
@@ -5435,12 +5446,12 @@ size table (definitions, strings, index) per run. The hub CI checks the app
 against its slots: 4 MiB (8 MB) and 2 944 KiB (4 MB), and the updater
 against the 4 MB table's 832 KiB (the safeboot layouts, docs/safeboot.md;
 D24). The web page (`hub-web`, gzip as embedded) must stay within
-44 KiB (45 056 B, `hub_web::PAGE_BUDGET`) in every image variant, each of
+48 KiB (49 152 B, `hub_web::PAGE_BUDGET`) in every image variant, each of
 the tab modules it loads on demand (Catalog with the device definitions, the ZCL console,
 Updates, the migration wizard, diagnostics) within its
 `hub_web::MODULE_BUDGETS` entry, and the page with all of a variant's
-modules within `hub_web::TOTAL_BUDGET` (73 KiB; 74 KiB,
-`DEV_TOTAL_BUDGET`, in the developer edition, devtools; 77 and 78 KiB,
+modules within `hub_web::TOTAL_BUDGET` (77 KiB; 79 KiB,
+`DEV_TOTAL_BUDGET`, in the developer edition, devtools; 81 and 83 KiB,
 `REPORT_TOTAL_BUDGET` and `REPORT_DEV_TOTAL_BUDGET`, with the problem
 reports, feature `report`, not in the 4 MB images); its tests build each variant
 and fail above them. The budgets keep headroom above the largest variant

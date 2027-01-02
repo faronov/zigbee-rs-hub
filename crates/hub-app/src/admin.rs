@@ -775,7 +775,7 @@ mod tests {
         assert!(calls.iter().all(|(m, e)| m.count_ones() == 1 && *e == 1));
         let h = a.health.lock().unwrap();
         let members: Vec<Member> = Vec::new();
-        let view = View { members: &members, paths: None, channel: Some(25), now_s: 0.0, notes: &[] };
+        let view = View { members: &members, paths: None, channel: Some(25), now_s: 0.0, notes: &[], incidents: false };
         let r: J = serde_json::from_str(&h.reply(1, &view, 0, None, 64 * 1024).unwrap()).unwrap();
         let scan = &r["result"]["energy"]["scans"][0];
         assert_eq!((&scan["light"], &scan["channels"][9]), (&json!(true), &json!(40)), "{scan}");

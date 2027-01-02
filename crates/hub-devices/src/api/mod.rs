@@ -623,7 +623,7 @@ impl ApiServer {
     /// seq (14.1).
     fn subscribe<T: ZigbeeTransport>(
         &mut self,
-        hub: &Hub<T>,
+        hub: &mut Hub<T>,
         s: SessionId,
         id: u64,
         topics: &[String],
@@ -659,6 +659,11 @@ impl ApiServer {
             }
             sess.subs.insert(id, topics.iter().cloned().collect());
             sess.waiting.remove(&id);
+        }
+        #[cfg(feature = "advanced")]
+        {
+            // A read can follow the subscription before the next event pump.
+            hub.frame_tap = self.heard("frames", To::All);
         }
         Ok((
             ServerMessage::ok(id, json!({"seq": self.seq})),
@@ -837,6 +842,10 @@ impl ApiServer {
                 x.waiting.remove(&subscription);
                 x.subs.remove(&subscription).is_some()
             });
+            #[cfg(feature = "advanced")]
+            {
+                hub.frame_tap = self.heard("frames", To::All);
+            }
             return vec![if found {
                 ServerMessage::ok(id, J::Null)
             } else {
@@ -1543,11 +1552,8 @@ impl ApiServer {
     ) -> Vec<SessionId> {
         #[cfg(feature = "advanced")]
         {
-            // Frames are tapped only while someone listens.
-            hub.frame_tap = self
-                .sessions
-                .values()
-                .any(|s| s.subs.values().any(|t| t.contains("frames")));
+            // A listener may have disconnected.
+            hub.frame_tap = self.heard("frames", To::All);
         }
         let mut out = Outlet {
             send,

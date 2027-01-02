@@ -74,7 +74,7 @@ impl Admin {
         let channel = ctx.status.network.as_ref().map(|n| n.channel);
         let h = self.health.lock().unwrap();
         let notes = self.health_notes(&h, ctx.status.caps.as_ref().is_some_and(|c| c.route_records));
-        let view = View { members: &members, paths: Some(&snap), channel, now_s: ctx.now_s, notes: &notes };
+        let view = View { members: &members, paths: Some(&snap), channel, now_s: ctx.now_s, notes: &notes, incidents: flag(v, "incidents", false)? };
         h.reply(id, &view, offset, limit, self.paths_reply_bytes)
     }
 
@@ -86,7 +86,7 @@ impl Admin {
         let m = members.iter().find(|m| m.id == dev).ok_or_else(|| ApiError::new("not_found", format!("no Zigbee device {dev}")))?;
         let snap = self.paths.lock().unwrap().snapshot();
         let channel = ctx.status.network.as_ref().map(|n| n.channel);
-        let view = View { members: &members, paths: Some(&snap), channel, now_s: ctx.now_s, notes: &[] };
+        let view = View { members: &members, paths: Some(&snap), channel, now_s: ctx.now_s, notes: &[], incidents: false };
         self.health.lock().unwrap().device_reply(id, m, &view)
     }
 
@@ -124,9 +124,9 @@ impl Admin {
     /// [`Self::health`]), then the answer.
     #[cfg(feature = "health-extras")]
     pub(super) fn health_job(&mut self, ctx: &Ctx<'_>, sid: SessionId, id: u64, v: &J) -> Vec<String> {
-        let page = match (num::<usize>(v, "offset"), num::<usize>(v, "limit")) {
-            (Ok(o), Ok(l)) => (o.unwrap_or(0), l),
-            (Err(e), _) | (_, Err(e)) => return vec![frame(id, Err(e))],
+        let (offset, limit, incidents) = match (num::<usize>(v, "offset"), num::<usize>(v, "limit"), flag(v, "incidents", false)) {
+            (Ok(o), Ok(l), Ok(i)) => (o.unwrap_or(0), l, i),
+            (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return vec![frame(id, Err(e))],
         };
         let (net, health, paths, aps) = (ctx.net.clone(), self.health.clone(), self.paths.clone(), ctx.aps);
         let members = (ctx.members)();
@@ -136,8 +136,8 @@ impl Admin {
         self.spawn("health", ctx.out.clone(), sid, id, move |_| {
             take_sample(&*net, &health, aps);
             let snap = paths.lock().unwrap().snapshot();
-            let view = View { members: &members, paths: Some(&snap), channel, now_s, notes: &notes };
-            health.lock().unwrap().reply(id, &view, page.0, page.1, max).map(Reply::Frame)
+            let view = View { members: &members, paths: Some(&snap), channel, now_s, notes: &notes, incidents };
+            health.lock().unwrap().reply(id, &view, offset, limit, max).map(Reply::Frame)
         })
     }
 

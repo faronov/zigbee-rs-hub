@@ -29,6 +29,18 @@ its slot: about 14 KB of the image, 2.2 KB of it the web module's.
 
 *The Health tab (simulated hub, `tools/screenshots.py`).*
 
+**Network Doctor** suggests checks from the current flags. If two or more
+weak or unavailable devices recently used the same last relay (paths up
+to 15 minutes old), check it first. That relay need not be their parent
+or the cause. No scan or setting change runs automatically.
+
+**Black Box** lists recent incidents, newest first, even if the page was
+closed. The hub keeps up to 64 entries with the large device table (1 KiB)
+or 8 on smaller profiles (128 B), in RAM until restart or a network change.
+It groups consecutive delivery failures or route changes of the same kind
+and device within a minute of the first. Cleared flags are not proof of
+recovery: old measurements also expire.
+
 ## Per device
 
 Each device the hub knows gets a ring of hourly buckets (16 B each) from
@@ -152,6 +164,11 @@ or more.
 the extras there is nothing to read and it answers at once): `offset`,
 `limit` (a page of the devices, sorted by IEEE), `refresh`.
 
+- With `incidents: true`, the first page includes `incidents` as space
+  allows: `age_s`, `kind` (`route_changed`, `not_delivered`, `rejoined`,
+  `left`, `leave_rejoin`, `aged_out`, `ncp_reset`, `weak_link`,
+  `flags_cleared`), `device` except for resets, `count` for a burst and
+  `reasons` for flag changes.
 - `time`, `hours` (the ring's), `capacity`, `tracked`, `evicted`,
   `ram_bytes`;
 - `score`, `grade`, `reasons` [{`code`, `penalty`, `value`}];
