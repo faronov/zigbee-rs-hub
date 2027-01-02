@@ -133,10 +133,10 @@ fn call(ws: &mut Ws, id: u64, req: J) -> J {
     }
 }
 
-/// The API token the daemon generated in `data` (written just after its
-/// HTTP port is bound).
+/// The daemon binds its HTTP port, hashes its executable for crash reports,
+/// then writes the token. Allow for a large debug binary or an emulated CPU.
 fn token(data: &std::path::Path) -> String {
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + Duration::from_secs(30);
     loop {
         if let Ok(t) = std::fs::read_to_string(data.join("token"))
             && !t.trim().is_empty()
